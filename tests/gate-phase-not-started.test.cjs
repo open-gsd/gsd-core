@@ -395,6 +395,11 @@ describe('check phase-not-started (#7877)', () => {
     ['v1.1 Next — Phase 5 — 3 plans', ['5'], ['3', '4']],
     ['v1.1 Next — Phase 5 - 2026-02-01', ['5'], ['6']],
     ['v1.1 Next — Phase 5 — 8 plans', ['5'], ['6', '8']],
+    ['v1.1 Next — Phases 2-3, 1/4 plans complete', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 2-3, 1 / 2 done', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 2-3, 1% done', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 2-3, 1+ plans', ['2', '3'], ['1']],
+    ['v1.1 Next — Phase 5 — 40% done', ['5'], ['4', '40']],
   ]) {
     test(`rule: the phase list of \`${line}\``, () => {
       const ids = [...listed, ...unlisted];
@@ -422,7 +427,7 @@ describe('check phase-not-started (#7877)', () => {
     // A side note in brackets with a valid list of its own; the list outside brackets goes first.
     const note = fc.option(fc.constantFrom('(follows v1.0, Phases 1-1)', '(after v1.0 — Phases 7-8)', '[was: Phase 3]'));
     const free = fc.array(fc.oneof(
-      fc.constantFrom('MVP', 'Sign-in', '(beta)', '[Name]', 'rework', '3 plans', '(2 hotfixes)', '- part one'),
+      fc.constantFrom('MVP', 'Sign-in', '(beta)', '[Name]', 'rework', '3 plans', '(2 hotfixes)', '- part one', '1/4 plans', '1 / 2', '40%', '1+'),
       number.map((n) => `after Phase ${n}`),
       number.map((n) => `(Phase ${n} rework)`),
     ), { maxLength: 4 }).map((words) => words.join(' '));
@@ -431,7 +436,8 @@ describe('check phase-not-started (#7877)', () => {
     const items = fc.array(fc.tuple(item, separator), { minLength: 1, maxLength: 4 });
     fc.assert(fc.property(
       free, fc.constantFrom(' — ', ' - ', ' -- ', ' (', ': ', ', '), items,
-      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix', ' and later', ', Phase 9 rework'), free, note, note,
+      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix', ' and later', ', Phase 9 rework',
+        ', 1/4 plans complete', ', 1 / 2 done', ', 1% done', ', 1+ plans'), free, note, note,
       (before, opener, list, follower, after, noteBefore, noteAfter) => {
         const text = list.map(([entry, separator], i) => `${i === 0 ? '' : separator}${entry.text}`).join('');
         // A side note stands beside a list outside brackets only.
