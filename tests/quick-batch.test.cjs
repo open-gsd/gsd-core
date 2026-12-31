@@ -61,6 +61,7 @@ const { generateSlugInternal } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { routeQuickBatchCommand } = require('../gsd-core/bin/lib/quick-batch-command-router.cjs');
 
 /**
  * A single `mkfifo` subprocess call, near-instant. Distinct from
@@ -2143,6 +2144,43 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const result = cli(project, ['quick-batch', 'resume', '--batch', id], { env });
     const error = JSON.parse(result.stderr.trim().split('\n').pop());
     assert.equal(error.code ?? error.reason, 'batch_scope_conflict', result.output);
+  });
+
+  test('create --run stores the id before it writes the batch, and writes none when the run cannot store it', (t) => {
+    const project = makeProject(t);
+    const refusals = [];
+    const failure = () => ({ reason: 'the run record is locked', code: 'lock_unavailable' });
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      cwd: project.root,
+      raw: false,
+      ctx: resolveProjectContext(project.root),
+      error: (message, reason) => refusals.push(reason),
+      run: { values: { tasks: '- one\n- two' }, steps: {}, store: () => {}, tryStore: failure },
+    });
+    assert.deepEqual(refusals, ['lock_unavailable']);
+    assert.equal(fs.existsSync(path.join(project.planning, 'quick-batches')), false);
+  });
+
+  test('a second create --run makes the stored id when the batch was never written, and only then', (t) => {
+    const project = makeProject(t);
+    const run = startRun(project, 'quick-batch', '- one\n- two');
+    const create = () => cli(project, ['quick-batch', 'create', '--run', run]);
+    const id = create().json.batch_id;
+    const folder = path.join(project.planning, 'quick-batches', id);
+
+    // A batch that was written and then removed does not come back.
+    cleanup(folder);
+    assert.notEqual(create().exitCode, 0);
+    assert.equal(fs.existsSync(folder), false);
+
+    // The id is stored and no batch was written: the second call writes it.
+    const file = path.join(project.planning, 'runs', `${run}.json`);
+    const record = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    delete record.steps.batch_written;
+    fs.writeFileSync(file, JSON.stringify(record));
+    assert.equal(create().json.batch_id, id);
+    assert.equal(fs.existsSync(path.join(folder, 'BATCH.json')), true);
   });
 
   /** The one `query commit` block of a shipped workflow file, with `fill` put in. */
