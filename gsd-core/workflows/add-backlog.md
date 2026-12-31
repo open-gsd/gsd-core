@@ -1,5 +1,7 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
+@~/.claude/gsd-core/references/run-context.md
+
 # Add Backlog Item Workflow
 
 Invoked by `/gsd:capture --backlog` (`commands/gsd/capture.md`).
@@ -10,27 +12,25 @@ phase sequence and accumulate context over time.
 
 <process>
 
-## Step 1: Read ROADMAP.md
+## Step 1: Start the run
 
-Check for existing backlog entries:
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Start the run as `run-context.md` says:
 
 ```bash
-: "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
-: "${PLANNING_ROOT:?}"
-cat "${PLANNING_ROOT}/ROADMAP.md"
+gsd_run run start add-backlog --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
 ```
+
+An empty description is refused, and nothing is created. Then read the file at `{roadmap_path}` and check for existing backlog entries.
 
 ## Step 2: Find next backlog number
 
 ```bash
-: "${GSD_WS?}"
-NEXT=$(gsd_run query phase.next-decimal 999 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query phase.next-decimal 999 --raw --run {run}
 ```
 
-If no 999.x phases exist yet, `phase.next-decimal` returns `999.1`. Sparse numbering
+The answer is `{next}`. If no 999.x phases exist yet, `phase.next-decimal` returns `999.1`. Sparse numbering
 is fine (e.g. 999.1, 999.3) — always use `phase.next-decimal`, never guess.
 
 ## Step 3: Write ROADMAP entry
@@ -39,13 +39,13 @@ is fine (e.g. 999.1, 999.3) — always use `phase.next-decimal`, never guess.
 reliable indicator that the phase is already registered, which prevents false duplicate
 detection in any hook that checks for existing 999.x directories (#2280).
 
-Add under a `## Backlog` section. If the section doesn't exist, create it at the end
+Add under a `## Backlog` section of `{roadmap_path}`. If the section does not exist, create it at the end
 of ROADMAP.md:
 
 ```markdown
 ## Backlog
 
-### Phase {NEXT}: {description} (BACKLOG)
+### Phase {next}: {description} (BACKLOG)
 
 **Goal:** [Captured for future planning]
 **Requirements:** TBD
@@ -57,35 +57,18 @@ Plans:
 
 ## Step 4: Create the phase directory
 
-Apply the `project_code` prefix, read by the block below, so the backlog directory name is consistent with all other phase-creation paths:
+The verb adds the `project_code` prefix, as each other phase-creation path does. It also writes `.gitkeep`.
 
 ```bash
-: "${GSD_WS?}"
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw) || exit
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
-: "${PLANNING_ROOT:?}"
-PROJECT_CODE=$(gsd_run query config-get project_code --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-PREFIX=$([ -n "$PROJECT_CODE" ] && echo "${PROJECT_CODE}-" || echo "")
-PHASE_DIR="${PLANNING_ROOT}/phases/${PREFIX}${NEXT}-${SLUG}"
-mkdir -p "${PHASE_DIR}"
-touch "${PHASE_DIR}/.gitkeep"
+gsd_run query scaffold phase-dir --phase {next} --name @run:description --gitkeep --run {run}
 ```
+
+Keep `directory` from the answer.
 
 ## Step 5: Commit
 
 ```bash
-: "${GSD_WS?}"
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
-: "${PLANNING_ROOT:?}"
-gsd_run query commit "docs: add backlog item ${NEXT} — ${GSD_ARGS}" --files "${PLANNING_ROOT}/ROADMAP.md" "${PHASE_DIR}/.gitkeep" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query commit "docs: add backlog item {next} — @run:description" --files "@run:roadmap_path" "{directory}/.gitkeep" --run {run}
 ```
 
 ## Step 6: Report
@@ -93,12 +76,18 @@ gsd_run query commit "docs: add backlog item ${NEXT} — ${GSD_ARGS}" --files "$
 ```
 ## 📋 Backlog Item Added
 
-Phase {NEXT}: {description}
-Directory: {PHASE_DIR}/
+Phase {next}: {description}
+Directory: {directory}/
 
 This item lives in the backlog parking lot.
-Use /gsd:discuss-phase {NEXT} to explore it further.
+Use /gsd:discuss-phase {next} to explore it further.
 Use /gsd:review-backlog to promote items to active milestone.
+```
+
+## Step 7: End the run
+
+```bash
+gsd_run run end --run {run}
 ```
 
 </process>

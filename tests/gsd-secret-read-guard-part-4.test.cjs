@@ -860,7 +860,7 @@ describe('gsd-secret-read-guard: the command inside an env -S string (#5514)', (
       const command = `env -S true; ${'x;'.repeat(200000)}`;
       assert.equal(scanBashCommand(command), null);
       assert.equal(scanDebuggerSpawn(command), null);
-      assert.deepEqual(workSpent(), { scan: 2 * command.length, reader: 0, separators: 400002, exhausted: false }, 'one reading fits');
+      assert.deepEqual(workSpent(), { scan: 2 * command.length, reader: 0, separators: 400002, exhausted: false, helper: 0 }, 'one reading fits');
       assertScanned(command, 'command-too-complex', 2, 'two readings on one budget');
       assert.equal(workSpent().exhausted, true, 'the budget ran out');
     });
@@ -879,7 +879,7 @@ describe('gsd-secret-read-guard: the command inside an env -S string (#5514)', (
     const codeOf = ({ block }) => (block === null ? null : block.code);
     test('the env -S readings together spend 13 times the characters and 14 times the separators', () => {
       assert.equal(codeOf(scanBashReadings(SHARED)), null);
-      assert.deepEqual(workSpent(), { scan: 13 * SHARED.length, reader: 0, separators: 14 * SHARED_SEPARATORS, exhausted: false });
+      assert.deepEqual(workSpent(), { scan: 13 * SHARED.length, reader: 0, separators: 14 * SHARED_SEPARATORS, exhausted: false, helper: 0 });
     });
     for (const [label, delta, code] of [['limit - 1', -1, 'command-too-complex'], ['limit', 0, null], ['limit + 1', 1, null]]) {
       test(`the shared character budget at ${label}`, () => {

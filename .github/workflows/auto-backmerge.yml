@@ -169,7 +169,7 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          VERSION=$(git show origin/main:package.json | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
+          VERSION=$(git show origin/main:package.json | node -pe "JSON.parse(require('fs').readFileSync(0).toString('utf8')).version")
           case "$VERSION" in
             [0-9]*.[0-9]*.[0-9]*) : ;;
             *) echo "refusing to sync next: unexpected version '$VERSION' from origin/main" >&2; exit 1 ;;

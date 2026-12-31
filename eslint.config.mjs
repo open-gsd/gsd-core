@@ -436,6 +436,10 @@ export default tseslint.config(
       // sources, not these emitted .cjs files.
       'gsd-core/bin/lib/quick-batch-dispatch.cjs',
       'gsd-core/bin/lib/quick-batch-command-router.cjs',
+      // #7877: tsc-generated runtime artifacts; lint the src/*.cts sources.
+      'gsd-core/bin/lib/run-context.cjs',
+      'gsd-core/bin/lib/run-command-router.cjs',
+      'gsd-core/bin/lib/gate-phase-not-started.cjs',
       // #6530: tsc-generated runtime artifact — lint the src/quick-resume.cts source, not this.
       'gsd-core/bin/lib/quick-resume.cjs',
       // #4863: tsc-generated runtime artifact — lint the src/review-scope.cts source, not this.
