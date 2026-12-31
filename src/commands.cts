@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol, splitLines } from './text-lines.cjs';
-import { execTool, resolveGsdToolsPath, execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
+import { execTool, resolveGsdToolsPath, execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable, commitAnswer } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
@@ -50,6 +50,7 @@ const {
   renderPhaseId,
   phaseHeadingPrefixSrcFor,
   PHASE_HEADING_BASELINE,
+  samePhaseReference,
 } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
@@ -4021,9 +4022,16 @@ function resolvesPhase(content: string): string {
 function cmdTodosClosePhase(ctx: ProjectContext, phase: string, raw: boolean): void {
   requireProjectContext(ctx, 'cmdTodosClosePhase');
   const todosRoot = todosDir(ctx);
-  const pendingDir = path.join(todosRoot, 'pending'); // allow-handrolled-containment: fixed folder names under the todos root
-  const completedDir = path.join(todosRoot, 'completed'); // allow-handrolled-containment: fixed folder names under the todos root
+  const pendingDir = path.join(todosRoot, 'pending'); // allow-handrolled-containment: refused below when it is a link
+  const completedDir = path.join(todosRoot, 'completed'); // allow-handrolled-containment: refused below when it is a link
+  for (const dir of [pendingDir, completedDir]) {
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+      error(`todos close-phase does not use a linked folder: ${ioMod.printableArg(dir)}`, ERROR_REASON.USAGE);
+    }
+  }
+  const projectCode = loadConfig(ctx)['project_code'] as string | undefined;
   const wanted = phaseNumberToMatch(phase);
+  const inside = (file: string): boolean => tryWithinRoot(file, todosRoot, PathAcceptance.AbsoluteInsideRoot) !== null;
 
   let names: string[] = [];
   try {
@@ -4032,12 +4040,18 @@ function cmdTodosClosePhase(ctx: ProjectContext, phase: string, raw: boolean): v
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') error(`todos close-phase could not list the pending todos: ${(err as Error).message}`);
   }
   const closed = names.filter((name) => {
-    const file = path.join(pendingDir, name); // allow-handrolled-containment: a name that readdir listed
+    const file = path.join(pendingDir, name); // allow-handrolled-containment: checked by inside()
+    const target = path.join(completedDir, name); // allow-handrolled-containment: checked by inside()
     try {
-      return wanted !== '' && fs.statSync(file).isFile() && resolvesPhase(fs.readFileSync(file, 'utf-8')) === wanted;
+      if (wanted === '' || !inside(file) || !inside(target) || !fs.statSync(file).isFile()) return false;
+      const resolves = resolvesPhase(fs.readFileSync(file, 'utf-8'));
+      if (resolves === '' || !samePhaseReference(resolves, wanted, projectCode)) return false;
     } catch {
       return false;
     }
+    if (fs.lstatSync(target, { throwIfNoEntry: false }) === undefined) return true;
+    process.stderr.write(`⚠ ${ioMod.printableArg(name)} stays pending: the completed folder has a file of that name\n`);
+    return false;
   });
 
   if (closed.length > 0) {
@@ -4056,7 +4070,8 @@ function cmdTodosClosePhase(ctx: ProjectContext, phase: string, raw: boolean): v
       '--files', ...added, path.join(planningDir(ctx), 'STATE.md'), // allow-handrolled-containment: a fixed name in the planning folder
       '--files-removed', ...removed,
     ], { cwd: ctx.worktreeRoot });
-    if (committed.exitCode !== 0) process.stderr.write('⚠ The closed todos were not committed; the move stays in the working tree\n');
+    const { done, why } = commitAnswer(committed);
+    if (!done) process.stderr.write(`⚠ The closed todos were not committed${ioMod.printableArg(why)}; the move stays in the working tree\n`);
   }
   output({ closed }, raw);
 }

@@ -1027,6 +1027,21 @@ export function execTool(program: string, args: string[], opts: { cwd?: string; 
   return _spawnResult(result, program);
 }
 
+/**
+ * What a `query commit` call did. The verb also ends with 0 when nothing was committed, so its answer is read:
+ * `done` is a commit, or the configured choice to make none. `why` is the reason in brackets, or ''.
+ */
+export function commitAnswer(call: SpawnResultOutput): { done: boolean; why: string } {
+  let answer: { committed?: unknown; skipped?: unknown; reason?: unknown } = {};
+  if (call.exitCode === 0) {
+    try { answer = JSON.parse(call.stdout) as typeof answer; } catch { /* an answer that cannot be read is no commit */ }
+  }
+  return {
+    done: answer.committed === true || answer.skipped === true,
+    why: typeof answer.reason === 'string' && answer.reason !== '' ? ` (${answer.reason})` : '',
+  };
+}
+
 export type QuarantinedOutcome = 'exited' | 'not_found' | 'refused' | 'timed_out' | 'overflow' | 'killed' | 'error';
 
 export interface QuarantinedSpawnResult {
