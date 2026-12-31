@@ -1780,7 +1780,11 @@ function cmdInitQuick(
   const quickId = resumed ? resumed.quick_id : kept ? kept.slice(0, 10) : dateStr + '-' + timeEncoded;
   // A legacy `YYYYMMDD-<slug>` task has no quick id; its branch takes the directory's date prefix.
   const branchId = resumed ? resumed.id_prefix : (quickId as string);
-  const quickBranchName = config.quick_branch_template
+  // #7888: a run that has its task keeps the branch of that task, so that a changed template does not move it.
+  const settled = run?.steps['task_dir_name'] !== undefined;
+  const quickBranchName = settled
+    ? run?.steps['branch_name'] ?? null
+    : config.quick_branch_template
     ? quickResume.quickBranchName(config.quick_branch_template as string, branchId, slug || '')
     : null;
   // #7888: refused here, before a folder or a record holds a name that a later call cannot use.
@@ -1851,9 +1855,6 @@ function cmdInitQuick(
   // #7888: what the workflow's shell computed, printed for the call of a run.
   if (run) {
     const taskDir = result['task_dir'] as string | null;
-    // The record names the folder, so that `@run:task_dir` and `@run:branch_name` have it.
-    const dirName = resumed ? resumed.dir_name : slug ? `${quickId as string}-${slug}` : null;
-    if (dirName !== null && run.steps['task_dir_name'] !== dirName) run.store('task_dir_name', dirName);
     // The facts can refuse the project, so they come before the folder is made.
     Object.assign(result, runFacts(ctx, taskDir ?? (result['quick_dir'] as string)));
     if (!resumed && taskDir !== null) platformEnsureDir(taskDir);
@@ -1872,6 +1873,13 @@ function cmdInitQuick(
       result['resume_stage'] = !has_plan ? 'unplanned'
         : has_summary ? (state_row ? 'done' : 'record')
         : plan_runnable ? 'execute' : 'unrunnable';
+    }
+    // Stored after every refusal. The record names the folder and the branch, so that `@run:task_dir` and
+    // `@run:branch_name` have them.
+    const dirName = resumed ? resumed.dir_name : slug ? `${quickId as string}-${slug}` : null;
+    if (dirName !== null && run.steps['task_dir_name'] !== dirName) {
+      if (quickBranchName !== null) run.store('branch_name', quickBranchName);
+      run.store('task_dir_name', dirName);
     }
   }
 

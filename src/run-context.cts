@@ -30,12 +30,7 @@ import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: quick-batch.cjs is an export= CommonJS module
 import quickBatch = require('./quick-batch.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: quick-resume.cjs is an export= CommonJS module
-import quickResume = require('./quick-resume.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: config-loader.cjs is an export= CommonJS module
-import configLoader = require('./config-loader.cjs');
 
-const { loadConfig } = configLoader;
 const { ERROR_REASON } = io;
 const { planningDir, planningRoot, planningPaths, withConfigFileLock } = planningWorkspace;
 const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
@@ -131,7 +126,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--full': { ...SWITCH('full'), implies: ['--discuss', '--research', '--validate'] },
       '--text': SWITCH('text'),
     },
-    steps: { task_text: null, task_dir_name: PHASE_RE },
+    steps: { task_text: null, task_dir_name: PHASE_RE, branch_name: null },
     project: 'required',
     command: 'quick',
   },
@@ -791,16 +786,6 @@ function scopeOf(ctx: ProjectContext, record: RunRecord): string | null {
 const quickDirOf = (ctx: ProjectContext, record: RunRecord): string =>
   toPosix(path.join(planningDir(ctx, scopeOf(ctx, record)), 'quick'));
 
-/** The branch of the run's quick task, or null when there is no task folder or no template. */
-function branchNameOf(ctx: ProjectContext, record: RunRecord): string | null {
-  const task = record.workflow === 'quick' ? quickResume.splitTaskDirName(record.steps['task_dir_name'] ?? '') : null;
-  if (task === null) return null;
-  const template: unknown = loadConfig(ctx, { persist: false }).quick_branch_template;
-  return typeof template === 'string' && template !== ''
-    ? quickResume.quickBranchName(template, task.id_prefix, task.slug)
-    : null;
-}
-
 /** `null`: the run has no such value, and `@run:` of it is refused. */
 const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string | null>> = Object.freeze({
   planning_root: (ctx, record) => toPosix(planningDir(ctx, record.workstream)),
@@ -812,7 +797,6 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
     const name = record.workflow === 'quick' ? record.steps['task_dir_name'] : undefined;
     return name === undefined ? null : `${quickDirOf(ctx, record)}/${name}`;
   },
-  branch_name: branchNameOf,
   phase_padded: paddedPhase,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
@@ -847,13 +831,14 @@ function valueOf(ctx: ProjectContext, loaded: LoadedRun, key: string): Result<st
 
 function allValues(ctx: ProjectContext, loaded: LoadedRun): Result<{ values: Values; derived: Record<string, string> }> {
   const derived: Record<string, string> = {};
-  for (const key of [...Object.keys(DERIVED), 'phase_dir']) {
+  for (const [key, compute] of Object.entries(DERIVED)) {
+    const value = compute(ctx, loaded.record);
     // A value that this run does not have is left out.
-    if (Object.hasOwn(DERIVED, key) && DERIVED[key](ctx, loaded.record) === null) continue;
-    const value = valueOf(ctx, loaded, key);
-    if (!value.ok) return value;
-    derived[key] = String(value.value);
+    if (value !== null) derived[key] = value;
   }
+  const phaseDir = valueOf(ctx, loaded, 'phase_dir');
+  if (!phaseDir.ok) return phaseDir;
+  derived['phase_dir'] = String(phaseDir.value);
   return good({ values: { ...loaded.record.values, ...loaded.record.steps }, derived });
 }
 

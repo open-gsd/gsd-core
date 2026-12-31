@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 353,
+  "count": 354,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -20,7 +20,7 @@
     "RAW-STATE-WRITE": 5,
     "RELEASE-NOTES": 31,
     "RULESET": 62,
-    "RUN_CONTEXT": 4,
+    "RUN_CONTEXT": 5,
     "SEAM": 68,
     "SESSION": 9,
     "WAVE": 5,
@@ -1281,7 +1281,12 @@
     {
       "id": "RUN_CONTEXT.quick-derived",
       "klass": "RUN_CONTEXT",
-      "value": "quick_dir,quick_batches_dir,task_dir,branch_name,state_path; computed at each read, never stored (ADR-7874 D3)"
+      "value": "quick_dir,quick_batches_dir,task_dir,state_path; computed at each read, never stored (ADR-7874 D3)"
+    },
+    {
+      "id": "RUN_CONTEXT.quick-stored",
+      "klass": "RUN_CONTEXT",
+      "value": "task_dir_name,branch_name; init.quick stores both once, so a template change does not move the branch of a run"
     },
     {
       "id": "RUN_CONTEXT.reference",

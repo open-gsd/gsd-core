@@ -191,7 +191,8 @@ Module owning the run of a workflow (ADR-7874 D1 to D4, #7877; `src/run-context.
 `SEAM.run-context.owns=the argument grammar, run record, derived values and resume command of a workflow run (src/run-context.cts, ADR-7874 D1-D4)`
 `SEAM.run-context.enforced-by=test:tests/run-context.test.cjs`
 `RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,fast,quick-batch`
-`RUN_CONTEXT.quick-derived=quick_dir,quick_batches_dir,task_dir,branch_name,state_path; computed at each read, never stored (ADR-7874 D3)`
+`RUN_CONTEXT.quick-derived=quick_dir,quick_batches_dir,task_dir,state_path; computed at each read, never stored (ADR-7874 D3)`
+`RUN_CONTEXT.quick-stored=task_dir_name,branch_name; init.quick stores both once, so a template change does not move the branch of a run`
 `SEAM.dispatch-gate.owns=check dispatch-gate, the one dispatch verdict of quick and quick-batch; a record that is not saved, for the run or for the phase, blocks (src/dispatch-isolation.cts decideDispatchGate)`
 `SEAM.dispatch-gate.enforced-by=test:tests/quick-run-verbs.process.test.cjs`
 `SEAM.run-git-verbs.owns=git work-branch, commit-changes and commit-plan (src/git-base-branch.cts); each takes the ProjectContext and acts on its worktree; a default branch that is not a branch name is refused`
