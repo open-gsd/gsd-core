@@ -1467,15 +1467,15 @@ The bash block executes whatever the sentence above it says. Write the check in 
 the form `gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md` already uses:
 
 ```bash
-COMMIT_DOCS=$(gsd_run query config-get commit_docs 2>/dev/null || echo "true")
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw) || exit
 if [ "$COMMIT_DOCS" != "false" ]; then
   git add "${ARTIFACT}"
 fi
 ```
 
-Both polarities are accepted (`!= "false"` and `= "true"`). The `|| echo "true"` fallback is
-deliberate: a tooling failure must fail *open*, or a broken `gsd-tools` silently stops committing
-planning docs for someone who wants them.
+Both polarities are accepted (`!= "false"` and `= "true"`). `--default true` gives the value for a
+project that did not set the key. `|| exit` stops the block when the call fails, so a broken tool
+does not decide for the user.
 
 Three consequences worth knowing before you edit shipped content:
 
@@ -1508,6 +1508,30 @@ lines. The scan also only models `git add` and `git commit -a`/`--all` as stagin
 does not recognize `git stash`, `git rm --cached`, `git restore --staged`, or
 `git update-index --add`, any of which can also move `.planning/` content into a state a later
 commit picks up.
+
+### Every `gsd_run` and `gsd_exec` call in shipped content must stop its block when it fails
+
+A missing launcher, a missing verb or a damaged settings file must not read as a normal answer
+(#7876). `scripts/static-checks/text-contracts/gsd-call-failure.cjs` reads each shell fence and
+reports a call that hides its failure. The check has no baseline and no allowlist.
+
+| The call | Write it like this |
+|---|---|
+| reads a value | `X=$(gsd_run query <verb> …) \|\| exit` |
+| reads a setting | `X=$(gsd_run query config-get <key> --default <value> --raw) \|\| exit` |
+| has a command after it | `gsd_run query <verb> … \|\| exit` |
+| is the last command of the block | `gsd_run query <verb> …` |
+| is optional | `gsd_run query <verb> … \|\| echo "<what> failed; the step goes on without it" >&2` |
+
+- Do not send the error text to `/dev/null`. The message tells the user what to repair.
+- Do not put a normal answer in the place of a failed call, as `|| echo "true"` does.
+- A block can continue with a value that names the failure, for example `|| STATE=unknown`. The text
+  after the block must then treat that value differently from each normal answer.
+- A pipe, `local X=$(…)` and `[ "$(…)" ]` lose the status. Give the call an assignment of its own.
+- In a function that runs inside `$( )`, `exit` ends only the subshell. The outer assignment also
+  needs `|| exit`.
+- `--pick` takes no default. When a field can be absent, use a call that answers the absence with
+  status 0, for example `init.phase-op --pick phase_name`.
 
 ### How to fix a `lint-shipped-contract` finding
 

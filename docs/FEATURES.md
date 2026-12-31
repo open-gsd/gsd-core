@@ -4335,7 +4335,7 @@ Once `--pick` exits non-zero on absence, that premise is false and the
 shape the detector forbade becomes the *correct* idiom — so Detector A was
 retired rather than kept. Detector B (the unrelated `cat`/`ls`-over-a-glob
 nullglob hazard) is untouched. See
-[Resolve unreachable-guard findings, Shape A](how-to/resolve-unreachable-guard-findings.md#shape-a---pick-with-an--echo-fallback-resolved-upstream-3884).
+[Resolve unreachable-guard findings, Shape A](how-to/resolve-unreachable-guard-findings.md#shape-a---pick-with-an--echo-fallback-a-finding-of-another-check-7876).
 
 **Known limits:**
 - A value token beginning with `--` still cannot be passed to a declared
