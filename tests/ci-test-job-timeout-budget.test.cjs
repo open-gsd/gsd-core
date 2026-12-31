@@ -51,20 +51,15 @@ function loadWorkflow(name) {
 const HEADROOM_FACTOR = 1.5;
 
 /**
- * #8081: the measured runs of the full Ubuntu lane with its current shard count.
- * `runs` holds three entries `{ id, slowestSeconds }`: the GitHub run id and the
- * job time of the slowest shard of that run, all on `commit`.
+ * #8081: the runs of the current shard count, `{ id, slowestSeconds }` on `commit`.
+ * The first three runs on the commit count. Only these three were started and
+ * none was dropped; the Ubuntu lane of each was complete, macOS and Windows jobs
+ * were still in progress. A miss is not replaced, it stays in the `test` entry of
+ * LANE_COSTS as history. A change of the shard count empties the record.
  *
- * Which runs count: the first three runs on the commit. Only these three were
- * started and none was dropped. The Ubuntu lane of each run was complete; macOS
- * and Windows jobs of the runs were still in progress when this was written. A
- * run that misses the limit is not replaced: the miss stays in the `test` entry
- * of LANE_COSTS as history. A change of the shard count empties the record.
- *
- * The margin is thin: 15 s in the slowest run (1,141 of 1,156 s). The model said
- * at most 997 s for the slowest shard (940 to 997 s for the seven), so the real
- * maximum was 144 s above it. The error of about 75 s that was given for the
- * model is too low. Do not use it: a change of the layout needs measured runs.
+ * The margin is 15 s in the slowest run (1,141 of 1,156 s). The model said 940
+ * to 997 s, so the real maximum was 144 s above it: the model error of about
+ * 75 s is too low. A change of the layout needs measured runs.
  */
 const SHARD_RECORD = {
   shards: 7,
