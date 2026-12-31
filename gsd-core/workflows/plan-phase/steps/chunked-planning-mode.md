@@ -27,7 +27,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 ```bash
 : "${GSD_WS?}"
 CHUNKED_PARALLEL_CFG=$(gsd_run query config-get planning.chunked_parallel --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "1")
+DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 CHUNKED_PARALLEL=false
 if [[ "$CHUNKED_PARALLEL_CFG" == "true" ]] && [[ "${DISPATCH_CAPACITY:-1}" -gt 1 ]] 2>/dev/null; then
   CHUNKED_PARALLEL=true

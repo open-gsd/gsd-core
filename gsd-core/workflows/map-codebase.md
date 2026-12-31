@@ -532,7 +532,7 @@ If yes:
 ```bash
 : "${GSD_WS?}"
 INSTRUCTION_FILE="<instruction file>"
-gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 gsd_run query commit "docs: refresh project instruction file" --files "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 

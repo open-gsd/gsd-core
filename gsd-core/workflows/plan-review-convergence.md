@@ -104,14 +104,14 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # Reviewer flags are DERIVED from the declared lane roster (#2800/#2272), never hand-listed.
 # Three surfaces used to enumerate them independently and had drifted: --coderabbit was missing
 # from all three, --qwen/--cursor/--kimi-code from this one, and the old unanchored
 # `grep -q '\-\-agy'` matched INSIDE --antigravity, appending both for one user flag.
 # `--all` is a selection control, not a lane, so it stays literal.
 REVIEWER_FLAGS=""
-for REVIEW_FLAG in $(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) --all; do
+LANE_FLAGS=$(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+for REVIEW_FLAG in $(printf '%s\n' "$LANE_FLAGS") --all; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
     REVIEWER_FLAGS="$REVIEWER_FLAGS $REVIEW_FLAG"
   fi
@@ -221,7 +221,8 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" | jq -r '.plan_count_all // 0')
+FOUND_JSON=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
+PLAN_COUNT=$(printf '%s' "$FOUND_JSON" | jq -r '.plan_count_all // 0')
 ```
 
 If PLAN_COUNT == 0: Error — initial planning failed. Exit.
@@ -474,8 +475,11 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} | jq -r '.plan_count // 0')
-PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name) || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name)
+FOUND_JSON=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+LIVE_PLAN_COUNT=$(printf '%s' "$FOUND_JSON" | jq -r '.plan_count // 0')
+ROADMAP_JSON=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
+PHASE_NAME=$(printf '%s' "$ROADMAP_JSON" | jq -r '.phase_name // empty')
+[ -n "$PHASE_NAME" ] || PHASE_NAME=$(printf '%s' "$FOUND_JSON" | jq -r '.phase_name // empty')
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${PHASE_NAME}" --plans "${LIVE_PLAN_COUNT}"
 ```
 

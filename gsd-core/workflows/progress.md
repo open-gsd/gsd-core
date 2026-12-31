@@ -170,7 +170,7 @@ CONTEXT: [✓ if has_context | - if not]
 (Only show this section if count > 0; suppressed when ledger is empty or absent)
 
 ```bash
-WINDOWS_STATUS=$(gsd_run windows status --raw 2>/dev/null || echo '')
+WINDOWS_STATUS=$(gsd_run windows status --raw) || exit
 WINDOWS_OPEN=$(printf '%s' "$WINDOWS_STATUS" | jq -r '.ledger.open_count // 0' 2>/dev/null || echo 0)
 WINDOWS_WAIVED=$(printf '%s' "$WINDOWS_STATUS" | jq -r '.ledger.waived_count // 0' 2>/dev/null || echo 0)
 ```
@@ -260,7 +260,7 @@ excluded) and its completion state from `phase-plan-index`. A SUMMARY file is no
 : "${GSD_WS?}"
 PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 X=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || { echo "phase-plan-index failed: see the error above." >&2; PHASE_STATE=unknown; }
 echo "$PHASE_STATE"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"

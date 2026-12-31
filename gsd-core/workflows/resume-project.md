@@ -87,10 +87,10 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1"; else gsd_run state sessions --pick "$1"; fi; }
-SESSION_ID=$(_gsd_sess session_id)
-ROLE_ID=$(_gsd_sess role_id)
-OWN=$(_gsd_sess own_handoff)
+_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1" || exit; else gsd_run state sessions --pick "$1" || exit; fi; }
+SESSION_ID=$(_gsd_sess session_id) || exit
+ROLE_ID=$(_gsd_sess role_id) || exit
+OWN=$(_gsd_sess own_handoff) || exit
 HANDOFF=""
 case "$OWN" in
   HANDOFF.latest.*.json)
@@ -346,21 +346,21 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1"; else gsd_run state sessions --pick "$1"; fi; }
+_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1" || exit; else gsd_run state sessions --pick "$1" || exit; fi; }
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-SESSION_ID=$(_gsd_sess session_id)
-ROLE_ID=$(_gsd_sess role_id)
-OWN=$(_gsd_sess own_handoff)
-CONTINUE_NAME=$(_gsd_sess pause_files.continue_here)
+SESSION_ID=$(_gsd_sess session_id) || exit
+ROLE_ID=$(_gsd_sess role_id) || exit
+OWN=$(_gsd_sess own_handoff) || exit
+CONTINUE_NAME=$(_gsd_sess pause_files.continue_here) || exit
 CONSUMED=()
 OWNED=""
 if [ -n "$OWN" ]; then
   OWNED=1
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   else
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
   if [ ! -e ".planning/$OWN" ]; then
     # A claimed file was only ever a rename of the committed role slot: record the slot's deletion, not the untracked claim.
@@ -372,9 +372,9 @@ elif [ -z "$SESSION_ID" ] && [ -f .planning/HANDOFF.json ]; then
 elif [ -n "$SESSION_ID" ]; then
   # Nothing of this session's to consume (a checkpoint-only resume): record the resume, remove nothing.
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   else
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
 fi
 # The unkeyed continue-here name is shared by every session without a role: keep it while another such session's handoff remains.

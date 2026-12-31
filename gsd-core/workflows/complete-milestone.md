@@ -157,8 +157,12 @@ If user selects "Proceed anyway": set `closeout_type=override_closeout`; note in
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
+SAVED_SETTINGS=$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+if [ -f "$SAVED_SETTINGS" ]; then
+  gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
+else
+  echo "No saved settings for this project: the defaults apply."
+fi
 ```
 
 </config-check>
@@ -231,7 +235,7 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 : "${PLANNING_ROOT:?}"
 for summary in "${PLANNING_ROOT}"/phases/*-*/*-SUMMARY.md; do
   [ -e "$summary" ] || continue
-  gsd_run query summary-extract "$summary" --fields one_liner --pick one_liner
+  gsd_run query summary-extract "$summary" --fields one_liner --pick one_liner || exit
 done
 ```
 

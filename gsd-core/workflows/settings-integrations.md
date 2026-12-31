@@ -51,7 +51,7 @@ Ensure config exists and resolve the active config path (flat vs workstream, #22
 ```bash
 : "${GSD_WS?}"
 RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
   GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})" || exit
 fi
@@ -139,9 +139,9 @@ descriptions or confirmation text. Write the value via:
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query config-set brave_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}     # masked in output
-gsd_run query config-set firecrawl "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}        # masked in output
-gsd_run query config-set exa_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}       # masked in output
+gsd_run query config-set brave_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }} || exit     # masked in output
+gsd_run query config-set firecrawl "<value>" ${GSD_WS:+--ws=${GSD_WS##* }} || exit        # masked in output
+gsd_run query config-set exa_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }} || exit       # masked in output
 gsd_run query config-set search_gitignored "<true|false>" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 

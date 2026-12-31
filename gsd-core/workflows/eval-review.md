@@ -40,7 +40,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-AUDITOR_MODEL=$(gsd_run query resolve-model gsd-eval-auditor ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
+AUDITOR_MODEL=$(gsd_run query resolve-model gsd-eval-auditor ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
 AGENT_SKILLS_AUDITOR=$(gsd_run query agent-skills gsd-eval-auditor ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 

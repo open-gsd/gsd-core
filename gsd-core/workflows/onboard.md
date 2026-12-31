@@ -12,8 +12,8 @@ Parse `$ARGUMENTS`:
 Run the projection from the runtime root:
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-_GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-$(gsd_run query project-context --raw 2>/dev/null || pwd)}}"
+_GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-}}"
+[ -n "$_GSD_RUNTIME_ROOT" ] || _GSD_RUNTIME_ROOT=$(gsd_run query project-context --raw) || exit
 # If --fast was parsed from $ARGUMENTS:
 INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --fast --raw) || exit
 # Otherwise:

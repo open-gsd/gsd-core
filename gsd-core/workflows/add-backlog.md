@@ -60,7 +60,6 @@ Plans:
 Apply the `project_code` prefix, read by the block below, so the backlog directory name is consistent with all other phase-creation paths:
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 : "${GSD_WS?}"
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -69,7 +68,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw) || exit
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-PROJECT_CODE=$(gsd_run query config-get project_code --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+PROJECT_CODE=$(gsd_run query config-get project_code --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 PREFIX=$([ -n "$PROJECT_CODE" ] && echo "${PROJECT_CODE}-" || echo "")
 PHASE_DIR="${PLANNING_ROOT}/phases/${PREFIX}${NEXT}-${SLUG}"
 mkdir -p "${PHASE_DIR}"

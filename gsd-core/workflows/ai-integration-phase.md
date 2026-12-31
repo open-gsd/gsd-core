@@ -48,10 +48,10 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Resolve agent models:
 ```bash
 : "${GSD_WS?}"
-SELECTOR_MODEL=$(gsd_run query resolve-model gsd-framework-selector ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
-RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ai-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
-DOMAIN_MODEL=$(gsd_run query resolve-model gsd-domain-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
-PLANNER_MODEL=$(gsd_run query resolve-model gsd-eval-planner ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
+SELECTOR_MODEL=$(gsd_run query resolve-model gsd-framework-selector ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
+RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ai-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
+DOMAIN_MODEL=$(gsd_run query resolve-model gsd-domain-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
+PLANNER_MODEL=$(gsd_run query resolve-model gsd-eval-planner ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
 ```
 
 <!-- #2517 model-omit-on-inherit -->

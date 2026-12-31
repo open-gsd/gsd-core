@@ -172,7 +172,7 @@ shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 for summary in "${PHASE_DIR:?}"/*-SUMMARY.md; do
   [ -e "$summary" ] || continue
-  gsd_run query summary-extract "$summary" --fields requirements_completed --pick requirements_completed
+  gsd_run query summary-extract "$summary" --fields requirements_completed --pick requirements_completed || exit
 done
 ```
 

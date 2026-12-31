@@ -213,8 +213,12 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
+: "${PLANNING_ROOT:?}"
+OUTGOING_MILESTONE=""
+if [ -f "${PLANNING_ROOT}/STATE.md" ]; then
+  OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+fi
 printf '%s' "$OUTGOING_MILESTONE" > .planning/.gsd-outgoing-milestone 2>/dev/null || true
 echo "Outgoing milestone (phase history archives under THIS version in step 6): ${OUTGOING_MILESTONE:-<unknown>}"
 gsd_run query state.milestone-switch --milestone "v[X.Y]" --name "[Name]" ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -261,9 +265,9 @@ shell:
 : "${GSD_WS?}"
 OUTGOING_MILESTONE=$(cat .planning/.gsd-outgoing-milestone 2>/dev/null || true)
 if [ -n "$OUTGOING_MILESTONE" ]; then
-  gsd_run query phases.clear --confirm --archive-version "$OUTGOING_MILESTONE" ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query phases.clear --confirm --archive-version "$OUTGOING_MILESTONE" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 else
-  gsd_run query phases.clear --confirm ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query phases.clear --confirm ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 fi
 rm -f .planning/.gsd-outgoing-milestone 2>/dev/null || true
 ```

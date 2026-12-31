@@ -61,11 +61,11 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1"; else gsd_run state sessions --pick "$1"; fi; }
-SESSION_ID=$(_gsd_sess session_id)
-ROLE_ID=$(_gsd_sess role_id)
-HANDOFF_FILE=$(_gsd_sess pause_files.handoff)
-CONTINUE_NAME=$(_gsd_sess pause_files.continue_here)
+_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1" || exit; else gsd_run state sessions --pick "$1" || exit; fi; }
+SESSION_ID=$(_gsd_sess session_id) || exit
+ROLE_ID=$(_gsd_sess role_id) || exit
+HANDOFF_FILE=$(_gsd_sess pause_files.handoff) || exit
+CONTINUE_NAME=$(_gsd_sess pause_files.continue_here) || exit
 echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FILE} continue_here=${CONTINUE_NAME}"
 ```
 
@@ -94,7 +94,7 @@ if [ "$AP_KEEP" = yes ]; then AP_MODE=keep-session; fi
 if [ "$AP_REQUEST" = yes ] && [ "$AP_KEEP" = yes ]; then
   echo "autopause=conflict"
 else
-  AP_ROOT=$(gsd_run query project-context --raw 2>/dev/null) || AP_ROOT=""
+  AP_ROOT=$(gsd_run query project-context --raw) || { echo "project-context failed: the autopause step goes on without it, in the current directory." >&2; AP_ROOT_ERROR=1; }
   [ -n "$AP_ROOT" ] || AP_ROOT=$PWD
   # gsd-resolve-lib begin gsd-pause-hook.js (#7875): the hook of the install beside gsd_run, never one of the current directory (ADR-7874 D7)
   _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
@@ -331,12 +331,13 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 STATE_FILE=""
 if [ -f "${PLANNING_ROOT}/STATE.md" ]; then
   if [ -n "$SESSION_ID" ] && [ -n "$ROLE" ]; then
-    gsd_run state record-session --stopped-at "$STOPPED" --session "$SESSION_ID" --role "$ROLE" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null && STATE_FILE="${PLANNING_ROOT#"$PWD"/}/STATE.md"
+    gsd_run state record-session --stopped-at "$STOPPED" --session "$SESSION_ID" --role "$ROLE" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   elif [ -n "$SESSION_ID" ]; then
-    gsd_run state record-session --stopped-at "$STOPPED" --session "$SESSION_ID" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null && STATE_FILE="${PLANNING_ROOT#"$PWD"/}/STATE.md"
+    gsd_run state record-session --stopped-at "$STOPPED" --session "$SESSION_ID" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   else
-    gsd_run state record-session --stopped-at "$STOPPED" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null && STATE_FILE="${PLANNING_ROOT#"$PWD"/}/STATE.md"
+    gsd_run state record-session --stopped-at "$STOPPED" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
+  STATE_FILE="${PLANNING_ROOT#"$PWD"/}/STATE.md"
 fi
 echo "state_file=${STATE_FILE:-none}"
 ```

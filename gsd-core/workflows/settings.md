@@ -16,7 +16,7 @@ Ensure config exists and load current state:
 ```bash
 : "${GSD_WS?}"
 RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 INIT=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # `state.load` returns STATE frontmatter JSON from the SDK — it does not include `config_path`. Orchestrators may set `GSD_CONFIG_PATH` from init phase-op JSON; otherwise resolve the same path gsd-tools uses for flat vs active workstream (#2282).
@@ -97,7 +97,7 @@ internal resolution error — to `none` and exits 0, so `INSPECTED_RESOLVED=fals
 
 ```bash
 : "${GSD_WS?}"
-_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
+_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 _ISOLATION_RC=$?
 if [ $_ISOLATION_RC -ne 0 ] || [ -z "$_INSPECTED_RAW" ]; then
   INSPECTED_ISOLATION=none
@@ -110,7 +110,7 @@ case "$INSPECTED_ISOLATION" in
   harness-worktree|orchestrator-worktree|none) ;;
   *) INSPECTED_ISOLATION=none; INSPECTED_RESOLVED=false ;;   # out of vocabulary is not a verdict either
 esac
-USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
+USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Use AskUserQuestion with current values pre-selected. Questions are grouped into six visual sections; the first question in each section carries the section-denoting `header` field (AskUserQuestion renders abbreviated section tags for grouping, max 12 chars).

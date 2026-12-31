@@ -96,7 +96,7 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 : "${PLANNING_ROOT:?}"
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-PLAN.md 2>/dev/null || true) | sort
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-SUMMARY.md 2>/dev/null || true) | sort
-PHASE_STATE=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+PHASE_STATE=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || { echo "phase-plan-index failed: see the error above." >&2; PHASE_STATE=unknown; }
 echo "$PHASE_STATE"
 ```
 
@@ -111,8 +111,12 @@ echo "$PHASE_STATE"
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
+SAVED_SETTINGS=$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+if [ -f "$SAVED_SETTINGS" ]; then
+  gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
+else
+  echo "No saved settings for this project: the defaults apply."
+fi
 ```
 
 </config-check>
@@ -664,7 +668,7 @@ Do NOT auto-invoke any further slash commands.
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version) || exit
 ```
 

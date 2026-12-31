@@ -75,7 +75,8 @@ For each phase directory in `{planning_root}/phases/*/`:
 : "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
+SAVED_SETTINGS=$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+[ ! -f "$SAVED_SETTINGS" ] || gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 ls "${PLANNING_ROOT}"/phases/*/
 ```
 

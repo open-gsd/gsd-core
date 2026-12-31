@@ -106,7 +106,7 @@ internally-fail-closed `none` alike. Distinguishing those two would need the ver
 provenance, which is out of scope here.
 
 ```bash
-_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw 2>/dev/null)
+_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw)
 _ISOLATION_RC=$?
 if [ $_ISOLATION_RC -ne 0 ] || [ -z "$_INSPECTED_RAW" ]; then
   INSPECTED_ISOLATION=none
@@ -120,7 +120,7 @@ case "$INSPECTED_ISOLATION" in
   *) INSPECTED_ISOLATION=none; INSPECTED_RESOLVED=false ;;   # out of vocabulary is not a verdict either
 esac
 
-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)
+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default "" --raw) || exit
 if [ "$INSPECTED_ISOLATION" = "none" ] && [ -n "$USE_WORKTREES" ] && [ "$USE_WORKTREES" != "false" ]; then
   if [ "$INSPECTED_RESOLVED" = "true" ]; then
     echo "W025: the project config sets workflow.use_worktrees to a non-false value, but this runtime has no usable executor-isolation primitive — dispatch.isolation resolves to none, declared as none, or fail-closed because the capability could not be determined — so /gsd:execute-phase and /gsd:quick will fail closed. Fix: run /gsd:settings and answer No to Worktrees, or the user can edit the project config (or the active workstream's config.json when one is active) to set workflow.use_worktrees: false. Set it explicitly rather than deleting the key — an absent key resolves to false only on an emit whose default was stamped to false, and to true otherwise."

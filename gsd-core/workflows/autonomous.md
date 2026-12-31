@@ -97,7 +97,8 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # Lane flags come from the declared roster (#2800/#2272); --all and --text are not lanes.
 CONVERGENCE_ARGS=""
 : "${GSD_WS?}"
-for REVIEW_FLAG in $(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) --all --text; do
+LANE_FLAGS=$(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+for REVIEW_FLAG in $(printf '%s\n' "$LANE_FLAGS") --all --text; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
     CONVERGENCE_ARGS="${CONVERGENCE_ARGS} ${REVIEW_FLAG}"
   fi
@@ -279,7 +280,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-phase_dir=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM} --pick phase_dir)
+phase_dir=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM} --pick phase_dir) || exit
 (shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
 [ -z "$phase_dir" ] || for f in "${phase_dir}"/*-CONTEXT-DRAFT.md; do [ ! -e "$f" ] || echo "$f"; done)
 ```
@@ -357,8 +358,7 @@ Read and execute: `$HOME/.claude/gsd-core/references/autonomous-ui-design-contra
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 - **If `FLATTEN` is `false`:** Dispatch plan as a background agent to keep the main context lean. While plan runs, the workflow can immediately start discussing the next phase (see step 4).
@@ -413,8 +413,7 @@ When execute-phase returns here, apply 3a's execute-phase stop rule: if it stopp
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 - **If `FLATTEN` is `false`:** Dispatch execute as a background agent:
@@ -484,7 +483,7 @@ VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status $
 
 If `PHASE_DIR` is absent, re-fetch `init.phase-op ${PHASE_NUM}` and parse `phase_dir`.
 
-If `VERIFY_ERROR` is set, handle_blocker with the error printed above — the report's `status` is outside the closed set (#5118); never read it as "no results".
+If `VERIFY_ERROR` is set, handle_blocker with the error printed above. The call failed, for example on a report `status` outside the closed set (#5118). Never read it as "no results".
 
 **If `passed`:**
 

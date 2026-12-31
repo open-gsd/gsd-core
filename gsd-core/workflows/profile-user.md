@@ -131,8 +131,10 @@ Display: "◆ Scanning sessions..."
 
 Run session scan:
 ```bash
-SCAN_RESULT=$(gsd_run query scan-sessions --json 2>/dev/null)
+SCAN_RESULT=$(gsd_run query scan-sessions --json) || exit
 ```
+
+A machine with no session history makes the command fail with `No Claude Code sessions found`. On exactly that message, display "No sessions found. Switching to questionnaire." and jump to step 4b. On any other failure, stop and report the error.
 
 Parse the JSON output to get session count and project count.
 
@@ -151,8 +153,10 @@ Display: "◆ Sampling messages..."
 
 Run profile sampling:
 ```bash
-SAMPLE_RESULT=$(gsd_run query profile-sample --json 2>/dev/null)
+SAMPLE_RESULT=$(gsd_run query profile-sample --json) || exit
 ```
+
+On a failure with `No Claude Code sessions found`, display "No sessions found. Switching to questionnaire." and jump to step 4b. On any other failure, stop and report the error.
 
 Parse the JSON output to get the temp directory path and message count.
 
