@@ -25,6 +25,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, homeSandboxEnv, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
+const { runGit } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
   SENTINEL_STALE_MS, AGED_NONE_MAX_MS, SENTINEL_RELATIVE_PATH, KEYED_SENTINEL_DIR, isSafeSentinelKey,
@@ -74,12 +75,29 @@ function withoutFlag(argv, flag) {
   return [...argv.slice(0, i), ...argv.slice(i + 2)];
 }
 
-/** A claude-runtime project that opts out of worktrees, so the gate records `none` at WRITTEN_AT. */
+/** Put HEAD one commit ahead of `origin/HEAD`, so a worktree would fork off another commit. */
+function divergeFromForkBase(project) {
+  for (const args of [
+    ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+    ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'],
+    ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false',
+      'commit', '-q', '--allow-empty', '-m', 'ahead of the fork base'],
+  ]) {
+    const result = runGit(args, { cwd: project });
+    assert.equal(result.exitCode, 0, result.stderr);
+  }
+}
+
+/**
+ * A claude-runtime project that uses worktrees, with HEAD ahead of the fork base: the gate records `none` at
+ * WRITTEN_AT. The config still resolves `harness-worktree`, so a dispatch that the record does not govern is
+ * refused. With `workflow.use_worktrees: false` the hooks allow every dispatch from the config alone.
+ */
 function withRecord({ args }, fn) {
   const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
   try {
-    fs.writeFileSync(path.join(project, '.planning', 'config.json'),
-      JSON.stringify({ runtime: 'claude', workflow: { use_worktrees: false } }));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+    divergeFromForkBase(project);
     const env = { ...homeSandboxEnv(project), GSD_TEST_MODE: '1', GSD_NOW_MS: String(WRITTEN_AT) };
     // #7888: the gate call names the run of the command and files of its task folder, so the run is
     // started and its task made as quick.md does before the gate (`run start`, then `init.quick`).
@@ -90,6 +108,8 @@ function withRecord({ args }, fn) {
     assert.ok(init.success, init.error);
     const r = runGsdTools(args.map((word) => (word === '{run}' ? run : word)), project, env);
     assert.ok(r.success, r.error);
+    const verdict = JSON.parse(r.output);
+    assert.deepEqual([verdict.isolation, verdict.reason], ['none', 'head-diverged-from-fork'], r.output);
     return fn(project);
   } finally {
     cleanup(project);
