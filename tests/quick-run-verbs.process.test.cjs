@@ -469,7 +469,7 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
 
   test('plan_in_commit: a plan that git ignores is left out of the commit', (t) => {
     const project = gateFixture(t);
-    // A rule for the whole planning folder turns commit_docs off, so this one names a folder below it.
+    // Without an explicit value, a rule for the whole planning folder turns commit_docs off, so this one names a folder below it.
     fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/quick/\n');
     writeFile(project, PLAN);
     writeFile(project, '.planning/quick/261021-abc-CONTEXT.md');
@@ -618,11 +618,17 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     assert.equal(out.ok && out.value.committed, true, JSON.stringify(out));
   });
 
-  // A tracked plan is committed although an ignore rule matches it, as in the release for a file pattern.
-  for (const [rule, ignores] of [['folder', '.planning/quick/\n'], ['file pattern', '*-PLAN.md\n']]) {
+  // A tracked plan is committed although an ignore rule matches it, as in the release for a file pattern. A rule for
+  // the whole planning folder does that only with an explicit commit_docs: without an explicit value it turns it off.
+  const ignoreRules = [
+    ['folder', '.planning/quick/\n', {}],
+    ['file pattern', '*-PLAN.md\n', {}],
+    ['planning folder, with commit_docs true,', '.planning/\n', { commit_docs: true }],
+  ];
+  for (const [rule, ignores, more] of ignoreRules) {
     for (const state of ['unchanged', 'changed', 'staged']) {
       test(`a tracked plan that an ignored ${rule} matches, ${state}: HEAD holds it after the call`, (t) => {
-        const project = gateFixture(t);
+        const project = gateFixture(t, { runtime: 'claude', ...more });
         const first = headOf(project);
         commitPlanFile(project);
         fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), ignores);
@@ -641,7 +647,7 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     }
 
     test(`an untracked plan that an ignored ${rule} matches is left out`, (t) => {
-      const project = gateFixture(t);
+      const project = gateFixture(t, { runtime: 'claude', ...more });
       fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), ignores);
       writeFile(project, PLAN);
       const head = headOf(project);
@@ -650,7 +656,7 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     });
   }
 
-  test('an ignored planning folder turns commit_docs off: a changed tracked plan is not committed', (t) => {
+  test('without an explicit value an ignored planning folder turns commit_docs off: a changed tracked plan is not committed', (t) => {
     const project = gateFixture(t);
     commitPlanFile(project);
     fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/\n');

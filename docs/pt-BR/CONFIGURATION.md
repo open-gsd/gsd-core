@@ -366,7 +366,7 @@ Se nenhum corresponder, o diretório inicial é retornado sem alteração. `--pr
 
 ### Detecção Automática
 
-Se `.planning/` estiver em `.gitignore`, `commit_docs` é automaticamente `false` independentemente do config.json. Isso evita erros do git.
+Se `.planning/` estiver em `.gitignore` e o config.json não definir um valor explícito, `commit_docs` é automaticamente `false`. Um valor explícito tem prioridade. Com qualquer um dos valores, `gsd-tools commit` não faz commit de arquivos de planejamento ignorados.
 
 ---
 

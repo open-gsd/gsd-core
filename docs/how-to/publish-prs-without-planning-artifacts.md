@@ -18,9 +18,9 @@ gsd-tools config-set planning.commit_docs true
 ```
 
 This is already the default. Set it explicitly if someone previously turned it off, or if
-`.planning/` is listed in `.gitignore` — a gitignored `.planning/` auto-resolves `commit_docs` to
-`false` no matter what `config.json` says, and `planning.pr_strict` cannot filter what was never
-committed.
+`.planning/` is listed in `.gitignore`. Without an explicit value, a gitignored `.planning/`
+auto-resolves `commit_docs` to `false`. With either value, `gsd-tools commit` does not commit ignored
+planning files, and `planning.pr_strict` cannot filter what was never committed.
 
 If `.planning/` is currently in `.gitignore`, remove that line before continuing.
 

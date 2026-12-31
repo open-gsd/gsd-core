@@ -366,7 +366,7 @@ API 密钥字段接受字符串值（密钥本身）。也可以设置为哨兵�
 
 ### 自动检测
 
-如果 `.planning/` 在 `.gitignore` 中，则 `commit_docs` 自动为 `false`，无论 config.json 如何设置。这可防止 git 错误。
+如果 `.planning/` 在 `.gitignore` 中且 config.json 未设置显式值，则 `commit_docs` 自动为 `false`。显式值优先。无论取哪个值，`gsd-tools commit` 都不会提交被忽略的规划文件。
 
 ---
 

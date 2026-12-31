@@ -120,7 +120,7 @@ GSD는 프로젝트 설정을 `.planning/config.json`에 저장합니다. `/gsd-
 
 ### 자동 감지
 
-`.planning/`이 `.gitignore`에 포함되어 있으면 config.json 설정과 무관하게 `commit_docs`가 자동으로 `false`로 설정됩니다. 이는 git 오류를 방지합니다.
+`.planning/`이 `.gitignore`에 포함되어 있고 config.json에 명시적인 값이 없으면 `commit_docs`가 자동으로 `false`로 설정됩니다. 명시적인 값이 있으면 그 값이 우선합니다. 어느 값이든 `gsd-tools commit`은 무시된 계획 파일을 커밋하지 않습니다.
 
 ---
 
