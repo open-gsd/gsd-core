@@ -663,6 +663,7 @@
   "hooks/lib/invisible-chars.js",
   "hooks/lib/isolation-deny-reason.js",
   "hooks/lib/isolation-sentinel.js",
+  "hooks/lib/private-temp.js",
   "hooks/lib/secret-read-exemptions.js",
   "hooks/lib/shell-tool-command.js",
   "hooks/managed-hooks-registry.cjs",

@@ -59,12 +59,15 @@ contains.
 
 GSD's response: auto-update is **off by default** for third-party capabilities.
 When it is enabled, a change to the *executable set* (the set of hooks, MCP
-servers, command modules, or reviewer lanes the capability declares) triggers a
-re-consent prompt before the update applies. Updating a non-executable
-capability (documentation, agents, skills) does not require re-consent. In a
-project, an executable capability also asks in two other cases. This machine has
-no consent record of the installed bundle, or did not accept the source of the
-update. For a local source, GSD compares the absolute path.
+servers, command modules, reviewer lanes, gate commands, or task content
+resolvers the capability declares) triggers a re-consent prompt before the
+update applies. Updating a non-executable capability (documentation, agents,
+skills) does not require re-consent. In a project, an executable capability also
+asks in these cases. This machine has no consent record of the installed bundle,
+or did not accept the source of the update. A reviewer host differs from the
+consent record, or the record has no reviewer host. For a local source, GSD
+compares the absolute path. An update of a project to a version without an
+executable surface asks nothing, so it can also remove a blocking gate command.
 
 VS Code also has no signature check on VSIX packages. GSD requires an
 `integrity` SHA-512 pin in the ledger, verified before extraction.
@@ -92,7 +95,7 @@ user.
 
 ### The reviewer lane: the one surface that *receives* data
 
-Three of the four disclosure classes are about code the capability gets to
+Most disclosure classes are about code the capability gets to
 **run**. A reviewer lane — one external CLI or model endpoint that a GSD review
 workflow hands review material to — is different in kind, and the difference is
 the reason it is disclosed at all.
@@ -122,8 +125,29 @@ What is disclosed depends on how the lane is reached:
   **destination host** and the config key that names it. Disclosing `curl` would
   be technically true and practically meaningless; the destination is the
   disclosure that matters. A `localhost` destination is still disclosed, and is
-  distinguished from a remote one — a lane pointed at a local port is an egress
-  channel too, and the port may not be what the user assumes.
+  distinguished from a remote one. A lane pointed at a local port is an egress
+  channel too, and the port may not be what the user assumes. A project install
+  and its updates show the host that the project configuration gives. This
+  includes a key that only the new capability declares, and the default of that
+  key. GSD does not show or store a user name and password. If GSD finds no value,
+  the text says that the host is unresolved. A global install does not show a host
+  of one folder, because each project sets the host. In each case, the text also
+  lists each host that the manifest can give when no value is set. These are the
+  default of the key, a host in the default of a shorter name, and `defaultHost`.
+  Each one has its request URL. The text does not say which one a run uses, and a
+  run can use none of them. The text also shows the full URL of the
+  request. A request path must start with one `/`, which no `/` or `\` can
+  follow. The path `/` is permitted. The validator and the run refuse another
+  path. The configured host must be an `http` or `https` URL, and the URL of each
+  request must have its host and port. A host that is only a scheme, or has no
+  hostname as a URL, does not. The run refuses that lane, and the consent text
+  says so.
+
+A spawned lane can also have an `http-reachable` probe. That probe sends a
+`GET` request with no plan data to a configured host. The text shows the host key,
+the host and the full URL. The record holds that host, and a run compares it
+before the probe sends a request. For an OpenAI-compatible lane, the text also
+shows the probe request and the models request.
 
 Both forms additionally name the **egress payload classes**, rather than an
 unhelpful "sends data to the tool".
@@ -141,6 +165,22 @@ check — unlike every other consent-bound value, all of which come from the
 SHA-pinned manifest. Consent therefore binds the **resolved host**, not merely
 the config key, so that a later edit redirecting a consented lane to a different
 destination is detectable rather than silent.
+
+A run finds the record by the id of the capability, not by the name of the lane.
+An update asks for consent when the host is not the host in the record. If a lane
+had no host at the consent, the record says so. The record also says so if a
+config file exists and GSD cannot read it. A host that you set later then
+needs a new consent. To see the host, run
+`gsd_exec capability update <id> --scope project`. To give the consent, run the
+command again with `--yes`. The message of the blocked lane names the first
+command. A record from an earlier version, with no host, stays
+permitted for a review run. The next project update asks one time, and then the
+record has a host.
+
+A project update also asks when this machine has no consent for the installed
+bundle. This applies to each capability with something executable, for example
+one that came with a clone. A record for other bundle content, or a consent store
+that GSD cannot read, is no consent. A global update does not use a record.
 
 SLSA provenance (the `provenance` field in `capability.json`) provides a
 machine-checkable link from a capability bundle back to a specific commit in a
@@ -209,29 +249,90 @@ opportunity; it is already inside a running tool invocation. This means the
 consent window is install, not first use.
 
 GSD presents a pre-install summary that names every executable surface the
-capability declares (hooks, MCP servers, command modules), their kinds (`step`,
-`contribution`, `gate`), and the loop extension points they register into. For
-each MCP server the summary also shows the `env` it would be spawned with (each
-key and its — truncated — value) and the `cwd` it would run in, because an
-environment variable can change *what* a command does (for example
-`NODE_OPTIONS=--require /tmp/evil.js`) without touching the command or its
-arguments. Declining aborts the install cleanly. Accepting records the consent
+capability declares (hooks, command modules, MCP servers, reviewer lanes, gate
+commands and task content resolvers). For each gate command it shows the loop
+extension point, the `when` key, the full command, `blocking`, `onError` and the
+timeout. For each task content resolver it shows the tracker prefix, the binary,
+the arguments and `timeoutMs`. For both, it also shows each other declared
+field. For
+each MCP server the summary also shows the `env` of the process (each
+key and its complete value) and the `cwd` of the process. It shows the value of
+each other field of the server, but not a header value. The reason is
+that an environment variable can change *what* a command does. For example,
+`NODE_OPTIONS=--require /tmp/evil.js` does this and leaves the command and its
+arguments as they are. Declining aborts the install cleanly. Accepting records the consent
 in the user-owned consent store (see "The project-scope trust boundary"), bound
 to the bundle's integrity and a *disclosure signature* over the executable set
-(hooks, command modules, and each MCP server's command, argv, env, and cwd). The
-signature is a stable, key-order-independent encoding, so any later add or change
-to a surface — including an env or cwd change — deactivates the capability until
-the user re-consents, while a harmless key reorder does not.
+(hooks, command modules, each MCP server's command, argv, env, and cwd, reviewer
+lanes, gate commands, and task content resolvers). The
+signature is a stable, key-order-independent encoding. It includes each declared
+field of a gate command and of a task content resolver. An update that adds or
+changes a surface asks for consent again. This includes an env or cwd change.
+A key reorder does not change the signature. A project capability is also bound
+to the hash of its files. Thus each change to an installed file, also a key
+reorder, deactivates it until the user consents again.
+
+The consent also covers what the manifest says about when a gate command or a task
+content resolver runs. This is the `activationKey` of the capability. It is also
+the declared `config` entry of each key that `activationKey`, a `when` or a
+`pointFrom` names. An update that changes the `activationKey`, or a field of one
+of these entries, asks for consent again. The summary shows each of these keys
+with its declared default, but not the other fields of the entry. These settings do
+not stop a task content resolver. It runs for each task that names its tracker.
+
+The same rule applies to each config key that a reviewer lane names. These keys
+are `hostConfigKey`, the `hostConfigKey` of its probe, `modelConfigKey`,
+`timeoutConfigKey`, `effortConfigKey`, `contextWindowConfigKey` and
+`promptBudgetKey`.
+
+A lane can name a key that has no `config` entry in this manifest. Another
+capability can declare a default for that key. That default is not part of this
+consent. The summary marks such a host key with `not declared by this
+capability`.
+
+Another capability can also change a value of these keys with a name that
+overlaps a named key, not only with the same name. That change is not part of
+this consent. A global install can also run in folders that have other
+capabilities.
+
+Declared names can overlap, for example `a.run` and `a.run.sub`. The entry of one
+name then changes the value of the other. Thus the consent also covers each entry
+whose name is a dotted prefix of a named key, or starts with that key. It also
+covers each entry that overlaps a covered entry in this way. It covers the
+declared order of these names.
+
+A `config` entry that no such name covers is not part of this consent. A value
+that you set in `config.json` is also not part of it. A `when` can name a key that
+the manifest does not declare only when the manifest has no `config` object. It
+can be a key of GSD or of another capability. The default of that key is not part
+of this consent.
+
+Some changes are not part of the consent:
+
+- A gate also runs only when each skill of the capability is installed and
+  surfaced. An update that adds a skill, or changes `tier`, can stop a gate for an
+  install profile that does not have that skill. This asks for no consent, because
+  skills stay out of the signature
+  ([ADR-2363](../adr/2363-capability-instruction-surface-trust.md), D4). The
+  consent summary lists the skills, but it does not mark a new one.
+- A changed `engines.gsd` range can stop a gate on another GSD version. The loader
+  then skips the capability with a warning.
+- The `timeoutFloorMs` of a reviewer lane is not in the signature.
+- The signature names a bundled script or module by its path. In a global install,
+  new content at the same path gives no `surface_changed`.
+
+A config file can exist that GSD cannot read. Then repair the file first, and then
+run the update again.
 
 One asymmetry the summary now names explicitly
 ([#3515](https://github.com/open-gsd/gsd-core/issues/3515)): hook commands are
 *confined to the capability bundle*, but an MCP server's `command`, `args`,
 `env`, and `cwd` are written **verbatim** and may point anywhere on the machine.
-That is intentional — most real MCP servers legitimately resolve to global
-or `npx` installs outside the bundle, and confining them would break every
-such server — so the prompt says "intentionally NOT confined to the bundle"
-for every spawned server rather than letting the asymmetry go unstated. The
-re-consent signature covers this surface completely: any change to a
+That is intentional. Most real MCP servers legitimately resolve to global or
+`npx` installs outside the bundle. Confining them would break every such server.
+The prompt says "intentionally NOT confined to the bundle" for every spawned
+server. It says this also for a remote server with a field that can do more than
+connect. The re-consent signature covers this surface completely: any change to a
 server's command, argv, env, cwd, or any other declared field forces
 re-consent (above).
 
@@ -258,7 +359,7 @@ So there are three classes, not two:
 
 | Class | Members | What consent covers |
 |---|---|---|
-| **Executable surface** | hooks, command modules, MCP servers, reviewer lanes | Code that will run. Disclosed, consent-bound, signature-bound. |
+| **Executable surface** | hooks, command modules, MCP servers, reviewer lanes, gate commands, task content resolvers | Code that will run. Disclosed, consent-bound, signature-bound. |
 | **Instruction surface** | skills, agents | Instructions that will reach the agent. Reach bounded only by what the agent will do when told. |
 | **Inert artifact** | everything else in the bundle | Note only. |
 
@@ -388,9 +489,10 @@ should vendor their dependencies or ship a lockfile.
 ### Auto-update off by default, re-consent on executable-set change
 
 When auto-update is enabled for a third-party capability, each update is
-checked against the ledger's record of the capability's executable surfaces. If
-the set of hooks, MCP servers, or command modules has changed — even if the
-update is otherwise benign — auto-update halts and re-prompts. The user is
+checked against the ledger's record of the capability's executable surfaces. These
+are hooks, command modules, MCP servers, reviewer lanes, gate commands and task
+content resolvers. If one of these sets has changed — even if the update is
+otherwise benign — auto-update halts and re-prompts. The user is
 shown which surfaces were added or removed and must consent before the update
 applies.
 

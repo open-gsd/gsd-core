@@ -81,6 +81,7 @@
   {"file":"src/planning-workspace.cts","call":"rmSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
   {"file":"src/planning-workspace.cts","call":"unlinkSync","count":5,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
   {"file":"src/planning-workspace.cts","call":"writeFileSync","count":3,"reason":"exclusive create (O_EXCL), which follows no link at the name"},
+  {"file":"src/private-temp.cts","call":"mkdirSync","count":4,"reason":"One call makes the private folder with a plain mkdir, which follows no link at the final name; an lstat check comes after it. Two calls are for Windows, where no owner or mode can be checked. One call makes the temp folder of the system."},
   {"file":"src/profile-output.cts","call":"rmSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
   {"file":"src/profile-pipeline.cts","call":"appendFileSync","count":2,"reason":"appends to the output file in the temp folder this process made"},
   {"file":"src/refactor-trigger-command-router.cts","call":"unlinkSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},

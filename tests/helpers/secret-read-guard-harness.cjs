@@ -366,12 +366,10 @@ function assertBlockedEitherCode(r, label) {
   return out;
 }
 
-// The Bash verdict main() gives, in process: the scanners the hook exports, in
-// main's order, the first block winning. scanFurtherReading is #5779's further
-// reading, which main runs last.
+// The Bash verdict main() gives, in process: judgeBashCommand is the whole
+// judgment main() runs (#7978), so a test and the hook take one path.
 function bashVerdict(cmd) {
-  const { scanBashReadings, scanFurtherReading } = require(HOOK_PATH);
-  return scanBashReadings(cmd).block || scanFurtherReading(cmd);
+  return require(HOOK_PATH).judgeBashCommand(cmd).block;
 }
 
 // The #5779 row lists and properties that use these helpers read each command

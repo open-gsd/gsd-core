@@ -116,17 +116,18 @@ not one shape of one.
 ### `gate`
 
 **Validate `check` before any shell use.** `check.query` and `check.predicate` come from a
-capability manifest, which may be third-party — and `gates[].check` is **not** one of the
-executable surfaces the install consent prompt discloses (`hooks`, command modules,
-`mcpServers`, reviewer lanes), so a capability can be consented to as declarative-only and
-still reach a shell through a gate. Normalize first, then validate: the registry declares query
-ids in dotted form (`ui.plan-gate`, `verify.codebase-drift`) and `gsd_run check` accepts them by
-turning each `.` into `-`, so replace every `.` with `-` in the query value you read from
-`activeHooks`, then check that normalized value against
-`^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` yourself, IN-CONTEXT — **never** by
-pasting it into a shell command to be tested there, because a value carrying a quote, `;`, a
-`` ` ``, `$(`, or a newline would terminate the assignment and run as its own statement before
-any shell-side check could execute. The normalized value is the one value you validate and the
+capability manifest, which may be third-party. The install consent prompt names each gate
+command (`command-exit-zero`). It does not name `check.query`. Consent does not validate
+a value.
+
+Normalize first, then validate. The registry declares query ids in dotted form
+(`ui.plan-gate`, `verify.codebase-drift`). `gsd_run check` accepts an id with `-` in place of
+each `.`. In the query value you read from `activeHooks`, replace every `.` with `-`. Then check
+that normalized value against this pattern:
+`^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$`.
+Do this check yourself, IN-CONTEXT. **Never** paste the value into a shell command to test it
+there. A value can carry a quote, `;`, a `` ` ``, `$(`, or a newline. Such a value ends the
+assignment and runs as its own statement before a shell-side check can run. The normalized value is the one value you validate and the
 one value you pass: wherever a workflow shows `${hook.check.query}`, write the normalized value.
 A leading dot, a trailing dot or consecutive dots become a leading, trailing or doubled hyphen,
 which the pattern rejects. A value that fails — or that passes but names no known check, which

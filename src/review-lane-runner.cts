@@ -33,6 +33,8 @@ import {
   normalizeHost,
   fileRefPrompt as fileRefPromptText,
   configString,
+  requestUrl,
+  NO_HOST_AT_CONSENT,
 } from './review-lane-invocation.cjs';
 import path from 'node:path';
 import { MAX_PLAN_BYTES, MAX_TOTAL_PLAN_BYTES, planPathsFromPrompt, readCheckInstruction, runReadCheck, stampIncompleteRead, type ReadCheck } from './review-read-check.cjs';
@@ -94,6 +96,9 @@ export interface LaneRunResult {
   reviewPath?: string;
   /** Where the lane's error output was written. Present on every lane that ran (#6488). */
   errPath?: string;
+  /** #7971: with `egress_host_changed`, the host of the consent record and the command that asks again. */
+  consentedHost?: string;
+  consentCommand?: string;
 }
 
 /* ------------------------------------------------------------------ *
@@ -350,6 +355,14 @@ export function isOpenAiModelsListing(body: string): boolean {
   );
 }
 
+/**
+ * #7971: the host that an `http-reachable` probe sends to, for the probe and for the comparison with
+ * the consent record: the invoke host for `openai-http`, else the configured value of the probe key.
+ */
+function probeHost(plan: LanePlan, hostConfigKey: string, deps: RunnerDeps): string {
+  return plan.transport === 'openai-http' ? plan.host : normalizeHost(configString(deps.configGet(hostConfigKey)) ?? '');
+}
+
 export async function probeLane(
   plan: LanePlan,
   deps: RunnerDeps,
@@ -410,17 +423,19 @@ export async function probeLane(
     }
 
     case 'http-reachable': {
-      // Only a STRING config value names a host. `String(unknown)` would turn an object into the
-      // literal '[object Object]' and probe that as a URL — a nonsense destination reported as
-      // "unreachable" rather than as the misconfiguration it is.
       // For openai-http, `plan.host` is already resolved by `resolveLanePlan` (config → default,
       // unset sentinels like "null" handled) — probe the destination the run would use.
-      const configured = deps.configGet(probe.hostConfigKey);
-      const base = normalizeHost(
-        (plan.transport === 'openai-http' ? plan.host : '') || (typeof configured === 'string' ? configured : ''),
-      );
+      const base = probeHost(plan, probe.hostConfigKey, deps);
       if (!base) {
         return { available: false, reason: LANE_UNAVAILABLE.HOST_UNREACHABLE, detail: 'no host resolved' };
+      }
+      const url = requestUrl(base, probe.path);
+      if (url === null) {
+        return {
+          available: false,
+          reason: LANE_UNAVAILABLE.MALFORMED_LANE,
+          detail: `'${base}' is not the host of the probe URL: set '${probe.hostConfigKey}' to an http or https URL`,
+        };
       }
       // D7, CONFIGURED host (below the default-host branch): reachable ⇒ available. Any HTTP answer
       // (401 behind an auth proxy, 404, 3xx) proves a server is there; only a transport failure
@@ -432,14 +447,14 @@ export async function probeLane(
         // available only when it answers 2xx with an OpenAI-style models listing — the shape llama.cpp,
         // LM Studio and Ollama all document for `/v1/models`. A configured host keeps D7's
         // "any answer proves a server" rule: the user named it, so the answer is the user's call.
-        const s = await deps.httpJson(`${base}${probe.path}`, {
+        const s = await deps.httpJson(url, {
           method: 'GET', timeoutMs: probe.timeoutMs, probe: true, readBody: true,
         });
         if (s.status === 0) {
           return {
             available: false,
             reason: LANE_UNAVAILABLE.HOST_UNREACHABLE,
-            detail: `${base}${probe.path} unreachable: ${s.error ?? `HTTP ${s.status}`}`,
+            detail: `${url} unreachable: ${s.error ?? `HTTP ${s.status}`}`,
           };
         }
         return s.status >= 200 && s.status < 300 && isOpenAiModelsListing(s.body)
@@ -447,16 +462,16 @@ export async function probeLane(
           : {
               available: false,
               reason: LANE_UNAVAILABLE.HOST_UNREACHABLE,
-              detail: `${base}${probe.path} answered HTTP ${s.status} but not with an OpenAI-style models listing — the default host is not a recognizable ${plan.slug} server; set '${plan.hostConfigKey}' to use a server there (this includes a server that requires an API key and answers 401)`,
+              detail: `${url} answered HTTP ${s.status} but not with an OpenAI-style models listing — the default host is not a recognizable ${plan.slug} server; set '${plan.hostConfigKey}' to use a server there (this includes a server that requires an API key and answers 401)`,
             };
       }
-      const r = await deps.httpJson(`${base}${probe.path}`, { method: 'GET', timeoutMs: probe.timeoutMs, probe: true });
+      const r = await deps.httpJson(url, { method: 'GET', timeoutMs: probe.timeoutMs, probe: true });
       return r.status > 0
         ? { available: true }
         : {
             available: false,
             reason: LANE_UNAVAILABLE.HOST_UNREACHABLE,
-            detail: `${base}${probe.path} unreachable: ${r.error ?? `HTTP ${r.status}`}`,
+            detail: `${url} unreachable: ${r.error ?? `HTTP ${r.status}`}`,
           };
     }
 
@@ -1595,20 +1610,32 @@ export async function runOpenAiCompatible(
 export async function runLane(
   plan: LanePlan,
   deps: RunnerDeps,
-  opts: { consentedHost?: unknown; explicitlyRequested?: boolean; repoRoot: string },
+  opts: { consentedHost?: unknown; capabilityId?: string; explicitlyRequested?: boolean; repoRoot: string },
 ): Promise<LaneRunResult> {
   // Nothing ran for either early exit below, so there is nothing to attribute a model to (#2295).
   const base = { slug: plan.slug, stubbed: false, model: UNRESOLVED_MODEL };
 
-  if (plan.transport === 'openai-http') {
-    const egress = checkEgressHost(opts.consentedHost, plan.host);
+  // #7971: an `openai-http` invoke, or the HTTP probe of any lane, sends a request to a configured host.
+  const hostKey = plan.transport === 'openai-http'
+    ? plan.hostConfigKey
+    : plan.probe?.kind === 'http-reachable' ? plan.probe.hostConfigKey : null;
+  const destination = hostKey === null ? '' : probeHost(plan, hostKey, deps);
+  if (destination) {
+    const egress = checkEgressHost(opts.consentedHost, destination);
     if (!egress.allowed) {
-      const detail =
-        `lane '${plan.slug}' was consented to send plans to ${egress.consentedHost} but ` +
-        `${plan.hostConfigKey} now resolves to ${egress.currentHost}. Re-consent to allow the new ` +
-        `destination — this lane will not run against a host you did not approve.`;
+      const was = egress.consentedHost === NO_HOST_AT_CONSENT
+        ? 'when no host was set'
+        : `for the host ${egress.consentedHost}`;
+      // The command that asks again shows the destination before it records it.
+      const consentCommand = `gsd_exec capability update ${opts.capabilityId ?? '<id>'} --scope project`;
+      const detail = `lane '${plan.slug}' was consented ${was}, and ${hostKey} now resolves to ${egress.currentHost}. ` +
+        `Run \`${consentCommand}\` to see this destination ` +
+        `and consent to it — this lane will not run against a host you did not approve.`;
       deps.warn(detail);
-      return { ...base, ok: false, reason: LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, detail };
+      return {
+        ...base, ok: false, reason: LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, detail,
+        consentedHost: egress.consentedHost, consentCommand,
+      };
     }
   }
 

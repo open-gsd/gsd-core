@@ -276,7 +276,7 @@ constants — change one side and update the other, or the guard fails.
 ```bash
 # Transient planning subdirectories — reviewer noise (PLAN.md, SUMMARY.md, CONTEXT.md,
 # RESEARCH.md, and friends). Filtered out in BOTH modes.
-TRANSIENT_DIRS="phases quick research threads todos debug seeds codebase ui-reviews"
+TRANSIENT_DIRS="phases quick research threads todos debug seeds codebase ui-reviews tmp"
 
 # Structural planning files — repository planning state. Preserved in default mode,
 # filtered out in strict mode. Anchored on both alternatives so `.planning/STATEX.md`

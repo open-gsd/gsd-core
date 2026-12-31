@@ -8,10 +8,12 @@
 
 ## 仕組み
 
-1. ステータスラインフックがコンテキストメトリクスを `/tmp/claude-ctx-{session_id}.json` に書き込む
+1. ステータスラインフックがコンテキストメトリクスを `<context folder>/claude-ctx-{session_id}.json` に書き込む
 2. 各ツール使用後、コンテキストモニターがこのメトリクスを読み取る
 3. 残りコンテキストがしきい値を下回ると、`additionalContext` として警告を注入する
 4. エージェントが会話内で警告を受け取り、適切に対応できる
+
+`<context folder>`（コンテキストフォルダ）は、現在のユーザーだけがアクセスできる場合はシステムの一時ディレクトリそのものです（例: macOS の既定のディレクトリ）。Windows では常に一時ディレクトリです。それ以外の場合（例: Linux の `/tmp`）は、一時ディレクトリ内のプライベートフォルダ `gsd` または `gsd-<uid>` です。プライベートフォルダとは、現在のユーザーの実フォルダで、他のユーザーが書き込めないものです。
 
 ## しきい値
 
@@ -34,7 +36,7 @@
 Statusline Hook (gsd-statusline.js)
     | writes
     v
-/tmp/claude-ctx-{session_id}.json
+<context folder>/claude-ctx-{session_id}.json
     ^ reads
     |
 Context Monitor (gsd-context-monitor.js, PostToolUse)

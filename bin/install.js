@@ -14378,7 +14378,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // preserved: helpers no staged Codex hook requires (graphify tooling among
     // them) are still not shipped.
     // #2586: gsd-context-monitor.js is deliberately NOT copied for Codex.
-    // It reads the statusline bridge file (${TMPDIR}/claude-ctx-{session_id}.json)
+    // It reads the statusline bridge file (claude-ctx-{session_id}.json)
     // written only by hooks/gsd-statusline.js, which Codex never installs — so
     // every registered event was a guaranteed silent no-op (readSentinel throws
     // ENOENT -> allow(undefined), every invocation, every event, no exceptions).

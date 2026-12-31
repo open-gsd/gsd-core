@@ -11,7 +11,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { platformWriteSync } from './shell-command-projection.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7975: export= module
+import privateTemp = require('./private-temp.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const {
@@ -22,9 +24,10 @@ const {
 // ─── Temp-file helpers (needed by output()) ──────────────────────────────────
 
 /**
- * Dedicated GSD temp directory: path.join(os.tmpdir(), 'gsd').
- * Created on first use. Keeps GSD temp files isolated from the system
- * temp directory so reap scans only GSD files (#1975).
+ * Dedicated GSD temp directory: the private `gsd` folder below os.tmpdir()
+ * (see private-temp.cts), path.join(os.tmpdir(), 'gsd') in the usual case.
+ * Keeps GSD temp files isolated from the system temp directory so reap scans
+ * only GSD files (#1975). This question makes no folder.
  *
  * Resolved on each use, never once at load (#6333): os.tmpdir() follows
  * TMPDIR / TEMP / TMP, and a process that runs more than one command (the
@@ -32,11 +35,16 @@ const {
  * command's temp root for every later one.
  */
 function gsdTempDir(): string {
-  return path.join(os.tmpdir(), 'gsd');
+  return privateTemp.privateTempDir('gsd', { create: false }) ?? path.join(os.tmpdir(), 'gsd');
 }
 
-function ensureGsdTempDir(): void {
-  platformEnsureDir(gsdTempDir());
+/** Make the GSD temp directory and return it; ends with error() when there is no private folder. */
+function ensureGsdTempDir(): string {
+  try {
+    return privateTemp.privateTempDir('gsd');
+  } catch (err) {
+    error((err as Error).message);
+  }
 }
 
 interface ReapOptions {
@@ -54,15 +62,16 @@ interface ReapOptions {
  */
 function reapStaleTempFiles(prefix = 'gsd-', { maxAgeMs = 5 * 60 * 1000, dirsOnly = false }: ReapOptions = {}): void {
   try {
-    ensureGsdTempDir();
     const now = Date.now();
-    const tempDir = gsdTempDir();
+    // Cleanup never makes a folder, and judges a link by the link itself.
+    const tempDir = privateTemp.privateTempDir('gsd', { create: false });
+    if (tempDir === null) return;
     const entries = fs.readdirSync(tempDir);
     for (const entry of entries) {
       if (!entry.startsWith(prefix)) continue;
       const fullPath = path.join(tempDir, entry);
       try {
-        const stat = fs.statSync(fullPath);
+        const stat = fs.lstatSync(fullPath);
         if (now - stat.mtimeMs > maxAgeMs) {
           if (stat.isDirectory()) {
             fs.rmSync(fullPath, { recursive: true, force: true });
@@ -341,8 +350,7 @@ function output(result: unknown, raw: boolean, rawValue?: unknown): void {
     // Write to tmpfile and output the path prefixed with @file: so callers can detect it.
     if (json.length > 50000) {
       reapStaleTempFiles();
-      ensureGsdTempDir();
-      const tmpPath = path.join(gsdTempDir(), `gsd-${Date.now()}.json`);
+      const tmpPath = path.join(ensureGsdTempDir(), `gsd-${Date.now()}.json`);
       platformWriteSync(tmpPath, json);
       data = '@file:' + tmpPath;
     } else {
