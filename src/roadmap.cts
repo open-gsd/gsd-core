@@ -458,6 +458,18 @@ type AnalyzePhaseCollection = {
 // beside `checklistEntrySrc`: `state`'s declared-phase count (#6785) reads the
 // same bullets through the same three owners.
 
+/** The disk status of one phase folder, for the report rows and for {@link phaseFolderStatus} (#7877). */
+function readDiskStatus(dirPath: string, convention: string | null | undefined, has: { hasResearch: boolean; hasContext: boolean }) {
+  const ps = phaseStatus(dirPath, { convention });
+  return { statusError: ps.value.statusError, diskStatus: toDiskStatus(ps.value.status, has) as string };
+}
+
+/** The same reading for a folder that no report row names: a phase outside the current milestone. */
+function phaseFolderStatus(ctx: ProjectContext, dirPath: string): { statusError: PhaseStatusError; diskStatus: string } {
+  const convention = resolvePhaseIdConvention(ctx);
+  return readDiskStatus(dirPath, convention, countPhasePlansAndSummaries(dirPath, convention));
+}
+
 /**
  * #3165: scan `content` for phase-detail headings (`##/###/#### Phase N: Name`)
  * and enrich each with its on-disk plan/summary/completion status and ROADMAP
@@ -614,9 +626,9 @@ function collectAnalyzePhases(
       // if/else re-derivation. `convention` still threads through so a
       // bracket phase's verification report resolves and scopes like its
       // legacy twin (#612).
-      const ps = phaseStatus(path.join(phasesDir, dirMatch), { convention });
-      statusError = firstStatusError(statusError, ps.value.statusError);
-      diskStatus = toDiskStatus(ps.value.status, { hasResearch, hasContext });
+      const read = readDiskStatus(path.join(phasesDir, dirMatch), convention, { hasResearch, hasContext });
+      statusError = firstStatusError(statusError, read.statusError);
+      diskStatus = read.diskStatus;
     }
 
     // Check ROADMAP checkbox status. #4965: line-anchored, label-first — the
@@ -712,9 +724,9 @@ function collectAnalyzePhases(
       tContextScope = counts.scope;
       // #5060: route through the Phase Status Module's owner rather than the
       // fixed 'ok' sentinel this row used to emit.
-      const tps = phaseStatus(path.join(phasesDir, dirMatchA), { convention });
-      statusError = firstStatusError(statusError, tps.value.statusError);
-      tDiskStatus = toDiskStatus(tps.value.status, { hasResearch: tHasResearch, hasContext: tHasContext });
+      const read = readDiskStatus(path.join(phasesDir, dirMatchA), convention, { hasResearch: tHasResearch, hasContext: tHasContext });
+      statusError = firstStatusError(statusError, read.statusError);
+      tDiskStatus = read.diskStatus;
     }
     phases.push({
       number: tr.id,
@@ -738,19 +750,23 @@ function collectAnalyzePhases(
 function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapAnalyze');
   const { report, statusError } = analyzeRoadmap(ctx);
+  if (report === null) {
+    output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
+    return;
+  }
   // #5118: a read-only aggregate over a refused report prints nothing and
   // fails with the error's own reason.
   if (statusError) failOnVerificationStatusError(statusError);
   output(report, raw, undefined);
 }
 
-/** The report of `roadmap analyze`, for it and for `check phase-not-started` (#7877). */
-function analyzeRoadmap(ctx: ProjectContext): { report: Record<string, unknown> & { phases: unknown[] }; statusError: PhaseStatusError } {
+/** The report of `roadmap analyze`, for it and for `check phase-not-started` (#7877). Null without a ROADMAP.md. */
+function analyzeRoadmap(ctx: ProjectContext): { report: (Record<string, unknown> & { phases: unknown[] }) | null; statusError: PhaseStatusError } {
   requireProjectContext(ctx, 'analyzeRoadmap');
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
-    return { report: { error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, statusError: undefined };
+    return { report: null, statusError: undefined };
   }
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -2746,6 +2762,7 @@ export = {
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
   analyzeRoadmap,
+  phaseFolderStatus,
   cmdRoadmapMilestoneScope,
   cmdRoadmapUpdatePlanProgress,
   cmdRoadmapAnnotateDependencies,

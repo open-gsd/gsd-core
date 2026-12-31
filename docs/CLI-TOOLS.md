@@ -2158,6 +2158,10 @@ gsd_run run end --run <id>
 
 An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
 
+In a workflow with a description (`add-backlog`, `add-phase` and `insert-phase`), `--run` is a flag only when a run id follows it. Other text after `--run` is part of the description. The resume command holds `--ws <name>` when the run has a workstream.
+
+A phase folder name must not hold a quote, a backtick, `$`, a backslash or a control character. `scaffold phase-dir`, `phase.add` and `phase.insert` refuse such a phase id or `project_code` and make no folder. A run refuses an existing folder with such a name.
+
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
 `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
@@ -2167,7 +2171,7 @@ The record is in `runs/` of the planning folder, or of the workstream. Git ignor
 gsd_run query check phase-not-started <phase> [--force]
 ```
 
-The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. A roadmap that cannot be read gives exit status `69`. With `--run`, the `force` value of the run applies.
+The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. A phase that the current milestone does not list gets the status of its folder; only a phase without a folder has `disk_status` `no_directory`. A missing roadmap, or one that cannot be read, gives exit status `69`. With `--run`, the `force` value of the run applies.
 
 ---
 

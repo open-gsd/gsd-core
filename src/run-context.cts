@@ -26,8 +26,8 @@ import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
 
 const { ERROR_REASON } = io;
 const { planningDir, planningRoot, planningPaths, withConfigFileLock } = planningWorkspace;
-const { resolvePhase } = phaseLocator;
-const { normalizePhaseName } = phaseId;
+const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
+const { normalizePhaseName, samePhaseReference, stripConfiguredProjectCodePrefix, isCustomPhaseId, isUnsafeFolderName } = phaseId;
 const { readSmallRegularFile } = capabilityLedger;
 const { parseWorktreeEntries } = worktreeSafety;
 
@@ -85,8 +85,8 @@ const MAX_RECORD_BYTES = 1024 * 1024;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PHASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ID_RE = new RegExp(`^(${Object.keys(GRAMMARS).join('|')})-[0-9a-f]{16}$`);
-// A line break or another control character in a folder name is refused too.
-const UNSAFE_FOLDER_RE = /[`'"\x00-\x1f\x7f]|\$\(/;
+/** Step values that may start with "-": a shipped block writes them only inside a longer argument. */
+const DASH_VALUES: ReadonlySet<string> = new Set(['phase_name']);
 
 type Values = Record<string, string | boolean>;
 
@@ -187,6 +187,11 @@ function readFlags(tokens: Token[], grammar: Grammar): Result<{ given: Values; w
       ? COMMON_FLAGS[name]
       : Object.hasOwn(grammar.flags, name) ? grammar.flags[name] : undefined;
     if (flag === undefined) { words.push(token); continue; }
+    // Beside free text, "--run" is the flag only before a run id; a description may say it.
+    if (flag.key === 'run' && grammar.positionals.some((p) => p.type === 'text')) {
+      const id = eq === -1 ? tokens[i + 1]?.plain : unquote(token.plain.slice(eq + 1));
+      if (id === undefined || !ID_RE.test(id)) { words.push(token); continue; }
+    }
     if (flag.type === 'boolean') {
       if (eq !== -1) return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} takes no value`);
       given[flag.key] = true;
@@ -204,7 +209,7 @@ function readFlags(tokens: Token[], grammar: Grammar): Result<{ given: Values; w
 }
 
 function textValue(name: string, value: string): Result<string> {
-  if (value.startsWith('-')) {
+  if (value.startsWith('-') && !DASH_VALUES.has(name)) {
     return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} cannot start with "-": "${value.slice(0, 80)}"`);
   }
   if (Buffer.byteLength(value) > MAX_TEXT_BYTES) {
@@ -351,7 +356,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isTime = (value: unknown): boolean =>
   typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
 
-const isText = (value: unknown): boolean => typeof value === 'string' && value !== '' && textValue('value', value).ok;
+const isText = (value: unknown, name = 'value'): boolean => typeof value === 'string' && value !== '' && textValue(name, value).ok;
 
 /** Why `raw` is not the record of `id` in the folder of `ws`, or null when it is. */
 function recordFault(raw: unknown, id: string, ws: string | null): string | null {
@@ -373,7 +378,7 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
   for (const flag of flags) {
     if (typeof values[flag.key] !== (flag.type === 'boolean' ? 'boolean' : 'string')) return `its value "${flag.key}" is not valid`;
   }
-  if (Object.entries(steps).some(([key, value]) => !grammar.steps.includes(key) || !isText(value))) return 'a step value is not valid';
+  if (Object.entries(steps).some(([key, value]) => !grammar.steps.includes(key) || !isText(value, key))) return 'a step value is not valid';
   const folder = raw['phase_folder'];
   if (folder !== null && !(typeof folder === 'string' && folder !== '' && folder !== '.' && folder !== '..' && !/[/\\]/.test(folder))) {
     return 'its phase folder is not a folder name';
@@ -391,6 +396,8 @@ function loadRecord(folder: RunsFolder, id: string, tracked?: Set<string> | null
     const stat = lstatOrNull(file);
     if (stat === null) return null;
     if (!stat.isFile()) return unusable(file, 'it is not a regular file');
+    // Some disks open a name in another letter case. Only the listed name counts, as for the tracked check.
+    if (!fs.readdirSync(folder.dir).includes(`${id}.json`)) return null;
     const names = tracked === undefined ? trackedNames(folder.dir) : tracked;
     if (names === null) return unusable(file, 'git cannot say if it tracks the file');
     if (names.has(`${id}.json`)) return unusable(file, 'git tracks it');
@@ -498,8 +505,8 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
   }
   if (found === null) return good({ dir: '', folder: record.phase_folder });
   const folder = path.basename(found);
-  if (UNSAFE_FOLDER_RE.test(folder)) {
-    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${folder}" holds a character that a shell reads. Rename it.`);
+  if (isUnsafeFolderName(folder)) {
+    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${folder}" holds a character that a command cannot carry. Rename it.`);
   }
   if (record.phase_folder !== null && record.phase_folder !== folder) {
     return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${record.phase_folder}" and is now in "${folder}". Start a new run.`);
@@ -514,13 +521,27 @@ function resumeArguments(record: RunRecord): string {
     .filter(([, flag]) => flag.onResume === 'keep' && record.values[flag.key] === true)
     .map(([name]) => name);
   const positionals = grammar.positionals.map((p) => String(record.values[p.key]));
-  const words = [...positionals, ...flags, '--run', record.run].join(' ');
+  const ws = record.workstream === null ? [] : ['--ws', record.workstream];
+  const words = [...positionals, ...flags, ...ws, '--run', record.run].join(' ');
   const again = parseArguments(record.workflow, words);
   const carried = again.ok
-    && again.value.ws === null
+    && again.value.ws === record.workstream
     && again.value.run === record.run
     && Object.keys(record.values).every((key) => again.value.values[key] === record.values[key] || record.values[key] === false);
-  return carried ? words : ['--run', record.run].join(' ');
+  return carried ? words : [...ws, '--run', record.run].join(' ');
+}
+
+/** The project code that the workstream `ws` configures, or null. */
+function projectCodeOf(ctx: ProjectContext, ws: string | null): string | null {
+  return phaseDirectoryOptions(ctx, undefined, '', ws).projectCode;
+}
+
+/** The phase of the run, zero-padded. A custom id stays whole. */
+function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
+  const phase = phaseOf(record);
+  if (phase === '') return '';
+  const body = stripConfiguredProjectCodePrefix(phase, projectCodeOf(ctx, record.workstream));
+  return isCustomPhaseId(body) ? body : normalizePhaseName(body);
 }
 
 function resumeLine(ctx: ProjectContext, record: RunRecord): string {
@@ -532,7 +553,7 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
   planning_root: (ctx, record) => toPosix(planningDir(ctx, record.workstream)),
   roadmap_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).roadmap),
   state_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).state),
-  phase_padded: (_ctx, record) => (phaseOf(record) === '' ? '' : normalizePhaseName(phaseOf(record))),
+  phase_padded: paddedPhase,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
 });
@@ -614,17 +635,15 @@ interface Started {
   notices: string[];
 }
 
-const samePhase = (a: string, b: string): boolean => normalizePhaseName(a).toUpperCase() === normalizePhaseName(b).toUpperCase();
-
 /** Why the given arguments are not those of the run, or null. */
-function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws: string | null): string | null {
+function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws: string | null, code: string | null): string | null {
   if (record.workflow !== workflow) return `it is a run of ${record.workflow}`;
   if (ws !== null && ws !== record.workstream) return 'the workstream differs';
   const grammar = grammarOf(workflow) as Grammar;
   for (const [key, value] of Object.entries(parsed.values)) {
     const positional = grammar.positionals.find((p) => p.key === key);
     const stored = record.values[key];
-    const same = positional?.type === 'phase' ? samePhase(String(value), String(stored)) : value === stored;
+    const same = positional?.type === 'phase' ? samePhaseReference(String(value), String(stored), code) : value === stored;
     const kept = positional !== undefined || Object.values(grammar.flags).some((f) => f.key === key && f.onResume === 'keep');
     if (kept && !same) return `"${key}" differs`;
   }
@@ -632,7 +651,8 @@ function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws:
 }
 
 function continueRun(ctx: ProjectContext, loaded: LoadedRun, input: StartInput, parsed: Parsed, clock: Clock): Result<Started> {
-  const conflict = resumeConflict(loaded.record, input.workflow, parsed, parsed.ws ?? input.ws ?? null);
+  const code = projectCodeOf(ctx, loaded.record.workstream);
+  const conflict = resumeConflict(loaded.record, input.workflow, parsed, parsed.ws ?? input.ws ?? null, code);
   if (conflict !== null) {
     return fail(ERROR_REASON.RESUME_CONFLICT, `the run ${loaded.record.run} cannot continue: ${conflict}`);
   }
@@ -685,6 +705,15 @@ function removeOldRuns(folder: RunsFolder, now: number): void {
   }
 }
 
+/** `*` keeps each record out of git. An entry that is a link or says something else is replaced, not written through. */
+function writeIgnoreFile(dir: string): void {
+  const file = path.join(dir, '.gitignore');
+  const stat = lstatOrNull(file);
+  if (stat?.isFile() && readSmallRegularFile(file, 64) === '*\n') return;
+  if (stat !== null) platformRemoveSync(file, {});
+  platformWriteSync(file, '*\n');
+}
+
 function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock: Clock): Result<Started> {
   const grammar = grammarOf(input.workflow) as Grammar;
   const ws = parsed.ws ?? input.ws ?? input.activeWs ?? null;
@@ -719,10 +748,9 @@ function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock
     if (lstatOrNull(folder.dir)?.isSymbolicLink()) return unusable(file, 'its folder is a link');
     platformEnsureDir(folder.dir);
     const written = locked(folder.dir, () => {
-      const ignore = path.join(folder.dir, '.gitignore');
-      if (lstatOrNull(ignore) === null) platformWriteSync(ignore, '*\n');
+      writeIgnoreFile(folder.dir);
       removeOldRuns(folder, now);
-      open = openRuns(folder, record);
+      open = openRuns(ctx, folder, record);
       // Created private first: the replace keeps the mode of the file it replaces.
       fs.writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
       writeRecord(file, record);
@@ -741,10 +769,12 @@ function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock
 }
 
 /** The other runs of the same workflow and phase in the folder. A workflow without a phase has none. */
-function openRuns(folder: RunsFolder, record: RunRecord): LoadedRun[] {
+function openRuns(ctx: ProjectContext, folder: RunsFolder, record: RunRecord): LoadedRun[] {
   const phase = phaseOf(record);
   if (phase === '') return [];
-  return usableRuns([folder]).filter((other) => other.record.workflow === record.workflow && samePhase(phaseOf(other.record), phase));
+  const code = projectCodeOf(ctx, record.workstream);
+  return usableRuns([folder])
+    .filter((other) => other.record.workflow === record.workflow && samePhaseReference(phaseOf(other.record), phase, code));
 }
 
 function startRun(ctx: ProjectContext, input: StartInput): Result<Started> {
@@ -764,8 +794,11 @@ function startRun(ctx: ProjectContext, input: StartInput): Result<Started> {
     const key = (grammarOf(input.workflow) as Grammar).positionals.find((p) => p.type === 'phase')?.key;
     const phase = key === undefined ? undefined : parsed.value.values[key];
     if (typeof phase === 'string') {
+      // A workstream that the call names has phases of its own.
+      const named = ws ?? input.ws ?? null;
       const open = usableRuns(lookupFolders(ctx))
-        .find((other) => other.record.workflow === input.workflow && samePhase(phaseOf(other.record), phase));
+        .find((other) => other.record.workflow === input.workflow && (named === null || other.record.workstream === named)
+          && samePhaseReference(phaseOf(other.record), phase, projectCodeOf(ctx, other.record.workstream)));
       if (open !== undefined) {
         return fail(ERROR_REASON.RUN_NOT_FOUND, `no run record for ${run.slice(0, 80)}. An open run of this phase is ${open.record.run}: ${resumeLine(ctx, open.record)}`);
       }

@@ -32,10 +32,10 @@ The call prints JSON with `run`, `values`, `derived`, `resumed` and `notices`.
 
 ## Stop and end
 
-If a call fails, show its message and stop. Run no later step.
+If a call fails after the start, show its message and stop. Run no later step and do not run `run end`. The run stays, so the user can continue it. A gate answer with `block` true is not a failed call.
 
 Store a text that the user typed later, or that a step made, with `gsd_run run set --run {run} --key <key> --stdin` and a quoted heredoc. Then name it as `@run:<key>`.
 
-The last call of a workflow is `gsd_run run end --run {run}`. Run it also after the user answers no to a question.
+The last call of a workflow is `gsd_run run end --run {run}`. Run it also when the workflow itself stops: a refusal in its text, or a question that the user declines.
 
 To continue an interrupted run, give the same arguments with `--run <id>`.

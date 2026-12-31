@@ -222,7 +222,7 @@ If SPIDR produced a split in step 4, append a final user-facing message:
 
 ## 9. Exit
 
-Run this step last, also after a stop or a declined question.
+Run this step last, also when the workflow itself stops: a refusal in its text, or a question that the user declines. Do not run it after a failed call.
 
 ```bash
 gsd_run run end --run {run}

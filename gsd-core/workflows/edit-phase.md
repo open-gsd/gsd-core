@@ -295,7 +295,7 @@ Fields changed: {changed_field_list}
 </step>
 
 <step name="end_run">
-Run this step last, also when the workflow stops early after the run started.
+Run this step last, also when the workflow itself stops: a refusal in its text, or a question that the user declines. Do not run it after a failed call.
 
 ```bash
 gsd_run run end --run {run}

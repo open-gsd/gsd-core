@@ -326,11 +326,11 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `roadmap.upgrade` | [COMMANDS.md#roadmap-upgrade---convention-target](../COMMANDS.md#roadmap-upgrade---convention-target) | Reference | 2/2 | — |
 | `roadmap.validate` | [COMMANDS.md#roadmap-validate](../COMMANDS.md#roadmap-validate) | Reference | n/a | — |
 | `run-with-timeout` | [CLI-TOOLS.md#planning-estimates-and-project-checks](../CLI-TOOLS.md#planning-estimates-and-project-checks) | Reference | n/a | — |
-| `run.end` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
-| `run.get` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `run.end` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
+| `run.get` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `run.list` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
-| `run.resume-command` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
-| `run.set` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 4/4 | — |
+| `run.resume-command` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
+| `run.set` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 3/3 | — |
 | `run.start` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |
 | `scaffold` | [CLI-TOOLS.md#scaffold-commands](../CLI-TOOLS.md#scaffold-commands) | Reference | 3/3 | — |

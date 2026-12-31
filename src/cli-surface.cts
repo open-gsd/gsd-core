@@ -954,12 +954,13 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   }),
 
   // The run context (#7877). The words after `--` of `run start` are the user's own text, as is --value.
+  // `--run` of these verbs is the global flag.
   'run.start': { ...RUN, positionals: 3, interleavedPositionals: true, booleanFlags: ['stdin'], passthroughAfter: '--' },
-  'run.get': { ...RUN, positionals: 3, interleavedPositionals: true, valueFlags: ['run'], eqFlags: ['run'] },
-  'run.set': noWord({ ...RUN, booleanFlags: ['stdin'], valueFlags: ['run', 'key', 'value'], eqFlags: ['run'], verbatimFlags: ['value'] }),
-  'run.resume-command': noWord({ ...RUN, valueFlags: ['run'], eqFlags: ['run'] }),
+  'run.get': { ...RUN, positionals: 3, interleavedPositionals: true },
+  'run.set': noWord({ ...RUN, booleanFlags: ['stdin'], valueFlags: ['key', 'value'], verbatimFlags: ['value'] }),
+  'run.resume-command': noWord({ ...RUN }),
   'run.list': noWord({ ...RUN }),
-  'run.end': noWord({ ...RUN, valueFlags: ['run'], eqFlags: ['run'] }),
+  'run.end': noWord({ ...RUN }),
 
   // claude-orchestration. --agent-sdk-version is accepted and unused.
   'claude-orchestration.detect-backend': noWord({
@@ -1381,6 +1382,7 @@ const NEEDS: Record<string, string[][]> = {
   'roadmap.annotate-dependencies': [ONE],
   'roadmap.update-plan-progress': [ONE],
   'run-with-timeout': [['<2>']],
+  'run.start': [ONE],
   scaffold: [ONE],
   'select-revert-commits': [['phase', 'plan']],
   'skills-root': [ONE],

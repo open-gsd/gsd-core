@@ -1222,9 +1222,15 @@ function cmdInitPlanPhase(
     const expectedName = (roadmapPhase?.['phase_name'] as string | undefined) || phaseNamePlan;
     const slug = (generateSlugInternal(expectedName) || '').substring(0, 60);
     if (slug) {
-      const dirName = phaseDirectoryName(
-        customPhaseQuery(phaseNumberPlan, namingContextPlan) ? phaseNumberPlan : paddedNum, slug, rawProjectCodePlan,
-      );
+      let dirName = '';
+      try {
+        dirName = phaseDirectoryName(
+          customPhaseQuery(phaseNumberPlan, namingContextPlan) ? phaseNumberPlan : paddedNum, slug, rawProjectCodePlan,
+        );
+      } catch (cause) {
+        // The workflow makes this folder, so a name that is refused stops here with its reason.
+        error((cause as Error).message, ERROR_REASON.USAGE);
+      }
       // #2376: absolute — see comment on phase_dir below.
       expectedPhaseDirPlan = toPosixPath(path.join(planningPaths(ctx).phases, dirName));
     }

@@ -4335,31 +4335,21 @@
       "verb": "run.end",
       "aliases": [],
       "positionals": 2,
-      "flags": {
-        "run": "value"
-      },
+      "flags": {},
       "required": [],
       "needs": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true,
-      "eq": [
-        "run"
-      ]
+      "interleavedPositionals": true
     },
     {
       "verb": "run.get",
       "aliases": [],
       "positionals": 3,
-      "flags": {
-        "run": "value"
-      },
+      "flags": {},
       "required": [],
       "needs": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true,
-      "eq": [
-        "run"
-      ]
+      "interleavedPositionals": true
     },
     {
       "verb": "run.list",
@@ -4375,16 +4365,11 @@
       "verb": "run.resume-command",
       "aliases": [],
       "positionals": 2,
-      "flags": {
-        "run": "value"
-      },
+      "flags": {},
       "required": [],
       "needs": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true,
-      "eq": [
-        "run"
-      ]
+      "interleavedPositionals": true
     },
     {
       "verb": "run.set",
@@ -4392,7 +4377,6 @@
       "positionals": 2,
       "flags": {
         "key": "value",
-        "run": "value",
         "stdin": "boolean",
         "value": "value"
       },
@@ -4400,9 +4384,6 @@
       "needs": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "eq": [
-        "run"
-      ],
       "verbatim": [
         "value"
       ]
@@ -4415,7 +4396,11 @@
         "stdin": "boolean"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "passthroughAfter": "--"

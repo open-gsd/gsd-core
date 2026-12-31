@@ -6144,28 +6144,34 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'The verbs that run a command of the caller, or that install executable code, run only through `gsd_exec`; see `gsd_exec --help`.';
 
 /**
- * #7877 (ADR-7874 D3): takes `--run <id>` out of the arguments of a verb. The family `run` reads its own `--run`,
- * so its arguments stay as they are.
+ * #7877 (ADR-7874 D3): takes `--run <id>` out of the arguments of a verb. For the family `run` the id is returned
+ * as `own`: its verbs report a missing record themselves, and take no `@run:` in their arguments.
  */
 function takeRunFlag(args) {
   let verbAt = 0;
   while (verbAt < args.length && (args[verbAt] === 'query' || isFlagToken(args[verbAt]))) {
     verbAt += GLOBAL_FLAGS.valueFlags.includes(args[verbAt].slice(2)) && isFlagToken(args[verbAt]) ? 2 : 1;
   }
-  if (String(args[verbAt]).split('.')[0] === 'run') return { args, id: null };
+  const family = String(args[verbAt]).split('.')[0] === 'run';
   const rest = [];
   let id = null;
   for (let i = 0; i < args.length; i++) {
     // eslint-disable-next-line local/named-args-spec-from-registry -- #7877: a global flag, declared in GLOBAL_FLAGS (src/cli-surface.cts)
     const eq = args[i].startsWith('--run=');
     // eslint-disable-next-line local/named-args-spec-from-registry -- #7877: the same flag
-    if (args[i] !== '--run' && !eq) { rest.push(args[i]); continue; }
+    if (args[i] !== '--run' && !eq) {
+      rest.push(args[i]);
+      // The value of `run set --value` is the user's own text.
+      // eslint-disable-next-line local/named-args-spec-from-registry -- #7877: declared as verbatim in src/cli-surface.cts
+      if (family && args[i] === '--value' && i + 1 < args.length) rest.push(args[++i]);
+      continue;
+    }
     const value = eq ? args[i].slice('--run='.length) : args[++i];
     if (!value || value.startsWith('--')) error('Missing value for --run', ERROR_REASON.FLAG_NEEDS_VALUE);
     if (id !== null) error('--run is given more than one time', ERROR_REASON.FLAG_CONFLICT);
     id = value;
   }
-  return { args: rest, id };
+  return family ? { args: rest, id: null, own: id } : { args: rest, id, own: null };
 }
 
 // ─── Launchers (#7875, ADR-7874 D7) ───────────────────────────────────────────
@@ -6754,7 +6760,8 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // payloads (io.cjs output() writes these for JSON > 50KB) are not
   // themselves JSON text, so resolving late would make every large result a
   // false "output was not JSON" (negative space N8).
-  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx, commandStartedAt);
+  const commandContext = runFlag.own === null ? workstreamContext : { ...workstreamContext, runId: runFlag.own };
+  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, commandContext, invokingDir, ctx, commandStartedAt);
 
   if (pickField) {
     return afterMaybe(captureTranslatingVerificationStatus(runIt), (captured) => {
@@ -6778,7 +6785,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
       // above already exited non-zero, so reaching here means the field EXISTS
       // and this is its real value (including `0` and `false`, #3365).
       const result = formatPickedValue(value);
-      fs.writeSync(1, result);
+      writeStdout(result);
     });
   }
 
@@ -6788,8 +6795,17 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // every workflow to have a bash-specific `if [[ "$INIT" == @file:* ]]` check
   // that breaks on PowerShell and other non-bash shells.
   return afterMaybe(captureTranslatingVerificationStatus(runIt), (captured) => {
-    fs.writeSync(1, resolveAtFileOutput(captured));
+    writeStdout(resolveAtFileOutput(captured));
   });
+}
+
+// A reader that closed the pipe (`| head -1`) has what it wanted: end quietly, as command line tools do.
+function writeStdout(text) {
+  try {
+    fs.writeSync(1, text);
+  } catch (err) {
+    if (err.code !== 'EPIPE') throw err;
+  }
 }
 
 // captureStdoutSyncWrites and resolveAtFileOutput moved to src/io.cts

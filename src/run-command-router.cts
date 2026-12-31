@@ -32,7 +32,8 @@ interface RouteRunCommandOptions {
   error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908); run-context checks it. */
   ctx?: unknown;
-  workstreamContext?: { ws?: string | null; source?: string } | null;
+  /** `runId` is the value of the global `--run`. */
+  workstreamContext?: { ws?: string | null; source?: string; runId?: string | null } | null;
   /** Test seam: replaces the process's standard input. */
   _stdin?: Stdin;
 }
@@ -74,8 +75,8 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
   /** A verb of one existing run: refuses without `--run`, or with a global `--ws` that is not the run's. */
   const ofRun = (verb: string, body: (id: string, flags: Record<string, unknown>) => unknown): unknown => {
     const flags = flagsOf(verb);
-    const id = flags['run'];
-    if (typeof id !== 'string' || id === '') return invalid(ERROR_REASON.MISSING_ARGUMENT, `run ${verb} needs --run <id>`);
+    const id = workstreamContext?.runId;
+    if (!id) return invalid(ERROR_REASON.MISSING_ARGUMENT, `run ${verb} needs --run <id>`);
     if (workstreamContext?.source === 'cli') {
       const loaded = runContext.readRun(context, id);
       if (loaded.ok && loaded.value.record.workstream !== workstreamContext.ws) {

@@ -12,9 +12,13 @@ import { DISK_STATUS } from './phase-status.cjs';
 import roadmap = require('./roadmap.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: phase-locator.cjs is an export= CommonJS module
+import phaseLocator = require('./phase-locator.cjs');
+import path from 'node:path';
 
-const { analyzeRoadmap } = roadmap;
-const { normalizePhaseName, phaseTokenMatches } = phaseId;
+const { analyzeRoadmap, phaseFolderStatus } = roadmap;
+const { samePhaseReference, stripConfiguredProjectCodePrefix } = phaseId;
+const { resolvePhaseDirectory, phaseDirectoryOptions } = phaseLocator;
 
 type StartStatus = 'not_started' | 'in_progress' | 'completed';
 
@@ -53,18 +57,31 @@ function evaluatePhaseNotStarted({ ctx, args, runValues }: GateInput): GateResul
     block: true, phase, status: null, disk_status: null, forced, message: `Phase ${phase}: ${why}`,
   });
 
-  let rows: { number: string; disk_status: string }[];
+  let disk: string;
   try {
     const { report, statusError } = analyzeRoadmap(ctx);
+    if (report === null) return unreadable('ROADMAP.md not found');
     if (statusError) return unreadable(statusError.message);
-    rows = report.phases as { number: string; disk_status: string }[];
+    const code = phaseDirectoryOptions(ctx, undefined, '').projectCode;
+    const rows = report.phases as { number: string; disk_status: string }[];
+    const row = rows.find((candidate) => samePhaseReference(candidate.number, phase, code));
+    if (row !== undefined) {
+      disk = row.disk_status;
+    } else {
+      // The report lists the current milestone only, so the folder of the phase decides.
+      const found = resolvePhaseDirectory(ctx, stripConfiguredProjectCodePrefix(phase, code));
+      if (found.status === 'ambiguous') return unreadable(`more than one folder: ${found.candidates.join(', ')}`);
+      disk = DISK_STATUS.NO_DIRECTORY;
+      if (found.status === 'directory') {
+        const directory = String((found.phase as { directory?: unknown }).directory);
+        const folder = phaseFolderStatus(ctx, path.resolve(ctx.projectRoot, directory));
+        if (folder.statusError) return unreadable(folder.statusError.message);
+        disk = folder.diskStatus;
+      }
+    }
   } catch (error) {
-    return unreadable(`the roadmap cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+    return unreadable(`the roadmap or the phase folder cannot be read: ${error instanceof Error ? error.message : String(error)}`);
   }
-
-  const wanted = normalizePhaseName(phase);
-  const row = rows.find((candidate) => phaseTokenMatches(normalizePhaseName(candidate.number), wanted));
-  const disk = row?.disk_status ?? DISK_STATUS.NO_DIRECTORY;
   const status = phaseStartStatus(disk);
   if (status === null) return unreadable(`unknown disk status "${disk}"`);
 
