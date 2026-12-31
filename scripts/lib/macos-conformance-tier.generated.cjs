@@ -171,6 +171,7 @@ module.exports = {
   "tests/gsd-secret-read-guard-part-3.test.cjs",
   "tests/gsd-secret-read-guard-part-4.test.cjs",
   "tests/gsd-secret-read-guard-part-5.test.cjs",
+  "tests/gsd-secret-read-guard-program-names-7978.test.cjs",
   "tests/gsd-secret-read-guard.test.cjs",
   "tests/gsd-statusline.test.cjs",
   "tests/gsd-tool-dir.platform.test.cjs",
