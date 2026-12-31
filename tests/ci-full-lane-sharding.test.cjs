@@ -351,6 +351,8 @@ test('the merged coverage gate survives sharding (#2952)', async (t) => {
     const rows = workflow.jobs.test.strategy.matrix.include.filter((e) => e.scope === 'full');
     assert.equal(steps[at].env.EXPECTED_SHARDS, rows.length,
       'EXPECTED_SHARDS differs from the number of `scope: full` rows');
+    assert.equal(steps[at].if, undefined, 'a condition could skip the count');
+    assert.equal(steps[at]['continue-on-error'], undefined, 'a wrong count must stop the gate');
     const download = steps.findIndex((s) => String(s.uses || '').includes('download-artifact'));
     const report = steps.findIndex((s) => String(s.run || '').includes('test:coverage:report'));
     assert.ok(download < at && at < report, 'the count must run after the download and before the report');

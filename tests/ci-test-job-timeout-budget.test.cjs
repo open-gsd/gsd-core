@@ -79,7 +79,7 @@ const LANE_COSTS = [
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
     measuredMinutes: 21,
-    // Sharded four ways as of #7299 (three ways as of #2952), so this is ONE
+    // Sharded five ways as of #8081 (four as of #7299, three as of #2952), so this is ONE
     // shard's cost, not the whole unit suite. Shard 1 carries the unsharded aux
     // suites (integration/security/install/slow) — #4070 fixed the LPT
     // unit-test packer to reserve shard 1's aux-suite cost
@@ -109,7 +109,7 @@ const LANE_COSTS = [
   {
     job: 'coverage-gate',
     measuredMinutes: 2,
-    // Downloads three shards' raw V8 dumps, renders one merged report and runs
+    // Downloads each shard's compacted V8 dump, renders one merged report and runs
     // both thresholds. Run 30677442953: 1m20s end to end, most of it npm ci.
     evidence: 'run 30677442953 — 1m20s',
   },
