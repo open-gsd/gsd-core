@@ -903,16 +903,17 @@ function commonDirFromPhysicalStart(start: string, gitDirText: string, commonTex
 }
 
 function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) => string): GitFacts {
-  const run = (args: string[]): SpawnResultOutput => {
+  const run = (args: string[], env?: Record<string, string>): SpawnResultOutput => {
     try {
-      return execGit(args, { cwd: start, timeout: DEFAULT_GIT_TIMEOUT_MS });
+      return execGit(args, { cwd: start, timeout: DEFAULT_GIT_TIMEOUT_MS, ...(env && { env }) });
     } catch (err) {
       // The seam never throws; an injected stand-in might. Same degradation as a spawn failure.
       return { exitCode: 1, stdout: '', stderr: '', signal: null, error: err instanceof Error ? err : new Error(String(err)), timedOut: false };
     }
   };
 
-  const rev = run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir']);
+  // English: `saysNoRepository` below reads the message.
+  const rev = run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], { LC_ALL: 'C' });
   if (rev.timedOut) return lexicalFacts(start, 'git_timed_out', true, [GIT_TIMED_OUT_WARNING]);
   if (rev.error) return lexicalFacts(start, 'git_unavailable', true, [GIT_UNAVAILABLE_WARNING]);
   if (rev.exitCode !== 0) {

@@ -234,7 +234,8 @@ interface WorktreeDeps {
 
 function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeListResult {
   const execGit = deps.execGit || execGitDefault;
-  const listResult = execGit(['worktree', 'list', '--porcelain'], { cwd: repoRoot });
+  // English: `saysNoRepository` below reads the message.
+  const listResult = execGit(['worktree', 'list', '--porcelain'], { cwd: repoRoot, env: { LC_ALL: 'C' } });
   if (listResult.timedOut) {
     // AC2 / AC4: surface timeout as a distinct reason so callers can emit a
     // structured warning rather than silently treating the failure as a generic
