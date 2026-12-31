@@ -181,10 +181,13 @@ function resolveRoot(root: string): string {
 function namesStateMd(file: string): boolean {
   const name = nodePath.basename(file);
   if (name === 'STATE.md') return true;
-  if (name.toLowerCase() !== 'state.md') return false;
+  // Folded as `namesConfig` of the MCP command policy folds a name: `\u017ftate.md` is STATE.md on APFS.
+  if (name.toUpperCase().toLowerCase() !== 'state.md') return false;
   try {
-    const [given, exact] = [file, nodePath.join(nodePath.dirname(file), 'STATE.md')]
-      .map((entry) => fs.lstatSync(entry, { bigint: true }));
+    // By the real folder, so a path through many folder links does not miss the entries.
+    const folder = realPathOnDisk(nodePath.dirname(file));
+    const [given, exact] = [name, 'STATE.md']
+      .map((entry) => fs.lstatSync(nodePath.join(folder, entry), { bigint: true }));
     return given.dev === exact.dev && given.ino === exact.ino;
   } catch {
     return false;

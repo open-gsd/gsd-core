@@ -373,7 +373,10 @@ function namesConfig(file: string): boolean {
   return name.normalize('NFKC').toUpperCase().toLowerCase() === 'config.json';
 }
 
-/** A file whose links or names the check cannot read, for a cause that is not an absent file. */
+/** The longest path that the check reads, in characters. */
+const MAX_CHECKED_PATH = 4096;
+
+/** A file that the check cannot read: a path that is too long, or a cause that is not an absent file. */
 class UncheckedFile extends Error {}
 
 const UNCHECKED_FILE = 'GSD cannot check this file for a link to config.json, so MCP does not write it.';
@@ -386,9 +389,12 @@ function failedWith(err: unknown, ...codes: string[]): boolean {
 /**
  * Where a write to `file` goes: the end of its links, also when that file is not there. `null` when the chain is
  * longer than `LINK_LIMIT`. It reads a path as the write does, with `realPathOnDisk`, so a path above the path limit
- * of the native call names the same file for both. Throws `UncheckedFile` when a call cannot tell.
+ * of the native call names the same file for both. Throws `UncheckedFile` when a call cannot tell, and before any call
+ * for a path of more than `MAX_CHECKED_PATH` characters: Windows has a limit of 32,767, and nothing shows which error
+ * it gives above it. An "absent" error there would hide a broken link.
  */
 function writeTarget(file: string): string | null {
+  if (file.length > MAX_CHECKED_PATH) throw new UncheckedFile();
   try {
     return realPathOnDisk(file);
   } catch (err) {
