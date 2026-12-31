@@ -305,13 +305,14 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
     const skip = harnessSkipReason();
     if (skip) { t.skip(skip); return; }
     // The project is shared and a fresh caller `none` for a plan is held, so this test
-    // needs a plan id the #683 test above did not record `none` for.
+    // needs a plan id the #683 test above did not record `none` for. Its number is its own: a run refuses two open
+    // plans with one commit unit (#7879), and the plan files of the earlier cases are still in the phase.
     const extra = { submodule: 'vendor/lib' };
-    const wave = [decide('03-01-vendor', ['vendor/lib/x.c'], extra), decide('03-03-docs', ['lib/y.js'], extra)];
+    const wave = [decide('03-04-vendor', ['vendor/lib/x.c'], extra), decide('03-03-docs', ['lib/y.js'], extra)];
     assert.deepEqual(wave.map((d) => d.value), ['false', 'true'], 'the submodule plan is sequential, the other keeps worktree isolation');
     record(wave[0]);
-    assert.equal(recordedPlan(), '03-01-vendor');
-    assert.equal(dispatch('03-01-vendor', false), 'allow');
+    assert.equal(recordedPlan(), '03-04-vendor');
+    assert.equal(dispatch('03-04-vendor', false), 'allow');
     record(wave[1]);
     assert.equal(recordedPlan(), '03-03-docs');
     assert.equal(dispatch('03-03-docs', true), 'allow', 'the isolated plan carries isolation="worktree"');

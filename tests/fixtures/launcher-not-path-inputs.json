@@ -211,5 +211,5 @@
   "worktree.create": "agent-id branch base deletions",
   "worktree.record-agent": "agent-id branch base deletions",
   "worktree.worker-complete": "exit-code note",
-  "worktree.worker-record": "pid plan executor-runtime"
+  "worktree.worker-record": "pid plan unit executor-runtime"
 }

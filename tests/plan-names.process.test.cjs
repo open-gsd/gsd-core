@@ -46,11 +46,12 @@ const PHASES = [
   ]],
   // A number word of a folder's slug is no part of the phase.
   ['05-10-tests', '5', [['05-01-PLAN.md', '05-01', '05-01-SUMMARY.md'], ['05-02-PLAN.md', '05-02', '05-02-SUMMARY.md']]],
-  ['03-24-hour-cache', '3', [['03-01-PLAN.md', '03-01', '03-01-SUMMARY.md'], ['02-PLAN.md', '03-02', '03-02-SUMMARY.md']]],
+  // The index does not pair `03-02-SUMMARY.md` with `02-PLAN.md`, so its SUMMARY has the plan's own words.
+  ['03-24-hour-cache', '3', [['03-01-PLAN.md', '03-01', '03-01-SUMMARY.md'], ['02-PLAN.md', '03-02', '02-SUMMARY.md']]],
   ['05-2-1-migration', '5', [['05-01-PLAN.md', '05-01', '05-01-SUMMARY.md'], ['plans/PLAN-02.md', '05-02', 'plans/SUMMARY-02.md']]],
   ['05-80-20-cleanup', '5', [['05-01-PLAN.md', '05-01', '05-01-SUMMARY.md']]],
   ['05-24-7-support', '5', [['05-01-PLAN.md', '05-01', '05-01-SUMMARY.md']]],
-  ['02-01-10-tests', '2-01', [['02-01-01-PLAN.md', '02-01-01', '02-01-01-SUMMARY.md'], ['02-PLAN.md', '02-01-02', '02-01-02-SUMMARY.md']]],
+  ['02-01-x', '2-01', [['02-PLAN.md', '02-01-02', '02-SUMMARY.md'], ['02-01-01-PLAN.md', '02-01-01', '02-01-01-SUMMARY.md']]],
   ['03A-x', '3A', [
     ['3A-01-PLAN.md', '3A-01', '3A-01-SUMMARY.md'],
     ['3A-02-setup-PLAN.md', '3A-02', '3A-02-SUMMARY.md'],
@@ -63,7 +64,8 @@ const PHASES = [
   ]],
   ['02-01-x', '2-01', [
     ['02-01-01-PLAN.md', '02-01-01', '02-01-01-SUMMARY.md'],
-    ['02-01-02-setup-PLAN.md', '02-01-02', '02-01-02-SUMMARY.md'],
+    // With a three-part id the index pairs no SUMMARY named by the unit alone with a plan that has more words.
+    ['02-01-02-setup-PLAN.md', '02-01-02', '02-01-02-setup-SUMMARY.md'],
     ['plans/PLAN-03-n.md', '02-01-03', 'plans/SUMMARY-03-n.md'],
   ]],
   ['AUTH-1-x', 'AUTH-1', [
@@ -256,10 +258,10 @@ describe('#7879: two open plans with one commit unit or one SUMMARY', () => {
       for (const args of calls) {
         const result = cli(p.dir, args);
         assert.notStrictEqual(result.exitCode, 0, `${args.join(' ')}: ${result.stdout}`);
-        for (const file of files) assert.ok(result.stderr.includes(file), `${args.join(' ')}: ${result.stderr}`);
+        for (const file of files) assert.ok(result.json.message.includes(file), `${args.join(' ')}: ${result.stderr}`);
         // The rename changes the id and, with it, what the commits and `depends_on` of the plan say.
-        assert.match(result.stderr, /commits of "05-0?1"/, args.join(' '));
-        assert.match(result.stderr, /depends_on/, args.join(' '));
+        assert.match(result.json.message, /commits of "05-0?1"/, args.join(' '));
+        assert.match(result.json.message, /depends_on/, args.join(' '));
       }
       assert.strictEqual(indexed(p, '5').length, 2, 'the index without a run still lists them');
     });
@@ -272,10 +274,10 @@ describe('#7879: two open plans with one commit unit or one SUMMARY', () => {
       ['run', 'dispatch', '--run', p.run, '--plan', '05-01-a']]) {
       const result = cli(p.dir, args);
       assert.notStrictEqual(result.exitCode, 0, result.stdout);
-      assert.match(result.stderr, /Rename the open plan "05-01-PLAN\.md"/, args.join(' '));
-      assert.match(result.stderr, /05-01-a-PLAN\.md/, args.join(' '));
+      assert.match(result.json.message, /Rename the open plan "05-01-PLAN\.md"/, args.join(' '));
+      assert.match(result.json.message, /05-01-a-PLAN\.md/, args.join(' '));
       // The commits under the shared unit can be the work of the open plan.
-      assert.match(result.stderr, /write its SUMMARY under the new name, or do the work again/, args.join(' '));
+      assert.match(result.json.message, /write its SUMMARY under the new name, or do the work again/, args.join(' '));
     }
   });
 
@@ -399,8 +401,8 @@ describe('#7879: the number that a rename message proposes', () => {
       for (const args of [['phase-plan-index', typed, '--run', p.run], ['init', 'execute-phase', typed, '--run', p.run]]) {
         const refused = cli(p.dir, args);
         assert.notStrictEqual(refused.exitCode, 0, refused.stdout);
-        assert.ok(refused.stderr.includes(`"${proposed}"`), `${args[0]}: ${refused.stderr}`);
-        assert.match(refused.stderr, /depends_on/, args[0]);
+        assert.ok(refused.json.message.includes(`"${proposed}"`), `${args[0]}: ${refused.stderr}`);
+        assert.match(refused.json.message, /depends_on/, args[0]);
       }
     });
   }
