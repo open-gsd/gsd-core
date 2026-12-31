@@ -294,10 +294,18 @@ test('filesystem stateIO: a volume where the native real path fails still reads 
     throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
   });
   const io = createStateIO({ io: 'filesystem' }, { root: dir });
-  for (const name of ['NOTES.md', 'STATE.md']) {
-    io.write(path.join(dir, name), '# x\n');
-    assert.equal(io.read(path.join(dir, name)), '# x\n', name);
-  }
+  const file = path.join(dir, 'NOTES.md');
+  io.write(file, '# x\n');
+  assert.equal(io.read(file), '# x\n');
+
+  // The other form still follows the links, so a folder link that leads out of the root is refused.
+  const outside = createTempDir('state-io-7948-outside-');
+  t.after(() => cleanup(outside));
+  fs.writeFileSync(path.join(outside, 'secret.md'), 'secret\n');
+  fs.symlinkSync(outside, path.join(dir, 'out'), 'junction');
+  assert.throws(() => io.read(path.join(dir, 'out', 'secret.md')), /must be inside /);
+  assert.throws(() => io.write(path.join(dir, 'out', 'secret.md'), 'x'), /must be inside /);
+  assert.equal(fs.readFileSync(path.join(outside, 'secret.md'), 'utf8'), 'secret\n');
 });
 
 test('filesystem stateIO: every other destination is written byte-for-byte with no lock (ADR-1239 today\'s behavior)', (t) => {
@@ -551,6 +559,26 @@ test('filesystem stateIO: the STATE.md match is case-sensitive (#5120)', (t) => 
     assert.equal(fs.readFileSync(file, 'utf8'), crlf, `${name} is written exactly as given, not through the seam`);
     assert.deepEqual(fs.readdirSync(sub), [name], `${name} leaves no extra file beside it`);
   }
+});
+
+test('filesystem stateIO: another letter case of a symlinked STATE.md is refused like the exact name (#7948)', (t) => {
+  const dir = createTempDir('state-io-7948-case-link-');
+  t.after(() => cleanup(dir));
+  const target = path.join(dir, 'shared.md');
+  fs.writeFileSync(target, 'shared\n');
+  if (!trySymlink(target, path.join(dir, 'STATE.md'))) {
+    assert.equal(process.platform, 'win32', 'only Windows without the symlink privilege may skip this row');
+    t.skip('fs.symlinkSync needs a privilege on this Windows host');
+    return;
+  }
+  if (!fs.lstatSync(path.join(dir, 'state.md'), { throwIfNoEntry: false })) {
+    t.skip('this disk tells letter case apart, so state.md is another file');
+    return;
+  }
+
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  assert.throws(() => io.write(path.join(dir, 'state.md'), '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
 });
 
 // #5120: a hard-linked STATE.md is refused like a symlink. The seam's atomic rename

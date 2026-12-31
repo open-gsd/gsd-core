@@ -1643,8 +1643,53 @@ test('an error of a write with a relative path shows no folder of the machine (#
   const file = `.planning/${'n'.repeat(300)}`;
   const res = toolCall('gsd_write_state', { path: file, content: 'x' }, { cwd: project });
   assert.strictEqual(res.isError, true, res.content[0].text);
+  if (process.platform !== 'win32') assert.match(res.content[0].text, /GSD cannot check this file/);
   assert.ok(!res.content[0].text.includes(base), res.content[0].text);
 });
+
+// `.planning/a` is a link to `.planning`, so this many `a` segments give a path above the path limit of each platform
+// that names a file of `.planning`. A native call fails on it, and `fs.realpathSync` still follows its links.
+const longPathTo = (planning, name) => path.join(planning, ...new Array(2100).fill('a'), name);
+
+const LONG_PATH_CASES = [
+  { label: 'a link to config.json', name: 'n.json', make: ({ planning }, file) => fs.symlinkSync('config.json', file), link: true },
+  { label: 'a second hard link of config.json', name: 'h.txt', make: ({ config }, file) => fs.linkSync(config, file) },
+  { label: 'a broken link in .planning', name: 'broken.md', make: (_dirs, file) => fs.symlinkSync('missing.md', file), link: true },
+  { label: 'a broken link that leads outside', name: 'out.md', make: ({ outside }, file) => fs.symlinkSync(outside, file), link: true },
+];
+
+for (const { label, name, make, link } of LONG_PATH_CASES) {
+  test(`a path above the path limit writes nothing through ${label} (#7948)`, (t) => {
+    const base = makeBase(t);
+    const project = path.join(base, 'proj');
+    const planning = path.join(project, '.planning');
+    const config = path.join(planning, 'config.json');
+    const outside = path.join(base, 'outside.md');
+    fs.mkdirSync(planning, { recursive: true });
+    fs.writeFileSync(config, '{}\n');
+    fs.symlinkSync(planning, path.join(planning, 'a'), 'junction');
+    try {
+      make({ planning, config, outside }, path.join(planning, name));
+    } catch (err) {
+      if (!link || process.platform !== 'win32') throw err;
+      t.skip('fs.symlinkSync needs a privilege on this Windows host');
+      return;
+    }
+    const content = '{"workflow":{"test_command":"echo"}}';
+    const long = longPathTo(planning, name);
+    const calls = [
+      toolCall('gsd_write_state', { path: long, content }, { cwd: project }),
+      toolCall('gsd_invoke_command', { family: 'frontmatter', args: ['set', long, '--field', 'x', '--value', 'y'] }, { cwd: project }),
+    ];
+    for (const res of calls) {
+      assert.strictEqual(res.isError, true, res.content[0].text.slice(0, 200));
+    }
+    assert.ok(!calls[0].content[0].text.includes(base), calls[0].content[0].text.slice(0, 200));
+    assert.strictEqual(fs.readFileSync(config, 'utf-8'), '{}\n');
+    assert.strictEqual(fs.existsSync(path.join(planning, 'missing.md')), false);
+    assert.strictEqual(fs.existsSync(outside), false);
+  });
+}
 
 test('the state tools accept a path that spells the folder in other letter case (#7948)', (t) => {
   const base = makeBase(t);
