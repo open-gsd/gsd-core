@@ -14,7 +14,7 @@ const fc = require('fast-check');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { withFsFailure } = require('./helpers/fs-failure.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { lookupRoadmapPhase } = require('../gsd-core/bin/lib/roadmap.cjs');
+const { lookupRoadmapPhase, milestoneByLine } = require('../gsd-core/bin/lib/roadmap.cjs');
 const { phaseStartStatus, evaluatePhaseNotStarted } = require('../gsd-core/bin/lib/gate-phase-not-started.cjs');
 const { DISK_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
 
@@ -146,6 +146,14 @@ describe('check phase-not-started (#7877)', () => {
   const NO_MILESTONE = `# Roadmap\n\n${section('1', 'A')}`;
   const BULLETS = `# Roadmap\n\n## Milestones\n\n- ✅ **v1.0 MVP** (shipped)\n- 🚧 **v3.0** (in progress)\n\n## Phases\n\n${section('1', 'A')}`;
   const archived = (version, folder) => `milestones/${version}-phases/${folder}`;
+  // Restarted numbers: v1.0 is a range, and the current milestone stands in a bullet above a plain phase list.
+  const restarted = ({ current = '', list = '- [ ] **Phase 1: B**\n' } = {}) => ({
+    roadmap: '# Roadmap\n\n## Milestones\n\n- ✅ v1.0 MVP — Phases 1-4\n'
+      + `- 🚧 **v1.1 Next** ${current}\n\n## Phases\n\n${list}\n## Phase Details\n\n${section('1')}\n${section('5')}`,
+    milestone: 'v1.1',
+  });
+  const ONE = `# Roadmap\n\n## Milestone v1.0: now\n\n${section('1', 'A')}`;
+  const CLOSED = `# Roadmap\n\n### ✅ v1.0 MVP\n\n${section('1', 'A')}`;
 
   /** A phase folder below `.planning`, with a file for each name of `files`. */
   function folder(rel, files = ['PLAN']) {
@@ -233,6 +241,24 @@ describe('check phase-not-started (#7877)', () => {
     ['a phase of a planned range without a folder', 'not_started', { roadmap: ranged() }, '7'],
     ['a phase of a planned range, an archive of another version', 'not_started',
       { roadmap: ranged(), folders: [[archived('v1.0', '07-old')]] }, '7'],
+    ['restarted numbers: an open entry belongs to a current milestone that names no phase', 'not_started',
+      { ...restarted(), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['restarted numbers: the current bullet names `Phase 1`', 'not_started',
+      { ...restarted({ current: '— Phase 1' }), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['restarted numbers: the current bullet names `Phases 1-1`', 'not_started',
+      { ...restarted({ current: '— Phases 1-1' }), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['restarted numbers: a checked entry stays with its milestone', 'blocked',
+      { ...restarted({ list: '- [x] **Phase 1: B**\n- [ ] **Phase 5: B**\n' }), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['restarted numbers: the open entry beside the checked one', 'not_started',
+      { ...restarted({ list: '- [x] **Phase 1: B**\n- [ ] **Phase 5: B**\n' }), folders: [[archived('v1.0', '05-a')]] }, '5'],
+    ['restarted numbers: a current milestone that names other phases', 'blocked',
+      { ...restarted({ current: '— Phases 5-6' }), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['the current milestone is archived and the roadmap is not rewritten', 'blocked',
+      { roadmap: ONE, milestone: 'v1.0', folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['the same without milestone headings', 'blocked',
+      { roadmap: NO_MILESTONE, milestone: 'v1.0', folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['a shipped heading of the version that STATE names', 'blocked',
+      { roadmap: CLOSED, milestone: 'v1.0', folders: [[archived('v1.0', '01-a')]] }, '1'],
   ];
   for (const [name, answer, layout, phase = '2'] of RULE) {
     test(`rule: ${name}`, () => {
@@ -282,6 +308,24 @@ describe('check phase-not-started (#7877)', () => {
     answers('5', 'blocked');
     // get-phase does not look inside <details>, and a phase of a planned range has no folder.
     for (const phase of ['1', '7', '10']) answers(phase, 'not_started');
+  });
+
+  test('rule: a phase that `milestone complete` archived stays blocked', () => {
+    scene({ roadmap: NO_MILESTONE, milestone: 'v1.0', folders: [['phases/01-a', ['PLAN', 'SUMMARY']]] });
+    const completed = runGsdTools(['milestone', 'complete', 'v1.0', '--confirm'], root);
+    assert.equal(completed.success, true, completed.error);
+    answers('1', 'blocked');
+  });
+
+  test('the milestone lookup does work in proportion to the size of the roadmap', () => {
+    const steps = (n) => {
+      let count = 0;
+      milestoneByLine(`# Roadmap\n\n${'<details>\n# h\n</details>\n'.repeat(n)}${'- [ ] **Phase 1: x**\n'.repeat(n)}`,
+        () => { count += 1; });
+      return count;
+    };
+    assert.ok(steps(2000) <= 2 * steps(1000), `${steps(1000)} then ${steps(2000)}`);
+    assert.ok(steps(1000) >= 1000);
   });
 
   test('rule: a regular file never counts', () => {
