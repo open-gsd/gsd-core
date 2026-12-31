@@ -146,6 +146,15 @@ describe('#7878: the entry of the review verbs', () => {
     assert.deepEqual(snapshot(outside), before);
   });
 
+  test('a phase typed in lower case names the report as its folder does', (t) => {
+    const { root } = h.project(t, { config: { commit_docs: true } });
+    h.write(root, '.planning/ROADMAP.md', '# Roadmap\n\n## Milestone v1.0\n\n### Phase 3A: Orders\n**Goal:** g\n');
+    fs.mkdirSync(path.join(root, '.planning', 'phases', '03A-orders'), { recursive: true });
+    const { run } = h.start(root, '3a');
+    const started = h.verb(root, 'review.start', run);
+    assert.ok(started.review_path.endsWith('/03A-orders/03A-REVIEW.md'), started.review_path);
+  });
+
   test('a link to a file is not the folder of a phase', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
     const f = fixture(t);
     const outside = createTempDir('gsd-7878-outside-');
