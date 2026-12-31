@@ -39,8 +39,6 @@ import verification = require('./verification.cjs');
 import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
-import { gateVerdict, gateUnreadable } from './gate-verdict.cjs';
-import type { GateResult } from './gate-verdict.cjs';
 import { resolveProtectedBranchStatus } from './git-base-branch.cjs';
 import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync } from './shell-command-projection.cjs';
 import { resolveProjectContext, type ProjectContext } from './project-context.cjs';
@@ -55,6 +53,12 @@ type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason; message: 
 interface Clock { now(): number }
 interface Dispatch { at: string; branch: string }
 interface Wave { failures: string[]; head_before_merge?: string; install_failed?: true }
+/** What a gate of this file found. src/gate-execute-run.cts makes the gate verdict of it (ADR-5057 §4). */
+interface Judgement { outcome: 'pass' | 'block' | 'advisory' | 'unreadable'; block: boolean; payload: Record<string, unknown> }
+
+function judgement(outcome: Judgement['outcome'], block: boolean, payload: Record<string, unknown>): Judgement {
+  return { outcome, block, payload };
+}
 
 function good<T>(value: T): Result<T> {
   return { ok: true, value };
@@ -247,14 +251,14 @@ const dispatchOf = (run: RunOfPlan, plan: string): Dispatch | undefined =>
 // ─── The probes of a dispatched plan ─────────────────────────────────────────
 
 /** Whether the plan of the newest dispatch is done, blocked or open (#7580). */
-function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<GateResult> {
+function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   const facts = { summary_exists: false, summary_is_new: false, commits_found: false };
-  const unknown = (reason: string, message: string): Result<GateResult> =>
-    good(gateVerdict('advisory', false, { state: 'unknown', reason, message, ...facts }));
+  const unknown = (reason: string, message: string): Result<Judgement> =>
+    good(judgement('advisory', false, { state: 'unknown', reason, message, ...facts }));
   const dispatch = dispatchOf(run.value, plan);
   if (dispatch === undefined) return unknown('no-dispatch-record', `the run holds no dispatch of plan ${plan}`);
   const indexed = indexedPlan(ctx, run.value, plan);
@@ -270,7 +274,7 @@ function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<G
     ref: dispatch.branch, commitsOnly: true, committedSince: '1 hour ago',
   });
   if (scope.status === 'unresolvable') {
-    return good(gateUnreadable(false, {
+    return good(judgement('unreadable', false, {
       state: 'unavailable', reason: scope.reason,
       message: `the commits of plan ${plan} could not be determined (${scope.reason})`, ...facts,
     }));
@@ -281,7 +285,7 @@ function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<G
   let state = 'open';
   if (facts.summary_exists && !recorded && facts.summary_is_new) state = 'blocked';
   else if (recorded && facts.commits_found) state = 'complete';
-  return good(gateVerdict('pass', false, { state, reason: null, message: '', ...facts }));
+  return good(judgement('pass', false, { state, reason: null, message: '', ...facts }));
 }
 
 /** The newest commit of a branch: its sha and its committer time in milliseconds, or null. */
@@ -292,14 +296,14 @@ function tipOf(ctx: ProjectContext, branch: string): { sha: string; time: number
 }
 
 /** How long a dispatched plan has shown no progress, and whether that is a stall. */
-function planProgress(ctx: ProjectContext, id: string, plan: string, { clock = Date }: { clock?: Clock } = {}): Result<GateResult> {
+function planProgress(ctx: ProjectContext, id: string, plan: string, { clock = Date }: { clock?: Clock } = {}): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   const dispatch = dispatchOf(run.value, plan);
   if (dispatch === undefined) {
-    return good(gateVerdict('advisory', false, {
+    return good(judgement('advisory', false, {
       last_plan_commit: null, last_branch_commit: null, idle_minutes: null, stalled: false, reason: 'no-dispatch-record',
     }));
   }
@@ -314,7 +318,7 @@ function planProgress(ctx: ProjectContext, id: string, plan: string, { clock = D
   const latest = Math.max(Date.parse(dispatch.at), tip?.time ?? 0, planTime);
   const idle = Math.max(0, Math.floor((clock.now() - latest) / 60_000));
   const limit = numberSetting(ctx, 'executor.stall_threshold_minutes', 10);
-  return good(gateVerdict('pass', false, {
+  return good(judgement('pass', false, {
     last_plan_commit: read ? scope.commits[0]?.sha ?? null : null,
     last_branch_commit: tip?.sha ?? null,
     idle_minutes: idle,
@@ -359,8 +363,8 @@ function allSummarized(ctx: ProjectContext, id: string): Result<Record<string, u
 // ─── Gates ───────────────────────────────────────────────────────────────────
 
 /** One gate answer. `message` is empty for a pass that has nothing to say. */
-function answer(block: boolean, reason: string | null, message: string, more: Record<string, unknown> = {}): Result<GateResult> {
-  return good(gateVerdict(block ? 'block' : 'pass', block, { block, reason, message, ...more }));
+function answer(block: boolean, reason: string | null, message: string, more: Record<string, unknown> = {}): Result<Judgement> {
+  return good(judgement(block ? 'block' : 'pass', block, { block, reason, message, ...more }));
 }
 
 /** The async-job manifests that name `plan` as their `plan_id` (docs/reference/planning-artifacts.md). */
@@ -394,7 +398,7 @@ function parses(file: string): boolean {
 }
 
 /** Blocks a dispatch over commits of the plan that no SUMMARY records. */
-function safeResume(ctx: ProjectContext, id: string, plan: string): Result<GateResult> {
+function safeResume(ctx: ProjectContext, id: string, plan: string): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
@@ -468,7 +472,7 @@ function strandedWork(root: string, branch: string): string {
 }
 
 /** #48: waves run only from the orchestrator's own checkout, never from the worktree of an agent. */
-function orchestratorRoot(ctx: ProjectContext): Result<GateResult> {
+function orchestratorRoot(ctx: ProjectContext): Result<Judgement> {
   const root = ctx.worktreeRoot;
   const inside = git(root, ['rev-parse', '--is-inside-work-tree']);
   if (inside.exitCode !== 0 || inside.stdout !== 'true') {
@@ -508,12 +512,12 @@ function touches(planned: string, submodule: string): boolean {
 }
 
 /** Whether one plan may run in a worktree of its own (#2772, #3003). */
-function planIsolation(ctx: ProjectContext, id: string, plan: string): Result<GateResult> {
+function planIsolation(ctx: ProjectContext, id: string, plan: string): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
-  const decide = (use: boolean, reason: string | null, message: string): Result<GateResult> =>
+  const decide = (use: boolean, reason: string | null, message: string): Result<Judgement> =>
     answer(false, reason, message, { use_worktrees: use });
   const configured = setting(ctx, 'workflow.use_worktrees');
   if (configured === false || configured === 'false') return decide(false, 'use-worktrees-off', '');
@@ -537,7 +541,7 @@ function planIsolation(ctx: ProjectContext, id: string, plan: string): Result<Ga
 }
 
 /** #6594: a sequential executor refuses every commit on a protected branch, so it is not dispatched onto one. */
-function sequentialDispatch(ctx: ProjectContext): Result<GateResult> {
+function sequentialDispatch(ctx: ProjectContext): Result<Judgement> {
   const shown = git(ctx.worktreeRoot, ['branch', '--show-current']);
   const branch = shown.exitCode === 0 ? shown.stdout : '';
   let isProtected: boolean;
@@ -598,7 +602,7 @@ function executorPrompt(
   id: string,
   plan: string,
   { create = false, clock = Date }: { create?: boolean; clock?: Clock } = {},
-): Result<GateResult> {
+): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const loaded = runContext.readRun(ctx, id);
@@ -655,7 +659,7 @@ function requirementIds(ctx: ProjectContext, phase: string): string {
  * a predicate into a command, and it reads each phase value of the gate itself (#5290). `onError` decides what a
  * predicate that cannot be evaluated does.
  */
-function hookGate(ctx: ProjectContext, id: string, point: string, cap: string): Result<GateResult> {
+function hookGate(ctx: ProjectContext, id: string, point: string, cap: string): Result<Judgement> {
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   let gates: ReturnType<typeof loopResolver.resolveActiveHooksForPoint>['activeHooks'];

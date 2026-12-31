@@ -7,7 +7,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: execute-run.cts is an export= CommonJS module
 import executeRun = require('./execute-run.cjs');
 import { readGateArgs } from './gate-args.cjs';
-import { gateUsageFailure, gateVerdict, GATE_FAILURE_CODE } from './gate-verdict.cjs';
+import { gateUnreadable, gateUsageFailure, gateVerdict, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import type { ProjectContext } from './project-context.cjs';
 
@@ -49,5 +49,7 @@ export function evaluateExecuteRunGate({
   const judge = gates[verb];
   if (judge === undefined) return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `no run gate is named ${verb}`);
   const judged = judge();
-  return judged.ok ? judged.value : gateUsageFailure(judged.reason, judged.message);
+  if (!judged.ok) return gateUsageFailure(judged.reason, judged.message);
+  const { outcome, block, payload } = judged.value;
+  return outcome === 'unreadable' ? gateUnreadable(block, payload) : gateVerdict(outcome, block, payload);
 }
