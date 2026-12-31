@@ -114,7 +114,7 @@ Set `is_re_verification = false`, proceed with Step 1.
 : "${GSD_WS?}"
 ls "$PHASE_DIR"/*-PLAN.md 2>/dev/null
 ls "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
-gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 grep -E "^| $PHASE_NUM" "$PHASE_DIR/../../REQUIREMENTS.md" 2>/dev/null
 ```
 
@@ -490,7 +490,8 @@ Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one hol
 ```bash
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no probe ran" >&2; exit 1; }
 for probe in "${PROBES[@]}"; do
-  gsd_exec run-with-timeout 30 -- bash "$probe"
+  gsd_exec run-with-timeout 30 -- bash "$probe" && PROBE_EXIT=0 || PROBE_EXIT=$?
+  echo "probe=$probe exit=$PROBE_EXIT"
 done
 ```
 
@@ -650,7 +651,11 @@ Deferred items are informational only — they do not require closure plans.
 
 ```bash
 : "${GSD_WS?}"
-PHASE_GOAL=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal)
+PHASE_FOUND=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick found) || exit
+PHASE_GOAL=""
+if [ "$PHASE_FOUND" = true ]; then
+  PHASE_GOAL=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal) || exit
+fi
 USER_STORY_VALID=$(gsd_run query user-story.validate --story "$PHASE_GOAL" --pick valid) || exit
 ```
 
@@ -674,8 +679,8 @@ With a null/absent mode this section is dormant.
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
 VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
 if [ -n "$VALIDATION_FILE" ]; then
-  gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
-  MARK=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || MARK=""
+  gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false || { rc=$?; echo "ERROR: $VALIDATION_FILE was not updated" >&2; exit "$rc"; }
+  MARK=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || { rc=$?; echo "ERROR: cannot read $VALIDATION_FILE" >&2; exit "$rc"; }
   [ "$MARK" = false ] || echo "ERROR: $VALIDATION_FILE does not read nyquist_compliant: false" >&2
 fi
 ```

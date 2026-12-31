@@ -585,7 +585,7 @@ Extract from init JSON: `planner_model`, `researcher_model`, `checker_model`, `c
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null
+gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If `state.load` finds STATE.md missing but .planning/ exists, offer to reconstruct or continue without.

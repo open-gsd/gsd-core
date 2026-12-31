@@ -115,10 +115,10 @@ if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:
     done
     gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${_ready_ws_name}} "${PLAN_PATH}" "$@"
   }
-  READY=$(_ready_ids ${REQ_IDS} 2>|"$_ef" || true)
+  _mc=0
+  READY=$(_ready_ids ${REQ_IDS} 2>|"$_ef") || _mc=$?
   unset -f _ready_ids
   READY_IDS=$(printf '%s' "$READY" | jq -r '.ready[]' 2>>"$_ef" | tr '\n' ' ' || true)
-  _mc=0
   if [ -n "$(printf '%s' "$READY_IDS" | tr -d '[:space:]')" ]; then
     # Keep a mark-complete failure visible, but restore shell options first.
     gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${_ready_ws_name}} ${READY_IDS} || _mc=$?
@@ -134,5 +134,5 @@ fi
 _mc=${_mc:-0}
 if [ -n "${ZSH_VERSION:-}" ]; then [ "$_nf" = 1 ] && setopt noglob || unsetopt noglob
 else [ "$_nf" = 1 ] && set -f || set +f; fi
-[ "$_mc" -eq 0 ]
+(exit "$_mc")
 ```

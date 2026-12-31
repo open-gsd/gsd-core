@@ -134,7 +134,7 @@ gsd_run query research-store put <key> \
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-gsd_run query classify-confidence --provider <provider-id>
+gsd_run query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 gsd_run query classify-confidence --provider <provider-id> --verified
 ```

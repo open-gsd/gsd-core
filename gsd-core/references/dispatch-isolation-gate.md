@@ -85,7 +85,7 @@ fi
 # a denied one. `--renew-held` passes the held answer's own decision time, so the
 # re-record refreshes the guard's record without restarting the hold: it still
 # lapses ten minutes after the degrade was decided.
-gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
 ```
 
 **Carry the gate's values into later tool calls.** These blocks set `ISOLATION`,
@@ -119,7 +119,8 @@ as `none` with no flag, and stop a dispatch that has nothing to do with that pla
 : "${GSD_WS?}"
 HARNESS_FLAG=""
 if [ "$ISOLATION" = "harness-worktree" ]; then
-  HARNESS_FLAG=$(gsd_run query inspect-dispatch-isolation --json ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null \
+  _HARNESS_JSON=$(gsd_run query inspect-dispatch-isolation --json ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+  HARNESS_FLAG=$(printf '%s' "$_HARNESS_JSON" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j&&j.harnessFlag?j.harnessFlag:"")}catch{process.stdout.write("")}})')
   [ -n "$HARNESS_FLAG" ] || { echo "FATAL: runtime declares dispatch.isolation=harness-worktree but no harnessIsolationFlag — refusing to dispatch an agent that would believe it is isolated." >&2; exit 1; }
 fi
@@ -141,7 +142,7 @@ if [ "$ISOLATION" = "orchestrator-worktree" ]; then
   echo "⚠ Runtime '$RUNTIME' declares dispatch.isolation=orchestrator-worktree, which requires GSD-driven process spawning. This dispatch site uses the host subagent tool, so it is running sequentially on the main working tree instead. Parallel wave execution (/gsd:execute-phase) is unaffected." >&2
   ISOLATION=none
   USE_WORKTREES=false
-  gsd_run query dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation none >/dev/null 2>&1 || true
+  gsd_run query dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation none >/dev/null
 fi
 ```
 
@@ -164,7 +165,7 @@ unisolated; it does not run at all.
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
 ```
 
 `--force-isolation` pushes the final, shell-computed value through the same single write path

@@ -735,16 +735,16 @@ Orchestrator provides CONTEXT.md content in the verification prompt. If provided
 # #2962: nullglob in both shells (zsh aborts on an unmatched glob).
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
-gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
+gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number" || exit
 printf '%s\n' "$PHASE_DIR"/*RESEARCH.md
-gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
+gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number" || exit
 printf '%s\n' "$PHASE_DIR"/*SUMMARY.md
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
 for plan in "$PHASE_DIR"/*-PLAN.md; do
   [ -f "$plan" ] || continue
   EST=$(sed -n '/^estimate:/,/^[a-z_]*:/p' "$plan" | grep -o 'tokens: *[0-9]*' | head -1 | grep -o '[0-9]*')
-  [ -n "$EST" ] && gsd_run query estimate-check ${GSD_WS:+--ws=${GSD_WS##* }} --tokens "$EST" --calibrated 2>/dev/null || true
+  [ -z "$EST" ] || gsd_run query estimate-check ${GSD_WS:+--ws=${GSD_WS##* }} --tokens "$EST" --calibrated || echo "estimate-check failed; the check goes on" >&2
 done
 ```
 
@@ -853,7 +853,9 @@ Apply Dimension 4 to each `must_haves.key_links` entry.
 ## Step 8: Assess Scope
 
 ```bash
-gsd_run query verify.plan-structure "$PLAN_PATH"
+STRUCTURE_EXIT=0
+gsd_run query verify.plan-structure "$PLAN_PATH" || STRUCTURE_EXIT=$?
+[ "$STRUCTURE_EXIT" -le 1 ] || exit "$STRUCTURE_EXIT" # 0 and 1 are verdicts
 gsd_run query frontmatter.get "$PLAN_PATH" files_modified
 ```
 

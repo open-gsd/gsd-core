@@ -460,15 +460,8 @@ if [ "$HEAD_REF" = "DETACHED" ]; then
   echo "FATAL: refusing to commit — HEAD is detached." >&2
   exit 1
 fi
-# #3819: real default branch; override git.allow_default_branch_commits; else five-name fallback.
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || IS_PROTECTED="__GSD_RUN_UNAVAILABLE__"
-if [ "$IS_PROTECTED" = "__GSD_RUN_UNAVAILABLE__" ] || [ -z "$IS_PROTECTED" ]; then
-  if echo "$ACTUAL_BRANCH" | grep -Eq '^(main|master|develop|trunk|release/.*)$'; then
-    IS_PROTECTED="true"
-  else
-    IS_PROTECTED="false"
-  fi
-fi
+# #3819: real default branch; override git.allow_default_branch_commits. A failed query stops the step.
+IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$IS_PROTECTED" != "false" ]; then
   echo "FATAL: refusing to commit — HEAD is on '$ACTUAL_BRANCH' (protected/default branch)." >&2
   echo "Re-home onto a phase/agent branch (#2924, #3819); override: the user sets it in the project config.json: git.allow_default_branch_commits:true." >&2
@@ -753,16 +746,16 @@ Then update STATE.md using `gsd_run query` state handlers (named flags):
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }}
-gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 gsd_run query state.record-metric ${GSD_WS:+--ws=${GSD_WS##* }} \
   --phase "${PHASE}" --plan "${PLAN}" --duration "${DURATION}" \
-  --tasks "${TASK_COUNT}" --files "${FILE_COUNT}"
+  --tasks "${TASK_COUNT}" --files "${FILE_COUNT}" || exit
 
 # --phase is required here: without it the verb falls back to STATE.md's global
 # pointer, which misattributes decisions when plans execute out of pointer order (#4763).
 for decision in "${DECISIONS[@]}"; do
-  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 done
 
 # Update session info (stopped-at, resume-file; timestamp set automatically).
