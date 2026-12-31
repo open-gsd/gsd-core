@@ -1379,8 +1379,8 @@ function headRefusal(
  * `BATCH.json` uses — so a resume racing a concurrent `completeQuickItem` (or
  * another resume) can never lose an update.
  *
- * When `options.currentBaseRevision` is supplied and the manifest carries a
- * non-null `base_revision`, resume accepts a HEAD that is the revision the
+ * When `options.currentBaseRevision` is supplied and the manifest records a
+ * head or a base revision, resume accepts a HEAD that is the revision the
  * batch expects or descends from it, and refuses every other HEAD with a
  * recoverable diagnostic (ADR-1239, amendment of 2026-11-24). The expected
  * revision is the last one the batch recorded for itself (`head_revision`,

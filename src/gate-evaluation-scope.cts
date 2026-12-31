@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, PathAcceptance } from './security.cjs';
+import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -634,10 +634,7 @@ const realOrSelf = (dir: string): string => {
   }
 };
 
-const isInside = (outer: string, dir: string): boolean => {
-  const rel = path.relative(realOrSelf(outer), realOrSelf(dir));
-  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-};
+const isInside = (outer: string, dir: string): boolean => isContainedIn(realOrSelf(dir), realOrSelf(outer));
 
 /**
  * The checkout in which the user works, where HEAD and names are read. A linked worktree without its own `.planning`

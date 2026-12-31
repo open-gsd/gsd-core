@@ -3283,8 +3283,12 @@ node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates
 # Resume a batch. The revision to check (--current-base-revision, or HEAD with --run) must be the
 # last recorded head of the batch (else its base revision) or a descendant of it. The recorded value
 # must be a full commit id. If it is not, the refusal prints the command that records the present HEAD.
-# A recorded empty value is no revision. A recorded `HEAD` is accepted while the folder has no commit.
-# In a workspace with planning.sub_repos, a full commit id of a sub-repo is also a known commit.
+# A recorded empty value is no revision. A recorded head is checked also without a base revision.
+# A recorded `HEAD` is accepted while the folder has no commit.
+# HEAD and names are read in the folder where you work. In a linked worktree without its own
+# .planning, this is the worktree. In a workspace with planning.sub_repos, this is the project
+# folder, and a full commit id of a sub-repo is also a known commit.
+# A lookup never fetches a missing object.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
 
 # Record one finished item
