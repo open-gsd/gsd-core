@@ -451,6 +451,26 @@ describe('run context: derived values (#7877)', () => {
     assert.equal(value(runValue(ctx, run.run, 'phase')), '5');
   });
 
+  test('phase_moved prints both folder names escaped (#7878)', () => {
+    const dir = phaseFolder(root, '05-a\u202e');
+    const run = begin('edit-phase', '5');
+    fs.renameSync(dir, path.join(path.dirname(dir), '05-b\u2066'));
+    const result = runValue(ctx, run.run, 'phase_dir');
+    assert.equal(reasonOf(result), 'phase_moved');
+    assert.ok(result.message.includes('05-a\\u202e') && result.message.includes('05-b\\u2066'), result.message);
+    assert.ok(!/[\u202e\u2066]/.test(result.message), result.message);
+  });
+
+  test('@run: of an empty phase_file_prefix is refused, and other empty values are not (#7878)', () => {
+    const run = begin('edit-phase', '9');
+    assert.equal(run.derived.phase_file_prefix, '');
+    const loaded = value(readRun(ctx, run.run));
+    const refused = substituteRunRefs(ctx, loaded, ['@run:phase_file_prefix-REVIEW.md']);
+    assert.equal(reasonOf(refused), 'unknown_run_key');
+    assert.ok(refused.message.includes('has no value "phase_file_prefix"'), refused.message);
+    assert.deepEqual(value(substituteRunRefs(ctx, loaded, ['a@run:workstream_args'])), ['a']);
+  });
+
   test('row 21: a folder name with shell text is refused with the name', () => {
     const names = ['05-a$(x)', '05-a`x`', "05-a'x"];
     if (process.platform !== 'win32') names.push('05-a"x', '05-a\nx');
