@@ -15,7 +15,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook: seamRunHook } = require('./helpers/process-seam.cjs');
+const { runNode, runHook: seamRunHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { runDisposition } = require('./helpers/review-disposition.cjs');
 
 // The shipped blocks run as in a shell that made the workflow's GSD_WS assignment with no workstream named.
@@ -1491,34 +1491,32 @@ describe('#6699 review pass history', () => {
   });
 
   describe('round 3 n1: a finding heading is `###` only, as in the disposition ledger', () => {
-    const ledgerHeading = () => {
-      const m = /const ID_RE = \/(.+)\/;/.exec(LEDGER_SCRIPT);
-      assert.ok(m, 'the shipped ledger script still defines ID_RE');
-      // allow-adhoc-regex-escape: m[1] is the shipped ledger's own regex source, a pattern to compile as written
-      return new RegExp(m[1]);
-    };
-
     test('#, ##, #### and deeper headings are no finding for the seed', () => {
       put('07-REVIEW.md', ['# WR-50: h1', '## WR-51: h2', '### WR-02: kept', '#### WR-52: h4', '##### WR-53: h5', '###### WR-54: h6', ''].join('\n'));
       assert.equal(seed().WR, 2);
     });
 
-    test('parity: for every heading level, the seed counts a heading exactly when the ledger regex matches it', () => {
+    test('parity: for every heading level, the seed counts a heading exactly when the ledger records it', () => {
       const { computeIdSeed } = require('../gsd-core/bin/lib/review-history.cjs');
-      const ledgerRe = ledgerHeading();
       fc.assert(fc.property(
         fc.integer({ min: 1, max: 6 }),
         fc.constantFrom('CR', 'BL', 'WR', 'IN'),
         fc.integer({ min: 1, max: 99 }),
         fc.constantFrom(' ', '  ', '\t'),
         (level, prefix, n, gap) => {
-          const line = `${'#'.repeat(level)}${gap}${prefix}-${String(n).padStart(2, '0')}: title`;
-          fs.writeFileSync(path.join(phaseDir, '07-REVIEW.md'), `${line}\n`);
+          const id = `${prefix}-${String(n).padStart(2, '0')}`;
+          const line = `${'#'.repeat(level)}${gap}${id}: title`;
+          cleanup(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'));
+          // IN-00 is an anchor: with it a ledger is written for every draw, and it adds nothing to a seed.
+          put('07-REVIEW.md', ['---', 'status: issues_found', '---', '', '### IN-00: anchor', '', line, ''].join('\n'));
+          // Read before the verb writes the ledger, which the seed reads too.
           const counted = computeIdSeed(phaseDir)[prefix] === n;
-          assert.equal(counted, ledgerRe.test(line), JSON.stringify(line));
-          assert.equal(ledgerRe.test(line), level === 3, 'the ledger keys on level 3 alone');
+          const recorded = runLedger().rows.some((row) => row[0] === id);
+          assert.equal(counted, recorded, JSON.stringify(line));
+          assert.equal(recorded, level === 3, 'the ledger keys on level 3 alone');
         },
-      ), { numRuns: 60 });
+        // One process per draw: the examples hold level 3 and both of its neighbours.
+      ), { numRuns: 15, examples: [[2, 'CR', 1, ' '], [3, 'WR', 2, '\t'], [4, 'BL', 3, '  ']] });
     });
   });
 });

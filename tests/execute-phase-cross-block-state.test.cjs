@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { cleanup, createTempGitProject } = require('./helpers.cjs');
-const { cli, ok, start, record } = require('./helpers/execute-run.cjs');
+const { cli, ok, record } = require('./helpers/execute-run.cjs');
 
 // #6813: the gate excludes the current phase by its resolved directory, never by a substring of its number.
 describe('#6813: check prior-verifications excludes exactly the current phase\'s directory', () => {

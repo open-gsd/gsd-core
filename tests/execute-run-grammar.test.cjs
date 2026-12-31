@@ -112,15 +112,16 @@ describe('#7879: the continue command', () => {
     assert.ok(again.notices.some((n) => n.includes(run)), JSON.stringify(again.notices));
   });
 
-  test('a reason with a line break is kept by the record and left out of the command', (t) => {
-    const p = project(t);
-    const reason = 'first line\nsecond line';
-    const run = start(p.dir, `01 --force-mvp-gate "${reason}"`).run;
-    assert.equal(record(p.planning, run).values.force_mvp_gate, reason);
-    const command = resume(p, run);
-    assert.doesNotMatch(command, /--force-mvp-gate|\n/);
-    assert.ok(command.includes(`--run ${run}`), command);
-  });
+  for (const [label, gap] of [['a line break', '\n'], ['a tab', '\t']]) {
+    test(`a reason with ${label} is one line in the record, and the command carries it`, (t) => {
+      const p = project(t);
+      const run = start(p.dir, `01 --force-mvp-gate "first line${gap}second line"`).run;
+      assert.equal(record(p.planning, run).values.force_mvp_gate, 'first line second line');
+      const command = resume(p, run);
+      assert.match(command, /--force-mvp-gate "first line second line"/);
+      assert.doesNotMatch(command, /[\n\t]/);
+    });
+  }
 
   test('property: for every grammar, the command of any run parses back to the same kept values', (t) => {
     assert.ok(GRAMMARS, 'run-context exports GRAMMARS');
