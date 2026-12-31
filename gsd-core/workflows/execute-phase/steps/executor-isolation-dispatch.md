@@ -257,7 +257,8 @@ Do these build-time embeds before the spawn, in this order:
 3. Inline the role definition of gsd-executor: read `agents/gsd-executor.md` (resolved against the install root as the
    harness runtime resolves subagent types) and inline it verbatim at the provenance marker below. The agent-skills
    query alone is not sufficient: its block is the skills include list when the project configures skills for the
-   executor. The child has no host subagent machinery, so the role definition must ride the prompt (#3637).
+   executor, and only an unconfigured non-Claude project gets the full agent file from it (#2454). The child has no host
+   subagent machinery, so the role definition must ride the prompt (#3637).
 
 Resolve TDD-applicability for this plan; the block prints `TDD_APPLICABLE`:
 

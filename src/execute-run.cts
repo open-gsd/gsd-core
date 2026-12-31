@@ -591,7 +591,8 @@ function requirementIds(ctx: ProjectContext, phase: string): string {
 
 /**
  * The predicate gates of one capability at one point, read from the registry and evaluated, so that no caller copies
- * a predicate into a command. `onError` decides what a predicate that cannot be evaluated does.
+ * a predicate into a command, and it reads each phase value of the gate itself (#5290). `onError` decides what a
+ * predicate that cannot be evaluated does.
  */
 function hookGate(ctx: ProjectContext, id: string, point: string, cap: string): Result<GateResult> {
   const run = runOf(ctx, id);
