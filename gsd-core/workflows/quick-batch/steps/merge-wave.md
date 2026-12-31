@@ -46,7 +46,7 @@ by `item_count` rounds):
 4. **Merge, one at a time, via the SAME bounded primitive every other worktree
    consumer uses** (never hand-roll `git merge`):
    ```bash
-   gsd_run query worktree.cleanup-wave --manifest "@run:planning_root/runs/{run}-merge.json" --run {run}
+   gsd_run query worktree.cleanup-wave --manifest "@run:planning_root/runs/"{run}-merge.json --run {run}
    ```
    A non-zero exit code with entries in `result.entries` is a blocked entry, not a failed call: route it
    in step 5. `plan.reason` `empty_manifest` while `mergeable` had items means
@@ -60,7 +60,7 @@ by `item_count` rounds):
    round/invocation. Then remove the manifest:
    ```bash
    PLANNING=$(gsd_run run get planning_root --run {run} --raw) || exit
-   rm -f -- "$PLANNING/runs/{run}-merge.json"
+   rm -f -- "$PLANNING/runs/"{run}-merge.json
    ```
 
    **Record the HEAD the merge left behind (#6203):** the merged commits are
