@@ -2322,7 +2322,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       ).then((result) => { dispatched = true; return result; })
         // A run folder that no evidence will name does not stay behind.
         .finally(() => { if (ofRun && !dispatched) require('./lib/review-run.cjs').dropLaneRun(ofRun); });
-      if (ofRun) require('./lib/review-run.cjs').laneReport(ctx, runId, ofRun, dispatchResult);
+      if (ofRun) require('./lib/review-run.cjs').laneReport(ofRun, dispatchResult);
       else output(dispatchResult, raw);
       return;
     }
