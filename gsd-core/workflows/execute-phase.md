@@ -137,7 +137,6 @@ The run record holds the wave failures and the merge head of each wave (#4915). 
 
 ```bash
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw --run {run}) || exit
-RUNTIME=$(gsd_run query config-get runtime --default claude --raw --run {run}) || exit
 # Resolve ISOLATION + apply its guards: read and execute the "Resolve ISOLATION"
 # section of execute-phase/steps/executor-isolation-dispatch.md. It sets
 # ISOLATION (harness-worktree|orchestrator-worktree|none), forces none when

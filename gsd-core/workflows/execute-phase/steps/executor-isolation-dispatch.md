@@ -9,8 +9,6 @@ resolution and its fail-closed guard.
 
 In each block, write the run id for `{run}`.
 
-From the caller: `RUNTIME`.
-
 The resolution rule is shared with every other dispatch site — see
 @~/.claude/gsd-core/references/dispatch-isolation-gate.md, the canonical statement of the
 `ISOLATION`-not-`RUNTIME` contract (#2652). This fragment keeps the wave-specific

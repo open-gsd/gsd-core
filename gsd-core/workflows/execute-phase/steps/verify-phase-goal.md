@@ -61,6 +61,9 @@ in `scripts/lint-verify-lifecycle-writes.allowlist.json`).
 
 ```bash
 gsd_run loop render-hooks verify:post --raw --run {run} || exit
+```
+
+```bash
 PHASE_DIR=$(gsd_run run get --run {run} phase_dir --raw) || exit
 SECURITY_FILE=$(ls "$PHASE_DIR"/*-SECURITY.md 2>/dev/null | head -1)
 printf 'SECURITY_FILE=%s\n' "$SECURITY_FILE"
