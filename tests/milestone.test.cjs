@@ -3888,7 +3888,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     }
   });
 
-  test('a failed ready-ids lookup includes the underlying error in the warning (#4944)', (t) => {
+  test('a failed ready-ids lookup shows the underlying error and the warning (#4944)', (t) => {
     const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
     writeRequirements(tmpDir, REQUIREMENTS);
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-feature');
