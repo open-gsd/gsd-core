@@ -40,7 +40,7 @@ gsd_run run start quick-batch --stdin <<'GSD_RUN_{random}'
 GSD_RUN_{random}
 ```
 
-This is the only parse of the arguments. A refused argument (`--discuss`, `--full`, `--jobs 0`, `--ws` without a name, or `--resume` with `--file`) stops here, before a record exists. Keep `run`, `values` and `derived` from the answer. To continue a run that stopped, keep its run id and do not start a second run.
+This is the only parse of the arguments. A refused argument (`--discuss`, `--full`, `--jobs 0`, `--ws` without a name, or `--resume` with `--file`) stops here, before a record exists. Set `run` to the run id of the answer, for each call below. Keep `values` and `derived` from the answer. To continue a run that stopped, keep its run id and do not start a second run.
 
 ```bash
 gsd_run query config-get response_language --default "" --raw --run {run}
@@ -76,7 +76,9 @@ gsd_run query agent-skills gsd-phase-researcher --run {run}
 
 The five answers are `AGENT_SKILLS_PLANNER`, `AGENT_SKILLS_EXECUTOR`, `AGENT_SKILLS_CHECKER`, `AGENT_SKILLS_VERIFIER` and `AGENT_SKILLS_RESEARCHER`.
 
-Parse the `init.quick-batch` answer for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `quick_batches_dir`, `quick_dir_rel`, `state_path`, `project_path`, `roadmap_exists`, `submodule_paths`, `modes`, `capacity`, `use_worktrees`, `project_root`.
+Parse the `init.quick-batch` answer for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `quick_batches_dir`, `quick_dir_rel`, `state_path`, `project_path`, `roadmap_exists`, `submodule_paths`, `modes`, `capacity`, `use_worktrees`, `runtime`, `project_root`.
+
+Set `RUNTIME` to `runtime`.
 
 <!-- #2517 model-omit-on-inherit -->
 
@@ -121,7 +123,8 @@ It creates the batch via `quick-batch create`, which gives the same `batch_id` a
 
 Either path converges on the same post-condition — continue to Step 3.
 
-Keep `batch_id` and `item_count` (the number of entries in `manifest.items`) for the steps below.
+Set `batch_id` to the id of the batch.
+Set `item_count` to the number of entries in `manifest.items`.
 
 ---
 
@@ -136,7 +139,7 @@ If `section_manifest` is `null` or `"research-phase"` is in its `included` list:
 Read and execute `gsd-core/workflows/quick-batch/steps/planner-wave.md`. It
 dispatches a planner per eligible item (one `Agent()` per message, full task
 catalog in every prompt), persists parsed `depends_on`/`files_modified` via
-`quick-batch update` after each layer, and — when `VALIDATE_MODE` — runs the
+`quick-batch update` after each layer. When `VALIDATE_MODE` is true, it runs the
 per-item plan-checker loop (`gsd-core/workflows/quick-batch/steps/plan-checker-loop.md`)
 before advancing to the next layer.
 

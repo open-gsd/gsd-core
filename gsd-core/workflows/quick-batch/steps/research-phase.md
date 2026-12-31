@@ -2,7 +2,7 @@
 
 Skip this step entirely if NOT `RESEARCH_MODE`.
 
-From the caller: `run`, `item_count`, `capacity`, the manifest.
+From the caller: `run`, `item_count`, `capacity`. The manifest also comes from the caller.
 
 Dispatched BEFORE planning, for every not-yet-researched item in the batch —
 row 16 of the design's behavior table. Research is not worktree-isolated (it

@@ -5,7 +5,7 @@ that path instead).
 
 From the caller: `run`, `quick_batches_dir`.
 
-`run start` kept the task list with its line breaks, and `--file <path>`. `quick-batch create --run` reads them there. A flag counts only before the list and at the end of the text; inside a list item it is task text.
+`run start` kept the task list with its line breaks, and `--file <path>`. `quick-batch create --run` reads them there. A flag counts only before the list and at the end of the text. Inside a list item it is task text.
 
 ```bash
 gsd_run quick-batch create --run {run}
@@ -19,7 +19,7 @@ message verbatim and STOP. Do not dispatch anything.
 
 **Otherwise:** keep `batch_id` and `manifest` from the answer (every
 item starts `pending`, wave `0` — no dependency/file-overlap signal exists
-yet before planning; this is expected, not a bug, per the design's negative-
+yet before planning. This is expected, not a bug, per the design's negative-
 space note). `item_count` is the number of entries in `manifest.items`.
 
 Report to user:

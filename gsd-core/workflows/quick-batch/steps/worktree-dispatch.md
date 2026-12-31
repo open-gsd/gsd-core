@@ -1,6 +1,6 @@
 **Step 6: Worktree create + executor dispatch**
 
-From the caller: `run`, `item_count`, `batch_id`, `capacity`, `quick_batches_dir`, `quick_dir_rel`, `project_root`, the manifest.
+From the caller: `run`, `item_count`, `batch_id`, `capacity`, `quick_batches_dir`, `quick_dir_rel`, `project_root`, `RUNTIME`. The manifest also comes from the caller.
 
 This is the batch's MUTATING wave — worktree create/executor dispatch/merge
 are the operations `isolation == "none"` caps to concurrency 1 (row 6),
@@ -14,9 +14,9 @@ gsd_run check dispatch-gate --run {run}
 ```
 
 The answer gives `isolation`, `harness_flag`, `use_worktrees`, `block` and
-`messages`. It holds the project opt-out, a held degrade, a host without an
-isolation primitive, and a worktree fork base that diverged from HEAD (row 38,
-#1941), where the batch runs sequentially. See
+`messages`. It holds the project opt-out, a held degrade and a host without an
+isolation primitive. It also holds a worktree fork base that diverged from HEAD (row 38,
+#1941). In that case the batch runs sequentially. See
 @~/.claude/gsd-core/references/dispatch-isolation-gate.md. Show each message to
 the user. If `block` is true, do not dispatch: print the messages and stop.
 `ISOLATION` is `isolation`. `{harnessFlag}` in the `Agent()` call below is
@@ -51,8 +51,8 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    only in Step 9) — so on `--resume`, such an item still comes back
    `eligible` here. Before computing `spawn-plan`, determine which eligible
    items already have `{item_dir}/{quick_id}-SUMMARY.md` on disk (`item_dir`
-   from `quick-batch item`, as every other step), then
-   let the PURE `quick-batch filter-executed` verb
+   from `quick-batch item`, as every other step).
+   Then let the PURE `quick-batch filter-executed` verb
    (`filterAlreadyExecuted`, `src/quick-batch-dispatch.cts`) decide which
    ids are actually safe to spawn — never re-derive that split inline.
    `{eligible_ids_json}` is `eligible` and `{executed_ids_json}` is the ids that have a SUMMARY.md, each a JSON array of quick ids:
@@ -78,7 +78,7 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    gsd_run quick-batch spawn-plan --eligible '{eligible_ids_json}' --capacity {concurrency} --in-flight {in_flight} --run {run}
    ```
    Read `spawn` (dispatch these now) and `pending` (leave `pending` in
-   `BATCH.json` — already the case, no write needed; NEVER mark these
+   `BATCH.json` — already the case, no write needed. NEVER mark these
    `failed`, NEVER increase fan-out to compensate).
 
 3. **Create worktrees + dispatch executors, ONE AT A TIME per `spawn` item**
@@ -140,8 +140,9 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    `/gsd:quick`'s own worktree manifest uses).
 
    **`isolation == "orchestrator-worktree"`:** GSD creates the worktree
-   (`gsd_run query worktree.create --manifest '{batch_worktree_manifest}' --agent-id ... --path ... --branch ... --base ... --root ... --files '{plan_files}' --deletions '{plan_deletions}'`: the manifest path, and the item PLAN.md's `files_modified` and `files_deleted`, space-separated, each single-quoted, `'` as `'\''`) then
-   process-spawns the executor via `inspect-dispatch-isolation --json
+   (`gsd_run query worktree.create --manifest '{batch_worktree_manifest}' --agent-id ... --path ... --branch ... --base ... --root ... --files '{plan_files}' --deletions '{plan_deletions}'`: the manifest path, and the item PLAN.md's `files_modified` and `files_deleted`, space-separated, each single-quoted, `'` as `'\''`). Then GSD
+   process-spawns the executor.
+   It uses `inspect-dispatch-isolation --json
    --cwd-target --prompt-file` (a read that records nothing), following `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`'s
    "orchestrator-worktree" section
    — reuse that mechanism verbatim, substituting this item's values
@@ -189,9 +190,8 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    gsd_run quick-batch update --run {run} --updates '[{"quickId":"{quick_id}","dispatchedWorktree":"{worktree_path}","dispatchedBranch":"{branch}","dispatchedBase":"{expected_base}"}]'
    ```
    A RESUMED coordinator's Step 7
-   (`merge-wave.md`) reads this durable BATCH.json triple
-   for any item the crash-window guard above correctly did NOT re-dispatch
-   in the current process.
+   (`merge-wave.md`) reads this triple from BATCH.json
+   It does so for any item the crash-window guard above did NOT re-dispatch.
 
    > **ORCHESTRATOR RULE — CODEX RUNTIME**: after each `Agent()` call above, wait for it to return before starting the next worktree create.
 

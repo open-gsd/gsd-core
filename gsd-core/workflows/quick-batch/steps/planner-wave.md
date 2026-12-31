@@ -1,12 +1,12 @@
 **Step 4: Per-DAG-layer planning**
 
-From the caller: `run`, `batch_id`, `capacity`, `quick_batches_dir`, the manifest.
+From the caller: `run`, `batch_id`, `capacity`, `quick_batches_dir`. The manifest also comes from the caller.
 
 Planning proceeds one DAG layer at a time, driven by the CURRENT wave
 assignment in the manifest — not a pre-computed fixed list. A
-planner discovering a dependency on a sibling item (row 14/15/22/23)
-RECOMPUTES waves for the whole batch via `quick-batch update` after each
-layer, so a later layer can genuinely differ from what `quick-batch create`
+planner can discover a dependency on a sibling item (row 14/15/22/23).
+`quick-batch update` RECOMPUTES waves for the whole batch after each
+layer. So a later layer can genuinely differ from what `quick-batch create`
 originally assigned (row 11's documented negative space: everything starts
 in wave 0 before any signal exists).
 
@@ -165,9 +165,9 @@ in wave 0 before any signal exists).
    rm -f -- "{updates_file}"
    ```
    The array holds `{quickId, dependsOn, plannedFiles}`
-   objects, one per item planned this round. **If the update call fails** (an
-   unknown dependency reference, or a cycle a planner's declared `depends_on`
-   introduced): the update did NOT persist — report the CLI's error, mark the
+   objects, one per item planned this round. **If the update call fails**, look for an
+   unknown dependency reference, or a cycle from a planner's `depends_on`.
+   The update did NOT persist — report the CLI's error, mark the
    offending item(s) `failed` via a corrective `quick-batch update` with an
    empty `dependsOn` for those items instead (never leave the batch
    unrecoverable), and continue.

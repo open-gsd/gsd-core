@@ -35,8 +35,8 @@ successful crash-window recovery, not an error (per the design's negative-space
 note: a `resumeBatch` call producing zero transitions is also success, not a
 no-op failure).
 
-Continue to Step 3 in `quick-batch.md` — the DAG-layer loop in `planner-wave.md`
-reads the manifest and `batch_id` exactly the same way whether this
-batch was just created or just resumed; it re-derives per-item progress from
+Continue to Step 3 in `quick-batch.md`. The DAG-layer loop is in `planner-wave.md`.
+It reads the manifest and `batch_id` the same way whether this
+batch was just created or just resumed. It re-derives per-item progress from
 which artifacts already exist on disk (PLAN.md/SUMMARY.md/VERIFICATION.md),
 never from a separate "resume" code path.

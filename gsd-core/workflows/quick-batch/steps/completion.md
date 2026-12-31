@@ -2,17 +2,18 @@
 
 From the caller: `run`, `batch_id`, `item_count`, `quick_batches_dir`, `state_path`.
 
-For every item that merged successfully in Step 7 AND (NOT `VALIDATE_MODE`,
-OR Step 8 routed it to `complete`): call `completeQuickItem` via its CLI verb
-— this is the ONLY writer of a "Quick Tasks Completed" STATE.md row and the
-item's `complete` status; both happen inside ONE lock transaction, exactly
+Take every item that merged successfully in Step 7.
+With `VALIDATE_MODE`, Step 8 must also route it to `complete`.
+Call `completeQuickItem` for each such item with its CLI verb.
+This is the ONLY writer of a "Quick Tasks Completed" STATE.md row and the
+item's `complete` status. Both happen inside ONE lock transaction, exactly
 once per item (idempotent — re-running this step for an already-complete
 item is a no-op, same guarantee `/gsd:quick` relies on). The verb takes the
 description, the date and the item folder from the batch, and it creates the
 STATE.md section when STATE.md has none:
 
 `commit_hash` is the commit that brought the item into this checkout (Step 7's
-merge commit; the executor's last commit when `ISOLATION` is `none`).
+merge commit. It is the executor's last commit when `ISOLATION` is `none`).
 
 ```bash
 gsd_run quick-batch complete --run {run} --quick-id {quick_id} --commit "{commit_hash}"
@@ -67,7 +68,7 @@ Print the "Resume after resolving" line only when an item is `failed` or `human_
 
 If EVERY item is `complete`, this is a clean finish — no further action
 needed. If any item is `failed`/`human_needed`/`blocked`, the batch stays
-resumable: fix the underlying issue (or accept the failure), then re-run
+resumable. Fix the underlying issue (or accept the failure). Then re-run
 `/gsd:quick-batch --resume {batch_id}{workstream_args}` — `resumeBatch`'s own propagation
 (unmodified from Phase 3) re-evaluates eligibility from the current state, no
 special quick-batch-side recovery logic needed.

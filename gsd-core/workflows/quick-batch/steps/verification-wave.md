@@ -2,7 +2,7 @@
 
 Skip this step entirely if NOT `VALIDATE_MODE`.
 
-From the caller: `run`, the manifest.
+From the caller: `run`. The manifest also comes from the caller.
 
 For every item merged in Step 7 (status still `pending`, a real `commit` was
 recorded by the merge) that has not yet been verified, get its folder and description:
