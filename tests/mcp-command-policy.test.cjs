@@ -473,11 +473,6 @@ describe('a bare --', () => {
     assert.equal(dashed.ok, true, dashed.stderr);
     assert.equal(dashed.stdout, plain.stdout);
 
-    // `--pick` needs JSON output, so the dispatcher leaves out `--raw`.
-    const picked = dispatchGsdCommand({ family: 'generate-slug', args: ['Hello World', '--pick', 'slug'], cwd: root });
-    assert.equal(picked.ok, true, picked.stderr);
-    assert.equal(picked.stdout.trim(), 'hello-world');
-
     const failed = dispatchGsdCommand({ family: 'current-timestamp', subcommand: 'date', args: ['--'], cwd: root });
     assert.equal(failed.ok, false);
     assert.equal(JSON.parse(failed.stderr).reason, 'usage');
@@ -758,5 +753,23 @@ describe('the dispatcher contract', () => {
     assert.deepEqual(argvOf(t, { family: 'state', subcommand: 'json', args: ['a', '--', 'b', '--', 'c'] }), [
       '/tools.cjs', 'state', 'json', 'a', '--cwd', '/project', '--raw', '--json-errors', '--', 'b', '--', 'c',
     ]);
+  });
+
+  // `--pick` needs JSON output, and `--raw` can replace that output with plain text.
+  for (const [args, raw] of [
+    [['--pick', 'slug'], false],
+    [['--pick=slug'], true],
+    [['--', '--pick', 'slug'], true],
+  ]) {
+    test(`${args.join(' ')}: the dispatcher ${raw ? 'adds' : 'leaves out'} --raw`, (t) => {
+      const argv = argvOf(t, { family: 'generate-slug', args: ['a', ...args] });
+      assert.equal(argv.includes('--raw'), raw);
+    });
+  }
+
+  test('--pick gives the field of a command whose plain output is not JSON', () => {
+    const picked = dispatchGsdCommand({ family: 'generate-slug', args: ['Hello World', '--pick', 'slug'], cwd: root });
+    assert.equal(picked.ok, true, picked.stderr);
+    assert.equal(picked.stdout.trim(), 'hello-world');
   });
 });
