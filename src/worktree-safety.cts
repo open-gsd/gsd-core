@@ -4234,8 +4234,8 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
     process.exitCode = 2;
     return;
   }
-  // #7879: a unit goes into shell commands of a later session, and a placeholder that nobody filled in is none.
-  if (unit && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(unit)) {
+  // A flag that is not given reads as '', and so does an empty one, which is refused.
+  if (args.some((arg) => arg === '--unit' || arg.startsWith('--unit=')) && !isPlanUnit(unit)) {
     writeErr(`[gsd] worktree.worker-record: invalid --unit: ${JSON.stringify(unit)}\n`);
     process.exitCode = 2;
     return;
@@ -4260,7 +4260,8 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
     // (worker-status → completion-reconciliation), never re-spawned.
     const hint = 'A worker is already recorded RUNNING for this worktree. Reconcile it (worktree worker-status, then execute-phase/steps/completion-reconciliation.md) before any new dispatch — never re-dispatch a recorded plan.';
     writeErr(`[gsd] worktree.worker-record: already_running — ${hint}\n`);
-    write(`${JSON.stringify({ ok: false, reason: 'already_running', hint, record: existing }, null, 2)}\n`);
+    const { unit: stored, ...rest } = existing;
+    write(`${JSON.stringify({ ok: false, reason: 'already_running', hint, record: isPlanUnit(stored) ? existing : rest }, null, 2)}\n`);
     process.exitCode = 1;
     return;
   }
@@ -4291,10 +4292,23 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
   write(`${JSON.stringify({ ok: true, record }, null, 2)}\n`);
 }
 
+/**
+ * #7879: whether a value is a commit unit that a workflow can put into a commit scope and a shell command. A record is a
+ * file, so this is asked when it is written and when it is read.
+ */
+function isPlanUnit(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) return false;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: resolved at call time for the same cycle reason as above
+  const { planSubjectPattern } = require('./gate-evaluation-scope.cjs') as typeof import('./gate-evaluation-scope.cjs');
+  return planSubjectPattern(value) !== null;
+}
+
 function workerStatusView(
   record: WorkerRecord,
   deps: Record<string, unknown> = {}
 ): Record<string, unknown> {
+  // A record with a unit that is none is as little use as a torn one.
+  if (record.unit !== undefined && !isPlanUnit(record.unit)) return { state: 'unreadable', needsReconciliation: true };
   // Only ESRCH is dead (defaultIsPidAlive contract): a verdict feeding a
   // merge/reconcile decision must fail toward ALIVE on unrecognized errnos.
   const pidAlive = (deps.isPidAlive as ((pid: number) => boolean)) || defaultIsPidAlive;
@@ -4305,7 +4319,7 @@ function workerStatusView(
     agentId: record.agentId,
     pid: record.pid,
     plan: record.plan,
-    ...(record.unit ? { unit: record.unit } : {}),
+    ...(record.unit === undefined ? {} : { unit: record.unit }),
     worktreePath: record.worktreePath,
     summaryPath: record.summaryPath,
     logFile: record.logFile,
@@ -4375,7 +4389,8 @@ function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps:
       // exists but unparseable — a reconciliation candidate, never "never dispatched"
       views.push({ state: 'unreadable', needsReconciliation: true, recordPath });
     } else if (record) {
-      views.push(workerStatusView(record, deps));
+      const view = workerStatusView(record, deps);
+      views.push(view['state'] === 'unreadable' ? { ...view, recordPath } : view);
     } else {
       // no record file: genuinely never dispatched (found:false)
       write(`${JSON.stringify({ ok: true, found: false, workers: [] }, null, 2)}\n`);
