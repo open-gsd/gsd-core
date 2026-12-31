@@ -166,6 +166,48 @@ describe('gsd-call-failure (#7876): the table of ways out of a handler', () => {
       assert.deepEqual(check(...lines('{ rc=$?; gsd_run query b; exit "$rc"; }')).findings, []);
     });
   }
+
+  // Advisory: nobody captures the output of the call, and the handler only prints, to stderr at least once.
+  for (const [name, lines, clean] of [
+    ['one line to stderr', ['gsd_run query a || echo "skipped" >&2', 'echo done'], true],
+    ['a group with one line to stderr and values on stdout', ['gsd_run query a || { echo "failed" >&2; printf \'a:missing\\n\'; }', 'echo done'], true],
+    ['one line to stderr in a subshell', ['(gsd_run query a || echo "skipped" >&2)', 'echo done'], true],
+    ['a capture', ['X=$(gsd_run query a || echo "skipped" >&2)', 'echo "$X"'], false],
+    ['a capture with a handler outside', ['X=$(gsd_run query a) || echo "skipped" >&2', 'echo "$X"'], false],
+    ['a condition', ['if gsd_run query a || echo "skipped" >&2; then echo yes; else echo failed >&2; exit 1; fi'], false],
+    ['a line to stdout only', ['gsd_run query a || echo "skipped"', 'echo done'], false],
+    ['a group that prints to stdout only', ['gsd_run query a || { echo "a"; echo "b"; }', 'echo done'], false],
+    ['|| true', ['gsd_run query a || true', 'echo done'], false],
+    ['|| :', ['gsd_run query a || :', 'echo done'], false],
+    ['an empty group', ['gsd_run query a || { }', 'echo done'], false],
+    ['a group with a command that is no print', ['gsd_run query a || { echo "skipped" >&2; true; }', 'echo done'], false],
+  ]) {
+    test(`an advisory handler, ${name}: ${clean ? 'clean' : 'a finding'}`, () => {
+      const kinds = check(...lines).findings.map((f) => f.kind);
+      if (clean) assert.deepEqual(kinds, []);
+      else assert.ok(kinds.includes('status_replaced'), JSON.stringify(kinds));
+    });
+  }
+
+  // What reads a status that `&& RC=0 ||` saves: in the block, or in the text after it.
+  const pair = 'gsd_run query a && RC=0 || RC=$?';
+  for (const [name, comment, prose, clean] of [
+    ['the name in a comment of the block', '# RC says which way it went', '', true],
+    ['the name after the block', '', 'Branch on `RC`.', true],
+    ['the exit status after the block', '', 'The exit status follows the verdict.', true],
+    ['an exit number in backquotes after the block', '', 'Exit `0` / `1` are the verdict.', true],
+    ['an exit number in a comment of the block', '# Exit 0 = every hash is a commit', '', true],
+    ['nothing', '', '', false],
+    ['the word exit without a number', '# the step may exit early', 'Then exit.', false],
+    ['an exit command of the block', '[ -d "$D" ] || exit 1', '', false],
+    ['an assignment of the name after the block', '', 'Set `RC=0` first.', false],
+    ['an exit number below the next heading', '', '## Next\nExit 0 means done.', false],
+  ]) {
+    test(`a saved status with ${name}: ${clean ? 'read' : 'a finding'}`, () => {
+      const text = ['# Step', '', '```bash', comment, pair, 'echo done', '```', '', prose, ''].join('\n');
+      assert.deepEqual(contract.checkText(text).findings.map((f) => f.kind), clean ? [] : ['status_replaced']);
+    });
+  }
 });
 
 describe('gsd-call-failure (#7876): a clean form gives no finding', () => {

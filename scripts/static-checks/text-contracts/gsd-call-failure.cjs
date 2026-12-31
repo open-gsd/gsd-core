@@ -24,7 +24,8 @@ const MIN_CALLS = 1000;
 
 const ACCEPTED = Object.freeze({
   stderr_dropped: 'keep the error output of the call visible (no 2>/dev/null, &>, 2>&- or unread capture of 2>&1)',
-  status_replaced: '`X=$(gsd_run …) || exit`, or `|| { echo … >&2; <value that names the failure>; }`',
+  status_replaced: '`X=$(gsd_run …) || exit`, `|| { echo … >&2; <value that names the failure>; }`, or for a call whose '
+    + 'output nobody captures `|| echo … >&2`',
   status_lost_pipe: 'give the call an assignment of its own with `|| exit`, then pipe the value',
   status_lost_declaration: 'declare first, then `X=$(gsd_run …) || exit` without local or export',
   status_lost_word: '`X=$(gsd_run …) || exit` first, then use "$X"',
@@ -528,16 +529,25 @@ function checkShell(source, after = '') {
     }
     // `false`: the statement fails, and what follows it is judged as for the call itself.
     if (left.status === 'failure') return settle(cmd, offset, scope);
-    // `RC=$?` is a status read when the block uses RC. With `&& RC=0` before it, the text after the block, up to the
-    // next heading, may be the reader: it has to name RC, or `*_SUFFIX` of RC, outside an assignment, or speak of
-    // the exit status.
+    // Advisory: a call whose output nobody captures, with a handler that only prints, to stderr at least once.
+    const printers = (cmd.type === 'group' ? cmd.body : [statement(cmd)]).map(soleCommand);
+    if (!scope.captured && scope.status !== 'condition' && printers.length
+      && printers.every((c) => c && ['echo', 'printf'].includes(simpleName(c))) && printers.some(printsToError)) {
+      return undefined;
+    }
+    // `RC=$?` is a status read when the block uses RC. With `&& RC=0` before it, the block, or the text after it up to
+    // the next heading, may be the reader: it names RC, or `*_SUFFIX` of RC, outside an assignment, or speaks of the
+    // exit status or of an exit number. In the block an exit number counts in a comment only: `exit 1` is a command.
     const savedBy = (word) => {
       if (!word.value.endsWith('=$?')) return false;
       const variable = assignedName(word);
       if (readsVariable(variable, cmd.end)) return true;
       if (!new RegExp(`&&\\s*${variable}=0\\s*\\|\\|\\s*$`).test(source.slice(0, cmd.start))) return false;
       const suffix = variable.includes('_') ? `|\\*${variable.slice(variable.lastIndexOf('_'))}(?![A-Za-z0-9_])` : '';
-      return new RegExp(`(?<![A-Za-z0-9_])${variable}(?![A-Za-z0-9_=])${suffix}|[Ee]xit status`).test(after);
+      const comments = (source.match(/(?<=^|[ \t;])#.*$/gm) ?? []).join('\n');
+      return new RegExp(`(?<![A-Za-z0-9_])${variable}(?![A-Za-z0-9_=])${suffix}`).test(`${source}\n${after}`)
+        || /exit status/i.test(`${source}\n${after}`)
+        || /\bexit\s+`?[0-9]/i.test(`${comments}\n${after}`);
     };
     if (!onlyAssignments(cmd) && cmd.type !== 'group') return report(offset, 'status_replaced');
     const all = cmd.type === 'group' ? [...commandsOf(cmd.body)] : [cmd];
