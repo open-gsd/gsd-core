@@ -385,8 +385,10 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           updatesRaw = read.value.content;
         }
         if (updatesRaw !== undefined || headRevision === undefined) {
-          const updatesResult = parseJsonArg<unknown[]>(updatesRaw, '--updates');
-          if (!updatesResult.ok) return makeInvalidArgs('--updates', updatesResult.reason, ERROR_REASON.USAGE);
+          // The message names the flag that the call used.
+          const source = file !== undefined ? '--updates-file' : '--updates';
+          const updatesResult = parseJsonArg<unknown[]>(updatesRaw, source);
+          if (!updatesResult.ok) return makeInvalidArgs(source, updatesResult.reason, ERROR_REASON.USAGE);
           updates = updatesResult.value;
         }
         emit(headRevision !== undefined
