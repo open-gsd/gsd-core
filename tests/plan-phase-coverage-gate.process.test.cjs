@@ -316,10 +316,11 @@ const LIST_PLANS_ANSWER = fc.oneof(
 const printed = (value) => fc.boolean().map((indent) => JSON.stringify(value, null, indent ? 2 : 0));
 
 describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with jq', () => {
-  test('the filters pinned here are the ones the documented PLAN_REQS line passes to jq', () => {
-    const [line] = span(PLAN_PHASE, 'PLAN_REQS=$(', 'PLAN_REQS=$(');
+  test('the filters pinned here are the ones the documented PLAN_REQS lines pass to jq', () => {
+    // #7876: the reads are separate statements, so that each failed stage stops the block.
+    const block = span(PLAN_PHASE, 'PLANS_JSON=$(', 'PLAN_REQS=$(').join('\n');
     for (const filter of [LIST_PLANS, NORMALIZE]) {
-      assert.ok(line.includes(`jq ${JQ_FLAGS} ${sq(filter)}`), `${PLAN_PHASE} step 13 must run jq ${JQ_FLAGS} ${sq(filter)}`);
+      assert.ok(block.includes(`jq ${JQ_FLAGS} ${sq(filter)}`), `${PLAN_PHASE} step 13 must run jq ${JQ_FLAGS} ${sq(filter)}`);
     }
   });
 

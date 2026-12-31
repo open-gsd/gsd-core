@@ -40,6 +40,8 @@ const {
   setActiveWorkstream: setStoredActiveWorkstream,
   clearActiveWorkstream: clearStoredActiveWorkstream,
   diagnoseUnresolvedActiveWorkstream: diagnoseUnresolvedStoredActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
 } = activeWorkstreamStore;
 
 // Track .planning/.lock files held by this process, each with the body it wrote, so they can be removed on exit.
@@ -1103,6 +1105,8 @@ export = {
   getActiveWorkstream,
   peekActiveWorkstream,
   setActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
   diagnoseUnresolvedActiveWorkstream,
   describeUnresolvedWorkstreamReason,
   findContextMdIn,

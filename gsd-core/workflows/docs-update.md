@@ -24,14 +24,14 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query docs-init ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query docs-init ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS=$(gsd_run query agent-skills gsd-doc-writer ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS=$(gsd_run query agent-skills gsd-doc-writer ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # #2994: dedicated init.docs-update call — additive to docs-init above, carries
 # only the section_manifest field (gates dispatch_monorepo_packages).
-INIT_DOCS_UPDATE=$(gsd_run query init.docs-update ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_DOCS_UPDATE=$(gsd_run query init.docs-update ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_DOCS_UPDATE" == @file:* ]]; then INIT_DOCS_UPDATE=$(cat "${INIT_DOCS_UPDATE#@file:}"); fi
-DOC_VERIFIER_MODEL=$(gsd_run query resolve-model gsd-doc-verifier --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+DOC_VERIFIER_MODEL=$(gsd_run query resolve-model gsd-doc-verifier --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Extract from init JSON:
@@ -770,7 +770,7 @@ Pass `result_path` in the verifier's assignment block (the XML below) and read t
 
 ```bash
 : "${GSD_WS?}"
-DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo 1)
+DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Spawn the verifiers in batches of at most `DISPATCH_CAPACITY`, and wait for a batch to return before spawning the next, so a runtime with a concurrent-subagent cap never rejects a spawn. This applies to every verifier loop below and to `verify_only_report`.

@@ -879,10 +879,10 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // A fence's result is shell state: the harness prints the named variables as one JSON array
   // (CONTRIBUTING.md:1088-1090: no text compare of child stdout) and the test parses it.
   const PRINT_VARS = (...names) => `${JSON.stringify(process.execPath)} -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- ${names.map((n) => `"$${n}"`).join(' ')}`;
-  const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH"';
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
-  const CALL_FLAG = '[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_FLAG = '[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || exit';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -901,7 +901,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // What the read snippet leaves in EXTERNAL_EVIDENCE_BLOCK for a block the typed reader returns.
   const shellBlock = (typed) => (typed === '' ? '' : `${typed}\n\n`);
   // The one line of a region that is exactly `call`: a longer line that merely contains it (an
-  // `|| { …; lane-evidence-clear … || true; exit 1; }` guard) is not the removal.
+  // `|| { …; lane-evidence-clear …; exit 1; }` guard) is not the removal.
   const wholeLine = (region, call) => {
     const found = splitLines(region).filter((x) => x.trim() === call);
     assert.strictEqual(found.length, 1, `exactly one line is ${call}`);
@@ -1163,6 +1163,71 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.strictEqual(drive('# no frontmatter\n'), false, 'no state names the dir, so commit_review removes it itself');
     assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), false, 'a valid REVIEW.md: no state, so no loop reads the dir');
     assert.strictEqual(drive('---\nstatus: issues_found\n---\n', false), true, 'control: a persisted state keeps the dir for the fixer loop');
+  });
+
+  // The real tools, with the listed call patterns replaced by a shell body.
+  const failing = (cases) => [
+    `real_gsd_run() { ${JSON.stringify(process.execPath)} ${JSON.stringify(TOOLS_PATH)} "$@"; }`,
+    `gsd_run() { case "$*" in ${cases} *) real_gsd_run "$@";; esac; }`,
+  ].join('\n');
+
+  test('a stop after the evidence is saved reports the status of the failed call and removes the evidence (real bash, node)', { skip: SKIP_BASH_BLOCK }, (t) => {
+    const reviewerFence = splitLines(stepRegion(REVIEW, 'spawn_reviewer')).join('\n')
+      .split('```bash\n').map((b) => b.split('\n```')[0]).find((b) => b.includes('ID_SEED=$('));
+    const loopLine = splitLines(stepRegion(FIX, 'auto_iteration_loop')).find((l) => l.trim().startsWith('ID_SEED=$('));
+    for (const [name, block] of Object.entries({ spawn_reviewer: reviewerFence, auto_iteration_loop: loopLine })) {
+      assert.ok(block, `${name}: the seed call ships`);
+      sandbox(t, (sb) => {
+        const lanes = sb.lane('abc123');
+        persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
+        const res = bash([`${envOf(sb)}; ${REVIEW_PATH_EXPR}`,
+          failing('*review.id-seed*) return 7;; *review.archive-pass*) return 0;;'), block, 'echo "@@PAST@@"'].join('\n'));
+        assert.strictEqual(res.exitCode, 7, `${name}: the status of the call comes out: ${res.stderr}`);
+        assert.ok(!res.stdout.includes('@@PAST@@'), `${name}: nothing runs after the stop`);
+        assert.deepStrictEqual([fs.existsSync(sb.state), fs.existsSync(lanes), fs.existsSync(path.join(sb.victim, 'keep'))],
+          [false, false, true], name);
+      });
+    }
+  });
+
+  test('a failed id check is a warning: commit_review still commits and removes the lane dir (real bash, node)', { skip: SKIP_BASH_BLOCK }, (t) => {
+    sandbox(t, (sb) => {
+      const lanes = sb.lane('abc123');
+      const committed = path.join(sb.tmp, 'committed');
+      fs.writeFileSync(sb.review, '---\nstatus: issues_found\n---\n');
+      const res = bash([`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=true; LANE_RUN_DIR="${lanes}"`,
+        failing(`*review.check-ids*) return 7;; *"query commit"*) : > "${committed}";;`),
+        stepFence(REVIEW, 'commit_review')].join('\n'));
+      assert.strictEqual(res.exitCode, 0, res.stderr);
+      assert.match(res.stderr, /finding ids were not checked/);
+      assert.deepStrictEqual([fs.existsSync(committed), fs.existsSync(lanes)], [true, false]);
+    });
+  });
+
+  test('a failed commit of the report is a warning: commit_review still removes the lane dir (real bash, node)', { skip: SKIP_BASH_BLOCK }, (t) => {
+    sandbox(t, (sb) => {
+      const lanes = sb.lane('abc123');
+      fs.writeFileSync(sb.review, '---\nstatus: issues_found\n---\n');
+      const res = bash([`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=true; LANE_RUN_DIR="${lanes}"`,
+        failing('*review.check-ids*) return 0;; *"query commit"*) return 7;;'),
+        stepFence(REVIEW, 'commit_review'), 'echo "@@PAST@@"'].join('\n'));
+      assert.strictEqual(res.exitCode, 0, res.stderr);
+      assert.ok(res.stdout.includes('@@PAST@@'), 'the review goes on');
+      assert.match(res.stderr, /review report was not committed/);
+      assert.strictEqual(fs.existsSync(lanes), false);
+    });
+  });
+
+  test('a failed dispatch-step removes the lane run dir and stops with its status (real bash, node)', { skip: SKIP_BASH_BLOCK }, (t) => {
+    sandbox(t, (sb) => {
+      const seen = path.join(sb.tmp, 'run-dir-seen');
+      const res = bash([`${envOf(sb)}; REPO_ROOT="${sb.dir}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(a.ts)`,
+        failing(`*"review-lane dispatch-step"*) cat >/dev/null; [ -d "$LANE_RUN_DIR" ] && : > "${seen}"; return 7;;`),
+        'set -- --codex', stepFence(REVIEW, 'dispatch_reviewer_lanes'), 'echo "@@PAST@@"'].join('\n'));
+      assert.strictEqual(res.exitCode, 7, res.stderr);
+      assert.ok(!res.stdout.includes('@@PAST@@'), 'nothing runs after the stop');
+      assert.deepStrictEqual([fs.existsSync(seen), laneDirs(sb)], [true, []], 'the run dir existed and is gone');
+    });
   });
 });
 

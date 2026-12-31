@@ -11,7 +11,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { platformWriteSync } from './shell-command-projection.cjs';
+import { PACKAGE_NAME } from './package-identity.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7975: export= module
+import privateTemp = require('./private-temp.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const {
@@ -22,9 +25,10 @@ const {
 // ─── Temp-file helpers (needed by output()) ──────────────────────────────────
 
 /**
- * Dedicated GSD temp directory: path.join(os.tmpdir(), 'gsd').
- * Created on first use. Keeps GSD temp files isolated from the system
- * temp directory so reap scans only GSD files (#1975).
+ * Dedicated GSD temp directory: the private `gsd` folder below os.tmpdir()
+ * (see private-temp.cts), path.join(os.tmpdir(), 'gsd') in the usual case.
+ * Keeps GSD temp files isolated from the system temp directory so reap scans
+ * only GSD files (#1975). This question makes no folder.
  *
  * Resolved on each use, never once at load (#6333): os.tmpdir() follows
  * TMPDIR / TEMP / TMP, and a process that runs more than one command (the
@@ -32,11 +36,16 @@ const {
  * command's temp root for every later one.
  */
 function gsdTempDir(): string {
-  return path.join(os.tmpdir(), 'gsd');
+  return privateTemp.privateTempDir('gsd', { create: false }) ?? path.join(os.tmpdir(), 'gsd');
 }
 
-function ensureGsdTempDir(): void {
-  platformEnsureDir(gsdTempDir());
+/** Make the GSD temp directory and return it; ends with error() when there is no private folder. */
+function ensureGsdTempDir(): string {
+  try {
+    return privateTemp.privateTempDir('gsd');
+  } catch (err) {
+    error((err as Error).message);
+  }
 }
 
 interface ReapOptions {
@@ -54,15 +63,16 @@ interface ReapOptions {
  */
 function reapStaleTempFiles(prefix = 'gsd-', { maxAgeMs = 5 * 60 * 1000, dirsOnly = false }: ReapOptions = {}): void {
   try {
-    ensureGsdTempDir();
     const now = Date.now();
-    const tempDir = gsdTempDir();
+    // Cleanup never makes a folder, and judges a link by the link itself.
+    const tempDir = privateTemp.privateTempDir('gsd', { create: false });
+    if (tempDir === null) return;
     const entries = fs.readdirSync(tempDir);
     for (const entry of entries) {
       if (!entry.startsWith(prefix)) continue;
       const fullPath = path.join(tempDir, entry);
       try {
-        const stat = fs.statSync(fullPath);
+        const stat = fs.lstatSync(fullPath);
         if (now - stat.mtimeMs > maxAgeMs) {
           if (stat.isDirectory()) {
             fs.rmSync(fullPath, { recursive: true, force: true });
@@ -341,8 +351,7 @@ function output(result: unknown, raw: boolean, rawValue?: unknown): void {
     // Write to tmpfile and output the path prefixed with @file: so callers can detect it.
     if (json.length > 50000) {
       reapStaleTempFiles();
-      ensureGsdTempDir();
-      const tmpPath = path.join(gsdTempDir(), `gsd-${Date.now()}.json`);
+      const tmpPath = path.join(ensureGsdTempDir(), `gsd-${Date.now()}.json`);
       platformWriteSync(tmpPath, json);
       data = '@file:' + tmpPath;
     } else {
@@ -749,17 +758,48 @@ function writeUsageRefusal(write: (s: string) => void, text: string): void {
   write(getJsonErrorMode() ? formatJsonErrorEnvelope(ERROR_REASON.USAGE, text) : text);
 }
 
+/** A verb that the call names and this version does not have, and how to read the installed version. */
+interface MissingVerb {
+  verb: string;
+  readVersion: () => string;
+}
+
+let missingVerb: MissingVerb | null = null;
+
+/**
+ * #7876: the dispatcher states, per call and before it dispatches, the verb that this version does not have;
+ * null when the call names one that it has. `error()` adds a line about it to an `SDK_UNKNOWN_COMMAND`
+ * message. This module does not find a version: it calls `readVersion` only when it writes that message.
+ */
+function setMissingVerb(missing: MissingVerb | null): void {
+  missingVerb = missing;
+}
+
+/** The added line, with its leading newline; empty when the dispatcher stated no missing verb. */
+function missingVerbLine(): string {
+  if (missingVerb === null) return '';
+  let version = '';
+  try {
+    const read = missingVerb.readVersion();
+    // '0.0.0' is the reader's answer for a version that it cannot read.
+    if (read !== '0.0.0') version = ` ${read}`;
+  } catch { /* the line goes without a version: the original error must still come out */ }
+  return `\ngsd-core${version} does not have ${formatDiagnosticToken(missingVerb.verb)}. `
+    + `If the installed text is newer than the tools, update: npx -y ${PACKAGE_NAME}@latest`;
+}
+
 function error(
   message: string,
   reason: ErrorReasonValue = ERROR_REASON.UNKNOWN,
   extra?: Record<string, unknown>,
   exitStatus?: number,
 ): never {
+  const text = reason === ERROR_REASON.SDK_UNKNOWN_COMMAND ? message + missingVerbLine() : message;
   if (getJsonErrorMode()) {
-    const payload = JSON.stringify({ ok: false, reason, message, ...(extra || {}) }) + '\n';
+    const payload = JSON.stringify({ ok: false, reason, message: text, ...(extra || {}) }) + '\n';
     writeAllSync(2, payload);
   } else {
-    writeAllSync(2, 'Error: ' + message + '\n');
+    writeAllSync(2, 'Error: ' + text + '\n');
   }
   // A refusal with a status of its own has it in each contract version (WRONG_LAUNCHER exits 2).
   if (exitStatus !== undefined) throw new ExitError(exitStatus);
@@ -791,6 +831,7 @@ export = {
   setJsonErrorMode,
   getJsonErrorMode,
   error,
+  setMissingVerb,
   writeUsageRefusal,
   formatDiagnosticToken,
   printableArg,

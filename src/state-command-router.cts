@@ -112,7 +112,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
     error,
     cwd,
     raw,
-    unknownMessage: (subcommand: string, available: string[]) => `Unknown state subcommand: "${subcommand}". Available: ${available.join(', ')}`,
+    unknownMessage: (subcommand: string, available: string[]) => `Unknown state subcommand: "${ioMod.printableArg(subcommand)}". Available: ${available.join(', ')}`,
     handlers: {
       // A verb that takes no flag is still read, so a flag or stray word is refused (ADR-3473 §8.4).
       load: () => {

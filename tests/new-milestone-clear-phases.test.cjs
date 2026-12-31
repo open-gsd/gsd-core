@@ -811,7 +811,12 @@ describe('new-milestone.md: workstream-aware PROJECT.md guard (#2308)', () => {
 
       function runStep5(gsdWsArg) {
         const env = { ...runtimeDirEnv, GSD_WS: gsdWsArg };
-        const gsdRunStub = 'gsd_run() { printf "gsd_run_call:%s\\n" "$*"; }\n';
+        // #7876: the fence asks planning.inspect for the planning root and reads the milestone only when that root
+        // holds STATE.md. The stub answers by its own --ws, and only the root of this mode has a STATE.md.
+        const planningRoot = gsdWsArg ? '.planning/workstreams/search' : '.planning';
+        fs.mkdirSync(path.join(tmpDir, planningRoot), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, planningRoot, 'STATE.md'), '---\nmilestone: v1.0\n---\n');
+        const gsdRunStub = 'gsd_run() { if [ "$2" = "planning.inspect" ]; then case " $* " in *" --ws=search "*) echo .planning/workstreams/search ;; *) echo .planning ;; esac; return 0; fi; printf "gsd_run_call:%s\\n" "$*"; }\n';
         const r = runHookSeam('-c', [gsdRunStub + step5Fence], { interpreter: 'bash', cwd: tmpDir, env });
         throwIfFailed(r, 'bash <step5 fence>');
         return r.stdout;

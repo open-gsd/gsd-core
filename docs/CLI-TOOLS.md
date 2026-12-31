@@ -63,6 +63,30 @@ These global flags are read once, before the command runs, and are never passed 
 
 ---
 
+### A verb that this version does not have
+
+The installed text can be newer than the tools. The text then calls a verb that the tools do not have. The command exits `1` with the reason `sdk_unknown_command`, and the message ends with this line:
+
+```text
+gsd-core <version> does not have "<verb>". If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest
+```
+
+With `--json-errors` the same line is the last line of `message`. The line omits the version when the tools cannot read it. A call that has a known verb and bad arguments does not get the line.
+
+### A failed call in a script
+
+A shell block must stop when a GSD call fails. Read a setting in this form:
+
+```bash
+X=$(gsd_run query config-get <key> --default <value> --raw) || exit
+```
+
+`--default` gives the value for an absent key. `|| exit` stops the block for each other failure and keeps the status of the call.
+
+Do not use `2>/dev/null || echo <value>`. It hides the error text, and the script continues with a value that the project did not set. In a function that runs inside `$( )`, `exit` ends only the subshell, so the outer assignment also needs `|| exit`.
+
+---
+
 ### Command flags and the CLI surface manifest
 
 Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](adr/4909-shipped-surface-contract-seam.md) D1). [`docs/CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json) is generated from those declarations. For each command it lists:
@@ -134,16 +158,16 @@ always hits `pick_output_not_json`.
 
 **This replaces the previous behavior.** Before #3884, an absent field (or
 non-JSON output) silently printed an empty string at exit `0` — indistinguishable
-from a field that genuinely held `null` or `''`. That coercion is gone. The
-common shell idiom
+from a field that genuinely held `null` or `''`. That coercion is gone. This
+shell form reads a field:
 
 ```bash
-X=$(gsd_run query some.command --pick some_field 2>/dev/null) || X=default
+X=$(gsd_run query some.command --pick some_field) || X=unknown
 ```
 
-now works as written: the `|| X=default` arm fires exactly when the field
-could not be resolved, and never fires merely because the resolved value
-happens to be empty.
+The `|| X=unknown` arm runs when the command fails or the field is absent. It does
+not run only because the value is empty. Use a value that is not a normal answer.
+`--pick` takes no default. See [A failed call in a script](#a-failed-call-in-a-script).
 
 ---
 
@@ -2197,7 +2221,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 
 `review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
 
-**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
+**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:<temporary directory>/<folder>/gsd-XXXXX.json`. `<folder>` is `gsd-<uid>` when that folder is private, then `gsd`, then a new `gsd-<uid>`. A private folder is a real folder of the current user that other users cannot write to. Workflows check for the `@file:` prefix and read from disk:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")
@@ -2383,7 +2407,7 @@ Reports one workstream. Output when it exists: `{found: true, workstream, path, 
 
 ### `workstream complete <name>`
 
-Archives a workstream: every entry of `.planning/workstreams/<name>/` moves to `.planning/milestones/ws-<name>-<YYYY-MM-DD>/` (a numeric suffix `-1`, `-2`, … is appended when that directory exists), and the workstream is cleared as the active one if it was. Output: `{completed: true, workstream, archived_to, remaining_workstreams, reverted_to_flat}`; `reverted_to_flat` is `true` when no workstream remains, in which case the empty `workstreams/` directory is removed. A name with no directory returns `{completed: false, error: "not_found", workstream}`. If a move fails, moved entries are put back and the result is `{completed: false, error: "archive_failed", message, workstream}`.
+Archives a workstream: every entry of `.planning/workstreams/<name>/` moves to `.planning/milestones/ws-<name>-<YYYY-MM-DD>/` (a numeric suffix `-1`, `-2`, … is appended when that directory exists), and the workstream is cleared as the active one if it was. Output: `{completed: true, workstream, archived_to, remaining_workstreams, reverted_to_flat}`; `reverted_to_flat` is `true` when no workstream remains, in which case the empty `workstreams/` directory is removed. A name with no directory returns `{completed: false, error: "not_found", workstream}`. If a move fails, moved entries are put back and the result is `{completed: false, error: "archive_failed", message, workstream}`. The result also has `pointer_error` when the workstream was the active one and its session pointer cannot be written.
 
 ### `uat render-checkpoint --file <path>`
 
@@ -2502,7 +2526,7 @@ The current runtime is resolved in this order: `GSD_RUNTIME`, `runtime` in the c
 
 **`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt`, `--prompt-file` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
 
-**`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
+**`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. After a failed write of the record for the phase or plan, the answer also has `keyedFailed: true`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
 
 **`resolve-dispatch-type`** prints the subagent type to use for `--requested <name>`: the name unchanged on runtimes with named dispatch (Claude Code, OpenCode and others), and on a runtime with built-in types only (Kimi Code) the closest built-in (`coder`, `explore` or `plan`) chosen by the name's role suffix.
 

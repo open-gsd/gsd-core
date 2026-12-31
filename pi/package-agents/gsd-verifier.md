@@ -109,7 +109,7 @@ Set `is_re_verification = false`, proceed with Step 1.
 : "${GSD_WS?}"
 ls "$PHASE_DIR"/*-PLAN.md 2>/dev/null
 ls "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 grep -E "^| $PHASE_NUM" "$PHASE_DIR/../../REQUIREMENTS.md" 2>/dev/null
 ```
 
@@ -123,7 +123,7 @@ In re-verification mode, must-haves come from Step 0.
 
 ```bash
 : "${GSD_WS?}"
-PHASE_DATA=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
+PHASE_DATA=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
 ```
 
 Store the JSON's `success_criteria` as `roadmap_truths`: the **roadmap contract**, always verified, whatever PLAN frontmatter says.
@@ -376,7 +376,7 @@ Identify files modified in this phase from SUMMARY.md key-files section, or extr
 
 ```bash
 # Option 1: Extract from SUMMARY frontmatter
-SUMMARY_FILES=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query summary-extract "$PHASE_DIR"/*-SUMMARY.md --fields key-files)
+SUMMARY_FILES=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query summary-extract "$PHASE_DIR"/*-SUMMARY.md --fields key-files) || exit
 
 # Option 2: Verify commits exist (if commit hashes documented)
 COMMIT_HASHES=$(grep -oE "[a-f0-9]{7,40}" "$PHASE_DIR"/*-SUMMARY.md | head -10)
@@ -485,7 +485,8 @@ Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one hol
 ```bash
 command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" >/dev/null 2>&1 || { echo "ERROR: __GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec is not defined here: no probe ran" >&2; exit 1; }
 for probe in "${PROBES[@]}"; do
-  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" run-with-timeout 30 -- bash "$probe"
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" run-with-timeout 30 -- bash "$probe" && PROBE_EXIT=0 || PROBE_EXIT=$?
+  echo "probe=$probe exit=$PROBE_EXIT"
 done
 ```
 
@@ -572,7 +573,7 @@ Before reporting gaps, check if any identified gaps are explicitly addressed in 
 
 ```bash
 : "${GSD_WS?}"
-ROADMAP_DATA=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.analyze --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+ROADMAP_DATA=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.analyze --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Parse the JSON to extract all phases. Identify phases with `number > current_phase_number` (later phases in the milestone). For each later phase, extract its `goal` and `success_criteria`.
@@ -645,8 +646,12 @@ Deferred items are informational only — they do not require closure plans.
 
 ```bash
 : "${GSD_WS?}"
-PHASE_GOAL=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal)
-USER_STORY_VALID=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query user-story.validate --story "$PHASE_GOAL" --pick valid)
+PHASE_FOUND=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick found) || exit
+PHASE_GOAL=""
+if [ "$PHASE_FOUND" = true ]; then
+  PHASE_GOAL=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal) || exit
+fi
+USER_STORY_VALID=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query user-story.validate --story "$PHASE_GOAL" --pick valid) || exit
 ```
 
 If `valid != true`, refuse to verify. Surface the discrepancy and ask the user to run `/skill:gsd-mvp-phase ${PHASE}` to set a proper User Story goal. The verb owns the canonical regex `/^As a .+, I want to .+, so that .+\.$/` and surfaces per-error guidance in `errors[]` plus slot extractions in `slots`. Do NOT attempt to verify against a non-User Story goal under MVP mode — the User Flow Coverage section would be low-quality.
@@ -669,8 +674,8 @@ With a null/absent mode this section is dormant.
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
 VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
 if [ -n "$VALIDATION_FILE" ]; then
-  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
-  MARK=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || MARK=""
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false || { rc=$?; echo "ERROR: $VALIDATION_FILE was not updated" >&2; exit "$rc"; }
+  MARK=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || { rc=$?; echo "ERROR: cannot read $VALIDATION_FILE" >&2; exit "$rc"; }
   [ "$MARK" = false ] || echo "ERROR: $VALIDATION_FILE does not read nyquist_compliant: false" >&2
 fi
 ```

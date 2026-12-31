@@ -61,7 +61,7 @@ Agent decides **what** to research (questions); the seam decides **which provide
 
 ### Step A — Build a research-plan input file
 
-JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
+Write `<research_dir>/research-plan-<dimension>.json` (`research_dir`: the absolute path of your output folder). In the shell lines, keep the single quotes and write each `'` of the path as `'\''`.
 
 ```json
 {
@@ -79,7 +79,10 @@ JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 ### Step B — Obtain the fetch plan
 
 ```bash
-gsd_run query research-plan --input /tmp/research-plan-input.json
+gsd_run query research-plan --input '<research_dir>/research-plan-<dimension>.json'
+_rc=$?
+rm -f '<research_dir>/research-plan-<dimension>.json'
+(exit $_rc)
 ```
 
 Returns `{ "items": [ { "question": "...", "key": "<sha256>", "cache": { "hit": true/false, "stale": false }, "fetch": { "provider": "context7", "query": "..." } } ] }`.
@@ -134,7 +137,7 @@ gsd_run query research-store put <key> \
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-gsd_run query classify-confidence --provider <provider-id>
+gsd_run query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 gsd_run query classify-confidence --provider <provider-id> --verified
 ```

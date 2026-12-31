@@ -272,6 +272,8 @@ export default tseslint.config(
       // #6087: tsc-generated runtime artifact — lint the src/cli-surface.cts source.
       'gsd-core/bin/lib/cli-surface.cjs',
       'gsd-core/bin/lib/clock.cjs',
+      // #7975: tsc-generated runtime artifact — lint src/private-temp.cts, not this.
+      'gsd-core/bin/lib/private-temp.cjs',
       'gsd-core/bin/lib/ui-safety-gate.cjs',
       // #3312: tsc-generated runtime artifact — lint the src/ui-frontend-evidence.cts source.
       'gsd-core/bin/lib/ui-frontend-evidence.cjs',

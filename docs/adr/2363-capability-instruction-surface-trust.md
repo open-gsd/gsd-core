@@ -233,3 +233,9 @@ rather than being silently skipped), and excluded entries still count toward the
 size/count caps. `node_modules`, `dist`, and `build` were considered and deliberately NOT
 excluded: their contents are required/executed at runtime, so dropping them from the digest
 would stop consent binding executable content.
+
+## Amendment (2026-12-30): two more executable surfaces (#7971)
+
+The **Executable surface** row of the class table now also includes gate commands and task
+content resolvers. Their consent treatment is that of the row: full disclosure, consent-bound,
+signature-bound.

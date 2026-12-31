@@ -529,7 +529,8 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         // context-enrichment
         ['CONTEXT_WINDOW gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('CONTEXT_WINDOW'), 'context-enrichment', /execute-phase\.md should reference the CONTEXT_WINDOW variable/],
         ['the context_window config read gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('config-get context_window'), 'context-enrichment', /execute-phase\.md should read context_window via config-get/],
-        ['the 200000 default gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('|| echo "200000"'), 'context-enrichment', /execute-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['the 200000 default gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('--default 200000'), 'context-enrichment', /execute-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['a failed context_window read that goes on in execute-phase (#7876)', 'gsd-core/workflows/execute-phase.md', swap('context_window --default 200000 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit', 'context_window --default 200000 --raw ${GSD_WS:+--ws=${GSD_WS##* }})'), 'context-enrichment', /execute-phase\.md should default CONTEXT_WINDOW to 200000/],
         ['the 500000 gate changed in execute-phase', 'gsd-core/workflows/execute-phase.md', swap('CONTEXT_WINDOW >= 500000', 'CONTEXT_WINDOW > 500000'), 'context-enrichment', /execute-phase\.md should gate enrichment on CONTEXT_WINDOW >= 500000/],
         ['prior_wave_summaries gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('prior_wave_summaries'), 'context-enrichment', /include prior_wave_summaries in the enrichment block/],
         ['CONTEXT.md gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('CONTEXT.md'), 'context-enrichment', /execute-phase\.md should reference CONTEXT\.md in the conditional enrichment/],
@@ -547,7 +548,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['CONTEXT.md gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('CONTEXT.md'), 'context-enrichment', /plan-phase\.md should reference CONTEXT\.md in the cross-phase enrichment/],
         ['cross-phase gone from plan-phase', 'gsd-core/workflows/plan-phase.md', (text) => text.split('cross-phase').join('x').split('Cross-phase').join('x'), 'context-enrichment', /plan-phase\.md should mention cross-phase context/],
         ['SUMMARY.md gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('SUMMARY.md'), 'context-enrichment', /plan-phase\.md should reference prior SUMMARY\.md files/],
-        ['the 200000 default gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('|| echo "200000"'), 'context-enrichment', /plan-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['the 200000 default gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('--default 200000'), 'context-enrichment', /plan-phase\.md should default CONTEXT_WINDOW to 200000/],
         // kimi-guard-typed-payload-reads
         ['the payload path-field read gone from gsd-prompt-guard.js', 'hooks/gsd-prompt-guard.js', (text) => text.replace(/(tool_input|tool_info|toolInfo)\s*\??\./g, 'x.'), 'kimi-guard-typed-payload-reads', /gsd-prompt-guard\.js must still match the path-field read pattern/],
         ['the payload path-field read gone from gsd-read-guard.js', 'hooks/gsd-read-guard.js', (text) => text.replace(/(tool_input|tool_info|toolInfo)\s*\??\./g, 'x.'), 'kimi-guard-typed-payload-reads', /gsd-read-guard\.js must still match the path-field read pattern/],
@@ -2241,14 +2242,13 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
       });
     }
 
-    // progress-mvp-display: the standard-display fallback wording (any line naming the mode with null, absent or not mvp, or
-    // naming standard and display) is read across the host and the steps.
-    const fallbackLine = (line) => { const l = line.toLowerCase(); return (l.includes('mode') && (l.includes('null') || l.includes('absent') || l.includes('not mvp'))) || (l.includes('standard') && l.includes('display')); };
-    const dropFallback = (text) => text.split('\n').map((line) => (fallbackLine(line) ? 'x' : line)).join('\n');
-    editFiles('the fallback wording gone from the host and every step fails progress-mvp-display',
-      [[PROGRESS, dropFallback], ['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback]], 'progress-mvp-display', /standard-display fallback/);
-    editFiles('the fallback wording only in a step satisfies progress-mvp-display',
-      [[PROGRESS, dropFallback]], 'progress-mvp-display', null);
+    // progress-mvp-display: the fallback for every other mode is the "Otherwise skip" sentence of the mvp-display section.
+    const skipRule = 'Otherwise skip — do not read the file';
+    const dropSkipRule = within('<!-- gsd:section id="mvp-display" when="state:phase-mvp-mode" -->', '<!-- /gsd:section -->', eraseAll(skipRule));
+    editFiles('the skip rule gone from the mvp-display section fails progress-mvp-display',
+      [[PROGRESS, dropSkipRule]], 'progress-mvp-display', /standard-display fallback/);
+    editFiles('the skip rule only outside the mvp-display section fails progress-mvp-display',
+      [[PROGRESS, (text) => `${dropSkipRule(text)}\n${skipRule}.\n`]], 'progress-mvp-display', /standard-display fallback/);
 
     // extract-learnings: allowed-tools items may be quoted and the list may hold blank and comment lines.
     passes('a single-quoted allowed-tools item still counts', 'commands/gsd/extract-learnings.md', swap('  - Read\n', "  - 'Read'\n"), 'extract-learnings');

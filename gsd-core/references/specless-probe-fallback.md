@@ -22,7 +22,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 ```bash
 : "${GSD_WS?}"
 # Toggle defaults ON (D-04 / RAIL-05): any value other than literal "false" enables.
-SPECLESS_CFG=$(gsd_run query config-get workflow.specless_probe_fallback ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+SPECLESS_CFG=$(gsd_run query config-get workflow.specless_probe_fallback --default true ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 SPECLESS_FALLBACK=true; [[ "$SPECLESS_CFG" == "false" ]] && SPECLESS_FALLBACK=false
 
 # Per-section absence (D-05 / RAIL-03): "not supplied" = header absent OR present-but-empty. The

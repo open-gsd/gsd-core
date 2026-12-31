@@ -116,14 +116,16 @@ Resolve paths via `gsd_run query skills-root`. This reuses the one path table of
 
 ```bash
 SRC_SKILLS_ROOT=$(gsd_run query skills-root "$FROM_RUNTIME" --raw)
-if [ $? -ne 0 ] || [ -z "$SRC_SKILLS_ROOT" ]; then
+RC=$?
+if [ "$RC" -ne 0 ] || [ -z "$SRC_SKILLS_ROOT" ]; then
   echo "error: failed to resolve skills root for runtime '$FROM_RUNTIME' (gsd_run query skills-root $FROM_RUNTIME --raw)" >&2
   exit 1
 fi
 
 for DEST_RUNTIME in "${TO_RUNTIMES[@]}"; do
   RESOLVED_DEST_ROOT=$(gsd_run query skills-root "$DEST_RUNTIME" --raw)
-  if [ $? -ne 0 ] || [ -z "$RESOLVED_DEST_ROOT" ]; then
+  RC=$?
+  if [ "$RC" -ne 0 ] || [ -z "$RESOLVED_DEST_ROOT" ]; then
     echo "error: failed to resolve skills root for runtime '$DEST_RUNTIME' (gsd_run query skills-root $DEST_RUNTIME --raw)" >&2
     exit 1
   fi
@@ -162,7 +164,8 @@ For each destination runtime:
 # re-resolving here (rather than reading back a shared array) keeps this
 # value unambiguously scoped to the destination currently being processed.
 DEST_ROOT=$(gsd_run query skills-root "$DEST_RUNTIME" --raw)
-if [ $? -ne 0 ] || [ -z "$DEST_ROOT" ]; then
+RC=$?
+if [ "$RC" -ne 0 ] || [ -z "$DEST_ROOT" ]; then
   echo "error: failed to resolve skills root for runtime '$DEST_RUNTIME' (gsd_run query skills-root $DEST_RUNTIME --raw)" >&2
   exit 1
 fi
@@ -226,7 +229,7 @@ Set `CREATE_LIST`, `UPDATE_LIST` and `REMOVE_LIST` to this destination's skill n
 ```bash
 # Bind DEST_ROOT for this iteration's destination (see Step 3's identical
 # re-resolution note — Step 2 already validated this resolves successfully).
-DEST_ROOT=$(gsd_run query skills-root "$DEST_RUNTIME" --raw)
+DEST_ROOT=$(gsd_run query skills-root "$DEST_RUNTIME" --raw) || exit
 
 [[ "$SRC_SKILLS_ROOT" == /* ]] || { echo "error: SRC_SKILLS_ROOT is empty or not absolute: '$SRC_SKILLS_ROOT'" >&2; exit 1; }
 [[ "$DEST_ROOT" == /* ]] || { echo "error: DEST_ROOT is empty or not absolute: '$DEST_ROOT'" >&2; exit 1; }

@@ -26,9 +26,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-integration-checker ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-integration-checker ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Extract from init JSON: `milestone_version`, `milestone_name`, `phase_count`, `completed_phases`, `commit_docs`.
@@ -36,7 +36,7 @@ Extract from init JSON: `milestone_version`, `milestone_name`, `phase_count`, `c
 Resolve integration checker model:
 ```bash
 : "${GSD_WS?}"
-integration_checker_model=$(gsd_run query resolve-model gsd-integration-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+integration_checker_model=$(gsd_run query resolve-model gsd-integration-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 ## 1. Determine Milestone Scope
@@ -172,7 +172,7 @@ shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 for summary in "${PHASE_DIR:?}"/*-SUMMARY.md; do
   [ -e "$summary" ] || continue
-  gsd_run query summary-extract "$summary" --fields requirements_completed --pick requirements_completed
+  gsd_run query summary-extract "$summary" --fields requirements_completed --pick requirements_completed || exit
 done
 ```
 
@@ -211,7 +211,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
+VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
 ```
 
 Resolve active step hooks from `VERIFY_POST_HOOKS_JSON` where `kind == "step"` and `ref.skill == "validate-phase"`.
@@ -242,7 +242,7 @@ Discovery only — never auto-calls `/gsd:validate-phase`.
 Take `audited:` from the tool, never a hand-typed date (#6724: `milestone next-step` compares it with phase artifact mtimes, so it must be an ISO-8601 UTC datetime):
 
 ```bash
-AUDITED_AT=$(gsd_run query current-timestamp full --raw)
+AUDITED_AT=$(gsd_run query current-timestamp full --raw) || exit
 ```
 
 Create `${PLANNING_ROOT}/v{version}-MILESTONE-AUDIT.md` with:

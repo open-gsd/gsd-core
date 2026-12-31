@@ -315,7 +315,7 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
-**大容量ペイロードの処理:** 出力が約 50KB を超える場合、CLI は一時ファイルに書き出し、`@file:/tmp/gsd-init-XXXXX.json` を返します。ワークフローは `@file:` プレフィックスを確認し、ディスクから読み込みます:
+**大容量ペイロードの処理:** 出力が約 50KB を超える場合、CLI は一時ファイルに書き出し、`@file:<temporary directory>/<folder>/gsd-XXXXX.json` を返します。`<temporary directory>` はシステムの一時ディレクトリです。`<folder>` は、`gsd-<uid>` がプライベートフォルダであれば `gsd-<uid>`、次に `gsd`、次に新しい `gsd-<uid>` です。プライベートフォルダとは、現在のユーザーの実フォルダで、他のユーザーが書き込めないものです。ワークフローは `@file:` プレフィックスを確認し、ディスクから読み込みます:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")

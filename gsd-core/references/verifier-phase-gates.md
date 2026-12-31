@@ -36,8 +36,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate --default true ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$GATE_CFG" != "false" ]; then
   CONTEXT_PATH=$(ls "${PHASE_DIR}"/*-CONTEXT.md 2>/dev/null | head -1)  # #2962: not a for-glob (zsh aborts)
   DECISION_RESULT=$(gsd_run query check.decision-coverage-verify "${PHASE_DIR}" "${CONTEXT_PATH}" ${GSD_WS:+--ws=${GSD_WS##* }}) && DECISION_EXIT=0 || DECISION_EXIT=$?

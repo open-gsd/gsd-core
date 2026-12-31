@@ -931,6 +931,13 @@ describe('mergeReviewerLanes (#2927)', () => {
     assert.ok(LANE_SLUG_RE.test('agy-revisor'));
   });
 
+  test('#7971: an overlay lane carries the id of its capability from the registry', () => {
+    const cap = { id: 'acme-reviewer', role: 'reviewer', reviewer: overlayLane({ slug: 'gemma_box', capabilityId: 'other' }) };
+    const merged = mergeReviewerLanes(FP, registry(cap));
+    assert.equal(merged.find((l) => l.slug === 'gemma_box').capabilityId, 'acme-reviewer');
+    assert.equal(merged[0].capabilityId, undefined, 'a first-party lane carries none');
+  });
+
   test('twoOverlaysBothIncluded', () => {
     // Row 7: two distinct non-colliding overlays both present; count == fp + 2.
     const a = reviewerCap(overlayLane({ slug: 'alpha-lane', reviewsSection: 'Alpha' }));

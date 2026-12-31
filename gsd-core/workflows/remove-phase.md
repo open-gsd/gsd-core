@@ -45,7 +45,7 @@ target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$'
 case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
 [[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
 [ -n "$target" ] || { echo "ERROR: Phase number required" >&2; exit 1; }
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -166,7 +166,7 @@ case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
 COMMIT_PATH=.planning/
 if [ -n "$GSD_WS" ]; then
   # With --ws, commit only the workstream's directory: the one holding the roadmap init names.
-  ROADMAP=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "0" --pick roadmap_path)
+  ROADMAP=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "0" --pick roadmap_path) || exit
   case "$ROADMAP" in */ROADMAP.md) COMMIT_PATH=${ROADMAP%/*}/ ;; *) echo "ERROR: no roadmap for the workstream; nothing committed" >&2; exit 1 ;; esac
 fi
 gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "chore: remove phase ${target} (${PHASE_NAME})" --files "$COMMIT_PATH"

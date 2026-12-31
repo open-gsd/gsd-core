@@ -795,7 +795,7 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
   });
 
   test('elaboration: the external command writes its summary and error files', skipUnless('bash'), () => {
-    const lines = span(wf('execute-phase/detail/elaboration.md'), 'CANDIDATE_SUMMARY=', 'EXIT_CODE=$?');
+    const lines = span(wf('execute-phase/detail/elaboration.md'), 'CANDIDATE_SUMMARY=', '[ "$EXIT_CODE" -eq 0 ]');
     const out = run(
       lines,
       // The stub ignores its arguments: it copies the piped prompt to stdout and warns on stderr.

@@ -22,7 +22,7 @@ _GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:spac
 STATUS_FILTER=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -v -e '^-' -e '^$' | head -n 1)
 case "$STATUS_FILTER" in \"*\"|\'*\') STATUS_FILTER=${STATUS_FILTER#?}; STATUS_FILTER=${STATUS_FILTER%?} ;; esac
 [[ -z "$STATUS_FILTER" || "$STATUS_FILTER" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a status filter: %s\n' "$STATUS_FILTER" >&2; exit 1; }
-SEEDS=$(gsd_run list-seeds ${STATUS_FILTER:+"$STATUS_FILTER"})
+SEEDS=$(gsd_run list-seeds ${STATUS_FILTER:+"$STATUS_FILTER"}) || exit
 if [[ "$SEEDS" == @file:* ]]; then SEEDS=$(cat "${SEEDS#@file:}"); fi
 ```
 

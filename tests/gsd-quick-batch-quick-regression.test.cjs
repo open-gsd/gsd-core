@@ -344,6 +344,66 @@ function isLauncherNameSweepLine(sign, body, addedBodies, removedBodies) {
   return false;
 }
 
+// #7876: every shipped block stops on a failed gsd_run call. That is the repository-wide call-site
+// contract, not #3676 quick-batch phase work. Two forms count, and any OTHER line still trips row 48:
+// a line that only gains `|| exit` (in place of `2>/dev/null` or `|| true`), paired with its old twin,
+// and the exact lines below, with their diff sign, per file.
+const OLD_TAILS_7876 = ['', ' 2>/dev/null', ' 2>/dev/null || true'];
+/** The lines that `added` can have been before it gained `|| exit`; empty for a line without that end. */
+function oldTwins7876(added) {
+  if (!added.endsWith(' || exit')) return [];
+  const stem = added.slice(0, -' || exit'.length);
+  return OLD_TAILS_7876.map((tail) => (stem.endsWith(')') ? `${stem.slice(0, -1)}${tail})` : `${stem}${tail}`));
+}
+const RECORD_7876 = 'gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"}';
+const COMMIT_DOCS_OLD_7876 = 'COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")';
+const COMMIT_DOCS_NEW_7876 = 'COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit';
+const QUICK_FAILED_CALL_7876_LINES = new Map([
+  ['gsd-core/workflows/quick.md', new Set([
+    '-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")',
+    '+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    `-${LAUNCHER_STOP_7875}`,
+    '-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")',
+    '+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    '-RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "claude")',
+    '+RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    '-DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null \\',
+    "-|| git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' \\",
+    '-|| echo main)',
+    '+DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    `-${RECORD_7876} --force-isolation "$ISOLATION" \${_RENEW_HELD:+--renew-held} \${_RENEW_HELD:+"$_RENEW_HELD"} \${GSD_WS:+--ws=\${GSD_WS##* }} >/dev/null 2>&1 || true`,
+    `+${RECORD_7876} --force-isolation "$ISOLATION" \${_RENEW_HELD:+--renew-held} \${_RENEW_HELD:+"$_RENEW_HELD"} \${GSD_WS:+--ws=\${GSD_WS##* }} >/dev/null || exit`,
+    '-# dispatch). Best-effort: a write failure here must never fail the task — the',
+    "-# guards' own sentinel-absent fallback is safe, just less precise.",
+    "+# dispatch). A failed call stops the block. A failed write only warns: with no record the guards'",
+    '+# fallback is safe, but an older record that applies can stay in force until it lapses.',
+    '-QUICK_SCOPE_JSON=$(gsd_run check evaluation-scope --quick "${quick_id}" --include-files --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || QUICK_SCOPE_RC=$?',
+    '+QUICK_SCOPE_JSON=$(gsd_run check evaluation-scope --quick "${quick_id}" --include-files --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || QUICK_SCOPE_RC=$?',
+    '+# Any other non-zero status means the resolver did not run: stop this block.',
+    '-if [ "$QUICK_SCOPE_RC" -ne 0 ] && [ "$QUICK_SCOPE_RC" -ne 69 ]; then QUICK_SCOPE_JSON=""; fi',
+    '+if [ "$QUICK_SCOPE_RC" -ne 0 ] && [ "$QUICK_SCOPE_RC" -ne 69 ]; then exit "$QUICK_SCOPE_RC"; fi',
+    `-${COMMIT_DOCS_OLD_7876}`,
+    `+${COMMIT_DOCS_NEW_7876}`,
+  ])],
+  ['gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md', new Set([
+    `-${LAUNCHER_STOP_7875}`,
+    `-${COMMIT_DOCS_OLD_7876}`,
+    `+${COMMIT_DOCS_NEW_7876}`,
+    '-if [ "$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason 2>/dev/null || true)" != "baseref-head" ]; then',
+    '+_QUICK_PRE_ORCH_REASON=$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason) || exit',
+    '+if [ "$_QUICK_PRE_ORCH_REASON" != "baseref-head" ]; then',
+    `-${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null 2>&1 || true`,
+    `+${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2`,
+    '-SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")',
+    '+SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+  ])],
+]);
+function isFailedCallStopSweepLine(file, sign, body, addedBodies, removedBodies) {
+  if (QUICK_FAILED_CALL_7876_LINES.get(file)?.has(sign + body)) return true;
+  if (sign === '+') return oldTwins7876(body).some((old) => removedBodies.has(old));
+  return [...addedBodies].some((added) => oldTwins7876(added).includes(body));
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -434,6 +494,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isLauncherNameSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     // #7875: the launcher stop of a block that reads or writes with gsd_run, added only.
     if (isLauncherStopSweepLine(file, line[0], body)) return false;
+    if (isFailedCallStopSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
     // #4780 fourth mechanical-sweep carve-out: the labeled-arguments sweep adds
@@ -582,6 +643,18 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isRenewHeldSweepLine('+', edited, new Set([edited]), removed), false);
     // An ordinary quick line is untouched by this carve-out.
     assert.equal(isRenewHeldSweepLine('+', 'Run the planner once.', new Set(['Run the planner once.']), removed), false);
+  });
+
+  test('positive control: the #7876 carve-out accepts an added `|| exit` and nothing else', () => {
+    const before = 'INIT=$(gsd_run query init.quick 2>/dev/null)';
+    const after = 'INIT=$(gsd_run query init.quick) || exit';
+    const accepts = (sign, body, added, removed) => isFailedCallStopSweepLine(QUICK, sign, body, new Set(added), new Set(removed));
+    assert.equal(accepts('+', after, [after], [before]), true, 'the added side of the pair');
+    assert.equal(accepts('-', before, [after], [before]), true, 'the removed side of the pair');
+    assert.equal(accepts('+', after, [after], []), false, 'a new line is new content');
+    const edited = after.replace('init.quick', 'init.other');
+    assert.equal(accepts('+', edited, [edited], [before]), false, 'any other change to the line');
+    assert.equal(accepts('+', 'Run the planner once.', ['Run the planner once.'], []), false);
   });
 
   test('positive control: the #7875 launcher-name carve-out accepts the renamed call and nothing else', () => {
