@@ -204,7 +204,7 @@ module.exports = {
 
     ctx.doc(VERIFICATION).satisfies((text) => {
       const s = squash(text);
-      return (/run Step 5\.55, Step 5\.6 [^:]*and Step 6 again/.test(s) && s.includes('the annotated `execute:post` dispatch')) || 'no re-run definition';
+      return (/run Step 5\.55, Step 5\.6 .{0,80}and Step 6 again/.test(s) && s.includes('the annotated `execute:post` dispatch')) || 'no re-run definition';
     }, 'the gaps_found re-run must run the gate, the plan commit and Step 6 again, with the annotated execute:post dispatch');
 
     ctx.doc(REFERENCE).satisfies((text) => {
