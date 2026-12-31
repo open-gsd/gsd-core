@@ -22483,33 +22483,64 @@ describe('a removal leftover under phases/ is not a phase (#7521)', () => {
   }
 });
 
-// #7879: a workflow puts a plan id and a plan file name into a shell command, so the index takes a plain name only.
-describe('#7879: the plan index takes plain plan file names only', () => {
-  const index = (t, files) => {
-    const tmp = createTempProject();
-    t.after(() => cleanup(tmp));
-    const dir = path.join(tmp, '.planning', 'phases', '03-x');
-    for (const file of files) {
-      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-      fs.writeFileSync(path.join(dir, file), '---\nwave: 1\n---\n# Plan\n');
-    }
-    return runGsdTools(['phase-plan-index', '3'], tmp);
+// #7879: a workflow puts a plan id and a plan file name into a shell command. Only a plan that is handed out for
+// dispatch is refused for its name: an open plan, read by a run. The release accepts these names, and each other
+// reader gets them as before.
+describe('#7879: an unusual plan file name is refused at dispatch only', () => {
+  const { cli, ok, project, start, summary } = require('./helpers/execute-run.cjs');
+  const odd = ['03-02 setup-PLAN.md', "03-02'-PLAN.md", '03-02-$(x)-PLAN.md', '03-02 über+(a),&-PLAN.md', '_03-02-PLAN.md'];
+  const phase = (t, file) => {
+    const p = project(t, { phase: '03', plans: ['03-01'] });
+    fs.mkdirSync(path.dirname(path.join(p.phaseDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(p.phaseDir, file), '---\nwave: 1\n---\n# Plan\n');
+    summary(p.phaseDir, '03-01');
+    return { ...p, run: start(p.dir, '03').run };
   };
+  const dispatchers = (p) => [
+    ['phase-plan-index', '3', '--run', p.run],
+    ['phase-plan-index', '3', '--incomplete', '--run', p.run],
+    ['init', 'execute-phase', '3', '--run', p.run],
+  ];
+  const readers = [
+    ['phase-plan-index', '3'],
+    ['phase-plan-index', '3', '--pick', 'completion'],
+    ['init', 'execute-phase', '3'],
+  ];
 
-  for (const file of ['03-01-PLAN.md', '03A-01-PLAN.md', '03.1-01-PLAN.md', 'PLAN.md', 'plans/PLAN-01-setup.md']) {
-    test(`${file} is listed`, (t) => {
-      const result = index(t, [file]);
-      assert.ok(result.success, result.error);
-      assert.equal(JSON.parse(result.output).plans.length, 1);
+  for (const file of [...odd, 'plans/PLAN-02 a.md']) {
+    test(`open ${file}: each dispatch call refuses it and names it; a reader takes it`, (t) => {
+      const p = phase(t, file);
+      for (const args of dispatchers(p)) {
+        const result = cli(p.dir, args);
+        assert.notEqual(result.exitCode, 0, `${args.join(' ')}: ${result.stdout}`);
+        assert.match(result.stderr, /[Rr]ename/);
+        assert.ok(result.stderr.includes(path.basename(file)), result.stderr);
+      }
+      for (const args of readers) ok(p.dir, args);
     });
   }
 
-  for (const file of ['03-01 notes-PLAN.md', "03-01'-PLAN.md", '03-$(x)-PLAN.md', 'plans/PLAN-01 a.md']) {
-    test(`${file} is refused and named`, (t) => {
-      const result = index(t, [file]);
-      assert.equal(result.success, false, result.output);
-      assert.match(result.error, /[Rr]ename/);
-      assert.ok(result.error.includes(path.basename(file)), result.error);
+  for (const file of odd) {
+    test(`finished ${file}: each call takes it`, (t) => {
+      const p = phase(t, file);
+      summary(p.phaseDir, file.replace(/-PLAN\.md$/, ''));
+      for (const args of [...dispatchers(p), ...readers]) ok(p.dir, args);
     });
   }
+
+  test('a superseded plan is not handed out, so its name is not checked', (t) => {
+    const p = phase(t, odd[0]);
+    fs.writeFileSync(path.join(p.phaseDir, odd[0]), '---\nwave: 1\nstatus: superseded\n---\n# Plan\n');
+    for (const args of dispatchers(p)) ok(p.dir, args);
+  });
+
+  test('run dispatch of the name refuses it with the name to change and stores nothing', (t) => {
+    const p = phase(t, odd[0]);
+    const before = fs.readFileSync(path.join(p.planning, 'runs', `${p.run}.json`), 'utf-8');
+    const result = cli(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', '03-02 setup']);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.match(result.stderr, /03-02 setup/);
+    assert.match(result.stderr, /[Rr]ename/);
+    assert.equal(fs.readFileSync(path.join(p.planning, 'runs', `${p.run}.json`), 'utf-8'), before);
+  });
 });
