@@ -168,6 +168,7 @@ tests/gsd-secret-read-guard-part-3.test.cjs	#7102: carries a describe block spli
 tests/gsd-secret-read-guard-part-4.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-part-5.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-program-names-7978.test.cjs	#7978: spawns the shipped hook for every row and a real git repo through the process seam, process and git behavior only a real macOS lane proves
+tests/gsd-secret-read-guard-shell-forms-7977.test.cjs	#7977: joins the tier: a row gives the hook a `zsh -c` command line, and the file spawns the shipped hook through the process seam
 tests/gsd-secret-read-guard.test.cjs	baseline (#6551)
 tests/gsd-statusline.test.cjs	baseline (#6551)
 tests/gsd-tool-dir.platform.test.cjs	baseline (#6551)
