@@ -129,7 +129,8 @@ else
   [ "$MINED" = 1 ] || { [ "$MRC" = 1 ] && echo "MemPalace capture skipped — palace locked" || echo "MemPalace capture skipped — mine failed (exit $MRC)"; }
 fi
 ```
-If a `config-get` command fails, the block stops and files nothing. Report the skipped capture.
+If a GSD command fails, or there is no project folder name, the block stops and files nothing.
+Report the skipped capture.
 
 3. **Mirror KG facts** unless `config.mempalace.mirror_kg === false` (the registry default is true, so an absent key means enabled). Extract decision or delivery facts and call `mempalace_kg_add` with `valid_from` set to the phase date. Under `augment`, these facts are an *additive* mirror of GSD's native `.planning/graphs/`. Under `kg_backend` or `replace`, the palace KG is the *authoritative* fact store. GSD still produces `.planning/graphs/` through its normal graphify step, so an unreachable palace never loses a fact.
 4. Re-running a phase MUST NOT create duplicate drawers (enforced by deterministic IDs and `check_duplicate`).
