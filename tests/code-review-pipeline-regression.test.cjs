@@ -1,3 +1,4 @@
+// docs-guard-exempt: 'docs/DEVELOPMENT.md' is a synthetic files-list fixture entry, not read as content.
 // allow-test-rule: source-text-is-the-product
 // The workflow and agent .md files ARE the product: their text is loaded and
 // executed/interpreted at runtime by the agent host. Testing that specific

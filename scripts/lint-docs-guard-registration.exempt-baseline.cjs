@@ -43,6 +43,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'ci-test-scope.test.cjs',
   'cline-install.test.cjs',
   'code-review-depth.test.cjs',
+  'code-review-pipeline-regression.test.cjs',
   'codebuddy-upgrades.test.cjs',
   'commands.test.cjs',
   'commit-docs-bypass.test.cjs',
@@ -145,6 +146,7 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   ],
   'cline-install.test.cjs': ['docs/guide.md'],
   'code-review-depth.test.cjs': ['docs/src/auth/x.ts'],
+  'code-review-pipeline-regression.test.cjs': ['docs/DEVELOPMENT.md'],
   'codebuddy-upgrades.test.cjs': ['docs/cli/sub-agents'],
   'commands.test.cjs': ['docs/x.md'],
   'commit-docs-bypass.test.cjs': [
