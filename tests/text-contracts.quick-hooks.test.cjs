@@ -324,7 +324,7 @@ contractSuite('quick-mode-gated-hooks', 'the discuss:* and verify:* call sites k
   }, /Step 2 must pass --discuss, --research, --validate and --full to init\.quick/]),
   ['discussPreAfterTheQuestions', {
     [DISCUSSION]: moved('**Annotated `discuss:pre`', '\nDisplay banner:', '**4.5b. Present gray areas**'),
-  }, /discuss:pre must run before the first question.* \(discuss:pre is not between the skip guard and 4\.5a\)/],
+  }, /discuss:pre must run before the first question.* \(discuss:pre is not before 4\.5a\)/],
   ['discussPreFeedsThePlanner', {
     [DISCUSSION]: replaceOnce('`into == "orchestrator"`', '`into == "planner"`'),
   }, /\(its contributions do not reach the orchestrator\)/],
@@ -339,7 +339,7 @@ contractSuite('quick-mode-gated-hooks', 'the discuss:* and verify:* call sites k
   }, /\(discuss:post takes a contribution\)/],
   ['verifyPreAfterTheVerifier', {
     [VERIFICATION]: moved('**Annotated `verify:pre`', 'Display banner:', 'Read verification status via'),
-  }, /verify:pre must run before the verifier.* \(verify:pre is not between the skip guard and the verifier\)/],
+  }, /verify:pre must run before the verifier.* \(verify:pre is not before the verifier\)/],
   ['verifyPreFeedsTheVerifier', {
     [VERIFICATION]: replaceOnce('`into == "orchestrator"`', '`into == "verifier"`'),
   }, /\(its contributions do not reach the orchestrator\)/],

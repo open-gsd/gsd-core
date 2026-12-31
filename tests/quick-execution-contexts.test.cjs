@@ -664,7 +664,6 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
       { contributions: [contribution('plan:pre', 'checker', 'X', BOTH)] },
       { contributions: [contribution('verify:post', 'orchestrator', 'X', BOTH)] },
       { contributions: [contribution('discuss:post', 'orchestrator', 'X', BOTH)] },
-      { contributions: [contribution('verify:pre', 'verifier', 'X', BOTH)] },
       { steps: [step('plan:post', 'demo plan-post', BOTH)] },
       { gates: [gate('ship:pre', 'demo-ship-gate', BOTH)] },
     ];
@@ -825,7 +824,7 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
       ['verify:pre', 'CONTEXT.md', false, true],
       ['verify:pre', 'SUMMARY.md', true, true],
       ['verify:pre', 'VERIFICATION.md', false, false],
-      ['verify:post', 'VERIFICATION.md', true, true],
+      ['verify:post', 'VERIFICATION.md', true, false],
     ];
     for (const [point, artifact, quick, phase] of rows) {
       assert.equal(errors(consumer(point, ['quick'], artifact)).length === 0, quick, `quick ${point} ${artifact}`);

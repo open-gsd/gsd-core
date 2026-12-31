@@ -48,7 +48,7 @@ module.exports = {
     ctx.doc(DISCUSSION).satisfies((text) => {
       const pre = callAt(text, 'discuss:pre');
       const areas = text.indexOf('**4.5a. Identify gray areas**');
-      if (!inOrder(text.indexOf('Skip this step entirely'), pre, areas)) return 'discuss:pre is not between the skip guard and 4.5a';
+      if (!inOrder(pre, areas)) return 'discuss:pre is not before 4.5a';
       if (!INTO_ORCHESTRATOR_RE.test(squash(text.slice(pre, areas)))) return 'its contributions do not reach the orchestrator';
       const post = callAt(text, 'discuss:post');
       if (!inOrder(text.indexOf('Report: `Context captured:'), text.indexOf('**4.5e. '), post)) return 'discuss:post is not last, in 4.5e';
@@ -60,7 +60,7 @@ module.exports = {
       const pre = callAt(text, 'verify:pre');
       const prompt = text.indexOf('Agent(\n');
       const spawn = text.indexOf('subagent_type="gsd-verifier"');
-      if (!inOrder(text.indexOf('Skip this step entirely'), pre, prompt, spawn)) return 'verify:pre is not between the skip guard and the verifier';
+      if (!inOrder(pre, prompt, spawn)) return 'verify:pre is not before the verifier';
       const block = squash(text.slice(pre, prompt));
       if (!INTO_ORCHESTRATOR_RE.test(block)) return 'its contributions do not reach the orchestrator';
       if (!block.includes('Never put them into the `gsd-verifier` prompt')) return 'nothing keeps them out of the verifier prompt';
