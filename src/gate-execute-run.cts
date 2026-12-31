@@ -56,5 +56,7 @@ export function evaluateExecuteRunGate({
   const judged = judge();
   if (!judged.ok) return gateUsageFailure(judged.reason, judged.message);
   const { outcome, block, payload } = judged.value;
+  // The step reads the prompt with `--pick prompt`, which leaves the message out of standard output.
+  if (verb === 'executor-prompt' && block) process.stderr.write(`${String(payload['message'])}\n`);
   return outcome === 'unreadable' ? gateUnreadable(block, payload) : gateVerdict(outcome, block, payload);
 }

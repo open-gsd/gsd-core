@@ -361,8 +361,8 @@ EXECUTOR_PROMPT=${EXECUTOR_PROMPT%x}
 [ -n "$EXECUTOR_PROMPT" ] || { echo "FATAL: the executor prompt file of plan {plan_id} is missing, doubled, empty or not complete. Halting." >&2; exit 69; }
 ```
 
-The verb reads the one prompt file of this plan, checks it, removes it and prints the text. It gives no text, and the
-block halts, in these cases:
+The verb reads the one prompt file of this plan, checks it, removes it and prints the text. It gives no text, writes
+its reason to standard error, and the block halts, in these cases. Show that reason to the user.
 - there is no file, or more than one
 - the file holds a NUL byte or is empty
 - the required-reading contract or the skip semantics are missing (#3637)
