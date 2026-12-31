@@ -977,9 +977,9 @@ proposals.
 
 The approval of increment 1 ([#6533](https://github.com/open-gsd/gsd-core/issues/6533)) has two
 conditions on this ADR: the contract names are settled here, and Departures 1, 8, 9 and 10 are
-accepted here. This section does both and records four points that the implementation of increment 1
-(PR #7237) raised. Issue: [#7355](https://github.com/open-gsd/gsd-core/issues/7355). Nothing above is
-rewritten.
+accepted here. This section does both. It also accepts Departures 5, 7, 11 and 12, which increment 1
+implements, and records four points that its implementation (PR #7237) raised. Issue:
+[#7355](https://github.com/open-gsd/gsd-core/issues/7355). Nothing above is rewritten.
 
 **1. Names.** The "Names" open question is closed for increment 1. These names are the contract, as
 D1, D3 and D5 use them:
@@ -998,9 +998,9 @@ D1, D3 and D5 use them:
 `quick-batch-legacy` stays core-internal. `--quick-batch`, `--planning` and the quick-batch verbs
 stay open until increment 3 (#6535).
 
-**2. Departures 1, 8, 9 and 10 are accepted** as written above. Departures 1 and 8 take effect with
-whichever of increments 2 (#6534) and 3 (#6535) first adds a `verify:*` cell, Departures 9 and 10
-with increment 1. The other departures are not ruled here.
+**2. Departures 1, 5 and 7 to 12 are accepted** as written above. Departures 1 and 8 take effect with
+whichever of increments 2 (#6534) and 3 (#6535) first adds a `verify:*` cell, Departures 5, 7 and 9
+to 12 with increment 1. The other departures belong to increment 3 and are not ruled here.
 
 **3. `quick-tasks-task-json` looks at the task directory only when a hook is scheduled.** D3 says the
 verb refuses a task directory that does not exist. It does so only when at least one annotated hook
@@ -1036,4 +1036,4 @@ optional mode must degrade gracefully. A consumer must still degrade gracefully 
 satisfies it leaves no artifact: it is not active (its own `when` is false, its capability is off,
 or its `pointFrom` does not match), it self-gates ([ADR-894](894-capability-declaration-format.md)),
 it errors, or the host skips the artifact (`/gsd-quick --discuss` writes no `CONTEXT.md` when the
-user selects "All clear", and `--research` continues when its agent leaves no `RESEARCH.md`).
+user selects "All clear").
