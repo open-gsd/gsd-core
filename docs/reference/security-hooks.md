@@ -75,7 +75,7 @@ In all other commands, the guard looks for the forms in the full text. Then some
 The guard also refuses a command that gives a command reader the text of two or more writers. A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. The writers are `echo`, `printf`, `cat` and `tee`:
 
 - The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
-- A text that ends its line joins nothing after it. This is true only when no pipe goes into a command that is not a shell, no text has `+=`, and the text does not end with a backslash. An example of a pipe that joins the lines is `>& log | tee` or `| tr -d '\n'`.
+- A text that ends its line joins nothing after it. This is true only when no pipe goes into a command that is not a shell. No text can have `+=`. The text cannot end with a backslash. An example of a pipe that joins the lines is `>& log | tee` or `| tr -d '\n'`.
 - A writer between two others keeps them apart only in a plain list. A plain list has writers with `;` or newlines between them, and no inner group, `&&`, `||`, pipe, function, `exec`, `trap`, alias or output redirect.
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
