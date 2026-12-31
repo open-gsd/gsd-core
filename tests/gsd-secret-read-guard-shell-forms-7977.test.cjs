@@ -488,7 +488,8 @@ describe('#7977: a shell form that is not read with certainty', () => {
   });
 
   test('row 12: substitutions inside one another are bounded at 8', () => {
-    const nest = (n) => `bash x.sh; echo ${'$(echo '.repeat(n)}a${')'.repeat(n)}`;
+    // An opener without its `)`, here in a comment, holds each one after it. An older rule bounds real nesting first.
+    const nest = (n) => `bash x.sh # ${"'$(".repeat(n)}`;
     for (const n of [7, 8]) assertBashAllowed(nest(n));
     assertBashBlocked(nest(9), { code: 'command-too-complex' });
   });
