@@ -314,6 +314,18 @@ describe('#7879 review disposition reads and writes only in a phase folder of th
     assert.match(res.stdout, /code-review AUTH-1 --fix/);
   });
 
+  for (const phase of ['1; x', '$(x)', '-1', 'x\u001b[2J']) {
+    test(`a --phase of ${JSON.stringify(phase)} is not printed in a command`, (t) => {
+      const side = copy(t);
+      const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', side.phaseDir, '--phase-number', '01', '--phase', phase], {
+        cwd: side.dir, env: clockEnv(side.dir, at),
+      });
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.match(res.stdout, /unusable phase/);
+      assert.doesNotMatch(res.stdout, /Consider running/);
+    });
+  }
+
   test('a phase number with control characters is printed escaped', (t) => {
     const side = copy(t);
     const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', side.phaseDir, '--phase-number', 'x\u001b[2J'], {

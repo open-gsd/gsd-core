@@ -242,9 +242,15 @@ describe('#7879: agent classify-failure --reply-file', () => {
     assert.notEqual(classify(link).exitCode, 0);
   });
 
-  for (const [size, accepted] of [[1024 * 1024, true], [1024 * 1024 + 1, false]]) {
-    test(`a file of ${size} bytes is ${accepted ? 'read' : 'refused'}`, (t) => {
-      assert.equal(classify(own(t, 'x'.repeat(size))).exitCode === 0, accepted);
+  // A longer reply is classified by its first MiB, and the file does not stay.
+  for (const [size, found] of [[1024 * 1024 - 1, true], [1024 * 1024, true], [1024 * 1024 + 1, false]]) {
+    test(`a file of ${size} bytes is read up to 1 MiB and removed`, (t) => {
+      const text = 'HTTP 429 too many requests';
+      const file = own(t, `${'x'.repeat(size - text.length - 1)} ${text}`);
+      const result = classify(file);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).class === 'quota-exceeded', found);
+      assert.equal(fs.existsSync(file), false);
     });
   }
 
@@ -266,6 +272,15 @@ describe('#7879: a heredoc that takes pasted text', () => {
       return word !== undefined && pasted && !word.includes('{random}') ? [`${path.basename(file)}:${no} ${word}`] : [];
     })));
     assert.deepStrictEqual(fixed, []);
+  });
+
+  // Generated text too: test paths and a predicate of a capability.
+  test('each GSD_ end word of the changed files is new for each call', () => {
+    for (const [file, name] of [[step('regression-gate'), 'GSD_REGRESSION_FILES'], [path.join(WORKFLOWS, 'verify-work.md'), 'GSD_PREDICATE']]) {
+      const words = fences(file).flatMap(({ lines }) => lines.map(({ text }) => /<<\s*'(GSD_[^']+)'/.exec(text)?.[1]).filter(Boolean));
+      assert.ok(words.some((w) => w.startsWith(name)), path.basename(file));
+      assert.deepEqual(words.filter((w) => !w.includes('{random}')), [], path.basename(file));
+    }
   });
 });
 
