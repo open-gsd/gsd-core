@@ -12,28 +12,34 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const h = require('./helpers/code-review-run-cli.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 
 const startBlock = (args) => h.block('code-review.md', ['run start code-review'], { random: 'q7x2', arguments: args });
 
-describe('code-review workflow: a failed parse of the arguments stops the start block in a real shell (#6237)', () => {
-  test('#6237: arguments that cannot be parsed refuse with a visible error and start no run', { skip: h.BASH_SKIP }, (t) => {
-    const { root } = h.project(t);
-    // The block is one call, so its own exit and error are what the workflow sees: `run start` gives no run id.
-    const result = h.shell(startBlock('2 --depth'), root);
-    assert.notStrictEqual(result.exitCode, 0, result.stdout);
-    assert.strictEqual(result.stdout, '');
-    assert.match(result.stderr, /--depth/);
-    assert.strictEqual(h.exists(root, '.planning/runs'), false);
-  });
+// zsh is the default shell of macOS, so the block runs there also.
+for (const [shell, skip] of h.SHELLS) {
+  describe(`code-review workflow: a failed parse of the arguments stops the start block in ${shell} (#6237)`, () => {
+    test('#6237: arguments that cannot be parsed refuse with a visible error and start no run', { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
+      const { root } = h.project(t);
+      // The block is one call, so its own exit and error are what the workflow sees: `run start` gives no run id.
+      const result = h.shell(startBlock('2 --depth'), root, { interpreter: shell });
+      assert.notStrictEqual(result.exitCode, 0, result.stdout);
+      assert.strictEqual(result.stdout, '');
+      assert.match(result.stderr, /--depth/);
+      assert.strictEqual(h.exists(root, '.planning/runs'), false);
+    });
 
-  test('#6237: a working parse continues and keeps the values', { skip: h.BASH_SKIP }, (t) => {
-    const { root } = h.project(t);
-    const result = h.shell(startBlock('2 --fix --all --files=a.ts'), root);
-    assert.strictEqual(result.exitCode, 0, result.stderr);
-    const { values } = JSON.parse(result.stdout);
-    assert.deepStrictEqual(
-      { fix: values.fix, all: values.all, auto: values.auto === true, depth: values.depth || '', files: values.files },
-      { fix: true, all: true, auto: false, depth: '', files: 'a.ts' },
-    );
+    test('#6237: a working parse continues and keeps the values', { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
+      const { root } = h.project(t);
+      const result = h.shell(startBlock('2 --fix --all --files=a.ts'), root, { interpreter: shell });
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      const { values } = JSON.parse(result.stdout);
+      assert.deepStrictEqual(
+        { fix: values.fix, all: values.all, auto: values.auto === true, depth: values.depth || '', files: values.files },
+        { fix: true, all: true, auto: false, depth: '', files: 'a.ts' },
+      );
+    });
   });
-});
+}

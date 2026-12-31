@@ -8,11 +8,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 
 /** A GSD_HOME whose global overlay capability declares the reviewer lane `--acme`. */
 function overlayHome(t) {
-  const home = createTempDir('gsd-7878-home-');
+  // The canonical path: the temporary folder of macOS is a link.
+  const home = createCanonicalTempDir('gsd-7878-home-');
   t.after(() => cleanup(home));
   h.write(home, '.gsd/capabilities/acme-review/capability.json', JSON.stringify({
     id: 'acme-review', role: 'reviewer', version: '1.0.0', title: 'Acme', description: 'fixture', tier: 'full',

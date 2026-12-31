@@ -14,12 +14,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const h = require('./helpers/code-review-run-cli.cjs');
+const { canonicalizePath } = require('./helpers.cjs');
 
 const BACKUP = /^02-REVIEW(-FIX)?\.iter[0-9]+\.md$/;
 
 /** The `names` that review.fix-finish removes from the phase directory as backups, sorted. */
 function removed(t, names) {
-  const { root, phase } = h.project(t, { config: { commit_docs: false } });
+  const made = h.project(t, { config: { commit_docs: false } });
+  // The canonical path: the temporary folder of macOS is a link.
+  const [root, phase] = [canonicalizePath(made.root), made.phase];
   h.write(root, `${phase}/02-REVIEW.md`, '---\nstatus: clean\n---\n');
   const { run } = h.start(root, '2 --fix --auto');
   for (const name of names) h.write(root, `${phase}/${name}`, 'x');

@@ -8,11 +8,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 
 /** A home folder that is no project, with one installed skill. */
 function home(t) {
-  const dir = createTempDir('gsd-7878-sync-');
+  // The canonical path: the temporary folder of macOS is a link.
+  const dir = createCanonicalTempDir('gsd-7878-sync-');
   t.after(() => cleanup(dir));
   h.write(dir, '.claude/skills/gsd-x/SKILL.md', 'x\n');
   return dir;
@@ -89,13 +91,18 @@ describe('#7878: skills-sync', () => {
     ]) assert.notEqual(sync(dir, text).exitCode, 0, text);
   });
 
-  test('the shipped blocks start the run and sync with the run id only (rows 27 and 29)', { skip: h.BASH_SKIP }, (t) => {
-    const dir = home(t);
-    const started = h.shell(h.block('sync-skills.md', ['run start sync-skills'], { random: 'q7x2', arguments: '--from claude --to claude' }), dir);
-    assert.equal(started.exitCode, 0, started.stderr);
-    const { run } = JSON.parse(started.stdout);
-    const done = h.shell(h.block('sync-skills.md', ['skills-sync'], { run }), dir);
-    assert.equal(done.exitCode, 0, done.stderr);
-    assert.ok(done.stdout.includes('All destinations are up to date. No changes needed.'), done.stdout);
-  });
+  // zsh is the default shell of macOS, so the blocks run there also.
+  for (const [shell, skip] of h.SHELLS) {
+    test(`the shipped blocks start the run and sync with the run id only in ${shell} (rows 27 and 29)`, { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
+      const dir = home(t);
+      const source = h.block('sync-skills.md', ['run start sync-skills'], { random: 'q7x2', arguments: '--from claude --to claude' });
+      const started = h.shell(source, dir, { interpreter: shell });
+      assert.equal(started.exitCode, 0, started.stderr);
+      const { run } = JSON.parse(started.stdout);
+      const done = h.shell(h.block('sync-skills.md', ['skills-sync'], { run }), dir, { interpreter: shell });
+      assert.equal(done.exitCode, 0, done.stderr);
+      assert.ok(done.stdout.includes('All destinations are up to date. No changes needed.'), done.stdout);
+    });
+  }
 });

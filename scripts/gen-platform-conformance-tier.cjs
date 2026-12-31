@@ -489,6 +489,14 @@ const ALWAYS_REAL_OS = new Map([
     'tests/skills-sync-run.process.test.cjs',
     'Resolves skill roots below the home folder through the built CLI, and runs shipped blocks under bash.',
   ],
+  [
+    'tests/code-review-flags.process.test.cjs',
+    'Runs the shipped start block in a shell; its cases skip on win32, so it is admitted for its skip path.',
+  ],
+  [
+    'tests/code-review-fix-loop.process.test.cjs',
+    'The --fix --auto loop renames report files through the built CLI, where Windows rename semantics differ.',
+  ],
 ]);
 
 /**
