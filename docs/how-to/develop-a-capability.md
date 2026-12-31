@@ -139,7 +139,8 @@ publishes. The generated quick matrix of
 
 `--full` sets both flags. A contribution into `orchestrator` goes into the context of `/gsd-quick` itself. The
 verifier never sees it. After "All clear", `discuss:post` runs with no `CONTEXT.md`, so a hook there must accept
-that the file is missing.
+that the file is missing. A `verify:post` step must not change a file that the verification covered. The status
+is not read again after these hooks, so the task is recorded as `Verified` although its report is stale.
 
 Raise the manifest's
 `engines.gsd` floor to the version that table names, since an older GSD would never dispatch it.
