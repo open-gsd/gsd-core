@@ -18,7 +18,6 @@ const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { createTempGitProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DISPOSITION = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'code-review-disposition.md');
@@ -80,7 +79,7 @@ function shell(p, lines) {
     ...Object.entries(values).map(([k, v]) => `${k}=${JSON.stringify(v)}`),
     ...lines,
   ].join('\n');
-  return requireExited(runHook('-c', [script], { interpreter: 'bash', env: ENV, timeoutMs: SEAM_DEFAULT_TIMEOUT_MS }), 'workflow shell');
+  return requireExited(runHook('-c', [script], { interpreter: 'bash', env: ENV }), 'workflow shell');
 }
 
 /** `{ id: disposition }` of the ledger's table rows. */

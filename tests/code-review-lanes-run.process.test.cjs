@@ -178,7 +178,7 @@ describe('#7878: the saved lane evidence in the later verbs', () => {
     const states = () => fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-'));
     assert.equal(states().length, 1, 'the fixture has evidence');
     const call = (name, ...rest) => h.cli(root, ['query', name, '--run', run, ...rest], { env });
-    return { root, phase, lanes, states, call };
+    return { root, phase, tmp, env, run, lanes, states, call };
   }
   const gone = (f, label) => assert.deepEqual([f.states(), fs.existsSync(f.lanes)], [[], false], label);
 
@@ -226,5 +226,95 @@ describe('#7878: the saved lane evidence in the later verbs', () => {
       assert.equal(res.json.action, 'review');
       assert.equal(res.stdout.includes(BLOCK), present, res.stdout);
     }
+  });
+
+  // #6699: review.start is the step right before the first reviewer.
+  const REVIEW = '---\nstatus: issues_found\n---\n\n## Warnings\n\n### WR-03: kept\n';
+  const passes = (f) => fs.readdirSync(path.join(f.root, f.phase)).filter((name) => name.includes('.pass-'));
+  const seedOf = (f) => h.cli(f.root, ['query', 'review.id-seed', '--phase-dir', f.phase, '--raw']);
+
+  test('review.start archives the last pass, gives the seed and keeps the evidence; a second start archives nothing twice', (t) => {
+    const f = seeded(t, '2');
+    h.write(f.root, `${f.phase}/02-REVIEW.md`, REVIEW);
+    const expected = seedOf(f).stdout.trim();
+    assert.ok(expected.includes('WR=3'), expected);
+    for (const call of ['first', 'second']) {
+      const res = f.call('review.start');
+      assert.equal(res.exitCode, 0, `${call}: ${res.stderr}`);
+      assert.equal(res.json.id_seed, expected, call);
+      assert.ok(res.json.review_path.endsWith(`${f.phase}/02-REVIEW.md`), res.json.review_path);
+      assert.deepEqual(passes(f), ['02-REVIEW.pass-1.md'], call);
+    }
+    assert.equal(h.read(f.root, `${f.phase}/02-REVIEW.pass-1.md`), REVIEW);
+    assert.equal(f.states().length, 1);
+  });
+
+  test('review.start refuses a REVIEW.md that is a link: evidence cleared, no archive, no seed', (t) => {
+    // A link to a file and a dangling link.
+    for (const name of ['target.md', 'gone.md']) {
+      const f = seeded(t, '2', { review: null });
+      h.write(f.root, 'target.md', REVIEW);
+      try {
+        fs.symlinkSync(path.join(f.root, name), path.join(f.root, f.phase, '02-REVIEW.md'));
+      } catch (e) {
+        if (e.code !== 'EPERM') throw e;
+        t.skip('this host cannot create a symbolic link');
+        return;
+      }
+      const res = f.call('review.start');
+      assert.equal(res.exitCode, 1, `${name}: ${res.text}`);
+      assert.ok(`${res.stdout}${res.stderr}`.includes('02-REVIEW.md is a link. Remove the link and run again.'), res.stderr);
+      assert.ok(!res.stdout.includes('id_seed'), res.stdout);
+      assert.deepEqual(passes(f), [], name);
+      assert.equal(h.read(f.root, 'target.md'), REVIEW, name);
+      assert.equal(h.exists(f.root, 'gone.md'), false, name);
+      gone(f, name);
+    }
+  });
+
+  test('review.start stops when the pass cannot be archived: evidence cleared, no seed', (t) => {
+    const f = seeded(t, '2');
+    h.write(f.root, `${f.phase}/02-REVIEW.md`, `${REVIEW}\0`);
+    const res = f.call('review.start');
+    assert.equal(res.exitCode, 1, res.text);
+    assert.ok(`${res.stdout}${res.stderr}`.includes('pass not archived; reviewer not spawned'), res.stderr);
+    assert.ok(!res.stdout.includes('id_seed'), res.stdout);
+    assert.deepEqual(passes(f), []);
+    gone(f, 'archive failure');
+  });
+
+  test('review.start stops with the status of the seed when the seed cannot be read: evidence cleared, no seed', (t) => {
+    const f = seeded(t, '2');
+    h.write(f.root, `${f.phase}/02-REVIEW.md`, REVIEW);
+    fs.mkdirSync(path.join(f.root, f.phase, '02-REVIEW-DISPOSITION.md'));
+    const failed = seedOf(f);
+    assert.notEqual(failed.exitCode, 0, failed.text);
+    const res = f.call('review.start');
+    assert.equal(res.exitCode, failed.exitCode, res.text);
+    assert.ok(!res.stdout.includes('id_seed'), res.stdout);
+    assert.deepEqual(passes(f), ['02-REVIEW.pass-1.md'], 'the archive comes before the seed');
+    gone(f, 'seed failure');
+  });
+
+  // The config gate and a failed fixer have no verb of their own, so the workflows clear by run.
+  test('lane-evidence-clear --run clears the evidence of the review of that run only, and none is no error', (t) => {
+    const f = seeded(t, '2');
+    const other = path.join(f.tmp, 'gsd-review-lanes-XyZ789');
+    fs.mkdirSync(other);
+    h.ok(f.root, ['lane-evidence-persist', 'other/REVIEW.md', 'XyZ789', 'auto'], { input: 'other-block\n', env: f.env });
+    for (const call of ['with evidence', 'without evidence']) {
+      h.ok(f.root, ['lane-evidence-clear', '--run', f.run], { env: f.env });
+      assert.deepEqual([f.states().length, fs.existsSync(f.lanes), fs.existsSync(other)], [1, false, true], call);
+    }
+    assert.ok(h.ok(f.root, ['lane-evidence-read', 'other/REVIEW.md'], { env: f.env }).stdout.includes('other-block'));
+  });
+
+  test('lane-evidence-clear --run refuses an unknown run and clears nothing; the form with a path stays', (t) => {
+    const f = seeded(t, '2');
+    const refused = h.cli(f.root, ['lane-evidence-clear', '--run', 'code-review-0123456789abcdef'], { env: f.env });
+    assert.notEqual(refused.exitCode, 0, refused.text);
+    assert.deepEqual([f.states().length, fs.existsSync(f.lanes)], [1, true]);
+    h.ok(f.root, ['lane-evidence-clear', `${f.phase}/02-REVIEW.md`], { env: f.env });
+    gone(f, 'the form with a path');
   });
 });

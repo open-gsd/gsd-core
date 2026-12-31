@@ -15,18 +15,8 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook: seamRunHook, OUTCOME } = require('./helpers/process-seam.cjs');
-
-// The shipped blocks run as in a shell that made the workflow's GSD_WS assignment with no workstream named.
-const runHook = (hook, args, options = {}) => seamRunHook(hook, args, { ...options, env: { ...(options.env || process.env), GSD_WS: '' } });
+const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
-const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
-const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
-
-const BASH_SKIP = posixBashSkip();
-const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
-  ? platformSkip('zsh behavior tests run on the macOS lane')
-  : createSkipUnless()('zsh'));
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
@@ -1539,17 +1529,12 @@ describe('#6699 review pass history', () => {
 describe('#6699 the workflows and agents use the history', () => {
   const reviewer = step(REVIEW_FLOW, 'spawn_reviewer');
 
-  test('row 13: the first-pass reviewer spawn site seeds the ids', () => {
-    assert.match(reviewer, /review\.id-seed --phase-dir "\$PHASE_DIR" --raw/);
-    assert.ok(reviewer.includes('echo "id_seed: ${ID_SEED}"'), 'the seed is echoed in the block that computes it: the Agent() text is read in another process');
-    assert.ok(reviewer.includes('id_seed: {the id_seed echoed above; omit this line when empty}'), 'the reviewer <config> must carry the echoed id_seed');
-    assert.ok(reviewer.indexOf('review.id-seed') < reviewer.indexOf('Agent(subagent_type="gsd-code-reviewer"'), 'the seed is computed before the spawn');
-  });
-
-  // The fix workflow's side of the history is in code-review-fix-loop and -finish.process.test.cjs (#7878).
-  test('row 13: the first-pass spawn site takes the seed from --raw alone: a failed seed stops with its status and removes the lane evidence', () => {
-    assert.match(reviewer, /ID_SEED=\$\(gsd_run query review\.id-seed --phase-dir "\$PHASE_DIR" --raw \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) \|\| \{ rc=\$\?; gsd_run lane-evidence-clear "\$REVIEW_PATH"; exit "\$rc"; \}/);
-    assert.equal(reviewer.includes('case "$ID_SEED"'), false);
+  // The link check, the archive, the seed and their failures are cases of review.start in
+  // code-review-lanes-run.process.test.cjs; the fix side is in the fix-loop and fix-finish files (#7878).
+  test('rows 13 and 17: review.start runs before the reviewer spawn, and the reviewer config carries id_seed', () => {
+    const start = reviewer.indexOf('review.start --run');
+    assert.ok(start !== -1 && start < reviewer.indexOf('Agent(subagent_type="gsd-code-reviewer"'), 'review.start precedes the spawn');
+    assert.match(reviewer, /^id_seed: /m);
   });
 
   for (const file of ['gsd-code-reviewer.md', 'gsd-code-reviewer.compact.md']) {
@@ -1571,11 +1556,6 @@ describe('#6699 the workflows and agents use the history', () => {
     });
   }
 
-  test('row 17: the report is archived before a pass overwrites it', () => {
-    assert.ok(reviewer.indexOf('review.archive-pass --phase-dir "$PHASE_DIR"') !== -1);
-    assert.ok(reviewer.indexOf('review.archive-pass') < reviewer.indexOf('Agent(subagent_type="gsd-code-reviewer"'), 'archived before the spawn');
-  });
-
   for (const file of ['gsd-code-reviewer.md', 'gsd-code-reviewer.compact.md']) {
     test(`round 2 m1: ${file} keeps the performance exception and the seed rule`, () => {
       const text = read('agents', file);
@@ -1588,22 +1568,6 @@ describe('#6699 the workflows and agents use the history', () => {
   test('round 2 m1: the pi copy of the reviewer carries the same exception', () => {
     const text = read('pi', 'package-agents', 'gsd-code-reviewer.md');
     assert.match(text, /unless they're also correctness issues \(e\.g\., infinite loop\)/);
-  });
-
-  test('round 3 M1: spawn_reviewer stops over a pass that was not archived and never swallows the failure', () => {
-    assert.ok(reviewer.includes('gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }'));
-    assert.equal(reviewer.includes('review.archive-pass --phase-dir "$PHASE_DIR" >/dev/null || :'), false);
-    assert.ok(reviewer.indexOf('review.archive-pass') < reviewer.indexOf('Agent(subagent_type="gsd-code-reviewer"'), 'the stop precedes the spawn');
-    // The shipped line, run for real against a failing verb: it prints the error and exits 1.
-    const line = reviewer.split('\n').find((l) => l.startsWith('gsd_run query review.archive-pass'));
-    const stub = (body) => `gsd_run() { ${body}; }\nPHASE_DIR=x\n${line}\necho REVIEWER_SPAWNED`;
-    const failing = runHook('-c', [stub('return 1')], { interpreter: 'bash' });
-    assert.equal(failing.exitCode, 1);
-    assert.equal(failing.stdout.includes('REVIEWER_SPAWNED'), false);
-    assert.match(failing.stderr, /reviewer not spawned/);
-    const passing = runHook('-c', [stub('echo "{}"')], { interpreter: 'bash' });
-    assert.equal(passing.exitCode, 0);
-    assert.ok(passing.stdout.includes('REVIEWER_SPAWNED'));
   });
 
   describe('round 3 B1: the fixer exits clean on clean or skipped only when no carried findings were handed over', () => {
@@ -1620,89 +1584,5 @@ describe('#6699 the workflows and agents use the history', () => {
         assert.match(text.slice(at, at + 160), /fix the carried/);
       });
     }
-
-    // The runtime runs each fenced bash block in its own process (gsd-core/bin/gsd_run:3-6): a shell variable set in one block
-    // is empty in the next. Each variable #6699 introduces must be assigned in the block that reads it, or be echoed where it is
-    // computed and read from the echo by the orchestrator. The blocks are extracted and run as separate processes.
-    describe('#6699 no introduced shell variable crosses a fenced block', () => {
-      const INTRODUCED = ['EARLIER_IDS', 'CARRIED_PATH', 'ID_SEED', 'EARLIER'];
-      const FENCE = '```';
-      const bashBlocks = (text, stepName) => {
-        const body = step(text, stepName);
-        const out = [];
-        for (let at = 0; ;) {
-          const open = body.indexOf(`${FENCE}bash\n`, at);
-          if (open === -1) return out;
-          const start = open + FENCE.length + 5;
-          const end = body.indexOf(`\n${FENCE}`, start);
-          out.push(body.slice(start, end));
-          at = end + FENCE.length + 1;
-        }
-      };
-      const uses = (block, v) => new RegExp(`\\$\\{?${v}\\b`).test(block);
-      const sets = (block, v) => new RegExp(`^\\s*${v}=`, 'm').test(block);
-
-      for (const [label, text, stepName] of [
-        ['code-review.md spawn_reviewer', REVIEW_FLOW, 'spawn_reviewer'],
-      ]) {
-        test(`${label}: a block that reads an introduced variable sets it itself`, () => {
-          for (const block of bashBlocks(text, stepName)) {
-            for (const v of INTRODUCED) {
-              if (uses(block, v)) assert.ok(sets(block, v), `${label}: a block reads $${v} without assigning it:\n${block}`);
-            }
-          }
-        });
-      }
-
-      test('code-review.md spawn_reviewer: the seed is echoed where computed, in a block of its own', () => {
-        const blocks = bashBlocks(REVIEW_FLOW, 'spawn_reviewer');
-        const seedBlock = blocks.find((b) => b.includes('ID_SEED=$('));
-        assert.ok(seedBlock.includes('echo "id_seed: ${ID_SEED}"'));
-        const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6699-seed-'));
-        try {
-          const run = runHook('-c', [`PHASE_DIR='${scratch}' PADDED_PHASE=07\ngsd_run() { case "$*" in *id-seed*) echo 'CR=0 BL=0 WR=3 IN=0';; esac; }\n${seedBlock}`], { interpreter: 'bash' });
-          assert.equal(run.exitCode, 0);
-          assert.match(run.stdout, /^id_seed: CR=0 BL=0 WR=3 IN=0$/m);
-        } finally {
-          cleanup(scratch);
-        }
-      });
-    });
-
   });
-
-  for (const [interpreter, skip] of [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]]) {
-    test(`code-review.md stops before the archive and the reviewer when REVIEW.md is a link (real ${interpreter})`, { skip }, (t) => {
-      const fence = step(REVIEW_FLOW, 'spawn_reviewer').split('```bash\n').map((b) => b.split('\n```')[0])
-        .find((b) => b.includes('review.archive-pass'));
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7473-link-'));
-      t.after(() => cleanup(tmpDir));
-      const phaseDir = path.join(tmpDir, 'phase');
-      fs.mkdirSync(phaseDir);
-      const review = path.join(phaseDir, '07-REVIEW.md');
-      const calls = path.join(tmpDir, 'calls.log');
-      const script = [`gsd_run() { echo "$*" >> "${calls}"; }`, `PHASE_DIR="${phaseDir}"`, 'PADDED_PHASE=07', fence, 'echo "@@PAST@@"'].join('\n');
-      const run = () => runHook('-c', [script], { interpreter });
-      const target = path.join(tmpDir, 'target.md');
-      const gone = path.join(tmpDir, 'gone.md');
-      fs.writeFileSync(target, 'keep\n');
-      for (const to of [target, gone]) {
-        fs.symlinkSync(to, review);
-        const r = run();
-        assert.equal(r.exitCode, 1, r.stdout + r.stderr);
-        assert.ok(r.stdout.includes(`${review} is a link`), r.stdout);
-        assert.ok(!r.stdout.includes('@@PAST@@'));
-        assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), [`lane-evidence-clear ${review}`], 'nothing else ran');
-        fs.unlinkSync(review);
-        fs.unlinkSync(calls);
-      }
-      assert.equal(fs.readFileSync(target, 'utf8'), 'keep\n');
-      assert.ok(!fs.existsSync(gone));
-      fs.writeFileSync(review, 'x\n');
-      const clean = run();
-      assert.equal(clean.exitCode, 0, clean.stderr);
-      assert.ok(clean.stdout.includes('@@PAST@@'), clean.stdout);
-      assert.ok(fs.readFileSync(calls, 'utf8').includes('review.archive-pass'));
-    });
-  }
 });

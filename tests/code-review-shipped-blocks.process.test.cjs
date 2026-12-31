@@ -19,7 +19,17 @@ const RECORDER = 'gsd_run() { printf \'call\\n\' >>"$CALLS"; }\ngsd_exec() { gsd
 const bodyOf = (block) => block.replace(/<<'([^']+)'\n[\s\S]*?\n\1$/m, '');
 
 for (const [shell, skip] of h.SHELLS) {
-  describe(`#7878: the shipped blocks in a new ${shell} (row 31)`, { skip }, () => {
+  // The title names zsh: its rows run on the macOS lane only, so the file is in the macOS tier.
+  describe(`#7878: the shipped blocks in a new ${shell} (row 31; zsh on macOS)`, { skip }, () => {
+    test('the blocks that start the review and clear its evidence run with the run id only', (t) => {
+      const { root } = h.project(t);
+      const { run } = h.start(root, '2');
+      for (const [file, call] of [['code-review.md', 'review.start'], ['code-review-fix.md', 'lane-evidence-clear']]) {
+        const res = h.shell(h.block(file, [call, '--run'], { run }), root, { interpreter: shell });
+        assert.equal(res.exitCode, 0, `${file} ${call}: ${res.stderr}`);
+      }
+    });
+
     for (const file of FILES) {
       test(file, (t) => {
         const dir = createTempDir('gsd-7878-blocks-');
