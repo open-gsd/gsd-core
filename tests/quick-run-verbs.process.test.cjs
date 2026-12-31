@@ -521,6 +521,25 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     });
   }
 
+  // The name need not be spelled as git spells the checkout.
+  test('plan_in_commit: a linked task folder is found under another absolute name of the checkout', { skip: noLinks }, (t) => {
+    const project = gateFixture(t);
+    writeFile(project, taskPlan);
+    gitIn(project, ['add', taskPlan]);
+    gitIn(project, ['commit', '-q', '-m', 'docs(261021-abc): create phase plan']);
+    const other = createTempDir('gsd-linked-');
+    t.after(() => cleanup(other));
+    const folder = path.dirname(path.join(project.root, taskPlan));
+    fs.cpSync(folder, path.join(other, 'task'), { recursive: true });
+    cleanup(folder);
+    fs.symlinkSync(path.join(other, 'task'), folder, 'dir');
+    fs.symlinkSync(project.root, path.join(other, 'checkout'), 'dir');
+    fs.appendFileSync(path.join(project.root, taskPlan), 'changed\n');
+    const before = headOf(project);
+    const out = ok(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', path.join(other, 'checkout', taskPlan)]);
+    assert.deepEqual([out.committed, out.plan_commit, out.plan_in_commit, headOf(project)], [false, before, false, before]);
+  });
+
   // With log.showSignature, git writes the signature lines before the commit id of the format.
   test('the read of the plan commit asks git for no signature text', (t) => {
     const project = gateFixture(t);
