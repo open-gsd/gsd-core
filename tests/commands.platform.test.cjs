@@ -741,8 +741,12 @@ describe('#8113 pr-branch.md: the sub-repo scan skips a folder that is not a rep
     folders.makeRepo(path.join(root, 'api'));
     fs.mkdirSync(path.join(folders.makePlainFolder(root, 'empty'), '.git'));
     fs.mkdirSync(path.join(folders.makeLooseRepositoryFolder(path.join(root, 'beside')), '.git'));
+    // git passes over this `.git` folder and answers from the parent.
+    const invalid = path.join(folders.makePlainFolder(root, 'invalid'), '.git');
+    fs.mkdirSync(invalid);
+    fs.writeFileSync(path.join(invalid, 'HEAD'), 'x\n');
     const dirtyFile = path.join(base, 'dirty');
-    const skipped = ['plain', 'loose', 'empty', 'beside'];
+    const skipped = ['plain', 'loose', 'empty', 'beside', 'invalid'];
 
     const res = runNode(['-e', match[1], JSON.stringify([...skipped, 'api']), root, dirtyFile]);
     throwIfFailed(res, 'node -e <dirty-scan script from pr-branch.md>');

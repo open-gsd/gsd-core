@@ -128,13 +128,16 @@ node -e "
   // symlinks once so the containment check below compares real paths, not text.
   let realRoot;
   try { realRoot = fs.realpathSync(root); } catch (_) { realRoot = path.resolve(root); }
-  // An own .git entry: a .git file, or a .git folder that holds HEAD (hasOwnGitEntry in
-  // project-context). safe.bareRepository makes git answer from that entry or not at all.
-  const hasOwnGitEntry = (dir) => {
+  // safe.bareRepository makes git answer from a .git entry or not at all.
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'safe.bareRepository=explicit', ...args],
+                                             { encoding: 'utf8', timeout: 10_000 });
+  // The rule of probeOwnRepository (project-context): an own .git entry (a file, or a folder
+  // that holds HEAD), and the folder is the top of its repository (the prefix is empty).
+  const isOwnRepository = (dir) => {
     try {
       const dotGit = path.join(dir, '.git');
       if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
-      return true;
+      return git(dir, 'rev-parse', '--show-prefix').trim() === '';
     } catch (_) { return false; }
   };
   const out = [];
@@ -149,13 +152,12 @@ node -e "
     let resolved;
     try { resolved = fs.realpathSync(path.resolve(realRoot, r)); } catch (_) { continue; }
     if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) continue;
-    if (!hasOwnGitEntry(resolved)) {
+    if (!isOwnRepository(resolved)) {
       console.error('Skipping sub-repo (not a git repository of its own): ' + r);
       continue;
     }
     try {
-      const res = execFileSync('git', ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'status', '--porcelain'],
-                               { encoding: 'utf8', timeout: 10_000 });
+      const res = git(resolved, 'status', '--porcelain');
       // Exclude untracked-only repos: seam filters ?? lines, so detection must match.
       const tracked = res.split('\n').filter(l => l.length > 0 && !l.startsWith('??'));
       if (tracked.length > 0) out.push(r);
@@ -233,8 +235,11 @@ if [ -n "$REMOTE_SLUG" ]; then
       const realRoot = fs.realpathSync(process.argv[1]);
       const resolved = fs.realpathSync(path.resolve(realRoot, process.argv[2]));
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
-      const dotGit = path.join(resolved, '.git'); // an own .git entry, as in the dirty scan above
+      const dotGit = path.join(resolved, '.git'); // a repository of its own, as in the dirty scan above
       if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
+      const prefix = require('child_process').execFileSync('git',
+        ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-prefix'], { encoding: 'utf8' });
+      if (prefix.trim() !== '') process.exit(1);
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
   " "$ROOT" "$REPO_REL" 2>/dev/null)
