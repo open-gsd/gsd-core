@@ -837,7 +837,7 @@ describe('#6088 --json on the verbs of the families', () => {
     fs.cpSync(path.join(root, 'template'), dir, { recursive: true });
     const r = runTools(['--json-errors', ...argv], dir);
     const text = maskDates(`${r.stdout}|${r.stderr}`.split(dir).join('$ROOT'))
-      .replace(/"(\w*(?:timestamp|_at|_time|_id|cwd_repo_name))":\s*("[^"]*"|\d+)/g, '"$1":0');
+      .replace(/"(\w*(?:timestamp|_at|_time|_id|cwd_repo_name|project_folder_name))":\s*("[^"]*"|\d+)/g, '"$1":0');
     return { exitCode: r.exitCode, text, stderr: r.stderr, stdout: r.stdout, files: maskedTree(dir) };
   }
 
