@@ -1,0 +1,77 @@
+'use strict';
+
+// #7878 (#7696, #3025): sync-skills reads its flags through the run verbs and syncs through one verb.
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const h = require('./helpers/code-review-run-cli.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+
+/** A home folder that is no project, with one installed skill. */
+function home(t) {
+  const dir = createTempDir('gsd-7878-sync-');
+  t.after(() => cleanup(dir));
+  h.write(dir, '.claude/skills/gsd-x/SKILL.md', 'x\n');
+  return dir;
+}
+function filesUnder(dir, rel = '') {
+  return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((entry) => {
+    const next = path.posix.join(rel, entry.name);
+    if (next === '.gsd') return [];
+    return entry.isDirectory() ? [`${next}/`, ...filesUnder(dir, next)] : [`${next}=${fs.readFileSync(path.join(dir, next), 'utf-8')}`];
+  }).sort();
+}
+function sync(dir, text) {
+  const started = h.cli(dir, ['run', 'start', 'sync-skills', '--stdin'], { input: `${text}\n` });
+  if (started.exitCode !== 0) return started;
+  return h.cli(dir, ['skills-sync', '--run', started.json.run]);
+}
+
+describe('#7878: skills-sync', () => {
+  test('one runtime to itself is up to date in each mode, outside a project, and changes nothing (row 27)', (t) => {
+    const dir = home(t);
+    const before = filesUnder(dir);
+    for (const mode of ['', ' --apply', ' --dry-run']) {
+      const result = sync(dir, `--from claude --to claude${mode}`);
+      assert.equal(result.exitCode, 0, result.text);
+      assert.ok(result.stdout.includes('All destinations are up to date. No changes needed.'), result.stdout);
+    }
+    assert.deepEqual(filesUnder(dir), before);
+  });
+
+  test('another runtime, all runtimes and two ids with one root are refused with the text of #3025 (row 28)', (t) => {
+    const dir = home(t);
+    const before = filesUnder(dir);
+    for (const [from, to, dest] of [['claude', 'codex', 'codex'], ['claude', 'all', 'antigravity'], ['codex', 'grok', 'grok']]) {
+      const result = sync(dir, `--from ${from} --to ${to} --apply`);
+      const output = `${result.json?.message ?? ''}\n${result.stderr}`;
+      assert.equal(result.exitCode, 1, `${to}: ${output}`);
+      for (const words of [`cross-runtime skill sync is not supported (--from ${from} --to ${dest})`,
+        'npx -y @opengsd/gsd-core@latest --global --<runtime>', 'sync only supports identity sync']) {
+        assert.ok(output.replaceAll('\\n', '\n').includes(words), `${words}: ${output}`);
+      }
+    }
+    assert.deepEqual(filesUnder(dir), before);
+  });
+
+  test('a bad id, a missing value, both modes and a runtime without a root are refused (row 29)', (t) => {
+    const dir = home(t);
+    for (const text of [
+      '--from Claude --to claude', '--from claude --to ../x', '--from claude', '--to claude',
+      '--from claude --to claude --dry-run --apply', '--from vscode --to vscode', '--from nobody --to nobody',
+    ]) assert.notEqual(sync(dir, text).exitCode, 0, text);
+  });
+
+  test('the shipped blocks start the run and sync with the run id only (rows 27 and 29)', { skip: h.BASH_SKIP }, (t) => {
+    const dir = home(t);
+    const started = h.shell(h.block('sync-skills.md', ['run start sync-skills'], { random: 'q7x2', arguments: '--from claude --to claude' }), dir);
+    assert.equal(started.exitCode, 0, started.stderr);
+    const { run } = JSON.parse(started.stdout);
+    const done = h.shell(h.block('sync-skills.md', ['skills-sync'], { run }), dir);
+    assert.equal(done.exitCode, 0, done.stderr);
+    assert.ok(done.stdout.includes('All destinations are up to date. No changes needed.'), done.stdout);
+  });
+});

@@ -1,0 +1,58 @@
+'use strict';
+
+// #7878: review-lane dispatch-step takes its values from the run; its documented form stays as it was.
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const h = require('./helpers/code-review-run-cli.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+
+/** A stand-in codex first on PATH, so that no installed reviewer is ever started. */
+function stubLane(root) {
+  const dir = path.join(root, 'stub');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'codex'), '#!/bin/sh\ncat >/dev/null 2>&1\necho "## Review"\necho ok\n', { mode: 0o755 });
+  return { PATH: `${dir}${path.delimiter}${process.env.PATH}` };
+}
+
+describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
+  test('lanes asked for without a base are skipped with the warning of today (row 15)', (t) => {
+    const { root } = h.project(t, { sources: [], summary: null });
+    h.write(root, 'src/a.js', 'x\n');
+    h.commit(root, 'chore: unrelated');
+    const env = stubLane(root);
+    const { run } = h.start(root, '2 --codex --files src/a.js');
+    h.verb(root, 'review.scope', run);
+    const res = h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    assert.ok(res.stderr.includes('external reviewer lane(s) requested (codex) but no diff base could be resolved'), res.stderr);
+    assert.ok(!res.stdout.includes('<external_reviewer_evidence>'), res.stdout);
+  });
+
+  test('the evidence of a lane is printed as one element (row 15)', (t) => {
+    const { root } = h.project(t);
+    const env = stubLane(root);
+    const { run } = h.start(root, '2 --codex');
+    h.verb(root, 'review.scope', run);
+    const res = h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    assert.equal(res.stdout.split('<external_reviewer_evidence>').length - 1, 1, res.stdout);
+    assert.ok(res.stdout.includes('</external_reviewer_evidence>') && res.stdout.includes('- codex: '), res.stdout);
+    assert.ok(res.stdout.includes('UNVERIFIED'), res.stdout);
+  });
+
+  test('the documented form without a run gives the same result shape (row 33)', (t) => {
+    const { root } = h.project(t);
+    const env = stubLane(root);
+    const runDir = createTempDir('gsd-review-lanes-');
+    t.after(() => cleanup(runDir));
+    const base = h.git(root, 'rev-parse', 'HEAD~2').trim();
+    const res = h.ok(root, ['review-lane', 'dispatch-step', '--repo-root', root, '--depth', 'standard', '--base-sha', base,
+      '--run-dir', runDir, '--explicit', 'codex', '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
+    { input: 'src/a.js\n', env });
+    assert.equal(res.json.ok, true, res.text);
+    assert.deepEqual(res.json.results.map((r) => [r.slug, r.ok]), [['codex', true]]);
+    assert.ok(fs.existsSync(res.json.results[0].reviewPath));
+  });
+});

@@ -1,0 +1,123 @@
+'use strict';
+
+// #7878: review.accept and review.fix-finish make the messages and commits of the shell of code-review and its fix.
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const h = require('./helpers/code-review-run-cli.cjs');
+
+const OLD_COMMIT = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'commit-fix-report.sh'), 'utf-8');
+const DOCS = { commit_docs: true };
+
+const review = (status) => ['---', 'phase: 02-b', `status: ${status}`, 'depth: standard', 'files_reviewed: 1', 'files_reviewed_list:', '  - src/a.js', '---', ''].join('\n');
+const report = (status = 'all_fixed') => ['---', 'phase: 02-b', ...(status ? [`status: ${status}`] : []), 'findings_in_scope: 1', 'fixed: 1', 'skipped: 0', 'iteration: 1', '---', ''].join('\n');
+const REPORTS = { valid: report(), malformed: report(null), missing: null };
+
+function fixture(t, { text = '2', config = DOCS, workstream = null } = {}) {
+  const { root, phase } = h.project(t, { config, workstream });
+  const paths = { review: `${phase}/02-REVIEW.md`, fix: `${phase}/02-REVIEW-FIX.md` };
+  const { run } = h.start(root, text);
+  return { root, phase, run, paths, call: (name, ...rest) => h.verb(root, name, run, ...rest) };
+}
+const said = (answer) => answer.messages.join('\n');
+
+describe('#7878: review.accept (row 16)', () => {
+  test('a missing report and a report without a status give the messages of today and no commit', (t) => {
+    const missing = fixture(t);
+    const before = h.lastSubject(missing.root);
+    assert.ok(said(missing.call('review.accept')).includes('Warning: Agent completed but REVIEW.md not found at '));
+    const bad = fixture(t);
+    h.write(bad.root, bad.paths.review, '---\nphase: 02-b\n---\n');
+    assert.ok(said(bad.call('review.accept')).includes('invalid or missing frontmatter (no status field)'));
+    assert.equal(h.lastSubject(missing.root), before);
+    assert.notEqual(h.lastSubject(bad.root), 'docs(02): add code review report');
+  });
+
+  test('a clean, a CRLF and a findings report are committed with commit_docs, and not without it', (t) => {
+    for (const text of [review('clean'), review('issues_found'), review('clean').replaceAll('\n', '\r\n')]) {
+      const f = fixture(t);
+      h.write(f.root, f.paths.review, text);
+      assert.ok(said(f.call('review.accept')).includes('REVIEW.md created at '));
+      assert.equal(h.lastSubject(f.root), 'docs(02): add code review report');
+      assert.deepEqual(h.filesOfHead(f.root), [f.paths.review]);
+    }
+    const off = fixture(t, { config: { commit_docs: false } });
+    h.write(off.root, off.paths.review, review('clean'));
+    const before = h.lastSubject(off.root);
+    off.call('review.accept');
+    assert.equal(h.lastSubject(off.root), before);
+  });
+});
+
+describe('#7878: review.fix-finish', () => {
+  test('without --auto the old block and the verb make the same message and commit (row 18)', { skip: h.BASH_SKIP }, (t) => {
+    for (const [name, text] of Object.entries(REPORTS)) {
+      const oldSide = fixture(t, { text: '2 --fix' });
+      const newSide = fixture(t, { text: '2 --fix' });
+      for (const side of [oldSide, newSide]) {
+        h.write(side.root, side.paths.review, review('issues_found'));
+        h.commit(side.root, 'docs(02): add code review report');
+        if (text !== null) h.write(side.root, side.paths.fix, text);
+      }
+      const res = h.shell(OLD_COMMIT, oldSide.root, {
+        env: {
+          GSD_WS: '', AUTO_MODE: 'false', COMMIT_DOCS: 'true', PADDED_PHASE: '02',
+          FIX_REPORT_PATH: path.join(oldSide.root, oldSide.paths.fix), REVIEW_PATH: path.join(oldSide.root, oldSide.paths.review),
+        },
+      });
+      assert.equal(res.exitCode, 0, res.stderr);
+      const answer = said(newSide.call('review.fix-finish'));
+      const first = res.stdout.split('\n')[0].split(' at ')[0];
+      assert.ok(answer.includes(first), `${name}: ${first} not in ${answer}`);
+      assert.equal(h.lastSubject(newSide.root), h.lastSubject(oldSide.root), name);
+      assert.deepEqual(h.filesOfHead(newSide.root), h.filesOfHead(oldSide.root), name);
+    }
+  });
+
+  test('which files each kind of report commits, with and without --auto (row 25)', (t) => {
+    for (const auto of [false, true]) {
+      for (const [name, text] of Object.entries(REPORTS)) {
+        const f = fixture(t, { text: auto ? '2 --fix --auto' : '2 --fix' });
+        h.write(f.root, f.paths.review, review('issues_found'));
+        h.commit(f.root, 'docs(02): add code review report');
+        h.write(f.root, f.paths.review, review('clean'));
+        if (text !== null) h.write(f.root, f.paths.fix, text);
+        const before = h.lastSubject(f.root);
+        f.call('review.fix-finish');
+        const expected = [...(name === 'valid' ? [f.paths.fix] : []), ...(auto ? [f.paths.review] : [])].sort();
+        const label = `${name}, auto ${auto}`;
+        if (expected.length === 0) {
+          assert.equal(h.lastSubject(f.root), before, label);
+          continue;
+        }
+        assert.equal(h.lastSubject(f.root), `docs(02): ${name === 'valid' ? 'add code review fix report' : 'update code review report'}`, label);
+        assert.deepEqual(h.filesOfHead(f.root), expected, label);
+      }
+    }
+  });
+
+  test('backups are removed only after a clean end of the --auto loop (row 25)', (t) => {
+    for (const [status, stays] of [['clean', false], ['issues_found', true]]) {
+      const f = fixture(t, { text: '2 --fix --auto' });
+      h.write(f.root, f.paths.review, review(status));
+      h.write(f.root, f.paths.fix, report());
+      const backup = `${f.phase}/02-REVIEW.iter2.md`;
+      const note = `${f.phase}/02-REVIEW.iter2-notes.md`;
+      h.write(f.root, backup, 'b\n');
+      h.write(f.root, note, 'n\n');
+      f.call('review.fix-finish');
+      assert.equal(h.exists(f.root, backup), stays, status);
+      assert.equal(h.exists(f.root, note), true, 'only <stem>.iter<digits>.md is a backup');
+    }
+  });
+
+  test('a follow-up command names the workstream only in a workstream run (row 26)', (t) => {
+    const inRoot = said(fixture(t).call('review.accept'));
+    assert.ok(inRoot.includes('code-review 2') && !inRoot.includes('--ws'), inRoot);
+    const inFoo = said(fixture(t, { text: '2 --ws foo', workstream: 'foo' }).call('review.accept'));
+    assert.match(inFoo, /code-review 2 .*--ws foo|code-review 2 --ws foo/);
+  });
+});

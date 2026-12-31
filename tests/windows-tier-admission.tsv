@@ -60,13 +60,19 @@ tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
 tests/code-review-cicd.test.cjs	baseline (#6551)
+tests/code-review-fix-finish.process.test.cjs	#7878: real git commits of the fix verbs and the old commit block under bash
+tests/code-review-fix-loop.process.test.cjs	#7878: runs the shipped loop blocks with the built CLI, and the loop renames and removes files
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
 tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: every case skips on win32 (the fences are POSIX bash), so the file is admitted for its import and skip path only
 tests/code-review-flags.test.cjs	#6237: joins the tier: it runs the shipped code-review flag-capture block under a real `bash` (execFileSync interpreter), the signal the tier exists for
+tests/code-review-lanes-run.process.test.cjs	#7878: starts a stand-in reviewer on PATH; its cases skip on win32, so it is admitted for its import and skip path
 tests/code-review-necessity.test.cjs	baseline (#6551)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it), its read-only phase directory row is a POSIX chmod case that carries the win32 skip, and the shipped workflow fences run under bash (Git Bash on win32) through the process seam
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
-tests/code-review-structural-findings.process.test.cjs	#7422: runs the shipped structural findings block under Git Bash with native temp paths, and puts a stand-in sed first on that shell PATH
+tests/code-review-run.process.test.cjs	#7878: run records and linked paths through the built CLI, and shipped blocks under a shell
+tests/code-review-scope-run.process.test.cjs	#7878: scope resolution over real git, path containment and a real file link
+tests/code-review-shipped-blocks.process.test.cjs	#7878: every shipped block in a new bash
+tests/code-review-structural-findings.process.test.cjs	#7878: runs the shipped findings block under Git Bash with a stand-in fallow on the project bin path
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
 tests/code-reviewer-contribution.test.cjs	baseline (#6551)
@@ -398,6 +404,7 @@ tests/shipped-launcher-missing.process.test.cjs	#7875: joins the tier: it runs t
 tests/shipped-lib-beside-launcher.process.test.cjs	#7875: joins the tier: it runs the shipped library lookups under real bash against a gsd_run file, Git Bash path, PATH and drive-letter behavior only a real Windows lane proves
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
+tests/skills-sync-run.process.test.cjs	#7878: resolves skill roots below the home folder through the built CLI, and runs shipped blocks under bash
 tests/slug-derivation-drift-guard.test.cjs	baseline (#6551)
 tests/slurm-adapter.process.test.cjs	#7875: joins the tier: it runs the installed Slurm adapter against a stub sbatch in real child processes, shell and PATH behavior only a real Windows lane proves
 tests/smart-entry.unit.test.cjs	baseline (#6551)
