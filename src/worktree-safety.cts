@@ -2401,6 +2401,18 @@ function planWorktreeRecordAgent(manifestRaw: string, fields: RecordAgentFields)
     };
   }
 
+  // The orchestrator pastes the id and the base into shell words, so neither holds a character a shell reads.
+  const unsafe = ([['--agent-id', agentId], ['--base', base]] as const).find(([, v]) => !/^[A-Za-z0-9][A-Za-z0-9._:@/~^-]*$/.test(v));
+  if (unsafe) {
+    return {
+      ok: false,
+      reason: 'invalid_entry',
+      hint: `record-agent ${unsafe[0]} takes letters, digits and ._:@/~^- only, and starts with a letter or a digit.`,
+      entry: null,
+      manifest: null,
+    };
+  }
+
   // 2. Shared validation: run the candidate through the reader's normalizer.
   //    If it returns null the reader would drop this entry on read — reject now.
   const declaredScope = parseDeclaredScopeFlag(fields.files);
@@ -4380,9 +4392,12 @@ function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], dep
 
   const worktreePath = flag('path');
   const exitText = flag('exit-code');
-  const note = flag('note');
+  // The note is free text of an agent. `--note-stdin` takes it from a quoted heredoc, so it never stands in a shell word.
+  const note = flag('note') ?? (args.includes('--note-stdin')
+    ? ((deps.readStdin as (() => string) | undefined) ?? (() => (process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8'))))().trim()
+    : undefined);
   if (!worktreePath || !exitText) {
-    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info>]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info> | --note-stdin]\n');
     process.exitCode = 2;
     return;
   }

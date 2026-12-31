@@ -1187,6 +1187,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'worktree.worker-complete': noWord({
     ...RUN,
     valueFlags: ['path', 'exit-code', 'note'],
+    booleanFlags: ['note-stdin'],
     ...takesNextToken(['note']),
   }),
   'worktree.worker-record': noWord({
@@ -1230,7 +1231,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     bareEmptyFlags: ['covered', 'total', 'infra'],
   }),
   // Every word is text to classify, `--` ones included, so there is no `passthroughAfter`.
-  'agent.classify-failure': { ...RUN, positionals: 'rest' },
+  'agent.classify-failure': { ...RUN, valueFlags: ['reply-file'], positionals: 'rest' },
   'task.is-behavior-adding': {
     ...RUN,
     positionals: 3,

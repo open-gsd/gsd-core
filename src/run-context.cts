@@ -209,7 +209,8 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--auto': { ...SWITCH('auto'), onResume: 'drop' },
       '--no-transition': { ...SWITCH('no_transition'), onResume: 'drop' },
     },
-    steps: {},
+    // The `mktemp` file that holds the reply of a failed agent; `agent classify-failure` reads it.
+    steps: { reply_file: null },
     state: {
       // A continuation counts the failures of its own waves and collects its own test files.
       waves: { check: isWaves, onContinue: 'drop' },
@@ -292,10 +293,15 @@ interface Token { raw: string; plain: string; at: number }
 
 const isQuote = (c: string): boolean => c === '"' || c === "'";
 
-/** The end of the quoted span that opens at `at`, or -1: a quote closes only before a space or the end. */
+/**
+ * The end of the quoted span that opens at `at`, or -1: a quote closes only before a space or the end. In double
+ * quotes a backslash takes the next character with it, as in a shell, so `\"` does not close the span.
+ */
 function closingQuote(text: string, at: number): number {
-  for (let i = text.indexOf(text[at], at + 1); i !== -1; i = text.indexOf(text[at], i + 1)) {
-    if (i + 1 === text.length || text[i + 1] === ' ') return i;
+  const quote = text[at];
+  for (let i = at + 1; i < text.length; i++) {
+    if (quote === '"' && text[i] === '\\') { i++; continue; }
+    if (text[i] === quote && (i + 1 === text.length || text[i + 1] === ' ')) return i;
   }
   return -1;
 }

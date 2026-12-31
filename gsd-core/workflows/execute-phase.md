@@ -992,11 +992,13 @@ increases monotonically across waves. `{status}` is `complete` (success),
 
 7. **Handle failures:**
    **Step 7.0 — classify before branching (#3095):**
-   Make a file with `mktemp "${TMPDIR:-/tmp}/gsd-reply-XXXXXX"` and write the agent's reply to it with the Write tool (never into shell code). Set `AGENT_REPLY_FILE` to its path.
+   Make the reply file. Then write the agent's reply to the printed path with the Write tool (never into shell code).
    ```bash
-   AGENT_REPLY_FILE='{reply-file}'
-   AGENT_RETURN_BODY=$(cat -- "$AGENT_REPLY_FILE"); rm -f -- "$AGENT_REPLY_FILE"
-   gsd_run query agent.classify-failure -- "$AGENT_RETURN_BODY"
+   reply=$(mktemp -t gsd-reply-XXXXXX) && gsd_run run set --run {run} --key reply_file --value "$reply" >/dev/null && printf '%s\n' "$reply"
+   ```
+   Classify the reply. The verb removes the file.
+   ```bash
+   gsd_run query agent.classify-failure --reply-file @run:reply_file --run {run}
    ```
    `class`, `sentinel` and `retryAfterSeconds` of the answer are `CLASS`, `SENTINEL` and the retry hint. When `retryAfterSeconds` is set, `RETRY_HINT` is `Provider hinted retry-after: {retryAfterSeconds}s`, else it is empty.
    One classifier branch handles sentinels across Claude/Copilot/Codex/Antigravity. Reference: `docs/research/provider-rate-limit-signals.md`.

@@ -472,8 +472,9 @@ gsd_run query worktree.worker-record \
 
 ```bash
 rm -f -- "${WT_PATH}.worker.prompt" # the worker is terminal
-gsd_run query worktree.worker-complete --path "$WT_PATH" --exit-code "$WORKER_EXIT" \
-  --note "{worker_note}"
+gsd_run query worktree.worker-complete --path "$WT_PATH" --exit-code "$WORKER_EXIT" --note-stdin <<'GSD_NOTE_END'
+{worker_note}
+GSD_NOTE_END
 ```
 
 `{worker_note}` carries the blocker description and the log path for a preserved worktree (`$WT_PATH.worker.log`), or is empty for a clean finish.

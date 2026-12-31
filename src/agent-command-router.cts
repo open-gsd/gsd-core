@@ -6,6 +6,8 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { output, error, ERROR_REASON } = io;
@@ -112,6 +114,22 @@ function routeAgentCommand({ args, raw }: RouteAgentCommandOptions): void {
 
   // Every word is text to classify, so only the seam's own refusals apply: a leftover {GSD_WS} (#6053).
   cliSurface.readVerbArgs(args, 'agent.classify-failure', error);
+  // `--reply-file <path>` reads the reply that the orchestrator wrote to its `mktemp` file, then removes that file.
+  if (args[2] === '--reply-file') {
+    const file = args[3] ?? '';
+    let body = '';
+    if (!path.basename(file).startsWith('gsd-reply-')) {
+      error('--reply-file takes a gsd-reply-* file of mktemp', ERROR_REASON.INVALID_ARGUMENT);
+    }
+    try {
+      body = fs.readFileSync(file, 'utf8');
+      fs.unlinkSync(file);
+    } catch (cause) {
+      error(`the reply file cannot be read: ${(cause as Error).message}`, ERROR_REASON.INVALID_ARGUMENT);
+    }
+    output(classifyAgentFailure(body), raw, undefined);
+    return;
+  }
   const bodyArgs = args.slice(2).filter((arg) => arg !== '--');
   output(classifyAgentFailure(bodyArgs.join(' ')), raw, undefined);
 }

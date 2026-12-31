@@ -16,7 +16,9 @@ in place of the block. `{phase_dir}` and `{phase_number}` are the values of the 
 `PHASE_NUMBER` in its shell can run the block as it is.
 
 ```bash
-[ -n "${PHASE_DIR:-}" ] || PHASE_DIR="{phase_dir}"
+[ -n "${PHASE_DIR:-}" ] || IFS= read -r PHASE_DIR <<'GSD_DIR_END'
+{phase_dir}
+GSD_DIR_END
 [ -n "${PHASE_NUMBER:-}" ] || PHASE_NUMBER="{phase_number}"
 gsd_run review disposition --phase-dir "$PHASE_DIR" --phase-number "$PHASE_NUMBER" || echo "⚠ The review report did not run: gsd_run is missing or failed. The step goes on (non-blocking)." >&2
 ```

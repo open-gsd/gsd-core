@@ -76,11 +76,19 @@ describe('#7879: the text of every shell block of execute-phase', () => {
     assert.deepEqual(left, []);
   });
 
-  // A value in quotes is pasted by the orchestrator. Only a number, an id, a boolean or a file name that a verb
-  // made can be pasted so: each other value can end the quote.
-  test('no {name} stands in quotes, except a name that a verb makes', () => {
+  // A value in quotes is pasted by the orchestrator. Only an id, a slug, a count, a fixed code, a hash or a
+  // temp-folder path that a verb made can be pasted so: each other value can end the quote.
+  test('no {name} stands in quotes, except a name with a reason', () => {
     const MADE = new Set(['run', 'phase_number', 'phase_num', 'plan_id', 'plan_number', 'plan_padded', 'plan_file',
-      'wave_number', 'use_worktrees', 'tdd_mode']);
+      'wave_number', 'use_worktrees', 'tdd_mode',
+      // ids and hashes: `worktree record-agent` refuses a character that a shell reads
+      'agent_id', 'expected_base',
+      // #7880 (wave manifest): `record-agent` checks the branch pattern and a non-empty path; the step escapes `'`
+      'worktree_path', 'branch',
+      // the capability registry holds capability ids to kebab case
+      'hook.capId',
+      // only an installed capability writes a gate query; the step checks it before use
+      'hook.check.query']);
     const pasted = commandLines().flatMap(({ file, text }) => (text.match(/"(?:\\.|[^"\\])*"|'[^']*'/g) ?? [])
       // `${name}` is a shell variable and `^{commit}` is git syntax.
       .flatMap((quoted) => [...quoted.matchAll(/(?<![$^])\{([A-Za-z_][\w.-]*)\}/g)].map((m) => m[1]))
