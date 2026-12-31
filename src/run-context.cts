@@ -3,8 +3,11 @@
  * and of the values that a read computes. A failure is a value with a reason; the router is what calls error().
  *
  * GRAMMARS is the one table of the grammars: the parser knows no workflow. A value that a call does not give is
- * `null` in the record and is refused as `@run:<key>`. A resume command carries each kept flag, with its value, the
- * subcommand and the positionals; when one line cannot give the same values back, it carries only `--ws` and `--run`.
+ * `null` in the record and is refused as `@run:<key>`. A resume command carries each flag that is not dropped, with
+ * its value, the subcommand and the positionals. A flag value that a command cannot carry is left out, and the run
+ * keeps it; when the rest still cannot give the same values back, the command carries only `--ws` and `--run`.
+ *
+ * The typed state of a workflow is data that only its verbs write, through updateRunState. Each read checks it.
  */
 
 import fs from 'node:fs';
@@ -49,7 +52,12 @@ interface Flag {
   key: string;
   type: 'boolean' | 'value';
   default?: boolean;
-  onResume: 'keep' | 'drop';
+  /**
+   * `keep`: the resume command prints the value, and a continuation must not differ from it.
+   * `drop`: the value belongs to one start. `restate`: printed, but a continuation takes it from its own call, and
+   * an absent flag means "not set". A `restate` value flag needs `values` that a command can carry.
+   */
+  onResume: 'keep' | 'drop' | 'restate';
   /** Flags that cannot stand beside this one. */
   conflicts?: readonly string[];
   /** The permitted values of a value flag. */
@@ -59,6 +67,12 @@ interface Flag {
 }
 /** A first word that takes the next word as its value, in place of the positionals. */
 interface Subcommand { key: string; usage: string; pattern: RegExp }
+/** One field of the typed state that the verbs of a workflow keep in the record. */
+interface StateField {
+  /** True when the whole value is good. It comes from a file that a model can edit: check each key and each leaf. */
+  check: (value: unknown) => boolean;
+  onContinue: 'keep' | 'drop';
+}
 interface Grammar {
   positionals: readonly Positional[];
   flags: Readonly<Record<string, Flag>>;
@@ -71,6 +85,8 @@ interface Grammar {
   entryFlag?: string;
   /** Values that a step of the workflow stores with `run set`, each with the pattern it has, if any. */
   steps: Readonly<Record<string, RegExp | null>>;
+  /** The closed set of state fields. A record with another field is not usable. */
+  state?: Readonly<Record<string, StateField>>;
   project: 'required' | 'optional';
   /** The words of the resume command, before the positionals. */
   command: string;
@@ -155,6 +171,8 @@ const DASH_VALUES: ReadonlySet<string> = new Set(['phase_name']);
 
 /** `null`: the call did not give the value. */
 type Values = Record<string, string | boolean | null>;
+/** The typed state of a run, by field. A field that no verb wrote yet is absent. */
+type RunState = Record<string, unknown>;
 
 interface RunRecord {
   schema: 1;
@@ -163,6 +181,7 @@ interface RunRecord {
   workstream: string | null;
   values: Values;
   steps: Record<string, string>;
+  state?: RunState;
   phase_folder: string | null;
   started: string;
   changed: string;
@@ -546,6 +565,15 @@ const isTime = (value: unknown): boolean =>
 
 const isText = (value: unknown, name = 'value'): boolean => typeof value === 'string' && value !== '' && textValue(name, value).ok;
 
+/** Why `state` is not the state of a run of this grammar, or null. A record without state is valid. */
+function stateFault(grammar: Grammar, state: unknown): string | null {
+  if (state === undefined) return null;
+  if (!isPlainObject(state)) return 'its state is not an object';
+  const fields = grammar.state ?? {};
+  const bad = Object.keys(state).find((key) => !Object.hasOwn(fields, key) || !fields[key].check(state[key]));
+  return bad === undefined ? null : `its state "${bad.slice(0, 80)}" is not valid`;
+}
+
 /** Why `raw` is not the record of `id` in the folder of `ws`, or null when it is. */
 function recordFault(raw: unknown, id: string, ws: string | null): string | null {
   if (!isPlainObject(raw) || raw['schema'] !== 1) return 'its schema is not known';
@@ -583,6 +611,8 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
   const stepFits = ([key, value]: [string, unknown]): boolean =>
     Object.hasOwn(grammar.steps, key) && isText(value, key) && (grammar.steps[key]?.test(value as string) ?? true);
   if (!Object.entries(steps).every(stepFits)) return 'a step value is not valid';
+  const state = stateFault(grammar, raw['state']);
+  if (state !== null) return state;
   const folder = raw['phase_folder'];
   if (folder !== null && !(typeof folder === 'string' && folder !== '' && folder !== '.' && folder !== '..' && !/[/\\]/.test(folder))) {
     return 'its phase folder is not a folder name';
@@ -659,8 +689,11 @@ function locked<T>(dir: string, fn: () => Result<T>): Result<T> {
   }
 }
 
+const recordText = (record: RunRecord): string => `${JSON.stringify(record, null, 2)}\n`;
+
 function writeRecord(file: string, record: RunRecord): void {
-  platformWriteSync(file, `${JSON.stringify(record, null, 2)}\n`);
+  // Atomic only: a reader without the lock must never see a part of a record.
+  platformWriteSync(file, recordText(record), { atomic: true });
 }
 
 /** Reads the record again under its lock, applies `change`, and replaces the file in one step. */
@@ -670,9 +703,18 @@ function updateRecord(loaded: LoadedRun, change: (record: RunRecord) => Result<R
     const current = loadRecord(folder, loaded.record.run);
     if (current === null) return notFound(loaded.record.run);
     if (!current.ok) return current;
-    const next = change(current.value.record);
-    if (next.ok) writeRecord(loaded.file, next.value);
-    return next;
+    try {
+      const next = change(current.value.record);
+      if (!next.ok) return next;
+      // A larger record could not be read again.
+      if (Buffer.byteLength(recordText(next.value)) > MAX_RECORD_BYTES) {
+        return fail(ERROR_REASON.INVALID_ARGUMENT, `the run record would be longer than ${MAX_RECORD_BYTES} bytes`);
+      }
+      writeRecord(loaded.file, next.value);
+      return next;
+    } catch (error) {
+      return unusable(loaded.file, messageOf(error));
+    }
   });
 }
 
@@ -718,13 +760,21 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
   return good({ dir: toPosix(found), folder });
 }
 
+/** A flag value that a printed command cannot carry: it could end a quote, start a command or add a line. */
+const UNCARRIABLE_RE = /["`\t\r\n]|\$\(/;
+
 /** The words of the resume command. A value that they cannot carry is left out: the run keeps it. */
 function resumeArguments(record: RunRecord): string {
   const grammar = grammarOf(record.workflow) as Grammar;
+  const left = new Set<string>();
   const flags = Object.entries(grammar.flags).flatMap(([name, flag]) => {
     const value = record.values[flag.key];
-    if (flag.onResume !== 'keep') return [];
-    if (typeof value === 'string') return [name, value.includes(' ') ? `"${value}"` : value];
+    if (flag.onResume === 'drop') return [];
+    if (typeof value === 'string') {
+      if (!UNCARRIABLE_RE.test(value)) return [name, value.includes(' ') ? `"${value}"` : value];
+      left.add(flag.key);
+      return [];
+    }
     return value === true ? [name] : [];
   });
   const subcommand = Object.entries(grammar.subcommands ?? {}).flatMap(([word, sub]) => {
@@ -735,13 +785,13 @@ function resumeArguments(record: RunRecord): string {
   const ws = record.workstream === null ? [] : ['--ws', record.workstream];
   const words = [...subcommand, ...positionals, ...flags, ...ws, '--run', record.run].join(' ');
   const again = parseArguments(record.workflow, words);
-  // A command is one line, and it must give back exactly the values of the record.
+  // A command is one line, and it must give back exactly each value of the record that it carries.
   const carried = !/[\t\r\n]/.test(words)
     && again.ok
     && again.value.ws === record.workstream
     && again.value.run === record.run
     && Object.entries(record.values).every(([key, value]) => again.value.values[key] === value
-      || (again.value.values[key] === undefined && (value === false || value === null)));
+      || (again.value.values[key] === undefined && (value === false || value === null || left.has(key))));
   return carried ? words : [...ws, '--run', record.run].join(' ');
 }
 
@@ -865,7 +915,7 @@ function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws:
     const positional = grammar.positionals.find((p) => p.key === key);
     const stored = record.values[key];
     const same = positional?.type === 'phase' ? samePhaseReference(String(value), String(stored), code) : value === stored;
-    const kept = !Object.values(grammar.flags).some((f) => f.key === key && f.onResume === 'drop');
+    const kept = !Object.values(grammar.flags).some((f) => f.key === key && f.onResume !== 'keep');
     if (kept && !same) return `"${key}" differs`;
   }
   return null;
@@ -881,9 +931,13 @@ function continueRun(ctx: ProjectContext, loaded: LoadedRun, input: StartInput, 
   const touched = updateRecord(loaded, (current) => {
     const values = { ...current.values };
     for (const flag of Object.values(grammar.flags)) {
-      if (flag.onResume === 'drop') values[flag.key] = parsed.values[flag.key] ?? unset(flag);
+      if (flag.onResume !== 'keep') values[flag.key] = parsed.values[flag.key] ?? unset(flag);
     }
-    return good({ ...current, values, changed: new Date(clock.now()).toISOString() });
+    // The record is checked, so each field of its state is one of the grammar.
+    const state = current.state === undefined ? undefined : Object.fromEntries(
+      Object.entries(current.state).filter(([field]) => grammar.state?.[field]?.onContinue === 'keep'),
+    );
+    return good({ ...current, values, ...(state === undefined ? {} : { state }), changed: new Date(clock.now()).toISOString() });
   });
   if (!touched.ok) return touched;
   const next = { ...loaded, record: touched.value };
@@ -1064,6 +1118,30 @@ function setRunValue(
   return written.ok ? good({ run: id, key, value: trimmed }) : written;
 }
 
+/**
+ * The only writer of the typed state. `change` gets the newest state under the lock of the record, and its result
+ * is checked as each read checks it. A refusal of `change`, or a bad result, leaves the file as it is.
+ */
+function updateRunState(
+  ctx: ProjectContext,
+  id: string,
+  change: (state: RunState) => Result<RunState>,
+  { clock = Date }: { clock?: Clock } = {},
+): Result<RunState> {
+  const loaded = readRun(ctx, id);
+  if (!loaded.ok) return loaded;
+  const written = updateRecord(loaded.value, (current) => {
+    const changed = change(current.state ?? {});
+    if (!changed.ok) return changed;
+    // Checked in the form that the file gives back.
+    const state = JSON.parse(JSON.stringify(changed.value)) as RunState;
+    const fault = stateFault(grammarOf(current.workflow) as Grammar, state);
+    if (fault !== null) return fail(ERROR_REASON.INVALID_ARGUMENT, `the run ${id} is not changed: ${fault}`);
+    return good({ ...current, state, changed: new Date(clock.now()).toISOString() });
+  });
+  return written.ok ? good(written.value.state as RunState) : written;
+}
+
 function listRuns(ctx: ProjectContext): Result<Record<string, unknown>[]> {
   requireProjectContext(ctx, 'listRuns');
   return good(usableRuns(lookupFolders(ctx)).map(({ record }) => ({
@@ -1080,12 +1158,16 @@ function listRuns(ctx: ProjectContext): Result<Record<string, unknown>[]> {
 function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: true }> {
   const loaded = readRun(ctx, id);
   if (!loaded.ok) return loaded;
-  try {
-    platformRemoveSync(loaded.value.file, {});
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(loaded.value.file, messageOf(error));
-  }
-  return good({ run: id, ended: true });
+  const { dir, file } = loaded.value;
+  // Under the lock: a writer that has read the record would else write it again after the removal.
+  return locked<{ run: string; ended: true }>(dir, () => {
+    try {
+      platformRemoveSync(file, {});
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(file, messageOf(error));
+    }
+    return good({ run: id, ended: true });
+  });
 }
 
 function resumeCommand(ctx: ProjectContext, id: string): Result<string> {
@@ -1101,6 +1183,7 @@ export = {
   readRun,
   runValue,
   setRunValue,
+  updateRunState,
   listRuns,
   endRun,
   resumeCommand,
