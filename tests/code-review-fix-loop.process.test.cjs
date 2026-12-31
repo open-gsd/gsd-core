@@ -601,7 +601,8 @@ describe('#7878: a fix that was started is finished', () => {
         });
         open = true;
         if (cut) return;
-        if (plan.report) w.previous = false;
+        // A second pass follows only a written report, so the earlier one is replaced then.
+        if (plan.report || (w.loop?.iteration ?? 1) > 1) w.previous = false;
         else if (w.previous) Object.assign(w, { report: 'earlier', previous: false });
         w.owed = null;
         open = false;

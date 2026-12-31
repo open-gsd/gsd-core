@@ -30,11 +30,14 @@ function stubFallow(root, { report = JSON.stringify(reportOf(unused('src/a.js'))
 }
 const called = (root) => h.exists(root, 'node_modules/.bin/called');
 
-/** Runs the shipped block of the pre-pass step, in a new shell with the run id only. */
-function findings(root, shell = 'bash', text = '2', env = {}) {
-  const { run } = h.start(root, text);
+/**
+ * Runs the shipped block of the pre-pass step, in a new shell with the run id only. The home folder is that of the shell,
+ * or `home`: the search for the project stops at the home folder, so a shell in a sub-repo needs one elsewhere.
+ */
+function findings(root, shell = 'bash', text = '2', env = {}, home = undefined) {
+  const { run } = h.start(root, text, 'code-review', { home });
   const source = h.block('code-review/steps/structural-pre-pass.md', ['review.structural-findings'], { run });
-  const res = h.shell(source, root, { interpreter: shell, env });
+  const res = h.shell(source, root, { interpreter: shell, env: home ? { HOME: home, USERPROFILE: home, ...env } : env });
   return { res, all: `${res.stdout}\n${res.stderr}`, elements: res.stdout.split(OPEN).length - 1 };
 }
 
@@ -274,15 +277,15 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
   };
   const withFirst = (PATH, ...dirs) => [...dirs, PATH].join(path.delimiter);
   /** The shell is in `shellDir`; the block runs there and fallow writes ran.txt there. */
-  const assertRuns = (shellDir, PATH, name) => {
-    const { res, all } = findings(shellDir, 'bash', '2', { PATH });
+  const assertRuns = (shellDir, PATH, name, home) => {
+    const { res, all } = findings(shellDir, 'bash', '2', { PATH }, home);
     assert.equal(res.exitCode, 0, all);
     assert.equal(h.read(shellDir, 'ran.txt').trim(), name);
     fs.unlinkSync(path.join(shellDir, 'ran.txt'));
     return all;
   };
-  const assertRefused = (shellDir, PATH) => {
-    const { res, all } = findings(shellDir, 'bash', '2', { PATH });
+  const assertRefused = (shellDir, PATH, home) => {
+    const { res, all } = findings(shellDir, 'bash', '2', { PATH }, home);
     assert.notEqual(res.exitCode, 0, all);
     assert.ok(all.includes('Error: fallow is enabled but no binary was found.'), all);
     assert.equal(h.exists(shellDir, 'ran.txt'), false, 'a refused program ran');
@@ -321,9 +324,10 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     h.commit(app, 'feat: x');
     program(bin(linked), 'linked');
     const PATH = cleanPath(t);
-    assertRefused(app, PATH);
+    const home = temp(t);
+    assertRefused(app, PATH, home);
     program(bin(root), 'main');
-    assertRuns(app, PATH, 'main');
+    assertRuns(app, PATH, 'main', home);
   });
 
   test('a PATH entry of another worktree, or a link into one, is refused', (t) => {
@@ -359,9 +363,10 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     h.git(backend, 'worktree', 'add', '-q', wt, '-b', 'wt');
     program(path.join(wt, 'tools'), 'wt');
     const PATH = withFirst(cleanPath(t), path.join(wt, 'tools'));
-    for (const shellDir of [wt, backend]) assertRefused(shellDir, PATH);
+    const home = temp(t);
+    for (const shellDir of [wt, backend]) assertRefused(shellDir, PATH, home);
     program(bin(root), 'workspace');
-    for (const shellDir of [wt, backend]) assertRuns(shellDir, PATH, 'workspace');
+    for (const shellDir of [wt, backend]) assertRuns(shellDir, PATH, 'workspace', home);
   });
 
   // The `.git` file of a worktree stays when the worktree moves or git forgets it.
@@ -431,7 +436,7 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     const PATH = cleanPath(t);
     const linked = path.join(temp(t), 'wt');
     h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
-    fs.rmSync(path.join(/^gitdir: (.*)$/m.exec(h.read(linked, '.git'))[1].trim(), 'commondir'), { force: true }); // allow-raw-rmsync: the fixture takes one file of a git folder away
+    fs.unlinkSync(path.join(/^gitdir: (.*)$/m.exec(h.read(linked, '.git'))[1].trim(), 'commondir'));
     const foreign = temp(t);
     h.write(foreign, '.git', `gitdir: ${path.join(root, '.git')}\n`);
     const empty = temp(t);

@@ -99,7 +99,7 @@ function ok(root, args, options) {
   return result;
 }
 
-const start = (root, text, workflow = 'code-review') => ok(root, ['run', 'start', workflow, '--stdin'], { input: `${text}\n` }).json;
+const start = (root, text, workflow = 'code-review', options = {}) => ok(root, ['run', 'start', workflow, '--stdin'], { ...options, input: `${text}\n` }).json;
 const startRefused = (root, text, workflow = 'code-review') => {
   const result = cli(root, ['run', 'start', workflow, '--stdin'], { input: `${text}\n` });
   assert.notEqual(result.exitCode, 0, `${text}: ${result.text}`);
@@ -108,7 +108,14 @@ const startRefused = (root, text, workflow = 'code-review') => {
 const values = (root, run) => ok(root, ['run', 'get', '--run', run]).json.values;
 const verb = (root, name, run, ...rest) => ok(root, ['query', name, '--run', run, ...rest]).json;
 
-const recordFile = (root, run) => path.join(root, '.planning', 'runs', `${run}.json`);
+/** The record of a run: in the runs folder of the project, or in that of its workstream. */
+function recordFile(root, run) {
+  const planning = path.join(root, '.planning');
+  const workstreams = path.join(planning, 'workstreams');
+  const folders = [planning, ...(fs.existsSync(workstreams) ? fs.readdirSync(workstreams).map((name) => path.join(workstreams, name)) : [])];
+  const files = folders.map((folder) => path.join(folder, 'runs', `${run}.json`));
+  return files.find((file) => fs.existsSync(file)) ?? files[0];
+}
 /** The state of a run record. */
 const stateOf = (root, run) => JSON.parse(fs.readFileSync(recordFile(root, run), 'utf-8')).state ?? {};
 /** Writes fields of the state into the record, for a state that a session reaches only when it is cut off. */
