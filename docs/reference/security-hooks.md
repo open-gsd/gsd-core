@@ -55,7 +55,8 @@ The secret-read guard refuses some shell forms that it does not read with certai
 The guard refuses these forms when the command also names a protected file. A name with quotes or backslashes in it counts:
 
 - A function substitution between single quotes in arithmetic.
-- `>&` or `<&` before a word that is not a number or `-`, and `&>|`. This includes a variable and a file name. `>& /dev/null` as the last part of its command is not this form.
+- `>&` or `<&` before a word that is not a number or `-`, and `&>|`. This includes a variable.
+- `>&` before a plain file name is not this form when the name ends its command and is not protected. A plain name has only letters, digits, `_`, `.`, `/` and `-`. A pipe after the name does not end the command for this rule.
 - A `$'…'` word whose escapes make a carriage return or a heredoc.
 - A string that `env -S` or `env --split-string` splits, with such escapes.
 - A heredoc in a substitution inside `${…}`.
