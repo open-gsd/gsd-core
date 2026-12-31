@@ -31,6 +31,9 @@ const {
   writeOutsideFences,
   markdownFencedBlocks,
   fieldContinuationEnd,
+  computeProgressPercent,
+  collectOpenPhases,
+  findProgressPercent,
 } = require('../gsd-core/bin/lib/state-document.cjs');
 const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -3394,6 +3397,8 @@ describe('#7130 a planned phase is not reported as executing', () => {
 
   test('advance-plan after plan 1 of 3 stays executing, also after state sync', () => {
     beginPhase('2', 'Beta', '3');
+    // #7460 promise 1: the advance needs plan 1 finished on disk.
+    summary('02-01');
     run('state.advance-plan');
     assert.strictEqual(field('status'), 'executing');
     run('state.sync');
@@ -3439,7 +3444,11 @@ describe('#7130 a planned phase is not reported as executing', () => {
 
   test('the phase named by `Executing Phase X` alone decides whether work has begun', () => {
     const rows = {
-      'another sub-phase (3-01, planning 3-02)': [() => beginPhase('3-01', 'Gamma', '3'), '3-02'],
+      // #7461: with the marker, 3-01 is executing and keeps the position (#6509); the test below holds that.
+      'another sub-phase (3-01, planning 3-02)': [() => {
+        beginPhase('3-01', 'Gamma', '3');
+        write('STATE.md', state().replace(' — EXECUTING', ''));
+      }, '3-02'],
       'another phase than the Phase line names': [
         () => write('STATE.md', stateDoc('planning', 'Executing Phase 1').replace(' — PLANNING', '')),
         '2',
@@ -3452,6 +3461,16 @@ describe('#7130 a planned phase is not reported as executing', () => {
       assert.match(state(), /^Status: Ready to execute$/m, name);
       assert.strictEqual(field('status'), 'planned', name);
     }
+  });
+
+  test('#7461: planning 3-02 while 3-01 is executing records it beside 3-01', () => {
+    beginPhase('3-01', 'Gamma', '3');
+    const position = () => state().match(/^(?:Phase|Status):.*$/gm);
+    const before = position();
+    const result = JSON.parse(run('state.planned-phase', '--phase', '3-02', '--name', 'Beta', '--plans', '3'));
+    assert.strictEqual(result.current_phase_kept, '3-01');
+    assert.match(state(), /^Also planned: Phase 3-02 \(Beta\) — 3 plans$/m);
+    assert.deepStrictEqual(position(), before);
   });
 
   test('the status line reads a body-only `In progress` as executing', () => {
@@ -3474,6 +3493,311 @@ describe('#7130 a planned phase is not reported as executing', () => {
     write('STATE.md', `${state().replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}\nTotal Phases: 2\n`);
     assert.match(JSON.parse(run('smart-entry', '--json')).summary, / · planned$/, 'body-only `Ready to execute`');
   });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+// #7455 — the milestone percentage (ADR-4629 §8.5): every phase counts
+// equally, an open phase earns credit per finished plan.
+// ═════════════════════════════════════════════════════════════════════════
+
+const evidence = (completed, openFractions = [], reopened = 0) => ({ completed, openFractions, reopened });
+
+describe('computeProgressPercent — table', () => {
+  // [name, completedPlans, totalPlans, completedPhases, totalPhases, openPhases, expected]
+  const ROWS = [
+    ['no data', null, null, null, null, undefined, null],
+    ['all zero', 0, 0, 0, 0, undefined, null],
+    ['zero plan total, no phases', 0, 0, null, null, undefined, null],
+    ['zero phase total, no plans', null, null, 0, 0, undefined, null],
+    ['plan total without a count', null, 5, null, null, undefined, null],
+    ['plan count without a total', 1, null, null, null, undefined, null],
+    ['phase total without a count', null, null, null, 4, undefined, null],
+    ['phase count without a total', null, null, 1, null, undefined, null],
+    ['evidence without any data', null, null, null, null, evidence(0), null],
+    ['plans only', 1, 2, null, null, undefined, 50],
+    ['plans only, rounded', 2, 3, null, null, undefined, 67],
+    ['plans only, none done', 0, 4, null, null, undefined, 0],
+    ['plans only, over-counted', 7, 5, null, null, undefined, 100],
+    ['plans only beside a zero phase total', 1, 2, 0, 0, undefined, 50],
+    ['plans only beside evidence', 1, 2, null, null, evidence(0), 50],
+    ['stored count alone', null, null, 1, 4, undefined, 25],
+    ['stored count beats the plan ratio', 1, 1, 1, 4, undefined, 25],
+    ['pinned control', 11, 11, 1, 3, undefined, 33],
+    ['no plan files, stored count', 0, 0, 2, 3, undefined, 67],
+    ['no plan files, no evidence', 0, 0, 2, 3, evidence(0), 67],
+    ['200 of 200 less one stays at 99', 200, 200, 199, 200, undefined, 99],
+    ['every phase', 200, 200, 200, 200, undefined, 100],
+    ['more phases than declared', 1, 1, 3, 2, undefined, 100],
+    ['open fractions add to the finished phases', 17, 30, 2, 3, evidence(1, [0.2, 0.5]), 57],
+    ['the stored count adds nothing beside evidence', 17, 30, 3, 3, evidence(1, [0.2, 0.5]), 57],
+    ['an open fraction alone', 1, 2, 1, 2, evidence(0, [0.5]), 25],
+    ['open phases without a plan done', 0, 0, 2, 2, evidence(0, [0, 0]), 0],
+    ['an open folder keeps 99 whatever is stored', 2, 2, 3, 3, evidence(2, [1]), 99],
+    ['evidence above a low stored count', 1, 1, 1, 3, evidence(2), 67],
+    ['evidence below a full stored count', 1, 1, 3, 3, evidence(1), 33],
+    ['every phase finished, stored count behind', 1, 1, 2, 3, evidence(3), 99],
+    ['every phase finished and counted', 1, 1, 3, 3, evidence(3), 100],
+    ['more finished than declared', 1, 1, 2, 2, evidence(5), 100],
+    ['a reopened phase keeps its credit', 1, 2, 3, 3, evidence(0, [], 1), 33],
+    ['reopened and complete add up', 1, 2, 3, 3, evidence(1, [], 1), 67],
+    ['reopened only, stored count behind', 1, 2, 0, 1, evidence(0, [], 1), 99],
+    ['reopened left out', 1, 2, 0, 2, { completed: 1, openFractions: [] }, 50],
+    ['a fraction above 1 counts 1', 3, 1, 0, 2, evidence(0, [3]), 50],
+    ['a fraction below 0 counts 0', 1, 2, 0, 2, evidence(0, [-1, 0.5]), 25],
+  ];
+  for (const [name, completedPlans, totalPlans, completedPhases, totalPhases, openPhases, expected] of ROWS) {
+    test(name, () => {
+      assert.strictEqual(computeProgressPercent(
+        completedPlans, totalPlans, completedPhases, totalPhases, SCOPE.COMPLETE, openPhases), expected);
+    });
+  }
+
+  for (const scope of [SCOPE.TRUNCATED, SCOPE.UNSCOPED, SCOPE.UNREADABLE]) {
+    test(`a ${scope} scope withholds the percent`, () => {
+      assert.strictEqual(computeProgressPercent(1, 1, 1, 1, scope), null);
+      assert.strictEqual(computeProgressPercent(1, 2, 0, 1, scope, evidence(0, [0.5])), null);
+    });
+  }
+});
+
+describe('collectOpenPhases — table', () => {
+  const folder = (key, complete = false, fraction = 0, reopened) => (
+    { key, complete, fraction, ...(reopened === undefined ? {} : { reopened }) });
+  const found = (completed, openFractions, reopened, phaseFolders) => ({ completed, openFractions, reopened, phaseFolders });
+  // [name, folders, roadmapCompleteKeys, declaredKeys, expected]
+  const ROWS = [
+    ['nothing', [], [], null, found(0, [], 0, 0)],
+    ['open folders', [folder('4'), folder('5', false, 0.5)], [], null, found(0, [0, 0.5], 0, 2)],
+    ['a complete folder', [folder('4', true, 1)], [], null, found(1, [], 0, 1)],
+    ['a complete folder with its mark counts once', [folder('4', true, 1)], ['4'], null, found(1, [], 0, 1)],
+    ['a mark for an open folder', [folder('4'), folder('5', false, 0.5)], ['1', '4'], null, found(1, [0.5], 0, 2)],
+    ['marks without folder or declaration', [folder('4')], ['1', '2'], null, found(0, [0], 0, 1)],
+    ['a mark for a declared phase without folder', [], ['1', '9'], new Set(['1', '2']), found(1, [], 0, 0)],
+    ['a mark for a scanned folder beside a declaration', [folder('7')], ['7'], new Set(['1']), found(1, [], 0, 1)],
+    ['a repeated mark counts once', [], ['1', '1'], new Set(['1']), found(1, [], 0, 0)],
+    ['a reopened folder', [folder('4', false, 0.5, true)], [], null, found(0, [], 1, 1)],
+    ['a reopened folder with its mark is complete', [folder('4', false, 0.5, true)], ['4'], null, found(1, [], 0, 1)],
+    ['a complete folder is not also reopened', [folder('4', true, 1, true)], [], null, found(1, [], 0, 1)],
+    ['two folders of one phase', [folder('4', true, 1), folder('4')], [], null, found(1, [], 0, 2)],
+    ['folders without a plan give no fraction', [folder('4', false, null), folder('5', false, null)], [], null, found(0, [], 0, 2)],
+    ['one folder without a plan beside an open plan', [folder('4', false, null), folder('5')], [], null, found(0, [0], 0, 2)],
+    ['a passed report without a plan still completes', [folder('4', true, null)], [], null, found(1, [], 0, 1)],
+  ];
+  for (const [name, folders, marks, declared, expected] of ROWS) {
+    test(name, () => {
+      assert.deepStrictEqual(collectOpenPhases(folders, marks, declared), expected);
+    });
+  }
+
+  test('without named phases the declaration defaults to none', () => {
+    assert.deepStrictEqual(collectOpenPhases([folder('4')], ['1']), found(0, [0], 0, 1));
+  });
+});
+
+const PHASE_ARB = fc.record({
+  plans: fc.integer({ min: 0, max: 8 }),
+  summaries: fc.integer({ min: 0, max: 10 }),
+  complete: fc.boolean(),
+});
+const PHASES_ARB = fc.array(PHASE_ARB, { minLength: 1, maxLength: 6 });
+
+/** The percent for these phases, with the evidence the disk scan reports for them. */
+function composeFrom(phases, completed = phases.filter((p) => p.complete).length) {
+  const totalPlans = phases.reduce((n, p) => n + p.plans, 0);
+  const completedPlans = phases.reduce((n, p) => n + Math.min(p.plans, p.summaries), 0);
+  const openFractions = phases.filter((p) => !p.complete).map((p) => (p.plans > 0 ? p.summaries / p.plans : 0));
+  return computeProgressPercent(completedPlans, totalPlans, completed, phases.length, SCOPE.COMPLETE,
+    { completed: phases.filter((p) => p.complete).length, openFractions });
+}
+
+/** Every way a declared phase can show up to the scan and to the ROADMAP. */
+const MIXED_ARB = fc.array(fc.record({
+  kind: fc.constantFrom('disk', 'diskAndRoadmap', 'open', 'roadmapOpenFolder', 'roadmapNoFolder', 'notStarted'),
+  fraction: fc.integer({ min: 0, max: 13 }).map((n) => n / 13),
+}), { minLength: 1, maxLength: 8 });
+
+/** The evidence a scan and a ROADMAP give for these phases. */
+function evidenceOf(phases) {
+  const declared = new Set(phases.map((_, i) => `${i + 1}`));
+  const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+    key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+  }]));
+  const roadmap = phases.flatMap((p, i) => (
+    ['diskAndRoadmap', 'roadmapOpenFolder', 'roadmapNoFolder'].includes(p.kind) ? [`${i + 1}`] : []));
+  return collectOpenPhases(disk, roadmap, declared);
+}
+
+function percentOf(phases) {
+  const found = evidenceOf(phases);
+  return computeProgressPercent(1, 2, found.completed, phases.length, SCOPE.COMPLETE, found);
+}
+
+describe('computeProgressPercent and collectOpenPhases — properties (ADR-4629 §8.5)', () => {
+  test('composition invariants', () => {
+    fc.assert(fc.property(PHASES_ARB, fc.nat(), fc.integer({ min: 0, max: 20 }), (phases, pick, otherPlans) => {
+      const percent = composeFrom(phases);
+      assert.ok(percent >= 0 && percent <= 100);
+      assert.strictEqual(percent === 100, phases.every((p) => p.complete));
+      const i = pick % phases.length;
+      const moreWork = phases.map((p, j) => (j === i ? { ...p, summaries: p.summaries + 1 } : p));
+      assert.ok(composeFrom(moreWork) >= percent, 'finishing a plan never lowers the percent');
+      const moreDone = phases.map((p, j) => (j === i ? { ...p, complete: true } : p));
+      assert.ok(composeFrom(moreDone) >= percent, 'completing a phase never lowers the percent');
+      const otherCounts = phases.map((p) => (p.complete ? { ...p, plans: otherPlans } : p));
+      assert.strictEqual(composeFrom(otherCounts), percent, 'a complete phase keeps its credit whatever its plan count');
+    }));
+  });
+
+  test('0..100 for any counts, and 99 at most while a phase is uncounted or open', () => {
+    const count = fc.integer({ min: 0, max: 40 });
+    const fraction = fc.integer({ min: -13, max: 26 }).map((n) => n / 13);
+    fc.assert(fc.property(count, count, count, fc.integer({ min: 1, max: 40 }), count,
+      fc.array(fraction, { maxLength: 5 }), count, (cp, tp, done, total, completed, openFractions, reopened) => {
+        const percent = computeProgressPercent(cp, tp, done, total, SCOPE.COMPLETE, { completed, openFractions, reopened });
+        assert.ok(Number.isInteger(percent) && percent >= 0 && percent <= 100, `${percent}`);
+        if (done < total || openFractions.length > 0) assert.ok(percent <= 99, `${percent}`);
+      }));
+  });
+
+  test('a phase is complete when the disk or the ROADMAP says so', () => {
+    fc.assert(fc.property(MIXED_ARB, (phases) => {
+      const open = phases.filter((p) => p.kind === 'open');
+      const done = phases.filter((p) => !['open', 'notStarted'].includes(p.kind)).length;
+      const credit = open.reduce((n, p) => n + p.fraction, 0);
+      const whole = Math.round((100 * (done + credit)) / phases.length);
+      assert.strictEqual(evidenceOf(phases).completed, done);
+      assert.strictEqual(percentOf(phases), done < phases.length ? Math.min(99, whole) : 100);
+    }));
+  });
+
+  test('finishing or ticking a phase never lowers the percent', () => {
+    fc.assert(fc.property(MIXED_ARB, (phases) => {
+      const before = percentOf(phases);
+      phases.forEach((phase, i) => {
+        const kind = { open: 'disk', disk: 'diskAndRoadmap' }[phase.kind];
+        if (kind) assert.ok(percentOf(phases.with(i, { ...phase, kind })) >= before);
+      });
+    }));
+  });
+
+  test('rows of phases the milestone does not declare never change the count or the percent', () => {
+    fc.assert(fc.property(MIXED_ARB, fc.array(fc.integer({ min: 100, max: 120 }), { maxLength: 5 }), (phases, foreign) => {
+      const declared = new Set(phases.map((_, i) => `${i + 1}`));
+      const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+        key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+      }]));
+      const rows = phases.flatMap((p, i) => (p.kind === 'roadmapNoFolder' ? [`${i + 1}`] : []));
+      const without = collectOpenPhases(disk, rows, declared);
+      const withForeign = collectOpenPhases(disk, [...rows, ...foreign.map(String)], declared);
+      assert.deepStrictEqual(withForeign, without);
+    }));
+  });
+
+  test('finishing, verifying and marking never lower the percent, whatever counter is stored', () => {
+    const PHASE = fc.record({
+      plans: fc.integer({ min: 1, max: 6 }),
+      summaries: fc.integer({ min: 0, max: 6 }),
+      status: fc.constantFrom('verified', 'reopened', 'open', 'gaps'),
+      marked: fc.boolean(),
+    });
+    const STEP = fc.record({ kind: fc.constantFrom('finish', 'addPlan', 'verify', 'gaps', 'mark'), pick: fc.nat() });
+    fc.assert(fc.property(fc.array(PHASE, { minLength: 1, maxLength: 5 }), fc.array(STEP, { maxLength: 12 }), fc.nat(),
+      (start, steps, seed) => {
+        const phases = start.map((p) => ({ ...p, summaries: Math.min(p.plans, p.summaries) }));
+        const declared = new Set(phases.map((_, i) => `${i + 1}`));
+        let counter = seed % (phases.length + 1);
+        // One ordinary write: the completed counter never falls.
+        const write = () => {
+          const found = collectOpenPhases(phases.map((p, i) => ({
+            key: `${i + 1}`, complete: p.status === 'verified', reopened: p.status === 'reopened', fraction: p.summaries / p.plans,
+          })), phases.flatMap((p, i) => (p.marked ? [`${i + 1}`] : [])), declared);
+          counter = Math.max(counter, found.completed);
+          const at = (stored) => computeProgressPercent(1, 2, stored, phases.length, SCOPE.COMPLETE, found);
+          const percent = at(counter);
+          assert.strictEqual(Math.min(99, percent), Math.min(99, at(phases.length)), 'an inflated counter adds nothing');
+          if (counter < phases.length || found.openFractions.length > 0) assert.ok(percent < 100);
+          return percent;
+        };
+        let percent = write();
+        for (const step of steps) {
+          const phase = phases[step.pick % phases.length];
+          let rises = false;
+          if (step.kind === 'finish' && phase.summaries < phase.plans) {
+            phase.summaries++;
+            if (phase.status === 'verified') phase.status = 'reopened';
+            rises = true;
+          } else if (step.kind === 'addPlan') {
+            phase.plans++;
+          } else if (step.kind === 'verify') {
+            phase.status = 'verified';
+            rises = true;
+          } else if (step.kind === 'gaps') {
+            phase.status = 'gaps';
+          } else if (step.kind === 'mark') {
+            phase.marked = true;
+            rises = true;
+          }
+          const next = write();
+          if (rises) assert.ok(next >= percent, `${step.kind}: ${next} < ${percent}`);
+          percent = next;
+        }
+      }));
+  });
+
+  test('an open phase earns credit per finished plan', () => {
+    const at = (summaries) => composeFrom([
+      { plans: 13, summaries: 13, complete: true },
+      { plans: 13, summaries: 13, complete: true },
+      { plans: 13, summaries, complete: false },
+    ]);
+    assert.deepStrictEqual([0, 1, 7, 12, 13].map(at), [67, 69, 85, 97, 99]);
+  });
+});
+
+describe('findProgressPercent — table', () => {
+  // [line, the text the bar replaces, the percent it names]
+  const ROWS = [
+    ['80%', '80%', 80],
+    ['80.5%', '80.5%', 80.5],
+    ['80,5%', '80,5%', 80.5],
+    ['.5%', '.5%', 0.5],
+    ['-5%', '-5%', -5],
+    ['+40%', '+40%', 40],
+    ['70-80%', '70-80%', 80],
+    ['1000%', '1000%', 1000],
+    ['1.2.3%', '1.2.3%', 2.3],
+    ['[████] 81%', '[████] 81%', 81],
+    ['80.[████] 81%', '80.[████] 81%', 81],
+    ['80,[██] 5% (note 30%)', '80,[██] 5%', 5],
+    ['v1.2-50% (100% tested)', '50%', 50],
+    ['v1-[██] 40%', '[██] 40%', 40],
+    ['was 30% now 60%', '30%', 30],
+    ['done,75%', '75%', 75],
+    ['3/4 75%', '75%', 75],
+    ['[bar 50%] 60%', '[bar 50%] 60%', 60],
+  ];
+  for (const [line, segment, percent] of ROWS) {
+    test(JSON.stringify(line), () => {
+      const found = findProgressPercent(line);
+      assert.deepStrictEqual([line.slice(found.start, found.end), found.percent], [segment, percent]);
+    });
+  }
+
+  for (const [name, line] of [
+    ['no percent', 'blocked'],
+    ['a space before the sign', '50 %'],
+    ['a long digit run', '9'.repeat(80000)],
+    ['many open brackets', '['.repeat(60000)],
+    ['many comma-joined digits', '1,,'.repeat(20000)],
+    ['a long version run', `v${'1-'.repeat(20000)}`],
+    ['a long sign run after a letter', `a${'-'.repeat(60000)}`],
+    ['a long dotted run after a letter', `v${'1.-'.repeat(20000)}`],
+    ['many comma-sign pairs', ',-'.repeat(30000)],
+  ]) {
+    test(`no percent: ${name}`, () => {
+      assert.strictEqual(findProgressPercent(line), null);
+    });
+  }
 });
 
 describe('STATE.md entry readers, in process (#7457)', () => {
@@ -3733,6 +4057,48 @@ describe('STATE.md entry readers, in process (#7457)', () => {
   });
 });
 
+describe('readProgressPercent — table (#7455)', () => {
+  const { readProgressPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  for (const [name, value, expected] of [
+    ['a percent with a bar', '[####] 40%', 40],
+    ['a zero percent with a bar', '[░░░░░░░░░░] 0%', 0],
+    ['a plain number', '45', 45],
+    ['a decimal percent is rounded', '80.5%', 81],
+    ['a decimal comma percent is rounded', '45,5%', 46],
+    ['a plain number ends at a decimal comma', '45,5', 45],
+    ['a range reads as its end', '70-80%', 80],
+    ['a space before the sign', '45 %', 45],
+    ['a no-break space before the sign', '45\u00a0%', 45],
+    ['a note after the number', '40 (est)', 40],
+    ['a number and more text', '45 of 50', 45],
+    ['an exponent is not read', '1e3', 1],
+    ['a hexadecimal is not read', '0x10', 0],
+    ['below zero', '-5%', 0],
+    ['above a hundred', '150%', 100],
+    ['the first of two percents', '10% -> 50%', 10],
+    ['a percent before a count', '45% (9/20)', 45],
+    ['text', 'blocked on vendor', null],
+    ['empty', '', null],
+    ['spaces only', '   ', null],
+    ['null', null, null],
+    ['not a finite number', 'Infinity', null],
+    ['a percent too long to be finite', `${'9'.repeat(400)}%`, null],
+  ]) {
+    test(name, () => {
+      assert.strictEqual(readProgressPercent(value), expected);
+    });
+  }
+});
+
+describe('holdStatedPercent (#7455)', () => {
+  const { holdStatedPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  test('a number that is not finite is no percent', () => {
+    assert.deepStrictEqual([Infinity, -Infinity, NaN].map(holdStatedPercent), [null, null, null]);
+  });
+});
+
 describe('#7456: isNothingWording', () => {
   const { isNothingWording } = require('../gsd-core/bin/lib/state-document.cjs');
   for (const [text, expected] of [
@@ -3781,4 +4147,813 @@ describe('#7456: blankBlockComments', () => {
       assert.deepStrictEqual(result, expected);
     });
   }
+});
+
+describe('#7510 direct state-document section operations', () => {
+  const {
+    appendStateEntry,
+    removeStateEntries,
+    insertStateTableRow,
+    stripPlaceholderLines,
+    resolveStateSection,
+    isStateTemplateDefault,
+  } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  describe('resolveStateSection direct rows', () => {
+    test('kind targets resolve decisions, blockers and session spans', () => {
+      const text = ['## Decisions', '', '- d', '', '### Blockers', '', '- b', '', '## Session', '', '- s', ''].join('\n');
+      const decisions = resolveStateSection(text, { kind: 'decisions' });
+      const blockers = resolveStateSection(text, { kind: 'blockers' });
+      const session = resolveStateSection(text, { kind: 'session' });
+      assert.ok(decisions);
+      assert.ok(blockers);
+      assert.ok(session);
+      assert.equal(decisions.heading, 'Decisions');
+      assert.equal(decisions.level, 2);
+      assert.equal(text.slice(decisions.bodyStart, decisions.end).trim(), '- d');
+      assert.equal(blockers.heading, 'Blockers');
+      assert.equal(blockers.level, 3);
+      assert.equal(text.slice(blockers.bodyStart, blockers.end).trim(), '- b');
+      assert.equal(session.heading, 'Session');
+      assert.equal(session.level, 2);
+      assert.equal(text.slice(session.bodyStart, session.end).trim(), '- s');
+    });
+
+    test('a named heading resolves case-insensitively to its exact span', () => {
+      const text = ['## Risk Register', '', '- one', '', '## Notes', '', 'keep', ''].join('\n');
+      const span = resolveStateSection(text, { heading: 'risk register' });
+      assert.ok(span);
+      assert.equal(span.heading, 'Risk Register');
+      assert.equal(span.level, 2);
+      assert.equal(span.start, text.indexOf('## Risk Register'));
+      assert.equal(span.bodyStart, span.start + '## Risk Register\n'.length);
+      assert.equal(span.end, text.indexOf('## Notes'));
+      assert.equal(text.slice(span.bodyStart, span.end).trim(), '- one');
+    });
+
+    test('within selects the requested occurrence inside its parent', () => {
+      const text = [
+        '## Project', '', '### Risk Register', '', '- one', '',
+        '## Other', '', '### Risk Register', '', '- two', '',
+      ].join('\n');
+      const first = resolveStateSection(text, { heading: 'risk   register', level: 3, within: 'Project' });
+      const second = resolveStateSection(text, { heading: 'Risk Register', level: 3, within: 'Other' });
+      assert.ok(first);
+      assert.ok(second);
+      assert.equal(first.start, text.indexOf('### Risk Register'));
+      assert.equal(first.end, text.indexOf('## Other'));
+      assert.equal(text.slice(first.bodyStart, first.end).trim(), '- one');
+      assert.equal(second.start, text.lastIndexOf('### Risk Register'));
+      assert.equal(second.end, text.length);
+      assert.equal(text.slice(second.bodyStart, second.end).trim(), '- two');
+    });
+
+    test('invalid targets, missing parents and empty documents return null', () => {
+      const text = '## Other\n\n### Risk Register\n';
+      assert.equal(resolveStateSection(text, { heading: '' }), null);
+      assert.equal(resolveStateSection(text, { heading: 'Risk Register', level: 0 }), null);
+      assert.equal(resolveStateSection(text, { heading: 'Risk Register', level: 3, within: 'Project' }), null);
+      assert.equal(resolveStateSection('', { kind: 'decisions' }), null);
+    });
+  });
+
+  describe('stripPlaceholderLines direct rows', () => {
+    test('standalone nothing wordings are removed, including an empty body', () => {
+      assert.equal(stripPlaceholderLines('None'), '');
+      assert.equal(stripPlaceholderLines('None yet'), '');
+      assert.equal(stripPlaceholderLines('No blockers'), '');
+      assert.equal(stripPlaceholderLines('\nNone\n'), '\n');
+      assert.equal(stripPlaceholderLines(''), '');
+    });
+
+    test('list and table rows keep the whole body', () => {
+      const list = '- item\n\nNone';
+      const table = '| A |\n| --- |\n\nNone';
+      assert.equal(stripPlaceholderLines(list), list);
+      assert.equal(stripPlaceholderLines(table), table);
+    });
+
+    test('a child heading keeps its placeholder', () => {
+      const body = '### Child\n\nNone';
+      assert.equal(stripPlaceholderLines(body), body);
+    });
+
+    test('a fenced placeholder stays', () => {
+      const body = '```\nNone\n```';
+      assert.equal(stripPlaceholderLines(body), body);
+    });
+
+    test('a commented placeholder stays', () => {
+      const body = '<!--\nNone\n-->';
+      assert.equal(stripPlaceholderLines(body), body);
+    });
+
+    test('an answer stays but a yet wording is removed', () => {
+      const colon = 'Question:\n\nNone';
+      const question = 'Question?\n\nNone yet';
+      assert.equal(stripPlaceholderLines(colon), colon);
+      assert.equal(stripPlaceholderLines(question), 'Question?\n');
+    });
+  });
+
+  describe('appendStateEntry direct rows', () => {
+    test('appends to an existing kind section', () => {
+      const content = '## Decisions\n\n- old\n';
+      const result = appendStateEntry(content, {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, '## Decisions\n\n- old\n- new\n');
+      assert.deepStrictEqual(result.updated, ['Decisions']);
+      assert.deepStrictEqual(result.skipped, []);
+      assert.deepStrictEqual(result.entry, { lines: ['- new'], by: '- new' });
+    });
+
+    test('skips a duplicate without changing CRLF bytes', () => {
+      const content = '## Decisions\r\n\r\n- same\r\n';
+      const result = appendStateEntry(content, {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- same', ifPresent: 'skip',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.updated, []);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'duplicate' }]);
+      assert.deepStrictEqual(result.data, {});
+    });
+
+    test('reports a missing section without create', () => {
+      const content = '# State\n';
+      const result = appendStateEntry(content, {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+    });
+
+    test('handles an empty document without create', () => {
+      const result = appendStateEntry('', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, '');
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+    });
+
+    test('creates each kind section when create is set', () => {
+      const decisions = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- d', create: true,
+      });
+      const blockers = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { kind: 'blockers' }, entry: '- b', create: true,
+      });
+      const session = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { kind: 'session' }, entry: '- s', create: true,
+      });
+      assert.equal(decisions.content, '# State\n\n## Decisions\n\n- d\n');
+      assert.equal(blockers.content, '# State\n\n### Blockers\n\n- b\n');
+      assert.equal(session.content, '# State\n\n## Session\n\n- s\n');
+      assert.deepStrictEqual(decisions.data, { created: true });
+      assert.deepStrictEqual(blockers.data, { created: true });
+      assert.deepStrictEqual(session.data, { created: true });
+    });
+
+    test('creates a named section when create is set', () => {
+      const result = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { heading: 'Risks', level: 2 }, entry: '- risk', create: true,
+      });
+      assert.equal(result.content, '# State\n\n## Risks\n\n- risk\n');
+      assert.deepStrictEqual(result.data, { created: true });
+    });
+
+    test('creates a missing parent and within subsection', () => {
+      const result = appendStateEntry('# State\n', {
+        op: 'append-entry', target: { heading: 'Risks', level: 3, within: 'Project' }, entry: '- risk', create: true,
+      });
+      assert.equal(result.content, '# State\n\n## Project\n\n### Risks\n\n- risk\n');
+      assert.deepStrictEqual(result.data, { created: true, subsectionCreated: true });
+    });
+
+    test('creates a within subsection under an existing parent', () => {
+      const result = appendStateEntry('## Project\n\nText', {
+        op: 'append-entry', target: { heading: 'Risks', level: 3, within: 'Project' }, entry: '- risk', create: true,
+      });
+      assert.equal(result.content, '## Project\n\nText\n\n### Risks\n\n- risk\n');
+      assert.deepStrictEqual(result.data, { subsectionCreated: true });
+      assert.deepStrictEqual(result.updated, ['Risks']);
+    });
+
+    test('replaces a standalone placeholder', () => {
+      const result = appendStateEntry('## Decisions\n\nNone\n', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new',
+      });
+      assert.equal(result.content, '## Decisions\n\n- new\n');
+    });
+
+    test('creates a section in an empty document', () => {
+      const result = appendStateEntry('', {
+        op: 'append-entry', target: { kind: 'decisions' }, entry: '- new', create: true,
+      });
+      assert.equal(result.content, '\n\n## Decisions\n\n- new\n');
+      assert.deepStrictEqual(result.data, { created: true });
+    });
+  });
+
+  describe('removeStateEntries direct rows', () => {
+    test('removes a matching entry and keeps its neighbour', () => {
+      const result = removeStateEntries('## Decisions\n\n- keep this\n- remove this\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove this',
+      });
+      assert.equal(result.content, '## Decisions\n\n- keep this\n');
+      assert.deepStrictEqual(result.updated, ['Decisions']);
+      assert.deepStrictEqual(result.data, { sectionFound: true, matched: true });
+    });
+
+    test('reports no match without changing the document', () => {
+      const content = '## Decisions\n\n- keep this\n';
+      const result = removeStateEntries(content, {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'absent',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_match' }]);
+      assert.deepStrictEqual(result.data, { sectionFound: true, matched: false });
+    });
+
+    test('reports a missing section, including an empty document', () => {
+      const content = '# State\n';
+      const result = removeStateEntries(content, {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'entry',
+      });
+      const empty = removeStateEntries('', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'entry',
+      });
+      assert.equal(result.content, content);
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+      assert.deepStrictEqual(result.data, { sectionFound: false, matched: false });
+      assert.equal(empty.content, '');
+      assert.deepStrictEqual(empty.data, { sectionFound: false, matched: false });
+    });
+
+    test('inserts None when the removed entry was the only entry', () => {
+      const result = removeStateEntries('## Decisions\n\n- only\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'only',
+      });
+      assert.equal(result.content, '## Decisions\n\nNone\n');
+      assert.deepStrictEqual(result.data, { sectionFound: true, matched: true });
+    });
+
+    test('keeps a comment below the removed entry', () => {
+      const result = removeStateEntries('## Decisions\n\n- remove me\n<!-- keep comment -->\n- keep me\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove me',
+      });
+      assert.equal(result.content, '## Decisions\n\n<!-- keep comment -->\n- keep me\n');
+    });
+
+    test('keeps a fence below the removed entry', () => {
+      const result = removeStateEntries('## Decisions\n\n- remove me\n```\n- keep fenced\n```\n- keep me\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove me',
+      });
+      assert.equal(result.content, '## Decisions\n\n```\n- keep fenced\n```\n- keep me\n');
+    });
+
+    test('keeps an indented entry belonging to a neighbour', () => {
+      const result = removeStateEntries('## Decisions\n\n- keep parent\n  - keep nested\n- remove me\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove me',
+      });
+      assert.equal(result.content, '## Decisions\n\n- keep parent\n  - keep nested\n');
+    });
+
+    test('preserves CRLF while removing an entry', () => {
+      const result = removeStateEntries('## Decisions\r\n\r\n- keep\r\n- remove\r\n', {
+        op: 'remove-entries', target: { kind: 'decisions' }, containing: 'remove',
+      });
+      assert.equal(result.content, '## Decisions\r\n\r\n- keep\r\n');
+    });
+  });
+
+  describe('insertStateTableRow direct rows', () => {
+    test('reports a missing section without create, including an empty document', () => {
+      const change = {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'],
+      };
+      const result = insertStateTableRow('# State\n', change);
+      const empty = insertStateTableRow('', change);
+      assert.equal(result.content, '# State\n');
+      assert.deepStrictEqual(result.skipped, [{ field: 'Decisions', reason: 'no_section' }]);
+      assert.equal(empty.content, '');
+    });
+
+    test('creates a missing section and table when create is set', () => {
+      const result = insertStateTableRow('# State\n', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'], create: true,
+      });
+      assert.equal(result.content, [
+        '# State', '', '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Chosen |', '',
+      ].join('\n'));
+      assert.deepStrictEqual(result.data, { created: true });
+    });
+
+    test('adds a new table without a title to an existing section', () => {
+      const result = insertStateTableRow('## Decisions\n\nIntro', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', 'Intro', '| Phase | Decision |', '|-------|----------|', '| 1 | Chosen |', '',
+      ].join('\n'));
+    });
+
+    test('adds a new table with a title to an existing section', () => {
+      const result = insertStateTableRow('## Decisions\n\nIntro', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['1', 'Chosen'], title: 'Decisions table',
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', 'Intro', 'Decisions table', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Chosen |', '',
+      ].join('\n'));
+    });
+
+    test('appends to an existing table', () => {
+      const result = insertStateTableRow('## Decisions\n\n| Phase | Decision |\n|-------|----------|\n| 1 | Old |', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'New'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Old |', '| 2 | New |',
+      ].join('\n'));
+    });
+
+    test('replaces the placeholder in an empty table', () => {
+      const result = insertStateTableRow('## Decisions\n\n| Phase | Decision |\n|-------|----------|\n\nNone', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'New'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 2 | New |', '',
+      ].join('\n'));
+    });
+
+    test('preserves CRLF in an existing table', () => {
+      const result = insertStateTableRow('## Decisions\r\n\r\n| Phase | Decision |\r\n|-------|----------|\r\n| 1 | Old |', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'New'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Old |', '| 2 | New |',
+      ].join('\r\n'));
+    });
+
+    test('escapes pipes and backslashes in cells', () => {
+      const result = insertStateTableRow('## Decisions\n\n| Phase | Decision |\n|-------|----------|\n| 1 | Old |', {
+        op: 'insert-table-row', target: { kind: 'decisions' }, columns: ['Phase', 'Decision'], cells: ['2', 'a|b\\c'],
+      });
+      assert.equal(result.content, [
+        '## Decisions', '', '| Phase | Decision |', '|-------|----------|', '| 1 | Old |', '| 2 | a\\|b\\\\c |',
+      ].join('\n'));
+    });
+  });
+
+  describe('isStateTemplateDefault direct rows', () => {
+    test('null, undefined and blank values are defaults', () => {
+      assert.equal(isStateTemplateDefault('Status', null), true);
+      assert.equal(isStateTemplateDefault('Status', undefined), true);
+      assert.equal(isStateTemplateDefault('Status', ''), true);
+      assert.equal(isStateTemplateDefault('Status', '   '), true);
+    });
+
+    test('exact defaults match field and value case-insensitively', () => {
+      assert.equal(isStateTemplateDefault('Resume File', 'None'), true);
+      assert.equal(isStateTemplateDefault('resume file', 'none'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Ready to execute'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Executing'), true);
+    });
+
+    test('status patterns and ISO dates are defaults', () => {
+      assert.equal(isStateTemplateDefault('Status', 'Executing Phase 5'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Planning Phase 3'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Phase 2 complete'), true);
+      assert.equal(isStateTemplateDefault('Status', 'Complete ✓'), true);
+      assert.equal(isStateTemplateDefault('Last Activity', '2026-12-29'), true);
+      assert.equal(isStateTemplateDefault('last activity', '2026-12-29'), true);
+    });
+
+    test('unknown fields, values and date shapes are not defaults', () => {
+      assert.equal(isStateTemplateDefault('Unknown', 'None'), false);
+      assert.equal(isStateTemplateDefault('Status', 'Custom status'), false);
+      assert.equal(isStateTemplateDefault('Status', 'Complete but needs manual QA'), false);
+      assert.equal(isStateTemplateDefault('Resume File', 'notes.md'), false);
+      assert.equal(isStateTemplateDefault('Last Activity', '12/29/2026'), false);
+    });
+  });
+});
+
+describe('#7510 state-document section operations: whole results', () => {
+  const {
+    appendStateEntry, removeStateEntries, insertStateTableRow, stripPlaceholderLines, resolveStateSection,
+    isStateTemplateDefault, isStateSectionTarget, stateSectionName, stateParentLevel, resolveStateParent, KNOWN_TEMPLATE_DEFAULTS,
+  } = require('../gsd-core/bin/lib/state-document.cjs');
+  const doc = (...lines) => `${lines.join('\n')}\n`;
+  const FM = '---\nstatus: x\n---\n\n';
+  const NOTES = ['', '## Notes', '', 'keep'];
+  const decisions = { kind: 'decisions' };
+  const blockers = { kind: 'blockers' };
+  const session = { kind: 'session' };
+
+  describe('isStateSectionTarget', () => {
+    for (const [target, expected] of [
+      [null, false], [undefined, false], ['x', false], [{}, false],
+      [decisions, true], [blockers, true], [session, true],
+      [{ kind: 'nope' }, false], [{ kind: 'toString' }, false], [{ kind: 1 }, false],
+      [{ kind: 'decisions', heading: 'x' }, false],
+      [{ heading: 'x' }, true], [{ heading: ' ' }, false], [{ heading: 3 }, false],
+      [{ heading: 'x', level: 0 }, false], [{ heading: 'x', level: 1 }, true],
+      [{ heading: 'x', level: 6 }, true], [{ heading: 'x', level: 7 }, false],
+      [{ heading: 'x', level: 2.5 }, false], [{ heading: 'x', level: '2' }, false],
+      [{ heading: 'x', within: 'p' }, true], [{ heading: 'x', within: ' ' }, false],
+      // No heading stands above level 1, so nothing at level 1 is inside a parent.
+      [{ heading: 'x', within: 'p', level: 1 }, false], [{ heading: 'x', within: 'p', level: 2 }, true],
+    ]) {
+      test(`${JSON.stringify(target)} -> ${expected}`, () => {
+        assert.strictEqual(isStateSectionTarget(target), expected);
+      });
+    }
+  });
+
+  test('a target is named by its kind or its heading, and a parent stands one level above', () => {
+    assert.deepStrictEqual([decisions, blockers, session, { heading: 'Foo' }].map(stateSectionName),
+      ['Decisions', 'Blockers/Concerns', 'Session', 'Foo']);
+    assert.strictEqual(stateParentLevel({}), 2);
+    assert.strictEqual(stateParentLevel({ level: 4 }), 3);
+  });
+
+  describe('resolveStateSection', () => {
+    const nested = doc('## Decisions', '', '- d', '', '#### Deep', '', '- e', '', '### Next', '', 'n', '',
+      '## Session', '', 's', '', '### Sub', '', 'u', '', '## End');
+    for (const [name, text, target, expected] of [
+      ['a list section runs over a level-4 heading and ends at level 3', nested, decisions,
+        ['Decisions', 2, '\n- d\n\n#### Deep\n\n- e\n\n']],
+      ['the session section keeps its level-3 child', nested, session, ['Session', 2, '\ns\n\n### Sub\n\nu\n\n']],
+      ['a named section keeps its child', nested, { heading: 'Session' }, ['Session', 2, '\ns\n\n### Sub\n\nu\n\n']],
+      ['Session Continuity stands in for Session', doc('## Session Continuity', '', 'c'), session,
+        ['Session Continuity', 2, '\nc\n']],
+      ['Session wins over an earlier Session Continuity',
+        doc('## Session Continuity', '', 'c', '', '## Session', '', 's'), session, ['Session', 2, '\ns\n']],
+      ['inner whitespace counts without `within`', doc('## Risk  Register', '', 'r'), { heading: 'Risk Register' }, null],
+      ['outer whitespace and case do not', doc('## Risk Register', '', 'r'), { heading: '  risk register ' },
+        ['Risk Register', 2, '\nr\n']],
+      ['inner whitespace does not count with `within`', doc('## My  Project', '', '### Risk  Register', '', 'r'),
+        { heading: 'risk register', within: 'my project' }, ['Risk  Register', 3, '\nr\n']],
+      ['a parent at another level is none', doc('### Project', '', '#### Risks', '', 'r'),
+        { heading: 'Risks', level: 3, within: 'Project' }, null],
+      ['a child under a later parent is none', doc('## Project', '', 'p', '', '## Other', '', '### Risks', '', 'r'),
+        { heading: 'Risks', level: 3, within: 'Project' }, null],
+      ['a level picks the heading of that level', doc('### Risks', '', 'a', '', '## Risks', '', 'b'),
+        { heading: 'Risks', level: 2 }, ['Risks', 2, '\nb\n']],
+      ['no level takes the first heading', doc('### Risks', '', 'a', '', '## Risks', '', 'b'),
+        { heading: 'Risks' }, ['Risks', 3, '\na\n\n']],
+      ['a list heading at level 1 is none', doc('# Decisions', '', 'x'), decisions, null],
+      ['a list heading at level 3', doc('### Decisions Made', '', 'x'), decisions, ['Decisions Made', 3, '\nx\n']],
+    ]) {
+      test(name, () => {
+        const span = resolveStateSection(text, target);
+        assert.deepStrictEqual(span && [span.heading, span.level, text.slice(span.bodyStart, span.end)], expected);
+        if (span) assert.strictEqual(text.slice(span.start, span.bodyStart), `${'#'.repeat(span.level)} ${span.heading}\n`);
+      });
+    }
+  });
+
+  describe('resolveStateParent', () => {
+    const text = doc('## Road  Map', '', 'a', '', '### Risks', '', 'b', '', '## Next', '', '### road map', '', 'c');
+    for (const [name, target, expected] of [
+      ['one level above the section, inner whitespace does not count', { heading: 'Risks', level: 3, within: ' road map ' },
+        ['Road  Map', 2, '\na\n\n### Risks\n\nb\n\n']],
+      ['no level stands for level 3', { heading: 'Risks', within: 'Road Map' }, ['Road  Map', 2, '\na\n\n### Risks\n\nb\n\n']],
+      ['a parent at the level asked for', { heading: 'Risks', level: 4, within: 'Road Map' }, ['road map', 3, '\nc\n']],
+      ['a missing parent', { heading: 'Risks', level: 3, within: 'Plan' }, null],
+      ['no parent named', { heading: 'Risks', level: 3 }, null],
+      ['a list section has none', decisions, null],
+    ]) {
+      test(name, () => {
+        const span = resolveStateParent(text, target);
+        assert.deepStrictEqual(span && [span.heading, span.level, text.slice(span.bodyStart, span.end)], expected);
+      });
+    }
+  });
+
+  describe('stripPlaceholderLines', () => {
+    // `null`: the body stays as it is.
+    for (const [body, expected] of [
+      ['* a\n\nNone', null], ['+ a\n\nNone', null], ['1. a\n\nNone', null], ['2) a\n\nNone', null], ['  - a\n\nNone', null],
+      ['-a\n\nNone', '-a\n'],
+      ['None\n\n### C\n\n- a', '\n### C\n\n- a'], ['None\n### C', '### C'],
+      ['text\nNone', null], ['None\ntext', null], ['Text\n\nNone\n\nMore', 'Text\n\n\nMore'],
+      ['A\n\nNone\n\nNone', 'A\n\n'], ['Text.\n\n_None._', 'Text.\n'],
+      ['**Q:**\n\nNone', null], ['Q?\n\nNone', null], ['Q?\n\nNone yet.', 'Q?\n'], ['Q:\n\n(None yet)', 'Q:\n'],
+      ['<!-- - a -->\n\nNone', '<!-- - a -->\n'],
+    ]) {
+      test(`${JSON.stringify(body)} ${expected === null ? 'stays' : `-> ${JSON.stringify(expected)}`}`, () => {
+        assert.strictEqual(stripPlaceholderLines(body), expected ?? body);
+      });
+    }
+  });
+
+  const nothingDone = (content, field, reason, data = {}) => ({ content, updated: [], skipped: [{ field, reason }], data });
+
+  describe('appendStateEntry', () => {
+    const append = (content, target, entry, more = {}) => appendStateEntry(content, { op: 'append-entry', target, entry, ...more });
+    const added = (content, updated, lines, data = {}, more = {}) =>
+      ({ content, updated, skipped: [], data, entry: { lines, by: lines[0] }, ...more });
+    const risks = { heading: 'Risks', level: 3, within: 'Project' };
+    for (const [name, before, target, entry, more, expected] of [
+      ['an entry of two lines, between frontmatter and a later section',
+        FM + doc('# S', '', '## Decisions', '', '- old', ...NOTES), decisions, '- new\n  more', {},
+        added(FM + doc('# S', '', '## Decisions', '', '- old', '- new', '  more', ...NOTES), ['Decisions'], ['- new', '  more'])],
+      ['a placeholder before a later section', doc('## Blockers', '', 'None yet.', ...NOTES), blockers, '- n', {},
+        added(doc('## Blockers', '', '- n', ...NOTES), ['Blockers'], ['- n'])],
+      ['a duplicate, not asked to skip it', doc('## Decisions', '', '- a'), decisions, '- a', {},
+        added(doc('## Decisions', '', '- a', '- a'), ['Decisions'], ['- a'])],
+      ['a new entry, asked to skip a duplicate', doc('## Decisions', '', '- a'), decisions, '- b', { ifPresent: 'skip' },
+        added(doc('## Decisions', '', '- a', '- b'), ['Decisions'], ['- b'])],
+      ['the same line in another section is no duplicate', doc('## Decisions', '', '- a', '', '## Notes', '', '- b'), decisions,
+        '- b', { ifPresent: 'skip' },
+        added(doc('## Decisions', '', '- a', '- b', '', '## Notes', '', '- b'), ['Decisions'], ['- b'])],
+      ['a named section is created at level 2', doc('# S'), { heading: 'Risks' }, '- r', { create: true },
+        added(doc('# S', '', '## Risks', '', '- r'), ['Risks'], ['- r'], { created: true })],
+      ['a subsection goes to the end of its parent, before the next section', FM + doc('## Project', '', 'Text', ...NOTES),
+        risks, '- r\n  s', { create: true },
+        added(FM + doc('## Project', '', 'Text', '', '### Risks', '', '- r', '  s', ...NOTES), ['Risks'], ['- r', '  s'],
+          { subsectionCreated: true })],
+      ['a subsection of an empty parent', doc('## Project', ...NOTES), risks, '- r', { create: true },
+        added(doc('## Project', '### Risks', '', '- r', ...NOTES), ['Risks'], ['- r'], { subsectionCreated: true })],
+      ['no section, by name', doc('# S'), { heading: 'Risks' }, '- r', {}, nothingDone(doc('# S'), 'Risks', 'no_section')],
+      ['no section, session', doc('# S'), session, '- r', {}, nothingDone(doc('# S'), 'Session', 'no_section')],
+      ['no section, blockers', doc('# S'), blockers, '- r', {}, nothingDone(doc('# S'), 'Blockers/Concerns', 'no_section')],
+      ['into a fence that never closes -> unreadable', doc('## Decisions', '', '```', 'x'), decisions, '- n', {},
+        added(doc('## Decisions', '', '```', 'x', '- n'), ['Decisions'], ['- n'], {}, { unreadable: true })],
+      ['a new section behind such a fence -> unreadable', doc('# S', '', '```', 'x'), decisions, '- n', { create: true },
+        added(doc('# S', '', '```', 'x', '', '## Decisions', '', '- n'), [], ['- n'], { created: true }, { unreadable: true })],
+      ['such a fence only in a later section -> readable', doc('## Decisions', '', '- a', '', '## Notes', '', '```', 'x'),
+        decisions, '- n', {},
+        added(doc('## Decisions', '', '- a', '- n', '', '## Notes', '', '```', 'x'), ['Decisions'], ['- n'])],
+      ['after a closed fence -> readable', doc('## Decisions', '', '```', 'x', '```'), decisions, '- n', {},
+        added(doc('## Decisions', '', '```', 'x', '```', '- n'), ['Decisions'], ['- n'])],
+    ]) {
+      test(name, () => assert.deepStrictEqual(append(before, target, entry, more), expected));
+    }
+
+    test('a CRLF entry is reported line by line, without the CR', () => {
+      assert.deepStrictEqual(append(doc('## Decisions', '', '- old'), decisions, '- new\r\n  more').entry,
+        { lines: ['- new', '  more'], by: '- new' });
+    });
+  });
+
+  describe('removeStateEntries', () => {
+    const remove = (content, target, containing) => removeStateEntries(content, { op: 'remove-entries', target, containing });
+    const removed = (content, heading) => ({ content, updated: [heading], skipped: [], data: { sectionFound: true, matched: true } });
+    // `after` null: nothing matches, and the file stays.
+    for (const [name, before, containing, after] of [
+      ['the entry in the middle', ['- a', '- foo', '- b'], 'foo', ['- a', '- b']],
+      ['the only entry leaves None', ['- foo'], 'foo', ['None']],
+      ['a pasted bullet and other letter case', ['- Foo bar', '- b'], '- foo BAR', ['- b']],
+      ['a pasted bullet of another kind, padded', ['- foo', '- b'], '*  foo ', ['- b']],
+      ['every bullet kind, every match', ['* foo 1', '- b', '+ foo 2'], 'foo', ['- b']],
+      ['an empty text matches nothing', ['- a'], '', null],
+      ['a bare bullet matches nothing', ['- a'], '- ', null],
+      ['a text below the first line matches nothing', ['- a', '  foo', '- b'], 'foo', null],
+      ['a nested entry is part of the entry above', ['- a', '  - foo', '- b'], 'foo', null],
+      ['a thematic break is no entry', ['- - -', '- b'], '- -', null],
+      ['nested lines and a fence go along', ['- foo', '  - kid', '  ```', '  - in', '  ```', '- b'], 'foo', ['- b']],
+      ['an unindented line directly below goes along', ['- foo', 'lazy', '- b'], 'foo', ['- b']],
+      ['an indented line after a blank goes along', ['- foo', '', '  more', '- b'], 'foo', ['- b']],
+      ['an unindented line after a blank stays', ['- foo', '', 'para', '- b'], 'foo', ['', 'para', '- b']],
+      ['an indented mark that never closes goes along', ['- foo', '  <!-- x', '- b'], 'foo', ['- b']],
+      ['a closed comment indented under it goes along', ['- foo', '  <!--', '  - in', '  -->', '- b'], 'foo', ['- b']],
+      ['a closed comment at its own indent stays', ['- foo', '<!--', '- in', '-->', '- b'], 'foo', ['<!--', '- in', '-->', '- b']],
+      ['an open mark at its own indent stays', ['- foo', '<!-- x', '- b'], 'foo', ['<!-- x', '- b']],
+      ['an indented mark with a close behind a heading stays', ['- foo', '  <!-- x', '', '#### H', '', '-->', '- b'], 'foo',
+        ['  <!-- x', '', '#### H', '', '-->', '- b']],
+      ['a close mark alone ends it', ['- foo', '-->', '- b'], 'foo', ['-->', '- b']],
+      ['an indented quote goes along', ['- foo', '  > quoted', '- b'], 'foo', ['- b']],
+      ['a thematic break ends it', ['- foo', '---', '- b'], 'foo', ['---', '- b']],
+      ['a list from 1 ends it and is an entry', ['- foo', '1. one'], 'foo', ['1. one']],
+      ['a heading ends it', ['- foo', '#### Sub', '', '- s'], 'foo', ['#### Sub', '', '- s']],
+      ['a placeholder goes on over an indented line', ['- none yet', '  foo', '- b'], 'none yet', ['- b']],
+      ['a placeholder that went on takes nested entries', ['- none yet', '  foo', '  - kid', '- b'], 'none yet', ['- b']],
+      ['a placeholder does not go on over an unindented line', ['- none yet', 'foo', '- b'], 'none yet', ['foo', '- b']],
+      ['a placeholder ends at a blank line', ['- none', '', '  foo', '- b'], 'none', ['', '  foo', '- b']],
+      ['a quote is parted from the entry above', ['- a', '- foo', '> q'], 'foo', ['- a', '', '> q']],
+      ['a quote after a fence that went too', ['- a', '- foo', '  ```', '  x', '  ```', '> q'], 'foo', ['- a', '', '> q']],
+      ['text after a fence that went is parted from the entry above', ['- a', '- foo', '  ```', '  x', '  ```', 'para'], 'foo',
+        ['- a', '', 'para']],
+      ['an open mark is parted from the entry above', ['- a', '- foo', '<!-- x'], 'foo', ['- a', '', '<!-- x']],
+      ['an entry needs no parting', ['- a', '- foo', '  ```', '  x', '  ```', '- b'], 'foo', ['- a', '- b']],
+      ['a table with a row counts as an entry', ['- foo', '', '| A |', '|---|', '| 1 |'], 'foo', ['', '| A |', '|---|', '| 1 |']],
+      ['a table without a row does not', ['- foo', '', '| A |', '|---|'], 'foo', ['', '| A |', '|---|', '', 'None']],
+      ['a numbered item counts as an entry', ['- foo', '', '2. two'], 'foo', ['', '2. two']],
+      ['a thematic break does not', ['- foo', '', '- - -'], 'foo', ['', '- - -', '', 'None']],
+      ['None that is there already is not repeated', ['None', '', '- foo'], 'foo', ['None', '']],
+      ['None comes after a description', ['About.', '', '- foo'], 'foo', ['About.', '', 'None']],
+      ['an entry under a child heading counts', ['- foo', '', '#### Sub', '', '- s'], 'foo', ['', '#### Sub', '', '- s']],
+      ['None comes before a child heading', ['- foo', '', '#### Sub', '', 'text'], 'foo', ['None', '', '#### Sub', '', 'text']],
+    ]) {
+      test(name, () => {
+        const content = FM + doc('## Blockers', '', ...before, ...NOTES);
+        assert.deepStrictEqual(remove(content, blockers, containing), after === null
+          ? nothingDone(content, 'Blockers/Concerns', 'no_match', { sectionFound: true, matched: false })
+          : removed(FM + doc('## Blockers', '', ...after, ...NOTES), 'Blockers'));
+      });
+    }
+
+    test('no None is written into a fence that never closes', () => {
+      assert.deepStrictEqual(remove(doc('## Blockers', '', '- foo', '', '```', 'x'), blockers, 'foo'),
+        removed(doc('## Blockers', '', '', '```', 'x'), 'Blockers'));
+    });
+
+    test('a section given by its heading that is missing', () => {
+      assert.deepStrictEqual(remove(doc('# S'), { heading: 'Risks' }, 'foo'),
+        nothingDone(doc('# S'), 'Risks', 'no_section', { sectionFound: false, matched: false }));
+    });
+
+    test('property: exactly the matching entries go, the text around the section stays, and a second run finds nothing', () => {
+      const own = fc.constantFrom([], ['  more'], ['  - foo kid'], ['  ```', '  - foo', '  ```']);
+      const entries = fc.array(fc.record({ match: fc.boolean(), own }), { minLength: 1, maxLength: 6 });
+      const around = fc.record({ head: fc.constantFrom('', FM, '# S\n\n', `${FM}## Decisions\n\n- foo\n\n`), tail: fc.constantFrom('', '\n## Notes\n\n- foo\n') });
+      fc.assert(fc.property(entries, around, (list, { head, tail }) => {
+        const lines = (e, i) => [`- ${e.match ? 'foo' : 'keep'} ${i}`, ...e.own];
+        const kept = list.flatMap((e, i) => (e.match ? [] : lines(e, i)));
+        const whole = (body) => head + doc('## Blockers', '', ...body) + tail;
+        const first = remove(whole(list.flatMap(lines)), blockers, 'foo');
+        assert.strictEqual(first.content, whole(kept.length > 0 ? kept : ['None']));
+        assert.strictEqual(first.data.matched, list.some((e) => e.match));
+        assert.strictEqual(remove(first.content, blockers, 'foo').data.matched, false);
+      }));
+    });
+  });
+
+  describe('insertStateTableRow', () => {
+    const COLUMNS = ['Phase', 'Note'];
+    const HEAD = ['| Phase | Note |', '|---|---|'];
+    const NEW_TABLE = ['| Phase | Note |', '|-------|------|', '| 2 | new |'];
+    const insert = (content, more = {}) => insertStateTableRow(content,
+      { op: 'insert-table-row', target: decisions, columns: COLUMNS, cells: ['2', 'new'], ...more });
+    const added = (content, updated, lines, data = {}, more = {}) =>
+      ({ content, updated, skipped: [], data, entry: { lines, by: lines[lines.length - 1] }, ...more });
+    const section = (...lines) => FM + doc('## Decisions', '', ...lines, ...NOTES);
+
+    for (const [name, before, after] of [
+      ['after the last row, before a later section', [...HEAD, '| 1 | a |'], [...HEAD, '| 1 | a |', '| 2 | new |']],
+      ['after ragged rows, before the text below', [...HEAD, '| 1 | a |', '| 2 |', '| 3 | c | d |', '', 'tail'],
+        [...HEAD, '| 1 | a |', '| 2 |', '| 3 | c | d |', '| 2 | new |', '', 'tail']],
+      ['into the second table, the one with these columns', ['| X | Y |', '|---|---|', '| 9 | 9 |', '', ...HEAD, '| 1 | a |'],
+        ['| X | Y |', '|---|---|', '| 9 | 9 |', '', ...HEAD, '| 1 | a |', '| 2 | new |']],
+      ['other case and padding in the header', ['|  PHASE | note |', '| :-- | --: |', '| 1 | a |'],
+        ['|  PHASE | note |', '| :-- | --: |', '| 1 | a |', '| 2 | new |']],
+      ['an empty table', HEAD, [...HEAD, '| 2 | new |']],
+      ['an empty table with None directly below', [...HEAD, 'None'], [...HEAD, '| 2 | new |']],
+      ['an empty table with other text below keeps it', [...HEAD, '', 'Some text'], [...HEAD, '| 2 | new |', '', 'Some text']],
+      ['None below a table with rows stays', [...HEAD, '| 1 | a |', '', 'None'], [...HEAD, '| 1 | a |', '| 2 | new |', '', 'None']],
+    ]) {
+      test(name, () => assert.deepStrictEqual(insert(section(...before)), added(section(...after), ['Decisions'], ['| 2 | new |'])));
+    }
+
+    // Not a table of these columns: a new one is added below, and the old lines stay.
+    for (const [name, lines] of [
+      ['one column more', ['| Phase | Note | Z |', '|---|---|---|']],
+      ['another column name', ['| Phase | Other |', '|---|---|']],
+      ['a header without a delimiter row', ['| Phase | Note |', '| 1 | a |']],
+      ['a delimiter row of another width', ['| Phase | Note |', '|---|']],
+    ]) {
+      test(`a new table beside ${name}`, () => {
+        const result = insert(section(...lines));
+        assert.deepStrictEqual(result, added(section(...lines, ...NEW_TABLE, ''), ['Decisions'], NEW_TABLE));
+      });
+    }
+
+    test('a new table with a title reports the title as added', () => {
+      assert.deepStrictEqual(insert(section('Intro'), { title: 'Log' }),
+        added(section('Intro', 'Log', '', ...NEW_TABLE, ''), ['Decisions'], ['Log', ...NEW_TABLE]));
+    });
+
+    test('a new table takes the CRLF of its section', () => {
+      const crlf = (...lines) => doc(...lines).replace(/\n/g, '\r\n');
+      assert.strictEqual(insert(crlf('## Decisions', '', 'Intro', '', '## Notes')).content,
+        crlf('## Decisions', '', 'Intro', ...NEW_TABLE, '', '', '## Notes'));
+    });
+
+    test('line breaks in a cell become spaces', () => {
+      const result = insert(section(...HEAD), { cells: ['2', 'a\nb\u2028c\rd'] });
+      assert.deepStrictEqual(result, added(section(...HEAD, '| 2 | a b c d |'), ['Decisions'], ['| 2 | a b c d |']));
+    });
+
+    test('a missing section is created under its name, or reported', () => {
+      for (const [target, name] of [[{ heading: 'Log' }, 'Log'], [blockers, 'Blockers/Concerns']]) {
+        assert.deepStrictEqual(insert(doc('# S'), { target, create: true }),
+          added(doc('# S', '', `## ${name}`, '', ...NEW_TABLE), [name], NEW_TABLE, { created: true }));
+        assert.deepStrictEqual(insert(doc('# S'), { target }), nothingDone(doc('# S'), name, 'no_section'));
+      }
+    });
+
+    test('a table behind a fence that never closes is unreadable, a row before one is not', () => {
+      assert.deepStrictEqual(insert(doc('# S', '', '```', 'x'), { create: true }),
+        added(doc('# S', '', '```', 'x', '', '## Decisions', '', ...NEW_TABLE), [], NEW_TABLE, { created: true }, { unreadable: true }));
+      assert.deepStrictEqual(insert(doc('## Decisions', '', '```', 'x')),
+        added(doc('## Decisions', '', '```', 'x', ...NEW_TABLE, ''), ['Decisions'], NEW_TABLE, {}, { unreadable: true }));
+      assert.deepStrictEqual(insert(doc('## Decisions', '', ...HEAD, '| 1 | a |', '', '```', 'x')),
+        added(doc('## Decisions', '', ...HEAD, '| 1 | a |', '| 2 | new |', '', '```', 'x'), ['Decisions'], ['| 2 | new |']));
+    });
+  });
+
+  describe('a missing section is created where the next call finds it (#7896, #7899)', () => {
+    const ENTRY = { text: ['- r'], again: ['- r', '- r'], by: '- r',
+      run: (content, target) => appendStateEntry(content, { op: 'append-entry', target, entry: '- r', create: true }) };
+    const TABLE = { text: ['| A |', '|---|', '| 1 |'], again: ['| A |', '|---|', '| 1 |', '| 1 |'], by: '| 1 |',
+      run: (content, target) => insertStateTableRow(content,
+        { op: 'insert-table-row', target, columns: ['A'], cells: ['1'], create: true }) };
+    const withParent = FM + doc('# S', '', '## Project', '', 'Text', ...NOTES);
+    const inParent = (heading) => (text) => FM + doc('# S', '', '## Project', '', 'Text', '', heading, '', ...text, ...NOTES);
+    const atEnd = (...headings) => (text) => withParent + doc('', ...headings.flatMap((h) => [h, '']), ...text);
+    const risks = (more) => ({ heading: 'Risks', ...more });
+
+    for (const [kind, { text, again, by, run }] of [['an entry', ENTRY], ['a table row', TABLE]]) {
+      for (const [name, before, target, after, data] of [
+        ['a parent that exists, no level', withParent, risks({ within: 'Project' }), inParent('### Risks'), { subsectionCreated: true }],
+        ['a parent that exists, level 3', withParent, risks({ within: 'Project', level: 3 }), inParent('### Risks'), { subsectionCreated: true }],
+        ['a parent that is missing, no level', withParent, risks({ within: 'Plan' }), atEnd('## Plan', '### Risks'),
+          { created: true, subsectionCreated: true }],
+        ['a parent that is missing, level 2', withParent, risks({ within: 'Plan', level: 2 }), atEnd('# Plan', '## Risks'),
+          { created: true, subsectionCreated: true }],
+        ['a parent of that name at another level, level 4', withParent, risks({ within: 'Project', level: 4 }),
+          atEnd('### Project', '#### Risks'), { created: true, subsectionCreated: true }],
+        ['a parent on the last line, without a final line break', '# S\n\n## Project', risks({ within: 'Project' }),
+          (body) => doc('# S', '', '## Project', '### Risks', '', ...body), { subsectionCreated: true }],
+        ['a parent written with other inner whitespace', doc('## Road  Map', '', 'Text', ...NOTES), risks({ within: 'Road Map' }),
+          (body) => doc('## Road  Map', '', 'Text', '', '### Risks', '', ...body, ...NOTES), { subsectionCreated: true }],
+        ['no parent, no level', withParent, risks(), atEnd('## Risks'), { created: true }],
+        ...[1, 2, 3, 6].map((level) => [`no parent, level ${level}`, withParent, risks({ level }),
+          atEnd(`${'#'.repeat(level)} Risks`), { created: true }]),
+      ]) {
+        test(`${kind}: ${name}`, () => {
+          const first = run(before, target);
+          assert.deepStrictEqual(first,
+            { content: after(text), updated: ['Risks'], skipped: [], data, entry: { lines: text, by } });
+          assert.strictEqual(run(first.content, target).content, after(again));
+        });
+      }
+    }
+
+    test('a target at level 1 with a parent creates nothing', () => {
+      for (const { run } of [ENTRY, TABLE]) {
+        assert.deepStrictEqual(run(withParent, risks({ within: 'Project', level: 1 })), nothingDone(withParent, 'Risks', 'no_section'));
+      }
+    });
+
+    test('the text of an entry is written as it is, CRLF included', () => {
+      for (const more of [{}, { within: 'Project' }, { within: 'Plan' }]) {
+        const { content, entry } = appendStateEntry(withParent,
+          { op: 'append-entry', target: risks(more), entry: '- r\r\n  s', create: true });
+        assert.ok(content.includes('Risks\n\n- r\r\n  s\n'), JSON.stringify(content));
+        assert.deepStrictEqual(entry, { lines: ['- r', '  s'], by: '- r' });
+      }
+    });
+
+    test('property: a created section is found again, and the text that was there stays', () => {
+      const place = fc.oneof(
+        fc.record({ level: fc.constantFrom(undefined, 1, 2, 3, 4, 5, 6) }),
+        fc.record({ within: fc.constantFrom('Project', 'Notes', 'Plan', 'Road Map'), level: fc.constantFrom(undefined, 2, 3, 4, 5, 6) }),
+      );
+      const before = fc.constantFrom('', FM, '# S\n', withParent, doc('### Project', '', 'Text', '', '### Notes'),
+        '# S\n\n## Project', `${FM}### Notes`, doc('## Road  Map', '', 'Text', '', '## Project'));
+      fc.assert(fc.property(fc.constantFrom(ENTRY, TABLE), before, place, ({ text, again, run }, content, more) => {
+        const target = risks(more);
+        const first = run(content, target);
+        assert.deepStrictEqual(first.updated, ['Risks']);
+        assert.strictEqual(resolveStateSection(first.content.slice(content.startsWith(FM) ? FM.length : 0), target).level,
+          more.level ?? (more.within === undefined ? 2 : 3));
+        const kept = content.split('\n').filter((line) => line !== '');
+        assert.deepStrictEqual(first.content.split('\n').filter((line) => kept.includes(line)).slice(0, kept.length).sort(), [...kept].sort());
+        assert.strictEqual(run(first.content, target).content, first.content.replace(text.join('\n'), again.join('\n')));
+      }));
+    });
+  });
+
+  describe('isStateTemplateDefault', () => {
+    test('the Status list, handler values and older ones', () => {
+      assert.deepStrictEqual(KNOWN_TEMPLATE_DEFAULTS.Status, [
+        'Ready to execute', 'Phase complete — ready for verification', 'Ready to plan', 'Defining requirements', 'Planning complete',
+        'Executing', 'In progress', 'Planning', 'Verifying', 'Completed', 'Done', 'Active', 'Paused', 'unknown',
+      ]);
+    });
+
+    for (const [field, value, expected] of [
+      ['Status', ' Executing ', true], ['STATUS', 'paused', true], ['Resume File', ' none ', true],
+      ['Status', 'Executing phase AUTH', true], ['Status', 'Planning Phase 11-01', true],
+      ['Status', 'Verifying Phase 11-01', true], ['Status', 'Phase AB-29 complete', true],
+      // A plain number may be followed by more text; another id may not.
+      ['Status', 'Executing Phase 5 now', true], ['Status', 'Executing Phase X now', false],
+      ['Status', 'Planning Phase 5 now', true], ['Status', 'Verifying Phase 5 now', true],
+      ['Status', 'Phase 3 complete, late', true], ['Status', 'Phase complete — x', true],
+      ['Status', 'The Phase complete', false], ['Status', 'Now Executing Phase 5', false],
+      ['Status', 'Complete', true], ['Status', 'Complete✓', true], ['Status', 'complete ✅ ', true],
+      ['Status', 'Complete ☑', true], ['Status', 'Complete ✔', true], ['Status', 'Complete ✗', false], ['Status', 'Not Complete', false],
+      ['Status', false, false], ['Status', 0, false],
+      ['Last Activity', ' 2026-12-29 ', true], ['Last Activity', '2026-12-29 - prose', false],
+      ['Last Activity', 'x2026-12-29', false], ['Last Activity', '2026-12-2', false], ['Last Activity', 'Executing Phase 5', false],
+      ['Resume File', '2026-12-29', false], ['Resume File', 'Executing Phase 5', false], ['Phase', 'Executing', false],
+    ]) {
+      test(`${field}: ${JSON.stringify(value)} -> ${expected}`, () => {
+        assert.strictEqual(isStateTemplateDefault(field, value), expected);
+      });
+    }
+  });
 });

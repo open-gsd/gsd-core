@@ -28,6 +28,7 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // #2322: reuse the existing pure path-containment seam (ADR-1239 Phase C-2)
 // instead of hand-rolling a new traversal check for capability skill stems.
 import { isPathConfined } from './external-descriptor-trust.cjs';
+import { nameInstalledLaunchers } from './launcher-text.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -35,7 +36,7 @@ import conversionModule = require('./runtime-artifact-conversion.cjs');
 const {
   applyAgentPathRewrites: _applyAgentPathRewrites,
   processAttribution: _processAttribution,
-  normalizeAgentBodyForRuntime: _normalizeAgentBodyForRuntime,
+  rewriteCommandForms: _rewriteCommandForms,
   readGsdCommandNames: _readGsdCommandNames,
   deriveAgentName: _deriveAgentName,
   applyAgentFrontmatterExtensions: _applyAgentFrontmatterExtensions,
@@ -45,7 +46,7 @@ const {
   _shieldAgentConverterPrefix: (content: string, runtime: string, pathPrefix: string, convert: (shielded: string) => string) => string;
   applyAgentPathRewrites: (content: string, runtime: string, pathPrefix: string) => string;
   processAttribution: (content: string, attribution: string | null | undefined) => string;
-  normalizeAgentBodyForRuntime: (content: string, runtime: string, cmdNames: string[]) => string;
+  rewriteCommandForms: (content: string, runtime: string, cmdNames: string[]) => string;
   readGsdCommandNames: () => string[];
   // #2875 Part 2: single-sourced agent-name derivation + the frontmatter-
   // extensions step (effort/disallowedTools injection), driven by the
@@ -160,8 +161,11 @@ function parseRequires(content: string): string[] {
  * real agent files. Returns all unique `gsd-*` stems found in the body.
  *
  * The caller is responsible for filtering by which agents actually exist —
- * this function returns all syntactically valid `gsd-*` matches.
+ * this function returns all syntactically valid `gsd-*` matches, except the
+ * package and CLI names: a text that names a GSD launcher or package by these
+ * names spawns no agent (#7417).
  */
+const NOT_AGENT_NAMES = new Set(['gsd-core', 'gsd-tools']);
 function parseCallsAgents(content: string): string[] {
   // Match word-boundary gsd-<stem> patterns; stems are lowercase letters and hyphens.
   // We use a regex that matches `gsd-` followed by one or more lowercase-alpha-or-hyphen chars.
@@ -169,7 +173,7 @@ function parseCallsAgents(content: string): string[] {
   const matches = content.match(/\bgsd-[a-z][a-z-]*/g);
   if (!matches) return [];
   // Deduplicate
-  return [...new Set(matches)];
+  return [...new Set(matches)].filter((name) => !NOT_AGENT_NAMES.has(name));
 }
 
 /**
@@ -1074,7 +1078,7 @@ function embedAgentReferences(content: string, agentPath: string, refsBase: stri
  *   5. applyAgentFrontmatterExtensions (#2875 Part 2: effort/disallowedTools,
  *      gated by hostBehaviors.agentFrontmatterExtensions — no-op for a runtime
  *      that declares nothing, e.g. every non-Claude runtime today)
- *   6. normalizeAgentBodyForRuntime (colon→hyphen refs; no-op for trivial group)
+ *   (rewriteCommandForms runs between 3 and 4)
  * When `agentCtx` is absent, only global `agent_tools` augmentation and the
  * converter run; other cross-cutting remains absent for backward compatibility.
  *
@@ -1099,6 +1103,7 @@ function stageAgentsForRuntimeWithConverter(
   isGlobal = false,
   agentCtx?: AgentCtx,
   excludeSuffixes?: readonly string[],
+  launchersNamedLater = false,
 ): string {
   if (!installFs().existsSync(srcAgentsDir)) return srcAgentsDir;
 
@@ -1169,6 +1174,8 @@ function stageAgentsForRuntimeWithConverter(
         content = _processAttribution(content, agentCtx.attribution);
         // Step 3: validated canonical grants, before host conversion.
         content = _appendAgentTools(content, grants);
+        // Command forms, before the converter so none of its own rewrites sees `/gsd:<cmd>` (#6054).
+        content = _rewriteCommandForms(content, agentCtx.runtime, cmdNames);
         // Step 4: converter (runtime-specific frontmatter/body transform)
         // #5715: the converter runs after the prefix pass above; shield the emitted prefix
         // from it, except where the runtime declares no path rewrite (nothing was emitted).
@@ -1176,8 +1183,10 @@ function stageAgentsForRuntimeWithConverter(
         // Step 5: frontmatter extensions (effort/disallowedTools; no-op unless
         // the runtime declares hostBehaviors.agentFrontmatterExtensions)
         content = _applyAgentFrontmatterExtensions(content, { runtime: agentCtx.runtime, agentName, targetDir: agentCtx.targetDir });
-        // Step 6: normalize colon→hyphen refs (no-op for trivial group)
-        content = _normalizeAgentBodyForRuntime(content, agentCtx.runtime, cmdNames);
+        // Step 6 (#7875): after every path rule, name the launchers of this install.
+        // A kind that gets a further path rewrite after staging names them there: a path rule would
+        // match inside a launcher path whose folder is escaped.
+        if (!launchersNamedLater) content = nameInstalledLaunchers(content, agentCtx.runtime, agentCtx.pathPrefix, isGlobal);
       } else {
         content = _appendAgentTools(content, grants);
         content = converter(content, isGlobal);

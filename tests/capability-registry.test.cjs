@@ -4346,11 +4346,12 @@ describe('ADR-1016 phase 5a: closed-vocab set exports', () => {
     assert.strictEqual(VALID_CONFIG_HOME_KINDS.size, 5, 'VALID_CONFIG_HOME_KINDS must have exactly 5 members');
   });
 
-  test('VALID_COMMAND_STYLES has exactly 2 values', () => {
+  test('VALID_COMMAND_STYLES has exactly 3 values', () => {
     assert.ok(VALID_COMMAND_STYLES instanceof Set);
     assert.ok(VALID_COMMAND_STYLES.has('slash-hyphen'));
     assert.ok(VALID_COMMAND_STYLES.has('shell-var'));
-    assert.strictEqual(VALID_COMMAND_STYLES.size, 2);
+    assert.ok(VALID_COMMAND_STYLES.has('skill-slash'));
+    assert.strictEqual(VALID_COMMAND_STYLES.size, 3);
   });
 
   test('VALID_HOOKS_SURFACES has exactly 9 values', () => {
@@ -6312,8 +6313,7 @@ const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
  * between the ```bash / ```sh / ```shell fence markers.
  */
 function extractShellBlocks(content) {
-  // #4489: CRLF-safe split (mirrors src/text-lines.cts's splitLines() and the
-  // fixed sibling copy in tests/runtime-launcher-parity.test.cjs:221) — a bare
+  // #4489: CRLF-safe split (mirrors src/text-lines.cts's splitLines()) — a bare
   // '\n' split leaves a trailing \r on every line on a CRLF checkout, which
   // reaches lineHasBareGsdTools' whitespace tokenizer below.
   const allLines = content.split(/\r?\n/);
@@ -6457,7 +6457,7 @@ describe('bug #1041: agent files must not call bare gsd-tools (all-runtime resol
       violations,
       [],
       'Bare `gsd-tools` invocations found in agent shell blocks. ' +
-        'Inject the runtime-launcher preamble (_runtime-launcher.snippet.sh) and use `gsd_run` instead.\n' +
+        'Use `gsd_run` instead.\n' +
         violations.join('\n'),
     );
   });

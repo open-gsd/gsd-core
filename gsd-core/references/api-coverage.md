@@ -136,7 +136,7 @@ zero — the matrix is the durable subtraction record.
 
 ## Tuning
 
-- **Disable entirely:** set `workflow.api_coverage_gate: false` in
+- **Disable entirely:** the user sets `workflow.api_coverage_gate: false` in
   `.planning/config.json` (the gate unregisters from `verify:pre`).
 - **Widen the trigger vocabulary:** the detector accepts `--verbs` / `--nouns`
   overrides (see `capabilities/ai-integration/fragments/api-coverage-plan-pre.md`).
@@ -144,10 +144,12 @@ zero — the matrix is the durable subtraction record.
 
 ## Detector CLI
 
+Set `PHASE_SCOPE` and `API_COVERAGE_BIN` to the phase's scope text (single-quoted, each `'` written `'\''`) and the detector path below.
+
 ```bash
 echo "$PHASE_SCOPE" | node "$API_COVERAGE_BIN" --json
 # $API_COVERAGE_BIN = <gsd-core/bin>/lib/api-coverage.cjs, resolved from
-# $GSD_TOOLS or the PATH-resolved gsd_run launcher (symlinks followed)
+# the PATH-resolved gsd_run launcher (symlinks followed)
 # exit 0 = integration detected, 1 = none (real input, examined, no signal)
 # NO_INPUT = stdin was empty or whitespace-only (registry code — ADR-3889 Phase 3, #3907)
 # UNAVAILABLE = stdin read failed (registry code)

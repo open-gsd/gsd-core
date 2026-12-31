@@ -15,7 +15,6 @@ const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { configureOpencodePermissions } = require('../bin/install.js');
-const { PACKAGE_NAME } = require('../gsd-core/bin/lib/package-identity.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -38,6 +37,9 @@ describe('configureOpencodePermissions', () => {
 
   beforeEach(() => {
     configDir = createTempDir('gsd-opencode-');
+    // A global MCP entry is written only where the installed server file is (#7875).
+    fs.mkdirSync(path.join(configDir, 'gsd-core', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(configDir, 'gsd-core', 'bin', 'gsd-mcp-server.cjs'), '');
   });
 
   afterEach(() => {
@@ -45,19 +47,39 @@ describe('configureOpencodePermissions', () => {
     restoreEnv(originalEnv);
   });
 
-  test('does not crash or rewrite top-level string permissions', () => {
+  // #7517: a `permission` that takes no entries says nothing about the MCP registration, which still runs.
+  for (const [permission, warns] of [['allow', false], ['ask', true], [['a'], true]]) {
+    test(`keeps a top-level permission of ${JSON.stringify(permission)} and registers mcp.gsd`, (t) => {
+      const configPath = path.join(configDir, 'opencode.json');
+      fs.writeFileSync(configPath, JSON.stringify({ permission, skills: { paths: ['/tmp/skills'] } }, null, 2) + '\n');
+      process.env.OPENCODE_CONFIG_DIR = configDir;
+      const log = t.mock.method(console, 'log', () => {});
+
+      configureOpencodePermissions(true, configDir);
+
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      assert.deepStrictEqual(config.permission, permission);
+      assert.deepStrictEqual(config.skills, { paths: ['/tmp/skills'] });
+      assert.ok(config.mcp.gsd);
+      const warnings = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('"permission"'));
+      assert.strictEqual(warnings.length, warns ? 1 : 0, warnings.join('\n'));
+      if (typeof permission === 'string' && warns) assert.ok(warnings[0].includes(`"${permission}"`), warnings[0]);
+    });
+  }
+
+  // #7517: the warning goes to a terminal, so a long permission string is cut and its controls escaped.
+  test('cuts and escapes a long permission string in the warning', (t) => {
     const configPath = path.join(configDir, 'opencode.json');
-    const original = JSON.stringify({
-      $schema: 'https://opencode.ai/config.json',
-      permission: 'allow',
-      skills: { paths: ['/tmp/skills'] },
-    }, null, 2) + '\n';
-
-    fs.writeFileSync(configPath, original);
+    fs.writeFileSync(configPath, JSON.stringify({ permission: `\u001b[31m${'L'.repeat(3000)}` }));
     process.env.OPENCODE_CONFIG_DIR = configDir;
+    const log = t.mock.method(console, 'log', () => {});
 
-    assert.doesNotThrow(() => configureOpencodePermissions(true, configDir));
-    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), original);
+    configureOpencodePermissions(true, configDir);
+
+    const [warning, ...more] = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('"permission"'));
+    assert.deepStrictEqual(more, []);
+    assert.ok(warning.includes('\\x1b[31m'), warning);
+    assert.ok(warning.length < 200, String(warning.length));
   });
 
   test('adds path-specific read and external_directory permissions for object configs', () => {
@@ -82,11 +104,10 @@ describe('configureOpencodePermissions', () => {
     configureOpencodePermissions(true, configDir);
 
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    assert.deepEqual(config.mcp.gsd, {
-      type: 'local',
-      command: ['npx', '-y', '-p', PACKAGE_NAME, 'gsd-mcp-server', '--no-prompts'],
-      enabled: true,
-    });
+    const [runner, ...rest] = config.mcp.gsd.command;
+    assert.match(runner, /(^|\/)node(js)?(\.exe)?$/);
+    assert.deepEqual(rest, [`${configDir.replace(/\\/g, '/')}/gsd-core/bin/gsd-mcp-server.cjs`, '--no-prompts']);
+    assert.deepEqual({ ...config.mcp.gsd, command: [] }, { type: 'local', command: [], enabled: true });
   });
 
   test('does not clobber a user-defined mcp.gsd entry (#1682)', () => {
@@ -118,6 +139,7 @@ describe('configureOpencodePermissions', () => {
     // the wrong directory (or fail to find/produce opencode.json at all),
     // so this can only pass if the real, per-call configDir reaches
     // configureOpencodePermissions.
+    cleanup(path.join(configDir, 'gsd-core')); // the install lays it; an unrecorded server file stops it (#7875)
     const result = runNode(
       [INSTALL_SCRIPT, '--opencode', '--global', '--config-dir', configDir],
       { env: installerEnv(), timeoutMs: INSTALL_TIMEOUT_MS },

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { platformWriteSync } from './shell-command-projection.cjs';
+import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
 // ADR-4650 decision 6: lexical family — the key is validated before
 // `fs.mkdirSync` creates the store dir, so the candidate legitimately does
 // not exist yet at check time.
@@ -173,7 +173,7 @@ function putResearch(
     throw new Error('invalid research key');
   }
 
-  fs.mkdirSync(dir, { recursive: true });
+  platformEnsureDir(dir);
   platformWriteSync(containedFile, JSON.stringify(entry));
   return entry;
 }

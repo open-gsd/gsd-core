@@ -1000,10 +1000,8 @@ describe('verify codebase-drift — workflow config read from nested shape (#149
 // the initial drift check ran the bare PATH binary `gsd-tools verify codebase-drift`.
 // On a shim-only install (gsd-tools.cjs present, `gsd-tools` not on PATH) that exits
 // 127, `2>/dev/null` hides it, and the `|| echo` fallback marks the gate skipped —
-// so post-execution drift detection silently never runs. The fix resolves gsd-tools
-// through the runtime shim launcher (gsd_run), defining the canonical preamble once in
-// this always-run block so the file stays compliant with the single-preamble parity
-// invariant (the conditional auto-remap block reuses the launcher via shared shell scope).
+// so post-execution drift detection silently never runs. The fix calls the launcher
+// (gsd_run), which the host puts in every shell, in place of the bare binary.
 //
 // This file locks the source contract AND behaviorally proves the shim resolves: it runs
 // the exact shipped drift-check block against a shim-only topology and asserts the shim
@@ -1021,7 +1019,6 @@ const { cleanup, readFileNormalized } = require('./helpers.cjs');
 const GATE_MD = path.join(
   __dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'codebase-drift-gate.md',
 );
-const SNIPPET_FILE = path.join(__dirname, '..', 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh');
 
 // readFileNormalized() strips \r\n -> \n before bashBlock() slices a fence
 // out of the result and hands it to runHook('-c', ..., {interpreter:'bash'})
@@ -1055,7 +1052,7 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
     const content = readGate();
     assert.match(
       content,
-      /DRIFT=\$\(gsd_run verify codebase-drift 2>\/dev\/null\) && DRIFT_EXIT=0 \|\| DRIFT_EXIT=\$\?/,
+      /DRIFT=\$\(gsd_run verify codebase-drift \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} 2>\/dev\/null\) && DRIFT_EXIT=0 \|\| DRIFT_EXIT=\$\?/,
       'drift check must call `gsd_run verify codebase-drift` and capture its status (exit 69 keeps its payload; #5170)',
     );
     assert.doesNotMatch(
@@ -1074,42 +1071,17 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
     );
   });
 
-  test('exactly one canonical launcher preamble, in the drift-check block, before any launcher call (#619)', () => {
-    const content = readGate();
-    const snippet = readFileNormalized(SNIPPET_FILE).replace(/\n$/, '');
-
-    // Count canonical preamble occurrences across the whole file (parity: exactly one).
-    let count = 0;
-    let pos = 0;
-    for (;;) {
-      const idx = content.indexOf(snippet, pos);
-      if (idx === -1) break;
-      count++;
-      pos = idx + snippet.length;
-    }
-    assert.equal(count, 1, `expected exactly one canonical preamble; found ${count}`);
-
-    // The preamble must live in the first (drift-check) bash block, before the DRIFT call.
-    const block0 = bashBlock(content, 0);
-    assert.ok(block0.includes(snippet), 'the canonical preamble must be in the drift-check block');
-    assert.ok(
-      block0.indexOf(snippet) < block0.indexOf('gsd_run verify codebase-drift'),
-      'the preamble must precede the gsd_run drift call in the same block',
-    );
-
-    // The auto-remap block reuses gsd_run but must NOT carry its own preamble.
-    const content2 = content.slice(content.indexOf('AGENT_SKILLS_MAPPER'));
-    assert.ok(!content2.includes(snippet), 'the auto-remap block must not re-declare the preamble (single-preamble parity)');
-  });
-
   // ── Behavioral proof: the shim resolves on a shim-only topology ───────────
 
   test('shipped drift-check block runs the shim (gsd-tools.cjs), not skip, on a shim-only install (#619)', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-619-'));
     try {
-      // Shim-only topology: gsd-tools.cjs present under RUNTIME_DIR; no `gsd-tools` on PATH.
+      // Shim-only topology: the launcher and gsd-tools.cjs on PATH; no `gsd-tools` on PATH.
       const binDir = path.join(tmp, 'gsd-core', 'bin');
       fs.mkdirSync(binDir, { recursive: true });
+      const launcher = path.join(binDir, 'gsd_run');
+      fs.copyFileSync(path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd_run'), launcher);
+      fs.chmodSync(launcher, 0o755);
       fs.writeFileSync(
         path.join(binDir, 'gsd-tools.cjs'),
         'if (process.argv[2] === "verify" && process.argv[3] === "codebase-drift") {\n' +
@@ -1120,7 +1092,7 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
       const block = bashBlock(readGate(), 0) + '\nprintf "%s" "$DRIFT"\n';
       const shimResult = runHook('-c', [block], {
         interpreter: 'bash',
-        env: { ...process.env, RUNTIME_DIR: tmp },
+        env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH}`, GSD_WS: '' },
       });
       throwIfFailed(shimResult, 'bash -c <shim-only drift-check block>');
       const out = shimResult.stdout;
@@ -1456,5 +1428,145 @@ describe('verify codebase-drift: an absent baseline is not total drift (#3418)',
     assert.strictEqual(data.block, false);
     assert.strictEqual(data.last_mapped_commit, tree);
     assert.deepStrictEqual(data.elements, []);
+  });
+});
+
+// ─── #6053 — a workstream reads the project's codebase map when it has none of its own ───────────────────────────
+
+describe('#6053 — verify codebase-drift and stamp-codebase-map use the map in force', () => {
+  let tmp;
+
+  beforeEach(() => { tmp = createTempGitProject('gsd-6053-map-'); });
+  afterEach(() => cleanup(tmp));
+
+  const dirOf = (rel) => path.join(tmp, ...rel.split('/'));
+  const bytes = (rel) => fs.readFileSync(path.join(dirOf(rel), 'STRUCTURE.md'), 'utf8');
+
+  function writeMapIn(rel) {
+    fs.mkdirSync(dirOf(rel), { recursive: true });
+    fs.writeFileSync(path.join(dirOf(rel), 'STRUCTURE.md'), `# STRUCTURE\n\nMap at ${rel}.\n`);
+  }
+
+  function run(args, env = {}) {
+    const result = runGsdTools(args, tmp, env);
+    assert.strictEqual(result.success, true, result.error);
+    return JSON.parse(result.output);
+  }
+
+  /** The stamp marks `rel`, then the gate compares against it. */
+  function assertInForce(rel, ws, env) {
+    const stamp = run(['stamp-codebase-map', ...ws], env);
+    assert.strictEqual(stamp.codebase_dir, rel);
+    assert.deepStrictEqual(stamp.stamped, ['STRUCTURE.md']);
+    assert.strictEqual(readMappedCommit(path.join(dirOf(rel), 'STRUCTURE.md')), git(tmp, 'rev-parse', 'HEAD'));
+    const gate = run(['verify', 'codebase-drift', ...ws], env);
+    assert.strictEqual(gate.codebase_dir, rel);
+    assert.strictEqual(gate.skipped, false, gate.reason);
+    assert.deepStrictEqual(gate.documents_read, ['STRUCTURE.md']);
+  }
+
+  for (const { name, env, project } of [
+    { name: 'without GSD_PROJECT', env: {}, project: '.planning' },
+    { name: 'under GSD_PROJECT', env: { GSD_PROJECT: 'second' }, project: '.planning/second' },
+  ]) {
+    const own = `${project}/workstreams/a/codebase`;
+    const shared = `${project}/codebase`;
+
+    test(`${name}: a map only in the project serves --ws a`, () => {
+      writeMapIn(shared);
+      assertInForce(shared, ['--ws', 'a'], env);
+    });
+
+    test(`${name}: the workstream's map wins and the project's file is unchanged`, () => {
+      writeMapIn(shared);
+      writeMapIn(own);
+      const before = bytes(shared);
+      assertInForce(own, ['--ws', 'a'], env);
+      assert.strictEqual(bytes(shared), before);
+    });
+
+    test(`${name}: an empty workstream folder falls back to the project's map`, () => {
+      writeMapIn(shared);
+      fs.mkdirSync(dirOf(own), { recursive: true });
+      assertInForce(shared, ['--ws', 'a'], env);
+    });
+
+    test(`${name}: a map only in the workstream`, () => {
+      writeMapIn(own);
+      assertInForce(own, ['--ws', 'a'], env);
+    });
+
+    test(`${name}: no workstream reads the project's folder`, () => {
+      writeMapIn(shared);
+      assertInForce(shared, [], env);
+    });
+
+    test(`${name}: no map anywhere skips as before`, () => {
+      const stamp = run(['stamp-codebase-map', '--ws', 'a'], env);
+      assert.strictEqual(stamp.reason, 'no-codebase-dir');
+      assert.strictEqual(stamp.codebase_dir, shared);
+      const gate = run(['verify', 'codebase-drift', '--ws', 'a'], env);
+      assert.strictEqual(gate.reason, 'no-structure-md');
+      assert.strictEqual(gate.codebase_dir, shared);
+    });
+  }
+
+  test('a partial workstream map does not hide the documents a caller needs', () => {
+    const own = '.planning/workstreams/a/codebase';
+    const shared = '.planning/codebase';
+    writeMapIn(shared);
+    fs.mkdirSync(dirOf(own), { recursive: true });
+    for (const file of ['STACK.md', 'INTEGRATIONS.md']) fs.writeFileSync(path.join(dirOf(own), file), `# ${file}\n`);
+
+    const narrowed = run(['stamp-codebase-map', '--files', 'STRUCTURE.md,ARCHITECTURE.md', '--ws', 'a']);
+    assert.strictEqual(narrowed.codebase_dir, shared);
+    assert.deepStrictEqual(narrowed.stamped, ['STRUCTURE.md']);
+
+    const gate = run(['verify', 'codebase-drift', '--ws', 'a']);
+    assert.strictEqual(gate.codebase_dir, shared);
+    assert.strictEqual(gate.skipped, false, gate.reason);
+
+    const whole = run(['stamp-codebase-map', '--ws', 'a']);
+    assert.strictEqual(whole.codebase_dir, own);
+    assert.deepStrictEqual(whole.stamped, ['STACK.md', 'INTEGRATIONS.md']);
+  });
+
+  test('a workstream with ARCHITECTURE.md and no STRUCTURE.md leaves both names to the project\'s map', () => {
+    const own = '.planning/workstreams/a/codebase';
+    const shared = '.planning/codebase';
+    const architecture = path.join(dirOf(own), 'ARCHITECTURE.md');
+    writeMapIn(shared);
+    fs.mkdirSync(dirOf(own), { recursive: true });
+    fs.writeFileSync(architecture, '# ARCHITECTURE\n');
+    const both = ['stamp-codebase-map', '--files', 'STRUCTURE.md,ARCHITECTURE.md', '--ws', 'a'];
+
+    const stamp = run(both);
+    assert.strictEqual(stamp.codebase_dir, shared);
+    assert.deepStrictEqual(stamp.stamped, ['STRUCTURE.md']);
+    assert.strictEqual(run(['verify', 'codebase-drift', '--ws', 'a']).codebase_dir, shared);
+
+    // What the auto-remap does: rewrite both documents in the gate's folder, then stamp them.
+    writeMapIn(shared);
+    fs.writeFileSync(path.join(dirOf(shared), 'ARCHITECTURE.md'), '# ARCHITECTURE\n');
+    const remap = run(both);
+    assert.strictEqual(remap.codebase_dir, shared);
+    assert.deepStrictEqual(remap.stamped.sort(), ['ARCHITECTURE.md', 'STRUCTURE.md']);
+    assert.strictEqual(fs.readFileSync(architecture, 'utf8'), '# ARCHITECTURE\n');
+
+    const alone = run(['stamp-codebase-map', '--files', 'ARCHITECTURE.md', '--ws', 'a']);
+    assert.strictEqual(alone.codebase_dir, own);
+    assert.deepStrictEqual(alone.stamped, ['ARCHITECTURE.md']);
+  });
+
+  test('a workstream document that cannot be read is not replaced by the project\'s map', () => {
+    writeMapIn('.planning/codebase');
+    const before = bytes('.planning/codebase');
+    fs.mkdirSync(path.join(dirOf('.planning/workstreams/a/codebase'), 'STRUCTURE.md'), { recursive: true });
+    const result = runGsdTools(['verify', 'codebase-drift', '--ws', 'a'], tmp);
+    assert.strictEqual(result.exitCode, 69, result.error);
+    const data = JSON.parse(result.output);
+    assert.match(data.reason, /^cannot-read-structure-md:/);
+    assert.strictEqual(data.codebase_dir, '.planning/workstreams/a/codebase');
+    assert.strictEqual(bytes('.planning/codebase'), before);
   });
 });

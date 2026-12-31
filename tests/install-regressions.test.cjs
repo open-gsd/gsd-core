@@ -783,6 +783,7 @@ describe('#5054 regression: the unscoped Bash(npx gsd-core *) allow rule is reti
     mergeClaudePermissions(settings);
     assert.deepStrictEqual(settings.permissions.allow, [
       'Bash(git *)', 'Read(.planning/*)', 'Edit(.planning/*)', 'Read(STATE.md)', 'Edit(STATE.md)', 'WebFetch',
+      'Bash(gsd_run *)',
     ]);
   });
 
@@ -1186,7 +1187,7 @@ describe('#976 regression: installer does not duplicate managed hooks when regis
 // ─── #1004 — http-form hook presence detection ────────────────────────────────
 //
 // Claude Code hooks support a type:"http" form where the hook identity lives
-// in h.url (no command, no args).  Pre-fix, referencesHook() only inspected
+// in h.url (no command, no args).  Pre-fix, referencesHook() (now registersHook()) only inspected
 // h.command and h.args, so an http-form entry was invisible and a stock
 // string-command entry was appended on every install, running the hook twice.
 // This is the same duplicate-append failure as #976 (args-form), one shape further.
@@ -1276,7 +1277,7 @@ describe('#1004 regression: installer does not duplicate managed hooks when regi
         'Expected exactly 1 hook entry referencing gsd-check-update after install,',
         `got ${matching.length}.`,
         'The installer added a duplicate because it could not detect the http-form registration.',
-        'referencesHook() must check h.url in addition to h.command and h.args. (#1004)',
+        'registersHook() must check h.url in addition to h.command and h.args. (#1004)',
         `All matching entries: ${JSON.stringify(matching)}`,
       ].join(' '),
     );

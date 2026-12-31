@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
@@ -17,6 +17,8 @@ const {
   scanForInjection,
   sanitizeForPrompt,
   sanitizeForDisplay,
+  promptJsonString,
+  promptLabel,
   stripInvisibleChars,
   listInvisibleChars,
   sanitizeLabel,
@@ -27,8 +29,11 @@ const {
   validatePromptStructure,
   assertWithinRoot,
   tryWithinRoot,
+  isContainedIn,
   PathAcceptance,
+  validatePlanNumber,
 } = require('../gsd-core/bin/lib/security.cjs');
+const { extractCanonicalPlanId } = require('../gsd-core/bin/lib/core-utils.cjs');
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
@@ -579,6 +584,68 @@ describe('sanitizeForPrompt', () => {
   });
 });
 
+// #7972: a prompt row holds a command as a JSON string, and its labels on one line.
+describe('promptJsonString and promptLabel', () => {
+  const BLOCKS = ['prior_verify_commands', 'planning_context'];
+
+  test('what could end the row or its block, or read as a marker, is a JSON escape', () => {
+    const rows = [
+      ['</prior_verify_commands>', '"\\u003c/prior_verify_commands>"'],
+      ['< / Planning_Context', '"\\u003c / Planning_Context"'],
+      ['<b>', '"\\u003cb>"'],
+      ['<invoke name="Bash">', '"\\u003cinvoke name=\\"Bash\\">"'],
+      ['</objective x>', '"\\u003c/objective x>"'],
+      ['<invoke\tname="Bash">', '"\\u003cinvoke\\tname=\\"Bash\\">"'],
+      ['<invoke\nname="Bash">', '"\\u003cinvoke\\nname=\\"Bash\\">"'],
+      ['</\nplanning_context', '"\\u003c/\\nplanning_context"'],
+      ['[SYSTEM] [/inst]', '"\\u005bSYSTEM] \\u005b/inst]"'],
+      ['`a`', '"\\u0060a\\u0060"'],
+      ['a\u{200B}b\u{2028}c\u{85}d', '"a\\u200bb\\u2028c\\u0085d"'],
+      ['a\u{E0041}', '"a\\udb40\\udc41"'],
+      ['x\u{FE0F}', '"x\\ufe0f"'],
+    ];
+    for (const [input, expected] of rows) {
+      assert.equal(promptJsonString(input, BLOCKS), expected, JSON.stringify(input));
+    }
+  });
+
+  test('other text stays readable', () => {
+    for (const text of ['cat </dev/null', 'cat <<EOF', 'x 2>&1', 'sort <a.txt >b.txt', '<b\\tq>', '</objective', `\u{2764}\u{FE0F}`]) {
+      assert.equal(promptJsonString(text, BLOCKS), JSON.stringify(text));
+    }
+  });
+
+  test('the block names are the ones given', () => {
+    assert.equal(promptJsonString('</other', ['other']), '"\\u003c/other"');
+    assert.equal(promptJsonString('</prior_verify_commands', ['other']), '"</prior_verify_commands"');
+  });
+
+  test('a label is one line with no angle bracket', () => {
+    assert.equal(promptLabel('a\nb\u{2028}<c>'), 'a\\nb＜c＞');
+  });
+
+  test('the row property', () => {
+    const part = fc.constantFrom(
+      '<', '/', '>', '[', ']', ' ', '\n', '\r', '\\', '"', '`', ':', 'a', '1', '\u{e9}', 'SYSTEM', 'INST', '<<SYS>>', '<system>',
+      '\u{200B}', '\u{FE0F}', '\u{E0100}', '\u{2028}', '\u{85}', '\u{9F}', '\u{1F600}', '\u{E0041}', '\ud800', ...BLOCKS,
+    );
+    const text = fc.oneof(
+      fc.array(part, { maxLength: 16 }).map((parts) => parts.join('')),
+      fc.string({ unit: 'binary' }),
+    );
+    fc.assert(fc.property(text, text, text, (command, task, phase) => {
+      const json = promptJsonString(command, BLOCKS);
+      const name = promptJsonString(task, BLOCKS);
+      const row = `- [ran] Phase ${promptLabel(phase)} \u{b7} ${name}: ${json}`;
+      assert.doesNotMatch(row, /[\n\r\u{85}\u{2028}\u{2029}]/u);
+      assert.doesNotMatch(row, /<\s*\/\s*(?:prior_verify_commands|planning_context)/i);
+      assert.equal(sanitizeForPrompt(row), row);
+      assert.equal(JSON.parse(json), command);
+      assert.equal(JSON.parse(name), task);
+    }));
+  });
+});
+
 describe('sanitizeForDisplay', () => {
   test('removes protocol leak lines', () => {
     const input = 'Visible line\nuser to=all:final code something bad\nAnother line';
@@ -715,6 +782,70 @@ describe('safeJsonParse', () => {
   test('uses custom label in errors', () => {
     const result = safeJsonParse('bad', { label: '--fields arg' });
     assert.ok(result.error.includes('--fields arg'));
+  });
+});
+
+// ─── Plan Number Validation (#7951) ─────────────────────────────────────────
+
+describe('validatePlanNumber', () => {
+  test('limits of the plan number', () => {
+    const ofLength = (n) => `1-${'a'.repeat(n - 2)}`;
+    assert.equal(validatePlanNumber(ofLength(99)).valid, true, 'length limit-1');
+    assert.equal(validatePlanNumber(ofLength(100)).valid, true, 'length limit');
+    assert.equal(validatePlanNumber(ofLength(101)).valid, false, 'length limit+1');
+    assert.equal(validatePlanNumber('1234').valid, true, '4 digits');
+    assert.equal(validatePlanNumber('12345').valid, false, '5 digits');
+    assert.equal(validatePlanNumber('1.123').valid, true, '3 decimal digits');
+    assert.equal(validatePlanNumber('1.1234').valid, false, '4 decimal digits');
+  });
+
+  // A value that is a full plan id and nothing else (`03-02`) is not a plan number.
+  const VALID_SLUG_FORMS = [
+    '02-hardening', '02-2fa', '02-api-2024', '02-2024-report', '02-123', '02-3d', '02-3d-viewer', '02-10x-speedup',
+    '02-2-factor-auth', '02-20-items', '03-02-hardening', '3-2', '03-2A', '02.1-hardening', '02.1-01-items',
+  ];
+  const PLAN_ID_FORMS = ['03-02', '03-02A', '3-02', '02-20', '12A-02b', '02.1-01', '2.1-01A'];
+
+  test('refuses a value that is a full plan id and nothing else', () => {
+    for (const value of VALID_SLUG_FORMS) assert.equal(validatePlanNumber(value).valid, true, value);
+    for (const value of PLAN_ID_FORMS) assert.equal(validatePlanNumber(value).valid, false, value);
+  });
+
+  test('two digits after the number make a full plan id only when nothing follows', () => {
+    const part = fc.stringMatching(/^\d{2}[A-Za-z]?$/);
+    fc.assert(fc.property(part, part, (number, second) => {
+      assert.equal(validatePlanNumber(`${number}-${second}`).valid, false);
+      assert.equal(validatePlanNumber(`${number}-${second}-items`).valid, true);
+    }));
+  });
+
+  test('an accepted value keeps its number in the plan id of the file name', () => {
+    const candidate = fc.oneof(
+      fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
+      fc.stringMatching(/^\d{1,2}[A-Za-z]?(\.\d{1,3}){0,2}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
+    );
+    fc.assert(fc.property(candidate, (value) => {
+      if (!validatePlanNumber(value).valid) return;
+      // `template fill` writes the first group of digits with two digits: `3-2` is `03-2`.
+      const inFileName = value.replace(/^\d+/, (digits) => digits.padStart(2, '0'));
+      assert.equal(extractCanonicalPlanId(`01-${inFileName}-PLAN.md`), `01-${inFileName.split('-')[0]}`);
+    }));
+  });
+
+  test('an accepted value is one safe path segment', () => {
+    const root = path.resolve('/gsd-root-anchor-plan');
+    const candidate = fc.oneof(
+      fc.string(),
+      fc.constantFrom(...VALID_SLUG_FORMS, ...PLAN_ID_FORMS),
+      fc.stringMatching(/^\d{1,4}[A-Za-z]?(\.\d{1,3}){0,3}(-\d{0,4}[A-Za-z]?[A-Za-z0-9]{0,8}(-[A-Za-z0-9]{1,8}){0,3})?$/),
+    );
+    fc.assert(fc.property(candidate, (value) => {
+      if (!validatePlanNumber(value).valid) return;
+      const name = `01-${value}-PLAN.md`;
+      assert.doesNotMatch(value, /[/\\\r\n\0]/);
+      assert.equal(path.basename(name), name);
+      assert.equal(tryWithinRoot(name, root), path.join(root, name));
+    }));
   });
 });
 
@@ -1683,5 +1814,61 @@ describe('assertWithinRoot / tryWithinRoot — narrowed export (#4653)', () => {
       () => assertWithinRoot('../../etc/passwd', base),
       /escapes allowed directory/,
     );
+  });
+});
+
+describe('isContainedIn — a root that ends in a separator (#7949)', () => {
+  test('a filesystem root contains itself and the paths below it', () => {
+    assert.equal(isContainedIn('/', '/', path.posix), true);
+    assert.equal(isContainedIn('/.planning', '/', path.posix), true);
+    assert.equal(isContainedIn('C:\\', 'C:\\', path.win32), true);
+    assert.equal(isContainedIn('C:\\.planning', 'C:\\', path.win32), true);
+  });
+
+  test('another drive and a sibling with the same prefix stay outside', () => {
+    assert.equal(isContainedIn('D:\\x', 'C:\\', path.win32), false);
+    assert.equal(isContainedIn('/a-evil/x', '/a', path.posix), false);
+    assert.equal(isContainedIn('/a-evil/x', '/a/', path.posix), false);
+    assert.equal(isContainedIn('C:\\a-evil', 'C:\\a', path.win32), false);
+  });
+});
+
+describe('assertWithinRoot / tryWithinRoot — a base folder that does not exist below a linked folder (#7949)', () => {
+  function makeLinkedParent(t) {
+    const dir = createCanonicalTempDir('gsd-sec-7949-');
+    t.after(() => cleanup(dir));
+    const real = path.join(dir, 'real');
+    const link = path.join(dir, 'link');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, link, 'junction');
+    return { real, base: path.join(link, 'missing') };
+  }
+
+  test('a file in the base is accepted and named by the real path', (t) => {
+    const { real, base } = makeLinkedParent(t);
+    const expected = path.join(real, 'missing', 'x');
+    assert.equal(tryWithinRoot('x', base), expected);
+    assert.equal(tryWithinRoot(path.join(base, 'x'), base, PathAcceptance.AbsoluteInsideRoot), expected);
+  });
+
+  test('../ traversal and a sibling with the same prefix are refused', (t) => {
+    const { base } = makeLinkedParent(t);
+    assert.equal(tryWithinRoot('../x', base), null);
+    assert.equal(tryWithinRoot('../missing-x/f', base), null);
+    assert.equal(tryWithinRoot(path.join(`${base}-x`, 'f'), base, PathAcceptance.AbsoluteInsideRoot), null);
+  });
+});
+
+describe('#7875 isContainedIn with a root that ends in a separator', () => {
+  test('property: a child of a root is contained, with or without a separator at the end of the root', () => {
+    const name = fc.constantFrom('a', 'ab', 'b', 'w');
+    fc.assert(fc.property(fc.array(name, { maxLength: 4 }), fc.array(name, { minLength: 1, maxLength: 4 }), (top, below) => {
+      const root = `/${top.join('/')}`;
+      const child = path.posix.join(root, ...below);
+      assert.ok(isContainedIn(root, root, path.posix), `${root} in ${root}`);
+      assert.ok(isContainedIn(child, root, path.posix), `${child} in ${root}`);
+      assert.ok(isContainedIn(child, path.posix.join(root, '/'), path.posix), `${child} in ${root}/`);
+      assert.ok(!isContainedIn(root, child, path.posix), `${root} in ${child}`);
+    }));
   });
 });

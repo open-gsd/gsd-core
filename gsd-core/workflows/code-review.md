@@ -23,7 +23,6 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 PHASE_ARG="${1}"
 
 # Parse all code-review flags into a structured IR via code-review-flags.cjs.
@@ -32,16 +31,14 @@ PHASE_ARG="${1}"
 # logic (e.g., --all and --auto imply --fix). Resolved BEFORE the init call below so
 # the section-manifest gate forwards the RESOLVED (post-implication) fix decision, not
 # just a literal --fix token check.
-# gsd-resolve-lib begin code-review-flags.cjs (#5640): load helpers from the installed runtime, not the cwd
-_gsd_lib_probe="code-review-flags.cjs"
-_gsd_rt="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+# gsd-resolve-lib begin code-review-flags.cjs (#5640, #7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
 _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
-case "$_gsd_gr" in /*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
-[ -n "$_gsd_gr" ] && _gsd_gr="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_dir=""
+[ -n "$_gsd_gr" ] && _gsd_dir="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
 GSD_LIB_DIR=""
-_gsd_pick() { for _gsd_d; do if [ -n "$_gsd_d" ] && [ -f "$_gsd_d/$_gsd_lib_probe" ]; then GSD_LIB_DIR="$_gsd_d"; return 0; fi; done; return 1; }
-_gsd_pick "${GSD_TOOLS:+${GSD_TOOLS%/*}/lib}" "$_gsd_rt/gsd-core/bin/lib" "$_gsd_rt/.claude/gsd-core/bin/lib" "$_gsd_rt/.codex/gsd-core/bin/lib" "$_gsd_gr" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib" "${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib" || true
-if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: code-review-flags.cjs not found in the GSD runtime. Looked in: ${GSD_TOOLS:+${GSD_TOOLS%/*}/lib, }${_gsd_rt}/gsd-core/bin/lib (and its .claude and .codex forms), ${_gsd_gr:-next to gsd_run (not on PATH)}, ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib, ${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
+[ -n "$_gsd_dir" ] && [ -f "$_gsd_dir/code-review-flags.cjs" ] && GSD_LIB_DIR="$_gsd_dir"
+if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: code-review-flags.cjs not found in the GSD runtime. Looked in the lib folder beside gsd_run: ${_gsd_dir:-gsd_run is not on PATH}. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
 export GSD_LIB_DIR
 # gsd-resolve-lib end
 # #6237: keep the parse stage's stderr and refuse on an empty capture or a failed parse. A
@@ -73,16 +70,17 @@ FILES_OVERRIDE=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(JSON.parse(r
 FIX_PARAM=""
 if [ "$FIX_FLAG" = "true" ]; then FIX_PARAM="--fix"; fi
 
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.code-review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" $FIX_PARAM)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS_REVIEWER=$(gsd_run query agent-skills gsd-code-reviewer ${GSD_WS:+--ws=${GSD_WS##* }})
 # #2072: resolve the routed model so model_overrides / models.verification are honored
 # (the resolver maps gsd-code-reviewer → phaseType "verification"); thread it below.
-REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw)
+REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-Parse from init JSON: `phase_found`, `phase_dir`, `phase_number`, `phase_name`, `padded_phase`, `commit_docs`, `fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp`, `fallow_max_crap`.
+Parse from init JSON: `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number`, `phase_name`, `padded_phase` as `PADDED_PHASE`, `commit_docs` as `COMMIT_DOCS`, `fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp`, `fallow_max_crap`. Write these values into each block that reads them: shell variables do not survive between blocks.
 
 **Input sanitization (defense-in-depth):**
 ```bash
@@ -110,8 +108,12 @@ separate shell call loses any array built here, and `read -a` is bash-only (zsh:
 <step name="check_config_gate">
 Check if code review is active via `workflow.code_review` (the capability's on/off toggle — independent of `workflow.code_review_point`, the loop-point selector; a manual invocation must work regardless of which automatic point is currently configured):
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
-CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --raw 2>/dev/null || echo "true")
+: "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
+CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 ```
 
 If `CODE_REVIEW_ENABLED` is not `"true"`:
@@ -317,8 +319,9 @@ the reviewer lanes that need an anchor sha.
 ```bash
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look" (`status: unresolvable`): its JSON
 # carries the reason and is kept. Any other non-zero status means the command did not run: no JSON.
+: "${GSD_WS?}"
 SCOPE_RC=0
-SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"} --raw 2>/dev/null) || SCOPE_RC=$?
+SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"} --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || SCOPE_RC=$?
 if [ "$SCOPE_RC" -ne 0 ] && [ "$SCOPE_RC" -ne 69 ]; then SCOPE_JSON=""; fi
 # One field of the resolver's JSON; arrays print one element per line, an absent field prints nothing.
 scope_field() {
@@ -329,7 +332,7 @@ SCOPE_REASON=$(scope_field reason)
 SCOPE_SOURCE=$(scope_field source)
 DIFF_BASE=$(scope_field rangeBase)
 # #6474: --files keeps the phase-start base
-[ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ] && DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "$PADDED_PHASE" --raw 2>/dev/null) && scope_field rangeBase)
+[ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ] && DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "$PADDED_PHASE" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && scope_field rangeBase)
 SCOPE_FILES=$(scope_field files)
 
 if [ "$SCOPE_STATUS" != "resolved" ]; then
@@ -488,8 +491,9 @@ fi
 Determine review depth via the path-scoped depth resolver (`code-review-depth.cjs`). This step runs after `compute_file_scope` because rule matching needs the final `REVIEW_FILES` set.
 
 ```bash
-CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw 2>/dev/null || echo "")
-DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' 2>/dev/null || echo '[]')
+: "${GSD_WS?}"
+CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '[]')
 REPO_ROOT=$(gsd_run query project-context --raw 2>/dev/null)
 
 # Files travel on stdin, never argv — a 50+-file scope with long paths approaches the
@@ -505,16 +509,14 @@ DEPTH_PAYLOAD=$(printf '%s\n' "${REVIEW_FILES[@]}" | FLAG_DEPTH="$DEPTH_OVERRIDE
   }));
 ")
 
-# gsd-resolve-lib begin code-review-depth.cjs (#5640): load helpers from the installed runtime, not the cwd
-_gsd_lib_probe="code-review-depth.cjs"
-_gsd_rt="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+# gsd-resolve-lib begin code-review-depth.cjs (#5640, #7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
 _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
-case "$_gsd_gr" in /*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
-[ -n "$_gsd_gr" ] && _gsd_gr="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_dir=""
+[ -n "$_gsd_gr" ] && _gsd_dir="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
 GSD_LIB_DIR=""
-_gsd_pick() { for _gsd_d; do if [ -n "$_gsd_d" ] && [ -f "$_gsd_d/$_gsd_lib_probe" ]; then GSD_LIB_DIR="$_gsd_d"; return 0; fi; done; return 1; }
-_gsd_pick "${GSD_TOOLS:+${GSD_TOOLS%/*}/lib}" "$_gsd_rt/gsd-core/bin/lib" "$_gsd_rt/.claude/gsd-core/bin/lib" "$_gsd_rt/.codex/gsd-core/bin/lib" "$_gsd_gr" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib" "${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib" || true
-if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: code-review-depth.cjs not found in the GSD runtime. Looked in: ${GSD_TOOLS:+${GSD_TOOLS%/*}/lib, }${_gsd_rt}/gsd-core/bin/lib (and its .claude and .codex forms), ${_gsd_gr:-next to gsd_run (not on PATH)}, ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib, ${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
+[ -n "$_gsd_dir" ] && [ -f "$_gsd_dir/code-review-depth.cjs" ] && GSD_LIB_DIR="$_gsd_dir"
+if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: code-review-depth.cjs not found in the GSD runtime. Looked in the lib folder beside gsd_run: ${_gsd_dir:-gsd_run is not on PATH}. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
 export GSD_LIB_DIR
 # gsd-resolve-lib end
 DEPTH_JSON=$(echo "$DEPTH_PAYLOAD" | node -e "
@@ -669,9 +671,10 @@ fence boundary (a prose sentence between two fences is not a guard — see the d
 guard's own rule earlier in this file), so every value this step computes and everything that
 reads it must run as a single shell control-flow decision, start to finish:
 ```bash
+: "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 CODE_REVIEW_POINT_STDERR=$(mktemp)
-CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>"$CODE_REVIEW_POINT_STDERR") || {
+CODE_REVIEW_POINT=$(gsd_run query config-get workflow.code_review_point --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>"$CODE_REVIEW_POINT_STDERR") || {
   # #4209 RQ-03: `config-get` already resolves capabilities/code-review/capability.json's own
   # declared schema default (execute:post) in the normal case — this fallback is reached only
   # when the config-get COMMAND ITSELF fails, an already-anomalous state that must be visible,
@@ -690,7 +693,7 @@ rm -f "$CODE_REVIEW_POINT_STDERR"
 # against the merged first-party+installed-overlay roster — the SAME roster-merge logic
 # `dispatch-step` and `plan`/`invoke` already share, not a second copy re-derived here.
 EXPLICIT_JOINED_STDERR=$(mktemp)
-EXPLICIT_JOINED=$(gsd_run review-lane explicit-from-argv -- "$@" 2>"$EXPLICIT_JOINED_STDERR") || {
+EXPLICIT_JOINED=$(gsd_run review-lane explicit-from-argv ${GSD_WS:+--ws=${GSD_WS##* }} -- "$@" 2>"$EXPLICIT_JOINED_STDERR") || {
   # A resolution failure (e.g. an install layout `initialize` didn't anticipate) must be visible,
   # not a silent downgrade to "no reviewer-lane flags were passed" — but it also must not hard-fail
   # the whole `/gsd:code-review` run for users who never asked for a reviewer lane in the first
@@ -722,7 +725,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
     --run-dir "$LANE_RUN_DIR" --explicit "$EXPLICIT_JOINED" \
-    --cap-id code-review --point "$CODE_REVIEW_POINT" --raw)
+    --cap-id code-review --point "$CODE_REVIEW_POINT" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 
   # Unwrap the @file: overflow protocol (io.cjs writes a payload over 50000 chars to a temp
   # file and returns its path instead) before parsing, exactly like the `INIT` handling above —
@@ -771,9 +774,11 @@ Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set (evidence block or empty str
 <step name="spawn_reviewer">
 Pass archive, id seed (#6699):
 ```bash
+: "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
+[ ! -L "$REVIEW_PATH" ] || { echo "Error: $REVIEW_PATH is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
-ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
+ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || ID_SEED=""
 echo "id_seed: ${ID_SEED}"
 ```
 
@@ -803,29 +808,34 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
   # Normalize fallow's raw report into the compact {summary, findings[]} contract
   # the reviewer consumes (real fallow schema -> normalized findings).
   FALLOW_NORMALIZED_PATH="${PHASE_DIR}/FALLOW-normalized.json"
-  # gsd-resolve-lib begin fallow-runner.cjs (#5640): load helpers from the installed runtime, not the cwd
-  _gsd_lib_probe="fallow-runner.cjs"
-  _gsd_rt="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+  # gsd-resolve-lib begin fallow-runner.cjs (#5640, #7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
   _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
-  case "$_gsd_gr" in /*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
-  [ -n "$_gsd_gr" ] && _gsd_gr="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
+  case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+  _gsd_dir=""
+  [ -n "$_gsd_gr" ] && _gsd_dir="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
   GSD_LIB_DIR=""
-  _gsd_pick() { for _gsd_d; do if [ -n "$_gsd_d" ] && [ -f "$_gsd_d/$_gsd_lib_probe" ]; then GSD_LIB_DIR="$_gsd_d"; return 0; fi; done; return 1; }
-  _gsd_pick "${GSD_TOOLS:+${GSD_TOOLS%/*}/lib}" "$_gsd_rt/gsd-core/bin/lib" "$_gsd_rt/.claude/gsd-core/bin/lib" "$_gsd_rt/.codex/gsd-core/bin/lib" "$_gsd_gr" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib" "${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib" || true
-  if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: fallow-runner.cjs not found in the GSD runtime (looked in ${_gsd_rt}/gsd-core/bin/lib (and its .claude and .codex forms), ${_gsd_gr:-next to gsd_run (not on PATH)}, ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib, ${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib); continuing without it." >&2; fi
+  [ -n "$_gsd_dir" ] && [ -f "$_gsd_dir/fallow-runner.cjs" ] && GSD_LIB_DIR="$_gsd_dir"
+  if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: fallow-runner.cjs not found in the GSD runtime. Looked in the lib folder beside gsd_run: ${_gsd_dir:-gsd_run is not on PATH}. Continuing without it." >&2; fi
   export GSD_LIB_DIR
   # gsd-resolve-lib end
-  FALLOW_SRC="$FALLOW_JSON_PATH" FALLOW_OUT="$FALLOW_NORMALIZED_PATH" node -e "
+  FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
+  # With no lib folder, `require` would search node_modules of the project.
+  [ -z "$GSD_LIB_DIR" ] || FALLOW_SRC="$FALLOW_JSON_PATH" FALLOW_OUT="$FALLOW_NORMALIZED_PATH" node -e "
     const fs = require('fs');
     const { normalizeFallowReportFile } = require(require('path').join(process.env.GSD_LIB_DIR, 'fallow-runner.cjs'));
     const n = normalizeFallowReportFile(process.env.FALLOW_SRC);
     fs.writeFileSync(process.env.FALLOW_OUT, JSON.stringify(n, null, 2));
-  " 2>/dev/null && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH" || FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
+  " 2>/dev/null && [ -n "$GSD_LIB_DIR" ] && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH"
   FALLOW_JSON_SIZE=$(wc -c < "$FALLOW_EMBED_PATH" | tr -d '[:space:]')
   if [ "$FALLOW_JSON_SIZE" -le "$MAX_FINDINGS_SIZE" ]; then
-    # Escape any literal closing tag before embedding; the closing tag literal is escaped to prevent prompt-structure breakage if a fallow finding's file path or message contains the sequence.
-    SAFE_FALLOW_JSON=$(sed 's#</structural_findings>#<\/structural_findings>#g' "$FALLOW_EMBED_PATH")
-    STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    # Escape closing tags, in any case, with blanks or non-ASCII around the slash. LC_ALL=C accepts non-UTF-8 bytes.
+    # The backslash comes from printf: Git Bash started by Node halves a doubled one.
+    BACKSLASH=$(printf '\134')
+    if SAFE_FALLOW_JSON=$(LC_ALL=C sed -E "s#<([^[:alnum:][:punct:]]*)/([^[:alnum:][:punct:]]*structural_findings)#<\1${BACKSLASH}${BACKSLASH}/\2#gI" "$FALLOW_EMBED_PATH"); then
+      STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    else
+      echo "Warning: skipping structural findings embed (the report could not be escaped)."
+    fi
   else
     echo "Warning: skipping structural findings embed (${FALLOW_JSON_SIZE} bytes > ${MAX_FINDINGS_SIZE} bytes). Re-run with narrower scope/profile if needed."
   fi
@@ -841,11 +851,11 @@ Print: `◆ Spawning code reviewer... (runs in a subagent — no output until it
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508):** resolve the role first with `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`; see @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```
 Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
@@ -866,6 +876,7 @@ ${DIFF_BASE:+diff_base: ${DIFF_BASE}}
 files:
 ${CONFIG_FILES}
 </config>
+<workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Review the listed source files at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
 Do NOT commit the output — the orchestrator handles that.
@@ -903,6 +914,7 @@ Do NOT proceed to commit_review step. Do NOT create a partial or empty REVIEW.md
 After agent completes successfully, verify REVIEW.md was created and has valid structure:
 
 ```bash
+: "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 HAS_STATUS=""
 if [ -f "${REVIEW_PATH}" ]; then
@@ -916,12 +928,12 @@ if [ -f "${REVIEW_PATH}" ]; then
 
   if [ "$HAS_STATUS" = "valid" ]; then
     echo "REVIEW.md created at ${REVIEW_PATH}"
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw || :
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || :
 
     if [ "$COMMIT_DOCS" = "true" ]; then
       ( shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
         gsd_run query commit \
-          "docs(${PADDED_PHASE}): add code review report" \
+          "docs(${PADDED_PHASE}): add code review report" ${GSD_WS:+--ws=${GSD_WS##* }} \
           --files "${REVIEW_PATH}" "${PHASE_DIR}/${PADDED_PHASE}-REVIEW.pass-"*.md )
     fi
   else

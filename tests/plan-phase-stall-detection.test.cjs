@@ -52,6 +52,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, createTempProject, readFileNormalized, readWorkflowCombined, runGsdTools } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -236,13 +237,10 @@ function runBashScript(script, args = [], opts = {}) {
     // things that buys, both of which the raw call lacked:
     //
     //   1. HOOK_FANOUT_TIMEOUT_MS — the class norm for a bash invocation that FANS OUT
-    //      to nested subprocesses. This script does exactly that: the extracted fence
-    //      opens with the runtime-launcher preamble, which resolves gsd-tools.cjs and
-    //      really runs two `gsd_run query config-get` lines, i.e. two Node spawns
-    //      (measured 236ms vs 2ms for the fallback shape). The old hard-coded 10000ms
-    //      was sized for a cheap probe and was exceeded at 10006ms on
-    //      `full test (windows-latest, 24, shard 1/3)`. timeouts.cjs records the same
-    //      failure mode on PR #3285: a bound sized for the wrong class, not a slow machine.
+    //      to nested subprocesses (with `gsd_run` defined, the helpers fence runs two
+    //      `gsd_run query config-get` lines, i.e. two Node spawns). The old hard-coded
+    //      10000ms was exceeded at 10006ms on `full test (windows-latest, 24, shard 1/3)`.
+    //      timeouts.cjs records the same failure mode on PR #3285.
     //
     //   2. A typed `outcome`. spawnSync reports a kill as `status: null`, so an exceeded
     //      bound reached the call sites as `null !== 0` — naming neither the timeout nor
@@ -254,7 +252,8 @@ function runBashScript(script, args = [], opts = {}) {
     const result = processSeam.runHook(scriptPath, args, {
       interpreter: 'bash',
       timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-      env: isolatedEnv({ home, override }),
+      // The helpers fence stops without the GSD_WS assignment its caller puts in front of it.
+      env: isolatedEnv({ home, override: { GSD_WS: '', ...override } }),
       ...seamOpts,
     });
     // `status` is aliased from `exitCode` by toLegacyResult so the existing assertions in
@@ -406,19 +405,9 @@ describe('bug #2650 plan-phase stall detection — gsd_stall_should_recover (pur
 });
 
 describe('bug #2650 plan-phase stall detection — gsd_stall_watch (real execution, not just the pure classifier)', () => {
-  // CORRECTION (#2650 follow-up): an earlier version of this comment claimed the
-  // extracted script runs WITHOUT `gsd_run` defined, so the `|| echo "<default>"`
-  // fallback in the config-get lines fires. That is false, and it is why the spawn
-  // bound below was mis-sized. extractStallHelpersBash slices the ENTIRE ```bash
-  // fence, which opens with the runtime-launcher preamble; that preamble finds
-  // gsd-core/bin/gsd-tools.cjs from the repo root and DEFINES gsd_run, so both
-  // config-get lines really spawn Node. Verified: `gsd_run defined: function`,
-  // GSD_TOOLS=<repo>/gsd-core/bin/gsd-tools.cjs. The resolved values are then
-  // discarded anyway — runWatch overrides both PLANNER_STALL_* vars right after the
-  // helpers, and runShouldRecover passes them as arguments — so the two spawns are
-  // dead cost that the bound must nonetheless accommodate. They are deliberately NOT
-  // removed here: dropping them would change what the extracted script executes and
-  // weaken the "the shipped fence is runnable end to end" property these tests carry.
+  // extractStallHelpersBash slices the ENTIRE ```bash fence. No `gsd_run` is
+  // defined here, so the `|| echo "<default>"` fallback of each config-get line
+  // fires; runWatch overrides both PLANNER_STALL_* values after the helpers.
   let helpersBash;
   let tmp;
 
@@ -781,7 +770,7 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
       const config = stored === undefined ? {} : { planner: { stall_detection_enabled: stored } };
       fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), `${JSON.stringify(config)}\n`);
       const result = runBashScript(
-        `${helpersBash}\nprintf '%s\\n' "$PLANNER_STALL_DETECTION_ENABLED"\n`,
+        `${gsdRunPrelude()}${helpersBash}\nprintf '%s\\n' "$PLANNER_STALL_DETECTION_ENABLED"\n`,
         [],
         {
           cwd: tmp,
@@ -819,7 +808,7 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
         : { planner: { stall_detect_interval_minutes: stored, stall_threshold_minutes: stored } };
       fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), `${JSON.stringify(config)}\n`);
       const result = runBashScript(
-        `${helpersBash}\nprintf '%s %s\\n' "$PLANNER_STALL_INTERVAL_MINUTES" "$PLANNER_STALL_THRESHOLD_MINUTES"\n`,
+        `${gsdRunPrelude()}${helpersBash}\nprintf '%s %s\\n' "$PLANNER_STALL_INTERVAL_MINUTES" "$PLANNER_STALL_THRESHOLD_MINUTES"\n`,
         [],
         {
           cwd: tmp,
@@ -989,7 +978,7 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
     const binds = [...`${workflow}\n${readChunkedPlanningMode()}\n${readStallHelpersDoc()}`.matchAll(/`gsd_receipt_path "\$\{PHASE_DIR\}" [^`]*`/g)].map((m) => m[0]);
     assert.ok(binds.length >= 4, `the bind sites are found (${binds.length})`);
     for (const bind of binds) assert.match(bind, /"\$\{PROJECT_ROOT\}"`$/, `${bind}: passes the project root`);
-    assert.match(workflow, /`project_root` \(`PROJECT_ROOT`\)/, 'plan-phase parses project_root from the init JSON');
+    assert.match(workflow, /`project_root` as `PROJECT_ROOT`/, 'plan-phase parses project_root from the init JSON');
     // The full binding contract lives in the lazily-loaded reference file to stay
     // under the PRE_PHASE6 cap — verify it is actually there, not just gestured at.
     // #5182 replaced the {outputFile} binding (a host transcript that already holds
@@ -2929,54 +2918,26 @@ describe('bug #5182 — the stall watch observes a GSD-owned return receipt, nev
   });
 
   // -- Review 5477738387 Minor 5 / 5563209291 Minor 5: the *-PLAN.md freshness window
-  // (find -mmin -INTERVAL) at its edge, with no wall clock. A `find` shim (a shell
-  // function shadows the binary for this script) logs its argv and reports a controlled
-  // age, AGE seconds, for every path it is handed: a path is printed iff AGE is under
-  // the -mmin window. The rows pin what gsd_stall_watch hands find and how it reads the
-  // answer; real find's -mmin parsing is covered by the #2650 row above.
-  test('*-PLAN.md freshness boundary: a plan just inside the interval is active, just outside is waiting', (t) => {
+  // at its edge. A file's age is read from the file system's clock, so each file is
+  // dated against it: 30 seconds inside the window stays inside for the run, and a
+  // file dated at the window's end is past it by the time the watch looks.
+  test('*-PLAN.md freshness boundary: a plan just inside the interval is active, at or past it is waiting', (t) => {
     const f = fixture(t);
     const markers = watchCallOf(sectionOf(readPlanPhase(), PLANNER_SECTION)).markers;
     const plan = path.join(f.dir, '01-PLAN.md');
     fs.writeFileSync(plan, '# plan\n');
-    const argvLog = path.join(f.dir, 'find-argv.txt');
-    const shim = [
-      'find() {',
-      `  printf '%s\\n' "$@" > ${q(fwd(argvLog))}`,
-      // The shim models the two argv shapes the watch hands find: a literal file
-      // (`find FILE -maxdepth 0 -type f -mmin -N`), or a directory with a basename pattern
-      // (`find DIR -maxdepth 1 -type f -name PATTERN -mmin -N`). It prints each listed
-      // file, or each regular file in DIR whose name matches PATTERN, when AGE is
-      // inside the window.
-      '  local mins="" name="" a e; local -a paths=()',
-      '  while [ $# -gt 0 ]; do case "$1" in -mmin) mins="${2#-}"; shift 2 ;; -name) name="$2"; shift 2 ;; -maxdepth|-type) shift 2 ;; -H) shift ;; *) paths+=("$1"); shift ;; esac; done',
-      '  [ "$AGE" -lt $(( mins * 60 )) ] || return 0',
-      '  for a in "${paths[@]}"; do',
-      '    if [ -n "$name" ]; then for e in "$a"/*; do [ -f "$e" ] || continue; case "${e##*/}" in $name) printf \'%s\\n\' "$e" ;; esac; done',
-      '    else printf \'%s\\n\' "$a"; fi',
-      '  done',
-      '  return 0',
-      '}',
-    ].join('\n');
     const aged = (age, interval, glob = `${f.fwd}/*-PLAN.md`) => {
-      cleanup(argvLog);
-      const call = `gsd_stall_watch ${q(NOW)} ${q(f.receipt)} ${q(glob)}${markers.map((x) => ` ${q(x)}`).join('')}`;
-      return runHelpers(`${shim}\nAGE=${age}\n${call}`, { interval, threshold: 99999 });
+      const when = new Date(Date.now() - age * 1000);
+      fs.utimesSync(plan, when, when);
+      return watch(NOW, f.receipt, glob, markers, { interval, threshold: 99999, prelude: 'find() { return 126; }' });
     };
-    assert.equal(aged(299, 5), 'active', '4m59s old: inside a 5-minute interval');
-    assert.deepEqual(splitLines(fs.readFileSync(argvLog, 'utf8')).filter(Boolean),
-      ['-H', f.fwd, '-maxdepth', '1', '-type', 'f', '-name', '*-PLAN.md', '-mmin', '-5'],
-      'find is handed -H, the quoted phase dir, the basename pattern and the interval as -mmin -N');
+    assert.equal(aged(270, 5), 'active', '4m30s old: inside a 5-minute interval');
     assert.equal(aged(300, 5), 'waiting', '5m00s old: outside a 5-minute interval');
     assert.equal(aged(301, 5), 'waiting', '5m01s old: outside a 5-minute interval');
     assert.equal(aged(300, 7), 'active', 'the window follows the interval: 5m00s is inside 7 minutes');
-    assert.equal(splitLines(fs.readFileSync(argvLog, 'utf8')).filter(Boolean).pop(), '-7');
+    assert.equal(aged(270, 5, fwd(plan)), 'active', 'the literal path has the same window');
+    assert.equal(aged(300, 5, fwd(plan)), 'waiting', 'the literal path has the same window');
     assert.equal(aged(0, 5, `${f.fwd}/none-*-PLAN.md`), 'waiting', 'a pattern no file matches gives no activity');
-    assert.deepEqual(splitLines(fs.readFileSync(argvLog, 'utf8')).filter(Boolean).slice(0, 7),
-      ['-H', f.fwd, '-maxdepth', '1', '-type', 'f', '-name'], 'the pattern goes to find unexpanded, beside 01-PLAN.md');
-    assert.equal(splitLines(fs.readFileSync(argvLog, 'utf8')).filter(Boolean)[7], 'none-*-PLAN.md');
-    aged(0, 5, '/none-*-PLAN.md');
-    assert.equal(splitLines(fs.readFileSync(argvLog, 'utf8')).filter(Boolean)[1], '/', 'a root-level pattern searches /, not an empty dir');
   });
 
   // Review 5904580537 Major 1: the review traced the orchestrator's Bash calls on macOS Claude

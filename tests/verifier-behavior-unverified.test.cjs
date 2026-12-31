@@ -169,7 +169,7 @@ function verifierProbeContract(content) {
   const probeTable = findTableWithColumns(section, ['Probe', 'Command', 'Result', 'Status']);
   return {
     title: 'Step 7c: Probe Execution',
-    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('find scripts')) || null,
+    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('git -c ')) || null,
     declaredDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('grep -R')) || null,
     executionCommand: codeBlocks[1] || '',
     executionSteps,
@@ -188,7 +188,10 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     const contract = verifierProbeContract(content);
 
     assert.equal(contract.title, 'Step 7c: Probe Execution');
-    assert.equal(contract.conventionalDiscoveryCommand, "find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort");
+    assert.equal(
+      contract.conventionalDiscoveryCommand,
+      "git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort",
+    );
     assert.equal(
       contract.declaredDiscoveryCommand,
       "grep -R -n -E 'probe-[^[:space:]]+\\.sh|scripts/.*/tests/probe-.*\\.sh' \"$PHASE_DIR\"/*-PLAN.md \"$PHASE_DIR\"/*-SUMMARY.md 2>/dev/null",
@@ -200,7 +203,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
       'Exit code 0 is PASS. Any non-zero exit is FAILED and must include stdout/stderr evidence in VERIFICATION.md.',
       'Do not substitute executor narration, SUMMARY.md PASS-marker counts, or a different dry-run driver command for the probe result.',
     ]);
-    assert.equal(contract.executionCommand, 'for probe in "${PROBES[@]}"; do\n  gsd_run run-with-timeout 30 -- bash "$probe"\ndone');
+    assert.equal(contract.executionCommand, 'command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no probe ran" >&2; exit 1; }\nfor probe in "${PROBES[@]}"; do\n  gsd_exec run-with-timeout 30 -- bash "$probe"\ndone');
     assert.deepEqual(contract.statusRows, [{
       probe: 'scripts/.../probe-name.sh',
       command: 'bash "$probe"',

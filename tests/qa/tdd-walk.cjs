@@ -16,18 +16,19 @@
  * by a shell. What IS real, executable bash is the resolution block that
  * computes the `TDD_APPLICABLE` variable itself:
  *   - `gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md`
- *     ("harness" backend) — one self-contained fenced block: its own
- *     `gsd_run` shim-discovery preamble, then the `TDD_APPLICABLE_RAW=...` /
- *     `TDD_APPLICABLE_RC=$?` / fail-closed check / `TDD_APPLICABLE=` assignment.
+ *     ("harness" backend) — one self-contained fenced block: the
+ *     `TDD_APPLICABLE_RAW=...` / `TDD_APPLICABLE_RC=$?` / fail-closed check /
+ *     `TDD_APPLICABLE=` assignment.
  *   - `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`
- *     ("worktree" backend) — the `gsd_run` shim-discovery preamble lives in
- *     the file's FIRST fenced block, which is not just the shim: it is the
- *     whole ISOLATION resolution (its own independent fail-closed branches),
- *     ahead of a LATER fenced block that contains the `_TDD_APPLICABLE_RAW=...`
- *     resolution; that block also holds the `PROMPT_FILE`
- *     mktemp creation, which this harness does not need. A standalone
- *     execution must concatenate the first block (for its `gsd_run`
- *     definition) with just the TDD resolution lines sliced out of the second.
+ *     ("worktree" backend) — the file's FIRST fenced block is the ISOLATION
+ *     resolution (its own independent fail-closed branches), ahead of a LATER
+ *     fenced block that contains the `_TDD_APPLICABLE_RAW=...` resolution; that
+ *     block also holds the `PROMPT_FILE` mktemp creation, which this harness
+ *     does not need. A standalone execution concatenates the first block with
+ *     just the TDD resolution lines sliced out of the second.
+ *
+ * Both call `gsd_run`, which a session has on PATH (#7875); the harness gives
+ * its shell this checkout's launchers.
  *
  * This module extracts each backend's real bash via `indexOf`/`slice` on the
  * fenced-code markers (NEVER a backtracking regex over the whole file — see
@@ -46,6 +47,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { createTempProject, cleanup, runGsdTools, readFileNormalized, TEST_ENV_BASE } = require('../helpers.cjs');
+const { withLaunchers } = require('../helpers/launcher-path.cjs');
 
 /** Absolute real repo root — NOT the temp fixture's own root. */
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -65,6 +67,7 @@ const FENCE_CLOSE = '```';
 // never a regex, per the #4228 constraint.
 const TDD_SLICE_START_MARKER = '_TDD_APPLICABLE_RAW=';
 const TDD_SLICE_END_MARKER = 'TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"';
+const ARGS_CAPTURE_MARKER = "IFS= read -rd '' GSD_ARGS";
 
 // The pseudo-bash embed-list ternary this harness's resolved value ultimately
 // gates (#3800/#4266) — NOT executable, documented here only so the QA
@@ -145,7 +148,8 @@ const readBlock = (content) => extractFencedBashBlockContaining(content, PROMPT_
 /**
  * From executor-isolation-dispatch.md's later fenced block (the one that creates
  * `PROMPT_FILE`), slice out ONLY the TDD-applicability resolution lines:
- * from `_TDD_APPLICABLE_RAW=` through the `TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"`
+ * from the argument capture above `_TDD_APPLICABLE_RAW=` (that line itself when
+ * the block has no capture) through the `TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"`
  * line, inclusive. Everything before (comments) and after (the `PROMPT_FILE` creation)
  * is dropped.
  *
@@ -163,14 +167,17 @@ function sliceTddResolution(blockBody) {
   }
   const endOfLineIdx = blockBody.indexOf('\n', endMarkerIdx);
   const sliceEnd = endOfLineIdx === -1 ? blockBody.length : endOfLineIdx;
-  return blockBody.slice(startIdx, sliceEnd);
+  // The resolution reads --ws from the argument capture above it (#7292).
+  const captureIdx = blockBody.lastIndexOf(ARGS_CAPTURE_MARKER, startIdx);
+  return blockBody.slice(captureIdx === -1 ? startIdx : captureIdx, sliceEnd);
 }
 
 /**
  * Build the standalone, placeholder-substituted bash script for one backend.
  *
  * @param {'harness'|'worktree'} backend
- * @param {{phaseDir: string, planFile: string, planNumber: string}} placeholders
+ * @param {{phaseDir: string, planFile: string, planNumber: string, args?: string}} placeholders
+ *   `args` is the typed text written in place of `$ARGUMENTS`; default empty.
  * @returns {string}
  */
 function buildBackendScript(backend, placeholders) {
@@ -182,14 +189,18 @@ function buildBackendScript(backend, placeholders) {
     const preamble = extractFencedBashBlock(dispatchContent, 0);
     const laterBlock = extractFencedBashBlockContaining(dispatchContent, TDD_SLICE_START_MARKER);
     const resolution = sliceTddResolution(laterBlock);
-    template = `${preamble}\n${resolution}`;
+    // The workflow orders the GSD_WS assignment before the preamble's guard: the workstream the arguments name, or empty.
+    const ws = /--ws[= ]([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(placeholders.args ?? '');
+    template = `GSD_WS='${ws ? `--ws ${ws[1]}` : ''}'\n${preamble}\n${resolution}`;
   } else {
     throw new Error(`buildBackendScript: unknown backend "${backend}" (expected "harness" or "worktree")`);
   }
   const substituted = template
     .replaceAll('{phase_dir}', placeholders.phaseDir)
     .replaceAll('{plan_file}', placeholders.planFile)
-    .replaceAll('{plan_number}', placeholders.planNumber);
+    .replaceAll('{plan_number}', placeholders.planNumber)
+    // The typed text, substituted as the orchestrator does (#4772).
+    .replaceAll('$ARGUMENTS', () => placeholders.args ?? '');
   return `${substituted}\necho "TDD_APPLICABLE_RESULT=$TDD_APPLICABLE"\n`;
 }
 
@@ -241,7 +252,7 @@ function executeBackendScript(script, cwd) {
     // RUNTIME_DIR/GSD_TEST_MODE are deliberately set.
     const stdout = execFileSync('bash', ['-c', script], {
       cwd,
-      env: { ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT, GSD_TEST_MODE: '1' },
+      env: withLaunchers({ ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT, GSD_TEST_MODE: '1' }),
       encoding: 'utf8',
       timeout: TDD_BACKEND_SCRIPT_TIMEOUT_MS,
     });
@@ -326,13 +337,15 @@ class TddWalk {
    * `executeBackendScript` for the return shape.
    *
    * @param {'harness'|'worktree'} backend
+   * @param {{args?: string}} [opts] the typed text written in place of `$ARGUMENTS`.
    * @returns {ReturnType<typeof executeBackendScript>}
    */
-  resolveViaBackend(backend) {
+  resolveViaBackend(backend, { args } = {}) {
     const script = buildBackendScript(backend, {
       phaseDir: this.phaseDir,
       planFile: this.planFileName,
       planNumber: this.planNumber,
+      args,
     });
     return executeBackendScript(script, this.dir);
   }

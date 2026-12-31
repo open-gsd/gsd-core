@@ -27,7 +27,7 @@
 The Claude orchestration capability is **default-off and BETA**. It activates only
 when ALL of the following hold:
 
-1. `claude_orchestration.enabled` is `true` in `.planning/config.json`, AND
+1. `claude_orchestration.enabled` is `true`, AND
 2. the active runtime is **Claude Code** (the Workflow tool is Claude / Agent
    SDK-specific), AND
 3. `claude_orchestration.execution_backend` resolves to `workflow` — either
@@ -59,7 +59,7 @@ Before spawning executor agents for the current wave (execute-phase.md step 3),
 resolve the dispatch backend through the single composed CLI seam:
 
 ```bash
-gsd-tools claude-orchestration resolve-wave-dispatch \
+gsd_run claude-orchestration resolve-wave-dispatch \
   --waves "$WAVE_MANIFEST_PATH" --run-id "$PHASE_RUN_ID" \
   --runtime "$RUNTIME" \
   --phase-dir "$PHASE_DIR" --raw

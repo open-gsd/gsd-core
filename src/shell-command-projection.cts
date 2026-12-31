@@ -13,17 +13,18 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 // Use non-destructured namespace import so test-time mock.method(childProcess, 'spawnSync')
 // can intercept calls from this seam — destructured imports capture references
 // at load time and become un-mockable.
 import childProcess from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { escapeRegex } from './pattern.cjs';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { matchLines, writeScope, type WriteScope } from './markdown-line-diff.cjs';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
+import { gsdHookCallFile, gsdHookCallPath, installHookFile, projectPortableHookBaseDir } from './gsd-hook-call.cjs';
 
 /**
  * Convert a filesystem path to POSIX form (forward slashes) by translating the
@@ -173,15 +174,7 @@ export function projectLocalHookPrefix({ runtime: _runtime = 'claude', dirName, 
     : `"$CLAUDE_PROJECT_DIR"/${dirName}`;
 }
 
-export function projectPortableHookBaseDir({ configDir, homeDir }: { configDir?: string | null; homeDir?: string | null }): string {
-  const normalizedConfigDir = posixNormalize(String(configDir || ''));
-  const normalizedHome = posixNormalize(String(homeDir || ''));
-  if (!normalizedConfigDir || !normalizedHome) return normalizedConfigDir;
-  // Boundary-checked: `/home/ux` is not under `/home/u`.
-  return (normalizedConfigDir.startsWith(normalizedHome) && (normalizedConfigDir.length === normalizedHome.length || normalizedConfigDir[normalizedHome.length] === '/'))
-    ? '$HOME' + normalizedConfigDir.slice(normalizedHome.length)
-    : normalizedConfigDir;
-}
+export { projectPortableHookBaseDir };
 
 export function projectShellCommandText({
   runnerToken,
@@ -324,45 +317,25 @@ function managedHookCommandSurfaceSet(surface: string = 'settings-json', include
   return new Set([...base, ...aliases]);
 }
 
-export function isManagedHookCommand(commandText: unknown, opts: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; args?: unknown[] } = {}): boolean {
+/**
+ * Whether GSD owns a hook command: it does nothing but call a script (src/gsd-hook-call.cts, with `args`), and the
+ * called file is in the surface's managed set. A command that only names a managed file is the user's (#7539).
+ * `configDir` additionally asks that the called path lies in that folder's hooks; `installDir` (default `configDir`)
+ * only tells the reader where the install is, for the unquoted paths with a space that older installers wrote.
+ */
+export function isManagedHookCommand(commandText: unknown, opts: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; installDir?: string; args?: unknown[] } = {}): boolean {
   if (typeof commandText !== 'string') return false;
   const surface = opts.surface || 'settings-json';
   const includeLegacyAliases = opts.includeLegacyAliases === true;
   const managedBasenames = managedHookCommandSurfaceSet(surface, includeLegacyAliases);
   if (!managedBasenames || managedBasenames.size === 0) return false;
 
-  // args-form check: the managed hook filename may appear in args[] rather than
-  // in command when a windowless launcher wraps the Node invocation. (#976)
-  // Only treat as managed when an arg basename matches the managed hook set —
-  // prevents false-positives for non-GSD entries that happen to share a path segment.
-  if (Array.isArray(opts.args) && opts.args.length > 0) {
-    for (const arg of opts.args) {
-      if (typeof arg !== 'string') continue;
-      const argBasename = posixNormalize(arg).split('/').pop() || '';
-      if (isManagedHookBasename(argBasename, { surface })) return true;
-    }
-  }
-
-  const normalizedCommand = posixNormalize(commandText);
-
-  if (typeof opts.configDir === 'string' && opts.configDir.length > 0) {
-    const normalizedHooksDir = `${posixNormalize(path.join(opts.configDir, 'hooks'))}/`;
-    // #5850: a PowerShell single-quoted literal doubles every quote delimiter in
-    // the path, so a configDir containing one only matches once the doubling is undone.
-    // Only inside single-quoted literals, where the doubling is the escaping.
-    const collapsedCommand = normalizedCommand.replace(
-      /'((?:[^']|'')*)'/g,
-      (_literal, body: string) => `'${body.replace(/(['\u2018\u2019\u201A\u201B])\1/g, '$1')}'`,
-    );
-    if (!normalizedCommand.includes(normalizedHooksDir) && !collapsedCommand.includes(normalizedHooksDir)) return false;
-  }
-
-  for (const basename of managedBasenames) {
-    const escapedBasename = escapeRegex(basename);
-    const pattern = new RegExp(`(^|[\\\\/\\s"'` + '`' + `])${escapedBasename}(?=$|[\\s"'` + '`' + `])`);
-    if (pattern.test(normalizedCommand)) return true;
-  }
-  return false;
+  const hook = { command: commandText, args: opts.args };
+  const reading = { installDir: opts.installDir || opts.configDir };
+  const file = gsdHookCallFile(hook, reading);
+  if (file === null || !managedBasenames.has(file)) return false;
+  if (!opts.configDir) return true;
+  return installHookFile(gsdHookCallPath(hook, reading) as string, opts.configDir, { isGlobal: true }) !== null;
 }
 
 /**
@@ -689,10 +662,14 @@ function _spawnResult(result: { error?: NodeJS.ErrnoException | null; status?: n
   };
 }
 
+/** `execGit`'s result shape, for a git run that another process made (watched-git.cts, #7318). */
+export { _spawnResult as toSpawnResult };
+
 // #5548: owned by read-only-git-env.cts (its default base is scrubbed); re-exported for callers.
 export { GIT_LOCATION_ENV_VARS, scrubGitLocationEnv } from './read-only-git-env.cjs';
 
-export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): SpawnResultOutput {
+/** The environment every git call of the tool runs under; `runWatchedGit` (#7318) uses it too. */
+export function gitProcessEnv(base: Record<string, string>, extra?: Record<string, string>): Record<string, string> {
   // Non-interactive defaults: a hung credential prompt or terminal-input
   // probe must surface as a timeout, not block the tool forever. Callers
   // can override via opts.env.
@@ -707,13 +684,17 @@ export function execGit(args: string[], opts: { cwd?: string; env?: Record<strin
   // call site cannot drift from them. The variable disables only those optional
   // index operations; a caller that genuinely needs one (a writing command, or a
   // status whose freshness it wants persisted) can still set it back through
-  // opts.env, which is spread last on purpose.
-  const env = {
-    ...readOnlyGitEnv(),
+  // `extra`, which is spread last on purpose.
+  return {
+    ...base,
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: 'never',
-    ...(opts.env || {}),
+    ...(extra || {}),
   };
+}
+
+export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): SpawnResultOutput {
+  const env = gitProcessEnv(readOnlyGitEnv(), opts.env);
   const result = childProcess.spawnSync('git', args, {
     cwd: opts.cwd,
     env,
@@ -736,6 +717,21 @@ export function execNpm(args: string[], opts: { cwd?: string; timeout?: number }
     windowsHide: true,
   });
   return _spawnResult(result, 'npm');
+}
+
+/**
+ * Runs `use` with a new folder as the cwd of npm, and removes the folder. npm reads the `.npmrc` of the project
+ * that it runs in, so npm runs for a package that GSD or the user names from a folder of its own: only the
+ * configuration of the user counts. The manifest stops npm from taking a folder above as the project.
+ */
+export function inNpmFolder<T>(use: (cwd: string) => T): T {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-npm-cwd-'));
+  try {
+    platformWriteSync(path.join(cwd, 'package.json'), '{}\n');
+    return use(cwd);
+  } finally {
+    try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
 }
 
 /**
@@ -1622,8 +1618,25 @@ function atomicRenameWithRetry(tmpPath: string, filePath: string): NodeJS.ErrnoE
  * target open. Enforced by local/require-fs-op-fallback (ADR-1703 Phase 6).
  */
 export function retryRenameSync(fromPath: string, toPath: string): void {
+  writeLinkGuard?.(fromPath, { entry: true });
+  writeLinkGuard?.(toPath, { entry: true });
   const err = atomicRenameWithRetry(fromPath, toPath);
   if (err !== null) throw err;
+}
+
+/**
+ * #5120: whether `oldPath` holds an entry other than the one at `current`, so a
+ * rename back would replace another writer's file. The same device and inode is
+ * the same entry (a case-only rename on a case-insensitive disk). An inode of 0
+ * on either side answers "taken": a filesystem without inode numbers cannot show
+ * that the two paths are one entry. The check and the rename are two calls, so a
+ * file created between them is still replaced.
+ */
+export function entryTakenByAnother(current: string, oldPath: string): boolean {
+  const old = fs.lstatSync(oldPath, { bigint: true, throwIfNoEntry: false });
+  if (old === undefined) return false;
+  const moved = fs.lstatSync(current, { bigint: true, throwIfNoEntry: false });
+  return moved === undefined || !old.ino || !moved.ino || moved.dev !== old.dev || moved.ino !== old.ino;
 }
 
 /**
@@ -2089,7 +2102,47 @@ function makeParentGuard(
  * included, never writing through it, and is otherwise unaffected. A crash between the temp
  * create and the rename leaves `<file>.tmp.<pid>.<hex>` behind; such files are not reaped.
  */
+/** How a write reaches its path: what the check of `gsd_run` looks at (#7875). */
+export interface WritePlace {
+  /** A rename or a removal changes the entry itself, so only the folder that holds it is checked. */
+  readonly entry?: boolean;
+  /** The configuration folder that the path must stay below, each link followed. */
+  readonly below?: string;
+}
+
+type WriteLinkCheck = (filePath: string, place?: WritePlace) => void;
+
+let writeLinkGuard: WriteLinkCheck | null = null;
+
+/** Sets the check that `gsd_run` makes on each path `platformWriteSync` writes (#7875); null ends it. */
+export function setWriteLinkGuard(check: WriteLinkCheck | null): void {
+  writeLinkGuard = check;
+}
+
+/** Runs the check of `gsd_run` alone, so that a sync of several folders refuses before its first write. */
+export function platformAssertWritable(filePath: string, below: string): void {
+  writeLinkGuard?.(filePath, { below });
+}
+
+/** `fs.rmSync` under the same guard. */
+export function platformRemoveSync(filePath: string, options: fs.RmOptions, below?: string): void {
+  writeLinkGuard?.(filePath, { entry: true, below });
+  fs.rmSync(filePath, options);
+}
+
+/** A recursive `fs.cpSync`; each path that it writes is checked first. */
+export function platformCopyTreeSync(source: string, destination: string, below?: string): void {
+  if (writeLinkGuard !== null) {
+    writeLinkGuard(destination, { below });
+    for (const name of fs.readdirSync(source, { recursive: true }) as string[]) {
+      writeLinkGuard(path.join(destination, name), { below });
+    }
+  }
+  fs.cpSync(source, destination, { recursive: true });
+}
+
 export function platformWriteSync(filePath: string, content: string, opts: PlatformWriteOptions = {}): void {
+  writeLinkGuard?.(filePath);
   // #5759: a Windows device target (a bare NUL/CON/... name, or a \\.\ / \\?\ device form) has no
   // real parent directory, so it is routed BEFORE the physical path walk below (which would refuse
   // `\\.\nul` with ENXIO). Only under allowSpecialTarget; without it the walk refuses as before.
@@ -2115,13 +2168,13 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     if (m[1] !== undefined && m[1] !== 'self' && m[1] !== 'thread-self' && Number(m[1]) !== process.pid) {
       throw Object.assign(
         new Error(`ENXIO: cannot write ${filePath}: another process's descriptors are never written`),
-        { code: 'ENXIO' },
+        { code: 'ENXIO', path: filePath },
       );
     }
     if (!/^(?:0|[1-9]\d*)$/.test(m[2]) || Number(m[2]) > 2) {
       throw Object.assign(
         new Error(`ENXIO: cannot write ${filePath}: only descriptors 0-2 may be written by alias`),
-        { code: 'ENXIO' },
+        { code: 'ENXIO', path: filePath },
       );
     }
   };
@@ -2134,7 +2187,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   ): never => {
     throw Object.assign(
       new Error(`ENXIO: cannot write ${filePath}: ${what} (${code ?? 'unknown error'}) — refusing`),
-      { code: 'ENXIO' },
+      { code: 'ENXIO', path: filePath },
     );
   };
   // The physical parent directory (see foldedParentDir), or null when a component is absent
@@ -2195,7 +2248,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
       // A relative link whose holding directory cannot be resolved cannot be classified: refuse.
       throw Object.assign(
         new Error(`ENXIO: cannot write ${filePath}: a relative link in an unresolvable directory — refusing`),
-        { code: 'ENXIO' },
+        { code: 'ENXIO', path: filePath },
       );
     }
     // physical, never lexical: `..` follows symlinks. A null result here means a component of the
@@ -2231,7 +2284,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   const refuseParentSwap = (): never => {
     throw Object.assign(
       new Error(`ENXIO: cannot write ${filePath}: its directory is not the one the path check approved — refusing`),
-      { code: 'ENXIO' },
+      { code: 'ENXIO', path: filePath },
     );
   };
   // Handed to the direct fallbacks, which re-run it before each open that can create or modify.
@@ -2257,12 +2310,12 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     const physicalTarget = physicalPath(filePath);
     if (special !== null && physicalTarget === null) {
       // An existing target whose parent cannot be resolved cannot be classified: never guessed lexically.
-      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: its directory cannot be resolved — refusing`), { code: 'ENXIO' });
+      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: its directory cannot be resolved — refusing`), { code: 'ENXIO', path: filePath });
     }
     const resolvedTarget = physicalTarget ?? path.resolve(filePath);
     const isDescriptorAlias = descriptorAliasFd(resolvedTarget) !== null;
     if (special !== null && (special.isBlockDevice() || (special.isSocket() && !isDescriptorAlias))) {
-      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO' });
+      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO', path: filePath });
     }
     if (special !== null && isInPlaceTarget(special, resolvedTarget)) {
       const aliasFd = descriptorAliasFd(resolvedTarget);
@@ -2481,6 +2534,7 @@ export function platformRestoreFileSync(
   bytes: Buffer | null,
   opts: { unlinkOnlyIf?: FileIdentity; mode?: number } = {},
 ): void {
+  writeLinkGuard?.(filePath, { entry: bytes === null });
   if (bytes === null) {
     const expected = opts.unlinkOnlyIf;
     if (expected !== undefined) {
@@ -2559,6 +2613,29 @@ export function platformReadSync(filePath: string, opts: { encoding?: BufferEnco
   }
 }
 
-export function platformEnsureDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true });
+/** The one `mkdir -p` of a `gsd_run` verb: no folder is made through a link that leads out (#7875). */
+export function platformEnsureDir(dirPath: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(dirPath, { below });
+  fs.mkdirSync(dirPath, { recursive: true, mode });
+}
+
+/**
+ * `fs.writeFileSync` in place, for a writer that must not replace the file: it keeps the mode and a
+ * link that stays inside the project. Under `gsd_run` a link that leads out is refused (#7875).
+ */
+export function platformWriteInPlaceSync(filePath: string, data: string | Buffer, options?: fs.WriteFileOptions): void {
+  writeLinkGuard?.(filePath);
+  fs.writeFileSync(filePath, data, options);
+}
+
+/** `fs.copyFileSync` under the same guard. */
+export function platformCopyFileSync(source: string, destination: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(destination, { below });
+  fs.copyFileSync(source, destination, mode);
+}
+
+/** `fs.appendFileSync` that follows no link out of the project under `gsd_run` (#7875). */
+export function platformAppendSync(filePath: string, content: string): void {
+  writeLinkGuard?.(filePath);
+  fs.appendFileSync(filePath, content, 'utf8');
 }

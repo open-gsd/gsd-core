@@ -1,6 +1,6 @@
 ---
 name: gsd-onboard
-description: "Guide existing codebase onboarding through mapping, doc ingest, and planning setup"
+description: "Guide onboarding for an existing codebase through mapping, document ingestion, and planning setup"
 ---
 Invoke this Pi skill with `/skill:gsd-onboard`.
 
@@ -17,12 +17,12 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 
 <objective>
-Guide brownfield onboarding for an existing codebase by routing through the existing GSD primitives in the safe order: codebase map → docs ingest → project initialization → onboarding summary.
+Guide brownfield onboarding for an existing codebase by routing through existing GSD primitives in a safe order. These include codebase mapping, document ingestion, project initialization, and an onboarding summary.
 
 **Creates or confirms:**
 - `.planning/codebase/` — evidence-backed codebase map from `/skill:gsd-map-codebase`
 - `.planning/PROJECT.md`, `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md` — project setup from `/skill:gsd-new-project` or `/skill:gsd-ingest-docs`
-- `.planning/onboarding/SUMMARY.md` — lightweight index of what was learned and the next command
+- `.planning/onboarding/SUMMARY.md` — concise index of what was learned and the recommended next command
 
 **Non-goals:** This command does not execute phases, ship work, or overwrite existing planning artifacts without an explicit gate.
 </objective>
@@ -37,7 +37,7 @@ Guide brownfield onboarding for an existing codebase by routing through the exis
 Arguments: see the `<arguments>` block above.
 
 Flags:
-- `--fast` — prefer `/skill:gsd-map-codebase --fast` for the mapping handoff; the complete map is still required before `/skill:gsd-new-project`.
+- `--fast` — prefer `/skill:gsd-map-codebase --fast` for the mapping handoff. The complete map is still required before `/skill:gsd-new-project`.
 - `--text` — use plain-text numbered lists instead of TUI menus.
 </context>
 

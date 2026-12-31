@@ -452,6 +452,32 @@ test('reconcile returns empty orphans when all recorded files exist on disk', (t
   assert.deepEqual(result.stale, []);
 });
 
+test('reconcile reads a backslash in a recorded path as a folder separator', (t) => {
+  const dir = createTempDir('ledger-reconcile-backslash-');
+  t.after(() => cleanup(dir));
+  const subdir = path.join(dir, 'commands', 'gsd');
+  fs.mkdirSync(subdir, { recursive: true });
+  fs.writeFileSync(path.join(subdir, 'cap-present.md'), '# cap\n');
+  recordInstall(dir, makeEntry('cap-present', { files: ['commands\\gsd\\cap-present.md'] }));
+
+  const result = reconcile(dir);
+
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.orphans, []);
+});
+
+test('reconcile skips a path that leads out, with either separator', (t) => {
+  const dir = createTempDir('ledger-reconcile-out-');
+  t.after(() => cleanup(dir));
+  const files = ['..\\outside.md', '../outside.md', 'a\\..\\..\\outside.md', '/outside.md'];
+  recordInstall(dir, makeEntry('cap-out', { files }));
+
+  const result = reconcile(dir);
+
+  assert.equal(result.warnings.length, files.length, result.warnings.join('\n'));
+  assert.deepEqual(result.orphans, []);
+});
+
 // ---------------------------------------------------------------------------
 // reconcile — warning for corrupt ledger (file exists but not parseable)
 // ---------------------------------------------------------------------------

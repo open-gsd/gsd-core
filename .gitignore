@@ -75,6 +75,7 @@ build/
 /gsd-core/bin/lib/config-schema-defaults.cjs
 /gsd-core/bin/lib/settings-jsonc.cjs
 /gsd-core/bin/lib/commonjs-marker.cjs
+/gsd-core/bin/lib/gsd-hook-call.cjs
 /gsd-core/bin/lib/broken-windows.cjs
 /gsd-core/bin/lib/complexity-trigger.cjs
 /gsd-core/bin/lib/refactor-trigger-command-router.cjs
@@ -126,6 +127,7 @@ build/
 # into src/*.cts, and were also never untracked.
 /gsd-core/bin/lib/api-coverage.cjs
 /gsd-core/bin/lib/args-terminator.cjs
+/gsd-core/bin/lib/launcher-text.cjs
 /gsd-core/bin/lib/assumption-delta.cjs
 /gsd-core/bin/lib/claude-orchestration.cjs
 /gsd-core/bin/lib/claude-orchestration-command-router.cjs
@@ -240,6 +242,8 @@ build/
 /gsd-core/bin/lib/gsd-tool-dir.cjs
 /gsd-core/bin/lib/dispatch-isolation.cjs
 /gsd-core/bin/lib/worktree-safety.cjs
+/gsd-core/bin/lib/write-target.cjs
+/gsd-core/bin/lib/watched-git.cjs
 /gsd-core/bin/lib/planning-workspace.cjs
 /gsd-core/bin/lib/planning-scope.cjs
 /gsd-core/bin/lib/planning-snapshot.cjs

@@ -807,6 +807,7 @@ test('module-level caches are reset around every in-process call (#6332)', async
     require('../gsd-core/bin/lib/state.cjs');
     require('../gsd-core/bin/lib/model-resolver.cjs');
     require('../gsd-core/bin/lib/unusable-input.cjs');
+    require('../gsd-core/bin/lib/install-effort-resolver.cjs');
     const names = invocationResetNames();
 
     for (const name of [
@@ -815,6 +816,7 @@ test('module-level caches are reset around every in-process call (#6332)', async
       'config-loader.gitIgnoredCache',
       'model-resolver.unmappableWarnings',
       'unusable-input.warnedInputs',
+      'install-effort-resolver.warnedConfigReads',
     ]) {
       assert.ok(names.includes(name), `${name} is not registered; registered: ${names.join(', ')}`);
     }
@@ -837,6 +839,23 @@ test('module-level caches are reset around every in-process call (#6332)', async
     assert.ok(first.stderr.length > 0, 'the unknown key is warned about');
     assert.equal(second.stderr, first.stderr, 'the second call warns exactly as the first did');
     assert.equal(twiceInOneCall.stderr, first.stderr, 'two loads in one call warn once');
+  });
+
+  // #7312: the install-time config readers warn once per file and problem, also per invocation.
+  await t.test('a broken config is warned about on every call of the install-time readers', async (t2) => {
+    const { readGsdEffectiveEffortConfig } = require('../gsd-core/bin/lib/install-effort-resolver.cjs');
+    const project = tempDir(t2);
+    const env = isolatedEnv({ home: tempDir(t2) });
+    fs.mkdirSync(path.join(project, '.planning'));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), '{"effort": {},}');
+
+    const first = await runInProcess(() => { readGsdEffectiveEffortConfig(project); }, { env });
+    const second = await runInProcess(() => { readGsdEffectiveEffortConfig(project); }, { env });
+    const twiceInOneCall = await runInProcess(() => { readGsdEffectiveEffortConfig(project); readGsdEffectiveEffortConfig(project); }, { env });
+
+    assert.ok(first.stderr.length > 0, 'the broken config is warned about');
+    assert.equal(second.stderr, first.stderr, 'the second call warns exactly as the first did');
+    assert.equal(twiceInOneCall.stderr, first.stderr, 'two reads in one call warn once');
   });
 });
 
@@ -1401,9 +1420,11 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
   await t.test('a failing command gives success false, its stderr as the error and its exit code', (t2) => {
     const seam = watchSeam(t2);
 
+    // #7875: the refusal names the installed version; in a checkout it is package.json's.
+    const { version } = require('../package.json');
     assert.deepEqual(
       runGsdTools('no-such-command-zz'),
-      { success: false, output: '', error: 'Error: Unknown command: no-such-command-zz', exitCode: 1 },
+      { success: false, output: '', error: `Error: Unknown command: no-such-command-zz (gsd-core ${version})`, exitCode: 1 },
     );
     assert.equal(seam.mock.callCount(), 0);
   });
@@ -1419,7 +1440,7 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
 
   await t.test('a command that finishes asynchronously is refused by name, pointed at runGsdToolsAsync, and not spawned', (t2) => {
     const seam = watchSeam(t2);
-    for (const command of [...asyncHostCommandNames(), 'extract-messages', 'profile-sample', 'run-with-timeout']) {
+    for (const command of [...asyncHostCommandNames(), 'extract-messages', 'profile-sample']) {
       assert.throws(
         () => runGsdTools([command, '--flag'], tempDir(t2)),
         (error) => error.message.includes(`"${command}"`) && error.message.includes('runGsdToolsAsync')
@@ -1574,5 +1595,16 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
 
     assert.equal(thrownBy(() => runGsdTools('generate-slug x')), failure);
     assert.equal(seam.mock.callCount(), 0);
+  });
+
+  await t.test('an asynchronous verb of gsd_exec is refused before it starts (#7875)', (t2) => {
+    const tools = require(TOOLS_PATH);
+    const main = t2.mock.method(tools, 'main', async () => {});
+
+    for (const args of [['run-with-timeout', '60', '--', 'x'], ['capability.update', 'x']]) {
+      const error = thrownBy(() => runGsdTools(args));
+      assert.equal(error.cause.code, IN_PROCESS_REASON.ASYNC_COMMAND, args[0]);
+    }
+    assert.equal(main.mock.callCount(), 0);
   });
 });

@@ -678,6 +678,7 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   config_defaults_write_failed: 'UNAVAILABLE',
   config_defaults_lock_unavailable: 'UNAVAILABLE',
   config_defaults_lock_release_failed: 'UNAVAILABLE',
+  lock_unavailable: 'UNAVAILABLE',
   sdk_fail_fast: 'INTERNAL',
   sdk_unknown_command: 'USAGE',
   sdk_missing_arg: 'USAGE',
@@ -715,6 +716,8 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   pick_output_not_json: 'UNAVAILABLE',
   summary_extract_unparseable: 'UNAVAILABLE',
   verification_status_invalid: 'UNAVAILABLE',
+  // #7875 adds WRONG_LAUNCHER, a verb asked of the other launcher: 47 -> 48.
+  wrong_launcher: 'USAGE',
   usage: 'USAGE',
   unknown: 'FAIL',
 };
@@ -727,7 +730,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 46-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 48-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
@@ -963,11 +966,11 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
         // PASS leaves output()'s DEGRADED untouched. So the migrated sites record a declared outcome where
         // they used to record DEGRADED, and the census count falls because of the call shape, not because
         // the error key stopped being recorded.
-        'roadmap.cts': 3, 'state.cts': 21, 'template.cts': 3, 'workstream.cts': 7,  // +1 #3807: advance-plan's ambiguous-position error; +1 #3784: advance-plan's ambiguous-PLAN-position error (two plan spellings, different numbers); +1 #4806: cmdFrontmatterGet's unparseable-frontmatter error; -6 #4926: add-decision / add-blocker / add-roadmap-evolution's `STATE.md not found` and `<field> required` refusals moved to the fault path
+        'roadmap.cts': 3, 'state.cts': 19, 'template.cts': 3, 'workstream.cts': 7,  // -2 #7460: advance-plan's ambiguous-PLAN-position error is gone and its unreadable-position report prints a built payload;+1 #3807: advance-plan's ambiguous-position error; +1 #3784: advance-plan's ambiguous-PLAN-position error (two plan spellings, different numbers); +1 #4806: cmdFrontmatterGet's unparseable-frontmatter error; -6 #4926: add-decision / add-blocker / add-roadmap-evolution's `STATE.md not found` and `<field> required` refusals moved to the fault path
       },
       `per-file output({error}) census drifted: ${JSON.stringify(perFile)}`,
     );
-    assert.strictEqual(total, 57, `enumerated output({error}) population drifted from the measured 57 (69 - verify.cts's 8 sites that #5170 converted to typed verdicts - #4926's 6 refusals moved to error() + #6278's 2 dotted-field refusals): got ${total}`);
+    assert.strictEqual(total, 55, `enumerated output({error}) population drifted from the measured 55 (69 - verify.cts's 8 sites that #5170 converted to typed verdicts - #4926's 6 refusals moved to error() + #6278's 2 dotted-field refusals - #7460's 2 advance-plan sites): got ${total}`);
   });
 });
 
@@ -1286,5 +1289,36 @@ describe('#3912 B1/B4/E1: projectOutcome-backed checks over the real registry', 
       ),
       { seed: 39120, numRuns: 100 },
     );
+  });
+});
+
+// ─── #7875: a message that holds the text of another program or of a file ─────
+
+describe('printableMessage', () => {
+  test('a two-line git error stays two lines, the second indented', () => {
+    for (const message of ['git clone failed: fatal: one\nError: two', 'git clone failed: fatal: one\r\nError: two']) {
+      assert.strictEqual(io.printableMessage(message), 'git clone failed: fatal: one\n  Error: two');
+    }
+  });
+
+  test('ESC, a lone carriage return, a C1 control and a bidirectional override are escaped', () => {
+    assert.strictEqual(io.printableMessage('a\u001b[31mb\rc\u009bd\u202ee'), 'a\\u001b[31mb\\rc\\u009bd\\u202ee');
+  });
+
+  test('quotes and backslashes are not changed, so a Windows path is not doubled', () => {
+    const message = 'cannot read "C:\\Users\\x\\cap"';
+    assert.strictEqual(io.printableMessage(message), message);
+  });
+
+  test('fast-check: the answer holds no control character but the line break, and each later line is indented', () => {
+    const char = fc.oneof(
+      fc.constantFrom('\n', '\r', '\u001b', '\u202e', '\u2028', '"', '\\'),
+      fc.integer({ min: 0, max: 0xffff }).map((n) => String.fromCharCode(n)),
+    );
+    fc.assert(fc.property(fc.array(char), (chars) => {
+      const lines = io.printableMessage(chars.join('')).split('\n');
+      for (const line of lines) assert.doesNotMatch(line, /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u);
+      for (const line of lines.slice(1)) assert.ok(line.startsWith('  '), JSON.stringify(line));
+    }));
   });
 });

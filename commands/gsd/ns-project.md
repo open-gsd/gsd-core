@@ -12,9 +12,7 @@ requires: [new-project, onboard, new-milestone, complete-milestone, audit-milest
 
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
-Route to the appropriate project / milestone skill based on the user's intent.
-`gsd-plan-milestone-gaps` was deleted by #2790 — gap planning now happens
-inline as part of `gsd-audit-milestone`'s output.
+Route to the appropriate project or milestone skill based on the user's intent. Gap planning now occurs inline as part of the `gsd-audit-milestone` output rather than as a separate command.
 
 | User wants | Invoke |
 |---|---|

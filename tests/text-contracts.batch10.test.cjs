@@ -142,7 +142,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     'gsd-core/references/artifact-types.md',
     'gsd-core/references/common-bug-patterns.md',
     'gsd-core/references/continuation-format.md',
-    'gsd-core/references/gsd-run-resolver.md',
     'gsd-core/references/planner-gap-closure.md',
     'gsd-core/references/planner-guidance.md',
     'gsd-core/references/planner-reviews.md',
@@ -679,9 +678,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['the merge step has no env', '.github/workflows/auto-backmerge.yml', yamlEdit((w) => { const steps = w.jobs.backmerge.steps; delete steps.find((s) => typeof s.name === 'string' && s.name.includes('Merge the back-merge PR as a merge commit')).env; }), 'release-backmerge-invariants', /the back-merge step must read HAS_ADMIN_TOKEN from the secret/],
         ['the reconcile step no longer merges with -s ours', '.github/workflows/auto-backmerge.yml', swap('git merge -s ours', 'git merge -s recursive'), 'release-backmerge-invariants', /expected a `git merge -s ours` reconcile step keeping next's tree wholesale/],
         ['the finalize job removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs.finalize; }), 'release-backmerge-invariants', /expected a finalize job in release\.yml/],
-        ['the finalize cap one below the rc budget', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs.finalize['timeout-minutes'] = 29; }), 'release-backmerge-invariants', /the finalize job cap must be at least the rc budget/],
-        ['the finalize cap removed', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs.finalize['timeout-minutes']; }), 'release-backmerge-invariants', /the finalize job cap must be at least the rc budget/],
-        ['the finalize cap written as a string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs.finalize['timeout-minutes'] = '30'; }), 'release-backmerge-invariants', /the finalize job cap must be at least the rc budget/],
         ['the auto-merge step removed', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs.finalize.steps.splice(w.jobs.finalize.steps.findIndex((s) => typeof s.name === 'string' && s.name.includes('Auto-merge the release')), 1); }), 'release-backmerge-invariants', /expected a finalize step named like 'Auto-merge the release → main PR'/],
         ['the auto-merge step no longer runs merge-commit-pr.cjs', '.github/workflows/release.yml', yamlEdit((w) => { const step = w.jobs.finalize.steps.find((s) => typeof s.name === 'string' && s.name.includes('Auto-merge the release')); step.run = step.run.split('node scripts/merge-commit-pr.cjs "$PR"').join('echo skipped'); }), 'release-backmerge-invariants', /the auto-merge step must land the merge-back PR through merge-commit-pr\.cjs/],
         ['the auto-merge step runs gh pr merge', '.github/workflows/release.yml', yamlEdit((w) => { const step = w.jobs.finalize.steps.find((s) => typeof s.name === 'string' && s.name.includes('Auto-merge the release')); step.run = `${step.run}\ngh pr merge "$PR"\n`; }), 'release-backmerge-invariants', /the auto-merge step must never use `gh pr merge`/],
@@ -698,7 +694,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['the ancestry step no longer runs release-ancestry.cjs', '.github/workflows/release.yml', yamlEdit((w) => { const step = w.jobs['validate-version'].steps.find((s) => typeof s.name === 'string' && s.name.includes('Require main to be an ancestor of next')); step.run = 'echo skipped'; }), 'release-backmerge-invariants', /the ancestry step must run release-ancestry\.cjs against origin\/main and origin\/next/],
         ['the ancestry step gated on rc runs only', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['validate-version'].steps.find((s) => typeof s.name === 'string' && s.name.includes('Require main to be an ancestor of next')).if = "inputs.action != 'rc'"; }), 'release-backmerge-invariants', /validate-version must gate the ancestry step on non-rc, non-hotfix runs/],
         ['the ancestry step with no gate', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['validate-version'].steps.find((s) => typeof s.name === 'string' && s.name.includes('Require main to be an ancestor of next')).if; }), 'release-backmerge-invariants', /validate-version must gate the ancestry step on non-rc, non-hotfix runs/],
-        ['a job that does not need validate-version', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = ['rc-test']; }), 'release-backmerge-invariants', /every other job needs validate-version/],
+        ['a job that does not need validate-version', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['release-gate'].needs = ['rc']; }), 'release-backmerge-invariants', /every other job needs validate-version/],
         ['a job with no needs at all', '.github/workflows/release.yml', yamlEdit((w) => { delete w.jobs['install-smoke-rc'].needs; }), 'release-backmerge-invariants', /every other job needs validate-version/],
         // cursor-reviewer
         ['command -v cursor-agent removed', 'gsd-core/workflows/review.md', eraseAll('command -v cursor-agent'), 'cursor-reviewer', /review\.md should detect cursor CLI via "command -v cursor-agent" \(not the cursor IDE launcher\)/],
@@ -806,13 +802,10 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['"frontmatter" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', erase(/frontmatter/gi), 'agent-skills-bootstrap', /query agent-skills using the frontmatter name[^]{0,60}expected \/frontmatter\/i/],
         ['"query agent-skills" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', erase(/query agent-skills/gi), 'agent-skills-bootstrap', /the bootstrap must carry the query command/],
         ['the query command renamed', 'gsd-core/references/agent-skills-bootstrap.md', swap('gsd_run query agent-skills', 'gsd_run query skills'), 'agent-skills-bootstrap', /the bootstrap must carry the query command/],
-        ['--skills-only gone from the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only)', '<your-agent-type>)'), 'agent-skills-bootstrap', /the self-load query must pass --skills-only/],
-        ['stderr hidden on the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only)', '<your-agent-type> --skills-only 2>/dev/null)'), 'agent-skills-bootstrap', /stderr and the exit status must stay visible/],
-        ['a swallowed exit status on the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only)', '<your-agent-type> --skills-only || true)'), 'agent-skills-bootstrap', /stderr and the exit status must stay visible/],
+        ['--skills-only gone from the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})', '<your-agent-type> ${GSD_WS:+--ws=${GSD_WS##* }})'), 'agent-skills-bootstrap', /the self-load query must pass --skills-only/],
+        ['stderr hidden on the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})', '<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)'), 'agent-skills-bootstrap', /stderr and the exit status must stay visible/],
+        ['a swallowed exit status on the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})', '<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }} || true)'), 'agent-skills-bootstrap', /stderr and the exit status must stay visible/],
         ['"agent type" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', erase(/agent type/gi), 'agent-skills-bootstrap', /use the type stated in its own file[^]{0,60}expected \/agent type\/i/],
-        ['the resolver pointer gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', eraseAll('gsd-run-resolver.md'), 'agent-skills-bootstrap', /must point at the shared resolver reference/],
-        ['the assumed-launcher claim added', 'gsd-core/references/agent-skills-bootstrap.md', append('Your own init already defines gsd_run.'), 'agent-skills-bootstrap', /gsd_run is not defined by every agent init/],
-        ['gsd_run no longer defined by the resolver', 'gsd-core/references/gsd-run-resolver.md', eraseAll('gsd_run() {'), 'agent-skills-bootstrap', /the referenced resolver must define gsd_run/],
         ['--skills-only gone from the whole bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', eraseAll('--skills-only'), 'agent-skills-bootstrap', /the self-load query must pass --skills-only/],
         ['"non-Claude" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', eraseAll('non-Claude'), 'agent-skills-bootstrap', /non-Claude runtime returns the agent persona[^]{0,60}\(missing non-Claude\)/],
         ['"persona" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', erase(/persona/gi), 'agent-skills-bootstrap', /non-Claude runtime returns the agent persona[^]{0,60}\(missing persona\)/],
@@ -1473,7 +1466,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['no exit 1 in the TDD_APPLICABLE check (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
           within("grep -q '\\${TDD_APPLICABLE", '\nfi', eraseAll('exit 1')), 'tdd-backend-wiring', /the check does not exit 1/],
         ['the harness and worktree phase.tdd-applicable calls differ by one token (#4268)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
-          swap('--pick applicable 2>/dev/null)', '--pick applicable)'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(the harness call is/],
+          swap(' 2>/dev/null)\nTDD_APPLICABLE_RC', ')\nTDD_APPLICABLE_RC'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(the harness call is/],
         ['the worktree call line gone (#4268)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
           swap('=$(gsd_run query phase.tdd-applicable', '=$(gsd_run query phase.tdd_applicable'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(it carries no gsd_run query phase\.tdd-applicable assignment call/],
         ['the harness call line gone (#4268)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
@@ -1861,9 +1854,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       }
       assert.deepEqual(runShipped(root, ['contributor-standards']), []);
     });
-    passes('a finalize cap at the rc budget', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs.finalize['timeout-minutes'] = 30; }), 'release-backmerge-invariants');
-    passes('a finalize cap above the rc budget', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs.finalize['timeout-minutes'] = 31; }), 'release-backmerge-invariants');
-    passes('a job whose needs is the validate-version string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['rc-coverage-gate'].needs = 'validate-version'; }), 'release-backmerge-invariants');
+    passes('a job whose needs is the validate-version string', '.github/workflows/release.yml', yamlEdit((w) => { w.jobs['release-gate'].needs = 'validate-version'; }), 'release-backmerge-invariants');
     passes('an Open or update PR step with no gate', '.github/workflows/auto-backmerge.yml', yamlEdit((w) => { delete w.jobs.backmerge.steps.find((s) => s.name === 'Open or update PR').if; }), 'release-backmerge-invariants');
     passes('a gate on a longer name that merely starts with outcome', '.github/workflows/auto-backmerge.yml', yamlEdit((w) => { w.jobs.backmerge.steps.find((s) => s.name === 'Open or update PR').if = "steps.sync.outcomes != 'x'"; }), 'release-backmerge-invariants');
     passes('a gate on a longer name that merely starts with conclusion', '.github/workflows/auto-backmerge.yml', yamlEdit((w) => { w.jobs.backmerge.steps.find((s) => s.name === 'Open or update PR').if = "steps.sync.conclusion_x != 'x'"; }), 'release-backmerge-invariants');
@@ -2874,7 +2865,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         fs.writeFileSync(abs, after);
       };
       const OWN_FILES = {
-        'agent-skills-bootstrap': ['gsd-core/references/agent-skills-bootstrap.md', 'gsd-core/references/gsd-run-resolver.md', 'agents/gsd-planner.md'],
+        'agent-skills-bootstrap': ['gsd-core/references/agent-skills-bootstrap.md', 'agents/gsd-planner.md'],
         'agent-required-reading-consistency': ['gsd-core/references/common-bug-patterns.md', 'agents/gsd-debugger.md'],
         'planner-decomposition': ['agents/gsd-planner.md', 'gsd-core/references/planner-gap-closure.md', 'gsd-core/references/planner-revision.md',
           'gsd-core/references/planner-reviews.md', 'gsd-core/references/planner-guidance.md', 'gsd-core/workflows/plan-phase.md'],
@@ -3545,10 +3536,14 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     }
 
     // no-hardcoded-home-gsd-tools: shapes the old patterns did not match stay unmatched; the per-directory bash-block floor.
+    // #7875: no shipped block holds the launcher preamble, so its two markers exempt no line.
+    for (const [title, line] of [
+      ['a line with GSD_TOOLS=', 'GSD_TOOLS="x"; node ~/x/gsd-tools.cjs'],
+      ['a line with [ -f', '[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs'],
+    ]) {
+      findsOne(`${title} is a hardcoded call`, 'agents/gsd-verifier.md', append(`\`\`\`bash\n${line}\n\`\`\``), 'no-hardcoded-home-gsd-tools', 'hardcoded invocation(s)');
+    }
     for (const [title, text, rel] of [
-      ['the preamble marker _GSD_SHIM_NAME on the line', '```bash\nnode ~/x/gsd-tools.cjs # _GSD_SHIM_NAME\n```', 'agents/gsd-verifier.md'],
-      ['the preamble marker GSD_TOOLS= on the line', '```bash\nGSD_TOOLS="x"; node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
-      ['the preamble marker [ -f on the line', '```bash\n[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
       ['the same call in prose outside a fence', 'node ~/x/gsd-tools.cjs state', 'agents/gsd-verifier.md'],
       ['the same call in a text block', '```text\nnode ~/x/gsd-tools.cjs state\n```', 'agents/gsd-verifier.md'],
       ['the same call in a tilde block', '~~~bash\nnode ~/x/gsd-tools.cjs state\n~~~', 'agents/gsd-verifier.md'],
@@ -4107,7 +4102,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       swap('**TDD-applicability resolution (#4266/#4272).**', 'tdd.md TDD_APPLICABLE\n\n   **TDD-applicability resolution (#4266/#4272).**'), 'tdd-backend-wiring', 'the entry is not conditional');
     passes('the config word alone satisfies the tdd_mode default of the worktree comment', TDD_WORKTREE, swap('or workflow.tdd_mode config)', 'or project config)'), 'tdd-backend-wiring');
     passes('workflow.tdd_mode alone satisfies the tdd_mode default of the worktree comment', TDD_WORKTREE, swap('or workflow.tdd_mode config)', 'or workflow.tdd_mode)'), 'tdd-backend-wiring');
-    findsAmong('only one trailing parenthesis is stripped before the calls are compared', TDD_FRAGMENT, swap('--pick applicable 2>/dev/null)', '--pick applicable 2>/dev/null))'), 'tdd-backend-wiring', 'byte-identical phase.tdd-applicable command-substitution calls');
+    findsAmong('only one trailing parenthesis is stripped before the calls are compared', TDD_FRAGMENT, swap(' 2>/dev/null)\nTDD_APPLICABLE_RC', ' 2>/dev/null))\nTDD_APPLICABLE_RC'), 'tdd-backend-wiring', 'byte-identical phase.tdd-applicable command-substitution calls');
 
     // cleanup-branch-pruning: how a fenced block is read as shell statements, and the alternatives of each phrase test.
     const CLEANUP = 'gsd-core/workflows/cleanup.md';
@@ -4465,7 +4460,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     ['gsd-core/workflows/resume-project.md', 'next-up-clear-order'],
     ['gsd-core/workflows/plan-phase.md', 'next-up-clear-order'],
     ['gsd-core/references/agent-skills-bootstrap.md', 'agent-skills-bootstrap'],
-    ['gsd-core/references/gsd-run-resolver.md', 'agent-skills-bootstrap'],
     ['agents/gsd-planner.md', 'agent-skills-bootstrap'],
     ['gsd-core/workflows/spike.md', 'spike-manifest-scoping'],
     ['gsd-core/workflows/spike-wrap-up.md', 'spike-manifest-scoping'],

@@ -9,6 +9,9 @@
  * source-text grepping of .cjs/.ts files.
  */
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,6 +21,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -84,7 +88,7 @@ function checkBlock(file) {
   return blocks[0];
 }
 
-/** The block minus its launcher-preamble line(s): everything from CURRENT_BRANCH= on. */
+/** The block without its launcher guard: everything from CURRENT_BRANCH= on. */
 function blockBody(block) {
   const at = block.findIndex((l) => l.startsWith('CURRENT_BRANCH='));
   assert.notEqual(at, -1, 'block queries the current branch');
@@ -136,14 +140,14 @@ function launcherlessEnv() {
     env: isolatedEnv({
       home,
       path: isolated,
-      override: { RUNTIME_DIR: path.join(root, 'none'), GIT_TERMINAL_PROMPT: '0' },
+      override: { RUNTIME_DIR: path.join(root, 'none'), GIT_TERMINAL_PROMPT: '0', GSD_WS: '' },
     }),
   };
 }
 
-/** Runs the whole block, launcher preamble included, from the fixture repo. */
+/** Runs the whole block from the fixture repo, with `gsd_run` supplied by this checkout. */
 function runCheck(block, repo) {
-  return runBash(block.join('\n'), repo);
+  return runBash(`${gsdRunPrelude()}${block.join('\n')}`, repo);
 }
 
 function halts(r) {
@@ -244,7 +248,7 @@ describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: 
       const r = runBash(block.join('\n'), repo, bare.env);
       assert.notEqual(r.exitCode, 0);
       assert.equal(halts(r), false);
-      assert.ok(r.stderr.includes('gsd-tools.cjs not found'), r.stderr);
+      assert.ok(r.stderr.includes('gsd_run is not defined here'), r.stderr);
       const prose = checkSection(SEQUENTIAL_STEP_MD).join('\n');
       assert.ok(prose.includes('non-zero exit WITHOUT the marker'));
     } finally { cleanup(repo); bare.cleanupDirs.forEach(cleanup); }
@@ -332,7 +336,8 @@ describe('#6594 sequential-dispatch check: contract (matrix rows 9-11)', () => {
     const [warnBlock] = bashFences(lines(PROTECTED_BRANCH_MD));
     assert.deepEqual(blockBody(warnBlock), [
       'CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)',
-      'IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH") || IS_PROTECTED=""',
+      ': "${GSD_WS?}"',
+      'IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || IS_PROTECTED=""',
       'if [ "$IS_PROTECTED" = true ]; then',
       '  echo "⚠ Current branch \'$CURRENT_BRANCH\' is a protected branch; branching_strategy=none will continue here." >&2',
       'elif [ -z "$IS_PROTECTED" ]; then',

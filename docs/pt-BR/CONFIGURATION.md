@@ -153,7 +153,7 @@ O GSD armazena as configurações do projeto em `.planning/config.json`. Criado 
 | `response_language` | string | código de idioma | (nenhum) | Idioma para respostas dos agentes (por exemplo, `"pt"`, `"ko"`, `"ja"`). Propagado para todos os agentes gerados para consistência de idioma entre fases. Adicionado na v1.32 |
 | `context_window` | number | qualquer inteiro | `200000` | Tamanho da janela de contexto em tokens. Defina `1000000` para modelos com contexto de 1M (por exemplo, `claude-fable-5`). Valores `>= 500000` habilitam enriquecimento adaptativo de contexto (leituras completas de SUMMARY.md anteriores, leituras mais profundas de antipadrões). Configurado via `/gsd-config --advanced`. |
 | `context_profile` | string | `dev`, `research`, `review` | (nenhum) | Predefinição de contexto de execução que aplica um conjunto pré-configurado de configurações de modo, modelo e fluxo de trabalho para o tipo atual de trabalho. Adicionado na v1.34 |
-| `claude_md_path` | string | qualquer caminho de arquivo | `./.claude/CLAUDE.md` | Caminho de saída personalizado para o arquivo CLAUDE.md gerado. Útil para monorepos ou projetos que precisam do CLAUDE.md em um local fora da raiz. O padrão é `./.claude/CLAUDE.md`, um local de memória válido no escopo do projeto que evita que o conteúdo gerado pelo GSD polua um `CLAUDE.md` escrito à mão na raiz do repositório. Padrão alterado de `./CLAUDE.md` na v1.5. Adicionado na v1.36 |
+| `claude_md_path` | string | qualquer arquivo `.md` do projeto | `./.claude/CLAUDE.md` | Caminho de saída personalizado para o arquivo CLAUDE.md gerado. Útil para monorepos ou projetos que precisam do CLAUDE.md em um local fora da raiz. O padrão é `./.claude/CLAUDE.md`, um local de memória válido no escopo do projeto que evita que o conteúdo gerado pelo GSD polua um `CLAUDE.md` escrito à mão na raiz do repositório. Padrão alterado de `./CLAUDE.md` na v1.5. Adicionado na v1.36. O `gsd_run` aceita um arquivo `.md` de um projeto com uma pasta `.planning` e, dentro de uma pasta de configuração do runtime, apenas o arquivo de instruções; outro local exige o `gsd_exec` |
 | `claude_md_assembly.mode` | enum | `embed`, `link` | `embed` | Controla como as seções gerenciadas são escritas no CLAUDE.md. `embed` (padrão) incorpora conteúdo entre marcadores GSD. `link` escreve, em vez disso, um import `@` do arquivo-fonte, com o caminho a partir do diretório do arquivo de instruções (`@../.planning/<source-path>` no `.claude/CLAUDE.md` padrão, `@.planning/<source-path>` em um arquivo na raiz do projeto); esse diretório conta pelo seu caminho real, então um `.claude` que é um link simbólico recebe o caminho a partir do destino do link; um caminho de saída fora do projeto, como `/dev/stdout`, mantém `@.planning/<source-path>` — o Claude Code expande a referência em tempo de execução, reduzindo o tamanho do CLAUDE.md em ~65% em projetos típicos. `link` aplica-se apenas a seções que possuem um arquivo-fonte real; as seções `workflow` e fallback sempre são incorporadas. Substituições por bloco: `claude_md_assembly.blocks.<section>` (por exemplo `claude_md_assembly.blocks.architecture: link`). Adicionado na v1.38 |
 | `context` | string | qualquer texto | (nenhum) | String de contexto personalizado injetada em todos os prompts de agente do projeto. Use para fornecer orientações persistentes específicas do projeto (por exemplo, convenções de código, práticas da equipe) que todos os agentes devem conhecer |
 | `phase_naming` | string | qualquer string | (nenhum) | Prefixo personalizado para nomes de diretórios de fase. Quando definido, substitui o slug de fase gerado automaticamente (por exemplo, `"feature"` produz `feature-01-setup/` em vez do slug derivado do roadmap) |
@@ -259,7 +259,7 @@ Todos os controles de fluxo de trabalho seguem o padrão **ausente = habilitado*
 | `workflow.ai_integration_phase` | boolean | `true` | Habilita o comando `/gsd-ai-integration-phase`. Quando `false`, o comando sai com uma mensagem de gate de configuração |
 | `workflow.auto_prune_state` | boolean | `false` | Quando `true`, poda automaticamente entradas obsoletas de STATE.md nos limites de fase em vez de solicitar confirmação |
 | `workflow.pattern_mapper` | boolean | `true` | Executa o agente `gsd-pattern-mapper` entre pesquisa e planejamento para mapear novos arquivos para análogos existentes na base de código |
-| `workflow.subagent_timeout` | number | `600` | Timeout em segundos para invocações individuais de subagente. Aumente para fases de pesquisa ou execução de longa duração |
+| `workflow.subagent_timeout` | number | `300000` | Timeout em milissegundos para tarefas paralelas de subagente (por exemplo, mapeamento da base de código). Aumente para bases de código grandes ou modelos mais lentos. Padrão: 300000 (5 minutos) |
 | `executor.stall_detect_interval_minutes` | number | `5` | Minutos entre verificações de travamento do executor enquanto um agente executor está ativo. O orquestrador de fase de execução usa essa cadência para inspecionar commits recentes e evitar espera eterna por um agente silencioso. |
 | `executor.stall_threshold_minutes` | number | `10` | Minutos sem conclusão do executor ou atividade de commit no branch esperado antes que a fase de execução ofereça opções de recuperação para um possível executor travado. |
 | `planner.stall_detection_enabled` | boolean | `true` | Controla a detecção limitada de travamento do planejador padrão, dos planejadores de esboço/por plano em chunks, do verificador de planos e do planejador de revisão. Use `gsd config-set planner.stall_detection_enabled false` para ignorar o polling do watchdog e aguardar cada agente pelo mecanismo de conclusão nativa do runtime. **Aviso:** `false` abre mão da recuperação limitada se o runtime perder a entrega da conclusão; pode ser necessário interromper e usar o fallback existente do sistema de arquivos. A execução e o tratamento do resultado nunca são ignorados. |
@@ -1319,14 +1319,14 @@ Quando `/gsd-new-project` cria um novo `config.json`, ele lê os padrões globai
 
 ## Observabilidade
 
-O Hub de Roteamento de Comandos emite um `DispatchEvent` estruturado após cada despacho. O comportamento padrão é **silencioso em caso de sucesso** e **uma linha JSON estruturada para stderr em caso de erro**.
+O Hub de Roteamento de Comandos emite um `DispatchEvent` estruturado após cada despacho. Por padrão, a observabilidade não escreve nada. Com o opt-in de auditoria ativo (`GSD_AUDIT=1` ou `audit.enabled`), cada despacho é registrado no arquivo de auditoria e **uma linha JSON estruturada vai para o stderr em caso de erro**.
 
 ### Formato de erro no stderr
 
-Quando um despacho falha, uma linha JSON é emitida para stderr:
+Quando o opt-in de auditoria está ativo e um despacho falha, uma linha JSON é emitida para stderr:
 
 ```json
-{ "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
+{ "traceId": "...", "command": "phases bogus", "timestamp": "...", "kind": "UnknownCommand", "ok": false }
 ```
 
 O campo `kind` corresponde a uma das variantes de erro do Hub: `UnknownCommand`, `InvalidArgs`, `HandlerRefusal` ou `HandlerFailure`. Args são omitidos por padrão (privacidade); consulte `GSD_AUDIT_ARGS` abaixo.
@@ -1337,7 +1337,7 @@ Habilite o arquivo de auditoria somente-acréscimo para registrar cada despacho 
 
 **Via variável de ambiente:**
 ```bash
-GSD_AUDIT=1 gsd plan
+GSD_AUDIT=1 gsd-tools phases list
 ```
 
 **Via configuração (`config.audit.enabled`):**
@@ -1349,7 +1349,11 @@ GSD_AUDIT=1 gsd plan
 }
 ```
 
-**Localização do arquivo de auditoria:** `.planning/.gsd-trace.jsonl` (gitignored)
+**Localização do arquivo de auditoria:** `.planning/.gsd-trace.jsonl`
+
+A cada registro, o GSD adiciona o arquivo ao `info/exclude` do repositório, para que um commit não o inclua. Uma cópia que o git já rastreia continua rastreada; remova-a com `git rm --cached .planning/.gsd-trace.jsonl`.
+
+Limites: se o GSD não conseguir escrever em `info/exclude`, o comando continua e o arquivo não é excluído. Se o arquivo de auditoria for um link simbólico ou não for um arquivo comum, o GSD não o grava e mostra um aviso. Um comando que para com seu próprio relatório de erro não gera registro nem linha JSON. Em um repositório git, o arquivo de auditoria só recebe `args` se o git ignorar o arquivo; caso contrário (regra `!.planning/**`, arquivo rastreado ou falha do git), o registro é gravado sem `args`, com um aviso. Um registro sem `args` ainda pode citar uma palavra digitada em `message`, `arg`, `reason` ou `command`. Com a regra `!.planning/**`, ou após `git init` e antes do próximo comando registrado, um commit pode incluir o arquivo.
 
 Cada linha é um objeto JSON completo de `DispatchEvent` contendo tanto `traceId` (um UUID v4 único por despacho) quanto `parentTraceId` (presente quando um chamador passa `req.parentTraceId` para `Hub.dispatch`). Um futuro init-composer (Fase 2) irá conectar `parentTraceId` automaticamente para que todos os despachos filhos de uma única invocação de nível superior compartilhem um pai comum; até então, despachos folha emitem `parentTraceId: undefined`. Você pode correlacionar eventos filhos a um pai filtrando o arquivo de auditoria em `parentTraceId === <rootTraceId>`. O arquivo é somente-acréscimo e nunca truncado; rotacione ou remova-o manualmente quando desejado. `parentTraceId` deve ser um UUID v4 canônico (RFC 4122, formato `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`); valores que não correspondem a este formato são silenciosamente descartados do evento emitido e não aparecerão na saída de auditoria.
 
@@ -1358,8 +1362,10 @@ Cada linha é um objeto JSON completo de `DispatchEvent` contendo tanto `traceId
 Por padrão, os args de comando são **omitidos** de todos os eventos emitidos (tanto erros de stderr quanto o arquivo de auditoria). Para incluir args verbatim:
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
+
+Os args são armazenados como digitados. Se um deles for uma senha, um token ou outro segredo, o registro conterá esse segredo.
 
 `GSD_AUDIT_ARGS` aplica-se simultaneamente tanto à linha de erro do stderr quanto ao arquivo de auditoria.
 

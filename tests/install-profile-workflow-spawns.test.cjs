@@ -94,6 +94,19 @@ describe('install-profile workflow spawn closure (#3798)', () => {
       'autonomous is not in standard\'s requires: closure — the agent derivation must not widen skills');
   });
 
+  test('#7417: a CLI or package name names no agent; a real agent beside it is the only one', (t) => {
+    const os = require('node:os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7417-cmd-'));
+    t.after(() => cleanup(tmp));
+    const snippet = 'Run `node <install>/gsd-core/bin/gsd-tools.cjs` from @opengsd/gsd-core.';
+    fs.writeFileSync(path.join(tmp, 'resolver-only.md'), `${snippet}\n`);
+    fs.writeFileSync(path.join(tmp, 'spawns-one.md'), `${snippet}\nSpawn: subagent_type="gsd-planner"\n`);
+
+    const man = loadSkillsManifest(tmp, path.join(tmp, 'workflows'));
+    assert.deepStrictEqual(man.get('_calls_agents_resolver-only'), []);
+    assert.deepStrictEqual(man.get('_calls_agents_spawns-one'), ['gsd-planner']);
+  });
+
   test('#3798: workflow fragments (steps/, modes/) contribute spawn tokens', (t) => {
     // Fixture workflows dir: a parent workflow referencing nothing itself,
     // whose modes/ fragment carries the only spawn token — proves the

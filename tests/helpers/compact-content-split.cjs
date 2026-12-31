@@ -37,6 +37,7 @@ const {
 } = require('./emitted-runtime.cjs');
 const { NEW_FILE_CAP, ACK_TRAILER_DELIM, normalizeAckReason } = require('./emitted-diff.cjs');
 const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { WORKSTREAM_GUARD, WORKSTREAM_SENTENCE } = require('../../scripts/lib/shipped-bindings.cjs');
 
 /** Default scan root: `gsd-core/workflows/` at repo root. */
 const DEFAULT_WORKFLOWS_DIR = path.join(__dirname, '..', '..', 'gsd-core', 'workflows');
@@ -127,9 +128,7 @@ function discoverRegisteredSplits(workflowsDir = DEFAULT_WORKFLOWS_DIR) {
  * workflow in this corpus repeats these tags once per step/template block, so
  * any split that extracts even one such block collides with an unrelated one
  * left in the spine. The tag NAME and attributes carry structure, never prose
- * content, so treating the whole line as trivial is the same judgment call
- * `isKnownSanctionedBoilerplate` already makes for the shared launcher line —
- * generalized here since it recurs for any tag, not one specific string.
+ * content, so the whole line is trivial, for any tag and not one specific string.
  */
 function isTrivial(line) {
   if (/^`{3,}/.test(line)) return true;
@@ -158,13 +157,11 @@ function normalizeNonTrivialLines(content) {
 }
 
 /**
- * Known-boilerplate line prefixes (#4405), beyond the launcher preamble below:
- * an exact, verbatim paragraph or call-opener this codebase repeats at every
+ * Known-boilerplate line prefixes (#4405): an exact, verbatim paragraph or call-opener this codebase repeats at every
  * agent-spawn callsite across the ENTIRE corpus, not just within one file.
  * `execute-phase.md`, `docs-update.md`, and `new-project.md` (at minimum) each
- * spawn multiple agents and each carries its own copy of these — the same
- * sanctioned-duplication shape as the launcher preamble, just keyed on a set
- * of known strings instead of one.
+ * spawn multiple agents and each carries its own copy of these: sanctioned
+ * duplication, keyed on a set of known strings.
  */
 const KNOWN_BOILERPLATE_PREFIXES = [
   '> **ORCHESTRATOR RULE — CODEX RUNTIME**:',
@@ -175,8 +172,8 @@ const KNOWN_BOILERPLATE_PREFIXES = [
  * The four-line argument-capture block (#5143) every shell fence that reads the
  * typed text opens with: a quoted heredoc whose body is the `$ARGUMENTS` token,
  * then a trailing-newline strip. A Read-loaded detail file is a separate shell
- * context from its spine, so each carries its own copy — the same sanctioned
- * duplication as the launcher preamble. Exact lines only: nothing else that
+ * context from its spine, so each carries its own copy, which is sanctioned
+ * duplication. Exact lines only: nothing else that
  * merely starts with `$ARGUMENTS` is exempt.
  */
 const ARGUMENT_CAPTURE_LINES = new Set([
@@ -184,27 +181,25 @@ const ARGUMENT_CAPTURE_LINES = new Set([
   '$ARGUMENTS',
   'GSD_ARGS_END',
   "GSD_ARGS=${GSD_ARGS%$'\\n'}",
+  // #7474: the workstream line that follows the capture, the same in every file (plan-phase-workstream.test.cjs).
+  String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`,
+  String.raw`[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac`,
 ]);
 
+/** #6053: the line of an agent prompt that hands the agent the workstream. Exact line only. */
+const WORKSTREAM_PROMPT_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
+
 /**
- * Is `line` one of the corpus's known sanctioned cross-file duplicates: the
- * canonical `gsd_run` launcher bootstrap preamble (see
- * `gsd-core/workflows/_runtime-launcher.snippet.sh`,
- * `tests/runtime-launcher-parity.test.cjs`), or one of the `KNOWN_BOILERPLATE_PREFIXES`
- * above?
- *
- * The launcher preamble's own guard mandates exactly one inlined copy in every
- * workflow/detail file that calls `gsd_run` — spine and detail both call it,
- * so both legitimately carry their own copy. That is sanctioned
- * cross-file duplication, not something the disjointness check should ever
- * flag, so it is filtered out wherever this module compares lines across a
- * spine/detail pair.
+ * Is `line` one of the corpus's known sanctioned cross-file duplicates: a workstream
+ * guard line or one of the `KNOWN_BOILERPLATE_PREFIXES` above?
  *
  * @param {string} line
  * @returns {boolean}
  */
 function isKnownSanctionedBoilerplate(line) {
-  if (line.startsWith('_GSD_SHIM_NAME="gsd-tools.cjs";')) return true;
+  // #6053: the workstream guard line and its declared sentence are needed in the spine and in each detail part,
+  // and every agent prompt names the workstream with the same line.
+  if (line === WORKSTREAM_GUARD || line === WORKSTREAM_SENTENCE || line === WORKSTREAM_PROMPT_LINE) return true;
   if (ARGUMENT_CAPTURE_LINES.has(line)) return true;
   return KNOWN_BOILERPLATE_PREFIXES.some((prefix) => line.startsWith(prefix));
 }
@@ -496,10 +491,8 @@ function readBoundaryMoveTrailers({ baseRef, headRef = 'HEAD', cwd = REPO_ROOT, 
  * what a given PR touched — this is what keeps duplication from creeping
  * back in after a split is made.
  *
- * The canonical `gsd_run` launcher preamble is excluded from both sides
- * before comparing (`isKnownSanctionedBoilerplate`) — it is sanctioned
- * cross-file duplication under a different guard's contract, not a
- * violation of this one.
+ * Sanctioned cross-file duplicates are excluded from both sides before
+ * comparing (`isKnownSanctionedBoilerplate`).
  *
  * Capped at the first 20 reported violations PER SPLIT, to avoid a
  * runaway report on a badly-drifted pair; this is a reporting cap only,

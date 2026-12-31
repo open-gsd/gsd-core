@@ -7,20 +7,24 @@ names.
 
 ## § 1 — reconcile_gaps
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 **Reconcile diagnosed gaps against completed gap-closure plans (#1921):**
 
 When verify-work resumes after `/gsd:execute-phase --gaps-only`, the UAT `## Gaps` entries still read `status: failed` even though their fix plans have executed. Without reconciliation verify-work re-diagnoses them as fresh blockers and spawns new gap plans — losing the verification state. This step closes the loop.
 
+A plan **has a completion record** when its SUMMARY exists and is not `status: blocked`. Ask `: "${GSD_WS?}"; gsd_run query phase-plan-index '{phase_number}' ${GSD_WS:+--ws=${GSD_WS##* }}` (the number single-quoted, `'` as `'\''`): the plan's entry in `plans` has `has_summary: true`. A retired (`status: superseded`) plan has no entry: read its `*-SUMMARY.md` for it. When the call fails or returns an `error`, the state is unknown: stop, say why and resolve nothing.
+
 Read the UAT `## Gaps` section and the phase dir `*-PLAN.md` frontmatter. For each gap with `status: failed`:
 1. Find a `*-PLAN.md` whose frontmatter `gap_ids` includes the gap's `gap_id` (`G-{phase}-{N}`).
-2. If such a plan exists AND has a matching `*-SUMMARY.md` in the phase dir (the plan was executed by `--gaps-only`), the gap is **resolved** — update its YAML in place:
+2. If such a plan exists AND has a completion record (the plan was executed by `--gaps-only`), the gap is **resolved** — update its YAML in place:
    ```yaml
    - gap_id: G-{phase}-{N}
      status: resolved        # was: failed
      resolved_by: {plan basename}
      resolved_at: {today}
    ```
-3. If no plan references the `gap_id`, or the plan has no SUMMARY, leave the gap `status: failed` (still open).
+3. If no plan references the `gap_id`, or the plan has no completion record, leave the gap `status: failed` (still open).
 
 Read plan frontmatter directly in-context — do not pipe it through a shell parser. After reconciliation, announce:
 ```
@@ -96,7 +100,7 @@ Spawn gsd-planner in --gaps mode:
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`planner_model`, `checker_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`planner_model`, `checker_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ````
 Agent(
@@ -123,7 +127,7 @@ Plans must be executable prompts.
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `gsd_run query resolve-dispatch-type --requested <role> --raw`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 **Gap linkage (#1921):** each created `*-PLAN.md` MUST list the UAT gap ids it addresses in its frontmatter:
 ```yaml
@@ -132,7 +136,7 @@ gap_closure: true
 gap_ids: [G-{phase}-{N}, ...]   # the ## Gaps gap_id values this plan fixes
 ---
 ```
-This lets `/gsd:verify-work` reconcile resolved gaps on resume (a gap whose plan has a matching `*-SUMMARY.md` is marked `status: resolved`, not re-diagnosed as a fresh blocker).
+This lets `/gsd:verify-work` reconcile resolved gaps on resume (a gap whose plan has a completion record is marked `status: resolved`, not re-diagnosed as a fresh blocker).
 </downstream_consumer>
 """,
   subagent_type="gsd-planner",
@@ -208,7 +212,7 @@ orchestrator in the repo. This section adds the surrounding `Agent()` scaffoldin
 
 A `research_resolution` conflict is ruled on here, by the user running verify-work. The Resolve step in
 `gsd-core/references/revision-loop.md` gives the form each answer is recorded in and the commit; its
-`{context_path}` is the `context_path` that `gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{phase}"`
+`{context_path}` is the `context_path` that `: "${GSD_WS?}"; gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{phase}"`
 returns. The re-spawned planner cites the new `D-NN` in RESEARCH.md. If the user leaves the loop
 instead, name the command, leave the fix plans on disk, print `PLANNING STOPPED: research questions
 need a user ruling` and stop before `present_ready`: `/gsd:manager` and the `/gsd:progress --next
@@ -267,12 +271,13 @@ resolution only when its `## Gaps` entry (matched by `test:`) has ALL of:
 - a non-empty `resolved_by`;
 - `resolved_by`, as a bare basename (no path separators), names a `*-PLAN.md` file that exists in
   this phase directory;
-- that plan has a matching `*-SUMMARY.md` sibling in the same directory (proof it actually ran).
+- that plan has a completion record as § 1 defines it. A retired (`status: superseded`) plan counts too
+  when its SUMMARY is not `status: blocked`.
 
 This is the EXACT criterion `phase uat-passed` uses (`src/uat-predicate.cts`'s
-`isTestGapResolved`) — apply it the same way here, by reading the phase directory's files
-directly, not by trusting the Gaps entry's own text alone. A `status: resolved` entry whose
-`resolved_by` names no such plan (missing, wrong suffix, or no matching SUMMARY) does NOT count as
+`isTestGapResolved`) — apply it the same way here, from the phase directory and that call,
+not by trusting the Gaps entry's own text alone. A `status: resolved` entry whose
+`resolved_by` names no such plan (missing, wrong suffix, or no completion record) does NOT count as
 a verified resolution — the test stays in `unresolved_issues` and still routes to
 `diagnose_issues`, exactly as an unresolved issue always has. If a test has more than one `## Gaps`
 entry (a later regression re-opens the same test number with a fresh `gap_id`, per § 1), it only

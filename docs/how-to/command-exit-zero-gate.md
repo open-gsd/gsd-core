@@ -110,7 +110,7 @@ You can run the evaluator standalone to verify your predicate before wiring it
 into a loop point:
 
 ```bash
-gsd_run check predicate \
+gsd_exec check predicate \
   --predicate '{"kind":"command-exit-zero","command":"node checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"","timeout":30}' \
   --phase-dir ".planning/phases/03-my-phase" \
   --phase-number "03" \
@@ -135,6 +135,7 @@ Once declared and the capability is active, the loop-resolver renders the gate
 at your chosen point. The workflow gate-dispatch (`execute:wave:post`,
 `execute:post`, `plan:post`, `ship:pre`, …) detects the `predicate` shape and
 dispatches the evaluator automatically — no further wiring needed.
+A workflow sets `GSD_WS` from its `--ws <name>` argument; in a call by hand, pass `--ws=<name>` or leave the token out.
 
 ```bash
 gsd_run loop render-hooks ship:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw

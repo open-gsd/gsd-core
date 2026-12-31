@@ -4842,36 +4842,26 @@ process.env.GSD_TEST_MODE = '1';
 
 const installModule = require(path.join(ROOT, 'bin', 'install.js'));
 
-// A synthetic settingsPath that won't exist — finishInstall should cope.
-const SETTINGS_PATH = path.join(FAKE_HOME, `gsd-test-settings-${process.pid}.json`);
-
-function callFinishInstallForRuntime(runtime) {
+// #7312: install() runs this writer before it writes any agent file; finishInstall no longer does.
+function callDefaultsWriter(runtime) {
   const original = console.log;
   console.log = () => {};
   try {
-    installModule.finishInstall(
-      SETTINGS_PATH,
-      {},       // empty settings
-      null,     // statuslineCommand
-      false,    // shouldInstallStatusline
-      runtime,
-      true,     // isGlobal
-      null,     // configDir
-    );
+    installModule.writeNonClaudeDefaults(runtime);
   } finally {
     console.log = original;
   }
 }
 
-describe('Bug #410: finishInstall non-Claude runtime + GSD_TEST_MODE side-effect guard', () => {
+describe('Bug #410: defaults writer for a non-Claude runtime + GSD_TEST_MODE side-effect guard', () => {
   test('defaults.json is NOT written for opencode runtime under GSD_TEST_MODE', () => {
     assert.equal(
       fs.existsSync(DEFAULTS_PATH),
       false,
-      'defaults.json should not exist before finishInstall call',
+      'defaults.json should not exist before the writer call',
     );
 
-    callFinishInstallForRuntime('opencode');
+    callDefaultsWriter('opencode');
 
     assert.equal(
       fs.existsSync(DEFAULTS_PATH),
@@ -4888,7 +4878,7 @@ describe('Bug #410: finishInstall non-Claude runtime + GSD_TEST_MODE side-effect
       'defaults.json should not exist before antigravity test',
     );
 
-    callFinishInstallForRuntime('antigravity');
+    callDefaultsWriter('antigravity');
 
     assert.equal(
       fs.existsSync(DEFAULTS_PATH),
@@ -4902,7 +4892,7 @@ describe('Bug #410: finishInstall non-Claude runtime + GSD_TEST_MODE side-effect
     const saved = process.env.GSD_TEST_MODE;
     delete process.env.GSD_TEST_MODE;
     try {
-      callFinishInstallForRuntime('opencode');
+      callDefaultsWriter('opencode');
       assert.equal(
         fs.existsSync(DEFAULTS_PATH),
         true,
@@ -4920,13 +4910,13 @@ describe('Bug #410: finishInstall non-Claude runtime + GSD_TEST_MODE side-effect
   });
 });
 
-// Bug #1569 folded here (sibling on the SAME finishInstall resolve_model_ids block):
+// Bug #1569 folded here (sibling on the SAME defaults-writer resolve_model_ids block):
 // the #1156 default-to-"omit" step keyed its write on `!== "omit"`, so an explicit
 // `resolve_model_ids: true` opt-in (resolveModelInternal returns full materialized
 // model IDs) was silently clobbered across all 14 non-Claude runtimes. The fix
 // preserves `true` and only defaults absent/falsy → "omit". Reuses the #410 harness.
 
-describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_ids:true', () => {
+describe('Bug #1569: the non-Claude defaults writer preserves explicit resolve_model_ids:true', () => {
   function seedDefaults(obj) {
     fs.mkdirSync(GSD_DIR, { recursive: true });
     fs.writeFileSync(DEFAULTS_PATH, JSON.stringify(obj, null, 2) + '\n', 'utf8');
@@ -4945,7 +4935,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
   test('explicit resolve_model_ids:true survives a codex global install (the reported case)', () => {
     withUserPath(() => {
       seedDefaults({ runtime: 'codex', model_profile: 'balanced', resolve_model_ids: true });
-      callFinishInstallForRuntime('codex');
+      callDefaultsWriter('codex');
       const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
       assert.equal(
         after.resolve_model_ids,
@@ -4961,7 +4951,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
     test(`explicit resolve_model_ids:true survives a ${runtime} global install`, () => {
       withUserPath(() => {
         seedDefaults({ runtime, resolve_model_ids: true });
-        callFinishInstallForRuntime(runtime);
+        callDefaultsWriter(runtime);
         const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
         assert.equal(
           after.resolve_model_ids,
@@ -4975,7 +4965,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
   test('absent resolve_model_ids still defaults to "omit" (preserves #1156 intent)', () => {
     withUserPath(() => {
       seedDefaults({ runtime: 'codex' });
-      callFinishInstallForRuntime('codex');
+      callDefaultsWriter('codex');
       const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
       assert.equal(
         after.resolve_model_ids,
@@ -4988,7 +4978,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
   test('explicit resolve_model_ids:false still defaults to "omit"', () => {
     withUserPath(() => {
       seedDefaults({ runtime: 'codex', resolve_model_ids: false });
-      callFinishInstallForRuntime('codex');
+      callDefaultsWriter('codex');
       const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
       assert.equal(after.resolve_model_ids, 'omit', 'false must still be normalized to "omit"');
     });
@@ -5000,7 +4990,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
     withUserPath(() => {
       for (const bad of [0, '', 'yes', {}]) {
         seedDefaults({ runtime: 'codex', resolve_model_ids: bad });
-        callFinishInstallForRuntime('codex');
+        callDefaultsWriter('codex');
         const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
         assert.equal(
           after.resolve_model_ids,
@@ -5018,7 +5008,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
       // fs mtime resolution can be coarse; wait briefly so an accidental rewrite is detectable.
       const start = Date.now();
       while (Date.now() - start < 20) { /* spin briefly */ }
-      callFinishInstallForRuntime('codex');
+      callDefaultsWriter('codex');
       const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
       const afterMtime = fs.statSync(DEFAULTS_PATH).mtimeMs;
       assert.equal(after.resolve_model_ids, 'omit');
@@ -5033,7 +5023,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
   test('claude runtime never touches resolve_model_ids (cross-runtime parity)', () => {
     withUserPath(() => {
       seedDefaults({ runtime: 'claude', resolve_model_ids: true });
-      callFinishInstallForRuntime('claude');
+      callDefaultsWriter('claude');
       const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
       assert.equal(
         after.resolve_model_ids,
@@ -5048,7 +5038,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
       fs.mkdirSync(GSD_DIR, { recursive: true });
       fs.writeFileSync(DEFAULTS_PATH, '{ not valid json }', 'utf8');
       // Must not throw.
-      callFinishInstallForRuntime('codex');
+      callDefaultsWriter('codex');
       const after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8'));
       assert.equal(
         after.resolve_model_ids,
@@ -5064,7 +5054,7 @@ describe('Bug #1569: non-Claude finishInstall preserves explicit resolve_model_i
 // 42, "str") bypassed the catch and flowed through, leaving the malformed file on disk
 // unrecovered (and, for null, throwing a TypeError swallowed by the outer try/catch).
 // Folded into the owning install-defaults test (no new top-level bug-NNNN file).
-describe('Bug #1657: finishInstall recovers a malformed (non-object) defaults.json', () => {
+describe('Bug #1657: the defaults writer recovers a malformed (non-object) defaults.json', () => {
   function seedDefaultsRaw(raw) {
     fs.mkdirSync(GSD_DIR, { recursive: true });
     fs.writeFileSync(DEFAULTS_PATH, raw, 'utf8');
@@ -5075,7 +5065,7 @@ describe('Bug #1657: finishInstall recovers a malformed (non-object) defaults.js
     const log = console.log; console.log = () => {};
     let threw = null;
     try {
-      installModule.finishInstall(SETTINGS_PATH, {}, null, false, runtime, true, null);
+      installModule.writeNonClaudeDefaults(runtime);
     } catch (e) { threw = e.message; } finally { console.log = log; process.env.GSD_TEST_MODE = saved; }
     let after = null;
     try { after = JSON.parse(fs.readFileSync(DEFAULTS_PATH, 'utf8')); } catch (e) { after = 'UNPARSEABLE: ' + e.message; }
@@ -5978,10 +5968,8 @@ describe('bug #505: dead SDK verification subsystem removed from bin/install.js'
  * /gsd:<cmd> command literals because the hook-copy loop in install.js had
  * no /gsd: → /gsd- rewrite for the claude runtime.
  *
- * Fix: the `.js` branch of the hook-copy loop now applies
- * `content.replace(/gsd:/gi, 'gsd-')` when
- * `shouldNormalizeHyphenNamespaceInAgentBody(runtime)` is true (covers
- * claude, qwen, hermes).
+ * Fix: the `.js` branch of the hook-copy loop applies the command rewrite
+ * (since #6054 `rewriteCommandForms`, for every runtime).
  *
  * Test plan:
  *   1. Claude install to tmp prefix — installed .js hook files must contain
@@ -6076,6 +6064,16 @@ function nonCommentLines(content) {
  */
 function colonRefs(content) {
   return nonCommentLines(content).filter(line => /\/gsd:/.test(line));
+}
+
+/** The string and template literals that name a known command as `gsd:<cmd>`. */
+function commandLiterals(content) {
+  const names = new Set(require('../gsd-core/bin/lib/command-roster.cjs').readGsdCommandNames());
+  return require('espree')
+    .tokenize(content, { ecmaVersion: 'latest' })
+    .filter((token) => token.type === 'String' || token.type === 'Template')
+    .filter((token) => [...token.value.matchAll(/gsd:([a-z0-9-]+)/g)].some((m) => names.has(m[1])))
+    .map((token) => token.value);
 }
 
 // ---------------------------------------------------------------------------
@@ -6238,7 +6236,11 @@ describe('bug #376 — Suite 2: Cursor install still rewrites /gsd: → /gsd- (r
       // Skip infrastructure files whose /gsd: strings are intentional (see above).
       if (INFRA_BASENAMES.has(path.basename(full))) continue;
       const content = fs.readFileSync(full, 'utf-8');
-      const badLines = colonRefs(content);
+      // #6054: gsd-core/bin is copied as the source tree, so its comments keep the
+      // authoring form. What a user can be shown there is a string or a template.
+      const badLines = rel.split(path.sep).join('/').startsWith('gsd-core/bin/')
+        ? commandLiterals(content)
+        : colonRefs(content);
       if (badLines.length > 0) {
         offenders.push({ rel, lines: badLines });
       }
@@ -6247,10 +6249,23 @@ describe('bug #376 — Suite 2: Cursor install still rewrites /gsd: → /gsd- (r
     assert.deepEqual(
       offenders,
       [],
-      'Cursor-installed .js files must not contain /gsd:<cmd> colon refs. ' +
-      'The existing Cursor branch in copyWithPathReplacement must still apply /gsd:/gi → gsd- rewrite. ' +
+      'Cursor-installed .js files must not contain /gsd:<cmd> colon refs a user can be shown. ' +
       'Offenders: ' + JSON.stringify(offenders, null, 2),
     );
+  });
+
+  test('2b control: the bin reader sees a string and a template, not a comment, a mark or a pattern', () => {
+    const source = [
+      '#!/usr/bin/env node',
+      '// see /gsd:undo',
+      '/** Used by /gsd:undo. */',
+      'const re = /\\/gsd:undo/;',
+      'const mark = "<!-- gsd:section -->";',
+      'const a = "run /gsd:undo";',
+      'const b = `run gsd:quick ${a}`;',
+    ].join('\n');
+
+    assert.deepEqual(commandLiterals(source), ['"run /gsd:undo"', '`run gsd:quick ${']);
   });
 
   test('2c: Cursor install creates a hooks/ directory with only Cursor-specific managed hooks', () => {
@@ -6338,50 +6353,6 @@ describe('bug #376 — Suite 3: hooks/ source files are unchanged by install', (
   });
 });
 
-// ---------------------------------------------------------------------------
-// Suite 4 — Pure-function: shouldNormalizeHyphenNamespaceInAgentBody covers claude
-// ---------------------------------------------------------------------------
-describe('bug #376 — Suite 4: shouldNormalizeHyphenNamespaceInAgentBody covers claude', () => {
-  const install = require(INSTALL_PATH);
-
-  test('4a: shouldNormalizeHyphenNamespaceInAgentBody is exported', () => {
-    assert.strictEqual(
-      typeof install.shouldNormalizeHyphenNamespaceInAgentBody,
-      'function',
-      'install.js must export shouldNormalizeHyphenNamespaceInAgentBody',
-    );
-  });
-
-  test('4b: claude is in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('claude'),
-      true,
-      'claude must be a hyphen-namespace runtime',
-    );
-  });
-
-  test('4c: qwen is in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('qwen'),
-      true,
-    );
-  });
-
-  test('4d: hermes is in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('hermes'),
-      true,
-    );
-  });
-
-  test('4e: gemini is NOT in the hyphen-namespace set', () => {
-    assert.strictEqual(
-      install.shouldNormalizeHyphenNamespaceInAgentBody('gemini'),
-      false,
-      'gemini intentionally keeps colon namespace and must not be in the hyphen set',
-    );
-  });
-});
   });
 }
 
@@ -6407,8 +6378,8 @@ describe('bug #376 — Suite 4: shouldNormalizeHyphenNamespaceInAgentBody covers
 // MUST be set before require('bin/install.js') so the main install block
 // (guarded by !GSD_TEST_MODE) does not execute and perform a real global
 // install into $HOME/.claude/ — which would leak gsd-tools.cjs into the
-// ambient HOME and break runtime-launcher-parity test (D) in the same
-// node --test run (all unit tests share the same HOME on CI).
+// ambient HOME of the same node --test run (all unit tests share the same HOME
+// on CI).
 process.env.GSD_TEST_MODE = '1';
 
 const assert = require('assert');
@@ -7488,6 +7459,10 @@ const { INSTALL_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeou
 
 const INSTALL = path.join(__dirname, '..', 'bin', 'install.js');
 
+// The shipped, unstamped read of workflow.use_worktrees, with the workstream it forwards (#6053).
+const UNSTAMPED_WORKTREES_READ =
+  'config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true"';
+
 /**
  * Run a real install into a temp config dir and return the emitted
  * execute-phase.md content.
@@ -7541,7 +7516,7 @@ test('real install: codex-emitted execute-phase.md resolves runtime=codex and le
     'codex install stamped use_worktrees=false, which pre-empts the dispatch.isolation negotiation for a host that declares orchestrator-worktree (#2652)',
   );
   assert.ok(
-    c.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+    c.includes(UNSTAMPED_WORKTREES_READ),
     'codex install lost the unstamped use_worktrees read — the isolation gate has nothing left to negotiate',
   );
   assert.ok(
@@ -7627,7 +7602,7 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
     // the harness flag would then be empty for a reason unrelated to the flag.
     const quick = readFileNormalized(path.join(dir, 'gsd-core', 'workflows', 'quick.md'));
     assert.ok(
-      quick.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+      quick.includes(UNSTAMPED_WORKTREES_READ),
       'cursor-emitted quick.md lost the unstamped use_worktrees read — the isolation negotiation is pre-empted at install time (#2652)',
     );
 
@@ -7676,6 +7651,8 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
       const script = [
         'set -u',
         `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
+        // The emitted blocks guard it: this run names no workstream.
+        "GSD_WS=''",
         'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")',
         'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw 2>/dev/null || echo "cursor")',
         resolveBlock,
@@ -7796,7 +7773,7 @@ test('real install: claude-emitted execute-phase.md keeps claude default + workt
     'claude default changed in claude install',
   );
   assert.ok(
-    c.includes('config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"'),
+    c.includes(UNSTAMPED_WORKTREES_READ),
     'claude worktrees default changed (should still be true)',
   );
   assert.ok(
@@ -7814,13 +7791,12 @@ test('real install: claude-emitted execute-phase.md keeps claude default + workt
 // every runtime-branded output (agent_runtime, formatGsdSlash hints, etc.) to silently
 // fall through to 'claude'. Fix mirrors the resolve_model_ids: "omit" write site that
 // already exists for non-Claude runtimes — writes runtime: <runtime> when absent.
-describe('Bug #2395: finishInstall persists runtime identity for non-Claude runtimes', () => {
+describe('Bug #2395: the defaults writer persists runtime identity for non-Claude runtimes', () => {
   const LOCAL_ROOT = path.join(__dirname, '..');
   const LOCAL_FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2395-test-'));
   const LOCAL_GSD_DIR = path.join(LOCAL_FAKE_HOME, '.gsd');
   const LOCAL_DEFAULTS_PATH = path.join(LOCAL_GSD_DIR, 'defaults.json');
   const LOCAL_INSTALL_MODULE = require(path.join(LOCAL_ROOT, 'bin', 'install.js'));
-  const LOCAL_SETTINGS_PATH = path.join(LOCAL_FAKE_HOME, `gsd-test-settings-${process.pid}-2395.json`);
 
   const { before: __before, after: __after } = require('node:test');
   const __savedHome = process.env.HOME;
@@ -7838,14 +7814,12 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
     try { cleanup(LOCAL_FAKE_HOME); } catch { /* best-effort */ }
   });
 
-  function callFinishInstall(runtime) {
+  // #7312: install() runs this writer before it writes any agent file; finishInstall no longer does.
+  function callDefaultsWriter(runtime) {
     const original = console.log;
     console.log = () => {};
     try {
-      LOCAL_INSTALL_MODULE.finishInstall(
-        LOCAL_SETTINGS_PATH,
-        {}, null, false, runtime, true, null,
-      );
+      LOCAL_INSTALL_MODULE.writeNonClaudeDefaults(runtime);
     } finally {
       console.log = original;
     }
@@ -7869,7 +7843,7 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
   test('absent runtime → written to <install runtime> (cursor install surfaces cursor branding)', () => {
     withUserPath(() => {
       seedDefaults({ model_profile: 'balanced' });
-      callFinishInstall('cursor');
+      callDefaultsWriter('cursor');
       const after = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
       assert.equal(after.runtime, 'cursor', 'absent runtime must be populated with the install runtime identity');
     });
@@ -7878,7 +7852,7 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
   test('null runtime → written to <install runtime> (treated as absent)', () => {
     withUserPath(() => {
       seedDefaults({ runtime: null, model_profile: 'balanced' });
-      callFinishInstall('cursor');
+      callDefaultsWriter('cursor');
       const after = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
       assert.equal(after.runtime, 'cursor', 'null runtime must be treated as absent and populated');
     });
@@ -7887,7 +7861,7 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
   test('empty-string runtime → written to <install runtime> (treated as absent)', () => {
     withUserPath(() => {
       seedDefaults({ runtime: '', model_profile: 'balanced' });
-      callFinishInstall('codex');
+      callDefaultsWriter('codex');
       const after = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
       assert.equal(after.runtime, 'codex', 'empty-string runtime must be treated as absent and populated');
     });
@@ -7897,7 +7871,7 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
     withUserPath(() => {
       // User explicitly set runtime: 'cursor' — a subsequent opencode install must not clobber.
       seedDefaults({ runtime: 'cursor', resolve_model_ids: 'omit' });
-      callFinishInstall('opencode');
+      callDefaultsWriter('opencode');
       const after = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
       assert.equal(after.runtime, 'cursor', 'explicit user-set runtime must be preserved across install of a different runtime');
     });
@@ -7909,7 +7883,7 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
     test(`${runtime} install populates runtime: "${runtime}" when absent`, () => {
       withUserPath(() => {
         seedDefaults({ model_profile: 'balanced' });
-        callFinishInstall(runtime);
+        callDefaultsWriter(runtime);
         const after = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
         assert.equal(after.runtime, runtime, `${runtime} install must persist runtime: "${runtime}" so resolveRuntime() does not fall through to 'claude'`);
       });
@@ -7919,14 +7893,14 @@ describe('Bug #2395: finishInstall persists runtime identity for non-Claude runt
   test('same-runtime idempotence: second cursor install is a no-op (runtime already set)', () => {
     withUserPath(() => {
       seedDefaults({ model_profile: 'balanced' });
-      callFinishInstall('cursor');
+      callDefaultsWriter('cursor');
       const after1 = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
       assert.equal(after1.runtime, 'cursor', 'first install must populate runtime: cursor');
       // Capture mtime; wait briefly so a no-op vs rewrite is distinguishable.
       const beforeMtime = fs.statSync(LOCAL_DEFAULTS_PATH).mtimeMs;
       const start = Date.now();
       while (Date.now() - start < 20) { /* spin briefly */ }
-      callFinishInstall('cursor');  // second install — should be a no-op on runtime
+      callDefaultsWriter('cursor');  // second install — should be a no-op on runtime
       const after2 = JSON.parse(fs.readFileSync(LOCAL_DEFAULTS_PATH, 'utf8'));
       const afterMtime = fs.statSync(LOCAL_DEFAULTS_PATH).mtimeMs;
       assert.equal(after2.runtime, 'cursor', 'second install must leave runtime: cursor intact');
@@ -8010,6 +7984,21 @@ describe('#3184: scripts/lib/ and scripts/changeset/ install/uninstall parity', 
       `GSD_CHANGESET_FILES in bin/install.js — add ${unenumerated.length === 1 ? 'it' : 'them'} to that ` +
       'array so uninstall() removes it (otherwise it ships to every install and orphans on uninstall).');
   });
+
+  // The other direction. Neither an update nor an uninstall removes a file that left the list and
+  // the package: only an installer migration does.
+  for (const [name, folder, listed] of [
+    ['GSD_SCRIPTS_LIB_FILES', 'scripts/lib', GSD_SCRIPTS_LIB_FILES],
+    ['GSD_CHANGESET_FILES', 'scripts/changeset', GSD_CHANGESET_FILES],
+  ]) {
+    test(`every entry of ${name} (bin/install.js) is a file of ${folder}/`, () => {
+      const stale = findUnenumeratedFiles(listed, realFilesIn(folder));
+      assert.deepEqual(stale, [],
+        `${name} in bin/install.js names ${stale.join(', ')}, which ${folder}/ no longer has. Remove the entry, ` +
+        'and add an installer migration (src/installer-migrations/) with a `remove-managed` action for each such ' +
+        'file: an update and an uninstall both leave it in the installs of earlier versions.');
+    });
+  }
 });
 
 // ────────────────────────────────────────────────────────────────────────
@@ -8513,8 +8502,8 @@ describe('#4377: --relative-includes emits project-relative @ includes for a loc
           .split(`${absRoot}/.claude`).join('.claude');
       }
       // #5637: each install stamps its own random heredoc terminator; fold it back to the canonical token.
-      const foldNonce = (text) => text.replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
-      if (foldNonce(normalized) !== foldNonce(rel.get(name))) mismatched.push({ name, normalized, actual: rel.get(name) });
+      const { foldInstallNonce } = require('./helpers/install-shared.cjs');
+      if (foldInstallNonce(normalized) !== foldInstallNonce(rel.get(name))) mismatched.push({ name, normalized, actual: rel.get(name) });
     }
     // Report the FIRST divergence as text, not just a list of filenames. A
     // bare file list says a difference exists somewhere in 236 files and

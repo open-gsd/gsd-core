@@ -31,7 +31,7 @@ const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.c
 const USAGE = {
   failure: {
     code: 'sdk_missing_arg',
-    message: 'prohibition-enforcement requires a JSON request: check prohibition-enforcement <request.json> | --json \'{"prohibition":{...},"check":{...}}\'',
+    message: 'prohibition-enforcement requires a JSON request: gsd_exec check prohibition-enforcement <request.json> | --json \'{"prohibition":{...},"check":{...}}\'',
   },
 };
 
@@ -92,8 +92,9 @@ describe('evaluateProhibitionEnforcementGate: usage', () => {
     assert.deepStrictEqual(inline('{not json'), USAGE);
   });
 
-  test('--json with no value falls back to the path form and is the usage failure', () => {
-    assert.deepStrictEqual(evaluate(['--json']), USAGE);
+  // #6089: an optional value flag given without a value is refused, not read as the path form.
+  test('--json with no value is refused as a missing value', () => {
+    assert.deepStrictEqual(evaluate(['--json']), { failure: { code: 'usage', message: 'Missing value for --json' } });
   });
 
   // A document with nothing to read a request from is a usage failure, never a throw.

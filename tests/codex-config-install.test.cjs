@@ -720,6 +720,7 @@ const path = require('path');
 
 const { install, getCodexSkillAdapterHeader } = require('../bin/install.js');
 const { parseFrontmatter, createTempDir, cleanup } = require('./helpers.cjs');
+const { forInstall } = require('./helpers/launcher-path.cjs');
 
 if (previousGsdTestMode === undefined) {
   delete process.env.GSD_TEST_MODE;
@@ -940,8 +941,9 @@ describe('bug-3582: Codex global install materializes the skill surface', { conc
         path.join(skillsDir, name, 'SKILL.md'),
         'utf-8',
       );
+      // #7875: the installed text names the launcher of this install, whose root is the home folder.
       assert.ok(
-        content.includes(expectedAdapter),
+        content.includes(forInstall(expectedAdapter, '$HOME')),
         `${name}/SKILL.md must contain the full adapter block produced by getCodexSkillAdapterHeader(${name}); Codex routes $${name} via this exact body`,
       );
     }
@@ -1756,16 +1758,17 @@ describe('#712: positive-boundary slash-command conversion', () => {
     );
   });
 
-  test('double-quote wrapped: "/gsd-resume" → "$gsd-resume"', () => {
-    const input = 'Call "/gsd-resume" to continue.';
+  test('double-quote wrapped: "/gsd-resume-work" → "$gsd-resume-work"', () => {
+    // #6054: known command names only, so this row names a command that exists.
+    const input = 'Call "/gsd-resume-work" to continue.';
     const result = convertSlashCommandsToCodexSkillMentions(input);
     assert.ok(
-      result.includes('"$gsd-resume"'),
-      `Expected "/gsd-resume" to be converted to "$gsd-resume". Got: ${result}`,
+      result.includes('"$gsd-resume-work"'),
+      `Expected "/gsd-resume-work" to be converted to "$gsd-resume-work". Got: ${result}`,
     );
     assert.ok(
-      !result.includes('"/gsd-resume"'),
-      `Expected original "/gsd-resume" to be replaced. Got: ${result}`,
+      !result.includes('"/gsd-resume-work"'),
+      `Expected original "/gsd-resume-work" to be replaced. Got: ${result}`,
     );
   });
 

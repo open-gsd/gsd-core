@@ -1945,3 +1945,120 @@ describe('#4071: global defaults merge per key inside a project', () => {
     }
   });
 });
+
+// ─── #7311: the flat spellings the loader reads are not "unknown" ────────────
+// Driven from CONFIG_KEY_ALIASES. The loader warns once per key list and process,
+// so every case adds a made-up key of its own and requires the exact list.
+
+describe('#7311: no unknown-key warning for a flat key that the loader reads', () => {
+  const { CONFIG_KEY_ALIASES, readResolvedAlias } = configLoader;
+  const { runGsdToolsCaptured } = require('./helpers.cjs');
+  const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+
+  const UNKNOWN_KEYS = /unknown config key\(s\) in \.planning\/config\.json: (.*) — these will be ignored/;
+  // Settings that are not booleans; every other one takes the opposite of its unset value.
+  const NON_BOOLEAN_VALUES = {
+    sub_repos: ['app'],
+    branching_strategy: 'phase',
+    base_branch: 'trunk-7311',
+    phase_branch_template: 'p7311/{phase}',
+    milestone_branch_template: 'm7311/{milestone}',
+    quick_branch_template: 'q7311/{slug}',
+    subagent_timeout: 812345,
+    max_prompt_tokens: 812345,
+  };
+
+  let tmpDir;
+  let gsdHome;
+  let originalGsdHome;
+
+  beforeEach(() => {
+    tmpDir = makeTempProject('gsd-7311-');
+    gsdHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7311-home-'));
+    originalGsdHome = process.env.GSD_HOME;
+    process.env.GSD_HOME = gsdHome;
+  });
+
+  afterEach(() => {
+    if (originalGsdHome === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = originalGsdHome;
+    cleanup(tmpDir);
+    cleanup(gsdHome);
+  });
+
+  /** The keys each unknown-key warning in `text` names. */
+  const warnedKeys = (text) => text.split('\n')
+    .map((line) => UNKNOWN_KEYS.exec(line))
+    .filter(Boolean)
+    .map((found) => found[1].split(', '));
+
+  const load = (t, options) => {
+    const chunks = [];
+    const write = t.mock.method(process.stderr, 'write', (chunk) => { chunks.push(String(chunk)); return true; });
+    try {
+      const { config } = loadConfigResolved(stubProjectContext(tmpDir), options);
+      return { config, warned: warnedKeys(chunks.join('')) };
+    } finally {
+      write.mock.restore();
+    }
+  };
+
+  /** A value for `alias` that differs from what an empty config resolves to. */
+  const valueFor = (t, alias) => {
+    writeConfig(tmpDir, {});
+    const unset = readResolvedAlias(load(t).config, alias);
+    const value = Object.hasOwn(NON_BOOLEAN_VALUES, alias.key) ? NON_BOOLEAN_VALUES[alias.key] : !unset;
+    assert.notDeepStrictEqual(value, unset, `${alias.key}: the value must differ from the unset one`);
+    if (alias.key === 'sub_repos') {
+      for (const name of value) {
+        fs.mkdirSync(path.join(tmpDir, name));
+        gitOrThrow(['init'], { cwd: path.join(tmpDir, name) });
+      }
+    }
+    return value;
+  };
+
+  for (const alias of CONFIG_KEY_ALIASES) {
+    test(`#7311 flat alias ${alias.key}`, (t) => {
+      const value = valueFor(t, alias);
+      const madeUp = `made_up_7311_flat_${alias.key}`;
+      writeConfig(tmpDir, { [alias.key]: value, [madeUp]: 1 });
+      const { config, warned } = load(t);
+      assert.deepStrictEqual(readResolvedAlias(config, alias), value);
+      assert.deepStrictEqual(warned, [[madeUp]]);
+    });
+
+    test(`#7311 nested alias ${alias.section}.${alias.field}`, (t) => {
+      const value = valueFor(t, alias);
+      const madeUp = `made_up_7311_nested_${alias.key}`;
+      writeConfig(tmpDir, { [alias.section]: { [alias.field]: value }, [madeUp]: 1 });
+      const { config, warned } = load(t);
+      assert.deepStrictEqual(readResolvedAlias(config, alias), value);
+      assert.deepStrictEqual(warned, [[madeUp]]);
+    });
+  }
+
+  test('#7311 CLI: init.map-codebase uses a flat subagent_timeout and names only the made-up key', () => {
+    const madeUp = 'made_up_7311_cli';
+    writeConfig(tmpDir, { subagent_timeout: 812345, [madeUp]: 1 });
+    const result = runGsdToolsCaptured(['query', 'init.map-codebase'], tmpDir, { GSD_HOME: gsdHome });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.strictEqual(JSON.parse(result.stdout).subagent_timeout, 812345);
+    assert.deepStrictEqual(warnedKeys(result.stderr), [[madeUp]]);
+  });
+
+  test('#7311 keys the project config does not read flat are still named', (t) => {
+    const madeUp = 'made_up_7311_not_read';
+    writeConfig(tmpDir, { context_coverage_gate: true, tdd_mode: true, research_before_questions: true, [madeUp]: 1 });
+    assert.deepStrictEqual(load(t).warned, [['context_coverage_gate', 'tdd_mode', 'research_before_questions', madeUp]]);
+  });
+
+  test('#7311 workstream: a flat alias in the root config is not named', (t) => {
+    const madeUp = 'made_up_7311_workstream';
+    writeConfig(tmpDir, { subagent_timeout: 812345, [madeUp]: 1 });
+    writeWorkstreamConfig(tmpDir, 'ws7311', {});
+    const { config, warned } = load(t, { workstream: 'ws7311' });
+    assert.strictEqual(config.subagent_timeout, 812345);
+    assert.deepStrictEqual(warned, [[madeUp]]);
+  });
+});

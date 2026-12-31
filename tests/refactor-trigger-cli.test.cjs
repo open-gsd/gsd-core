@@ -182,7 +182,7 @@ describe('refactor-trigger router: continues analyzing after one unreadable touc
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row54b'),
@@ -301,6 +301,42 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     assert.deepEqual(touched, [flagLikeName]);
   });
 
+  test('projectInASubfolderOfItsCheckoutGetsPathsFromTheProjectRoot', (t) => {
+    const checkout = createTempGitProject('gsd-refactor-cli-sub-');
+    t.after(() => cleanup(checkout));
+    const project = path.join(checkout, 'app');
+    writeConfig(project, { refactor: { trigger_enabled: true, complexity_threshold: 1, complexity_jump_delta: 100 } });
+    seedPhaseAndAnchor(project);
+    const before = gitOrThrow(['rev-parse', 'HEAD'], { cwd: checkout }).trim();
+    commitFile(checkout, 'app/hot.js', TRIGGERING_JS, 'file of the project');
+    commitFile(checkout, 'app/lib/flat.js', FLAT_JS, 'file in a folder of the project');
+    commitFile(checkout, 'outside.js', TRIGGERING_JS, 'file outside the project');
+
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(project), before);
+    assert.ok(Array.isArray(touched));
+    assert.deepEqual([...touched].sort(), ['hot.js', 'lib/flat.js']);
+
+    const result = runCliOnce(['refactor', 'evaluate', '--phase', '1', '--since', before, '--raw'], project);
+    assertExited(result, 'subfolder project');
+    assert.strictEqual(result.exitCode, 0);
+    const parsed = parseStdout(result);
+    assert.strictEqual(parsed.verdict, VERDICT.TRIGGERED);
+    assert.strictEqual(parsed.target.file, 'hot.js');
+    assert.deepEqual(parsed.skipped, []);
+  });
+
+  test('projectAtTheTopOfItsCheckoutGetsEveryChangedPath', (t) => {
+    const dir = createTempGitProject('gsd-refactor-cli-top-');
+    t.after(() => cleanup(dir));
+    const before = gitOrThrow(['rev-parse', 'HEAD'], { cwd: dir }).trim();
+    commitFile(dir, 'hot.js', FLAT_JS, 'file at the top');
+    commitFile(dir, 'lib/flat.js', FLAT_JS, 'file in a folder');
+
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
+    assert.ok(Array.isArray(touched));
+    assert.deepEqual([...touched].sort(), ['hot.js', 'lib/flat.js']);
+  });
+
   test('refusesPathEscapingRepoRoot', (t) => {
     const dir = createTempDir('gsd-refactor-cli-62-');
     t.after(() => cleanup(dir));
@@ -327,7 +363,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row62'),
@@ -548,7 +584,7 @@ describe('refactor-trigger: disposition + ledger', () => {
 
     const evalOutputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(evaluate)'),
@@ -571,7 +607,7 @@ describe('refactor-trigger: disposition + ledger', () => {
 
     const declineOutputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'decline', '--phase', '1', '--reason', 'not now', '--raw'],
+      args: ['refactor', 'decline', '--phase', '1', '--reason', 'not now'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(decline)'),
@@ -817,7 +853,7 @@ describe('refactor-trigger: strict mode -> broken-windows ledger', () => {
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row86'),
@@ -896,7 +932,7 @@ describe('refactor-trigger: strict-mode enforcement-gap warning', () => {
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('swe-3'),

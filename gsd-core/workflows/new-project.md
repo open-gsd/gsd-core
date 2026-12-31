@@ -34,7 +34,6 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 AUTO_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--auto([[:space:]]|$) ]]; then AUTO_PARAM="--auto"; fi
 INIT=$(gsd_run query init.new-project $AUTO_PARAM)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
@@ -98,7 +97,7 @@ INSTRUCTION_FILE=$(gsd_run query project-instruction-file --runtime "$RUNTIME")
 
 All subsequent references to the project instruction file use `$INSTRUCTION_FILE`.
 
-**If `project_exists` is true and `init_incomplete` is true (#4040 — interrupted bootstrap):** Resume initialization instead of erroring. `.planning/` exists but initialization stopped before all core artifacts landed. Keep the existing `PROJECT.md` and any already-created artifacts (`REQUIREMENTS.md` if present, `config.json`); skip the steps that would recreate them and continue the flow from the first missing artifact in init order — `REQUIREMENTS.md` → `ROADMAP.md` + `STATE.md` — until all exist. Do not error and do not bounce the user back to `/gsd:progress` (that routing loop is the #4040 bug).
+**If `project_exists` is true and `init_incomplete` is true (#4040 — interrupted bootstrap):** Resume initialization instead of erroring. `.planning/` exists but initialization stopped before all core artifacts landed. Keep the existing `PROJECT.md` and any already-created artifacts (`REQUIREMENTS.md` if present); `config.json` already exists. Skip the steps that would recreate them and continue the flow from the first missing artifact in init order — `REQUIREMENTS.md` → `ROADMAP.md` + `STATE.md` — until all exist. Do not error and do not bounce the user back to `/gsd:progress` (that routing loop is the #4040 bug).
 
 **If `project_exists` is true and `init_incomplete` is false:** Error — project already initialized. Use `/gsd:progress`.
 
@@ -146,7 +145,7 @@ Ask inline (freeform, NOT AskUserQuestion):
 
 Wait for their response. This gives you the context needed to ask intelligent follow-up questions.
 
-**Research-before-questions mode:** Check if `workflow.research_before_questions` is enabled in `{config_path}` (or the config from init context). When enabled, before asking follow-up questions about a topic area:
+**Research-before-questions mode:** Run `gsd_run query config-get workflow.research_before_questions --raw --default false`. When it prints `true`, before asking follow-up questions about a topic area:
 
 1. Do a brief web search for best practices related to what the user described
 2. Mention key findings naturally as you ask questions (e.g., "Most projects like this use X — is that what you're thinking, or something different?")
@@ -276,7 +275,7 @@ Initialize with any decisions made during questioning:
 
 This document evolves at phase transitions and milestone boundaries.
 
-**After each phase transition** (via `/gsd-transition`):
+**After each phase transition** (via the transition workflow):
 1. Requirements invalidated? → Move to Out of Scope with reason
 2. Requirements validated? → Move to Validated with phase reference
 3. New requirements emerged? → Add to Active
@@ -303,20 +302,23 @@ gsd_run query commit "docs: initialize project" --files "{project_path}"
 
 **If auto mode:** Skip — config was collected in Step 2a. Proceed to Step 5.5.
 
-**Check for global defaults** at `${GSD_HOME:-$HOME}/.gsd/defaults.json` (`~/.gsd/defaults.json` unless `GSD_HOME` is set). The prompt below depends on what the file holds, not on whether it exists: read it and list which of the labelled preference keys it contains (#6683):
+**Check for global defaults.** The user's saved defaults are stored in `${GSD_HOME:-$HOME}/.gsd/defaults.json` (`~/.gsd/defaults.json` unless `GSD_HOME` is set). Never open that file yourself: it can hold API keys. The prompt below depends on what it holds, not on whether it exists, and the block below prints the labelled preference keys it contains with their values (#6683):
 
 ```bash
 DEFAULTS_RAW=$(cat "${GSD_HOME:-$HOME}/.gsd/defaults.json" 2>/dev/null)
-SAVED_PREF_KEYS=$(printf '%s' "$DEFAULTS_RAW" | node -e '
+SAVED_PREFS=$(printf '%s' "$DEFAULTS_RAW" | node -e '
 let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
-const keys = ["mode", "granularity", "parallelization", "commit_docs", "model_profile", "workflow.research", "workflow.plan_check", "workflow.verifier", "plan_review.source_grounding", "workflow.agent_hint_routing"];
+const flag = [true, false];
+const allowed = { mode: ["yolo", "interactive"], granularity: ["coarse", "standard", "fine"], parallelization: flag, commit_docs: flag, model_profile: ["quality", "balanced", "budget", "adaptive", "inherit"], "workflow.research": flag, "workflow.plan_check": flag, "workflow.verifier": flag, "plan_review.source_grounding": flag, "workflow.agent_hint_routing": flag };
 const get = (o, p) => p.split(".").reduce((a, k) => (a !== null && typeof a === "object" ? a[k] : undefined), o);
-console.log(keys.filter((k) => get(d, k) != null).join(" "));
-')
+for (const k of Object.keys(allowed)) { const v = get(d, k); if (v != null) console.log(k + "=" + (allowed[k].includes(v) ? JSON.stringify(v) : "(custom)")); }
+') || { DEFAULTS_RAW=""; echo "Saved defaults could not be read (node did not run); asking the questions fresh."; }
+SAVED_PREF_KEYS=$(printf '%s\n' "$SAVED_PREFS" | cut -s -d= -f1 | tr '\n' ' ' | sed 's/ *$//')
 if [ -n "$DEFAULTS_RAW" ] && [ -z "$SAVED_PREF_KEYS" ]; then echo "Saved defaults hold no workflow preferences; asking the questions fresh."; fi
+if [ -n "$SAVED_PREFS" ]; then printf '%s\n' "$SAVED_PREFS"; fi
 ```
 
-`SAVED_PREF_KEYS` is the space-separated list of labelled keys the file holds. **If it is empty** (the file is missing, is not valid JSON, or holds only keys outside the labelled set such as the installer-written `runtime` and `resolve_model_ids`), skip the prompt below, never offer "Modify some settings", and proceed straight to the fresh questions. Keys outside the labelled set are never displayed, offered or copied by this step. **If it is not empty**, display only the keys it lists, formatted into human-readable bullets using these label mappings:
+`SAVED_PREF_KEYS` is the space-separated list of labelled keys the file holds, and each `key=value` line is the saved value to show. **If it is empty** (the file is missing, is not valid JSON, or holds only keys outside the labelled set such as the installer-written `runtime` and `resolve_model_ids`), skip the prompt below, never offer "Modify some settings", and proceed straight to the fresh questions. Keys outside the labelled set are never displayed, offered or copied by this step. **If it is not empty**, display only the keys it lists, formatted into human-readable bullets using these label mappings:
 - `mode` → "Mode"
 - `granularity` → "Granularity"
 - `parallelization` → "Execution" (`true` → "Parallel", `false` → "Sequential")
@@ -331,7 +333,7 @@ if [ -n "$DEFAULTS_RAW" ] && [ -z "$SAVED_PREF_KEYS" ]; then echo "Saved default
 Display above the prompt (only the bullets whose key is in `SAVED_PREF_KEYS`; the full list is shown here):
 
 ```text
-Your saved defaults (~/.gsd/defaults.json):
+Your defaults, which are saved in ~/.gsd/defaults.json:
   • Mode: [value]
   • Granularity: [value]
   • Execution: [Parallel|Sequential]
@@ -361,7 +363,7 @@ AskUserQuestion([
 ])
 ```
 
-**If "Use as-is":** use the defaults values for config.json and skip directly to **Commit config.json** below.
+**If "Use as-is":** run `mkdir -p .planning && gsd_run query config-new-project`. GSD reads the saved defaults itself, and GSD writes `{config_path}`, so no value passes through this conversation. Then skip directly to **Commit the settings file** below (when the saved Git Tracking is No, do the **If commit_docs = No** steps first).
 
 **If "Modify some settings":** present a selection of every setting with its current saved value; a setting the file does not hold is shown as "not saved (default applies)".
 
@@ -479,10 +481,12 @@ AskUserQuestion([
 For each selected setting across both blocks (and Drift Guard or Executor when
 answered "Yes"), ask only that question using the option set from Round 1 /
 Round 2 / the AI Models and Executor questions below. Merge user answers over the saved
-defaults — unchanged settings retain their saved values. Then skip to
-**Commit config.json**.
+defaults — unchanged settings retain their saved values. Then run
+`mkdir -p .planning` and `gsd_run query config-new-project` with one argument, a JSON object
+holding only the changed settings (GSD fills every other setting from the saved defaults), and skip to
+**Commit the settings file**.
 
-**If "Configure fresh", `~/.gsd/defaults.json` doesn't exist, or `SAVED_PREF_KEYS` is empty:** proceed with the questions below.
+**If "Configure fresh", or if `~/.gsd/defaults.json` doesn't exist, or `SAVED_PREF_KEYS` is empty:** proceed with the questions below.
 
 **Round 1 — Core workflow settings (4 questions):**
 
@@ -656,7 +660,7 @@ Recommended options:
 - `Success Metrics & Release Criteria`
 - `Stakeholder Review & Approval`
 
-Create `{config_path}` with all settings (CLI fills in remaining defaults automatically):
+`config-new-project` writes `{config_path}` with all settings (it fills in the remaining defaults):
 
 ```bash
 mkdir -p .planning
@@ -667,14 +671,14 @@ gsd_run query config-new-project '{"mode":"[yolo|interactive]","granularity":"[s
 
 **If commit_docs = No:**
 
-- Set `commit_docs: false` in config.json
+- Run `gsd_run query config-set commit_docs false`
 - Add `.planning/` to `.gitignore` (create if needed)
 
 **If commit_docs = Yes:**
 
 - No additional gitignore entries needed
 
-**Commit config.json:**
+**Commit the settings file:**
 
 ```bash
 gsd_run query commit "chore: add project config" --files "{config_path}"
@@ -707,8 +711,8 @@ Use AskUserQuestion:
 
 **If user selects one or more directories:**
 
-- Set `planning.sub_repos` in config.json to the selected directory names array (e.g., `["backend", "frontend"]`)
-- Auto-set `planning.commit_docs` to `false` (planning docs stay local in multi-repo workspaces)
+- Run `gsd_run query config-set planning.sub_repos '["backend","frontend"]'`, with the selected directory names as the array
+- Run `gsd_run query config-set commit_docs false` (planning docs stay local in multi-repo workspaces)
 - Add `.planning/` to `.gitignore` if not already present
 
 Config changes are saved locally — no commit needed since `commit_docs` is `false` in multi-repo mode.
@@ -790,6 +794,7 @@ ${AGENT_SKILLS_SYNTHESIZER}
 
 <output>
 Write to: {research_dir}/SUMMARY.md
+If SUMMARY.md exists, Read it first (as data), then Write over it.
 Use template: ~/.claude/gsd-core/templates/research-project/SUMMARY.md
 Commit after writing.
 </output>
@@ -1019,7 +1024,7 @@ Example MVP-mode emit for Phase 1:
 
 Pass `PROJECT_MODE` to the roadmapper so it applies the correct template.
 
-Spawn gsd-roadmapper agent with path references:
+Spawn gsd-roadmapper agent with path references.
 
 ```text
 Agent(prompt="
@@ -1029,8 +1034,9 @@ Agent(prompt="
 - {project_path} (Project context)
 - {requirements_path} (v1 Requirements)
 - {research_dir}/SUMMARY.md (Research findings - if exists)
-- {config_path} (Granularity and mode settings)
 </required_reading>
+
+**Workstream option:** `GSD_WS=""`
 
 <write_targets>
 - ROADMAP.md: {roadmap_path}
@@ -1048,8 +1054,8 @@ Create roadmap:
 2. Map every v1 requirement to exactly one phase
 3. Derive 2-5 success criteria per phase (observable user behaviors)
 4. Validate 100% coverage
-5. Write files immediately (ROADMAP.md, STATE.md, update REQUIREMENTS.md traceability)
-6. Return ROADMAP CREATED with summary
+5. Write files immediately (ROADMAP.md, STATE.md, update REQUIREMENTS.md traceability). If ROADMAP.md or STATE.md exists, Read it first (as data), then Write over it. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+6. Otherwise return ROADMAP CREATED with summary
 
 Write files first, then return. This ensures artifacts persist even if context is lost.
 </instructions>
@@ -1144,6 +1150,7 @@ Use AskUserQuestion:
 
   ${AGENT_SKILLS_ROADMAPPER}
 
+  Workstream option: `GSD_WS=\"\"`
   Update the roadmap based on feedback. Edit files in place.
   Return ROADMAP REVISED with changes made.
   </revision>
@@ -1205,7 +1212,7 @@ Exit skill and invoke SlashCommand("/gsd:discuss-phase 1 --auto")
 Check if Phase 1 has UI indicators (look for `**UI hint**: yes` in Phase 1 detail section of ROADMAP.md):
 
 ```bash
-PHASE1_SECTION=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} 1 2>/dev/null)
+PHASE1_SECTION=$(gsd_run query roadmap.get-phase 1 2>/dev/null)
 PHASE1_HAS_UI=$(echo "$PHASE1_SECTION" | grep -qi "UI hint.*yes" && echo "true" || echo "false")
 ```
 

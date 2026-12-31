@@ -31,13 +31,13 @@ const OLD_TEXTS = {
     'Conventions not yet established. Will populate as patterns emerge during development.',
 };
 
-/** The bash fences of the workflow's refresh step: the check, then the refresh. */
-function refreshFences() {
+/** The bash fences of one step of the workflow. */
+function stepFences(name) {
   const fences = [];
   let inStep = false;
   let fence = null;
   for (const line of splitLines(fs.readFileSync(WORKFLOW, 'utf8'))) {
-    if (line.startsWith('<step name="refresh_instruction_file"')) inStep = true;
+    if (line.startsWith(`<step name="${name}"`)) inStep = true;
     else if (inStep && line.startsWith('</step>')) break;
     else if (inStep && line === '```bash') fence = [];
     else if (fence && line === '```') {
@@ -47,6 +47,81 @@ function refreshFences() {
   }
   return fences;
 }
+
+/** The refresh step's fences: the check, then the refresh. */
+const refreshFences = () => stepFences('refresh_instruction_file');
+
+describe('#6053: map-codebase stamps only documents in its own folder', () => {
+  const ALL = ['STACK', 'INTEGRATIONS', 'ARCHITECTURE', 'STRUCTURE', 'CONVENTIONS', 'TESTING', 'CONCERNS'];
+  const OWN = '.planning/workstreams/a/codebase';
+  const SHARED = '.planning/codebase';
+  let dir;
+
+  beforeEach(() => {
+    dir = createTempGitProject('gsd stamp '); // the path holds spaces
+    write(SHARED, ['STRUCTURE', 'ARCHITECTURE']);
+  });
+
+  afterEach(() => cleanup(dir));
+
+  function write(folder, docs) {
+    fs.mkdirSync(path.join(dir, folder), { recursive: true });
+    for (const doc of docs) fs.writeFileSync(path.join(dir, folder, `${doc}.md`), `# ${doc}\n`);
+  }
+
+  const stamped = (folder, doc) => fs.readFileSync(path.join(dir, folder, `${doc}.md`), 'utf8').includes('last_mapped_commit');
+
+  /** The step's shell block, with the folder init would report filled in. */
+  function stamp(folder, ws, selection = '') {
+    const [block] = stepFences('stamp_codebase_map');
+    const codebaseDir = path.join(dir, folder).replace(/'/g, `'\\''`);
+    return requireExited(
+      runHook('-c', [`GSD_WS='${ws}'\nUPDATED_DOCS='${selection}'\n${gsdRunPrelude()}${block.replace('{codebase_dir}', () => codebaseDir)}`], {
+        interpreter: 'bash',
+        cwd: dir,
+        env: isolatedEnv({ home: dir }),
+      }),
+      'stamp fence',
+    );
+  }
+
+  test('nothing written: stops, and the project map is not stamped', () => {
+    write(OWN, []);
+    const r = stamp(OWN, '--ws a');
+    assert.equal(r.exitCode, 1, r.stdout);
+    assert.match(r.stderr, /nothing stamped/);
+    assert.equal(stamped(SHARED, 'STRUCTURE'), false);
+  });
+
+  for (const [label, docs] of [['only ARCHITECTURE.md written', ['ARCHITECTURE']], ['all seven written', ALL]]) {
+    test(`${label}: stamps the workstream's documents and leaves the project's`, () => {
+      write(OWN, docs);
+      const r = stamp(OWN, '--ws a');
+      assert.equal(r.exitCode, 0, r.stderr);
+      const out = JSON.parse(r.stdout);
+      assert.equal(out.codebase_dir, OWN);
+      assert.deepEqual(out.stamped.sort(), docs.map((doc) => `${doc}.md`).sort());
+      for (const doc of ['STRUCTURE', 'ARCHITECTURE']) assert.equal(stamped(SHARED, doc), false, doc);
+    });
+  }
+
+  test('an Update run: stamps only the selected documents and names one that is missing', () => {
+    write(OWN, ['STACK', 'STRUCTURE', 'TESTING']);
+    const r = stamp(OWN, '--ws a', 'STACK.md,TESTING.md,CONCERNS.md');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).stamped.sort(), ['STACK.md', 'TESTING.md']);
+    assert.match(r.stderr, /Not stamped, not found: CONCERNS\.md/);
+    assert.equal(stamped(OWN, 'STRUCTURE'), false);
+  });
+
+  test('without a workstream: stamps every document that is there', () => {
+    const r = stamp(SHARED, '');
+    assert.equal(r.exitCode, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.codebase_dir, SHARED);
+    assert.deepEqual(out.stamped.sort(), ['ARCHITECTURE.md', 'STRUCTURE.md']);
+  });
+});
 
 describe('#7107: map-codebase fills the instruction file', () => {
   let dir;
@@ -88,7 +163,7 @@ describe('#7107: map-codebase fills the instruction file', () => {
       runHook('-c', [`set -e\n${gsdRunPrelude()}${script}`], {
         interpreter: 'bash',
         cwd: dir,
-        env: isolatedEnv({ home: dir }),
+        env: isolatedEnv({ home: dir, override: { GSD_WS: '' } }),
       }),
       'refresh fence',
     );

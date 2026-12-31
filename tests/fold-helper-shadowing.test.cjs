@@ -19,9 +19,6 @@ const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const check = require('../scripts/static-checks/fold-helper-shadowing.cjs');
 
-const SUBJECT = 'subject.test.cjs';
-const CLEAN_SUBJECT = "function extractShellBlocks(content) {\n  return content.split(/\\r?\\n/);\n}\n";
-
 /** A repository root whose tests/ holds the given files. */
 function makeRoot(t, files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-fold-shadow-'));
@@ -34,7 +31,7 @@ function makeRoot(t, files) {
   return root;
 }
 
-const run = (root, extra = {}) => check.run({ root, subject: SUBJECT, known: [], minFiles: 0, ...extra });
+const run = (root, extra = {}) => check.run({ root, known: [], minFiles: 0, ...extra });
 
 const shadowed = (name) => `function ${name}() { return 1; }\n{\n  function ${name}() { return 2; }\n}\n`;
 
@@ -73,41 +70,32 @@ describe('foldShadowedIn', () => {
   });
 });
 
-describe('run: the three findings', () => {
-  test('a clean subject and an empty baseline report nothing', (t) => {
-    assert.deepEqual(run(makeRoot(t, { [SUBJECT]: CLEAN_SUBJECT })), []);
+describe('run: the findings', () => {
+  test('a clean tree and an empty baseline report nothing', (t) => {
+    assert.deepEqual(run(makeRoot(t, { 'a.test.cjs': 'const x = 1;\n' })), []);
   });
 
   test('the default minimum is 901 files (the old test required more than 900)', () => {
     assert.equal(check.MIN_FILES, 901);
   });
 
-  test('a shadow in the subject is reported at its fold line', (t) => {
-    // The fixture's own extractShellBlocks is renamed so only the shadow finding is under test.
-    const findings = run(makeRoot(t, { [SUBJECT]: shadowed('extractShellBlocks') + CLEAN_SUBJECT.replace('function extractShellBlocks', 'function unused') }));
-    const subjectFindings = findings.filter((f) => f.file === `tests/${SUBJECT}` && /re-declared inside a fold/.test(f.message));
-    assert.equal(subjectFindings.length, 1);
-    assert.equal(subjectFindings[0].line, 3);
-  });
-
-  test('a new shadow elsewhere is reported and names the file and helper', (t) => {
-    const findings = run(makeRoot(t, { [SUBJECT]: CLEAN_SUBJECT, 'other.test.cjs': shadowed('helper') }));
+  test('a new shadow is reported and names the file and helper', (t) => {
+    const findings = run(makeRoot(t, { 'other.test.cjs': shadowed('helper') }));
     assert.equal(findings.length, 1);
     assert.equal(findings[0].file, 'tests/other.test.cjs');
     assert.match(findings[0].message, /other\.test\.cjs::helper is a new fold-shadowed helper/);
   });
 
   test('a baseline entry that is no longer shadowed is a finding (the baseline only shrinks)', (t) => {
-    const findings = run(makeRoot(t, { [SUBJECT]: CLEAN_SUBJECT }), { known: ['gone.test.cjs::helper'] });
+    const findings = run(makeRoot(t, { 'a.test.cjs': 'const x = 1;\n' }), { known: ['gone.test.cjs::helper'] });
     assert.equal(findings.length, 1);
     assert.match(findings[0].message, /gone\.test\.cjs::helper is in KNOWN_FOLD_SHADOWS but no longer shadowed/);
   });
 
   test('a baselined shadow is accepted, and a duplicate pair needs both entries', (t) => {
-    const root = makeRoot(t, { [SUBJECT]: CLEAN_SUBJECT, 'other.test.cjs': shadowed('helper') });
+    const root = makeRoot(t, { 'other.test.cjs': shadowed('helper') });
     assert.deepEqual(run(root, { known: ['other.test.cjs::helper'] }), []);
     const twice = makeRoot(t, {
-      [SUBJECT]: CLEAN_SUBJECT,
       'other.test.cjs': 'function helper() {}\n{\n  function helper() {}\n  function helper() {}\n}\n',
     });
     assert.equal(run(twice, { known: ['other.test.cjs::helper'] }).length, 1);
@@ -115,50 +103,16 @@ describe('run: the three findings', () => {
   });
 
   test('a corpus smaller than the minimum is a finding: exactly the minimum passes, one more required fails', (t) => {
-    const root = makeRoot(t, { [SUBJECT]: CLEAN_SUBJECT, 'a.test.cjs': 'const x = 1;\n' });
+    const root = makeRoot(t, { 'a.test.cjs': 'const x = 1;\n', 'b.test.cjs': 'const y = 1;\n' });
     assert.deepEqual(run(root, { minFiles: 2 }), []);
     const findings = run(root, { minFiles: 3 });
     assert.equal(findings.length, 1);
     assert.match(findings[0].message, /expected the full corpus \(at least 3 files\), scanned 2/);
   });
 
-  test('a missing subject file is a finding', (t) => {
-    const findings = run(makeRoot(t, { 'a.test.cjs': 'const x = 1;\n' }));
-    assert.equal(findings.length, 1);
-    assert.match(findings[0].message, /subject file of the fold-shadow check is missing/);
-  });
-
   test('a file that does not parse is a finding, not a skip', (t) => {
-    const findings = run(makeRoot(t, { [SUBJECT]: CLEAN_SUBJECT, 'broken.test.cjs': 'const = ;\n' }));
+    const findings = run(makeRoot(t, { 'broken.test.cjs': 'const = ;\n' }));
     assert.equal(findings.length, 1);
     assert.match(findings[0].message, /the corpus scan failed/);
-  });
-});
-
-describe('extractShellBlocks splits lines CRLF-safely', () => {
-  const problems = (t, text) => check.extractShellBlocksProblems(path.join(makeRoot(t, { [SUBJECT]: text }), 'tests'), SUBJECT);
-
-  test('a split on /\\r?\\n/ is clean', (t) => {
-    assert.deepEqual(problems(t, CLEAN_SUBJECT), []);
-  });
-
-  test('a split on a bare "\\n" is reported', (t) => {
-    const out = problems(t, "function extractShellBlocks(content) {\n  return content.split('\\n');\n}\n");
-    assert.equal(out.length, 1);
-    assert.match(out[0], /a bare "\\n" leaves a trailing \\r/);
-  });
-
-  test('a regex split that tolerates no carriage return is reported', (t) => {
-    assert.equal(problems(t, 'function extractShellBlocks(content) {\n  return content.split(/\\n/);\n}\n').length, 1);
-  });
-
-  test('a function that never splits its parameter is reported', (t) => {
-    const out = problems(t, 'function extractShellBlocks(content) {\n  return [content];\n}\n');
-    assert.match(out[0], /must split its "content" parameter into lines/);
-  });
-
-  test('two declarations, or none, are reported', (t) => {
-    assert.match(problems(t, CLEAN_SUBJECT + CLEAN_SUBJECT)[0], /exactly one extractShellBlocks/);
-    assert.match(problems(t, 'const x = 1;\n')[0], /exactly one extractShellBlocks/);
   });
 });

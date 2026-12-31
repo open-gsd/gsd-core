@@ -4,6 +4,9 @@
 // Integration suite: the Linux lane; the generator's suffix rule keeps *.integration.test.cjs out of the Windows and macOS tiers.
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 const { describe, test, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,7 +16,9 @@ const { cleanup, readFileNormalized, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { DISPATCH_STEP_PATH, createBlock, readBlock } = require('./qa/tdd-walk.cjs');
+const {
+  DISPATCH_STEP_PATH, RESOLUTION_STEP_PATH, createBlock, readBlock, extractFencedBashBlock,
+} = require('./qa/tdd-walk.cjs');
 const { substitutePlaceholders } = require('../scripts/lint-workflow-shellcheck.cjs');
 
 describe('executor-isolation-dispatch: the compose blocks run in real bash (#5531)', () => {
@@ -59,7 +64,7 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     // failglob makes an unquoted glob that matches nothing fatal, as zsh does: the blocks must not rely on one.
     fs.writeFileSync(script, `set -euo pipefail\nshopt -s failglob\n${code}\n${tail}`);
     // Each block fans out to find, cat, rm and a printf|grep pipeline per guard: the fan-out bound of timeouts.cjs.
-    return runHook(script, [], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home: path.dirname(root), override: { ORCH_ROOT: root, WAVE_WORKTREE_MANIFEST: path.join(path.dirname(root), `${WAVE}.json`) } }) });
+    return runHook(script, [], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home: path.dirname(root), override: { GSD_WS: '', ORCH_ROOT: root, WAVE_WORKTREE_MANIFEST: path.join(path.dirname(root), `${WAVE}.json`) } }) });
   }
 
   /** Block 1 (its TDD lookup stubbed to a successful "false"); returns the prompt file path it printed. */
@@ -180,12 +185,27 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     }
   });
 
+  test('#7292: both TDD blocks halt when the query exits 0 without answering true or false', (t) => {
+    const root = path.join(tempDir(t), 'orch');
+    // The harness backend's block; the stub supplies gsd_run.
+    const harness = extractFencedBashBlock(readFileNormalized(RESOLUTION_STEP_PATH), 0)
+      .replaceAll('{phase_dir}', 'phase-dir').replaceAll('{plan_file}', 'plan.md');
+    for (const [name, block] of [['dispatch', createBlock(content)], ['harness', harness]]) {
+      for (const stub of [':', 'echo maybe']) {
+        const r = runBlock(root, `gsd_run() { ${stub}; }\n${block}`);
+        assert.equal(r.exitCode, EXIT.guard, `${name}, gsd_run() { ${stub}; }: ${r.stderr}`);
+        assert.match(r.stderr, /could not resolve TDD-applicability/, `${name}, ${stub}`);
+      }
+    }
+  });
+
   test('#5531: block 1 halts with the unavailable code when the directory, a dangling .claude link, the leftover removal or mktemp fails', (t) => {
     const dir = tempDir(t);
     // The directory halt and the later mktemp halt share exit 69: a stubbed mktemp leaves a mark, so a halt before it shows the directory guard fired.
     const cases = {
       mkdir: [(root) => fs.writeFileSync(path.join(root, '.claude'), 'a file where the directory should be'), 'mktemp() { : > "$MARK"; return 1; }\n'],
-      leftover: [() => {}, 'find() { return 1; }\n'],
+      // The removals run in node: a failing node stands in for a removal that fails, also as root.
+      leftover: [() => {}, 'node() { return 1; }\nmktemp() { : > "$MARK"; return 1; }\n'],
       symlink: [(root) => fs.symlinkSync(path.join(root, 'nowhere'), path.join(root, '.claude')), 'mktemp() { : > "$MARK"; return 1; }\n'],
       mktemp: [() => {}, 'mktemp() { return 1; }\n'],
     };
@@ -313,6 +333,20 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     }
   });
 
+  // #7473: an empty name once made the prompt path the .claude directory itself, which the removal then deleted.
+  test('#7473: a prompt file that vanishes between the count and the name lookup halts, and .claude survives', (t) => {
+    const root = path.join(tempDir(t), 'orch');
+    const file = place(root, `${STEM}-aaaaaa`, GUARDED);
+    const other = place(root, 'settings.json', 'kept');
+    const stub = `node() { command node "$@" || return; if [ "$4" = count ]; then command rm -f -- "${file}"; fi; }`;
+    const r = runBlock(root, `${stub}\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT"');
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    assert.equal(r.exitCode, EXIT.none, r.stderr);
+    assert.ok(!fs.existsSync(file), 'the stub removed the file after it was counted');
+    assert.equal(r.stdout, '', 'no prompt printed');
+    assert.equal(fs.readFileSync(other, 'utf8'), 'kept', 'the .claude directory stays');
+  });
+
   test('#5531: the name pattern keeps plan 3 apart from plan 30, plan 9 and the plan 3 of another wave for the lookup and for the leftover removal', (t) => {
     const root = path.join(tempDir(t), 'orch');
     const others = [place(root, `${PREFIX}-${WAVE}-${PHASE}-30-abcdef`, GUARDED), place(root, `${PREFIX}-${WAVE}-${PHASE}-9-abcdef`, GUARDED), place(root, `${PREFIX}-gsd-worktree-wave-zZ9876-${PHASE}-${PLAN}-abcdef`, GUARDED)];
@@ -356,6 +390,44 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     create(root);
     assert.ok(!fs.existsSync(over), 'a file one minute over the limit is swept');
     assert.ok([atLimit, under, fresh].every((f) => fs.existsSync(f)), 'a file at the limit, one minute under it and a fresh one stay');
+  });
+
+  // #7473: the removals were `find` calls, which agent shells refuse. What they delete must not grow.
+  test('#7473: with find refused, block 1 removes exactly what the old find removals did: old entries of the prefix of any type, this plan\'s regular leftover, and no near miss', (t) => {
+    const dir = tempDir(t);
+    const outside = path.join(dir, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept'), 'x');
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const build = (root) => {
+      const at = (name) => path.join(root, '.claude', name);
+      const age = (name) => fs.utimesSync(at(name), twoDaysAgo, twoDaysAgo);
+      const other = `${PREFIX}-gsd-worktree-wave-oLd111-1-1`;
+      for (const name of [`${other}-abcdef`, `${PREFIX}-`, PREFIX, `x${PREFIX}-old`, `${PREFIX}_old`, `${STEM}-abcdef`, `${STEM}-abcde`, `${STEM}-abcdefg`, `${STEM}-fresh1`, `${other}-new123`]) place(root, name, 'x');
+      for (const name of [`${other}-dir`, `${STEM}-dirdir`]) { fs.mkdirSync(at(name)); fs.writeFileSync(path.join(at(name), 'inner'), 'x'); }
+      fs.symlinkSync(outside, at(`${other}-link`), 'dir');
+      fs.symlinkSync(path.join(outside, 'kept'), at(`${STEM}-linkfl`));
+      // A link's own age is what counts.
+      fs.lutimesSync(at(`${other}-link`), twoDaysAgo, twoDaysAgo);
+      for (const name of [`${other}-abcdef`, `${PREFIX}-`, PREFIX, `x${PREFIX}-old`, `${PREFIX}_old`, `${other}-dir`]) age(name);
+    };
+    const before = path.join(dir, 'old');
+    const after = path.join(dir, 'new');
+    build(before);
+    build(after);
+    const oldRemovals = [
+      `find -H "$ORCH_ROOT/.claude" -maxdepth 1 -name '${PREFIX}-*' -mmin +1440 -exec rm -rf -- {} +`,
+      `find -H "$ORCH_ROOT/.claude" -maxdepth 1 -type f -name '${STEM}-??????' -exec rm -rf -- {} +`,
+    ].join('\n');
+    assert.equal(runBlock(before, oldRemovals).exitCode, 0);
+    const r = runBlock(after, `find() { return 126; }\ngsd_run() { echo false; }\n${createBlock(content)}`);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const made = path.basename(r.stdout.split('\n')[0].slice('PROMPT_FILE='.length));
+    assert.deepEqual(fs.readdirSync(path.join(after, '.claude')).filter((n) => n !== made).sort(), fs.readdirSync(path.join(before, '.claude')).sort());
+    for (const name of [PREFIX, `x${PREFIX}-old`, `${PREFIX}_old`, `${STEM}-abcde`, `${STEM}-abcdefg`, `${STEM}-linkfl`]) {
+      assert.ok(fs.lstatSync(path.join(after, '.claude', name)), `${name} is a near miss and stays`);
+    }
+    assert.ok(fs.existsSync(path.join(outside, 'kept')), 'no link target is touched');
   });
 
   test('#5531: a none or two match halt removes the matches through a .claude that is a symlink', (t) => {

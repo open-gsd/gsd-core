@@ -2,7 +2,7 @@
 
 **Goal:** Turn a shipped workflow that no loader references into either a wired workflow or a fully swept deletion — so the instruction layer stays a single source of truth, instead of accumulating files that install to every runtime and are never read.
 
-**Prerequisites:** A failing `npm run lint:ci` (or a direct `node scripts/lint-command-contract.cjs`) reporting one or more unreachable workflows. The check runs automatically as part of `lint:ci` — you do not invoke it separately.
+**Prerequisites:** A failing `npm run lint:ci` (or a direct `node scripts/lint-shipped-contract.cjs`) reporting one or more unreachable workflows. The check runs automatically as part of `lint:ci` — you do not invoke it separately.
 
 For what counts as a reference and why the check is shaped this way, see [ADR-0002](../adr/0002-command-contract-validation-module.md). This guide covers only how to *act* on a finding.
 
@@ -11,10 +11,8 @@ For what counts as a reference and why the check is shaped this way, see [ADR-00
 ## Read a finding
 
 ```
-ERROR lint-command-contract: 1 unreachable workflow file(s)
-
-  gsd-core/workflows/scan.md
-    ships to every runtime install tree, but no command, agent, or skill references it
+gsd-core/workflows/scan.md:1: R9 unreachable_workflow: no command, agent or skill reaches this workflow
+lint-shipped-contract: 1 finding(s)
 ```
 
 The check walks the transitive closure from every `commands/**`, `agents/**`, and `skills/**` file, following three reference shapes:
@@ -108,7 +106,7 @@ The rule proves **structural** reachability: some loader names the file. It cann
 
 | You see | It means |
 |---|---|
-| `151 workflow files, 151 reachable, 0 unreachable` | Every shipped workflow is named by at least one loader. Not that every one is used. |
+| `lint-shipped-contract: <n> files clean` | Every shipped workflow is named by at least one loader. Not that every one is used. |
 | A workflow reachable only from another unreachable workflow | Reported correctly — reachability is seeded only from loaders, so an unreachable file cannot confer reachability on anything else. |
 | A pair of workflows that reference only each other | Both reported. A mutual-reference island satisfies nothing. |
 | A workflow that references itself | Reported. A self-reference is not a loader. |

@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #6596: /gsd:quick recorded its final isolation decision into the unkeyed slot (phase null) and
  * dispatched its executor with no `[gsd:dispatch ...]` marker, so once an executor outlived the

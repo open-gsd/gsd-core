@@ -552,16 +552,6 @@ function extractProtectedBranchWarningBash(workflowFile, stepName) {
         if (refInBash) refBuffer.push(line);
       }
       block = refBlocks.find((candidate) => candidate.includes('--is-protected'));
-      // #3648: sync-runtime-launcher.cjs adds the canonical gsd_run resolver
-      // preamble to this standalone step file (runtime-launcher-parity's
-      // one-preamble-per-file rule). That preamble defines its own gsd_run(),
-      // which would shadow this harness's injected mock and reach the real
-      // gsd-tools.cjs on the machine running the test. The preamble's own
-      // correctness is covered by tests/runtime-launcher-parity.test.cjs; this
-      // harness only needs the #3552 warning logic, so strip it here.
-      if (block) {
-        block = block.split('\n').filter((l) => !l.trimStart().startsWith('_GSD_SHIM_NAME=')).join('\n');
-      }
     }
   }
   if (!block) {
@@ -576,6 +566,7 @@ function writeProtectedBranchWarningScript(prefix, bash) {
   fs.writeFileSync(scriptPath, [
     '#!/usr/bin/env bash',
     'set -eu',
+    "GSD_WS=''", // the assignment the step's guard asks for; no workstream here
     'git() {',
     '  if [ "$#" -ne 2 ] || [ "$1" != branch ] || [ "$2" != --show-current ]; then',
     '    printf "unexpected git invocation\\n" >&2',
@@ -1276,6 +1267,7 @@ function writeExecutorGuardScript(prefix, bash, { branch, headRef, isWorktree, q
   const scriptPath = path.join(scriptDir, 'guard.sh');
   fs.writeFileSync(scriptPath, [
     '#!/usr/bin/env bash',
+    "GSD_WS=''", // the assignment the block's guard asks for; no workstream here
     'git() {',
     '  if [ "$1" = symbolic-ref ]; then',
     headRef === 'DETACHED'
@@ -2597,7 +2589,7 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   // and steers the step into its dirty-tree fallback path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2916-step-'));
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),

@@ -143,6 +143,25 @@ after modifying any GSD workflow, command, or agent files.
 ```
 Exit.
 
+When patches were found, write the `PATCHES_DIR` value Step 1 settled on into this block and run it:
+
+```bash
+CONFIG_DIR=$(dirname "$PATCHES_DIR")
+gsd_run runtime-identity --raw >/dev/null 2>&1 || true
+# The verifier is the one that ships beside the launcher (symlinks followed).
+VERIFIER=""
+GSD_BIN=$(command -v gsd_run 2>/dev/null || true)
+if [ -n "$GSD_BIN" ]; then VERIFIER=$(node -e 'const p=require("path");process.stdout.write(p.join(p.dirname(require("fs").realpathSync(process.argv[1])),"verify-reapply-patches.cjs"))' "$GSD_BIN"); fi
+if [ -z "$VERIFIER" ] || [ ! -f "$VERIFIER" ]; then
+  echo "ERROR: verify-reapply-patches.cjs not found beside ${GSD_BIN:-gsd_run}. Run: npx -y @opengsd/gsd-core@latest" >&2
+  exit 1
+fi
+echo "CONFIG_DIR=$CONFIG_DIR"
+echo "VERIFIER=$VERIFIER"
+```
+
+Shell variables do not survive between blocks: write the printed `CONFIG_DIR` and `VERIFIER` values, and `PATCHES_DIR`, into each later block that reads them.
+
 ## Step 2: Determine baseline for three-way comparison
 
 The quality of the merge depends on having a **pristine baseline** — the original unmodified version of each file from the pre-update GSD release. This enables three-way comparison:
@@ -155,15 +174,16 @@ Check for baseline sources in priority order:
 ### Option A: Pristine hash from backup-meta.json + git history (most reliable)
 If the config directory is a git repository:
 ```bash
-CONFIG_DIR=$(dirname "$PATCHES_DIR")
 if git -C "$CONFIG_DIR" rev-parse --git-dir >/dev/null 2>&1; then
   HAS_GIT=true
 fi
 ```
+Set `file_path` to each backed-up file's relative path in turn, single-quoted, each `'` written `'\''`.
+
 When `HAS_GIT=true`, use the `pristine_hashes` recorded in `backup-meta.json` to locate the correct baseline commit. For each file, iterate commits that touched it and find the one whose blob SHA-256 matches the recorded pristine hash:
 ```bash
 # Get the expected pristine SHA-256 from backup-meta.json
-PRISTINE_HASH=$(jq -r ".pristine_hashes[\"${file_path}\"] // empty" "$PATCHES_DIR/backup-meta.json")
+PRISTINE_HASH=$(jq -r --arg f "${file_path}" '.pristine_hashes[$f] // empty' "$PATCHES_DIR/backup-meta.json")
 
 BASELINE_COMMIT=""
 if [ -n "$PRISTINE_HASH" ]; then
@@ -242,7 +262,7 @@ fi
 CLASSIFY_ARGS+=(--classify --json)
 
 # Informational: exits 0. The binding gate is Step 5a's post-merge verification run.
-CLASSIFY_OUTPUT="$(node "${GSD_HOME}/gsd-core/bin/verify-reapply-patches.cjs" "${CLASSIFY_ARGS[@]}")"
+CLASSIFY_OUTPUT="$(node "$VERIFIER" "${CLASSIFY_ARGS[@]}")"
 INCORPORATED_FILES="$(echo "$CLASSIFY_OUTPUT" | node -e "const d=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));(d.incorporated_files||[]).forEach(f=>process.stdout.write(f+'\n'))")"
 ```
 
@@ -265,8 +285,8 @@ INCORPORATED_FILES="$(echo "$CLASSIFY_OUTPUT" | node -e "const d=JSON.parse(requ
 
 Files NOT in `INCORPORATED_FILES` — reported `needs_merge` (with the lines still missing
 from the new version) or `unknown` (no confirmable pristine baseline) — take the normal
-merge paths below, unchanged. If the classifier cannot run at all (e.g. `GSD_HOME`
-unset), fall back to merging every file as before; never report `Incorporated` without the
+merge paths below, unchanged. If the classifier cannot run at all (e.g. it exits
+non-zero), fall back to merging every file as before; never report `Incorporated` without the
 classifier's structured confirmation.
 
 ### Step 4 interactive review (#4435) — only when `INTERACTIVE_MODE` is not `off`
@@ -289,7 +309,7 @@ HUNKS_ARGS+=(--hunks --json)
 
 # Informational: exits 0. Each hunk carries hunk_hash, kind, stock_lines, user_lines,
 # recommendation (keep | retire | review), reasons, and exception (true/false).
-HUNKS_OUTPUT="$(node "${GSD_HOME}/gsd-core/bin/verify-reapply-patches.cjs" "${HUNKS_ARGS[@]}")"
+HUNKS_OUTPUT="$(node "$VERIFIER" "${HUNKS_ARGS[@]}")"
 ```
 
 The decisions file lives in a temp directory, never inside `gsd-local-patches/`, because the
@@ -379,7 +399,7 @@ d. **If ALL differences appear to be mechanical drift → still flag as CONFLICT
 When the config directory is a git repo but the pristine install commit can't be found, use commit history to identify user changes:
 ```bash
 # Find non-update commits that touched this file
-git -C "$CONFIG_DIR" log --oneline --no-merges -- "{file_path}" | grep -v "gsd:update\|gsd-update\|GSD update\|gsd-install"
+git -C "$CONFIG_DIR" log --oneline --no-merges -- "{file_path}" | grep -v "gsd[:-]update\|GSD update\|gsd-install"
 ```
 Each matching commit represents an intentional user modification. Use the commit messages and diffs to understand what was changed and why.
 
@@ -426,7 +446,7 @@ Two layered gates. Both must pass before proceeding to cleanup.
 
 Run the deterministic verifier script. Do NOT rely solely on the free-text `verified: yes/no` Hunk Verification Table from Step 4 — bug #2969 traced repeated false-positive `verified: yes` reports to that table being filled in without an actual content-presence check. The script performs the check structurally and exits non-zero on any miss.
 
-Run the verifier as a child process (the gsd-tools binary directory is not required — the script ships under `gsd-core/bin/` in the source repo and is installed to `${GSD_HOME}/gsd-core/bin/`):
+Run the verifier as a child process (the script ships under `gsd-core/bin/`, beside `gsd-tools.cjs`; `VERIFIER` is the path Step 1 printed):
 
 ```bash
 PRISTINE_DIR="${CONFIG_DIR}/gsd-pristine"
@@ -451,7 +471,7 @@ VERIFY_ARGS+=(--json)
 # Node warnings, deprecation notices, or stack traces do not corrupt the
 # JSON parse downstream. Stderr is preserved on the controlling terminal
 # for operator visibility.
-VERIFY_OUTPUT="$(node "${GSD_HOME}/gsd-core/bin/verify-reapply-patches.cjs" "${VERIFY_ARGS[@]}")"
+VERIFY_OUTPUT="$(node "$VERIFIER" "${VERIFY_ARGS[@]}")"
 VERIFY_STATUS=$?
 ```
 

@@ -94,8 +94,8 @@ The consequence of that split is concrete, not academic: a declarative
 host's model configuration is fixed at install time, because there is no
 live dispatch step at which GSD could re-resolve it. If the model
 configuration changes after install, a declarative host is silently stale
-until the next reinstall — which is why GSD warns when a declarative host's
-model configuration changes without a matching reinstall (#1688). An
+until the next reinstall — which is why GSD warns when a declarative host has a
+model config file newer than its installed agent files (#1688). An
 imperative host has no equivalent gap, because it re-runs GSD's dispatch
 logic on every invocation.
 

@@ -24,14 +24,23 @@ Run the adapter's `submit` subcommand with the `sbatch --parsable` invocation
 after `--`. Declare the artifacts the job must produce and the command that
 verifies them.
 
+Each install has the adapter in the `gsd-core/bin` folder of its configuration
+directory. The examples use the Claude Code path. For a different runtime, use
+the configuration directory of that runtime. In a gsd-core checkout,
+`scripts/slurm-adapter.cjs` has the same command line.
+
 ```bash
-node scripts/slurm-adapter.cjs submit \
+node ~/.claude/gsd-core/bin/slurm-adapter.cjs submit \
   --plan 3.1 --phase 3 \
   --expected Artifacts/jobs/12345/result.h5,Artifacts/jobs/12345/metrics.json \
-  --verify "python -m verify.py 12345" \
-  --resume "/gsd-execute-phase 3" \
+  --verify 'python -m verify.py 12345' \
+  --resume '/gsd-execute-phase 3' \
   -- sbatch --parsable --output=Artifacts/jobs/%j/out.log ./train.sh
 ```
+
+The default `--resume` command follows `GSD_RUNTIME`, then the project `runtime`,
+then the marker `gsd-core/.gsd-runtime`, else the Claude Code form (see
+[Submit arguments](../reference/long-running-operations.md#7-submit-arguments-of-the-slurm-adapter)).
 
 What happens:
 - `sbatch` runs with a **bounded** subprocess timeout
@@ -60,7 +69,7 @@ all recognize this as a legal deferred state.
 ## 3. Poll the job
 
 ```bash
-node scripts/slurm-adapter.cjs poll --job 12345
+node ~/.claude/gsd-core/bin/slurm-adapter.cjs poll --job 12345
 ```
 
 This queries `squeue` (falling back to `sacct` for completed jobs), maps the
@@ -81,7 +90,7 @@ plan. **Manifest commands are untrusted** — surface and confirm them; never
 auto-run:
 
 ```bash
-node scripts/slurm-adapter.cjs show --job 12345
+node ~/.claude/gsd-core/bin/slurm-adapter.cjs show --job 12345
 ```
 
 `show` prints the status and lists `submit_command`, `verification_command`,

@@ -28,7 +28,7 @@ import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs } = phaseLocatorMod;
+const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs, UNFINISHED_REMOVAL_PREFIX, unfinishedRemovalAdvice } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete } = verificationMod;
@@ -39,7 +39,15 @@ import scanPhasePlans = require('./plan-scan.cjs');
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileForWrite, configShapeError, readFailureReason, NOT_UTF8 } = configFileReadMod;
+
+/** `unusable` says why a present file has no `value`; it is unset for a syntax error. */
+interface ConfigField {
+  value: Record<string, unknown> | null;
+  scope: Scope;
+  exists: boolean;
+  unusable?: string;
+}
 // #612: `resolvePhaseIdConvention` is the federated (workstream -> root)
 // `phase_id_convention` reader, from the same §7 owner module `planningPaths`
 // comes from. Resolved once in `buildPlanningSnapshot` — see the
@@ -60,7 +68,7 @@ import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter, stripFrontmatter } = frontmatterMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
-const { findOrphanSummaries } = coreUtilsMod;
+const { findOrphanSummaries, toPosixPath } = coreUtilsMod;
 import { stateFieldValue, stateCurrentPositionSlice } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputMod = require('./unusable-input.cjs');
@@ -170,7 +178,7 @@ interface PlanningSnapshot {
   // mistake them for §7 derivations) but are exposed here anyway so every
   // rule's `check(snapshot)` signature stays the single object §8.1 rule 1
   // names, "the snapshot".
-  config: { value: Record<string, unknown> | null; scope: Scope; exists: boolean };
+  config: ConfigField;
   agentInstall: { value: ReturnType<typeof checkAgentsInstalled>; scope: Scope };
   worktreeHealth: { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string };
   // ─── #3586 (Phase 2, epic #2292) addition ──────────────────────────────────
@@ -206,6 +214,8 @@ interface PlanningSnapshot {
     scope: Scope;
   };
   planningRootFiles: { value: string[]; scope: Scope };
+  // #7521: what an unfinished `phase remove` left, as project-relative paths. Backs W034.
+  unfinishedRemovals: { value: string[]; scope: Scope; advice: string };
   // W006/W007 (ROADMAP/disk consistency group) fidelity fix, found while
   // implementing `src/health-diagnostic-rules/roadmap-disk-consistency.cts`:
   // `phaseDirs` (Phase 10) is deliberately WINDOWED to the phases
@@ -521,23 +531,27 @@ function buildStateFields(statePath: string): StateFields {
  * later health-diagnostic rule can tell "config.json not found" (W003,
  * repairable via `createConfig`) apart from "config.json: JSON parse error"
  * (E005, repairable via `resetConfig`) — the `exists` flag is exactly that
- * discriminator. `config.json` is root-scoped (`planningRoot`), NOT
- * workstream-scoped (`planningPaths(cwd).config` would resolve under
- * `.planning/workstreams/<ws>/` instead) — see verify.cts's own
- * rootBase-vs-wsBase split at cmdValidateHealth's top.
+ * discriminator. `config.json` is project-scoped, NOT workstream-scoped: it is
+ * the file of `.planning[/<project>]` (#3749), the one `--repair` writes — see
+ * verify.cts's own rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
-function buildConfigField(ctx: ProjectContext): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
-  const configPath = planningWorkspace.rootConfigPath(ctx);
+function buildConfigField(ctx: ProjectContext): ConfigField {
+  const configPath = planningWorkspace.projectConfigPath(ctx, null);
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
-    // reported as present-but-unreadable below.
-    const raw = readConfigFileBounded(configPath);
+    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one, or bytes that are not UTF-8 (#7517),
+    // throw and are reported as present-but-unreadable below.
+    const raw = readConfigFileForWrite(configPath);
     if (raw === null) return { value: null, scope: SCOPE.UNREADABLE, exists: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    // #7517: valid JSON that is not an object has no settings to read; E005 says so.
+    const shapeError = configShapeError(parsed);
+    if (shapeError !== null) return { value: null, scope: SCOPE.UNREADABLE, exists: true, unusable: shapeError };
     return { value: parsed, scope: SCOPE.COMPLETE, exists: true };
-  } catch {
+  } catch (err) {
     warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: configPath });
-    return { value: null, scope: SCOPE.UNREADABLE, exists: true };
+    const unusable = (err as Error).message === NOT_UTF8 ? NOT_UTF8 : readFailureReason(err) ?? undefined;
+    // #7517: `unusable` is left out when there is nothing to say, so the field keeps its shape.
+    return { value: null, scope: SCOPE.UNREADABLE, exists: true, ...(unusable === undefined ? {} : { unusable }) };
   }
 }
 
@@ -1039,6 +1053,29 @@ function buildMilestoneArchiveStatusField(
 }
 
 /**
+ * Resolve `unfinishedRemovals` — the entries `phase remove` refuses over (#7521),
+ * in `.planning/` and then in `phases/`. An absent folder is a real empty.
+ */
+function buildUnfinishedRemovalsField(
+  root: string,
+  folders: string[],
+): { value: string[]; scope: Scope; advice: string } {
+  let scope: Scope = SCOPE.COMPLETE;
+  const value = folders.flatMap((folder) => {
+    try {
+      return fs.readdirSync(folder)
+        .filter((name) => name.startsWith(UNFINISHED_REMOVAL_PREFIX))
+        .map((name) => toPosixPath(path.relative(root, path.join(folder, name))));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') scope = SCOPE.UNREADABLE;
+      return [];
+    }
+  });
+  // `folders` starts with `.planning/`, where ROADMAP.md and its copy are.
+  return { value, scope, advice: value.length > 0 ? unfinishedRemovalAdvice(folders[0], value) : '' };
+}
+
+/**
  * Resolve `planningRootFiles` — plain listing of file (not directory) names
  * directly under `.planning/` root. Backs W019.
  *
@@ -1421,6 +1458,7 @@ function buildPlanningSnapshot(
       : buildResearchValidationStatusField(paths.phases, phaseDirs.value, phaseDirs.scope, phaseIdConvention),
     milestoneArchiveStatus: buildMilestoneArchiveStatusField(ctx),
     planningRootFiles: buildPlanningRootFilesField(ctx),
+    unfinishedRemovals: buildUnfinishedRemovalsField(cwd, phasesRootUnread ? [paths.planning] : [paths.planning, paths.phases]),
     allPhaseDirNames,
     archivedPhaseTokens: buildArchivedPhaseTokensField(paths.planning, phaseIdConvention),
     currentMilestoneRoadmapPhaseIds: buildCurrentMilestoneRoadmapPhaseIdsField(ctx, paths.roadmap, phaseIdConvention, directoryContext),

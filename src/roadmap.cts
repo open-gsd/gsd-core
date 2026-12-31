@@ -18,6 +18,8 @@ import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#7392)
+import cliExit = require('./cli-exit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC } = phaseIdMod;
@@ -57,7 +59,6 @@ const { loadConfig: loadConfigForScope } = configLoaderForScope;
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { findUnsummarizedPlans } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, frontmatterRegion, parseMustHavesBlock } = frontmatter;
@@ -335,71 +336,65 @@ function getRoadmapPhaseWithFallback(ctx: ProjectContext, phaseNum: string): str
 
 // ─── cmdRoadmapGetPhase ───────────────────────────────────────────────────────
 
-function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
-  requireProjectContext(ctx, 'cmdRoadmapGetPhase');
+/** What `roadmap get-phase` answers for `phaseNum`. Throws when ROADMAP.md exists and cannot be read. */
+function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchResult | { found: false; phase_number: string } {
+  requireProjectContext(ctx, 'lookupRoadmapPhase');
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
   if (isSentinelPhaseId(stripProjectCodePrefix(phaseNum))) {
-    output({ found: false, phase_number: phaseNum }, raw, '');
-    return;
+    return { found: false, phase_number: phaseNum };
   }
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
+    return { found: false, phase_number: phaseNum };
+  }
+
+  const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+  const milestoneContent = extractCurrentMilestone(rawContent, ctx);
+
+  const fullContent = stripShippedMilestones(rawContent);
+  const convention = resolvePhaseIdConvention(ctx);
+
+  // #2121/#2114: iterate the shared lookup-source list (exact → numeric →
+  // prefix-tolerant) so all three roadmap resolvers share one contract and a
+  // bare-number query resolves a drifted `### Phase AB-29:` heading. This
+  // preserves the #3599 exact-prefix-first and #3537 padding-tolerant behavior
+  // (both now encoded in roadmapPhaseLookupSources' ordering). A clean match
+  // (milestone or full, any source) wins immediately; a malformed_roadmap
+  // (checklist-only) candidate is surfaced only if no source finds a real
+  // heading — so a milestone checklist never blocks a full-roadmap header.
+  let malformed: PhaseSearchResult | null = null;
+  for (const source of roadmapPhaseLookupSources(phaseNum)) {
+    const milestoneResult = searchPhaseInContent(milestoneContent, source, phaseNum, convention);
+    if (milestoneResult && !milestoneResult.error) return milestoneResult;
+    const fullResult = searchPhaseInContent(fullContent, source, phaseNum, convention);
+    if (fullResult && !fullResult.error) return fullResult;
+    if (!malformed) malformed = (milestoneResult?.error ? milestoneResult : (fullResult?.error ? fullResult : null));
+  }
+
+  // #3577: no heading or checklist entry matched — fall back to a
+  // markdown-table row declaration (the same last-resort tier
+  // getRoadmapPhaseInternal gained). Zero-pad-tolerant id compare (#3572
+  // lesson: the declared form may be padded).
+  const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum))
+    ?? collectTablePhaseRows(fullContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum));
+  if (tableHit) {
+    return { found: true, phase_number: phaseNum, phase_name: tableHit.name ?? `Phase ${tableHit.id}`, goal: null, section: tableHit.row.trim() };
+  }
+
+  return malformed ?? { found: false, phase_number: phaseNum };
+}
+
+function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapGetPhase');
+  // A sentinel id is answered as not found whether or not there is a ROADMAP.md.
+  if (!isSentinelPhaseId(stripProjectCodePrefix(phaseNum)) && !fs.existsSync(planningPaths(ctx).roadmap)) {
     output({ found: false, error: 'ROADMAP.md not found' }, raw, '');
     return;
   }
-
   try {
-    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
-    const milestoneContent = extractCurrentMilestone(rawContent, ctx);
-
-    const fullContent = stripShippedMilestones(rawContent);
-    const convention = resolvePhaseIdConvention(ctx);
-
-    // #2121/#2114: iterate the shared lookup-source list (exact → numeric →
-    // prefix-tolerant) so all three roadmap resolvers share one contract and a
-    // bare-number query resolves a drifted `### Phase AB-29:` heading. This
-    // preserves the #3599 exact-prefix-first and #3537 padding-tolerant behavior
-    // (both now encoded in roadmapPhaseLookupSources' ordering). A clean match
-    // (milestone or full, any source) wins immediately; a malformed_roadmap
-    // (checklist-only) candidate is surfaced only if no source finds a real
-    // heading — so a milestone checklist never blocks a full-roadmap header.
-    let malformed: PhaseSearchResult | null = null;
-    for (const source of roadmapPhaseLookupSources(phaseNum)) {
-      const milestoneResult = searchPhaseInContent(milestoneContent, source, phaseNum, convention);
-      if (milestoneResult && !milestoneResult.error) {
-        output(milestoneResult, raw, milestoneResult.section);
-        return;
-      }
-      const fullResult = searchPhaseInContent(fullContent, source, phaseNum, convention);
-      if (fullResult && !fullResult.error) {
-        output(fullResult, raw, fullResult.section);
-        return;
-      }
-      if (!malformed) malformed = (milestoneResult?.error ? milestoneResult : (fullResult?.error ? fullResult : null));
-    }
-
-    // #3577: no heading or checklist entry matched — fall back to a
-    // markdown-table row declaration (the same last-resort tier
-    // getRoadmapPhaseInternal gained). Zero-pad-tolerant id compare (#3572
-    // lesson: the declared form may be padded).
-    const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum))
-      ?? collectTablePhaseRows(fullContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum));
-    if (tableHit) {
-      output(
-        { found: true, phase_number: phaseNum, phase_name: tableHit.name ?? `Phase ${tableHit.id}`, goal: null, section: tableHit.row.trim() },
-        raw,
-        tableHit.row.trim(),
-      );
-      return;
-    }
-
-    if (malformed) {
-      output(malformed, raw, '');
-      return;
-    }
-
-    output({ found: false, phase_number: phaseNum }, raw, '');
+    const result = lookupRoadmapPhase(ctx, phaseNum);
+    output(result, raw, (result as { section?: string }).section ?? '');
   } catch (e) {
     error('Failed to read ROADMAP.md: ' + (e as Error).message);
   }
@@ -1593,6 +1588,21 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const planCount = coverageScan.planCount;
   const summaryCount = coverageScan.summaryCount;
 
+  // #7392: a directory that cannot be listed may hold open plans, so nothing is written from the counts.
+  if (coverageScan.scope !== SCOPE.COMPLETE) {
+    declineNoOp(
+      raw,
+      'updated',
+      'plan_scan_incomplete',
+      `roadmap update-plan-progress skipped — ${scanPhasePlans.unlistablePlansAdvice(phaseInfo!.directory)} ROADMAP.md was left unchanged.`,
+      { plan_count: null, summary_count: null },
+    );
+    // "Could not look" (#5170): the callers stop on a failed query, not on a new reason at exit 0.
+    // Declared after output(), which rewrites the pending-outcome cell.
+    cliExit.declareOutcome('UNAVAILABLE');
+    return;
+  }
+
   if (planCount === 0) {
     declineNoOp(
       raw,
@@ -1646,8 +1656,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // a phase with a `status: superseded` plan (#2349) reports the same
   // counts everywhere instead of diverging between the ladder and the rest
   // of this verb's output.
-  const unsummarizedPlans = findUnsummarizedPlans(coverageScan.planFiles, coverageScan.summaryFiles);
-  const isComplete = completionResult.value.complete && unsummarizedPlans.length === 0;
+  const planCompletion = scanPhasePlans.planCompletion(phaseDir, coverageScan.planFiles, coverageScan.summaryFiles);
+  const isComplete = completionResult.value.complete && planCompletion.incompletePlans.length === 0;
   // #3057 B3: routing above is unchanged (an indeterminate staleness check
   // still routes as if nothing were stale) — this only makes the fact visible
   // to whatever reads this command's JSON output.
@@ -2095,6 +2105,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     const tickableSummaries = phaseInfo!.summaries
       .map((summaryFile) => ({ summaryFile, planId: summaryFile.replace('-SUMMARY.md', '').replace('SUMMARY.md', '') }))
       .filter(({ summaryFile, planId }) => planId !== ''
+        // #7392: a blocked SUMMARY is counted nowhere above, so it ticks no row either.
+        && planCompletion.completionSummaries.includes(summaryFile)
         && coreUtils.summaryPairsWithAnyPlan(phaseInfo!.plans, summaryFile));
     // #5483: a plan's row is ticked only in THIS phase's own scopes (its detail
     // section, then the rows under its checklist bullet, as `phase complete` does).
@@ -2724,6 +2736,7 @@ function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | 
 
 export = {
   cmdRoadmapGetPhase,
+  lookupRoadmapPhase,
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
   cmdRoadmapMilestoneScope,

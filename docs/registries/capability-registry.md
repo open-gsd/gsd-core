@@ -24,7 +24,7 @@ _To add your capability, see the [registry README](./README.md)._
 - **Every interaction with GSD:** Loop Extension Points: plan:pre, plan:post, execute:wave:pre, execute:wave:post, verify:post, ship:pre; hook kinds: step, contribution, gate; configKeys: beads.enabled, beads.epic\_per, beads.ship\_gate, beads.sync\_mode; runtimeCompat: all; produces: BEADS-RECALL.md, BEADS.md, PLAN.md; consumes: BEADS-RECALL.md, BEADS.md, CONTEXT.md, PLAN.md, UAT.md
 - **Install:**
 ```sh
-gsd capability install https://github.com/davdittrich/gsd-beads.git#v1.12.0
+gsd_exec capability install https://github.com/davdittrich/gsd-beads.git#v1.12.0
 ```
 - **Uninstall:**
 ```sh
@@ -41,7 +41,7 @@ gsd capability remove beads
 - **Every interaction with GSD:** Loop Extension Points: ship:post; hook kinds: step; configKeys: labelore.announce; runtimeCompat: all; consumes: .planning/
 - **Install:**
 ```sh
-gsd capability install npm:labelore@2.2.0 --integrity sha512-1DnTV2EKi6lgDsPoAZ3n7JBnqqNLJDQ22TcJzFGCBJOX4qa12l1IXdIgacs4FH8Pe8063xwao2RrkpKC63BJyw== --scope global
+gsd_exec capability install npm:labelore@2.2.0 --integrity sha512-1DnTV2EKi6lgDsPoAZ3n7JBnqqNLJDQ22TcJzFGCBJOX4qa12l1IXdIgacs4FH8Pe8063xwao2RrkpKC63BJyw== --scope global
 ```
 - **Uninstall:**
 ```sh
@@ -58,7 +58,7 @@ gsd capability remove labelore
 - **Every interaction with GSD:** Loop Extension Points: verify:post, ship:pre; hook kinds: step, gate; configKeys: markdown-linting.enabled, markdown-linting.ship\_gate; runtimeCompat: all; produces: LINT-REPORT.md; consumes: .planning/\*\*/\*.md, README.md, CLAUDE.md
 - **Install:**
 ```sh
-gsd capability install https://github.com/davdittrich/markdown-linting.git#v0.3.1
+gsd_exec capability install https://github.com/davdittrich/markdown-linting.git#v0.3.1
 ```
 - **Uninstall:**
 ```sh
@@ -75,7 +75,7 @@ gsd capability remove markdown-linting
 - **Every interaction with GSD:** Loop Extension Points: discuss:pre, plan:pre, execute:post, verify:post; hook kinds: contribution, step; configKeys: musk.enabled, musk.scope\_cuts, musk.lean\_lane, musk.milestone\_pass; runtimeCompat: all; produces: .planning/musk/ledger.jsonl, .planning/musk/calibration.json, .planning/musk/RETRO-\<milestone\>.md; consumes: ROADMAP.md, REQUIREMENTS.md, CONTEXT.md, .planning/config.json, Claude Code transcripts \(\~/.claude/projects/\<slug\>/\)
 - **Install:**
 ```sh
-gsd capability install https://github.com/bitcreed/gsd-musk-simplification.git#v0.5.5
+gsd_exec capability install https://github.com/bitcreed/gsd-musk-simplification.git#v0.5.5
 ```
 - **Uninstall:**
 ```sh
@@ -92,7 +92,7 @@ gsd capability remove musk
 - **Every interaction with GSD:** Loop Extension Points: plan:pre, execute:wave:pre, execute:wave:post; hook kinds: contribution; configKeys: ponytail.enabled, ponytail.enforcement, ponytail.level; runtimeCompat: all; consumes: .planning/config.json
 - **Install:**
 ```sh
-gsd capability install https://github.com/davdittrich/ponytail-everywhere.git#v0.9.4
+gsd_exec capability install https://github.com/davdittrich/ponytail-everywhere.git#v0.9.4
 ```
 - **Uninstall:**
 ```sh
@@ -109,7 +109,7 @@ gsd capability remove ponytail
 - **Every interaction with GSD:** Loop Extension Points: execute:wave:post, ship:pre, ship:post; hook kinds: step, gate; configKeys: pr-workflow.enabled, pr-workflow.ship\_gate; runtimeCompat: all; produces: PR.md
 - **Install:**
 ```sh
-gsd capability install https://github.com/davdittrich/pr-workflow.git#v0.2.0
+gsd_exec capability install https://github.com/davdittrich/pr-workflow.git#v0.2.0
 ```
 - **Uninstall:**
 ```sh
@@ -126,7 +126,7 @@ gsd capability remove pr-workflow
 - **Every interaction with GSD:** Loop Extension Points: plan:pre, plan:post, execute:wave:pre, execute:wave:post, ship:pre; hook kinds: contribution, gate; configKeys: sota-numerics.enabled; runtimeCompat: all
 - **Install:**
 ```sh
-gsd capability install https://github.com/davdittrich/sota-numerics.git#v0.2.3
+gsd_exec capability install https://github.com/davdittrich/sota-numerics.git#v0.2.3
 ```
 - **Uninstall:**
 ```sh
@@ -143,7 +143,7 @@ gsd capability remove sota-numerics
 - **Every interaction with GSD:** Loop Extension Points: discuss:post, plan:pre, plan:post, execute:wave:post, ship:pre; hook kinds: step, contribution, gate; configKeys: standing-orders.enabled, standing-orders.block\_on, standing-orders.max\_bytes; runtimeCompat: all; produces: .planning/standing-orders/ORDERS.yaml, .planning/standing-orders/APPLICABLE.md, .planning/standing-orders/CONFLICTS.json, .planning/standing-orders/ENFORCEMENT.json, .planning/standing-orders/MUTANTS.json, .planning/standing-orders/TRACE.jsonl, STANDING-ORDERS.md, STANDING-ORDERS-INTEGRITY.json, STANDING-ORDERS-SEMANTIC.json; consumes: .planning/standing-orders/ORDERS.yaml, SPEC.md, CONTEXT.md, PLAN.md
 - **Install:**
 ```sh
-gsd capability install https://github.com/The-Artificer-of-Ciphers-LLC/standing-orders.git
+gsd_exec capability install https://github.com/The-Artificer-of-Ciphers-LLC/standing-orders.git
 ```
 - **Uninstall:**
 ```sh

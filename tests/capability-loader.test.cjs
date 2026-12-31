@@ -514,6 +514,21 @@ describe('loadRegistry — project-scope consent gate (#1459)', () => {
     assert.ok(reg._overlay && reg._overlay.warnings.some((w) => w.id === 'forged-cap' && w.kind === 'unconsented' && /inactive/i.test(w.reason)), 'inactive warning recorded with kind:unconsented');
   });
 
+  // Control (#7875): the source of a record is for the question of an update, not for activation.
+  test('a consent record without a source still activates the bundle', (t) => {
+    const { proj, home, writeCap } = projectFixture();
+    t.after(() => { cleanup(proj); cleanup(home); });
+    const cap = featureCap('no-source-cap', { skills: ['no-source-skill'] });
+    const capDir = writeCap(cap);
+    writeProjectLedger(proj, [{ id: 'no-source-cap', integrity: 'sha512-i' }]);
+    recordConsent(home, proj, 'no-source-cap', 'sha512-i', cap, capDir);
+
+    const reg = loadRegistry({ includeInstalled: true, gsdHome: home, cwd: proj, hostVersion: HOST });
+
+    assert.equal(consentMod.readConsentStore(home).records[`${proj}\0no-source-cap`].source, undefined);
+    assert.ok(reg.capabilities['no-source-cap'], 'active');
+  });
+
   test('WITH a matching consent record the same project cap is ACTIVE (all surfaces + commandRoots)', (t) => {
     const { proj, home, writeCap } = projectFixture();
     t.after(() => { cleanup(proj); cleanup(home); });
@@ -1613,8 +1628,8 @@ describe('issue #2045 AC4 — capability list reflects surface state [D3]', () =
     );
     assert.equal(listRow.surfaced, true, 'AC4: list surfaced === true (skills resolved via registry union)');
 
-    // capability state <id> --json must agree.
-    const stateRes = await runGsdToolsAsync(['capability', 'state', CAP_ID, '--json'], cwd, scopeEnv(home));
+    // capability state must agree.
+    const stateRes = await runGsdToolsAsync(['capability', 'state'], cwd, scopeEnv(home));
     assert.equal(stateRes.success, true, `state failed: ${stateRes.error || stateRes.output}`);
     const stateObj = JSON.parse(stateRes.output);
     const stateCap = (stateObj.capabilities || []).find((c) => c.id === CAP_ID);

@@ -128,8 +128,11 @@ If you're using Claude Code with OpenRouter, a local model, or any non-Anthropic
 # Via settings command
 /gsd:settings
 # → Select "Inherit" for model profile
+```
 
-# Or manually in the project config.json (path: gsd_run query config-path --raw)
+Or the user sets it by hand in the project config.json (path: `gsd_run query config-path --raw`):
+
+```json
 {
   "model_profile": "inherit"
 }
@@ -168,7 +171,7 @@ Fable 5 is a valid advisor for Haiku 4.5, Sonnet 4.6/5, and Opus 4.8 executors, 
 
 - **Worth it:** long, multi-step agent loops where the plan matters but most turns are mechanical — e.g. `execute-phase` and `debug`. Anthropic's docs note the advisor tool's optional prompt caching (a direct-API setting) pays off at roughly three or more advisor calls, which these long loops make; in Claude Code the advisor's read is uncached, so each call re-sends the transcript (see the cost caveats above).
 - **Skip it:** short, one-shot agents (mappers, quick audits, single-file checks) — there is little to plan, and the advisor adds cost without a commensurate quality gain.
-- **GSD reports it at startup (Claude Code only, #6208, #4796):** with an advisor set, `/gsd:plan-phase`, `/gsd:execute-phase` and `/gsd:debug` print one line that names it, its inheritance and its per-call cost. With none set, under `budget` or `balanced`, `/gsd:execute-phase` and `/gsd:debug` print one line that points here. The line never blocks and never sets anything. `gsd-tools resolve-model` also reports an active advisor as `host_modifiers.advisor`.
+- **GSD reports it at startup (Claude Code only, #6208, #4796):** with an advisor set, `/gsd:plan-phase`, `/gsd:execute-phase` and `/gsd:debug` print one line. It names the advisor, its inheritance and its per-call cost. With none set, under `budget` or `balanced`, `/gsd:execute-phase` and `/gsd:debug` print one line that points here. The line never blocks and never sets anything. `gsd_run resolve-model` also reports an active advisor as `host_modifiers.advisor`.
 
 ### Constraint: session-level only (today)
 
@@ -176,7 +179,7 @@ The advisor is a single session-wide setting inherited by all subagents; there i
 
 ## Dynamic Routing with Failure-Tier Escalation (#3024)
 
-When `dynamic_routing.enabled = true` in `.planning/config.json`, the resolver picks a model from a tier-mapped table based on the agent's *default tier* (light / standard / heavy) and escalates to the next tier up on orchestrator-detected soft failure.
+When `dynamic_routing.enabled = true`, the resolver picks a model from a tier-mapped table based on the agent's *default tier* (light / standard / heavy) and escalates to the next tier up on orchestrator-detected soft failure.
 
 ```json
 {
@@ -223,7 +226,7 @@ Orchestrators resolve model before spawning. The full precedence ladder
 is (highest → lowest):
 
 ```text
-1. Read .planning/config.json
+1. `gsd_run query resolve-model <agent>` loads the config and applies 2-6
 2. Check model_overrides[<agent>] (full IDs accepted; targeted exceptions)
 3. If dynamic_routing.enabled, return tier_models[escalated_tier]
    (see §Dynamic Routing — escalation steps tier up per attempt counter)
@@ -238,7 +241,7 @@ is (highest → lowest):
 
 `model` and `effort` resolve through different mechanisms at different
 times — they do not share the ladder above. `model` resolves at runtime,
-per spawn, from `.planning/config.json`; a config change takes effect on
+per spawn; GSD reads the project settings each time, so a change takes effect on
 the next spawn. `effort` (claude runtime) has its own cascade
 (`agent_overrides` → `routing_tier_defaults` → `default`; see
 `docs/CONFIGURATION.md` § "Where effort actually reaches") and is baked at
@@ -269,9 +272,9 @@ On the Claude runtime, fully-qualified Claude model IDs are honored as explicit 
 
 ## Switching Profiles
 
-Runtime: `/gsd-set-profile <profile>`
+Runtime: `/gsd:config --profile <profile>`
 
-Per-project default: Set in `.planning/config.json`:
+Per-project default, which is stored in `.planning/config.json`:
 ```json
 {
   "model_profile": "balanced"

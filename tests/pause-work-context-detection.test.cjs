@@ -80,18 +80,15 @@ function extractBashBlockAfterHeading(markdown, heading) {
 }
 
 /**
- * The shipped fence opens with the canonical launcher preamble (defines `gsd_run`
- * from a located gsd-tools shim) and then resolves the scoped planning root via
+ * The shipped fence resolves the scoped planning root via
  * `gsd_run query planning.inspect --pick generated_from.planning_root` (#5861).
- * The fixtures here are bare temp dirs with no installed shim, so the preamble
- * line is dropped and `gsd_run` is stubbed to return what the real verb returns
- * for a flat fixture: the absolute `.planning` directory under the cwd.
+ * The fixtures here are bare temp dirs, so `gsd_run` is stubbed to return what the
+ * real verb returns for a flat fixture: the absolute `.planning` directory under the cwd.
  */
 const GSD_RUN_STUB = 'gsd_run() { printf \'%s\' "$PWD/.planning"; }\n';
 
 function stubLauncher(block) {
-  const kept = splitLines(block).filter((line) => !line.startsWith('_GSD_SHIM_NAME='));
-  return `${GSD_RUN_STUB}${kept.join('\n')}`;
+  return `${GSD_RUN_STUB}${splitLines(block).join('\n')}`;
 }
 
 const KNOWN_AMBIGUOUS_ARITHMETIC_SNIPPET =
@@ -148,7 +145,7 @@ function runBlock(setup) {
     const probe = `${contextDetectionBlock}\n` +
       'printf \'phase=%s\\nspike=%s\\nsketch=%s\\ndeliberation=%s\\n\' ' +
       '"$phase" "$spike" "$sketch" "$deliberation"\n';
-    const result = runHook('-c', [probe], { interpreter: 'bash', cwd: tmpDir });
+    const result = runHook('-c', [probe], { interpreter: 'bash', cwd: tmpDir, env: { ...process.env, GSD_WS: '' } });
     assert.equal(result.outcome, OUTCOME.EXITED, `bash exited abnormally: ${result.stderr}`);
     assert.equal(result.exitCode, 0, `bash exited ${result.exitCode}: ${result.stderr}`);
     const out = {};
@@ -170,7 +167,7 @@ describe('regression #4112: pause-work.md Context Detection block', () => {
         'regression here; this is still proven on the gsd-test Linux bench, where /bin/sh is dash');
       return;
     }
-    const result = runHook('-c', [contextDetectionBlock], { interpreter: posixShell });
+    const result = runHook('-c', [contextDetectionBlock], { interpreter: posixShell, env: { ...process.env, GSD_WS: '' } });
     assert.equal(result.outcome, OUTCOME.EXITED, `${posixShell} exited abnormally: ${result.stderr}`);
     assert.equal(result.exitCode, 0, `${posixShell} rejected the fixed block: ${result.stderr}`);
   });

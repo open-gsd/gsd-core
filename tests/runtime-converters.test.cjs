@@ -1063,10 +1063,11 @@ test('codex emit leaves workflow.use_worktrees at the true default — isolation
     'orchestrator-worktree',
     'codex must declare orchestrator-worktree for this expectation to hold',
   );
+  // #7875: the launcher word names the install; the default and the rest of the read do not change.
   assert.strictEqual(
     out,
-    line,
-    `Expected the use_worktrees read to survive codex emit untouched; got:\n${out}`,
+    require('./helpers/launcher-path.cjs').forInstall(line, '$HOME/.codex'),
+    `Expected codex emit to change only the launcher word of the use_worktrees read; got:\n${out}`,
   );
 });
 
@@ -1668,9 +1669,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
   // actually learned, the same shape the execution-side isolation gate uses.
   // Pinned as two invariants rather than one long literal so that reformatting
   // the block does not fail the test while a semantic regression still does.
-  const ISOLATION_LINE = '_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw 2>/dev/null)';
+  // The read may carry the workstream argument between `--raw` and the redirect.
+  const ISOLATION_LINE = /_INSPECTED_RAW=\$\(gsd_run query inspect-dispatch-isolation --raw(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? 2>\/dev\/null\)/;
   const ISOLATION_RESOLVED_FLAG = 'INSPECTED_RESOLVED';
-  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw 2>\/dev\/null \|\| echo/;
+  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw[^\n]*2>\/dev\/null \|\| echo/;
   const readWorkflow = (wf) =>
     fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', wf), 'utf8');
 
@@ -1749,7 +1751,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       for (const wf of RUNTIME_BRANCH_WORKFLOWS) {
         const src = readWorkflow(wf);
         assert.ok(
-          src.includes(ISOLATION_LINE),
+          ISOLATION_LINE.test(src),
           `${wf}: missing the canonical inspect-dispatch-isolation read (fail-closes unknown/undocumented to none)`,
         );
         // Major 3: fail-closed is right; reporting the failure AS a capability
@@ -1793,6 +1795,11 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       }
     });
 
+    // settings.md's current-value read: bare (no --default, no fallback, so absence is
+    // empty output) and aimed at the active workstream's config (#7417).
+    const SETTINGS_WT_READ =
+      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)';
+
     test('the isolation read is runtime-neutral — no per-runtime stamping rewrites it', () => {
       // inspect-dispatch-isolation resolves the runtime internally and fail-closes,
       // so unlike the #1521 runtime read it must survive every emit byte-identical.
@@ -1801,10 +1808,11 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // the assertion is on the transformation's output.
       for (const rt of NON_CLAUDE_RUNTIMES) {
         for (const wf of RUNTIME_BRANCH_WORKFLOWS) {
-          const out = conversion._applyRuntimeRewrites(readWorkflow(wf), rt, `$HOME/.${rt}/`, true, undefined);
+          const src = readWorkflow(wf);
+          const out = conversion._applyRuntimeRewrites(src, rt, `$HOME/.${rt}/`, true, undefined);
           assert.ok(
-            out.includes(ISOLATION_LINE),
-            `${rt}/${wf}: the inspect-dispatch-isolation read must not be rewritten by per-runtime stamping`,
+            out.includes(require('./helpers/launcher-path.cjs').forInstall(src.match(ISOLATION_LINE)[0], `$HOME/.${rt}`)),
+            `${rt}/${wf}: only the launcher word of the inspect-dispatch-isolation read may differ per runtime`,
           );
         }
         // The settings tri-state read must survive stamping too: if
@@ -1813,8 +1821,8 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
         // pre-selection rule would go dead on that runtime.
         const settingsOut = conversion._applyRuntimeRewrites(readWorkflow('settings.md'), rt, `$HOME/.${rt}/`, true, undefined);
         assert.ok(
-          settingsOut.includes('USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
-          `${rt}/settings.md: the bare tri-state worktrees read must survive per-runtime stamping byte-identical`,
+          settingsOut.includes(require('./helpers/launcher-path.cjs').forInstall(SETTINGS_WT_READ, `$HOME/.${rt}`)),
+          `${rt}/settings.md: only the launcher word of the tri-state worktrees read may differ per runtime`,
         );
       }
     });
@@ -1840,7 +1848,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // "pre-select Leave unchanged only when absent" rule dead there. The bare
       // read signals absence as empty output and matches no stamp pattern.
       assert.ok(
-        src.includes('USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
+        src.includes(SETTINGS_WT_READ),
         'settings.md: current worktrees value must use the bare tri-state read (empty = absent)',
       );
       assert.ok(

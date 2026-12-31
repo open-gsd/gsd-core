@@ -153,7 +153,7 @@ GSD 将项目设置存储在 `.planning/config.json` 中。该文件在 `/gsd-ne
 | `response_language` | string | 语言代码 | （无） | agent 响应语言（如 `"pt"`、`"ko"`、`"ja"`）。传播至所有派生 agent，实现跨阶段语言一致性。v1.32 新增 |
 | `context_window` | number | 任意整数 | `200000` | 上下文窗口大小（token 数）。对于 1M 上下文模型（如 `claude-fable-5`），设置为 `1000000`。`>= 500000` 的值启用自适应上下文增强（完整读取之前的 SUMMARY.md，更深入的反模式读取）。通过 `/gsd-config --advanced` 配置。 |
 | `context_profile` | string | `dev`, `research`, `review` | （无） | 执行上下文预设，为当前工作类型应用预配置的模式、模型和工作流设置包。v1.34 新增 |
-| `claude_md_path` | string | 任意文件路径 | `./.claude/CLAUDE.md` | 生成的 CLAUDE.md 文件的自定义输出路径。适用于需要将 CLAUDE.md 放在非根目录位置的 monorepo 或项目。默认为 `./.claude/CLAUDE.md`，这是有效的项目级记忆位置，可避免 GSD 生成的内容污染仓库根目录下手写的 `CLAUDE.md`。默认值自 v1.5 起由 `./CLAUDE.md` 更改而来。v1.36 新增 |
+| `claude_md_path` | string | 项目内的任意 `.md` 文件 | `./.claude/CLAUDE.md` | 生成的 CLAUDE.md 文件的自定义输出路径。适用于需要将 CLAUDE.md 放在非根目录位置的 monorepo 或项目。默认为 `./.claude/CLAUDE.md`，这是有效的项目级记忆位置，可避免 GSD 生成的内容污染仓库根目录下手写的 `CLAUDE.md`。默认值自 v1.5 起由 `./CLAUDE.md` 更改而来。v1.36 新增。`gsd_run` 接受带 `.planning` 文件夹的项目中的 `.md` 文件，在运行时配置文件夹内只接受指令文件；其他位置需要 `gsd_exec` |
 | `claude_md_assembly.mode` | enum | `embed`, `link` | `embed` | 控制如何将受管理的节写入 CLAUDE.md。`embed`（默认）在 GSD 标记之间内联内容。`link` 改为写入源文件的 `@` 引用，路径从指令文件所在目录算起（默认的 `.claude/CLAUDE.md` 中为 `@../.planning/<source-path>`，项目根目录下的文件中为 `@.planning/<source-path>`）；该目录按其真实路径计算，因此作为符号链接的 `.claude` 从链接目标算起路径；项目之外的输出路径（如 `/dev/stdout`）保持 `@.planning/<source-path>`——Claude Code 在运行时展开引用，在典型项目中将 CLAUDE.md 大小减少约 65%。`link` 仅适用于有真实源文件的节；`workflow` 和回退节始终嵌入。按块覆盖：`claude_md_assembly.blocks.<section>`（如 `claude_md_assembly.blocks.architecture: link`）。v1.38 新增 |
 | `context` | string | 任意文本 | （无） | 注入到项目所有 agent 提示词中的自定义上下文字符串。用于提供每个 agent 都应了解的持久性项目特定指导（如编码规范、团队实践） |
 | `phase_naming` | string | 任意字符串 | （无） | 阶段目录名称的自定义前缀。设置后，覆盖自动生成的阶段 slug（如 `"feature"` 生成 `feature-01-setup/` 而非路线图派生的 slug） |
@@ -259,7 +259,7 @@ API 密钥字段接受字符串值（密钥本身）。也可以设置为哨兵�
 | `workflow.ai_integration_phase` | boolean | `true` | 启用 `/gsd-ai-integration-phase` 命令。为 `false` 时，命令以配置门禁消息退出 |
 | `workflow.auto_prune_state` | boolean | `false` | 为 `true` 时，在阶段边界自动清理 STATE.md 中的过期条目，而非提示确认 |
 | `workflow.pattern_mapper` | boolean | `true` | 在研究和规划之间运行 `gsd-pattern-mapper` agent，将新文件映射到现有代码库类似物 |
-| `workflow.subagent_timeout` | number | `600` | 单个 subagent 调用的超时秒数。对于长时间运行的研究或执行阶段可适当增加 |
+| `workflow.subagent_timeout` | number | `300000` | 并行 subagent 任务（例如代码库映射）的超时毫秒数。对于大型代码库或较慢的模型可适当增加。默认值：300000（5 分钟） |
 | `executor.stall_detect_interval_minutes` | number | `5` | 执行器 agent 活跃时，执行器停滞检测的间隔分钟数。执行阶段编排器以此频率检查最近的提交，避免无限等待静默的 agent。 |
 | `executor.stall_threshold_minutes` | number | `10` | 执行器完成或预期分支提交活动缺失超过此分钟数后，执行阶段为可能停滞的执行器提供恢复选项。 |
 | `planner.stall_detection_enabled` | boolean | `true` | 控制标准规划器、分块大纲/逐计划规划器、计划检查器和修订规划器的有界停滞检测。运行 `gsd config-set planner.stall_detection_enabled false` 可跳过 watchdog 轮询，改用运行时原生完成机制等待每个 agent。**警告：** `false` 会放弃运行时丢失完成回传时的有界恢复；届时可能需要中断并使用现有文件系统回退。规划器执行和结果处理不会被跳过。 |
@@ -1287,14 +1287,14 @@ minimal < low < medium < high < xhigh < max
 
 ## 可观测性
 
-命令路由中心在每次调度后发出结构化的 `DispatchEvent`。默认行为是**成功时静默**，**错误时向 stderr 输出一行结构化 JSON**。
+命令路由中心在每次调度后发出结构化的 `DispatchEvent`。默认情况下，可观测性层不写入任何内容。启用审计（`GSD_AUDIT=1` 或 `audit.enabled`）后，每次调度都会记录到审计文件，**出错时向 stderr 输出一行结构化 JSON**。
 
 ### Stderr 错误格式
 
-当调度失败时，向 stderr 输出一行 JSON：
+启用审计且调度失败时，向 stderr 输出一行 JSON：
 
 ```json
-{ "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
+{ "traceId": "...", "command": "phases bogus", "timestamp": "...", "kind": "UnknownCommand", "ok": false }
 ```
 
 `kind` 字段匹配中心的错误变体之一：`UnknownCommand`、`InvalidArgs`、`HandlerRefusal` 或 `HandlerFailure`。参数默认省略（隐私）；参见下方 `GSD_AUDIT_ARGS`。
@@ -1305,7 +1305,7 @@ minimal < low < medium < high < xhigh < max
 
 **通过环境变量：**
 ```bash
-GSD_AUDIT=1 gsd plan
+GSD_AUDIT=1 gsd-tools phases list
 ```
 
 **通过配置（`config.audit.enabled`）：**
@@ -1317,7 +1317,11 @@ GSD_AUDIT=1 gsd plan
 }
 ```
 
-**审计文件位置：** `.planning/.gsd-trace.jsonl`（已 gitignore）
+**审计文件位置：** `.planning/.gsd-trace.jsonl`
+
+GSD 每次写入记录时都会确保该文件已添加到仓库的 `info/exclude`，因此提交不会包含它。git 已经跟踪的副本仍会被跟踪；请用 `git rm --cached .planning/.gsd-trace.jsonl` 将其移除。
+
+限制：如果 GSD 无法写入 `info/exclude`，命令会继续执行，但该文件不会被排除。如果审计文件是符号链接或不是普通文件，GSD 不会写入它，并输出一条警告。以自身错误报告终止的命令不会写入记录，也不会输出 JSON 行。在 git 仓库中，只有当 git 忽略该文件时，审计文件才会记录 `args`；否则（`!.planning/**` 规则、文件已被跟踪或 git 出错），记录中不含 `args`，并输出一条警告。不含 `args` 的记录仍可能在 `message`、`arg`、`reason` 或 `command` 中引用输入的词。如果有 `!.planning/**` 规则，或者在 `git init` 之后、下一条被记录的命令之前提交，提交可能会包含该文件。
 
 每行都是一个完整的 `DispatchEvent` JSON 对象，包含 `traceId`（每次调度的唯一 UUID v4）和 `parentTraceId`（当调用者将 `req.parentTraceId` 传入 `Hub.dispatch` 时存在）。未来的初始化编排器（第 2 阶段）将自动连接 `parentTraceId`，使单个顶层调用的所有子调度共享一个公共父级；在此之前，叶子调度发出 `parentTraceId: undefined`。您可以通过在审计文件上过滤 `parentTraceId === <rootTraceId>` 来将子事件关联到父级。文件为仅追加，从不截断；需要时手动轮换或删除。`parentTraceId` 必须是规范的 UUID v4（RFC 4122，格式 `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`）；不匹配此格式的值会从发出的事件中静默删除，不会出现在审计输出中。
 
@@ -1326,8 +1330,10 @@ GSD_AUDIT=1 gsd plan
 默认情况下，命令参数从所有发出的事件（stderr 错误和审计文件）中**省略**。要逐字包含参数：
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
+
+参数按输入原样存储。如果某个参数是密码、令牌或其他机密，记录中就会包含该机密。
 
 `GSD_AUDIT_ARGS` 同时适用于 stderr 错误行和审计文件。
 

@@ -27,12 +27,12 @@ Six namespace routers ship as the first-stage entry points in v1.40. They keep t
 
 | Command | Routes to |
 |---------|-----------|
-| `/gsd-workflow` | Phase pipeline — discuss / plan / execute / verify / phase / progress / next |
-| `/gsd-project` | Project lifecycle — milestones, audits, summary |
-| `/gsd-quality` | Quality gates — code review, debug, audit, security, eval, ui |
-| `/gsd-context` | Codebase intelligence — map, graphify, docs, learnings |
-| `/gsd-manage` | Management — config, workspace, workstreams, thread, update, ship, inbox |
-| `/gsd-ideate` | Exploration & capture — explore, sketch, spike, spec, capture |
+| `/gsd-ns-workflow` | Phase pipeline — discuss / plan / execute / verify / phase / progress / next |
+| `/gsd-ns-project` | Project lifecycle — milestones, audits, summary |
+| `/gsd-ns-review` | Quality gates — code review, debug, audit, security, eval, ui |
+| `/gsd-ns-context` | Codebase intelligence — map, graphify, docs, learnings |
+| `/gsd-ns-manage` | Management — config, workspace, workstreams, thread, update, ship, inbox |
+| `/gsd-ns-ideate` | Exploration & capture — explore, sketch, spike, spec, capture |
 
 The namespace skills are **additive** — every existing concrete command (e.g. `/gsd-plan-phase`, `/gsd-code-review --fix`) is still invocable directly.
 
@@ -549,9 +549,9 @@ Archive milestone, tag release.
 | CONTEXT questions | `*-CONTEXT.md` | questions left open |
 | **Deferred items** | `deferred-items.md` | entry lacks `status: resolved` |
 
-The four phase-scoped categories above (UAT gaps, Verification gaps, CONTEXT questions, Deferred items) read phase directories from **both** the active `.planning/phases/` root and every archived milestone root (#3458): `.planning/milestones/vX.Y-phases/` and `.planning/milestones/ws-*/phases/`, plus the same two shapes under each `.planning/workstreams/<name>/milestones/` — an item still unresolved when its milestone closed and its phase directory archived stays visible in every later audit instead of silently disappearing. In `--json` output, an item sourced from an archived milestone carries an `archived_milestone` field (e.g. `"v1.0"`); active items omit the field entirely. The human-readable report labels an archived item's line with `(archived vX.Y)` so a phase number that repeats across milestones (numbering restarts at `01` after each archive) is not misread as one duplicate line.
+The four phase-scoped categories above (UAT gaps, Verification gaps, CONTEXT questions, Deferred items) read phase directories from **both** the active `.planning/phases/` root and every archived milestone root (#3458): `.planning/milestones/vX.Y-phases/` and `.planning/milestones/ws-*/phases/`, plus the same two shapes under each `.planning/workstreams/<name>/milestones/` — an item still unresolved when its milestone closed and its phase directory archived stays visible in every later audit instead of silently disappearing. The archived items are the same whichever workstream is active (`--ws`, `GSD_WORKSTREAM` or none); only the active `phases/` directory follows the active workstream, and `GSD_PROJECT` keeps the whole audit inside that project's planning folder. An item from a workstream's archive carries `<workstream>/<version>` (e.g. `"api/v1.0"`), and an item from the root archive the bare version. In `--json` output, an item sourced from an archived milestone carries an `archived_milestone` field (e.g. `"v1.0"`); active items omit the field entirely. The human-readable report labels an archived item's line with `(archived vX.Y)` so a phase number that repeats across milestones (numbering restarts at `01` after each archive) is not misread as one duplicate line.
 
-If any category is non-empty you are prompted with `[R] Resolve` / `[A] Acknowledge all` / `[C] Cancel`. `[A]` calls `gsd-tools audit-open acknowledge` once per open item — the CLI writer that actually suppresses each item starting at the next `audit-open` scan — then records the same items to `STATE.md` under its own `## Deferred Items` heading (a disclosure record, not the suppression mechanism) and closes as `override_closeout`; an all-clear closes as `verified_closeout`.
+If any category is non-empty you are prompted with `[R] Resolve` / `[A] Acknowledge all` / `[C] Cancel`. `[A]` calls `audit-open acknowledge` once per open item — the CLI writer that actually suppresses each item starting at the next `audit-open` scan — then records the same items to `STATE.md` under its own `## Deferred Items` heading (a disclosure record, not the suppression mechanism) and closes as `override_closeout`; an all-clear closes as `verified_closeout`, or as `override_closeout` when this close already wrote a row before a halt. A `|` or `\` in a value is escaped in the table and a control character other than TAB becomes a space; every accepted call gets its own row, also when another call is refused.
 
 **`audit-open acknowledge` (#3458 follow-up).** Suppresses one open item by writing (or refreshing) a verdict-preserving `audit_acknowledged` marker in the artifact's own frontmatter:
 
@@ -568,8 +568,12 @@ gsd-tools audit-open acknowledge --category <category> --milestone <version> [--
 | `seeds` | `--seed-id <id>` |
 | `todos` | `--filename <file>` |
 | `quick_tasks` | `--dir <dir>` (the `.planning/quick/<dir>/` directory name — note this is the ORIGINAL directory name, not the date-stripped `slug` the audit JSON displays) |
-| `uat_gaps`, `verification_gaps`, `context_questions` | `--phase <phase> --file <file>` [`--archived-milestone <version>`] |
-| `deferred_items` | `--phase <phase> --file <file> --text <exact bullet text>` [`--archived-milestone <version>`] |
+| `uat_gaps`, `verification_gaps`, `context_questions` | `--phase <phase> --file <file>` [`--archived-milestone <label>`] |
+| `deferred_items` | `--phase <phase> --file <file> --text <exact bullet text>` [`--archived-milestone <label>`] |
+
+For the four phase-scoped categories, pass `--phase`, `--file` and `--archived-milestone` exactly as `audit-open --json` printed them: `--file` is a file name the audit reads for that category in that phase folder (a path, or any other file, is refused), and `<label>` is the item's `archived_milestone` value, such as `v1.0` or `api/v1.0`. The label is the same with and without `--ws`; omit the flag for an item in the active `phases/` directory.
+
+`phase` is the phase number. When two folders of one milestone (or of the active `phases/` directory) share a number, it is the folder name, such as `01-api`, and `acknowledge` refuses the bare number. A `--seed-id` that several open seeds carry is refused, unless it is also the file name of one of them. Links are not followed out of the folder they must stay in, and what is left out because of a link is named in a warning. A link decides what is written, not what is read: a report that is a link is read, and its open items are listed, when it resolves inside the folder it must stay in, and a quick task whose summary is a link is listed as `[missing]`. A thread, debug session, todo or seed that is a link is left out. `acknowledge` never writes through a link: it refuses and says to replace the link by the file, or, for a phase report, to resolve the item in the file itself. An active scope or `phases/` folder that links outside `.planning` is refused. A category that cannot be read is listed under `Not checked:` in the report.
 
 The marker never overwrites the artifact's own `status:` field for the eight frontmatter-marker categories — only `deferred_items` is the deliberate exception, where the marker IS the entry's `status:` field (there is no other meaning for that field on a `deferred-items.md` bullet). The marker also self-invalidates: it snapshots the artifact's current observed state at acknowledgment time — its `status:` for most categories, a composite of `status:` plus its open-scenario count for `uat_gaps` (a status can stay the same while more scenarios go pending), and a content digest of the full question set (not just a count) for `context_questions` (so replacing every question's text while holding the count steady still invalidates the snapshot) — and the item resurfaces on its own the moment that snapshot no longer matches — an edited, reopened, or otherwise-changed artifact is never silently suppressed forever. `--json` output on `audit-open` (the `run` subcommand, default) now reports an `acknowledged` count per category alongside `counts`, plus an `acknowledged.total`, so a clean audit (`counts.total === 0`) can be told apart from one that is clean only because earlier items are still being suppressed (`acknowledged.total > 0`).
 
@@ -644,7 +648,7 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 | (none) | Append a new integer phase to the end of the current milestone |
 | `--insert <N>` | Insert urgent work as a decimal phase (e.g., 3.1) after phase N. After a decimal phase N it nests by default (`15.2` → `15.2.1`); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`) |
 | `--sibling` | With `--insert`, join the parent level instead of nesting (`--insert 15.2 --sibling` → `15.3`) |
-| `--remove <N>` | Remove a future phase and renumber subsequent phases |
+| `--remove <N>` | Remove a future phase and renumber subsequent phases; a phase folder that holds a summary file (a `.md` file with "summary" in its name, in any case, at any depth) is kept unless the removal is forced; a phase folder that is a link or holds a folder that cannot be listed or changed is kept even then, and a later phase folder that is a link stops the renumbering; while an earlier removal is unfinished (`.planning/.removing-*`) nothing is removed |
 | `--edit <N>` | Edit any field of an existing phase in place |
 | `--force` | Allow editing in-progress or completed phases (used with `--edit`) |
 
@@ -922,7 +926,7 @@ Interactive command center for managing multiple phases from one terminal.
 /gsd-manager --analyze-deps         # Scan ROADMAP phases for dependency relationships before parallel execution
 ```
 
-**Phase completion is disk-strict (ADR-3180 §7.4, issue #3186).** A phase's status here — and in `roadmap analyze`, `roadmap update-plan-progress`, and `phase complete` — is decided by one rule: a passing `*-VERIFICATION.md` on disk, checked unconditionally (plan count is never a precondition, so a zero-plan phase with a passing verification reports complete). A ticked `- [x]` checkbox in `ROADMAP.md` is a human annotation only; it carries no machine authority and is never consulted for these commands' completion verdicts. `roadmap update-plan-progress` additionally withholds writing the checkbox/completion date while any plan in the phase has no matching `*-SUMMARY.md`, mirroring `phase complete`'s own coverage gate. One reader of the checkbox is not a completion verdict: `/gsd-ship`'s preflight (#5221) first requires the disk verdict (`verification.status` = `passed`), then refuses a phase whose ROADMAP record — checklist checkbox and progress-table Status — does not read complete, or that has no such record, to catch a completion that was never written back. That check grants nothing the disk verdict withheld; the ADR-3180 §7.4 rule above is unchanged.
+**Phase completion is disk-strict (ADR-3180 §7.4, issue #3186).** A phase's status here — and in `roadmap analyze`, `roadmap update-plan-progress`, and `phase complete` — is decided by one rule: a passing `*-VERIFICATION.md` on disk, checked unconditionally (plan count is never a precondition, so a zero-plan phase with a passing verification reports complete). A ticked `- [x]` checkbox in `ROADMAP.md` is a human annotation only; it carries no machine authority and is never consulted for these commands' completion verdicts. `roadmap update-plan-progress` additionally withholds writing the checkbox/completion date while any plan in the phase has no completion record (no `*-SUMMARY.md`, or one with `status: blocked`), mirroring `phase complete`'s own coverage gate. One reader of the checkbox is not a completion verdict: `/gsd-ship`'s preflight (#5221) first requires the disk verdict (`verification.status` = `passed`), then refuses a phase whose ROADMAP record — checklist checkbox and progress-table Status — does not read complete, or that has no such record, to catch a completion that was never written back. That check grants nothing the disk verdict withheld; the ADR-3180 §7.4 rule above is unchanged.
 
 **Which phase comes *next* is a different question, and the roadmap answers it.** Disk-strictness
 governs whether a phase is *complete*; it does not decide the successor. `phase complete` resolves
@@ -1265,6 +1269,8 @@ a git repo — "unknown" is reported as unknown, not as fresh.
 **Context warnings inactive on a plugin-only Claude Code install (`W032`).** The gsd-core Claude Code plugin registers the context monitor hook (`gsd-context-monitor.js`) but not the statusline that feeds it: the monitor reads `/tmp/claude-ctx-{session_id}.json`, and `gsd-statusline.js` is the only writer, so on a plugin-only install the 35% and 25% remaining warnings never fire. `W032` fires when Claude Code's settings (the global config dir, then the project's `.claude/settings.json` and `settings.local.json`, later scopes overriding earlier ones; managed settings are not read) enable the `gsd-core` plugin — or the plugin is auto-discovered under `<config dir>/skills/` — and the effective `statusLine` command does not contain `gsd-statusline`. An npm install wires the statusline and reports nothing; a statusline of another tool still reports because it does not write the bridge, and so does a wrapper script that calls `gsd-statusline` under a name that does not contain it. The same gap covers the opt-in hooks (`hooks.workflow_guard`, `hooks.community`, `graphify.auto_update`), which only the npm installer registers. Fix: run the npm installer with `npx @opengsd/gsd-core@latest --global`; add `--force-statusline` to replace a statusLine that is already set (a `--local` install skips the statusLine without it). A warning, so it makes the health status `degraded`; other runtimes are not checked.
 
 **Project skills that defeat the scoped discovery read (`W033`).** Agents discover your project skills by reading each skill's frontmatter and opening the whole `SKILL.md` only when its `description` fits the task (`gsd-core/references/project-skills-discovery.md`). Two kinds of skill escape that bound, and health adds one WARNING per skill and cause: a `SKILL.md` with no non-empty string frontmatter `description` (discovery reads it in full on every agent spawn), and a `SKILL.md` of more than 500 lines (the limit the [Agent Skills specification](https://agentskills.io/specification) gives for a main `SKILL.md`, loaded in full whenever the skill is relevant). It checks `.claude/skills/` and `.agents/skills/` under the project, names the path in each finding, skips GSD's own `gsd-*` directories, and counts a line as a newline-terminated segment, so LF, CRLF and a missing final newline agree. The fix is to add a `description` that says what the skill does and when to use it, or to move detail into the skill's `references/` directory. The 500-line limit is fixed, not a config key. Not auto-fixable. The check reads `SKILL.md` only when it is a regular file of at most 256 KiB, opens at most 200 skill directories per root (sorted, after the name filter; the directory listing itself is not capped), and skips a directory whose name has characters outside letters, digits, `.`, `_` and `-`; an unreadable root or file gives no finding. Skill roots of other runtimes (`.cursor/skills`, `.github/skills`, `.codex/skills`) and global roots are not checked.
+
+**A phase removal that did not finish (`W034`).** `phase remove` leaves a `.removing-*` entry in `.planning/` or `.planning/phases/` until it is finished, so one that is there means an earlier removal was killed or could not clean up. Later phases may already carry new numbers, so do not just run it again. The warning gives the facts it can tell from the record the removal keeps (`.planning/.removing-record.json`) and from the files: the phase that was being removed, which text `ROADMAP.md` holds, the folders that carry new numbers now, and where the copy and the set-aside folder are. It then says not to run `phase remove` again yet, to make the folders in `phases/`, the count in `STATE.md` and `ROADMAP.md` agree, to move what is needed out of a set-aside folder, and then to delete the `.removing-` entries in the planning folder of that removal (`.planning/`, or `.planning/workstreams/<name>/` in a workstream) and in its `phases/`, and nothing else. Do not commit the leftovers. `phase remove` refuses while one of those entries is there. Not auto-fixable. See [`phase remove`](CLI-TOOLS.md).
 
 **Verification report status outside the closed set (`W030`).** A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value — `verified`, `Passed`, `stale`, a number — is a hard error for every other command that reads the report (`verification_status_invalid`); `/gsd-health` instead reports the file as a WARNING naming the value and the accepted set, so the check itself never fails on the defect it diagnoses. Set the report's frontmatter `status:` to an accepted value, or delete the report and re-run the phase's verification with `/gsd-execute-phase` (a deleted report reads `missing`, which routes there). Not auto-fixable. See [`verification status`](CLI-TOOLS.md#verification-status-the-verification-verdict-5118).
 
@@ -1686,9 +1692,9 @@ Manage GSD capabilities — first-party (shipped) and third-party overlays. CLI 
 
 ```bash
 gsd capability list --json                           # All capabilities as JSON
-gsd capability install ./my-cap --scope project      # Install a local capability into the project
-gsd capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
-gsd capability update my-cap                          # Upgrade from its recorded source
+gsd_exec capability install ./my-cap --scope project      # Install a local capability into the project
+gsd_exec capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
+gsd_exec capability update my-cap                          # Upgrade from its recorded source
 gsd capability outdated --json                         # Which installed overlays have a newer version?
 gsd capability disable ui                             # Turn a FIRST-PARTY capability off (disable/enable/set are first-party only)
 gsd capability remove my-cap --scope project          # Turn the installed overlay off — remove it from the scope it was installed in
@@ -1940,7 +1946,10 @@ When the backup is non-empty, the update lists what it saved, flags anything
 that may no longer be compatible with the release just installed, and asks
 whether to restore. Declining leaves the backup untouched — it is never
 deleted — so you can restore later with
-`gsd-tools restore-custom-files --config-dir <config-dir> --apply`.
+`gsd-tools restore-custom-files --config-dir <config-dir> --apply`. This command
+restores to a configuration folder that the installer computes. It does not
+restore a settings file. For a different folder or a settings file, use
+`gsd_exec restore-custom-files`.
 
 ---
 
@@ -1966,7 +1975,7 @@ Review source files changed during a phase for bugs, security vulnerabilities, a
 
 **Optional external reviewer lanes (#4209):** Pass one or more reviewer-lane flags — any flag the roster declares (run `gsd_run review-lane flags` to list them for your installation, e.g. `--codex`, `--agy`) — to have that lane independently review the same already-resolved file scope alongside the internal `gsd-code-reviewer` agent. The prompt sent to each lane carries only the repository root, canonical file paths, review depth, and base SHA — never source file contents — under four fixed prohibitions: no source mutation, no test execution, no background processes, no polling. An external lane's findings are corroborating evidence only: `gsd-code-reviewer` independently re-verifies every claim against the actual source before writing it to `REVIEW.md`, so there is exactly one `REVIEW.md` schema regardless of how many lanes ran. An explicitly requested lane that is unavailable or fails is reported as a warning — it never falls back to a raw provider CLI call. Omitting every reviewer-lane flag (the default) reviews with only the internal agent, unchanged from before #4209. This is distinct from `/gsd-review`, which reviews `PLAN.md` files before execution — see [Set up cross-AI review](how-to/set-up-cross-ai-review.md).
 
-**Reviewer lanes outside a phase:** call `gsd_run review-lane dispatch-step` directly (outside a workflow fence `gsd_run` is not defined; call `node <install>/gsd-core/bin/gsd-tools.cjs` instead), with changed files on stdin and `--repo-root`, `--depth`, `--base-sha`, `--run-dir` (a fresh temp dir; read each lane's `results[].reviewPath` from the JSON before removing it), `--cap-id code-review --point <point>`, `--explicit <slugs>` (all required). The `code-review` capability must be enabled via `workflow.code_review` and active at `<point>`: `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it. `--explicit` takes comma-separated canonical slugs, not flag aliases (`antigravity`, not `agy`); flags are space-separated (`--depth quick`). See `commands/gsd/code-review.md` for details.
+**Reviewer lanes outside a phase:** call `gsd_run review-lane dispatch-step` directly (if your shell has no `gsd_run`, call `node <install>/gsd-core/bin/gsd-tools.cjs` instead), with changed files on stdin and `--repo-root`, `--depth`, `--base-sha`, `--run-dir` (a fresh temp dir; read each lane's `results[].reviewPath` from the JSON before removing it), `--cap-id code-review --point <point>`, `--explicit <slugs>` (all required). The `code-review` capability must be enabled via `workflow.code_review` and active at `<point>`: `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it. `--explicit` takes comma-separated canonical slugs, not flag aliases (`antigravity`, not `agy`); flags are space-separated (`--depth quick`). See `commands/gsd/code-review.md` for details.
 
 **Optional structural pre-pass:** Set `code_quality.fallow.enabled` to `true` to run fallow before the agent review. GSD writes `{phase}/FALLOW.json` and embeds a `Structural Findings (fallow)` section in `REVIEW.md`. Configure scope and profile with `code_quality.fallow.scope` and `code_quality.fallow.profile`.
 
@@ -2338,6 +2347,7 @@ and is not itself part of the same migration.
 An apply refuses a dirty tracked working tree. If a later migration operation
 fails, it reverses completed renames and restores the exact files it changed;
 this rollback also works when `.planning/` is ignored by Git.
+A `.planning/config.json` that cannot be read (a folder, pipe or file over 1 MiB included), is not valid UTF-8, does not parse or does not hold a JSON object stops both the dry run and `--apply` before anything changes; a missing one is created by `--apply`. `--apply` reads and writes it under the file lock `config-set` takes, and rolls back if the lock cannot be taken.
 
 ```bash
 node gsd-tools.cjs roadmap upgrade --convention milestone-prefixed         # dry-run
@@ -2368,6 +2378,8 @@ node gsd-tools.cjs effort sync --apply    # write the changes
 | `--dry-run` | Explicit dry run (the default) |
 | `--runtime <name>` | Override the runtime instead of reading it from config |
 | `--config-dir <path>` | Point at a specific runtime config directory |
+
+`gsd_run effort sync` accepts for `--config-dir` a configuration folder that the installer computes, or the temporary folder. For a different folder, use `gsd_exec effort sync`.
 
 **On `claude`** it re-syncs the `effort:` frontmatter of installed `gsd-*.md` agents.
 An explicit `--config-dir` takes precedence. Otherwise, a project-local Claude install uses its adjacent `.claude/agents/` directory; other installs use the global Claude agents directory. If the selected directory exists but has no `gsd-*.md` files, the report includes `reason: "no GSD agent files found"`.
@@ -2425,7 +2437,7 @@ A custom or non-roster agent (no matching file under the bundled `agents/*.md` s
 Update a single STATE.md field.
 
 **Prerequisites:** `.planning/STATE.md` exists
-**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`
+**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`. `preserved` names the fields that kept their earlier value although the write derived another one; `also_updated`, present only when not empty, names the other fields it changed. A field that is there but would not be read back with the new value is refused: exit code 1, the reason on stderr, STATE.md unchanged.
 
 ```bash
 node gsd-tools.cjs state update "Stopped at" "finished the migration"
@@ -2582,13 +2594,16 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
+| `--name NAME` | Name of the phase. Without it, or when it is empty or only spaces, the stored name stays if the phase number stays; for another phase the name comes from ROADMAP.md |
 | `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
 **Prerequisites:** Phase has been planned
-**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.
+**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`, or, in a file without that line, the `Current Phase` header and `Status: Executing Phase N` name it), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.
+
+Phase number and phase name move together (#7461), here and in `state begin-phase`. They are written in every place where STATE.md states them: the `Phase:` line of `## Current Position`, the `Current Phase` and `Current Phase Name` lines, and `current_phase` and `current_phase_name` in the frontmatter. When a number or name cannot be written, for example because Current Position holds only prose, nothing is written, the exit code is 1 and the message names what did not land. It also says how to repair the file: add a `Phase:` line under `## Current Position` when it has none. The phase id is written whole and in one spelling, as given (`05`, `11-01`, `AB-30`); `state complete-phase` keeps the spelling the file already has for that phase when it can read that id whole. A `--phase` that is no phase id, and a line break or other control character in `--phase` or `--name`, is an error that writes nothing. While another phase executes, `planned-phase` writes only the `Also planned:` line in Current Position; without that section it writes nothing and exits 1. When neither `--name` nor ROADMAP.md names the new phase, the old name is removed; if a `Current Phase Name` line would keep it, nothing is written and the message asks for `--name`.
 
 ```bash
-node gsd-tools.cjs state planned-phase --phase 3 --plans 2
+node gsd-tools.cjs state planned-phase --phase 3 --name "Payments" --plans 2
 ```
 
 ---
@@ -2597,9 +2612,9 @@ node gsd-tools.cjs state planned-phase --phase 3 --plans 2
 
 Mark the current phase as COMPLETE in STATE.md — updates the body `Status`, `Last Activity`, and `## Current Position` fields. `--phase` is optional; when omitted, the phase is resolved from STATE.md's `Current Phase`/`Phase` fields (frontmatter `current_phase` preferred, falling back to the body).
 
-**Idempotency guard (#3489):** if STATE.md's canonical current phase already names a phase distinct from the one being marked complete — including when that phase lives only in frontmatter `current_phase`, not the body — the command is a no-op (`idempotent: true`) rather than rolling STATE.md back to the requested phase's moment-of-completion. If the frontmatter cannot be parsed at all, the command refuses outright (`Unable to read STATE.md frontmatter; refusing to run complete-phase to avoid a destructive rollback`) instead of guessing.
+**Idempotency guard (#3489):** if STATE.md's canonical current phase already names a phase distinct from the one being marked complete — including when that phase lives only in frontmatter `current_phase`, not the body, or only in a `Phase:` line that these commands marked, such as `— EXECUTING` — the command is a no-op (`idempotent: true`) rather than rolling STATE.md back to the requested phase's moment-of-completion. If the frontmatter cannot be parsed at all, the command refuses outright (`Unable to read STATE.md frontmatter; refusing to run complete-phase to avoid a destructive rollback`) instead of guessing. Zero padding makes no other phase: `--phase 029` completes phase 29.
 
-**Prerequisites:** `.planning/STATE.md` exists
+**Prerequisites:** `.planning/STATE.md` exists, with a `Status:` line or a `Phase:` line under `## Current Position`. With neither, nothing is written and the exit code is 1.
 **Produces:** Updated `STATE.md` marking the resolved phase complete, or a no-op when the guard determines the phase was already superseded
 
 ```bash
@@ -2639,9 +2654,8 @@ directory. A symlinked or foreign-owned state or lane directory is never followe
 
 ### `runtime-identity`
 
-Report the package coordinates of the `gsd-tools` that is executing. Used by the runtime
-launcher preamble to confirm a shipped workflow reached this package's tool rather than a
-different package that also provides a `gsd-tools` binary.
+Report the package coordinates of the `gsd-tools` that is executing. Use it to find out if a
+`gsd-tools` binary belongs to this package or to a different package that also provides one.
 
 **Prerequisites:** none — it reads no project state and needs no resolvable project root
 **Produces:** a JSON identity payload on stdout
@@ -2665,20 +2679,7 @@ node gsd-tools.cjs runtime-identity
 `--raw` emits the same payload on a single line.
 
 The payload is additive-only: consumers must ignore unrecognized keys. `version` is
-reported but is **not** asserted by the launcher check — identity alone determines whether
-the check passes, so a `0.0.0` development tree still verifies.
-
-The launcher preamble runs this verb once, immediately after it resolves a tool and before
-any workflow verb executes. It matches the `--raw` output **anchored to the start** of the
-payload — a substring search would accept `{"packageName":"get-shit-done-cc","note":
-"@opengsd/gsd-core"}` — and exports the outcome as `GSD_IDENTITY_STATUS`:
-
-| `GSD_IDENTITY_STATUS` | Meaning |
-|---|---|
-| `ok` | The resolved tool proved it is `@opengsd/gsd-core`. |
-| `unverified` | It did not. Either a different package, or an `@opengsd/gsd-core` older than this verb. The preamble prints one line to stderr and continues — the rollout is warn-then-fail. |
-
-The same verb is still useful by hand for answering "which tool am I actually running?".
+reported only. A `0.0.0` development tree still reports the correct package name.
 
 See [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md) for using it,
 and [Runtime identity](FEATURES.md#168-runtime-identity) for the rationale.
@@ -2752,7 +2753,7 @@ The block is always present, so an invocation with no arguments expands to an em
 `<arguments></arguments>`. Reference it from the body ("the first token of the `<arguments>`
 block") instead of splicing `$ARGUMENTS` into a sentence. Skills under `skills/` are generated
 from the commands (`npm run gen:plugin-skills`) and inherit the block.
-`tests/command-arguments-block.test.cjs` fails for any argument-taking template without it.
+Rule R8 of `node scripts/lint-shipped-contract.cjs` fails for any argument-taking template without it.
 
 ---
 

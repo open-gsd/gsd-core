@@ -1,6 +1,9 @@
 // docs-guard-exempt: docs/adr/1239-...md is cited only in a comment as rationale; never read.
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * gsd-agent-isolation-guard.js — Agent-dispatch isolation guard (#3045)
  *
@@ -2617,8 +2620,8 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
     const open = lines.findIndex((l, i) => i > heading && l.trim() === '```bash');
     const close = lines.findIndex((l, i) => i > open && l.trim() === '```');
     assert.ok(open !== -1 && close !== -1, `${file}: no bash block under "Resolve ISOLATION"`);
-    // The shim preamble locates gsd-tools on disk; the test supplies gsd_run itself.
-    return lines.slice(open + 1, close).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    // The test supplies gsd_run itself.
+    return lines.slice(open + 1, close).join('\n');
   }
 
   function runResolveBlock(dir, file, gsdRunDefinition, extraEnv = {}) {
@@ -2630,7 +2633,8 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       resolveIsolationBlock(file),
       'printf "ISOLATION=%s\\nUSE_WORKTREES=%s\\n" "$ISOLATION" "$USE_WORKTREES"',
     ].join('\n'));
-    const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', ...extraEnv } });
+    // The blocks stop without the GSD_WS assignment their caller puts in front of them; no workstream here.
+    const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_WS: '', ...extraEnv } });
     delete childEnv.CLAUDE_ENV_FILE;
     return runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
   }
@@ -2765,7 +2769,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
     assert.notEqual(marker, -1, 'the per-plan re-record block is where this test expects it');
     let open = marker; while (open > 0 && lines[open].trim() !== '```bash') open--;
     let close = marker; while (close < lines.length && lines[close].trim() !== '```') close++;
-    return lines.slice(open + 1, close).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    return lines.slice(open + 1, close).join('\n');
   }
 
   test('per-plan-worktree-gate.md after a held answer: the plan-scoped record keeps the held decision time', { skip: NO_BASH }, (t) => {
@@ -2786,7 +2790,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       perPlanBlock,
       'printf "USE_WORKTREES_FOR_PLAN=%s\\n" "$USE_WORKTREES_FOR_PLAN"',
     ].join('\n'));
-    const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_TEST_MODE: '1', GSD_NOW_MS: String(T0 + 60000) } });
+    const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_WS: '', GSD_TEST_MODE: '1', GSD_NOW_MS: String(T0 + 60000) } });
     delete childEnv.CLAUDE_ENV_FILE;
     const run = runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
     assert.equal(run.exitCode, 0, run.stderr);
@@ -2823,7 +2827,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       `PHASE_NUMBER=7; plan_id=plan-a; USE_WORKTREES_FOR_PLAN=false; _RENEW_HELD=${JSON.stringify(printed[1])}`,
       perPlanReRecordBlock(),
     ].join('\n'));
-    const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', ...pinned(T0 + 120000) } });
+    const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_WS: '', ...pinned(T0 + 120000) } });
     delete childEnv.CLAUDE_ENV_FILE;
     const run = runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
     assert.equal(run.exitCode, 0, run.stderr);
@@ -3238,7 +3242,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
       'set -u',
       gsdRun || `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
       `plan_id=${JSON.stringify(planId)}; USE_WORKTREES_FOR_PLAN=true; PHASE_NUMBER=${JSON.stringify(A.phase)}`,
-      ...lines.slice(open + 1, close).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')),
+      ...lines.slice(open + 1, close),
     ].join('\n'));
     const childEnv = { ...process.env, ...env(dir, now) };
     delete childEnv.CLAUDE_ENV_FILE;
@@ -3648,10 +3652,17 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
     return found;
   };
 
+  // `--name=value` is one word on purpose: the workstream forward, whose `##* ` pattern holds the only space.
+  const joinsFlagAndValue = (line) => /\$\{\w+:\+[^}]*\s[^}]*\}/
+    .test(line.replace(/\$\{\w+:\+--[a-z-]+=\$\{\w+##\* \}\}/g, ''));
+
   test('no shipped dispatch-isolation record joins a flag and its value in one expansion', () => {
     const lines = shippedRecordLines();
     assert.ok(lines.length > 0, 'the scan found the record sites');
-    assert.deepEqual(lines.filter((s) => /\$\{\w+:\+[^}]*\s[^}]*\}/.test(s.line)).map((s) => s.at), []);
+    assert.deepEqual(lines.filter((s) => joinsFlagAndValue(s.line)).map((s) => s.at), []);
+    assert.equal(joinsFlagAndValue('gsd_run query dispatch-isolation ${GSD_WS:+--ws=${GSD_WS##* }}'), false);
+    assert.equal(joinsFlagAndValue('gsd_run query dispatch-isolation ${X:+--flag value}'), true);
+    assert.equal(joinsFlagAndValue('gsd_run query dispatch-isolation ${X:+--flag "$X"} ${GSD_WS:+--ws=${GSD_WS##* }}'), true);
   });
 
   for (const shell of ['bash', 'zsh']) {
@@ -3722,7 +3733,7 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
             else {
               // A step file runs inside its workflow: quick-batch/steps/x.md belongs to quick-batch.md.
               const owner = rel.replace(/^(gsd-core\/workflows\/[^/]+)\/steps\/[^/]+\.md$/, '$1.md');
-              const reads = [rel, owner].some((f) => fs.existsSync(path.join(root, f)) && read(f).includes(`@${GATE_REF}`));
+              const reads = [rel, owner].some((f) => fs.existsSync(path.join(root, f)) && read(f).includes(`@~/.claude/${GATE_REF}`));
               source = reads && gateRestores ? 'gate reference' : 'not restored';
             }
             (found[rel] = found[rel] || []).push(source);

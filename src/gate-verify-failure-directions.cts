@@ -16,6 +16,7 @@
 
 import { gateVerdict, gateUnreadable } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { resolvePhaseDir, unresolvableProbeVerdict as unresolvable } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verifyCommandGroundingMod = require('./verify-command-grounding.cjs');
@@ -28,7 +29,9 @@ const { createTrackerResolver } = taskContentResolutionMod;
 export function evaluateVerifyFailureDirections(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateVerifyFailureDirections');
   const ctx = input.ctx;
-  const phase = input.args[0] || '';
+  const read = readGateArgs('verify-failure-directions', input.args);
+  if ('failure' in read) return read;
+  const phase = read.words[0] ?? '';
   if (!phase) {
     return unresolvable('verify-failure-directions requires a phase argument: check verify-failure-directions <phase>');
   }

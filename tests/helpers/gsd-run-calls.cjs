@@ -15,12 +15,13 @@ function gsdRunCalls(fences, callRe, { perCall = false } = {}) {
   for (const fence of fences) {
     fence.lines.forEach((line, idx) => {
       if (/^\s*#/.test(line.text)) return;
-      for (const text of perCall ? line.text.split(/(?=\bgsd_run\s)/) : [line.text]) {
+      for (const text of perCall ? line.text.split(/(?=\bgsd_(?:run|exec)\s)/) : [line.text]) {
         if (!callRe.test(text)) continue;
         // new-milestone.md keeps its own persisted GSD_WS_ARG file.
         const viaFile = text.includes('GSD_WS_ARG');
         const expected = viaFile ? FLAG_EXPANSION.split('GSD_WS').join('GSD_WS_ARG') : FLAG_EXPANSION;
-        const sets = (l) => (viaFile ? /^\s*GSD_WS_ARG=/ : /^\s*GSD_WS=/).test(l.text);
+        // `: "${GSD_WS?}"` stops a shell that lacks the assignment the workflow orders, so it binds the name too.
+      const sets = (l) => (viaFile ? /^\s*GSD_WS_ARG=/ : /^\s*(?:GSD_WS=|: "\$\{GSD_WS\?\}"$)/).test(l.text);
         out.push({
           no: line.no,
           text,

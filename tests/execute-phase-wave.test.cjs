@@ -1398,8 +1398,7 @@ function fenceOf() {
   const open = text.indexOf('```bash\n');
   assert.ok(open >= 0, 'the fragment must carry its bash fence');
   const close = text.indexOf('\n```', open + 8);
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return postWaveSplitLines(text.slice(open + 8, close)).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return postWaveSplitLines(text.slice(open + 8, close)).join('\n');
 }
 
 // Plan layouts the orchestrator meets: root plans named by stem, and a slug id plus a nested `plans/PLAN-<n>.md`.
@@ -1443,6 +1442,7 @@ function runFence(proj, phaseDir, testExit, wavePlanIds = '01-01 01-02') {
   const requirementsPath = path.join(proj, '.planning', 'REQUIREMENTS.md');
   const script = [
     `gsd_run() { node '${POST_WAVE_TOOLS}' "$@"; }`,
+    "GSD_WS=''", // the assignment the fence's guard asks for; no workstream here
     `jq() { node -e '${JQ_STUB.replace(/'/g, "'\\''")}' -- "$@"; }`,
     `TEST_EXIT=${testExit} PHASE_DIR='${phaseDir}' PHASE_NUMBER=1 N=1`,
     fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds),
@@ -1537,8 +1537,7 @@ function probeFence() {
   assert.ok(heading >= 0, 'the progress policy must carry the #6117 section');
   const open = text.indexOf('```bash\n', heading);
   assert.ok(open >= 0, 'the #6117 section must carry the probe fence');
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).join('\n');
 }
 
 function stallGit(proj, args, env = {}) {
@@ -1563,7 +1562,8 @@ const BEFORE = '2026-03-10T09:00:00Z';
 /** The fence as the orchestrator runs it: `{plan_padded}` substituted, the orchestrator's own variables set. */
 function runProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
   const run = gsdRun ?? `gsd_run() { node '${STALL_TOOLS}' "$@"; }`;
-  const script = [run, `DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
+  // GSD_WS: the assignment the fence's guard asks for; no workstream here.
+  const script = [run, `GSD_WS='' DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
   const r = spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
   assert.equal(r.status, 0, `the probe must run clean: ${r.stderr}`);
   return r.stdout.trim();

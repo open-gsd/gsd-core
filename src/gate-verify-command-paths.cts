@@ -14,9 +14,8 @@
  * `.planning/phases/` (quick mode's `.planning/quick/<id>/`). It is resolved against the project
  * root AND CONTAINED WITHIN IT — an absolute or climbing `--dir` that lands outside the root is
  * `unresolvable`, never read — then probed exactly as a phase directory is; `projectRoot` stays the
- * project root in both forms. `--dir <value>` is the only accepted spelling: `--dir=<value>`
- * yields no `dir` flag and falls through to the no-argument arm, as does an empty value (both are
- * `partitionPredicateArgs` behaviour, inherited and unchanged).
+ * project root in both forms. `--dir <value>` is the only accepted spelling (`--dir=<value>` is an
+ * unknown flag); an empty value falls through to the no-argument arm.
  *
  * When the phase cannot be resolved (or `--dir` escapes the root, or neither is given) the gate
  * returns a non-throwing degraded payload (status/commands/counts zeroed, `readError` populated)
@@ -32,7 +31,7 @@
 
 import { gateVerdict, gateUnreadable, isGateUsageFailure } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
-import { partitionPredicateArgs } from './gate-args.cjs';
+import { readGateArgs, lastValue } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir, unresolvableProbeVerdict as unresolvable } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verifyCommandGroundingMod = require('./verify-command-grounding.cjs');
@@ -46,11 +45,10 @@ export function evaluateVerifyCommandPaths(input: { ctx: ProjectContext; args: r
   requireProjectContext(input.ctx, 'evaluateVerifyCommandPaths');
   const ctx = input.ctx;
   const projectDir = ctx.projectRoot;
-  const { flags, positionals } = partitionPredicateArgs(input.args);
-  const dirFlag = typeof flags['dir'] === 'string' ? flags['dir'] : '';
-  // First non-flag positional: `--raw` (valueless) lands in positionals too, and its position
-  // relative to the phase argument is the caller's choice.
-  const phase = positionals.find(p => !p.startsWith('--')) ?? '';
+  const read = readGateArgs('verify-command-paths', input.args);
+  if ('failure' in read) return read;
+  const dirFlag = lastValue(read.flags, 'dir') ?? '';
+  const phase = read.words[0] ?? '';
   if (!phase && !dirFlag) {
     return unresolvable('verify-command-paths requires a phase argument or --dir: check verify-command-paths <phase> | --dir <plan-dir>');
   }

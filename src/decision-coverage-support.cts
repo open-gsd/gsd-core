@@ -257,17 +257,19 @@ export function buildVerifyMessage(notHonored: UncoveredItem[]): string {
  * The subjects and bodies of the PHASE'S OWN commits (#5164, ADR-5057 §4) — the evaluation-scope
  * resolver's commit set for `phaseDir`, not the last 200 commits of whatever branch is checked
  * out. A phase with no recorded task commits widens to the commits in its directory range (the
- * resolver says so); an unreadable phase or repository yields '' ("could not look"), and a git
- * failure on a non-git project dir writes nothing to the terminal.
+ * resolver says so); an unreadable phase or repository is `unreadable` with the reason, so "could
+ * not look" is not taken for "no messages" (#7317), and a git failure on a non-git project dir
+ * writes nothing to the terminal.
  */
-export function phaseCommitMessages(ctx: ProjectContext, phaseDir: string): string {
+export function phaseCommitMessages(ctx: ProjectContext, phaseDir: string): Observed<string> {
   requireProjectContext(ctx, 'phaseCommitMessages');
   const scope = resolveEvaluationScope(
     ctx,
     { kind: 'phase', phase: '', phaseDir },
     { includeBody: true, includeFiles: false },
   );
-  return scope.commits.map((c) => `${c.subject}\n${c.body ?? ''}`).join('\n');
+  if (scope.status === 'unresolvable') return { kind: 'unreadable', reason: scope.reason ?? 'unresolvable' };
+  return evidenceFound(scope.commits.map((c) => `${c.subject}\n${c.body ?? ''}`).join('\n'));
 }
 
 /** Cap on files read across all SUMMARYs, and on bytes read per file. */

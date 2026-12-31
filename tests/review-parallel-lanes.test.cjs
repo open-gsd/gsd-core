@@ -259,6 +259,7 @@ function buildEnv(opts, runDir, tracePath, barrierDir, home) {
   return {
     // #6713: the real-plan case reaches real gsd-tools, so the developer's GSD_* and config variables stay out.
     ...(home ? isolatedEnv({ home }) : process.env),
+    GSD_WS: '',
     SELECTED_REVIEWERS: selected,
     EXPLICIT_FLAG: '',
     STUB_PARALLEL: opts.parallel === null || opts.parallel === undefined ? '' : opts.parallel,
@@ -892,6 +893,7 @@ function runWriteReviewsFlow(t, opts) {
     interpreter: 'bash',
     cwd: scriptDir,
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    env: { ...process.env, GSD_WS: '' },
   });
 
   const stdout = result.stdout || '';

@@ -17,6 +17,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { FLAG_EXPANSION: FLAG, gsdRunCalls } = require('./helpers/gsd-run-calls.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { TEXT_FORM, NOTICE_FORMS } = require('../scripts/lib/shipped-bindings.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -28,11 +29,19 @@ const SPINE = 'plan-phase.md';
 const CALLER_BOUND = 'plan-phase/steps/threat-id-check.md';
 const REFUSAL_RE = /\[\[ -z "\$\{GSD_WS\+x\}" \]\]/;
 
+// A block whose text is read, not substituted, takes GSD_WS from the assignment the model puts in front of it and
+// stops without one. The runs below make that assignment from the typed text.
+const GUARD_RE = /^\s*: "\$\{GSD_WS\?\}"\s*$/m;
+const assignment = (source, args) => {
+  if (!GUARD_RE.test(source)) return {};
+  const named = args.match(/--ws[= ]["']?([A-Za-z0-9][A-Za-z0-9._-]*)/);
+  return { GSD_WS: named ? `--ws ${named[1]}` : '' };
+};
+
 // Every `gsd_run` call carries the workstream, except these. An entry that matches no call fails the scan.
 const EXEMPT = [
-  [/^loop render-hooks(?![\w.-])/, '#7292: hook rendering'],
   [/^query config-get(?![\w.-])/, 'setting; open question whether a workstream has its own'],
-  [/^query config-set(?![\w.-])/, 'setting; open question whether a workstream has its own'],
+  [/^query config-set workflow\._auto_chain_active(?![\w.-])/, 'setting; open question whether a workstream has its own'],
   [/^query check auto-mode(?![\w.-])/, 'setting; open question whether a workstream has its own'],
   [/^query teams-status(?![\w.-])/, 'runtime: whether an agent team is active'],
   [/^query dispatch-capacity(?![\w.-])/, 'runtime: how many agents can run'],
@@ -69,12 +78,11 @@ const SUGGESTION_EXEMPT = [
   ['running `/gsd:debug`', 'a debug session is not phase-scoped'],
 ];
 
-const ANY_CALL = /\bgsd_run(?=\s+[^\s)(])/;
+const ANY_CALL = /\bgsd_(?:run|exec)(?=\s+[^\s)(])/;
 const SET_RE = /^\s*GSD_WS=/;
-const SHIM_RE = /^\s*_GSD_SHIM_NAME=/;
 
 const exemption = (command) => EXEMPT.findIndex(([re]) => re.test(command));
-const commandOf = (text) => text.slice(text.search(ANY_CALL) + 'gsd_run'.length).trimStart();
+const commandOf = (text) => text.slice(text.search(ANY_CALL)).replace(ANY_CALL, '').trimStart();
 
 /** plan-phase.md and every file under plan-phase/ that it, or a step it loads, names. */
 function loadedFiles() {
@@ -104,9 +112,15 @@ function fences(markdown) {
 
 const joined = (lines) => lines.join('\n').replace(/\\\n[ \t]*/g, ' ').split('\n');
 
-/** The `gsd_run` calls of a fence's lines, one per call, without the CLI bootstrap line. */
+// Where a shell reads a word as a command: at the start of a line, after an operator or a keyword, or
+// after assignments. A launcher named elsewhere (`command -v`, a comment, a message) is not a call.
+const COMMAND_START = /(?:^|[;&|(){}!`]|\$\(|\b(?:then|do|else|if|elif|while|until)\s)\s*(?:[A-Za-z_]\w*=[^\s;&|()]*\s+)*$/;
+const withoutMentions = (line) => line.replace(/\bgsd_(?:run|exec)(?=\s)/g,
+  (name, at) => (COMMAND_START.test(line.slice(0, at)) ? name : 'a-mention'));
+
+/** The `gsd_run` calls of a fence's lines, one per call. */
 function fenceCalls(lines) {
-  const numbered = joined(lines).map((text, i) => ({ text: SHIM_RE.test(text) ? '' : text, no: i }));
+  const numbered = joined(lines).map((text, i) => ({ text: withoutMentions(text), no: i }));
   return gsdRunCalls([{ lines: numbered }], ANY_CALL, { perCall: true });
 }
 
@@ -133,7 +147,7 @@ function scan(rel, markdown, used = new Set()) {
       const at = `${rel} fence at ${fence.start + 1}`;
       if (excused(call.text)) continue;
       if (!call.flagged) bad.push(`${at}: no workstream flag: ${call.text.trim()}`);
-      else if (call.assignedBefore) continue;
+      else if (call.assignedBefore || GUARD_RE.test(joined(fence.lines).slice(0, call.no).join('\n'))) continue;
       else if (rel === CALLER_BOUND && refuses(fence.lines, call.no)) used.add(CALLER_BOUND);
       else bad.push(`${at}: GSD_WS is used before the fence sets it: ${call.text.trim()}`);
     }
@@ -141,7 +155,7 @@ function scan(rel, markdown, used = new Set()) {
   splitLines(markdown).forEach((line, idx) => {
     if (inFence.has(idx)) return;
     for (const span of line.match(/`[^`]*`/g) || []) {
-      for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+      for (const text of span.slice(1, -1).split(/(?=\bgsd_(?:run|exec)\s)/)) {
         if (ANY_CALL.test(text) && !excused(text) && !text.includes(FLAG)) {
           bad.push(`${rel} line ${idx + 1}: prose call without the flag: ${span}`);
         }
@@ -181,7 +195,7 @@ function scopedFences(rel) {
     .map((f) => ({
       rel,
       sites: scopedCalls(f.lines).length,
-      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),
+      source: f.lines.join('\n'),
     }));
 }
 
@@ -226,14 +240,15 @@ const STUB = `gsd_run() {
     *" --pick "*) echo 1 ;;
     *) echo '{}' ;;
   esac
-}`;
+}
+gsd_exec() { gsd_run "$@"; }`;
 
 // Values the orchestrator binds before these fences run. A fence gets no value it sets itself: one that reads the
 // phase number gets no PHASE, and one that assigns (or fills when empty) the phase directory or the requirement ids
 // starts with them unset.
 const BOUND = { PHASE: '1', MVP_MODE: 'true', padded_phase: '01' };
 const SET_BY_SOME = { PHASE_DIR: '.', PHASE_REQ_IDS: 'TBD' };
-const GATE_RE = /gsd_run check (?:\$\{hook\.check\.query\}|predicate)/;
+const GATE_RE = /gsd_run check \$\{hook\.check\.query\}|gsd_exec check predicate/;
 function bound(source) {
   const { PHASE, ...rest } = BOUND;
   const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`^${name}=`, 'm').test(source));
@@ -255,7 +270,7 @@ function run(source, args, { interpreter, phase, values, env = {} } = {}) {
     fs.writeFileSync(path.join(dir, '01-CONTEXT.md'), '# Context\n');
     fs.writeFileSync(path.join(dir, '01-01-PLAN.md'), '# Plan\n');
     const res = sh([STUB, filled(source, args, phase, values)].join('\n'), dir,
-      { ARGV: log, ...bound(source), ...env }, interpreter);
+      { ARGV: log, ...bound(source), ...assignment(source, args), ...env }, interpreter);
     const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '';
     const calls = splitLines(text).filter(Boolean)
       .map((line) => line.split('\x1f').slice(0, -1))
@@ -301,7 +316,7 @@ function runReal({ root, foo, needle, rel, vars, args = '1 --ws foo', env = {}, 
     const source = fenceWith(needle, rel);
     const { PHASE } = bound(source);
     const out = exec(['gsd_run() { node "$TOOLS" "$@"; }', filled(source, args, '1', values), print].join('\n'),
-      { ...(PHASE ? { PHASE } : {}), ...env });
+      { ...(PHASE ? { PHASE } : {}), ...assignment(source, args), ...env });
     return { values: out.split('\x1e').slice(0, vars.length).map((v) => v.trim()), answers };
   } finally {
     cleanup(dir);
@@ -328,6 +343,33 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   test('MVP mode reads foo', () => {
     const { values } = runReal({ foo: { extra: ['**Mode:** mvp'] }, needle: 'phase.mvp-mode', vars: ['MVP_MODE'] });
     assert.deepEqual(values, ['true']);
+  });
+
+  test('#7292: --tdd turns TDD mode on in the config of the workstream --ws names', () => {
+    const blocks = fences(read(SPINE))
+      .filter((f) => f.lines.some((l) => l.includes('config-set workflow.tdd_mode true')));
+    assert.equal(blocks.length, 1);
+    const tddModes = (args) => {
+      const dir = createTempDir('gsd-7292-');
+      try {
+        const planning = path.join(dir, '.planning');
+        const scopes = [planning, path.join(planning, 'workstreams', 'B')];
+        for (const scope of scopes) {
+          seed(scope);
+          fs.writeFileSync(path.join(scope, 'config.json'), JSON.stringify({ workflow: { tdd_mode: false } }));
+        }
+        const res = sh(['gsd_run() { node "$TOOLS" "$@"; }', filled(blocks[0].lines.join('\n'), args)].join('\n'),
+          dir, { TOOLS });
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        const [root, B] = scopes
+          .map((scope) => JSON.parse(fs.readFileSync(path.join(scope, 'config.json'), 'utf-8')).workflow.tdd_mode);
+        return { root, B };
+      } finally {
+        cleanup(dir);
+      }
+    };
+    assert.deepEqual(tddModes('3 --ws B --tdd'), { root: false, B: true });
+    assert.deepEqual(tddModes('3 --tdd'), { root: true, B: false });
   });
 
   test('context drift reads foo', () => {
@@ -469,7 +511,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   });
 
   test('the API surface path is the file the command writes, under --ws foo', () => {
-    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface'));
+    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface ${GSD_WS:+--ws=${GSD_WS##* }}'));
     assert.equal(blocks.length, 1);
     const dir = createTempDir('gsd-7290-');
     try {
@@ -487,7 +529,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
         'gsd_run() { node "$TOOLS" "$@"; }',
         blocks[0].lines.join('\n'),
         "printf '\\036%s' \"$API_SURFACE_PATH\"",
-      ].join('\n'), { PROJECT_ROOT: pick('project_root'), STATE_PATH: pick('state_path') });
+      ].join('\n'), { PROJECT_ROOT: pick('project_root'), STATE_PATH: pick('state_path'), GSD_WS: '--ws foo' });
       const value = out.split('\x1e')[1];
       assert.ok(fs.existsSync(path.resolve(dir, value)), `no file at ${value}`);
     } finally {
@@ -542,10 +584,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
     assert.deepEqual(values, ['true']);
   });
 
+  // `--tdd` is typed so that the fence whose only call writes workflow.tdd_mode makes that call.
   test('every call owed the workstream carries it', () => {
     let seen = 0;
     for (const fence of unbound()) {
-      const calls = record(fence.source, '1 --ws foo');
+      const calls = record(fence.source, '1 --tdd --ws foo');
       assert.ok(calls.length >= fence.sites, `${fence.rel}: ${calls.length} of ${fence.sites} calls ran\n${fence.source}`);
       for (const argv of calls) assert.ok(argv.includes('--ws=foo'), `${fence.rel}: ${argv.join(' ')}`);
       seen += calls.length;
@@ -609,6 +652,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'init.plan-phase 1 --skip-prior-verify-commands --pick phase_number',
       'init.plan-phase 1 --skip-prior-verify-commands --pick phase_req_ids',
       'init.plan-phase 1 --skip-prior-verify-commands --pick phase_req_ids',
+      'loop render-hooks plan:post --raw',
+      'loop render-hooks plan:pre --raw',
+      'loop render-hooks plan:pre --raw',
+      'loop render-hooks plan:pre --raw',
+      'loop render-hooks plan:pre --raw',
       'phase.list-plans 1',
       'phase.mvp-mode 1 --pick active',
       'phases.list --type summaries --pick count',
@@ -631,7 +679,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   test('every documented spelling of --ws selects foo', () => {
     const source = fenceWith('--pick section');
     for (const args of ['1 --ws foo', '--ws foo 1', '1 --ws "foo"', "1 --ws 'foo'"]) {
-      assert.deepEqual(record(source, args), [['roadmap.get-phase', '--ws=foo', '1', '--pick', 'section']], args);
+      // The same fence renders the plan:pre hooks.
+      assert.deepEqual(record(source, args), [
+        ['roadmap.get-phase', '--ws=foo', '1', '--pick', 'section'],
+        ['loop', 'render-hooks', 'plan:pre', '--ws=foo', '--raw'],
+      ], args);
     }
   });
 
@@ -649,7 +701,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
 
   test('every call owed the workstream carries it (zsh)', { skip: ZSH_SKIP }, () => {
     for (const fence of unbound()) {
-      const calls = record(fence.source, '1 --ws foo', { interpreter: 'zsh' });
+      const calls = record(fence.source, '1 --tdd --ws foo', { interpreter: 'zsh' });
       assert.ok(calls.length >= fence.sites, `${fence.rel}: ${calls.length} of ${fence.sites} calls ran\n${fence.source}`);
       for (const argv of calls) assert.ok(argv.includes('--ws=foo'), `${fence.rel}: ${argv.join(' ')}`);
     }
@@ -687,7 +739,7 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
       splitLines(markdown).forEach((line, idx) => {
         if (inFence.has(idx)) return;
         for (const span of line.match(/`[^`]*`/g) || []) {
-          for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+          for (const text of span.slice(1, -1).split(/(?=\bgsd_(?:run|exec)\s)/)) {
             if (ANY_CALL.test(text)) calls.push({ text, flagged: text.includes(FLAG) });
           }
         }
@@ -700,6 +752,25 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     });
     assert.deepEqual(bad, []);
     assert.deepEqual(REFERENCE_LISTED.filter((entry) => !used.has(entry)), []);
+  });
+
+  test('the extractor reads a launcher only where the shell runs it', () => {
+    const mentions = [
+      '_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"',
+      'case "$g" in *) g="" ;; esac # a gsd_run shell function prints its bare name',
+      'echo "ERROR: not found (${b:-gsd_run is not on PATH})" >&2',
+    ];
+    assert.deepEqual(fenceCalls(mentions), []);
+    const run = [
+      'gsd_run query state',
+      'x=$(gsd_run query state)',
+      'true && GSD_X=1 gsd_run query state',
+      'if gsd_run query state; then gsd_exec run-with-timeout 1 -- true; fi',
+      'printf x | gsd_run query state',
+    ];
+    const calls = fenceCalls([...mentions, ...run]);
+    assert.equal(calls.length, run.length + 1);
+    assert.deepEqual(calls.filter((c) => c.flagged), [], 'a real call without the workstream flag is found');
   });
 
   // That entry's reason holds only while the sentence with the template says so.
@@ -745,10 +816,284 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     assert.equal(report(fence(`gsd_run query find-phase ${FLAG}`, set)), 1, 'used before set');
     assert.equal(report('Run `gsd_run query roadmap.analyze` now.'), 1, 'prose');
     assert.equal(report(fence(set, `gsd_run query find-phase ${FLAG} "$P"`, '# gsd_run query find-phase')), 0);
-    assert.equal(report(fence('gsd_run loop render-hooks plan:pre --raw', 'gsd_run query config-get a')), 0);
+    assert.equal(report(fence(set, 'gsd_run loop render-hooks plan:pre --raw')), 1, 'a hook render without the flag');
+    assert.equal(report(fence('gsd_run query config-get a')), 0);
+    assert.equal(report(fence(set, 'gsd_run query config-set workflow.tdd_mode true')), 1, 'the --tdd write without the flag');
+    assert.equal(report(fence('gsd_run query config-set workflow._auto_chain_active true')), 0);
     const guarded = fence('if [[ -z "${GSD_WS+x}" ]]; then', '  exit 1', 'fi', `gsd_run query find-phase ${FLAG}`);
     assert.equal(report(guarded, CALLER_BOUND), 0, 'a caller-bound fence that refuses');
     assert.equal(report(guarded), 1, 'the refusal excuses only the caller-bound file');
     assert.equal(report(fence(`gsd_run query find-phase ${FLAG}`), CALLER_BOUND), 1, 'no refusal');
   });
+});
+
+// #7474: the workflows read the phase number out of the typed arguments themselves. A flag goes with its value, the
+// first word left is the number, no word left is no number, and a word of another shape stops the block.
+describe('#7474: the phase number is the first word that is not a flag or a flag value', () => {
+  // [file, the variable it binds, whether a number is required, the file's own flags that take a value]
+  const COPIES = [
+    ['ui-phase.md', 'PHASE'], ['ai-integration-phase.md', 'PHASE'], ['ultraplan-phase.md', 'PHASE'],
+    ['discuss-phase.md', 'PHASE'], ['discuss-phase-assumptions.md', 'PHASE'], ['spec-phase.md', 'PHASE'],
+    ['plan-phase.md', 'PHASE', false, [
+      '--prd "specs/my prd.md" 5', "--prd 'my 2 notes.md' 5", '--prd "a \\"b\\" 7.md" 5', '--ingest specs/a.md 5',
+      '--ingest-format nygard 5', '--granularity fine 5', '5 --prd "my 2 notes.md"',
+    ]],
+    ['execute-phase.md', 'PHASE_ARG', false, [
+      '--wave 2 5', '--force-mvp-gate "a \\"b\\" c" 5', "--force-mvp-gate 'ship 7 now' 5", '5 --force-mvp-gate "x 7"',
+    ]],
+    ['edit-phase.md', 'target', true], ['remove-phase.md', 'target', true],
+    ['list-phase-assumptions.md', 'PHASE'], ['plan-review-convergence.md', 'PHASE', false, ['--max-cycles 3 5', '--on-escalation exit 5']],
+    ['mvp-phase.md', 'PHASE'], ['secure-phase.md', 'PHASE_ARG'], ['ship.md', 'PHASE_ARG'], ['ui-review.md', 'PHASE_ARG'],
+    ['validate-phase.md', 'PHASE_ARG'], ['verify-work.md', 'PHASE_ARG'], ['eval-review.md', 'PHASE_ARG'],
+    ['extract-learnings.md', 'PHASE_ARG'],
+  ];
+  // mvp-phase.md writes a single-digit number with a zero in front.
+  const bound = (rel, value) => (rel === 'mvp-phase.md' && /^\d([A-Za-z.]|$)/.test(value) ? `0${value}` : value);
+  const ACCEPTED = [
+    ['5', '5'], ['16.1', '16.1'], ['--force 5', '5'], ['5 --ws foo', '5'], ['--ws foo 5', '5'], ['--ws=foo 5', '5'],
+    ['--ws "foo" 5', '5'], ['"5"', '5'], ["'5'", '5'],
+    // The bare word "phase" is dropped like a flag.
+    ['phase 5', '5'], ['Phase 5', '5'],
+    // `--batch` takes a whole number that follows it as its value (discuss-phase/modes/batch.md).
+    ['--batch 3 5', '5'], ['--batch=3 5', '5'], ['--batch 16.1', '16.1'], ['5 --batch 3', '5'],
+  ];
+  const NONE = ['', '--ws foo', 'phase', '--batch 5', '--batch'];
+  // What was typed, and the word the error has to show.
+  const REFUSED = [
+    ['#5', '#5'], ['5,', '5,'], ['5: do it', '5:'], ['5$(touch pwned)', '5$(touch'], ['5`touch pwned`', '5`touch'],
+    ['5;touch pwned', '5;touch'], ['../3', '../3'],
+  ];
+  const fences = (rel) => {
+    const lines = splitLines(fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', rel), 'utf8'));
+    return scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx));
+  };
+
+  /** The first fence that reads the arguments into `name`, from its heredoc to its first `gsd_run` call. */
+  function derivation(rel, name) {
+    const assigns = new RegExp(`^\\s*${name}=`);
+    const fence = fences(rel).find((body) => body.some((line) => assigns.test(line))
+      && body.some((line) => /<<'\w+'/.test(line)));
+    assert.ok(fence, `${rel}: a fence reads the arguments into ${name}`);
+    const lines = fence;
+    const open = lines.findIndex((line) => /<<'\w+'/.test(line));
+    const end = lines.indexOf(/<<'(\w+)'/.exec(lines[open])[1], open + 1);
+    const bound = lines.findIndex((line, i) => i > end && assigns.test(line));
+    const call = lines.findIndex((line, i) => i > bound && line.includes('gsd_run '));
+    return lines.slice(open, call === -1 ? undefined : call);
+  }
+
+  /** Run the derivation with `args` as the typed text. */
+  function derive(rel, name, args, interpreter) {
+    const source = [
+      'gsd_run() { :; }',
+      ...derivation(rel, name).map((line) => (line === '$ARGUMENTS' ? args : line)),
+      `printf '[%s]' "$${name}"`,
+    ].join('\n');
+    const dir = createTempDir('gsd-7474-phase-');
+    try {
+      const res = sh(source, dir, {}, interpreter);
+      const value = res.exitCode === 0 ? res.stdout.slice(res.stdout.lastIndexOf('[')) : null;
+      return { res, value, pwned: fs.existsSync(path.join(dir, 'pwned')) };
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  // One line, many files: a change to one copy has to reach the others.
+  test('every copy reads the arguments with the same lines, but for the variable name', () => {
+    const lines = ([rel, name]) => {
+      const body = derivation(rel, name);
+      const from = body.findIndex((line) => line.startsWith('_GSD_TXT='));
+      assert.notEqual(from, -1, `${rel}: the flag values are removed first`);
+      return body.slice(from, from + 4).map((line) => line.replace(new RegExp(`\\b${name}\\b`, 'g'), 'PHASE'));
+    };
+    const first = lines(['plan-phase.md', 'PHASE']);
+    assert.match(first.join('\n'), /\^\[A-Za-z0-9\]/, 'the four lines end with the shape check');
+    for (const copy of COPIES) assert.deepEqual(lines(copy), first, copy[0]);
+  });
+
+  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', ZSH_SKIP]]) {
+    for (const [rel, name, required = false, own = []] of COPIES) {
+      test(`${rel} under ${interpreter}`, { skip }, () => {
+        const check = (args, expected) => {
+          const { res, value, pwned } = derive(rel, name, args, interpreter);
+          assert.deepEqual({ value, pwned }, { value: `[${expected}]`, pwned: false }, `${JSON.stringify(args)}\n${res.stderr}`);
+        };
+        const stops = (args, shown) => {
+          const { res, pwned } = derive(rel, name, args, interpreter);
+          assert.equal(res.exitCode, 1, `${JSON.stringify(args)}\n${res.stdout}`);
+          assert.ok(`${res.stdout}${res.stderr}`.includes(shown), `${JSON.stringify(args)}: ${res.stderr}`);
+          assert.equal(pwned, false, args);
+        };
+        for (const [args, expected] of ACCEPTED) check(args, bound(rel, expected));
+        for (const args of own) check(args, bound(rel, '5'));
+        for (const args of NONE) if (required) stops(args, 'ERROR'); else check(args, '');
+        for (const [args, shown] of REFUSED) stops(args, shown);
+      });
+    }
+
+    test(`the notice counts only words that are neither the phase nor the word "phase" under ${interpreter}`, { skip }, () => {
+      const dir = createTempDir('gsd-7474-notice-');
+      try {
+        for (const [args, said] of [
+          ['5', false], ['phase 5', false], ['Phase 5', false], ['5 --ws foo', false], ['', false],
+          ['5 now please', true], ['phase 5 now', true],
+        ]) {
+          const res = sh(`GSD_ARGS=$(cat <<'END'\n${args}\nEND\n)\n${TEXT_FORM}\n${NOTICE_FORMS.phase}`, dir, {}, interpreter);
+          assert.equal(res.stdout.includes('Extra text after the phase argument was ignored.'), said, `${JSON.stringify(args)}\n${res.stderr}`);
+        }
+      } finally {
+        cleanup(dir);
+      }
+    });
+
+    test(`ui-phase.md step 1 passes the typed number to init under ${interpreter}`, { skip }, () => {
+      const hit = fences('ui-phase.md').filter((body) => body.some((line) => line.includes('init.plan-phase')));
+      assert.equal(hit.length, 1, 'one fence initializes the phase');
+      const source = hit[0].join('\n');
+      for (const [args, phase, ws] of [['16.1 --ws foo', '16.1', ['--ws=foo']], ['', '', []]]) {
+        const { res, calls } = run(source, args, { interpreter });
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        assert.deepEqual(calls[0], ['init.plan-phase', ...ws, phase, '--skip-prior-verify-commands'], JSON.stringify(args));
+      }
+      const refused = run(source, '5$(touch pwned)', { interpreter });
+      assert.equal(refused.res.exitCode, 1, refused.res.stdout);
+      assert.deepEqual({ calls: refused.calls, pwned: refused.pwned }, { calls: [], pwned: false });
+    });
+  }
+});
+
+// #7474: the phase line takes `--ws=<name>` away as well as `--ws <name>`, so the workstream line must read both, and a
+// flag whose value it cannot read must stop the block: going on would read the root roadmap without a word.
+describe('#7474: the workstream line reads both spellings of --ws and never falls back to the root', () => {
+  // One line for every block: two forms accept different input, and a later block then writes to the root project.
+  // `echo -E`: zsh's plain echo expands `\c` and friends in the typed text (#6968).
+  const WS_LINE = String.raw`GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')`;
+  const WS_STOP = String.raw`[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac`;
+  // A call that changes the project: run with the flag lost, it changes the root one.
+  // Every verb of the state, phase, requirements and milestone families but the ones that only read, and roadmap's updates.
+  const WRITES = /gsd_run (query )?(config-set|commit|(state|phase|requirements|milestone)[ .](?!(load|json|get|list|read|find|mvp-mode|uat-passed|next-decimal)\b)[a-z-]+|roadmap[ .]update[a-z-]*)\b/;
+  // Only a line that reads the typed text: a prompt's `GSD_WS="…"` assignment is another thing.
+  const reads = (line) => /^GSD_WS=\$\(/.test(line.trim());
+  const markdownUnder = (rel) => fs.readdirSync(path.join(ROOT, rel), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => path.join(entry.parentPath, entry.name));
+
+  test('every shipped line that reads --ws from the arguments, and every stop, is the pinned one', () => {
+    const bad = [];
+    let seen = 0;
+    for (const file of ['gsd-core', 'agents', 'commands'].flatMap(markdownUnder)) {
+      splitLines(fs.readFileSync(file, 'utf8')).forEach((raw, i) => {
+        const line = raw.trim().replace(/ # [^'"]*(?:'s [^'"]*)?$/, '');
+        if (reads(line)) seen += 1;
+        if ((reads(line) && line !== WS_LINE) || (line.startsWith('[ "$GSD_WS" ] ||') && line !== WS_STOP)) {
+          bad.push(`${path.relative(ROOT, file)}:${i + 1}`);
+        }
+      });
+    }
+    assert.ok(seen > 0);
+    assert.ok(bad.length === 0, `these lines read --ws another way:\n${bad.join('\n')}`);
+  });
+
+  test('the first block of a file that reads --ws stops on a value it cannot read, and so does a block that writes', () => {
+    const bad = [];
+    for (const file of ['gsd-core', 'agents', 'commands'].flatMap(markdownUnder)) {
+      const lines = splitLines(fs.readFileSync(file, 'utf8'));
+      let first = true;
+      for (const b of scanFencedBlocks(lines).filter((x) => x.closeLineIdx !== -1)) {
+        const body = lines.slice(b.openLineIdx + 1, b.closeLineIdx).map((l) => l.trim());
+        const at = body.findIndex(reads);
+        if (at === -1) continue;
+        // review.md gather_context checks each flag itself and names the bad value in its own words.
+        if (body[at + 1] === 'for _f in phase ws; do') continue;
+        if ((first || body.some((l) => WRITES.test(l))) && body[at + 1] !== WS_STOP) {
+          bad.push(`${path.relative(ROOT, file)}:${b.openLineIdx + at + 2}`);
+        }
+        first = false;
+      }
+    }
+    assert.ok(bad.length === 0, `these blocks lose --ws without a word:\n${bad.join('\n')}`);
+  });
+
+  for (const [what, finds, form] of [
+    ['takes flag values out of the typed text', /^_GSD_TXT=/, TEXT_FORM],
+    ['says that extra text after the phase was ignored', /^if .*"Extra text after the phase argument was ignored\."; fi$/, NOTICE_FORMS.phase],
+  ]) {
+    test(`every shipped line that ${what} is the pinned one`, () => {
+      const lines = ['gsd-core', 'agents', 'commands'].flatMap(markdownUnder)
+        .flatMap((file) => splitLines(fs.readFileSync(file, 'utf8')).map((line, i) => ({
+          at: `${path.relative(ROOT, file)}:${i + 1}`,
+          line: line.trim(),
+        })))
+        .filter(({ line }) => finds.test(line));
+      assert.ok(lines.length > 0);
+      const bad = lines.filter(({ line }) => line !== form).map(({ at }) => at);
+      assert.ok(bad.length === 0, `these lines differ from the pinned form:\n${bad.join('\n')}`);
+    });
+  }
+
+  // [typed text, the flag the line reads ('' for none), whether the stop refuses]
+  const ROWS = [
+    ['', ''], ['5', ''], ['5 --ws foo', '--ws foo'], ['5 --ws=foo', '--ws foo'], ['--ws "foo" 5', '--ws foo'], ["5 --ws='foo'", '--ws foo'],
+    ['5 "--ws=foo"', '--ws foo'], ["5 '--ws=foo'", '--ws foo'], ['"--ws" foo', '--ws foo'], ['5 --ws', '', true], ['5 --ws=', '', true],
+    ['--ws= 5', '', true], ['5 --ws -x', '', true], ['5 --ws=../x', '', true], ['5 --ws "my team"', '', true],
+    ['--ws foo --ws "my team"', '--ws foo'], ['--ws "foo"bar', '--ws foobar'], ['--ws $(touch pwned)', '', true], ['--ws a;b', '', true],
+    ['5 --wsx foo', ''], ['5 --ws\tfoo', '--ws foo'], ['--ws a\n--ws b', '--ws b'], ['--ws a.b_c-1', '--ws a.b_c-1'],
+    ['"new thing --ws foo"', '--ws foo'], ['"--ws foo 5"', '', true], ['--ws a --ws=b', '--ws b'], ['--ws=a --ws b', '--ws b'],
+    ["'x --ws=foo'", '--ws foo'], ['say "hi" --ws "foo" now', '--ws foo'], ['--ws foo --ws -x', '--ws foo'], ["it's --ws foo", '--ws foo'],
+  ];
+
+  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', ZSH_SKIP]]) {
+    test(`the line under ${interpreter}`, { skip }, () => {
+      for (const [args, expected, stops] of ROWS) {
+        const dir = createTempDir('gsd-7474-ws-');
+        try {
+          const res = sh(`IFS= read -rd '' GSD_ARGS <<'END' || true\n${args}\nEND\n${WS_LINE}\n${WS_STOP}\nprintf '[%s]' "$GSD_WS"`, dir, {}, interpreter);
+          const said = JSON.stringify(args);
+          if (stops) {
+            assert.equal(res.exitCode, 1, `${said}: ${res.stdout}`);
+            assert.match(res.stderr, /--ws needs a workstream name/, said);
+          } else {
+            assert.deepEqual([res.exitCode, res.stdout], [0, `[${expected}]`], `${said}\n${res.stderr}`);
+          }
+          assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, said);
+        } finally {
+          cleanup(dir);
+        }
+      }
+    });
+  }
+});
+
+// #7474: a later block hands the typed or generated text over in a file. The file goes only after the command that
+// needed it succeeded, so a failed run can be repeated.
+describe('#7474: the files a block hands over are removed after success and kept after a failure', () => {
+  const block = (rel, has) => {
+    const lines = splitLines(fs.readFileSync(path.join(WORKFLOWS, rel), 'utf8'));
+    const hits = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((source) => source.includes(has));
+    assert.equal(hits.length, 1, `${rel}: one block holds ${has}`);
+    return hits[0];
+  };
+  for (const [rel, has, stub, names] of [
+    ['ship.md', 'gh pr create', 'gh', ['PR_BODY_FILE', 'PHASE_NAME_FILE']],
+    ['spec-phase.md', 'query commit "spec(', 'gsd_run', ['PHASE_NAME_FILE']],
+  ]) {
+    test(`${rel}`, { skip: posixBashSkip() }, () => {
+      for (const status of [0, 1]) {
+        const dir = createTempDir('gsd-7474-handed-');
+        try {
+          const env = Object.fromEntries(names.map((name) => [name, path.join(dir, name)]));
+          for (const file of Object.values(env)) fs.writeFileSync(file, 'text');
+          const res = sh(`${stub}() { return ${status}; }\n${block(rel, has)}`, dir, env, 'bash');
+          assert.equal(res.exitCode, status, `${res.stdout}\n${res.stderr}`);
+          assert.deepEqual(names.map((name) => fs.existsSync(env[name])), names.map(() => status !== 0), `status ${status}`);
+        } finally {
+          cleanup(dir);
+        }
+      }
+    });
+  }
 });

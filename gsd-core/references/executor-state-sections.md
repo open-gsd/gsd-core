@@ -5,7 +5,7 @@ step and inline execution through `execute-plan.md`'s `init_context` both run th
 only the STATE.md sections execution uses — Current Position, Decisions and Blockers — never the
 whole file, whose Quick Tasks table can be most of it.
 
-Run it after the `gsd_run` resolver (`gsd-run-resolver.md`), in the same shell that set `GSD_WS`
+Run it in the same shell that set `GSD_WS`
 (`--ws <name>`, or empty), so the reads use that workstream. Inline, in `execute-plan.md`, that is
 the `init_context` block. A spawned executor gets the workstream only from its prompt: every
 executor spawn prompt of a workstream-scoped workflow (execute-phase, `execute-plan.md`'s Pattern A
@@ -14,8 +14,11 @@ and the executor runs that `GSD_WS="…"` assignment first in the Bash call that
 Where `GSD_WS` is empty the flag drops out, and the reads resolve the project and workstream exactly
 as `state.load` does. An executor whose load step already ran this block does not run it again.
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
 # #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.
+: "${GSD_WS?}"
 # GSD_WS (--ws <name> or empty) is set first in this shell: by init_context inline, by the prompt's <workstream> line in a spawned executor.
 # Each section takes the first heading name that returns text; the names are the ones the state writers accept.
 _state_section() {
@@ -42,7 +45,7 @@ printf 'STATE_STATUS=%s\n\n## Current Position\n%s\n\n## Decisions\n%s\n\n## Blo
 Then:
 
 - `STATE_STATUS=missing`: STATE.md is missing or empty. If `.planning/` exists, offer to reconstruct STATE.md or continue without it; if `.planning/` is missing, stop with an error: the project is not initialized.
-- `STATE_STATUS=unchecked`: the existence check failed, so use the sections that came back. If all three are `(empty)`, run `gsd_run query state.load --raw` without `2>/dev/null` and report its error.
+- `STATE_STATUS=unchecked`: the existence check failed, so use the sections that came back. If all three are `(empty)`, run `: "${GSD_WS?}"; gsd_run query state.load --raw ${GSD_WS:+--ws=${GSD_WS##* }}` without `2>/dev/null` and report its error.
 - Blockers `(empty)`: none are recorded.
 - Decisions `(empty)`: STATE.md may keep its decisions under another heading the state writers accept (such as `### Accumulated Decisions`), which `state.get` cannot name. Read STATE.md and use only its decisions section.
 - Read the whole STATE.md only when a task's `<read_first>` or action names it, or names a STATE.md section other than these three.

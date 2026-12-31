@@ -19,19 +19,17 @@ The detector is a deterministic scan over the phase scope. It strips fenced
 code blocks first, so a trigger term inside a code snippet does not fire. It
 returns a typed result: `{ detected, signals[], terms }`. Run it on the phase
 scope (the concatenation of this phase's ROADMAP section + the PLAN body). The
-path is resolved through the shipped `gsd_run` launcher — `$GSD_TOOLS` when the
-workflow preamble ran in this shell, otherwise the PATH entry a later shell
-inherits — so it works from a local checkout, a config-dir install and a
-global install alike:
+path is resolved through the shipped `gsd_run` launcher on PATH. Therefore it works
+from a local checkout, a config-dir install and a global install alike:
 
 ```bash
 SCOPE="$(cat "${PHASE_DIR}"/*-PLAN.md 2>/dev/null) $(gsd_run query roadmap.get-phase "${PHASE}" 2>/dev/null || true)"
 # Resolve the shipped gsd-core/bin the way the gsd_run launcher itself does:
-# $GSD_TOOLS when the workflow preamble ran in this shell, else the PATH entry
-# a later shell inherits. Symlinks are followed so an npm-style global install
+# the PATH entry of gsd_run. Symlinks are followed so an npm-style global install
 # lands in the real gsd-core/bin — the directory that holds lib/.
 API_COVERAGE_BIN=""
-_GSD_SEED="${GSD_TOOLS:-$(command -v gsd_run 2>/dev/null || true)}"
+_GSD_SEED="$(command -v gsd_run 2>/dev/null || true)"
+case "$_GSD_SEED" in /*|[A-Za-z]:*) ;; *) _GSD_SEED="" ;; esac # a gsd_run shell function prints its bare name: not a path
 if [ -n "$_GSD_SEED" ]; then
   _GSD_SRC="$_GSD_SEED"
   while [ -h "$_GSD_SRC" ]; do
@@ -42,12 +40,15 @@ if [ -n "$_GSD_SEED" ]; then
   _GSD_BINDIR="$(cd -P "$(dirname "$_GSD_SRC")" 2>/dev/null && pwd || true)"
   API_COVERAGE_BIN="${_GSD_BINDIR:+$_GSD_BINDIR/lib/api-coverage.cjs}"
 fi
-API_COVERAGE_JSON=$(printf '%s' "$SCOPE" | node "$API_COVERAGE_BIN" --json 2>/dev/null) || true
+API_COVERAGE_JSON=""
+if [ -n "$API_COVERAGE_BIN" ]; then
+  API_COVERAGE_JSON=$(printf '%s' "$SCOPE" | node "$API_COVERAGE_BIN" --json 2>/dev/null) || true
+fi
 if [ -z "$API_COVERAGE_JSON" ]; then
   if [ -n "$API_COVERAGE_BIN" ]; then
     _GSD_WHY="$API_COVERAGE_BIN not found or failed to start"
   else
-    _GSD_WHY="no gsd-tools.cjs reachable in this shell"
+    _GSD_WHY="no gsd_run launcher reachable in this shell"
   fi
   printf 'ERROR: api-coverage detector did not run (%s) — report this to the user before planning; it is not a "no API integration" verdict.\n' "$_GSD_WHY" >&2
   API_COVERAGE_JSON='{"skipped":true,"reason":"probe_unavailable"}'
@@ -172,7 +173,7 @@ The trigger vocabulary is a curated, additive-only set in
 for a project, override at the call site:
 
 ```bash
-printf '%s' "$SCOPE" | node "$API_COVERAGE_BIN" --json \
+[ -n "$API_COVERAGE_BIN" ] && printf '%s' "$SCOPE" | node "$API_COVERAGE_BIN" --json \
   --verbs integrate,wrap,connect,embed --nouns api,sdk,rest,grpc,webhook,plugin
 ```
 

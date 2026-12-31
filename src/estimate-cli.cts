@@ -19,6 +19,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformWriteInPlaceSync } from './shell-command-projection.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -34,9 +35,16 @@ import configValueResolver = require('./config-value-resolver.cjs');
 import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { output, error, ERROR_REASON } = io;
+
+/** The flags of `estimate-check`; `args` is what follows the verb. */
+function readEstimateCheck(args: string[]) {
+  return cliSurface.readVerbArgs(['estimate-check', ...args], 'estimate-check', error, 1).flags;
+}
 const { planningDir } = planningWorkspace;
 const { CONFIG_DEFAULTS } = configLoader;
 const { resolveConfigValue } = configValueResolver;
@@ -138,15 +146,14 @@ export function readCalibrationSamples(ctx: ProjectContext): ReturnType<typeof e
  * caller must make the same assertion explicitly rather than inherit a guess.
  */
 export function parseTokensFlag(args: string[]): number {
-  const idx = args.indexOf('--tokens');
-  if (idx === -1) {
+  const value = readEstimateCheck(args).tokens as string | null;
+  if (value === null) {
     error('Usage: estimate-check --tokens <positive integer> [--calibrated]', ERROR_REASON.USAGE);
   }
 
-  const value = args[idx + 1];
-  if (value === undefined || value.startsWith('--') || !/^[0-9]+$/.test(value)) {
+  if (!/^[0-9]+$/.test(value as string)) {
     error(
-      `Invalid --tokens ${JSON.stringify(value ?? '')}. Must be a positive integer (token count).`,
+      `Invalid --tokens ${JSON.stringify(value)}. Must be a positive integer (token count).`,
       ERROR_REASON.USAGE,
     );
   }
@@ -171,8 +178,8 @@ export function parseTokensFlag(args: string[]): number {
  */
 export function cmdEstimateCheck(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdEstimateCheck');
+  const preCalibrated = readEstimateCheck(args).calibrated as boolean;
   const inputTokens = parseTokensFlag(args);
-  const preCalibrated = args.includes('--calibrated');
   const budget = readSmartZoneBudget(ctx);
   const calibration = estimation.computeCalibration(readCalibrationSamples(ctx));
   // `--calibrated` says the caller already applied the factor. Without it we
@@ -347,7 +354,7 @@ export function cmdEstimateCalibrate(ctx: ProjectContext, _args: string[], raw: 
     // calibration instead of surfacing.
     const tmp = `${target}.tmp-${String(process.pid)}`;
     try {
-      fs.writeFileSync(tmp, estimation.renderCalibrationDocument(samples), 'utf-8');
+      platformWriteInPlaceSync(tmp, estimation.renderCalibrationDocument(samples), 'utf-8');
       renameWithRetry(tmp, target);
     } catch (err) {
       // Never leave the temp behind for a later run to trip over.

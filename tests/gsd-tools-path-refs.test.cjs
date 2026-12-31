@@ -43,14 +43,14 @@ describe('command files: gsd-tools path references (#1766)', () => {
       'Violations:\n' + violations.join('\n'));
   });
 
-  test('workstreams.md documents the supported gsd-tools query binary', () => {
+  test('workstreams.md runs the workstream verbs through the launcher (#7875)', () => {
     const content = fs.readFileSync(
       path.join(COMMANDS_DIR, 'workstreams.md'), 'utf-8'
     );
 
     assert.ok(
-      /gsd-tools query workstream\.list/.test(content),
-      'workstreams.md should document gsd-tools query workstream.list'
+      /gsd_run query workstream\.list/.test(content),
+      'workstreams.md should run gsd_run query workstream.list'
     );
   });
 });
@@ -322,8 +322,15 @@ describe('formatGsdSlash — registry-parity: prefix and casing are a pure funct
           `$gsd-${TOKEN_MIXED.toLowerCase()}`,
           `[${id}] shell-var must lowercase the token`,
         );
+      } else if (style === 'skill-slash') {
+        // #6054: skill-slash runtimes (kimi, pi) invoke a command as a skill
+        assert.strictEqual(
+          result,
+          `/skill:gsd-${TOKEN_MIXED}`,
+          `[${id}] skill-slash must emit /skill:gsd- and preserve token case`,
+        );
       } else {
-        // slash-hyphen (or any other non-shell-var value) must emit /gsd-<token>
+        // slash-hyphen (or any other value) must emit /gsd-<token>
         // with case preserved (no lowercasing)
         assert.ok(
           result.startsWith('/gsd-'),

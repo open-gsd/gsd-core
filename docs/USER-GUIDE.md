@@ -638,7 +638,7 @@ When a workflow fails in a non-obvious way, run `/gsd-forensics` to generate a d
 
 ### Pre-populated Permissions (Claude Code)
 
-The installer pre-populates `settings.json` with GSD's `.planning/` and `STATE.md` read/edit permissions, merged non-destructively. The unscoped `npx gsd-core` rule is retired (#5054) and secret-file protection moved from deny rules to a hook (#4221). The details are in [Installer permissions](explanation/installer-permissions.md).
+The installer pre-populates `settings.json` with GSD's `.planning/` and `STATE.md` read/edit permissions, merged non-destructively. It also allows `Bash(gsd_run *)`. No rule allows `gsd_exec`, so Claude Code asks you before a command that runs a program. `gsd_run` writes only where GSD writes. Use `gsd_exec` to write a different path. The unscoped `npx gsd-core` rule is retired (#5054) and secret-file protection moved from deny rules to a hook (#4221). The details are in [Installer permissions](explanation/installer-permissions.md).
 
 ### Executor Subagent Gets "Permission denied" on Bash Commands
 

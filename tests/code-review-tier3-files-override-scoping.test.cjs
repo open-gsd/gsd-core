@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * Regression coverage for #4460: code-review.md states (line 144) "Skip
  * SUMMARY/git scoping entirely when --files is provided." Tier 2 honors
@@ -122,7 +125,7 @@ async function runTier3(tmpDir, { filesOverride, seedReviewFiles }) {
   const script = [
     '#!/usr/bin/env bash',
     'set -uo pipefail',
-    // The workflow's own launcher defines gsd_run; the fixture points it at this checkout's CLI.
+    // In a session the launcher is on PATH; the fixture binds gsd_run to this checkout's CLI.
     `gsd_run() { node "${TOOLS_PATH}" "$@"; }`,
     `FILES_OVERRIDE="${filesOverride || ''}"`,
     seedInit,

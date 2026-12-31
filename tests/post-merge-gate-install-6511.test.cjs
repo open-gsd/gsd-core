@@ -4,6 +4,9 @@
 
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #6511: the post-merge build/test gate ran against the main checkout's pre-merge `node_modules`. After a wave
  * merged a plan that changed the lockfile, the build and tests failed on missing modules that describe the
@@ -117,7 +120,8 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
   };
   const run = (env = {}) => {
     const script = [
-      `gsd_run() { case "$1" in query) shift; node ${JSON.stringify(GSD_TOOLS)} query "$@";; run-with-timeout) shift 3; printf '%s\\n' "$3" >> ${JSON.stringify(calls)}; return "\${FAKE_PM_EXIT:-0}";; esac; }`,
+      `gsd_run() { case "$1" in query) shift; node ${JSON.stringify(GSD_TOOLS)} query "$@";; esac; }`,
+      `gsd_exec() { case "$1" in run-with-timeout) shift 3; printf '%s\\n' "$3" >> ${JSON.stringify(calls)}; return "\${FAKE_PM_EXIT:-0}";; esac; }`,
       extractBlock(),
       'echo "reconcile-done"',
     ].join('\n');
@@ -227,7 +231,7 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
   // without borrowing an exit code, so a runner that exits 125 is still reported as the failure it is.
   const runTestGate = (runnerExit) => {
     const script = [
-      'gsd_run() { case "$1" in run-with-timeout) shift 3; "$@";; esac; }',
+      'gsd_exec() { case "$1" in run-with-timeout) shift 3; "$@";; esac; }',
       'TEST_GATE_TIMEOUT=600',
       `TEST_CMD='exit ${runnerExit}'`,
       extractBlock('test-gate-run'),
