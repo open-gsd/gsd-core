@@ -251,3 +251,109 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     assert.equal(h.read(linked, 'ran.txt').trim(), 'main');
   });
 });
+
+// Each candidate is judged by its real path, whatever its source and whatever checkout the shell is in.
+describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => {
+  /** A stand-in fallow in `dir` that writes `name` into ran.txt of the folder that it runs in. */
+  function program(dir, name) {
+    const file = h.write(dir, 'fallow', `#!/bin/sh\necho ${name} > ran.txt\necho '${JSON.stringify(reportOf())}'\n`);
+    fs.chmodSync(file, 0o755);
+    return file;
+  }
+  const bin = (at) => path.join(at, 'node_modules', '.bin');
+  const temp = (t) => {
+    const dir = createTempDir('gsd-7878-fallow-');
+    t.after(() => cleanup(dir));
+    return dir;
+  };
+  /** A PATH without any fallow of the machine. */
+  const cleanPath = (t) => {
+    const { path: PATH, nodeBinDir } = isolatedPath({ without: ['fallow'] });
+    t.after(() => cleanup(nodeBinDir));
+    return PATH;
+  };
+  const withFirst = (PATH, ...dirs) => [...dirs, PATH].join(path.delimiter);
+  /** The shell is in `shellDir`; the block runs there and fallow writes ran.txt there. */
+  const assertRuns = (shellDir, PATH, name) => {
+    const { res, all } = findings(shellDir, 'bash', '2', { PATH });
+    assert.equal(res.exitCode, 0, all);
+    assert.equal(h.read(shellDir, 'ran.txt').trim(), name);
+    fs.unlinkSync(path.join(shellDir, 'ran.txt'));
+    return all;
+  };
+  const assertRefused = (shellDir, PATH) => {
+    const { res, all } = findings(shellDir, 'bash', '2', { PATH });
+    assert.notEqual(res.exitCode, 0, all);
+    assert.ok(all.includes('Error: fallow is enabled but no binary was found.'), all);
+    assert.equal(h.exists(shellDir, 'ran.txt'), false, 'a refused program ran');
+    return all;
+  };
+
+  test('with a bare main checkout, no program of a worktree runs', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const parent = temp(t);
+    const bare = path.join(parent, 'bare.git');
+    h.git(root, 'clone', '-q', '--bare', root, bare);
+    const [one, two] = ['one', 'two'].map((name) => {
+      const at = path.join(parent, name);
+      h.git(bare, 'worktree', 'add', '-q', at, '-b', name);
+      return at;
+    });
+    program(bin(one), 'one');
+    program(path.join(two, 'tools'), 'two');
+    const PATH = withFirst(cleanPath(t), path.join(two, 'tools'));
+    assertRefused(one, PATH);
+    const outside = temp(t);
+    program(outside, 'outside');
+    assertRuns(one, withFirst(PATH, outside), 'outside');
+  });
+
+  test('a workspace with sub-repos in a linked worktree takes the program of the main checkout', (t) => {
+    const { root } = h.project(t, { config: { ...FALLOW_ON, planning: { sub_repos: ['app'] } } });
+    h.write(root, '.gitignore', 'app/\nnode_modules/\n');
+    h.commit(root, 'chore: ignore');
+    const linked = path.join(temp(t), 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    const app = path.join(linked, 'app');
+    h.write(app, 'src/x.js', 'x\n');
+    h.git(app, 'init', '-q');
+    h.commit(app, 'feat: x');
+    program(bin(linked), 'linked');
+    const PATH = cleanPath(t);
+    assertRefused(app, PATH);
+    program(bin(root), 'main');
+    assertRuns(app, PATH, 'main');
+  });
+
+  test('a PATH entry of another worktree, or a link into one, is refused', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const other = path.join(temp(t), 'other');
+    h.git(root, 'worktree', 'add', '-q', other, '-b', 'other');
+    const tools = path.join(other, 'tools');
+    program(tools, 'other');
+    const PATH = cleanPath(t);
+    assertRefused(root, withFirst(PATH, tools));
+    const links = temp(t);
+    fs.symlinkSync(path.join(tools, 'fallow'), path.join(links, 'fallow'));
+    assertRefused(root, withFirst(PATH, links));
+    const outside = temp(t);
+    program(outside, 'outside');
+    assertRuns(root, withFirst(PATH, tools, links, outside), 'outside');
+  });
+
+  test('when git cannot list the checkouts, only a program outside the project runs, and that is said', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const PATH = cleanPath(t);
+    const git = (process.env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, 'git')).find((file) => fs.existsSync(file));
+    const fake = temp(t);
+    h.write(fake, 'git', `#!/bin/sh\nfor word in "$@"; do [ "$word" = worktree ] && exit 1; done\nexec '${git}' "$@"\n`);
+    fs.chmodSync(path.join(fake, 'git'), 0o755);
+    program(bin(root), 'project');
+    const said = assertRefused(root, withFirst(PATH, fake));
+    assert.ok(said.includes('git could not list the checkouts'), said);
+    const outside = temp(t);
+    program(outside, 'outside');
+    const ran = assertRuns(root, withFirst(PATH, fake, outside), 'outside');
+    assert.ok(ran.includes('git could not list the checkouts'), ran);
+  });
+});

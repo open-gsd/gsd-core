@@ -108,6 +108,15 @@ const startRefused = (root, text, workflow = 'code-review') => {
 const values = (root, run) => ok(root, ['run', 'get', '--run', run]).json.values;
 const verb = (root, name, run, ...rest) => ok(root, ['query', name, '--run', run, ...rest]).json;
 
+const recordFile = (root, run) => path.join(root, '.planning', 'runs', `${run}.json`);
+/** The state of a run record. */
+const stateOf = (root, run) => JSON.parse(fs.readFileSync(recordFile(root, run), 'utf-8')).state ?? {};
+/** Writes fields of the state into the record, for a state that a session reaches only when it is cut off. */
+function setState(root, run, fields) {
+  const record = JSON.parse(fs.readFileSync(recordFile(root, run), 'utf-8'));
+  fs.writeFileSync(recordFile(root, run), JSON.stringify({ ...record, state: { ...record.state, ...fields } }));
+}
+
 /** Every bash block of a shipped workflow or step file, in order. */
 function blocksOf(relative) {
   const lines = splitLines(fs.readFileSync(path.join(WORKFLOWS, relative), 'utf-8'));
@@ -138,5 +147,5 @@ function shell(source, cwd, { interpreter = 'bash', env = {}, preamble = LAUNCHE
 module.exports = {
   ROOT, WORKFLOWS, SHELLS, BASH_SKIP, PHASE_DIR, LAUNCHER,
   write, read, exists, git, commit, lastSubject, filesOfHead, envOf, project,
-  cli, ok, start, startRefused, values, verb, blocksOf, block, fill, shell,
+  cli, ok, start, startRefused, values, verb, stateOf, setState, blocksOf, block, fill, shell,
 };

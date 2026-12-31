@@ -18,10 +18,14 @@ const review = (status) => ['---', 'phase: 02-b', `status: ${status}`, 'depth: s
 const report = (status = 'all_fixed') => ['---', 'phase: 02-b', ...(status ? [`status: ${status}`] : []), 'findings_in_scope: 1', 'fixed: 1', 'skipped: 0', 'iteration: 1', '---', ''].join('\n');
 const REPORTS = { valid: report(), malformed: report(null), missing: null };
 
-function fixture(t, { text = '2', config = DOCS, workstream = null } = {}) {
+/** The state of a fix whose loop has ended, so that review.fix-finish has a fix to finish. */
+const ENDED = { loop: { iteration: 1, waiting: 'done', files: ['src/a.js'] }, owed: { stopped: null, report: false } };
+
+function fixture(t, { text = '2', config = DOCS, workstream = null, state = ENDED } = {}) {
   const { root, phase } = h.project(t, { config, workstream });
   const paths = { review: `${phase}/02-REVIEW.md`, fix: `${phase}/02-REVIEW-FIX.md` };
   const { run } = h.start(root, text);
+  if (state !== null) h.setState(root, run, state);
   return { root, phase, run, paths, call: (name, ...rest) => h.verb(root, name, run, ...rest) };
 }
 const said = (answer) => answer.messages.join('\n');
@@ -440,8 +444,9 @@ describe('#7878: a review report that is a link', () => {
   test('a link that the re-review or the fix left is refused too', (t) => {
     if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
     for (const after of ['review', 'fix']) {
-      const f = fixture(t, { text: '2 --fix --auto' });
+      const f = fixture(t, { text: '2 --fix --auto', state: null });
       h.write(f.root, f.paths.review, review('issues_found'));
+      f.call('review.fix-start');
       h.write(f.root, f.paths.fix, report());
       f.call('review.fix-loop');
       if (after === 'fix') {

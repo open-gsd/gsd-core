@@ -559,6 +559,58 @@ describe('#7878: one name and one rule for each file', () => {
     }
   });
 
+  test('each filtered planning file is named', (t) => {
+    const { root } = h.project(t);
+    const scope = scopeOf(root, '2 --files src/a.js,.planning/ROADMAP.md,.planning/STATE.md');
+    const at = scope.messages.indexOf('Filtered 2 planning files from review scope:');
+    assert.deepEqual(scope.messages.slice(at + 1, at + 3), ['  - .planning/ROADMAP.md', '  - .planning/STATE.md'], messagesOf(scope));
+  });
+
+  test('a source file that a link leads into .planning stays in the scope', (t) => {
+    const { root } = h.project(t);
+    h.write(root, '.planning/lib/evil.js', 'x\n');
+    fs.symlinkSync(path.join(root, '.planning', 'lib'), path.join(root, 'src', 'lib'), 'junction');
+    const scope = scopeOf(root, '2 --files src/lib/evil.js');
+    assert.equal(scope.files.length, 1, messagesOf(scope));
+    assert.ok(scope.files[0].endsWith('/evil.js'), scope.files[0]);
+  });
+
+  test('a file of a .planning that is a link to a folder outside is a planning file', (t) => {
+    const outside = createTempDir('gsd-7878-planning-');
+    t.after(() => cleanup(outside));
+    const { root } = h.project(t);
+    h.write(root, '.planning/notes.md', 'n\n');
+    fs.renameSync(path.join(root, '.planning'), path.join(outside, 'planning'));
+    fs.symlinkSync(path.join(outside, 'planning'), path.join(root, '.planning'), 'junction');
+    h.commit(root, 'chore: planning is elsewhere');
+    const scope = scopeOf(root, '2 --files src/a.js,.planning/notes.md');
+    assert.deepEqual(scope.files, ['src/a.js'], messagesOf(scope));
+    assert.ok(scope.messages.includes('  - .planning/notes.md'), messagesOf(scope));
+    assert.ok(!messagesOf(scope).includes('outside repository'), messagesOf(scope));
+  });
+
+  test('from a linked worktree, a planning file of the main checkout is a planning file', (t) => {
+    const { root, phase } = h.project(t);
+    h.write(root, '.gitignore', '.planning/\n');
+    h.git(root, 'rm', '-r', '-q', '--cached', '.planning');
+    h.commit(root, 'chore: planning stays local');
+    const parent = createTempDir('gsd-7878-linked-');
+    t.after(() => cleanup(parent));
+    const linked = path.join(parent, 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    const roadmap = full(path.join(root, '.planning', 'ROADMAP.md'));
+    h.write(root, `${phase}/02-01-SUMMARY.md`, ['---', 'key-files:', '  created:', '    - src/a.js', `    - ${roadmap}`, '---', ''].join('\n'));
+    const scope = scopeOf(linked, '2');
+    assert.ok(!scope.files.some((file) => file.endsWith('ROADMAP.md')), messagesOf(scope));
+    assert.ok(scope.messages.includes(`  - ${roadmap}`), messagesOf(scope));
+  });
+
+  test('a name that starts with - is stored as a path, like one that starts with ~', (t) => {
+    const { root } = h.project(t, { sources: ['-x.js'], summary: null });
+    const scope = scopeOf(root, '2');
+    assert.deepEqual(scope.files, ['./-x.js'], messagesOf(scope));
+  });
+
   test('the answers that can end a run say whether a finish is owed', (t) => {
     const { root, phase } = h.project(t);
     h.write(root, `${phase}/02-REVIEW.md`, ['---', 'status: issues_found', 'files_reviewed_list:', '  - src/a.js', '---', '', '### CR-01: x', ''].join('\n'));

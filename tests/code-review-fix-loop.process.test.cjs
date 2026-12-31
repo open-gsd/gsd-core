@@ -555,34 +555,48 @@ describe('#7878: a fix that was started is finished', () => {
         if (w.loop?.waiting === 'fix') w.report = 'own';
         if (w.loop?.waiting === 'review') w.review += 1;
       };
-      /** `cut`: the session ends between the stored state and the earlier report that is put back. */
+      // `open`: a finish was begun and has no end. A new pass or the end of the run also closes it.
+      let open = false;
+      /** `cut`: the session ends between the stored state and the end of the finish. */
       const finishFix = (failed, cut) => {
         if (w.loop === null && w.owed === null && w.finished === null) return;
-        if (w.finished?.said) return;
+        if (w.finished !== null && w.owed === null) return;
         const plan = finishPlan(w.loop, w.owed, w.finished, facts(), failed);
         if (!plan.failed && plan.stopped === null && plan.report) assert.equal(w.report, 'own', 'success names a report of another pass');
-        Object.assign(w, { loop: plan.loop, owed: null, finished: { stopped: plan.stopped, report: plan.report, failed: plan.failed, said: false } });
+        Object.assign(w, {
+          loop: plan.loop,
+          owed: { stopped: plan.stopped, report: plan.report },
+          finished: { stopped: plan.stopped, report: plan.report, failed: plan.failed },
+        });
+        open = true;
         if (cut) return;
         if (plan.report) w.previous = false;
         else if (w.previous) Object.assign(w, { report: 'earlier', previous: false });
-        w.finished.said = true;
+        w.owed = null;
+        open = false;
       };
       for (const op of sequence) {
         const owed = w.owed !== null;
         if (op === 'start') {
           const action = start();
           if (action !== 'ended') assert.notEqual(w.owed, null, `${action} is answered without an owed finish`);
+          if (w.finished === null) open = false;
         }
         if (op === 'agent') agent();
         if (op === 'after-fix' && w.loop) advance('fix');
         if (op === 'after-review' && w.loop) advance('review');
         if (op === 'new-review') {
-          const next = owedAfterReview(w.owed, w.loop, facts());
-          Object.assign(w, { owed: next, loop: null, finished: null, review: w.review + 1 });
+          // A finish that was begun is kept as it is.
+          if (w.finished === null || w.owed === null) Object.assign(w, { owed: owedAfterReview(w.owed, w.loop, facts()), finished: null });
+          Object.assign(w, { loop: null, review: w.review + 1 });
         }
-        if (op === 'run-end') Object.assign(w, { loop: null, owed: null, finished: null });
+        if (op === 'run-end') {
+          Object.assign(w, { loop: null, owed: null, finished: null });
+          open = false;
+        }
         if (op.startsWith('finish')) finishFix(op === 'finish-failed', op === 'finish-cut');
         else if (owed && op !== 'run-end') assert.notEqual(w.owed, null, `${op} dropped the owed finish`);
+        if (open) assert.ok(w.owed !== null && w.finished !== null, `after ${op} a finish without its end is not owed`);
       }
       // A resumed run goes on until the loop has ended: a few steps, then its one finish.
       for (let steps = 0; w.owed !== null; steps += 1) {
@@ -592,4 +606,135 @@ describe('#7878: a fix that was started is finished', () => {
       }
     }));
   });
+
+  test('a second finish makes no commit, and --agent-failed does not turn it into a failed one', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    f.fixStart();
+    f.fixer();
+    const first = finish(f);
+    h.write(f.root, f.paths.fix, `${fixReport(2)}an edit of the user\n`);
+    const head = h.lastSubject(f.root);
+    const commits = h.git(f.root, 'rev-list', '--count', 'HEAD');
+    assert.equal(finish(f, '--agent-failed'), first);
+    assert.deepEqual([h.lastSubject(f.root), h.git(f.root, 'rev-list', '--count', 'HEAD')], [head, commits]);
+  });
+
+  test('after a failed fixer with an earlier report, each finish says where that report is', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    earlierReport(f);
+    f.fixStart();
+    const first = finish(f, '--agent-failed');
+    assert.ok(first.includes('is from an earlier run'), first);
+    assert.equal(finish(f), first);
+  });
+
+  // The session ended between the first and the last store of a finish.
+  test('a finish that was begun stays owed through a new review, and the next finish commits the report', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    f.fixStart();
+    f.fixer();
+    h.setState(f.root, f.run, {
+      loop: { iteration: 1, waiting: 'done', files: ['src/a.js'] },
+      owed: { stopped: null, report: true },
+      finished: { stopped: null, report: true, failed: false },
+    });
+    assert.equal(h.verb(f.root, 'review.start', f.run).finish_owed, true);
+    f.reviewer('clean');
+    assert.equal(f.fixStart().action, 'ended');
+    assert.ok(finish(f).includes('Code Review Fix Complete'));
+    assert.equal(h.git(f.root, 'status', '--porcelain', '--', f.paths.fix).trim(), '');
+    assert.equal(h.verb(f.root, 'review.start', f.run).finish_owed, false);
+  });
+
+  test('a folder at the name of the carried file is named before the finish stores anything', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    f.fixStart();
+    f.fixer();
+    fs.mkdirSync(path.join(f.root, `${f.phase}/02-REVIEW-CARRIED.md`), { recursive: true });
+    const before = h.stateOf(f.root, f.run);
+    const result = h.cli(f.root, ['query', 'review.fix-finish', '--run', f.run]);
+    assert.notEqual(result.exitCode, 0, result.text);
+    assert.ok(`${result.text}${result.stderr}`.includes('02-REVIEW-CARRIED.md is a folder. Remove it and run again.'), result.stderr);
+    assert.deepEqual(h.stateOf(f.root, f.run), before);
+  });
+});
+
+// The table of src/review-run.cts: each state of the fix with each verb.
+describe('#7878: the state table of the fix', () => {
+  const files = ['src/a.js', 'src/b.js'];
+  const loop = (waiting, iteration = 1) => ({ iteration, waiting, files });
+  const owed = { stopped: null, report: false };
+  const finished = { stopped: null, report: false, failed: false };
+  const failed = { ...finished, failed: true };
+  const STATES = {
+    none: {},
+    unmoved: { loop: { ...loop('fix'), unmoved: true } },
+    fix: { loop: loop('fix'), owed },
+    review: { loop: loop('review', 2), owed },
+    done: { loop: loop('done'), owed },
+    replaced: { owed },
+    finishing: { loop: loop('done'), owed, finished },
+    'finishing, failed': { owed, finished: failed },
+    finished: { loop: loop('done'), finished },
+    failed: { finished: failed },
+  };
+  const nameOf = (state) => {
+    if (state.loop?.unmoved) return 'unmoved';
+    if (state.finished) {
+      if (state.owed) return state.finished.failed ? 'finishing, failed' : 'finishing';
+      return state.finished.failed ? 'failed' : 'finished';
+    }
+    if (state.loop) return state.loop.waiting;
+    return state.owed ? 'replaced' : 'none';
+  };
+  // For each state the answer and the state after review.start, fix-start, fix-loop and fix-finish. An answer is the
+  // `action` of the verb, `no fix` (nothing to do, nothing changed) or `refused`.
+  const TABLE = {
+    none: ['none', ['fix', 'fix'], ['no fix', 'none'], ['no fix', 'none']],
+    unmoved: ['none', ['fix', 'fix'], ['refused', 'unmoved'], ['refused', 'unmoved']],
+    fix: ['replaced', ['fix', 'fix'], ['done', 'done'], ['said', 'finished']],
+    review: ['replaced', ['review', 'review'], ['review', 'review'], ['said', 'finished']],
+    done: ['replaced', ['ended', 'done'], ['done', 'done'], ['said', 'finished']],
+    replaced: ['replaced', ['fix', 'fix'], ['refused', 'replaced'], ['said', 'finished']],
+    finishing: ['finishing', ['ended', 'finishing'], ['done', 'finishing'], ['said', 'finished']],
+    'finishing, failed': ['finishing, failed', ['fix', 'fix'], ['refused', 'finishing, failed'], ['said', 'failed']],
+    finished: ['none', ['ended', 'finished'], ['done', 'finished'], ['said', 'finished']],
+    failed: ['none', ['fix', 'fix'], ['refused', 'failed'], ['said', 'failed']],
+  };
+
+  const inState = (t, name) => {
+    const f = fixture(t);
+    if (name === 'review') h.write(f.root, `${f.phase}/02-REVIEW.iter2.md`, h.read(f.root, f.paths.review));
+    h.setState(f.root, f.run, STATES[name]);
+    assert.equal(nameOf(h.stateOf(f.root, f.run)), name, 'the fixture has the state under test');
+    return f;
+  };
+
+  for (const [name, [afterStart, ...rows]] of Object.entries(TABLE)) {
+    test(`${name}: review.start`, (t) => {
+      const f = inState(t, name);
+      h.verb(f.root, 'review.start', f.run);
+      assert.equal(nameOf(h.stateOf(f.root, f.run)), afterStart);
+    });
+    for (const [index, verb] of ['review.fix-start', 'review.fix-loop', 'review.fix-finish'].entries()) {
+      test(`${name}: ${verb}`, (t) => {
+        const f = inState(t, name);
+        const [answer, after] = rows[index];
+        const before = h.stateOf(f.root, f.run);
+        const result = h.cli(f.root, ['query', verb, '--run', f.run]);
+        const text = `${result.text}\n${result.stderr}`;
+        if (answer === 'refused') {
+          assert.notEqual(result.exitCode, 0, text);
+          assert.ok(text.includes('review.fix-start'), text);
+        } else {
+          assert.equal(result.exitCode, 0, text);
+          const said = result.json.message ?? result.json.messages.join('\n');
+          assert.equal(said.includes('No fix was started'), answer === 'no fix', said);
+          if (answer !== 'no fix' && answer !== 'said') assert.equal(result.json.action, answer, said);
+        }
+        assert.equal(nameOf(h.stateOf(f.root, f.run)), after);
+        if (answer === 'refused' || answer === 'no fix') assert.deepEqual(h.stateOf(f.root, f.run), before);
+      });
+    }
+  }
 });

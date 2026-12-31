@@ -253,6 +253,8 @@ describe('#7878: the entry of the review verbs', () => {
   test('a refused link keeps the carried findings for the repeat', { skip: process.platform === 'win32' ? platformSkip('a file link needs a privilege on Windows') : false }, (t) => {
     const f = fixture(t);
     const step = (...rest) => h.verb(f.root, 'review.fix-loop', f.run, ...rest);
+    h.verb(f.root, 'review.fix-start', f.run);
+    h.write(f.root, `${f.phase}/02-REVIEW-FIX.md`, REPORT);
     assert.equal(step().action, 'review');
     assert.equal(step('--after', 'review').action, 'fix');
     const carried = `${f.phase}/02-REVIEW-CARRIED.md`;

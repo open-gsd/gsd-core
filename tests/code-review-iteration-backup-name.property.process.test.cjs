@@ -26,6 +26,7 @@ function removed(t, names) {
   h.write(root, `${phase}/02-REVIEW.md`, '---\nstatus: clean\n---\n');
   const { run } = h.start(root, '2 --fix --auto');
   for (const name of names) h.write(root, `${phase}/${name}`, 'x');
+  h.setState(root, run, { loop: { iteration: 1, waiting: 'done', files: [] }, owed: { stopped: null, report: false } });
   h.verb(root, 'review.fix-finish', run);
   return names.filter((name) => !fs.existsSync(path.join(root, phase, name))).sort();
 }

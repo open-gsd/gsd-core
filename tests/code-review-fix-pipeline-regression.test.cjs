@@ -32,6 +32,13 @@ describe('#3861 — the ledger reads the iteration backups before review.fix-fin
     const before = lines.slice(0, recordAt).filter((line) => line.startsWith('gsd_run query review.fix-finish'));
     assert.deepEqual(before, ['gsd_run query review.fix-finish --run {run} --agent-failed']);
   });
+
+  // The finishing call removes reports that the ledger reads, so no other workflow makes it.
+  test('code-review.md finishes an owed fix through step record_disposition of the fix workflow', () => {
+    const text = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md'), 'utf8');
+    assert.deepEqual(text.split(/\r?\n/).filter((line) => line.startsWith('gsd_run query review.fix-finish')), []);
+    assert.ok(text.includes('record_disposition'), 'the step is named');
+  });
 });
 
 describe('#5019 — --auto re-review keeps the external reviewer lane evidence', () => {

@@ -128,6 +128,22 @@ describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
     assert.equal(sha(/Base SHA: (\S+)/.exec(prompt)[1]), sha(scope.base));
   });
 
+  test('a lane gets the depth of the reviewer, which counts each file of the scope', (t) => {
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    const far = path.join(outside, 'far.js').replace(/\\/g, '/');
+    fs.writeFileSync(far, 'x\n');
+    // 50 files of the checkout and one outside: over the limit of a deep review only with the outside one.
+    const sources = Array.from({ length: 50 }, (_, i) => `src/f${String(i).padStart(2, '0')}.js`);
+    const { root } = h.project(t, { sources, summary: [...sources, far] });
+    const env = stubLane(root);
+    fs.writeFileSync(path.join(root, 'stub', 'codex'), '#!/bin/sh\ncat >"${0%/*}/prompt"\necho "## Review"\necho ok\n', { mode: 0o755 });
+    const { run } = h.start(root, '2 --codex --depth deep');
+    assert.equal(h.verb(root, 'review.scope', run).depth, 'standard');
+    h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    assert.ok(h.read(root, 'stub/prompt').includes('Review depth: standard'), h.read(root, 'stub/prompt'));
+  });
+
   // COMP-01: without a lane flag the step does nothing.
   test('without a lane flag no lane runs and nothing is printed (row 15)', (t) => {
     const { root } = h.project(t);
@@ -223,6 +239,7 @@ describe('#7878: the saved lane evidence in the later verbs', () => {
   test('review.fix-finish removes it', (t) => {
     for (const text of ['2 --fix', '2 --fix --auto']) {
       const f = seeded(t, text);
+      assert.equal(f.call('review.fix-start').exitCode, 0);
       const res = f.call('review.fix-finish');
       assert.equal(res.exitCode, 0, res.stderr);
       gone(f, text);
