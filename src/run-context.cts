@@ -972,9 +972,12 @@ function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
   const body = stripConfiguredProjectCodePrefix(phase, projectCodeOf(ctx, record.workstream));
   if (isCustomPhaseId(body)) return body;
   const resolution = resolveOfRun(ctx, record.workstream, phase);
-  const number = resolution.status === 'directory' ? (resolution.phase as { phase_number?: string } | null)?.phase_number : undefined;
-  return normalizePhaseName(number ?? body);
+  return normalizePhaseName((resolution.status === 'directory' ? phaseNumberOf(resolution) : undefined) ?? body);
 }
+
+/** The phase number that a resolution gives. */
+const phaseNumberOf = (resolution: { phase?: unknown }): string | undefined =>
+  (resolution.phase as { phase_number?: string } | null | undefined)?.phase_number;
 
 /**
  * The phase part of a file name of the phase: the `padded_phase` of `init`, from the same number (#7878). Empty where
@@ -983,7 +986,7 @@ function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
 function phaseFilePrefix(ctx: ProjectContext, record: RunRecord): string {
   const phase = phaseOf(record);
   if (phase === '') return '';
-  const number = (resolveOfRun(ctx, record.workstream, phase).phase as { phase_number?: string } | null)?.phase_number;
+  const number = phaseNumberOf(resolveOfRun(ctx, record.workstream, phase));
   return number ? normalizePhaseName(number) : '';
 }
 
@@ -1376,4 +1379,5 @@ export = {
   endRun,
   resumeCommand,
   substituteRunRefs,
+  isDirectory,
 };

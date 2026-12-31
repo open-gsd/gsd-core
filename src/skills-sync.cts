@@ -17,6 +17,7 @@ import { PACKAGE_NAME } from './package-identity.cjs';
 import { type ProjectContext } from './project-context.cjs';
 
 const { output, error, ERROR_REASON } = io;
+const { isDirectory } = runContext;
 
 /** Runtimes of the registry without a skills folder, so `--to all` does not name them (#2103). */
 const NO_SKILLS_FOLDER = new Set(['vscode']);
@@ -29,10 +30,6 @@ function allRuntimes(): string[] {
 }
 
 const RUNTIME_ID = /^[a-z0-9][a-z0-9-]*$/;
-
-const isDirectory = (file: string): boolean => {
-  try { return fs.statSync(file).isDirectory(); } catch { return false; }
-};
 
 /** The refusal of #3025, word for word. */
 function refusal(from: string, to: string): string {

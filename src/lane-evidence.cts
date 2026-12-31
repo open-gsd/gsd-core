@@ -31,7 +31,8 @@ export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 // The header only; the block is the rest of the file.
 const STATE_RE = /^([A-Za-z0-9]{6})\n(auto|once)\n/;
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
-const LANES = 'gsd-review-lanes-';
+/** The name of a folder of the lanes, before its random part. */
+export const LANE_DIR_PREFIX = 'gsd-review-lanes-';
 
 export const defaultTmp = (): string => process.env.TMPDIR || (process.platform === 'win32' ? os.tmpdir() : '/tmp');
 
@@ -44,7 +45,7 @@ const ownedByCurrentUser = (st: fs.Stats): boolean => process.platform === 'win3
 
 /** The lane dir `suffix` names under tmpDir, or null unless it is a real directory we own. */
 function ownedLaneDir(tmpDir: string, suffix: string): string | null {
-  const dir = path.join(tmpDir, LANES + suffix);
+  const dir = path.join(tmpDir, LANE_DIR_PREFIX + suffix);
   try {
     const st = fs.lstatSync(dir);
     return st.isDirectory() && ownedByCurrentUser(st) ? dir : null;

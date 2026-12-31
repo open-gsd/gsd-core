@@ -38,7 +38,8 @@ import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 const { scanPhasePlans } = planScan;
-import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp } from './lane-evidence.cjs';
+const { isDirectory } = runContext;
+import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp, LANE_DIR_PREFIX } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { type ProjectContext } from './project-context.cjs';
 
@@ -267,7 +268,7 @@ function enter(run: RunRef, needs: Needs): Run {
     ...run,
     phaseDir,
     config,
-    fields: needs.init ? initFields(run) : {},
+    fields: needs.init ? initFields(ctx, run.phase, run.fix) : {},
     fallow: needs.fallow ? init.detectFallowConfig(ctx) : null,
   };
 }
@@ -331,9 +332,6 @@ const isFile = (file: string): boolean => {
 const readText = (file: string): string | null => {
   try { return isFile(file) ? fs.readFileSync(file, 'utf8') : null; } catch { return null; }
 };
-const isDirectory = (file: string): boolean => {
-  try { return fs.statSync(file).isDirectory(); } catch { return false; }
-};
 const isLink = (file: string): boolean => {
   try { return fs.lstatSync(file).isSymbolicLink(); } catch { return false; }
 };
@@ -368,10 +366,11 @@ function configValue(ctx: ProjectContext, key: string, fallback?: string): unkno
 
 const linkMessage = (file: string): string => `${printableArg(file)} is a link. Remove the link and run again.`;
 
+const captured = (call: () => void): string => resolveAtFileOutput(captureStdoutMaybeSync(call) as string);
+
 /** The fields of `init.code-review` for this run. */
-function initFields(run: RunRef): Record<string, unknown> {
-  const text = captureStdoutMaybeSync(() => init.cmdInitCodeReview(run.ctx, run.phase, false, { fix: run.fix })) as string;
-  return JSON.parse(resolveAtFileOutput(text)) as Record<string, unknown>;
+function initFields(ctx: ProjectContext, phase: string, fix: boolean): Record<string, unknown> {
+  return JSON.parse(captured(() => init.cmdInitCodeReview(ctx, phase, false, { fix }))) as Record<string, unknown>;
 }
 
 interface Commit { state: 'committed' | 'nothing' | 'skipped' | 'failed'; detail: string }
@@ -433,8 +432,7 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
 function cmdInitCodeReviewRun(ctx: ProjectContext, id: string, raw: boolean): void {
   const record = codeReviewRecord(ctx, id, 'init code-review');
   const phase = String(record.values['phase'] ?? '');
-  const captured = (call: () => void): string => resolveAtFileOutput(captureStdoutMaybeSync(call) as string);
-  const fields = JSON.parse(captured(() => init.cmdInitCodeReview(ctx, phase, false, { fix: record.values['fix'] === true }))) as Record<string, unknown>;
+  const fields = initFields(ctx, phase, record.values['fix'] === true);
   for (const role of ['reviewer', 'fixer']) {
     fields[`agent_skills_${role}`] = captured(() => init.cmdAgentSkills(ctx, `gsd-code-${role}`, false, false, false));
     fields[`${role}_model`] = captured(() => commands.cmdResolveModel(ctx, `gsd-code-${role}`, true));
@@ -761,7 +759,7 @@ function laneInputs(ctx: ProjectContext, id: string): LaneInputs | null {
   assertWriteAllowed('scratch', tmp, process.cwd());
   return {
     repoRoot: ctx.worktreeRoot || ctx.projectRoot,
-    runDir: fs.mkdtempSync(path.join(tmp, 'gsd-review-lanes-')),
+    runDir: fs.mkdtempSync(path.join(tmp, LANE_DIR_PREFIX)),
     explicit: run.reviewers.join(','),
     depth,
     baseSha: base,
