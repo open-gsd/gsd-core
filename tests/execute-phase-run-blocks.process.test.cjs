@@ -276,7 +276,9 @@ describe('#7879: a heredoc that takes pasted text', () => {
 
   // Generated text too: test paths and a predicate of a capability.
   test('each GSD_ end word of the changed files is new for each call', () => {
-    for (const [file, name] of [[step('regression-gate'), 'GSD_REGRESSION_FILES'], [path.join(WORKFLOWS, 'verify-work.md'), 'GSD_PREDICATE']]) {
+    const plan = (name) => path.join(WORKFLOWS, 'plan-phase', 'steps', `${name}.md`);
+    for (const [file, name] of [[step('regression-gate'), 'GSD_REGRESSION_FILES'], [path.join(WORKFLOWS, 'verify-work.md'), 'GSD_PREDICATE'],
+      [path.join(WORKFLOWS, 'ship.md'), 'GSD_PREDICATE'], [plan('plan-post-gates'), 'GSD_PREDICATE'], [plan('plan-pre-dispatch'), 'GSD_PREDICATE']]) {
       const words = fences(file).flatMap(({ lines }) => lines.map(({ text }) => /<<\s*'(GSD_[^']+)'/.exec(text)?.[1]).filter(Boolean));
       assert.ok(words.some((w) => w.startsWith(name)), path.basename(file));
       assert.deepEqual(words.filter((w) => !w.includes('{random}')), [], path.basename(file));
@@ -455,5 +457,18 @@ describe('#7879: the settings block of the cross-AI step', { skip: skipUnless('b
     const file = (name) => fs.readFileSync(lines.find((line) => line.startsWith(`${name}=`)).slice(name.length + 1), 'utf-8');
     assert.equal(file('command_file'), 'agent -p\ncommand_file=/etc/passwd');
     assert.equal(file('timeout_file'), '300');
+  });
+});
+
+// A finished plan can have any file name, so each list of plan ids that is pasted as shell words says their form.
+describe('#7879: a pasted list of plan ids', () => {
+  const RULE = 'each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop';
+  test('each file that pastes one states the same rule', () => {
+    for (const file of [HOST, step('post-wave-requirements'), step('executor-isolation-dispatch')]) {
+      const text = fs.readFileSync(file, 'utf-8');
+      const names = [...new Set([...text.matchAll(/(?:set --|for plan_id in) \{(\w+_plan_ids)\}/g)].map((m) => m[1]))];
+      assert.ok(names.length > 0, path.basename(file));
+      for (const name of names) assert.ok(text.includes(`\`{${name}}\`: ${RULE}`), `${path.basename(file)}: {${name}}`);
+    }
   });
 });

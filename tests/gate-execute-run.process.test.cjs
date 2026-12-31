@@ -592,3 +592,53 @@ describe('#7879: the disposition verb leaves a ledger it cannot use', () => {
     assert.deepEqual(fs.readFileSync(p.ledger), bytes);
   });
 });
+
+describe('#7879: a run takes a plan of the nested plans/ layout', () => {
+  const plan = 'plans/PLAN-01-setup.md';
+  const nested = (t) => {
+    const p = project(t, { plans: [] });
+    write(path.join(p.phaseDir, plan), '---\nwave: 1\n---\n# Plan\n');
+    commit(p.dir, 'chore: plan');
+    return { ...p, run: start(p.dir, p.phase).run };
+  };
+
+  test('the index, dispatch, isolation, safe resume, the probes and the prompt file take its id', (t) => {
+    const p = nested(t);
+    assert.equal(ok(p.dir, ['phase-plan-index', '1', '--run', p.run]).plans[0].id, plan);
+    ok(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', plan]);
+    const args = ['--run', p.run, '--plan', plan];
+    assert.equal(gate(p, ['plan-isolation', ...args]).block, false);
+    assert.equal(gate(p, ['safe-resume', ...args]).block, false);
+    assert.equal(gate(p, ['plan-completion', ...args]).state, 'open');
+    assert.equal(gate(p, ['plan-progress', ...args]).stalled, false);
+    const file = gate(p, ['executor-prompt', '--create', ...args]).prompt_file;
+    assert.equal(path.dirname(path.resolve(file)), path.join(fs.realpathSync.native(p.dir), '.claude'));
+    fs.writeFileSync(file, '<required_reading>\nx\n</required_reading>\nreport skipped_gitignored\n');
+    assert.equal(gate(p, ['executor-prompt', ...args]).block, false);
+  });
+
+  test('its commits are found by the plan number', (t) => {
+    const p = nested(t);
+    ok(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', plan]);
+    commit(p.dir, 'feat(01-01): half done');
+    assert.equal(gate(p, ['safe-resume', '--run', p.run, '--plan', plan]).block, true);
+  });
+
+  for (const id of ['plans/../x', 'other/PLAN-01.md', 'plans/a b.md', 'plans/x/y.md']) {
+    test(`${id} is not a plan id`, (t) => {
+      const p = nested(t);
+      assert.notEqual(cli(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', id]).exitCode, 0);
+    });
+  }
+
+  // A bare PLAN.md has no plan id, so no call of a run can name it.
+  test('a run refuses an open bare PLAN.md with the name to give it; a reader takes it', (t) => {
+    const p = project(t, { plans: [] });
+    write(path.join(p.phaseDir, 'PLAN.md'), '---\nwave: 1\n---\n# Plan\n');
+    const { run } = start(p.dir, p.phase);
+    const refused = cli(p.dir, ['phase-plan-index', '1', '--run', run]);
+    assert.notEqual(refused.exitCode, 0, refused.stdout);
+    assert.match(refused.stderr, /01-01-PLAN\.md/);
+    ok(p.dir, ['phase-plan-index', '1']);
+  });
+});
