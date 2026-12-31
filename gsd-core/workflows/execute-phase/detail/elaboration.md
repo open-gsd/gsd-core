@@ -69,7 +69,7 @@ executor skips them.
 3. Otherwise: check each plan's frontmatter for `cross_ai: true` AND verify config
    `workflow.cross_ai_execution` is `true`. Plans matching both conditions are marked for cross-AI.
 
-Run each of the three blocks in the same shell, so that step 3 reads the values.
+Each block can run in a new shell. The last two blocks put their value in a file and print its path, so that no config value is pasted into a command.
 
 ```bash
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the cross-AI settings were not read" >&2; exit 1; }
@@ -79,12 +79,16 @@ printf 'CROSS_AI_ENABLED=%s\n' "$CROSS_AI_ENABLED"
 
 ```bash
 CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw --run {run}) || exit
-printf 'CROSS_AI_CMD=%s\n' "$CROSS_AI_CMD"
+command_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-command.XXXXXX") || exit
+printf '%s' "$CROSS_AI_CMD" > "$command_file"
+printf 'CROSS_AI_CMD=%s\ncommand_file=%s\n' "$CROSS_AI_CMD" "$command_file"
 ```
 
 ```bash
 CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
-printf 'CROSS_AI_TIMEOUT=%s\n' "$CROSS_AI_TIMEOUT"
+timeout_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-timeout.XXXXXX") || exit
+printf '%s' "$CROSS_AI_TIMEOUT" > "$timeout_file"
+printf 'CROSS_AI_TIMEOUT=%s\ntimeout_file=%s\n' "$CROSS_AI_TIMEOUT" "$timeout_file"
 ```
 
 **If no plans are marked for cross-AI:** Skip to execute_waves.
@@ -98,7 +102,7 @@ printf 'CROSS_AI_TIMEOUT=%s\n' "$CROSS_AI_TIMEOUT"
    - Extract `<objective>` and `<tasks>` sections from the PLAN.md
    - Append PROJECT.md context (project name, description, tech stack)
    - Format as a self-contained execution prompt
-   - Write it with the Write tool to a temp file (never into shell code). Set `TASK_PROMPT_FILE` to its path
+   - Write it with the Write tool to a new file in the temporary folder (never into shell code). `{prompt_file}` is its path
 
 2. **Check for dirty working tree before execution:**
    ```bash
@@ -113,8 +117,10 @@ printf 'CROSS_AI_TIMEOUT=%s\n' "$CROSS_AI_TIMEOUT"
    command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no plan was run" >&2; exit 1; }
    CANDIDATE_SUMMARY=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-summary.XXXXXX")
    ERROR_LOG=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-errors.XXXXXX")
-   echo "CANDIDATE_SUMMARY=$CANDIDATE_SUMMARY ERROR_LOG=$ERROR_LOG"
-   TASK_PROMPT=$(cat "$TASK_PROMPT_FILE")
+   printf 'candidate_summary=%s\nerror_log=%s\n' "$CANDIDATE_SUMMARY" "$ERROR_LOG"
+   TASK_PROMPT=$(cat "{prompt_file}")
+   CROSS_AI_CMD=$(cat "{command_file}")
+   CROSS_AI_TIMEOUT=$(cat "{timeout_file}")
    EXIT_CODE=0
    echo "$TASK_PROMPT" | gsd_exec run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG" || EXIT_CODE=$?
    [ "$EXIT_CODE" -eq 0 ] || { echo "cross-AI command exit ${EXIT_CODE}; the step goes on to the evaluation" >&2; cat "$ERROR_LOG" >&2; }
@@ -124,7 +130,7 @@ printf 'CROSS_AI_TIMEOUT=%s\n' "$CROSS_AI_TIMEOUT"
 4. **Evaluate the result:**
 
    **Success (exit 0 + valid summary):**
-   - Read `$CANDIDATE_SUMMARY` and validate it contains meaningful content
+   - Read the `{candidate_summary}` file and validate it contains meaningful content
      (not empty, has at least a heading and description — a valid SUMMARY.md structure)
    - Write it as the plan's SUMMARY.md file
    - Update STATE.md plan status to complete
@@ -141,14 +147,18 @@ printf 'CROSS_AI_TIMEOUT=%s\n' "$CROSS_AI_TIMEOUT"
      - **abort** — stop execution entirely, preserve state for resume. In an inline run, read `execute-phase/steps/inline-run-end.md` at once.
 
    Then, once the summary and the errors have been read, remove this try's two files. On **retry** keep
-   `TASK_PROMPT_FILE` (step 3 reads it again):
+   the prompt file (step 3 reads it again):
    ```bash
-   rm -f -- "$CANDIDATE_SUMMARY" "$ERROR_LOG"
+   rm -f -- "{candidate_summary}" "{error_log}"
    ```
 
    After the last try (success, **skip** or **abort**), remove the prompt file:
    ```bash
-   rm -f -- "$TASK_PROMPT_FILE"
+   rm -f -- "{prompt_file}"
+   ```
+   After the last plan, also remove the two files of the config blocks:
+   ```bash
+   rm -f -- "{command_file}" "{timeout_file}"
    ```
 
 5. **After all cross-AI plans processed:** Remove successfully handled plans from the

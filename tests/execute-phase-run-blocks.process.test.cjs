@@ -86,6 +86,8 @@ describe('#7879: the text of every shell block of execute-phase', () => {
       'agent_id', 'expected_base',
       // #7880 (wave manifest): `record-agent` checks the branch pattern and a non-empty path; the step escapes `'`
       'worktree_path', 'branch',
+      // cross-AI: paths that `mktemp` made in a block of that step, and the prompt file that the step writes
+      'prompt_file', 'command_file', 'timeout_file', 'candidate_summary', 'error_log',
       // the capability registry holds capability ids to kebab case
       'hook.capId',
       // only an installed capability writes a gate query; the step checks it before use
@@ -311,11 +313,24 @@ describe('#7879: the shipped blocks call the verbs', () => {
       'per-plan-worktree-gate', 'pre-execute-gate-hooks', 'protected-branch', 'regression-gate', 'regression-gate-run',
       'sequential-root-pin', 'verify-phase-goal', 'wave-post-gate-hooks'].map(step)];
 
+  // Blocks that a later issue changes: [file, a text of the block, the issue]. An entry that matches no block fails.
+  const KNOWN = [
+    [HOST, 'git.base-branch', '#7888: git.work-branch takes the place of this block'],
+    [step('executor-isolation-dispatch'), '_ISOLATION_JSON=', '#7888: check dispatch-gate takes the place of this block'],
+    [step('per-plan-worktree-gate'), '--force-isolation', '#7880: Part 2 of the per-plan gate'],
+  ];
+
   test('every block of this part makes at most one GSD call and reads no variable that it does not set', () => {
     const bad = [];
+    const found = new Set();
     for (const file of OF_THIS_PART) {
       for (const fence of fences(file)) {
         if (OTHERS.test(fence.body)) continue;
+        const known = KNOWN.find(([of, text]) => of === file && fence.body.includes(text));
+        if (known) {
+          found.add(known);
+          continue;
+        }
         const where = `${path.basename(file)}:${fence.lines[0]?.no}`;
         // `command -v gsd_run >/dev/null` asks for the launcher and calls nothing.
         const made = commandsOf(fence).filter(({ words }) => words[1] !== '/dev/null').length;
@@ -330,6 +345,7 @@ describe('#7879: the shipped blocks call the verbs', () => {
       }
     }
     assert.deepEqual(bad, []);
+    assert.deepEqual(KNOWN.filter((entry) => !found.has(entry)).map(([, , issue]) => issue), [], 'a known block is gone');
   });
 
   // The verbs of #7888 and a predicate gate need a capability or a worktree runtime; the stub answers for them.
@@ -345,6 +361,12 @@ describe('#7879: the shipped blocks call the verbs', () => {
       run, phase: '01', phase_number: '01', phase_dir: '.planning/phases/01-x', plan_padded: '01',
       plan_id: '01-01', plan: '01-01', wave: '1', wave_number: '1', N: '1', phase_num: '01', use_worktrees: 'true',
     };
+    // The files that the cross-AI blocks print: an external command that does nothing, with its limit.
+    for (const [name, text] of [['prompt_file', 'task'], ['command_file', 'true'], ['timeout_file', '5'],
+      ['candidate_summary', ''], ['error_log', '']]) {
+      printed[name] = path.join(p.dir, `cross-ai-${name}`).replaceAll('\\', '/');
+      fs.writeFileSync(printed[name], text);
+    }
     const failed = [];
     let ran = 0;
     // `run end` removes the record that the other blocks read, so its block runs after all of them.
