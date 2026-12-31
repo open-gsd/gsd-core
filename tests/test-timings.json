@@ -9,9 +9,9 @@
     "ci-calibrated: 96 unit files that had no price get the median of their test:summary durations in merge_group run 52915503921, pull request run 52912353178 and push run 52909941234 (GitHub ubuntu-latest, node 24, c8-instrumented) (#7877). Known prices stay: a full refresh puts more files alone in a chunk and makes the slowest shard slower.",
     "ci-calibrated: gsd-secret-read-guard-cost-7979.test.cjs gets the median of merge_group run 52917127338 and pull request run 52913424909, the two runs that hold it (GitHub ubuntu-latest, node 24, c8-instrumented) (#7877).",
     "ci-calibrated: the four new test files of #7877 (gate-phase-not-started, run-context, run-context.process, run-workflows.process) are measured in pull request run 52944609126 (GitHub ubuntu-latest, node 24, c8-instrumented).",
-    "ci-calibrated: the ten new test files of #7878 and the five that it changed most are measured in pull request run 53016209399 (GitHub ubuntu-latest, node 24, c8-instrumented), from the durations of their top-level tests in the job logs."
+    "ci-calibrated: the eleven new test files of #7878 and the five that it changed most are measured in pull request run 53016209399 (GitHub ubuntu-latest, node 24, c8-instrumented), from the durations of their top-level tests in the job logs."
   ],
-  "file_count": 1328,
+  "file_count": 1329,
   "timings": {
     "4213-progress-helpers.property.test.cjs": 30,
     "4779-opencode-claude-only-rewrites.test.cjs": 2406,
@@ -221,10 +221,11 @@
     "code-review-depth.test.cjs": 290,
     "code-review-disposition.property.test.cjs": 23556,
     "code-review-fix-finish.process.test.cjs": 61319,
-    "code-review-fix-loop.process.test.cjs": 127504,
+    "code-review-fix-loop.process.test.cjs": 62334,
     "code-review-fix-pipeline-regression.process.test.cjs": 4176,
     "code-review-fix-pipeline-regression.test.cjs": 299,
     "code-review-fix-report-7304.process.test.cjs": 1175,
+    "code-review-fix-report-files.process.test.cjs": 65170,
     "code-review-flags.process.test.cjs": 748,
     "code-review-flags.test.cjs": 265,
     "code-review-iteration-backup-name.property.process.test.cjs": 6331,

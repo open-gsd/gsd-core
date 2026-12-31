@@ -61,9 +61,9 @@ tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
 tests/code-review-cicd.test.cjs	baseline (#6551)
 tests/code-review-fix-finish.process.test.cjs	#7878: real git commits of the fix verbs and the old commit block under bash
-tests/code-review-fix-loop.process.test.cjs	#7878: runs the shipped loop blocks with the built CLI, and the loop renames and removes files
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
 tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: every case skips on win32 (the fences are POSIX bash), so the file is admitted for its import and skip path only
+tests/code-review-fix-report-files.process.test.cjs	#7878: the fix verbs commit, rename and remove report files with real git, and refuse a junction
 tests/code-review-iteration-backup-name.property.process.test.cjs	#7878: review.fix-finish removes backup files through the built CLI
 tests/code-review-lanes-run.process.test.cjs	#7878: starts a stand-in reviewer on PATH; its cases skip on win32, so it is admitted for its import and skip path
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it) and its read-only phase directory row is a POSIX chmod case that carries the win32 skip

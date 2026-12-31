@@ -71,6 +71,7 @@ module.exports = {
   "tests/code-review-fix-finish.process.test.cjs",
   "tests/code-review-fix-loop.process.test.cjs",
   "tests/code-review-fix-pipeline-regression.process.test.cjs",
+  "tests/code-review-fix-report-files.process.test.cjs",
   "tests/code-review-lanes-run.process.test.cjs",
   "tests/code-review-pass-history-6699.test.cjs",
   "tests/code-review-pipeline-regression.test.cjs",
