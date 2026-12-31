@@ -151,7 +151,9 @@ const LANE_COSTS = [
     // The `scope: windows` matrix entries this budget used to also cover were
     // deleted by #4641 (test-conformance is the sole Windows selector), so this
     // one job-level budget now covers the ubuntu rows alone.
-    evidence: 'run 33278340189 — 13m48s completed; run 33285384930 — CANCELLED at ~14m51s (#4070)',
+    evidence: SHARD_RECORD.runs.length === 0
+      ? 'run 33278340189 — 13m48s completed; run 33285384930 — CANCELLED at ~14m51s (#4070)'
+      : `the slowest shards of the runs ${SHARD_RECORD.runs.map((run) => run.id).join(', ')} (#8081)`,
   },
   {
     job: 'test-extra-suites',
