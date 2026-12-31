@@ -223,6 +223,62 @@ function nextBlocks() {
   return out;
 }
 
+/** A function in the background, its process id kept, and what a later `wait` does with it. */
+function jobBlocks() {
+  const out = [];
+  const way = '[ "$RC" -eq 0 ] || exit "$RC"';
+  const keeps = ['P="$!"', 'P="$P $!"', 'echo "$!"', '# $!', 'true\nP="$!"', ':'];
+  const waits = [
+    'wait "$P" || RC=$?', 'for J in $P; do\n  wait "$J" || RC=$?\ndone', 'wait', 'wait "$P"', 'wait "$P"\necho done',
+    'wait "$P" || true', 'wait || RC=$?', ':',
+  ];
+  for (const body of ['gsd_run a || exit', 'gsd_run a']) {
+    for (const keep of keeps) {
+      for (const wait of waits) {
+        for (const after of [way, 'echo done', '']) {
+          const form = body.endsWith('exit') && keep === 'P="$!"' && wait === waits[0] && after === way ? 'background job' : null;
+          const block = [`f() { ${body}; }`, 'P=""; RC=0', 'f &', keep, wait, after].filter(Boolean).join('\n');
+          out.push({ form, block });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** A call whose message is in a variable or a file, its status saved, and the places of the print. */
+function messageBlocks() {
+  const out = [];
+  const messages = [
+    ['X=$(gsd_run a 2>&1)', 'echo "$X"'], ['gsd_run a 2>f', 'cat f >&2'], ['X=$(gsd_run a 2>f)', 'cat f >&2'],
+    ['gsd_run a 2>err', 'X=error'], ['gsd_run a 2>err', 'cat err >&2'],
+  ];
+  const saves = [(c) => `${c}\nRC=$?`, (c) => `RC=0\n${c} || RC=$?`, (c) => `${c} && RC=0 || RC=$?`];
+  const tails = [
+    (p) => `${p}\n[ "$RC" -eq 0 ] || exit 1`,
+    (p) => `[ "$RC" -eq 0 ] || exit 1\n${p}`,
+    (p) => `if [ "$RC" -ne 0 ]; then exit "$RC"; fi\n${p}`,
+    (p) => `[ "$RC" -eq 0 ] || { ${p}; exit 1; }`,
+    (p) => `if [ "$RC" -ne 0 ]; then ${p}; exit 1; fi`,
+    (p) => `if [ "$RC" -ne 0 ]; then echo failed; exit 1; fi\n${p}`,
+    (p) => `if [ "$RC" -ne 0 ]; then echo failed; fi\n${p}`,
+    (p) => `if [ "$RC" -eq 0 ]; then ${p}; fi\nexit "$RC"`,
+    (p) => `[ "$RC" -eq 0 ] && ${p}\nexit "$RC"`,
+    (p) => `if [ "$RC" -ne 0 ]; then echo warn >&2; else ${p}; fi`,
+    (p) => `${p}\necho "warn $RC" >&2`,
+    (p) => `echo "warn $RC" >&2\n${p}`,
+  ];
+  for (const [call, print] of messages) {
+    for (const save of saves) {
+      tails.forEach((tail, at) => {
+        const form = print !== 'X=error' && at === 0 ? 'print before the exit' : null;
+        out.push({ form, block: `${save(call)}\n${tail(print)}` });
+      });
+    }
+  }
+  return out;
+}
+
 const ASSIGNED_RE = /(?<![\w$-])(X|RC|rc|VERIFY_ERROR|STATE|Y|V)(?==)/g;
 
 /**
@@ -230,7 +286,7 @@ const ASSIGNED_RE = /(?<![\w$-])(X|RC|rc|VERIFY_ERROR|STATE|Y|V)(?==)/g;
  * with a marker: one that reads nothing, and one that reads each variable that the block assigns.
  */
 function blocks() {
-  const all = [...handlerBlocks(), ...flowBlocks(), ...ifBlocks(), ...nextBlocks()];
+  const all = [...handlerBlocks(), ...flowBlocks(), ...ifBlocks(), ...nextBlocks(), ...jobBlocks(), ...messageBlocks()];
   return all.flatMap(({ form, block, last = false, once = false }) => {
     if (last) return [{ form, last, once, text: block }];
     const names = [...new Set(block.match(ASSIGNED_RE))];
@@ -283,7 +339,7 @@ async function oracle(check, dir) {
     runAll(HEALTHY, accepted, path.join(dir, 'healthy')),
   ]);
   const forms = [...Object.keys(DOCUMENTED), 'last command', 'branch', 'false in the branch of a last if',
-    'status read by the next statement'];
+    'status read by the next statement', 'background job', 'print before the exit'];
   return {
     generated: all.length,
     accepted: accepted.length,
