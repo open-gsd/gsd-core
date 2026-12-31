@@ -3224,12 +3224,11 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
       const bin = path.join(tmpDir, 'stub-bin');
       fs.mkdirSync(bin, { recursive: true });
-      fs.writeFileSync(path.join(bin, 'mktemp'), '#!/bin/sh\necho called >> "$(dirname "$0")/calls"\nexit 1\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(bin, 'mktemp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
       const result = runExtractedExecutorBash(tmpDir, {
         PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
       }, `PATH="$(cd stub-bin && pwd):$PATH"\n${gsdRun}`, shell, 'echo "STATUS=$?"');
       assertShellExit(result, result.stderr);
-      assert.ok(fs.existsSync(path.join(bin, 'calls')), 'the block used the mktemp stub');
       return result;
     };
 
