@@ -62,6 +62,13 @@ describe('node-device-path contract (#7877)', () => {
     "const STDIN = 0;\nfs.readFileSync(STDIN, 'utf8');",
     "const fd = process.stdin.fd; fs.readFileSync(fd, 'latin1');",
     `node -e 'require("fs").readFileSync("/dev/stdin", "utf8")'`,
+    // Shell quoting and TypeScript do not parse here: what does not parse is refused.
+    String.raw`node -e 'require("fs").readFileSync(0,'\''utf8'\'')'`,
+    `node -e 'require("fs").readFileSync(0,'"'"'utf8'"'"')'`,
+    "fs.readFileSync(0, 'utf8' as BufferEncoding);",
+    "fs.readFileSync(process.stdin.fd!, 'utf8');",
+    "fs.readFileSync('/dev/fd/0', 'utf8');",
+    "fs.readFileSync(process.stdin.fd ?? 0, 'utf8');",
   ]) {
     test(`refused with an encoding: ${JSON.stringify(refused)}`, () => {
       assert.equal(encodedStdinLines(refused).length, 1);
@@ -77,6 +84,13 @@ describe('node-device-path contract (#7877)', () => {
     "fs.readFileSync(path.join(root, '0'), 'utf8');",
     "const fd = fs.openSync(file, 'r'); fs.readFileSync(fd, 'utf8');",
     'A call of readFileSync(0, …) is safe.',
+    `node -e 'require("fs").readFileSync(0)'`,
+    `node -e "require('fs').readFileSync(0)"`,
+    String.raw`node -e "require(\"fs\").readFileSync(0)"`,
+    String.raw`node -e 'require('\''fs'\'').readFileSync(0)'`,
+    "fs.readFileSync(planPath as string, 'utf8');",
+    'raw = catalog.readFile((entry as CatalogResourceEntryInternal).absPath);',
+    'raw = catalog.readFile((entry as CatalogPromptEntryInternal).absPath);',
   ]) {
     test(`accepted with or without an encoding: ${JSON.stringify(accepted)}`, () => {
       assert.deepEqual(encodedStdinLines(accepted), []);
