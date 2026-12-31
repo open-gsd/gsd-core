@@ -124,10 +124,11 @@ const isObjectName = (value: unknown): boolean => typeof value === 'string' && /
 /** Why a gate of a wave failed. Each one counts. */
 const WAVE_FAILURES: readonly string[] = Object.freeze(['install', 'build', 'test']);
 
-/** `{ "<wave>": { failures, head_before_merge? } }`. */
+/** `{ "<wave>": { failures, head_before_merge?, install_failed? } }`. */
 function isWaves(value: unknown): boolean {
   return isPlainRecord(value) && Object.entries(value).every(([wave, entry]) =>
-    /^[1-9][0-9]*$/.test(wave) && isPlainRecord(entry) && hasOnly(entry, ['failures', 'head_before_merge'])
+    /^[1-9][0-9]*$/.test(wave) && isPlainRecord(entry) && hasOnly(entry, ['failures', 'head_before_merge', 'install_failed'])
+    && (entry['install_failed'] === undefined || entry['install_failed'] === true)
     && Array.isArray(entry['failures']) && entry['failures'].every((kind) => WAVE_FAILURES.includes(kind as string))
     && (entry['head_before_merge'] === undefined || isObjectName(entry['head_before_merge'])));
 }

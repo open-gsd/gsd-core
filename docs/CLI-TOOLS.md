@@ -2151,7 +2151,7 @@ gsd_run run resume-command --run <id> [--without <flag>]... [--with "<flag> <val
 gsd_run run dispatch --run <id> --plan <plan-id>
 
 # Read a wave, record a failed gate, or record HEAD before the merge
-gsd_run run wave --run <id> --wave <n> [--failure install|build|test] [--mark-merge]
+gsd_run run wave --run <id> --wave <n> [--failure install|build|test] [--mark-merge] [--installed]
 
 # Store the collected test files, one path on each line
 gsd_run run test-files --run <id> --stdin
@@ -2173,9 +2173,11 @@ A phase folder name must not hold a quote, a backtick, `$`, a backslash or a con
 
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
-`run dispatch`, `run wave` and `run test-files` write the typed state of an `execute-phase` or `verify-work` run. A second dispatch of a plan replaces the first. `run wave` prints `wave`, `failures`, `head_before_merge` and `failure_count`. `failure_count` counts the failures of all waves of the run. `run resume-command --without` leaves a flag out, and `--with` sets a flag. The flag must be a flag of the workflow. The run does not change.
+`run dispatch`, `run wave` and `run test-files` write the typed state of an `execute-phase` or `verify-work` run. A second dispatch of a plan replaces the first. `run wave` prints `wave`, `failures`, `head_before_merge`, `install_failed` and `failure_count`. `failure_count` counts the failures of all waves of the run. `--failure install` sets `install_failed` and clears `head_before_merge`. `--installed` clears both. `--installed` with `--failure` is refused. `run resume-command --without` leaves a flag out, and `--with` sets a flag. The flag must be a flag of the workflow. The run does not change.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+`init execute-phase --run <id>` takes the phase and the flags from the run. It adds `runtime`, `use_worktrees`, `stall_detect_interval_minutes`, `stall_threshold_minutes`, `submodule_paths`, `context_window`, `execute_post_hooks` and `blocking_anti_pattern_files`. A run without `--auto` sets `workflow._auto_chain_active` to `false`. `--tdd` of the run applies to the hooks and to `phase tdd-applicable`, and does not change the configuration.
 
 The `check` verbs of an `execute-phase` run use the plan, the phase and the typed state of the run. Each verb needs `--run <id>`, and each gate prints `block`, `reason` and `message`. Evidence that the verb cannot read never passes.
 

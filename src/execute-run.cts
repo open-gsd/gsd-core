@@ -50,7 +50,7 @@ type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason; message: 
 
 interface Clock { now(): number }
 interface Dispatch { at: string; branch: string }
-interface Wave { failures: string[]; head_before_merge?: string }
+interface Wave { failures: string[]; head_before_merge?: string; install_failed?: true }
 
 function good<T>(value: T): Result<T> {
   return { ok: true, value };
@@ -106,7 +106,7 @@ function recordDispatch(
   return written.ok ? good({ plan, ...entry }) : written;
 }
 
-interface WaveAnswer { wave: string; failures: string[]; head_before_merge: string | null; failure_count: number }
+interface WaveAnswer { wave: string; failures: string[]; head_before_merge: string | null; install_failed: boolean; failure_count: number }
 
 /** The stored wave, with the failures of each wave of this run counted. */
 function waveAnswer(state: Record<string, unknown>, wave: string): WaveAnswer {
@@ -115,23 +115,29 @@ function waveAnswer(state: Record<string, unknown>, wave: string): WaveAnswer {
     wave,
     failures: waves[wave]?.failures ?? [],
     head_before_merge: waves[wave]?.head_before_merge ?? null,
+    install_failed: waves[wave]?.install_failed === true,
     failure_count: Object.values(waves).reduce((sum, entry) => sum + entry.failures.length, 0),
   };
 }
 
-/** Records a failed gate or the head before the merge of one wave, or only reads the wave. */
+/**
+ * Records a failed gate, the head before the merge or a finished install of one wave, or only reads the wave. A
+ * failed install and a finished one both use up the recorded head, so that one recorded head serves one gate.
+ */
 function waveState(
   ctx: ProjectContext,
   id: string,
   wave: string,
-  { failure, markMerge, clock = Date }: { failure?: string | null; markMerge?: boolean; clock?: Clock } = {},
+  { failure, markMerge, installed, clock = Date }:
+  { failure?: string | null; markMerge?: boolean; installed?: boolean; clock?: Clock } = {},
 ): Result<WaveAnswer> {
   if (!WAVE_RE.test(wave)) return fail(ERROR_REASON.INVALID_ARGUMENT, `not a wave number: "${wave.slice(0, 80)}"`);
   const failed = failure ?? null;
   if (failed !== null && !['install', 'build', 'test'].includes(failed)) {
     return fail(ERROR_REASON.INVALID_ARGUMENT, `--failure takes install, build or test, not "${failed.slice(0, 80)}"`);
   }
-  if (failed === null && !markMerge) {
+  if (installed && failed !== null) return fail(ERROR_REASON.FLAG_CONFLICT, '--installed and --failure cannot both be given');
+  if (failed === null && !markMerge && !installed) {
     const loaded = runContext.readRun(ctx, id);
     return loaded.ok ? good(waveAnswer(loaded.value.record.state ?? {}, wave)) : loaded;
   }
@@ -145,6 +151,9 @@ function waveState(
     const waves = { ...(state['waves'] as Record<string, Wave> | undefined) };
     const entry: Wave = { ...waves[wave], failures: [...(waves[wave]?.failures ?? [])] };
     if (failed !== null) entry.failures.push(failed);
+    if (installed) delete entry.install_failed;
+    if (failed === 'install') entry.install_failed = true;
+    if (installed || failed === 'install') delete entry.head_before_merge;
     if (head !== null) entry.head_before_merge = head;
     waves[wave] = entry;
     return good({ ...state, waves });
@@ -543,7 +552,9 @@ function executorPrompt(
       platformEnsureDir(dir);
       for (const file of filesIn(dir, (name) => name.startsWith(`${PROMPT_PREFIX}-`))) {
         const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-        if (stat && clock.now() - stat.mtimeMs > PROMPT_RETENTION_MS) platformRemoveSync(file, { force: true });
+        if (!stat || clock.now() - stat.mtimeMs <= PROMPT_RETENTION_MS) continue;
+        // A stale file of another plan that cannot be removed does not stop this one.
+        try { platformRemoveSync(file, { force: true }); } catch { /* left for the next call */ }
       }
       for (const file of filesIn(dir, own)) platformRemoveSync(file, { force: true });
       const file = path.join(dir, `${stem}${crypto.randomBytes(3).toString('hex')}`);

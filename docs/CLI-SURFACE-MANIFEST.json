@@ -4612,6 +4612,7 @@
       "positionals": 2,
       "flags": {
         "failure": "value",
+        "installed": "boolean",
         "mark-merge": "boolean",
         "wave": "value"
       },

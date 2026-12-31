@@ -136,7 +136,9 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
       wave: () => ofRun('wave', (id, flags) => {
         const failure = flags['failure'] as string | null;
         return emit(
-          executeRun.waveState(context, id, flags['wave'] as string, { failure, markMerge: flags['mark-merge'] === true }),
+          executeRun.waveState(context, id, flags['wave'] as string, {
+            failure, markMerge: flags['mark-merge'] === true, installed: flags['installed'] === true,
+          }),
           (value) => output(value, raw));
       }),
       'test-files': () => ofRun('test-files', (id, flags) => {

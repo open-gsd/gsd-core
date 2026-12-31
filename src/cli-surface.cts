@@ -973,7 +973,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     ...RUN,
     valueFlags: ['wave', 'failure'],
     requiredFlags: ['wave'],
-    booleanFlags: ['mark-merge'],
+    booleanFlags: ['mark-merge', 'installed'],
     ...valueIfGiven(['failure']),
   }),
   'run.test-files': noWord({ ...RUN, booleanFlags: ['stdin'] }),
