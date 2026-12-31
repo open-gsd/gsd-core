@@ -601,6 +601,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review.check-ids': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
   'review.open-findings': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
   'review.archive-pass': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+  // #7879: an unusable or unset value is reported by the step itself, so an empty one is a value.
+  'review.disposition': { ...RUN, positionals: 2, ...lastWins(['phase-dir', 'phase-number']) },
 
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.
@@ -1520,6 +1522,7 @@ const HANDLER_PATHS: Record<string, string[]> = {
   'review-scope.append': ['reviews-file'],
   'review.open-findings': ['carried-out'],
   'review.archive-pass': ['phase-dir'],
+  'review.disposition': ['phase-dir'],
   'stamp-codebase-map': ['files'],
   'template.fill': ['plan'],
   'todo.complete': ['#2'],
@@ -1645,7 +1648,7 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
   'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
-  'review-lane.plan', 'review-lane.sections', 'review.check-ids', 'review.id-seed', 'review.open-findings',
+  'review-lane.plan', 'review-lane.sections', 'review.check-ids', 'review.disposition', 'review.id-seed', 'review.open-findings',
   'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
   'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate', 'scaffold', 'smart-entry',
   'stamp-codebase-map', 'state-snapshot', 'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution',

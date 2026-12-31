@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 314 | 314 | 314 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 327 | 326 | 326 | 1 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -133,10 +133,19 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `check.decision-coverage-verify` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `check.decision-format` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
 | `check.evaluation-scope` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 14/14 | — |
+| `check.executor-prompt` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 2/2 | — |
 | `check.gap-analysis-plan-post` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.hook-gate` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 2/2 | — |
+| `check.orchestrator-root` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `check.phase-not-started` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `check.plan-completion` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `check.plan-isolation` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `check.plan-progress` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
 | `check.predicate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 4/4 | — |
+| `check.prior-verifications` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `check.prohibition-enforcement` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
+| `check.safe-resume` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `check.sequential-dispatch` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `check.tdd-red-evidence` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `check.tdd-review-checkpoint` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `check.ui-plan-gate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
@@ -316,6 +325,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review-scope.select` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
 | `review.archive-pass` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.check-ids` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
+| `review.disposition` | — | — | 0/2 | `--phase-dir`, `--phase-number` |
 | `review.id-seed` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.open-findings` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 6/6 | — |
 | `roadmap.analyze` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
@@ -326,12 +336,15 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `roadmap.upgrade` | [COMMANDS.md#roadmap-upgrade---convention-target](../COMMANDS.md#roadmap-upgrade---convention-target) | Reference | 2/2 | — |
 | `roadmap.validate` | [COMMANDS.md#roadmap-validate](../COMMANDS.md#roadmap-validate) | Reference | n/a | — |
 | `run-with-timeout` | [CLI-TOOLS.md#planning-estimates-and-project-checks](../CLI-TOOLS.md#planning-estimates-and-project-checks) | Reference | n/a | — |
+| `run.dispatch` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
 | `run.end` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `run.get` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `run.list` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
-| `run.resume-command` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
+| `run.resume-command` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 2/2 | — |
 | `run.set` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 3/3 | — |
 | `run.start` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `run.test-files` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `run.wave` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 3/3 | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |
 | `scaffold` | [CLI-TOOLS.md#scaffold-commands](../CLI-TOOLS.md#scaffold-commands) | Reference | 3/3 | — |
 | `scan-sessions` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |

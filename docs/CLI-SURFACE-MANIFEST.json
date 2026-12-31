@@ -4307,6 +4307,26 @@
       "workstreamScoped": true
     },
     {
+      "verb": "review.disposition",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase-dir": "repeatable",
+        "phase-number": "repeatable"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true,
+      "emptyValue": [
+        "phase-dir",
+        "phase-number"
+      ],
+      "lastWins": [
+        "phase-dir",
+        "phase-number"
+      ]
+    },
+    {
       "verb": "review.id-seed",
       "aliases": [],
       "positionals": 2,

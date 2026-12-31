@@ -1728,13 +1728,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * #6699 — `review id-seed|check-ids|open-findings|archive-pass`: the review pass history a re-review and `--fix` read.
    * Each takes `--phase <N>` (or `--phase-dir <dir>`); only `archive-pass` writes, and only a new `.pass-<k>.md` copy.
    */
-  function routeReview({ args, raw, error, ctx }) {
+  function routeReview({ args, cwd, raw, error, ctx, invokingCwd }) {
     const sub = args[1];
-    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass') {
-      error('Usage: review <id-seed|check-ids|open-findings|archive-pass> --phase <N>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
+    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass' && sub !== 'disposition') {
+      error('Usage: review <id-seed|check-ids|open-findings|archive-pass|disposition> --phase <N>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     const options = parseNamedArgsOrExit(args, specFor(`review.${sub}`), error);
+    // #7879: the report and the ledger of one phase folder, as text. It never blocks.
+    if (sub === 'disposition') {
+      const { disposition } = require('./lib/review-disposition.cjs');
+      const last = (name) => options[name]?.at(-1) ?? '';
+      const text = disposition(invokingCwd ?? cwd, last('phase-dir'), last('phase-number'));
+      output(null, true, text);
+      return;
+    }
     const lib = require('./lib/review-history.cjs');
     if (sub === 'id-seed') lib.cmdReviewIdSeed(ctx, options, raw);
     else if (sub === 'check-ids') lib.cmdReviewCheckIds(ctx, options, raw);

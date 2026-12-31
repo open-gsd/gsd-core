@@ -2191,6 +2191,8 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
 | `check prior-verifications` | `verifications`, the verification reports of every phase but the current one |
 
+`review disposition --phase-dir <dir> --phase-number <n>` prints the code review report of a phase. It also writes the disposition ledger beside the review, and commits it unless `commit_docs` is off. The output is text, and the exit status is always 0. The verb keeps each recorded disposition and each line that a person wrote.
+
 ```bash
 # Answer if a command may convert a phase
 gsd_run query check phase-not-started <phase> [--force]

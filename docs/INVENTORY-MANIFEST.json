@@ -611,6 +611,7 @@
       "research-store.cjs",
       "resolution.cjs",
       "retired-artifact-cleanup.cjs",
+      "review-disposition.cjs",
       "review-history.cjs",
       "review-lane-descriptor.cjs",
       "review-lane-invocation.cjs",
