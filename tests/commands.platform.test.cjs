@@ -645,8 +645,9 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
   }
 
   test('commit-to-subrepo: a listed link to an own repository inside the project works', (t) => {
+    // The target sits below a folder: the config loader rewrites `sub_repos` when it finds a top-level repository.
     const { root } = makeProject(t, ['link']);
-    const dir = folders.makeRepo(path.join(root, 'real'));
+    const dir = folders.makeRepo(path.join(root, 'pkg', 'real'));
     try {
       fs.symlinkSync(dir, path.join(root, 'link'), 'dir');
     } catch {
@@ -657,6 +658,41 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
     assert.ok(res.success, res.error);
     assert.strictEqual(JSON.parse(res.output).repos.link.committed, true);
   });
+
+  /** A listed folder whose `.git` file names a git dir that is not there. */
+  function makeUnreadableRepository(t) {
+    const { root } = makeProject(t, ['sub']);
+    const dir = folders.makePlainFolder(root, 'sub');
+    fs.writeFileSync(path.join(dir, '.git'), 'gitdir: /nonexistent\n');
+    return { root, dir };
+  }
+
+  for (const [verb, call] of VERBS) {
+    test(`${verb}: a repository that git cannot read is reported as such, with no git init advice`, (t) => {
+      const { root } = makeUnreadableRepository(t);
+      const res = call(root, 'sub');
+      assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+      assert.match(res.error, /git could not read the repository of sub-repo "sub"/);
+      assert.match(res.error, /not a git repository/);
+      assert.doesNotMatch(res.error, /git init/);
+    });
+
+    test(`${verb}: a git time-out in the probe is reported as a time-out`, (t) => {
+      const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+      const { root, dir } = makeUnreadableRepository(t);
+      const real = projection.execGit;
+      const mock = t.mock.method(projection, 'execGit', (args, opts) => {
+        if (!args.includes('--show-toplevel') || !opts || path.resolve(opts.cwd) !== dir) return real(args, opts);
+        const error = Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+        return { exitCode: 1, stdout: '', stderr: '', signal: 'SIGTERM', error, timedOut: true };
+      });
+      const res = call(root, 'sub');
+      mock.mock.restore();
+      assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+      assert.match(res.error, /git rev-parse timed out in sub-repo "sub"/);
+      assert.doesNotMatch(res.error, REFUSAL);
+    });
+  }
 
   test('probeOwnRepository tells the four answers apart, and asks git nothing without an own .git entry', (t) => {
     const { probeOwnRepository } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -670,13 +706,20 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
     const timedOut = { exitCode: 1, stdout: '', stderr: '', signal: 'SIGTERM', error: new Error('ETIMEDOUT'), timedOut: true };
 
     assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(dir))), { kind: 'no-entry' });
+    // A `.git` folder without HEAD is no entry.
+    fs.mkdirSync(path.join(dir, '.git'));
+    assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(dir))), { kind: 'no-entry' });
     assert.deepStrictEqual(calls, []);
+    fs.rmdirSync(path.join(dir, '.git'));
 
     fs.writeFileSync(path.join(dir, '.git'), 'gitdir: elsewhere\n');
     // The runner is injected: the bound is only passed through, never waited for.
     const passedOn = GIT_TIMEOUT_MS;
     assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(dir)), { leading: ['-c', 'a.b=c'], timeout: passedOn }), { kind: 'own', topLevel: dir });
-    assert.deepStrictEqual(calls, [{ args: ['-c', 'a.b=c', 'rev-parse', '--show-toplevel'], opts: { cwd: dir, timeout: passedOn } }]);
+    assert.deepStrictEqual(calls, [{
+      args: ['-c', 'safe.bareRepository=explicit', '-c', 'a.b=c', 'rev-parse', '--show-toplevel'],
+      opts: { cwd: dir, timeout: passedOn },
+    }]);
     assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(base))), { kind: 'other-top-level', topLevel: base });
     assert.deepStrictEqual(probeOwnRepository(dir, answer(timedOut)), { kind: 'no-answer', result: timedOut });
   });
@@ -696,15 +739,18 @@ describe('#8113 pr-branch.md: the sub-repo scan skips a folder that is not a rep
     folders.makePlainFolder(root, 'plain');
     folders.makeLooseRepositoryFolder(path.join(root, 'loose'));
     folders.makeRepo(path.join(root, 'api'));
+    fs.mkdirSync(path.join(folders.makePlainFolder(root, 'empty'), '.git'));
+    fs.mkdirSync(path.join(folders.makeLooseRepositoryFolder(path.join(root, 'beside')), '.git'));
     const dirtyFile = path.join(base, 'dirty');
+    const skipped = ['plain', 'loose', 'empty', 'beside'];
 
-    const res = runNode(['-e', match[1], JSON.stringify(['plain', 'loose', 'api']), root, dirtyFile]);
+    const res = runNode(['-e', match[1], JSON.stringify([...skipped, 'api']), root, dirtyFile]);
     throwIfFailed(res, 'node -e <dirty-scan script from pr-branch.md>');
     assert.deepStrictEqual(splitLines(fs.readFileSync(dirtyFile, 'utf-8')).filter(Boolean), ['api']);
-    assert.deepStrictEqual(splitLines(res.stderr).filter(Boolean), [
-      'Skipping sub-repo (not a git repository of its own): plain',
-      'Skipping sub-repo (not a git repository of its own): loose',
-    ]);
+    assert.deepStrictEqual(
+      splitLines(res.stderr).filter(Boolean),
+      skipped.map((name) => `Skipping sub-repo (not a git repository of its own): ${name}`),
+    );
   });
 });
 

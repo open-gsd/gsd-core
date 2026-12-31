@@ -76,6 +76,15 @@ describe('detectChildRepos', () => {
     const repos = detectChildRepos(stubProjectContext(path.join(tmpDir, 'does-not-exist')));
     assert.strictEqual(repos.length, 0);
   });
+
+  test('#8113: lists only repositories of their own, and keeps one that git cannot read', () => {
+    fs.mkdirSync(path.join(tmpDir, 'empty-git', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'unreadable'));
+    fs.writeFileSync(path.join(tmpDir, 'unreadable', '.git'), 'gitdir: /nonexistent\n');
+
+    const repos = detectChildRepos(stubProjectContext(tmpDir));
+    assert.deepStrictEqual(repos.map(r => [r.name, r.has_uncommitted]), [['unreadable', false]]);
+  });
 });
 
 // ─── cmdInitNewWorkspace via gsd-tools ──────────────────────────────────────

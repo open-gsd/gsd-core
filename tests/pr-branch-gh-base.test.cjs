@@ -96,6 +96,8 @@ describe('#5972: gh receives the bare base branch, derived once from the target'
     const kinds = [
       ['plain', (dir) => fs.mkdirSync(path.join(dir, 'plain'))],
       ['loose', (dir) => folders.makeLooseRepositoryFolder(path.join(dir, 'loose'))],
+      ['empty', (dir) => fs.mkdirSync(path.join(dir, 'empty', '.git'), { recursive: true })],
+      ['beside', (dir) => fs.mkdirSync(path.join(folders.makeLooseRepositoryFolder(path.join(dir, 'beside')), '.git'))],
     ];
     for (const [repoRel, prepare] of kinds) {
       const r = run({ target: 'main', repoRel, prepare });
