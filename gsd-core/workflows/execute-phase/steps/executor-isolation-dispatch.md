@@ -9,17 +9,6 @@ resolution and its fail-closed guard.
 
 In each block, write the run id for `{run}`.
 
-The shared gate file below takes `RUNTIME` from its caller, and `lint-shipped-contract` checks that this file sets it.
-
-```bash
-RUNTIME=$(gsd_run query config-get runtime --default claude --raw --run {run}) || exit
-```
-
-The resolution rule is shared with every other dispatch site — see
-@~/.claude/gsd-core/references/dispatch-isolation-gate.md, the canonical statement of the
-`ISOLATION`-not-`RUNTIME` contract (#2652). This fragment keeps the wave-specific
-extras (`worktree.reap-orphans`, the `worktree.base-check` auto-degrade) inline below.
-
 Run this in the config-gate step, right after `USE_WORKTREES` is read.
 
 ```bash
@@ -117,6 +106,11 @@ fi
 # decision").
 gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} --run {run} >/dev/null || echo "⚠ The isolation record was not written; the wave goes on without it" >&2
 ```
+
+The resolution rule is shared with every other dispatch site — see
+@~/.claude/gsd-core/references/dispatch-isolation-gate.md, the canonical statement of the
+`ISOLATION`-not-`RUNTIME` contract (#2652). This fragment keeps the wave-specific
+extras (`worktree.reap-orphans`, the `worktree.base-check` auto-degrade) inline above.
 
 `ISOLATION` — not `RUNTIME` — selects how the wave fans out. These three values are the only
 branch points; **never add a `RUNTIME = "codex"` test to the scheduler.** The per-host
