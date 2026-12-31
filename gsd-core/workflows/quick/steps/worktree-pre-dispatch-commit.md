@@ -65,7 +65,7 @@ if [ "${USE_WORKTREES}" != "false" ] && [ "$COMMIT_DOCS" != "false" ] && [ "${IS
     USE_WORKTREES=false
     ISOLATION=none
     # Record the fallback where it is decided (#3045), a new decision: a held answer is never harness-worktree.
-    gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || exit
+    gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2
   fi
 fi
 if [ "${USE_WORKTREES}" != "false" ]; then

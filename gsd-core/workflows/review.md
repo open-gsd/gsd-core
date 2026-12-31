@@ -479,12 +479,13 @@ done
 # `SH_WORD_SPLIT` — same reason the accumulator-building loop above already
 # works under both.
 LANE_PIDS=""
+LANE_RC=0
 for SLUG in $(printf '%s' "$DISPATCH_SLUGS"); do
   if [ "$PARALLEL_LANES" = "true" ]; then
     run_review_lane "$SLUG" &
     LANE_PIDS="$LANE_PIDS $!"
   else
-    run_review_lane "$SLUG"
+    ( run_review_lane "$SLUG" ) || LANE_RC=$?
   fi
 done
 
@@ -493,7 +494,6 @@ done
 # has finished — write_reviews renders REVIEWS.md and the consensus summary from the aggregate
 # below, and a review assembled from a partial set looks complete while silently missing a reviewer.
 # A lane that ran and failed exits 0; a non-zero status means `review-lane invoke` did not run.
-LANE_RC=0
 for LANE_PID in $(printf '%s' "$LANE_PIDS"); do
   wait "$LANE_PID" || LANE_RC=$?
 done

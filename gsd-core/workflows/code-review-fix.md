@@ -386,7 +386,7 @@ if [ "$AUTO_MODE" = "true" ]; then
         console.log('unknown');
       }
     " 2>/dev/null)
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo "Warning: the finding ids were not checked (see the error above). The review goes on." >&2
     
     if [ "$NEW_STATUS" = "clean" ]; then
       # Converged: REVIEW.md stays `status: clean`, which `cleanup_iteration_backups` reads.

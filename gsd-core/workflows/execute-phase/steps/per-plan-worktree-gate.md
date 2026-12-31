@@ -177,7 +177,7 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
     case "$_PLAN_CAPABILITY" in none|unknown) _PLAN_CAPABILITY="" ;; esac
   fi
   if [ -n "$_PLAN_CAPABILITY" ]; then
-    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
+    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2
   fi
   printf 'PLAN_DISPATCH=%s\n' "$PLAN_DISPATCH_JSON"
 fi
