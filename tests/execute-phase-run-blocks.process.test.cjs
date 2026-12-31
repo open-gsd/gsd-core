@@ -267,20 +267,20 @@ describe('#7879: a heredoc that takes pasted text', () => {
       ...fs.readdirSync(STEPS).filter((f) => f.endsWith('.md')).map((f) => path.join(STEPS, f))];
     const fixed = files.flatMap((file) => fences(file).flatMap(({ lines }) => lines.flatMap(({ text, no }, i) => {
       const word = /<<\s*'([^']+)'/.exec(text)?.[1];
-      // The body is one placeholder or the typed arguments.
-      const pasted = /^(\{[a-z_]+\}|\$ARGUMENTS)$/.test(lines[i + 1]?.text.trim() ?? '');
+      // The body is one placeholder. The typed arguments keep the shared capture block and its end word
+      // GSD_ARGS_END, which command-arguments-block.test.cjs pins (#5143).
+      const pasted = /^\{[a-z_]+\}$/.test(lines[i + 1]?.text.trim() ?? '');
       return word !== undefined && pasted && !word.includes('{random}') ? [`${path.basename(file)}:${no} ${word}`] : [];
     })));
     assert.deepStrictEqual(fixed, []);
   });
 
-  // Generated text too: test paths and a predicate of a capability.
-  test('each GSD_ end word of the changed files is new for each call', () => {
+  // Generated text too: a predicate of a capability. The older fixed words stay until the argument blocks go.
+  test('each GSD_PREDICATE end word of the changed files is new for each call', () => {
     const plan = (name) => path.join(WORKFLOWS, 'plan-phase', 'steps', `${name}.md`);
-    for (const [file, name] of [[step('regression-gate'), 'GSD_REGRESSION_FILES'], [path.join(WORKFLOWS, 'verify-work.md'), 'GSD_PREDICATE'],
-      [path.join(WORKFLOWS, 'ship.md'), 'GSD_PREDICATE'], [plan('plan-post-gates'), 'GSD_PREDICATE'], [plan('plan-pre-dispatch'), 'GSD_PREDICATE']]) {
-      const words = fences(file).flatMap(({ lines }) => lines.map(({ text }) => /<<\s*'(GSD_[^']+)'/.exec(text)?.[1]).filter(Boolean));
-      assert.ok(words.some((w) => w.startsWith(name)), path.basename(file));
+    for (const file of [path.join(WORKFLOWS, 'verify-work.md'), path.join(WORKFLOWS, 'ship.md'), plan('plan-post-gates'), plan('plan-pre-dispatch')]) {
+      const words = fences(file).flatMap(({ lines }) => lines.map(({ text }) => /<<\s*'(GSD_PREDICATE[^']*)'/.exec(text)?.[1]).filter(Boolean));
+      assert.ok(words.length > 0, path.basename(file));
       assert.deepEqual(words.filter((w) => !w.includes('{random}')), [], path.basename(file));
     }
   });

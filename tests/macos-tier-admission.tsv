@@ -112,6 +112,7 @@ tests/emitted-attribution.test.cjs	baseline (#6551)
 tests/eslint-no-verification-status-literal.test.cjs	baseline (#6551)
 tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
 tests/execute-phase-cross-block-state.test.cjs	#6813: joins the tier: its symlinked phases directory and symlinked phase directory cases are real macOS signal for the gate's find -H walk and its -ef exclusion
+tests/execute-phase-run-blocks.process.test.cjs	#7879: joins the tier: it runs the shipped blocks in bash against the built CLI and git
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
@@ -311,6 +312,7 @@ tests/require-issue-link-policy.test.cjs	baseline (#6551)
 tests/response-language-coverage.test.cjs	baseline (#6551)
 tests/retired-artifact-cleanup.test.cjs	baseline (#6551)
 tests/review-build-prompt-optional-sections.test.cjs	baseline (#6551)
+tests/review-disposition-verb.process.test.cjs	#7879: joins the tier: it runs the old shell and the built CLI over the same folders and compares ledger bytes
 tests/review-lane-invocation.test.cjs	baseline (#6551)
 tests/review-lane-prompt-cap.test.cjs	baseline (#6551)
 tests/review-lane-runner.test.cjs	baseline (#6551)

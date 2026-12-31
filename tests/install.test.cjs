@@ -7491,8 +7491,8 @@ function installAndRead(runtime) {
   return content;
 }
 
-// #7879: execute-phase takes use_worktrees from the init answer, so it holds no config read for the installer.
-const WORKTREES_FROM_INIT = "USE_WORKTREES='{use_worktrees}'";
+// #7879: execute-phase reads use_worktrees with config-get, in the form the installer stamps.
+const WORKTREES_ON_READ = 'config-get workflow.use_worktrees --default true --raw';
 
 // ---------------------------------------------------------------------------
 // RED tests: these MUST FAIL before the copyWithPathReplacement wiring is added
@@ -7521,7 +7521,7 @@ test('real install: codex-emitted execute-phase.md resolves runtime=codex and le
     'codex install stamped use_worktrees=false, which pre-empts the dispatch.isolation negotiation for a host that declares orchestrator-worktree (#2652)',
   );
   assert.ok(
-    c.includes(WORKTREES_FROM_INIT),
+    c.includes(WORKTREES_ON_READ),
     'codex install lost the use_worktrees value — the isolation gate has nothing left to negotiate',
   );
   assert.ok(
@@ -7777,7 +7777,7 @@ test('real install: claude-emitted execute-phase.md keeps claude default + workt
     c.includes('config-get runtime --default claude --raw'),
     'claude default changed in claude install',
   );
-  assert.ok(c.includes(WORKTREES_FROM_INIT), 'claude worktrees value changed (the init answer defaults to true)');
+  assert.ok(c.includes(WORKTREES_ON_READ), 'claude worktrees value changed (the config read defaults to true)');
   assert.ok(
     !c.includes('config-get workflow.use_worktrees --default false --raw'),
     'claude install must NOT have use_worktrees=false stamped',

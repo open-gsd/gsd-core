@@ -847,6 +847,7 @@ const REVIEW_FILES = { [`${GAMMA}/03-REVIEW.md`]: '---\nstatus: issues_found\nfi
 const LAST_WINS = [
   row('review.disposition', 'phase-dir', ['review', 'disposition', '--phase-number', '3'], 'nope', GAMMA, { files: REVIEW_FILES }),
   row('review.disposition', 'phase-number', ['review', 'disposition', '--phase-dir', GAMMA], '4', '3', { files: REVIEW_FILES }),
+  row('review.disposition', 'phase', ['review', 'disposition', '--phase-number', '3', '--phase-dir', GAMMA], 'AA-01', 'BB-02', { files: REVIEW_FILES }),
   row('task.resolve-content', 'plan', ['task', 'resolve-content', '--task-id', 't1'], 'nope.md', TASK_PLAN, { files: TASK_FILES }),
   row('task.resolve-content', 'task-id', ['task', 'resolve-content', '--plan', TASK_PLAN], 'zz', 't1', { files: TASK_FILES }),
   appendRow('kind', 'stub', 'todo'),

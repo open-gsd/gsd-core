@@ -351,12 +351,13 @@ describe('execute-phase docs: user-facing wave flag', () => {
 
   test('workflow supports use_worktrees config toggle', (t) => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.match(content, /^USE_WORKTREES='\{use_worktrees\}'$/m, 'workflow should reference USE_WORKTREES variable');
-    // #7879: the value comes with the init answer.
+    // #7879: a config read in the form the installer stamps.
+    assert.match(content, /^USE_WORKTREES=\$\(gsd_run query config-get workflow\.use_worktrees --default true --raw --run \{run\}\) \|\| exit$/m,
+      'workflow should reference USE_WORKTREES variable');
     const { project, start, ok } = require('./helpers/execute-run.cjs');
     const { dir } = project(t, { git: false, config: { workflow: { use_worktrees: false } } });
     const { run } = start(dir, '01');
-    assert.equal(ok(dir, ['query', 'init.execute-phase', '@run:phase', '--run', run]).use_worktrees, false,
+    assert.equal(ok(dir, ['query', 'config-get', 'workflow.use_worktrees', '--default', 'true', '--raw', '--run', run]), false,
       'workflow should read use_worktrees from config');
     assert.ok(
       content.includes('Sequential mode'),
@@ -1535,7 +1536,8 @@ function dispatched(t, phase = '08') {
   const run = executeRun.start(dir, phase).run;
   executeRun.ok(dir, ['run', 'dispatch', '--run', run, '--plan', '08-01']);
   executeRun.setDispatchTime(planning, run, '08-01', DISPATCH);
-  const progress = () => executeRun.ok(dir, ['check', 'plan-progress', '--run', run, '--plan', '08-01']);
+  // `--harness-worktree` is what the progress policy passes for a plan of a harness worktree.
+  const progress = (flags = ['--harness-worktree']) => executeRun.ok(dir, ['check', 'plan-progress', '--run', run, '--plan', '08-01', ...flags]);
   return { dir, progress };
 }
 
@@ -1556,6 +1558,7 @@ describe('#6117: the stall probe counts a worktree executor\'s unmerged commits 
     const answer = progress();
     assert.equal(answer.last_plan_commit, tip(dir, 'worktree-agent-abc'));
     assert.equal(answer.last_branch_commit, tip(dir, 'orchestrator'), 'the branch of the dispatch does not hold it');
+    assert.equal(progress([]).last_plan_commit, null, 'any other plan is read on the branch of its dispatch');
   });
 
   test('the latest of several commits, on several agent branches, wins', (t) => {
