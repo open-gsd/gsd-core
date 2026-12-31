@@ -67,14 +67,18 @@ describe('quick workflow: branching support', () => {
     assert.ok(lines.slice(start + 1, next === -1 ? lines.length : next).some((line) => /\bbranch_name\b/.test(line)));
   });
 
-  test('Step 2.5 makes the git.work-branch call, before Step 3 creates the task directory', () => {
+  // init.quick makes the empty task folder before this step (#7888). Git does not track it, so the promise is about commits.
+  test('Step 2.5 makes the git.work-branch call, before each call that commits', () => {
     const lines = readFileNormalized(QUICK_PATH).split('\n');
     const at = (heading) => lines.findIndex((line) => heading.test(line));
     const branching = at(/^\*\*Step 2\.5:\s*Handle quick-task branching\*\*\s*$/);
-    const createDir = at(/^\*\*Step 3:\s*Create task directory\*\*\s*$/);
-    assert.ok(branching !== -1 && createDir > branching, `${branching} ${createDir}`);
-    const calls = commandsOf({ lines: lines.slice(branching, createDir).map((text, i) => ({ text, no: branching + i + 1 })) });
-    assert.ok(calls.some(({ words }) => words.some((word) => word === 'git.work-branch')));
+    const next = at(/^\*\*Step 3:\s/);
+    assert.ok(branching !== -1 && next > branching, `${branching} ${next}`);
+    const callsIn = (from, to) => commandsOf({ lines: lines.slice(from, to).map((text, i) => ({ text, no: from + i + 1 })) });
+    const commits = ({ words }) => words.some((word) => word === 'commit' || word === '--commit-paths' || word.startsWith('git.commit'));
+    assert.ok(callsIn(branching, next).some(({ words }) => words.includes('git.work-branch')));
+    assert.deepEqual(callsIn(0, next).filter(commits), []);
+    assert.ok(callsIn(next, lines.length).some(commits), 'the check finds the commit calls of the later steps');
   });
 
   for (const defaultBranch of ['main', 'trunk']) {
