@@ -22,7 +22,7 @@ type PlanPhase = ReturnType<typeof import('./phase-locator.cjs').planPhaseAt>;
  * module.
  */
 const pairingPhase = (dir: string): PlanPhase | null =>
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the locator requires this module
   (require('./phase-locator.cjs') as typeof import('./phase-locator.cjs')).planPhaseOfDir(dir);
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the id rule of a plan has one owner
 import planDocumentMod = require('./plan-document.cjs');
