@@ -597,10 +597,11 @@ function emptyScope(unit: ScopeUnit): EvaluationScope {
 /**
  * The configured `planning.sub_repos` names (a legacy top-level `sub_repos` is honored in a file
  * without the nested key). A workstream file with either spelling wins over the root file, the order
- * of layers `loadConfig` applies. Empty when none are configured. Read with the scope-aware config reader (no `loadConfig`: it rewrites config.json and
- * spawns git). A blank string is dropped like `detectSubRepos` drops it; any other non-string is
- * `unresolvable`, never silently skipped, because a skipped repo narrows the scope.
- * `tolerant` is for a verb that judges only the folders it uses: no cap, and a non-string names no folder.
+ * of layers `loadConfig` applies. Empty when none are configured. Read with the scope-aware config
+ * reader (no `loadConfig`: it rewrites config.json and spawns git). A blank string is dropped like
+ * `detectSubRepos` drops it; any other non-string is `unresolvable`, never silently skipped, because
+ * a skipped repo narrows the scope. `tolerant` is for a verb that judges only the folders it uses:
+ * no cap, and a non-string names no folder.
  */
 export function readSubRepoNames(ctx: ProjectContext, { tolerant = false }: { tolerant?: boolean } = {}): string[] {
   const raw = readScopedConfigValue(ctx, ['planning', 'sub_repos'], undefined, [['sub_repos']]).value;
