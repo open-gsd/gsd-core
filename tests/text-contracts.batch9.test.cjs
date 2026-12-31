@@ -548,7 +548,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['CONTEXT.md gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('CONTEXT.md'), 'context-enrichment', /plan-phase\.md should reference CONTEXT\.md in the cross-phase enrichment/],
         ['cross-phase gone from plan-phase', 'gsd-core/workflows/plan-phase.md', (text) => text.split('cross-phase').join('x').split('Cross-phase').join('x'), 'context-enrichment', /plan-phase\.md should mention cross-phase context/],
         ['SUMMARY.md gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('SUMMARY.md'), 'context-enrichment', /plan-phase\.md should reference prior SUMMARY\.md files/],
-        ['the 200000 default gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('|| echo "200000"'), 'context-enrichment', /plan-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['the 200000 default gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('--default 200000'), 'context-enrichment', /plan-phase\.md should default CONTEXT_WINDOW to 200000/],
         // kimi-guard-typed-payload-reads
         ['the payload path-field read gone from gsd-prompt-guard.js', 'hooks/gsd-prompt-guard.js', (text) => text.replace(/(tool_input|tool_info|toolInfo)\s*\??\./g, 'x.'), 'kimi-guard-typed-payload-reads', /gsd-prompt-guard\.js must still match the path-field read pattern/],
         ['the payload path-field read gone from gsd-read-guard.js', 'hooks/gsd-read-guard.js', (text) => text.replace(/(tool_input|tool_info|toolInfo)\s*\??\./g, 'x.'), 'kimi-guard-typed-payload-reads', /gsd-read-guard\.js must still match the path-field read pattern/],
@@ -2246,10 +2246,12 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     // naming standard and display) is read across the host and the steps.
     const fallbackLine = (line) => { const l = line.toLowerCase(); return (l.includes('mode') && (l.includes('null') || l.includes('absent') || l.includes('not mvp'))) || (l.includes('standard') && l.includes('display')); };
     const dropFallback = (text) => text.split('\n').map((line) => (fallbackLine(line) ? 'x' : line)).join('\n');
+    // The host has no such line: the one on the real files is in forensic-audit.md.
     editFiles('the fallback wording gone from the host and every step fails progress-mvp-display',
-      [[PROGRESS, dropFallback], ['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback]], 'progress-mvp-display', /standard-display fallback/);
+      [['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback]], 'progress-mvp-display', /standard-display fallback/);
     editFiles('the fallback wording only in a step satisfies progress-mvp-display',
-      [[PROGRESS, dropFallback]], 'progress-mvp-display', null);
+      [['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback], [PROGRESS_STEP, append('not MVP mode: standard display')]],
+      'progress-mvp-display', null);
 
     // extract-learnings: allowed-tools items may be quoted and the list may hold blank and comment lines.
     passes('a single-quoted allowed-tools item still counts', 'commands/gsd/extract-learnings.md', swap('  - Read\n', "  - 'Read'\n"), 'extract-learnings');

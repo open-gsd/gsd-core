@@ -81,8 +81,8 @@ const BLOCKS = [
   [workflow('graduation.md'), 'GRADUATION_ENABLED=$(gsd_run'],
   [workflow('scan.md'), 'init.map-codebase'],
   ['commands/gsd/discuss-phase.md', 'DISCUSS_MODE=$(gsd_run'],
-  ['agents/gsd-debug-session-manager.md', 'debugger_model=$(gsd_run'],
-  ['agents/gsd-debug-session-manager.compact.md', 'debugger_model=$(gsd_run'],
+  ['agents/gsd-debug-session-manager.md', 'resolve-model gsd-debugger'],
+  ['agents/gsd-debug-session-manager.compact.md', 'resolve-model gsd-debugger'],
   [workflow('add-backlog.md'), 'PROJECT_CODE=$(gsd_run'],
   [workflow('ai-integration-phase.md'), 'AI_PHASE_ENABLED=$(gsd_run'],
   [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
@@ -231,7 +231,8 @@ describe('#7875 a block stops before it reads the result of a missing launcher',
       for (const body of blocksOf(text, 'gsd_run', words)) {
         const box = sandbox(t);
         const before = snapshot(box.project);
-        const result = run(box, body);
+        // A block with a condition around its call reaches the call only with the setup of #7876 below.
+        const result = run(box, (SETUP.get(words) || '') + filled(body));
         assert.notEqual(result.exitCode, 0, result.stderr);
         assert.match(result.stderr, /gsd_run/);
         assert.deepEqual(snapshot(box.project), before);
@@ -299,6 +300,15 @@ const SETUP = new Map([
   ['_BETWEEN_DEGRADE=$(gsd_run', 'ISOLATION=harness-worktree\nUSE_WORKTREES=true\n'],
   ['_WAVE_DEGRADE=$(gsd_run', 'ISOLATION=harness-worktree\nUSE_WORKTREES=true\n'],
   ['CONVERGENCE_ENABLED=$(gsd_run', 'PLAN_STRATEGY=converge\n'],
+  ['_QUICK_SHOULD_DEGRADE=$(gsd_run', 'ISOLATION=harness-worktree\nUSE_WORKTREES=true\n'],
+]);
+
+/** Blocks whose first call is advice: a failure warns and the block goes on. Their tests are below. */
+const GOES_ON = new Set([
+  'REVIEWER_POINT=$(gsd_run',
+  'REVIEW_HOOKS_JSON=$(gsd_run',
+  'WINDOWS_STATUS_JSON=$(gsd_run',
+  'CHUNKED_PARALLEL_CFG=$(gsd_run',
 ]);
 const filled = (body) => body.replace(/<verdict>/g, 'verified').replace(/\$\{hook\.check\.query\}/g, 'q');
 
@@ -311,7 +321,7 @@ function oneBlock(text, words, setup = '') {
 describe('#7876 a failed call stops its block with the status of the call', () => {
   for (const [text, words] of BLOCKS) {
     // The gate steps read the status into CHECK_EXIT; their tests are below.
-    if (words === NAMED_GATE || words.includes('hook_check_query')) continue;
+    if (words === NAMED_GATE || words.includes('hook_check_query') || GOES_ON.has(words)) continue;
     test(`${text}: a gsd_run that exits 7 stops the block that holds ${words} with status 7 and writes nothing`, (t) => {
       for (const body of blocksOf(text, 'gsd_run', words)) {
         const box = sandbox(t);
@@ -321,7 +331,9 @@ describe('#7876 a failed call stops its block with the status of the call', () =
         assert.ok(callsOf(box).length > 0, `the launcher was not reached: ${result.stderr}`);
         assert.equal(result.exitCode, 7, result.stderr);
         assert.match(result.stderr, /Error: no answer/);
-        assert.deepEqual(snapshot(box.project), before);
+        // A block that reads a handed-over list makes the empty handoff folder first. A file in it still counts.
+        const handoff = path.join('.git', 'gsd-handoff');
+        assert.deepEqual(snapshot(box.project).filter((entry) => entry !== handoff), before);
       }
     });
   }
@@ -526,7 +538,8 @@ describe('#7876 a status that is an answer, and an answer that is empty', () => 
 
   const planning = (t, name) => {
     const box = sandbox(t);
-    addLaunchers(box, `case "$*" in *roadmap.get-phase*|*phase_name*) ${name} ;; *plan_count*) echo 1 ;; esac`);
+    // As the CLI: without --pick the phase comes as JSON, with --pick phase_name as the name.
+    addLaunchers(box, `case "$*" in *phase_name*) ${name} ;; *roadmap.get-phase*) echo '{"phase_name":"auth"}' ;; *plan_count*) echo 1 ;; esac`);
     const [body] = blocksOf(workflow('plan-phase/steps/record-planning.md'), 'gsd_run', 'state.planned-phase');
     const result = run(box, body.replace('{phase_number}', '1'));
     return { result, calls: callsOf(box) };
@@ -563,9 +576,14 @@ describe('#7876 a status that is an answer, and an answer that is empty', () => 
     assert.match(result.stdout, /step 6\): <unknown>$/m);
   });
   test('new milestone, unreadable STATE.md: the message shows and the milestone is not switched', (t) => {
-    const { result, calls } = milestone(t, (state) => { fs.unlinkSync(state); fs.mkdirSync(state); });
-    assert.notEqual(result.exitCode, 0, result.stdout);
-    assert.match(result.stderr, /Error: /);
+    // A stub fails the read: a test run as root reads a file of any mode.
+    const box = sandbox(t);
+    addLaunchers(box, `case "$*" in *planning.inspect*) echo .planning ;; *state.get*) ${FAIL} ;; esac`);
+    const result = run(box, oneBlock(workflow('new-milestone.md'), 'OUTGOING_MILESTONE=$(gsd_run'));
+    const calls = callsOf(box);
+    assert.ok(calls.some((call) => call.includes('state.get')), result.stderr);
+    assert.equal(result.exitCode, 7, result.stderr);
+    assert.match(result.stderr, /Error: no answer/);
     assert.equal(calls.some((call) => call.includes('milestone-switch')), false, calls.join(' | '));
   });
 
@@ -581,7 +599,7 @@ describe('#7876 a status that is an answer, and an answer that is empty', () => 
 });
 
 describe('#7876 a best-effort call shows its error and the block goes on', () => {
-  const failsOn = (verb, rest = '') => `case "$*" in *${verb}*) ${FAIL} ;; ${rest} esac`;
+  const failsOn = (verb, rest = '') => `case "$*" in *'${verb}'*) ${FAIL} ;; ${rest} esac`;
   const goesOn = (t, { text, words, setup = '', verb, rest = '', prepare = () => {} }) => {
     /** The block's own lines and its result, with `answer` as the launcher. */
     const attempt = (answer) => {
@@ -624,6 +642,12 @@ describe('#7876 a best-effort call shows its error and the block goes on', () =>
     ['codebase drift gate', { text: step('codebase-drift-gate.md'), words: 'verify codebase-drift', verb: 'codebase-drift' }],
     ['plan-phase context drift', { text: workflow('plan-phase.md'), words: 'verify context-drift', setup: 'PHASE=1\n', verb: 'context-drift' }],
     ['plan-phase codebase drift', { text: workflow('plan-phase.md'), words: 'verify codebase-drift', verb: 'codebase-drift' }],
+    ['reviewer rules, review point', { text: workflow('code-review/steps/reviewer-rules.md'), words: 'REVIEWER_POINT=$(gsd_run', verb: 'code_review_point' }],
+    ['reviewer rules, render', { text: workflow('code-review/steps/reviewer-rules.md'), words: 'REVIEWER_POINT=$(gsd_run', verb: 'render-hooks' }],
+    ['review.md capability rules', { text: workflow('review.md'), words: 'REVIEW_HOOKS_JSON=$(gsd_run', verb: 'render-hooks' }],
+    ['chunked planning config', { text: workflow('plan-phase/steps/chunked-planning-mode.md'), words: 'CHUNKED_PARALLEL_CFG=$(gsd_run', verb: 'planning.chunked_parallel' }],
+    ['chunked planning capacity', { text: workflow('plan-phase/steps/chunked-planning-mode.md'), words: 'CHUNKED_PARALLEL_CFG=$(gsd_run', verb: 'dispatch-capacity' }],
+    ['quick.md isolation record', { text: workflow('quick.md'), words: '_QUICK_SHOULD_DEGRADE=$(gsd_run', verb: 'dispatch-isolation' }],
   ]) {
     test(`${name} fails: its error shows, a line says that the work goes on, and the next step runs`, (t) => goesOn(t, options));
   }
@@ -633,6 +657,8 @@ describe('#7876 a handler that names the failure', () => {
   for (const [name, text, words, variable, expected] of [
     ['execute-plan.md completion state', workflow('execute-plan.md'), 'PHASE_STATE=$(gsd_run', 'PHASE_STATE', 'unknown'],
     ['autonomous.md verification status', workflow('autonomous.md'), 'VERIFY_ERROR=1', 'VERIFY_ERROR', '1'],
+    // The ship gate is strict equality to 0, so "?" blocks the ship.
+    ['ship.md broken-windows count', workflow('ship.md'), 'WINDOWS_STATUS_JSON=$(gsd_run', 'WINDOWS_OPEN_COUNT', '?'],
   ]) {
     test(`${name}: a failed call gives ${variable}=${expected}, not a normal answer`, (t) => {
       const box = sandbox(t);
