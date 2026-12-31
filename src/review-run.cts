@@ -38,6 +38,7 @@ import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 const { scanPhasePlans } = planScan;
+import { extractPhaseToken, normalizePhaseName } from './phase-id.cjs';
 import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { type ProjectContext } from './project-context.cjs';
@@ -195,6 +196,13 @@ function linkedPhaseFolder(ctx: ProjectContext, phase: string): string | undefin
   return name === undefined ? undefined : path.join(phases, name);
 }
 
+/** As `phase_file_prefix` of a real folder: the number of the typed phase, in the letter case of the folder. */
+function linkedFilePrefix(ctx: ProjectContext, phase: string, folder: string): string {
+  const { normalized, convention } = phaseLocator.resolvePhaseDirectoryLookup(ctx, phase);
+  const number = normalizePhaseName(extractPhaseToken(path.basename(folder), convention));
+  return number.toLowerCase() === normalized.toLowerCase() ? number : normalized;
+}
+
 function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
   const record = codeReviewRecord(ctx, id, verb);
   const value = (key: string): string => (typeof record.values[key] === 'string' ? String(record.values[key]) : '');
@@ -207,7 +215,7 @@ function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
   const found = linked ?? listed;
   if (found === '') error(`Phase ${phase} not found. Run ${command('progress')} to see available phases.`, ERROR_REASON.INVALID_ARGUMENT);
   const dir = toPosix(path.resolve(ctx.projectRoot, found));
-  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_file_prefix'))) : phaseLocator.resolvePhaseDirectoryLookup(ctx, phase).normalized;
+  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_file_prefix'))) : linkedFilePrefix(ctx, phase, linked);
   return {
     ctx,
     id,
@@ -376,7 +384,7 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
     : result.source === 'rule' && rule ? `matched rule ${rule.index}: ${printableArg(rule.path)}`
       : result.source === 'config' ? 'from workflow.code_review_depth' : 'default';
   const messages = [`Review depth: ${result.depth} (${provenance})`];
-  const invalid = (value: unknown): string => `Warning: Invalid depth '${String(value)}'. Valid values: quick, standard, deep. Using 'standard'.`;
+  const invalid = (value: unknown): string => `Warning: Invalid depth '${printableArg(String(value))}'. Valid values: quick, standard, deep. Using 'standard'.`;
   if (result.invalidFlagDepth) messages.push(invalid(run.depth));
   if (result.invalidConfigDepth) messages.push(invalid(configDepth));
   if (result.downgraded) {
@@ -428,7 +436,8 @@ function reviewerContributions(ctx: ProjectContext): string {
 // ─── review.scope ────────────────────────────────────────────────────────────
 
 function phaseScope(run: Run, since: string): EvaluationScope {
-  return resolveEvaluationScope(run.ctx, { kind: 'phase', phase: run.padded }, since === '' ? {} : { since });
+  // The phase and its folder, not the file prefix: a custom id has the prefix of another phase.
+  return resolveEvaluationScope(run.ctx, { kind: 'phase', phase: run.phase, phaseDir: run.dir }, since === '' ? {} : { since });
 }
 
 function overrideFiles(run: Run, messages: string[]): string[] {

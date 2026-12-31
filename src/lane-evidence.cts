@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { retryRenameSync } from './shell-command-projection.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5019 CJS interop
 import io = require('./io.cjs');
 
@@ -126,6 +127,8 @@ export function clearLaneEvidence(reviewPath: string, opts: { keepAuto?: boolean
 export function cmdLaneEvidencePersist(args: string[], error: Report): void {
   const [reviewPath, suffix, mode] = args;
   if (!reviewPath || !suffix || !mode) { error('Usage: lane-evidence-persist <review-path> <suffix> <auto|once>', ERROR_REASON.USAGE); return; }
+  // The call names no place here, so the check of the call saw none. `TMPDIR` can name any folder (#7878).
+  assertWriteAllowed('scratch', defaultTmp(), process.cwd());
   let block: string;
   try { block = fs.readFileSync(0).toString('utf8'); } catch (e) {
     // The reviewer may still cite the lane dir, so keep it now; a `once` state (read ignores it)
