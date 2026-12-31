@@ -121,8 +121,15 @@ function namedIn(text) {
  */
 const OPEN_TAG = '(?<!<)<\\/?[A-Za-z][A-Za-z0-9_-]*(?:\\s+[A-Za-z_:][\\w:.-]*=(?:"[^"<>\\n]*"|\'[^\'<>\\n]*\'|[^\\s"\'<>]+))*[ \\t]*\\/?';
 
-/** Between a verb that writes and the name: what is written, in a few words of one line. */
-const WRITTEN_OBJECT = '[ \\t]+(?:it|them|(?:the|this|that|a|an|each)(?:[ \\t]+[\\w-]+){1,2})[ \\t]+(?:to|as|in)[ \\t]+';
+/** Where a clause ends, after a word: the line, a punctuation mark, or the next verb. */
+const CLAUSE_END = '`?(?=[ \\t\\r]*(?:$|[(|—–]|[.,;:!?)"\'*](?![\\w/])|(?:and|then)\\b))';
+
+/**
+ * Between a verb that writes and the name: what is written, in a few words of one line. "as" and
+ * "in" also name a model ("as x.md shows"), so after them the name has to end its clause.
+ */
+const WRITTEN_OBJECT = '[ \\t]+(?:it|them|(?:the|this|that|a|an|each)(?:[ \\t]+[\\w-]+){1,2})[ \\t]+'
+  + `(?:to|(?:as|in)(?=[ \\t]+\`?[^\\s\`]+?${CLAUSE_END}))[ \\t]+`;
 
 /** Before a verb on its line: the text forbids the write. */
 const FORBIDDEN = '(?<!\\b(?:[Nn][Ee][Vv][Ee][Rr](?:[ \\t*]+[Ee][Vv][Ee][Rr])?|[Nn][Oo][Tt]|[Dd][Oo][Nn][\'’][Tt]|[Cc][Aa][Nn][Nn][Oo][Tt])[ \\t*]+)';

@@ -48,6 +48,8 @@ import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { platformWriteInPlaceSync } from './shell-command-projection.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -780,6 +782,9 @@ function readBaselineAtHead(absPath: string): string | null {
   }
 }
 
+/** The file names of a UAT report: `UAT.md`, `*-UAT.md` and the split forms of the two. */
+const UAT_FILE_NAME = /(?:^|-)UAT(?:-[^/\\]*)?\.md$/i;
+
 /**
  * CLI command handler (#5105 R1): `uat.complete-session <uatPath> [--message <m>]`.
  * Deny-by-default no-op on an unchanged session — zero writes, zero commits
@@ -808,6 +813,12 @@ function cmdUatCompleteSession(
     return;
   }
   const resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
+  // #7875: the verb writes the file, so it takes a UAT report only, and `gsd_run` only a planning file.
+  if (!UAT_FILE_NAME.test(path.basename(resolvedPath))) {
+    error('uat.complete-session target must be a UAT.md or *-UAT.md file');
+    return;
+  }
+  assertWriteAllowed('scratch', resolvedPath, cwd);
   if (!fs.existsSync(resolvedPath)) {
     error(`UAT file not found: ${uatPathArg}`);
     return;
@@ -831,12 +842,12 @@ function cmdUatCompleteSession(
     // restore to HEAD's own committed form) but never commits — this is a
     // no-op from git's perspective, not a new change.
     if (result.restored) {
-      fs.writeFileSync(resolvedPath, result.content);
+      platformWriteInPlaceSync(resolvedPath, result.content);
     }
     output({ changed: false, status: result.status, ...(result.restored ? { restored: true } : {}) }, raw);
     return;
   }
-  fs.writeFileSync(resolvedPath, result.content);
+  platformWriteInPlaceSync(resolvedPath, result.content);
   const message = options.message || `test: complete UAT session (${relPath})`;
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports

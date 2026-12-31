@@ -19,7 +19,7 @@ Not sure where to start? `/gsd:next` reads your project state and routes you to 
 
 ### Smart Entry
 
-**`/gsd:next`** — State-aware front door. Detects your situation via `gsd-tools smart-entry` (no-project, paused, blocked, planning, executing, needs-verify, idle, complete, …) and shows a menu with one recommended action. Launcher only; falls back to `/gsd:progress`.
+**`/gsd:next`** — State-aware front door. Detects your situation via `gsd_run smart-entry` (no-project, paused, blocked, planning, executing, needs-verify, idle, complete, …) and shows a menu with one recommended action. Launcher only. Falls back to `/gsd:progress`.
 
 Usage: `/gsd:next`
 

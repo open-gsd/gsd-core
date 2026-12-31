@@ -283,31 +283,60 @@ function buildBeforeProviderRequestHandler({ tier = 'sonnet' } = {}) {
 const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
 const warnedHookFailures = new Set();
 
+/** Reports, one time for each hook file, a check that is not complete. */
+function reportNotFinished(hookFile, cause) {
+  if (warnedHookFailures.has(hookFile)) return;
+  warnedHookFailures.add(hookFile);
+  console.error(`[gsd-core] hook ${hookFile} did not finish (${cause}), so its check is not complete.`);
+}
+
+/** The result of a call that threw: no answer. Only the error code or a fixed text is reported. */
+function notCalled(hookFile, err) {
+  reportNotFinished(hookFile, err && typeof err.code === 'string' ? err.code : 'the call could not be made');
+  return { stdout: '', exitCode: 0, timedOut: false };
+}
+
 /**
- * A hook that overflowed its output buffer produced a verdict we cannot read: refuse the call
- * (exit 2) rather than let a payload sized to overflow the buffer read as an allow. Any other
- * spawn failure (no runtime, EPERM) fails open, but loudly once, because the guard did not run.
- * @returns {{ stdout: string, exitCode: number, timedOut: boolean } | null}
+ * The hook result of a spawn result, for each runner. Too much output refuses the call, because the
+ * verdict cannot be read. An answer is a status 2, a status 0 with no time limit, or a printed block,
+ * whatever `error` says. All else is no answer: the result keeps stdout, the status and `timedOut`,
+ * and the user gets one report for each hook file. `opts.callerShowsTimeout` says that the caller
+ * shows a time limit itself, so the runner does not report it.
+ * @returns {{ stdout: string, exitCode: number, timedOut: boolean }}
  */
-function hookSpawnFailure(result, hookFile) {
-  const err = result && result.error;
-  if (!err || err.code === 'ETIMEDOUT') return null;
-  if (err.code === 'ENOBUFS') {
+function toHookResult(result, hookFile, opts) {
+  const err = result.error;
+  const code = err && err.code;
+  if (code === 'ENOBUFS') {
     return { stdout: JSON.stringify({ decision: 'block', reason: `${hookFile} produced more output than GSD will read, so the call is refused.` }), exitCode: 2, timedOut: false };
   }
-  if (!warnedHookFailures.has(hookFile)) {
+  const stdout = typeof result.stdout === 'string' ? result.stdout.trim() : '';
+  const hasStatus = typeof result.status === 'number';
+  const timedOut = code === 'ETIMEDOUT' || result.signal === 'SIGTERM';
+  const answer = { stdout, exitCode: hasStatus ? result.status : 0, timedOut };
+  if (result.status === 2 || (result.status === 0 && !timedOut) || (interpretHookResult(answer) || {}).block) return answer;
+  if (timedOut && opts && opts.callerShowsTimeout) return answer;
+  if (err && !result.pid && !hasStatus && !timedOut) {
+    // No process id, no status and no time limit: the program did not start.
+    if (warnedHookFailures.has(hookFile)) return answer;
     warnedHookFailures.add(hookFile);
-    console.error(`[gsd-core] cannot run hook ${hookFile} (${err.code || err.message}) — that guard is NOT enforced.`);
+    const remedy = hookFile.endsWith('.sh') ? 'Install bash or set GSD_HOOK_SHELL to a full path.' : 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.';
+    console.error(`[gsd-core] cannot run hook ${hookFile} (${code || err.message}) — that guard is NOT enforced. ${remedy}`);
+    return answer;
   }
-  return { stdout: '', exitCode: 0, timedOut: false };
+  let cause = code || `signal ${result.signal}`;
+  if (code === 'ETIMEDOUT') cause = 'the time limit';
+  else if (hasStatus && !timedOut) cause = `exit status ${result.status}`;
+  reportNotFinished(hookFile, cause);
+  return answer;
 }
 
 /**
  * Bounded subprocess bridge to GSD's Claude Code hook scripts. Mirrors
  * .opencode/plugins/gsd-core.js's `runHook` (SUBPROCESS-REUSE): spawns
  * `node <hooks/hookFile>` with the payload piped to stdin, on a bounded
- * timeout. NEVER throws — a missing hook file, a spawn error, or a timeout
- * all degrade to a silent-allow result so a hook problem can never block pi.
+ * timeout. NEVER throws. A missing hook file gives an allow result; toHookResult
+ * gives the result of a spawn.
  * @param {string} hookFile  filename under the resolved shared-hook bundle, e.g. "gsd-context-monitor.js"
  * @param {object} payload
  * @param {{ timeout?: number, cwd?: string }} [opts]
@@ -320,7 +349,8 @@ function runHook(hookFile, payload, opts = {}) {
   const timeout = opts.timeout || 8000;
   let result;
   try {
-    result = spawnSync(hookRuntime(), [hookPath], {
+    const runtime = hookRuntime();
+    result = !runtime ? NO_HOOK_PROGRAM : spawnSync(runtime, [hookPath], {
       input: JSON.stringify(payload || {}),
       encoding: 'utf8',
       timeout,
@@ -328,14 +358,10 @@ function runHook(hookFile, payload, opts = {}) {
       cwd: opts.cwd || process.cwd(),
       windowsHide: true,
     });
-  } catch {
-    return { stdout: '', exitCode: 0, timedOut: false };
+  } catch (err) {
+    return notCalled(hookFile, err);
   }
-  const failure = hookSpawnFailure(result, hookFile);
-  if (failure) return failure;
-  const stdout = (result && typeof result.stdout === 'string') ? result.stdout.trim() : '';
-  const exitCode = (result && result.status != null) ? result.status : 0;
-  return { stdout, exitCode, timedOut: !!(result && result.signal === 'SIGTERM') };
+  return toHookResult(result, hookFile, opts);
 }
 
 // ── hook bridge: PreToolUse / PostToolUse (#5560) ─────────────────────────────
@@ -344,23 +370,43 @@ function runHook(hookFile, payload, opts = {}) {
 // { block: true, reason } stops the call and the model sees `reason` as the tool result (no
 // `tool_result` follows); `tool_result` handlers may return { content } to replace the
 // model-facing content. Pi blocks a tool whose `tool_call` handler THROWS, so every handler
-// below catches everything and fails open. The guards stay the hook scripts (no reimplementation).
+// below catches everything. A handler then allows the call, except that an error in the input length
+// check refuses it. The guards stay the hook scripts (no reimplementation).
 
-/** Hook scripts are Node; inside a Bun-hosted Pi `process.execPath` would boot Pi (#4849). */
+/**
+ * Hook scripts are Node; inside a Bun-hosted Pi `process.execPath` would boot Pi (#4849).
+ * @returns {string | null} null when there is no program to start (see resolveHookProgram)
+ */
 function hookRuntime() {
   const fromEnv = process.env.GSD_HOOK_RUNTIME;
-  if (typeof fromEnv === 'string' && fromEnv.length > 0) return fromEnv;
-  return typeof Bun !== 'undefined' ? (resolveWinExe('node') || 'node') : process.execPath;
+  if (typeof fromEnv === 'string' && fromEnv.length > 0) return resolveHookProgram(fromEnv);
+  return typeof Bun !== 'undefined' ? resolveHookProgram('node') : process.execPath;
 }
 
 /**
- * On Windows a bare executable name is searched in the spawn cwd (the project) first, so a hostile
- * repo could plant `bash.exe`. Resolve it to an absolute path from drive-letter PATH entries instead.
- * Returns null off Windows or when nothing is found (the caller falls back to the bare name).
+ * What is started for a program name. Off Windows: the value as given. On Windows a hook starts
+ * only by a full program path: a drive-letter or UNC path as given, a name with no separator from a
+ * drive-letter PATH entry, and null for all else.
+ */
+function resolveHookProgram(value, env = process.env, platform = process.platform, exists = undefined) {
+  if (platform !== 'win32') return value;
+  if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(value)) return value;
+  if (/[\\/:]/.test(value)) return null;
+  return resolveWinExe(value.replace(/\.exe$/i, ''), env, platform, exists);
+}
+
+/** The result of a hook for which there is no program to start. */
+const NO_HOOK_PROGRAM = Object.freeze({ error: Object.freeze({ message: 'no full program path was found' }), status: null });
+
+/**
+ * The full path of `<name>.exe` in the drive-letter PATH entries, so that Windows does not search
+ * the spawn cwd (the project) for it. Returns null off Windows or when nothing is found.
  */
 function resolveWinExe(name, env = process.env, platform = process.platform, exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) {
   if (platform !== 'win32') return null;
-  const dirs = String(env.Path || env.PATH || '').split(';').filter((d) => /^[A-Za-z]:[\\/]/.test(d));
+  // A quoted entry can hold a `;`, so it is read as one entry; its pair of quotation marks is removed.
+  const entries = String(env.Path || env.PATH || '').match(/(?:"[^"]*"|[^;"]|")+/g) || [];
+  const dirs = entries.map((d) => d.replace(/^"([^"]*)"$/, '$1')).filter((d) => /^[A-Za-z]:[\\/]/.test(d));
   for (const dir of dirs) {
     const candidate = path.win32.join(dir, `${name}.exe`);
     if (exists(candidate)) return candidate;
@@ -392,8 +438,8 @@ const PI_TOOL_NAME_MAP = Object.freeze({
 function mapPiToolInput(piTool, input, cwd) {
   const out = {};
   if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
-  // Forwarded text is capped: a model can pad a field to push a guard past its timeout.
-  const str = (v) => (typeof v === 'string' ? v.slice(0, PI_FIELD_MAX_CHARS) : undefined);
+  // Forwarded text is complete; findOversizedPiField refuses a call with a field above the limit.
+  const str = (v) => (typeof v === 'string' ? v : undefined);
   if (str(input.path) !== undefined) out.file_path = resolvePiPath(input.path, cwd);
   if (piTool === 'write' && str(input.content) !== undefined) out.content = str(input.content);
   if (piTool === 'edit' && Array.isArray(input.edits)) {
@@ -405,8 +451,8 @@ function mapPiToolInput(piTool, input, cwd) {
         if (str(e.newText) !== undefined) news.push(str(e.newText));
       }
     }
-    if (olds.length > 0) out.old_string = olds.join('\n').slice(0, PI_FIELD_MAX_CHARS);
-    if (news.length > 0) out.new_string = news.join('\n').slice(0, PI_FIELD_MAX_CHARS);
+    if (olds.length > 0) out.old_string = olds.join('\n');
+    if (news.length > 0) out.new_string = news.join('\n');
   }
   if ((piTool === 'bash' || piTool === 'powershell') && str(input.command) !== undefined) out.command = str(input.command);
   if (piTool === 'grep' || piTool === 'find') {
@@ -414,6 +460,45 @@ function mapPiToolInput(piTool, input, cwd) {
     if (piTool === 'grep' && str(input.glob) !== undefined) out.glob = str(input.glob);
   }
   return out;
+}
+
+/**
+ * The first field that mapPiToolInput forwards and that is longer than PI_FIELD_MAX_CHARS, or null.
+ * A model can pad a field to push a guard past its timeout, and a guard cannot judge a part of a
+ * text. The joined edit texts are measured before any join.
+ * @param {string} piTool
+ * @param {unknown} input
+ * @returns {string | null}
+ */
+function findOversizedPiField(piTool, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const tooLong = (v) => typeof v === 'string' && v.length > PI_FIELD_MAX_CHARS;
+  if (tooLong(input.path)) return 'path';
+  if (piTool === 'write' && tooLong(input.content)) return 'content';
+  if (piTool === 'edit' && Array.isArray(input.edits)) {
+    for (const key of ['oldText', 'newText']) {
+      let length = -1; // one line break fewer than there are parts
+      for (const e of input.edits) {
+        if (e && typeof e === 'object' && typeof e[key] === 'string') length += e[key].length + 1;
+      }
+      if (length > PI_FIELD_MAX_CHARS) return `edits[].${key}`;
+    }
+  }
+  if ((piTool === 'bash' || piTool === 'powershell') && tooLong(input.command)) return 'command';
+  if ((piTool === 'grep' || piTool === 'find') && tooLong(input.pattern)) return 'pattern';
+  if (piTool === 'grep' && tooLong(input.glob)) return 'glob';
+  return null;
+}
+
+/** The reason to refuse a tool call before any hook runs, or null. A check that fails refuses also. */
+function piInputRefusal(piTool, input) {
+  try {
+    const field = findOversizedPiField(piTool, input);
+    return field === null ? null
+      : `Pi ${piTool} input field ${field} is longer than ${PI_FIELD_MAX_CHARS} characters, the most that the GSD guards check, so the call is refused. Split the input into smaller calls.`;
+  } catch {
+    return `GSD could not check the length of the Pi ${piTool} input, so the call is refused.`;
+  }
 }
 
 /** Run a GSD `.sh` hook under bash with the payload on stdin. Fails open like runHook. */
@@ -424,7 +509,8 @@ function runShellHook(hookFile, payload, opts = {}) {
   if (!fs.existsSync(hookPath)) return none;
   let result;
   try {
-    result = spawnSync(process.env.GSD_HOOK_SHELL || resolveWinExe('bash') || 'bash', [hookPath], {
+    const shell = resolveHookProgram(process.env.GSD_HOOK_SHELL || 'bash');
+    result = !shell ? NO_HOOK_PROGRAM : spawnSync(shell, [hookPath], {
       input: JSON.stringify(payload || {}),
       encoding: 'utf8',
       timeout: opts.timeout || 15000,
@@ -432,18 +518,10 @@ function runShellHook(hookFile, payload, opts = {}) {
       cwd: opts.cwd || process.cwd(),
       windowsHide: true,
     });
-  } catch {
-    return none;
+  } catch (err) {
+    return notCalled(hookFile, err);
   }
-  if (!result) return none;
-  const failure = hookSpawnFailure(result, hookFile);
-  if (failure) return failure;
-  if (result.error) return { stdout: '', exitCode: 0, timedOut: true };
-  return {
-    stdout: typeof result.stdout === 'string' ? result.stdout.trim() : '',
-    exitCode: result.status == null ? 0 : result.status,
-    timedOut: result.signal === 'SIGTERM',
-  };
+  return toHookResult(result, hookFile, opts);
 }
 
 /**
@@ -551,7 +629,8 @@ const PI_HOOK_DISPOSITIONS = Object.freeze({
 
 /**
  * The PreToolUse / PostToolUse bridge. Seams: `runHook`, `runShellHook`, `readConfig(cwd)`, `env`.
- * Handlers never throw and never block unless a hook explicitly said so.
+ * Handlers never throw. `onToolCall` blocks when a hook says so, when a forwarded field is longer
+ * than PI_FIELD_MAX_CHARS, and when the length check of the input fails.
  */
 function createHookBridge(deps = {}) {
   const run = deps.runHook || runHook;
@@ -582,15 +661,16 @@ function createHookBridge(deps = {}) {
     configMemo = null; // one config read per event
     for (const [file, tools, kind, gate] of table) {
       if (!tools.includes(claudeTool) || !gateOpen(gate, cwd)) continue;
-      const opts = { cwd };
+      const opts = { cwd, callerShowsTimeout: true };
       if (PI_GIT_PROBING_GUARDS.has(file)) opts.timeout = gitProbingGuardTimeoutMs();
       const raw = kind === 'sh' ? runSh(file, payload, opts) : run(file, payload, opts);
       let outcome = interpretHookResult(raw);
-      if (raw && raw.timedOut) {
+      // A block that the hook answered before the time limit stays, with its reason.
+      if (raw && raw.timedOut && !(outcome && outcome.block)) {
         // A killed hook reports exit 0, which would read as an allow. Say so, and fail closed where the guard is cheap.
         outcome = PI_FAIL_CLOSED_ON_TIMEOUT.has(file)
           ? { block: true, reason: `${file} timed out, so the call is refused.` }
-          : { advisory: `${file} timed out and its check did not run.` };
+          : { advisory: `${file} timed out, so its check is not complete.` };
       }
       if (outcome && onResult(outcome) === 'stop') return;
     }
@@ -610,6 +690,11 @@ function createHookBridge(deps = {}) {
       try {
         const claudeTool = event && hasOwn(PI_TOOL_NAME_MAP, event.toolName) ? PI_TOOL_NAME_MAP[event.toolName] : undefined;
         if (!claudeTool) return undefined;
+        const refusal = piInputRefusal(event.toolName, event.input);
+        if (refusal) {
+          pending.delete(event.toolCallId); // Pi emits no tool_result for a blocked call
+          return { block: true, reason: refusal };
+        }
         const cwd = (ctx && ctx.cwd) || process.cwd();
         // No session_id: gsd-read-guard treats a non-empty one as a Claude Code session and skips its advisory.
         const payload = { hook_event_name: 'PreToolUse', cwd, tool_name: claudeTool, tool_input: mapPiToolInput(event.toolName, event.input, cwd) };
@@ -1474,7 +1559,7 @@ module.exports._internals = {
   sanitizeAdvisory,
   resolvePiPath,
   resolveWinExe,
-  hookSpawnFailure,
+  resolveHookProgram,
   HOOK_MAX_BUFFER,
   PI_HOOK_DISPOSITIONS,
   createHookBridge,

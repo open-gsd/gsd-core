@@ -89,6 +89,15 @@ describe('ensureToolOwnedGsdDir symlink refusal (#5757)', () => {
     assert.throws(() => ensureToolOwnedGsdDir(root, OPTIONS), /symlink/);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'precious\n');
   });
+
+  test('a linked .gsd that does not resolve is refused as unsafe', (t) => {
+    const root = tmp('gsd-5757-owner-');
+    t.after(() => cleanup(root));
+    fs.symlinkSync(path.join(root, 'absent'), path.join(root, '.gsd'), 'junction');
+
+    assert.throws(() => ensureToolOwnedGsdDir(root, OPTIONS), { code: 'GSD_DIR_UNSAFE' });
+    assert.strictEqual(fs.existsSync(path.join(root, 'absent')), false);
+  });
 });
 
 describe('#5757 case 13: parity - sentinel writer and probe writer share one policy', () => {

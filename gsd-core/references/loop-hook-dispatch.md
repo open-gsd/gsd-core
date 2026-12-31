@@ -86,20 +86,20 @@ Wait for the result before continuing to the next hook or the next step.
 **`supportsReviewerLanes` (optional, boolean).** A `step` entry may carry
 `supportsReviewerLanes: true` alongside `ref` (#4209). A workflow opts a step into external
 reviewer-lane dispatch by calling `: "${GSD_WS?}"; gsd_run review-lane dispatch-step --cap-id <capId> --point
-<point> --explicit <slugs> ... ${GSD_WS:+--ws=${GSD_WS##* }}` — `dispatch-step` resolves its OWN active hook for `<point>` (via
-`resolveActiveHooksForPoint`, the same in-process resolver `loop render-hooks` itself calls) and
-checks whether `<capId>`'s hook carries this field before proceeding; the workflow does not
-resolve or gate on the trait itself, only passes the two flags naming which step it is. When the
-trait reads exactly `true`, `dispatch-step` routes through `dispatchReviewerLanes`, the one
-interpreter in `src/reviewer-step-dispatch.cts` that reuses the existing reviewer-lane selection,
-planning, and invocation machinery, so any explicitly selected reviewer lane also reviews the
-same scope. Absent or `false` is inert: `dispatch-step` itself is a no-op (a non-boolean value is
-rejected by `capability-validator.cjs` at load time, so it never reaches `dispatch-step` at all).
-This is the only place a step opts into reviewer-lane support: a capability beyond `code-review`
-reuses it by declaring the same trait on its own step and calling `dispatch-step` with
-`--cap-id`/`--point`, with zero bespoke TRAIT-RESOLUTION code of its own. The workflow still owns
-matching its own CLI flags against the reviewer-lane roster and assembling the evidence block
-handed to its consolidator — those are NOT part of what this trait makes reusable.
+<point> --run-dir <dir> --explicit <slugs> ... ${GSD_WS:+--ws=${GSD_WS##* }}`. `--run-dir` is required. `dispatch-step` resolves its OWN active hook for `<point>`. It uses
+`resolveActiveHooksForPoint`, the same in-process resolver that `loop render-hooks` calls. It then
+checks that the hook of `<capId>` carries this field. The workflow does not
+resolve or gate on the trait itself. It only passes the two flags that name the step. When the
+trait reads exactly `true`, `dispatch-step` routes through `dispatchReviewerLanes`. That is the one
+interpreter in `src/reviewer-step-dispatch.cts`. It reuses the existing reviewer-lane selection,
+planning, and invocation code. Thus each explicitly selected reviewer lane also reviews the
+same scope. Absent or `false` is inert, and `dispatch-step` does nothing.
+`capability-validator.cjs` rejects a non-boolean value at load time.
+This is the only place where a step opts into reviewer-lane support. A capability other than `code-review`
+declares the same trait on its own step and calls `dispatch-step` with
+`--cap-id` and `--point`. It needs no TRAIT-RESOLUTION code of its own. The workflow still
+matches its own CLI flags against the reviewer-lane roster. It also builds the evidence block
+for its consolidator. This trait does NOT make those two parts reusable.
 
 A `step` is **advisory by construction**: it never blocks or redirects the host workflow —
 that is what a `gate` is for. Each dispatch is best-effort; on error record a warning and
@@ -116,17 +116,18 @@ not one shape of one.
 ### `gate`
 
 **Validate `check` before any shell use.** `check.query` and `check.predicate` come from a
-capability manifest, which may be third-party — and `gates[].check` is **not** one of the
-executable surfaces the install consent prompt discloses (`hooks`, command modules,
-`mcpServers`, reviewer lanes), so a capability can be consented to as declarative-only and
-still reach a shell through a gate. Normalize first, then validate: the registry declares query
-ids in dotted form (`ui.plan-gate`, `verify.codebase-drift`) and `gsd_run check` accepts them by
-turning each `.` into `-`, so replace every `.` with `-` in the query value you read from
-`activeHooks`, then check that normalized value against
-`^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` yourself, IN-CONTEXT — **never** by
-pasting it into a shell command to be tested there, because a value carrying a quote, `;`, a
-`` ` ``, `$(`, or a newline would terminate the assignment and run as its own statement before
-any shell-side check could execute. The normalized value is the one value you validate and the
+capability manifest, which may be third-party. The install consent prompt names each gate
+command (`command-exit-zero`). It does not name `check.query`. Consent does not validate
+a value.
+
+Normalize first, then validate. The registry declares query ids in dotted form
+(`ui.plan-gate`, `verify.codebase-drift`). `gsd_run check` accepts an id with `-` in place of
+each `.`. In the query value you read from `activeHooks`, replace every `.` with `-`. Then check
+that normalized value against this pattern:
+`^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$`.
+Do this check yourself, IN-CONTEXT. **Never** paste the value into a shell command to test it
+there. A value can carry a quote, `;`, a `` ` ``, `$(`, or a newline. Such a value ends the
+assignment and runs as its own statement before a shell-side check can run. The normalized value is the one value you validate and the
 one value you pass: wherever a workflow shows `${hook.check.query}`, write the normalized value.
 A leading dot, a trailing dot or consecutive dots become a leading, trailing or doubled hyphen,
 which the pattern rejects. A value that fails — or that passes but names no known check, which

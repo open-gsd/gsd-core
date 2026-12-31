@@ -101,8 +101,8 @@ Closes #
   "author": "Some Org <hello@some-org.example>",
   "license": "MIT",
   "enginesGsd": ">=1.6.0",
-  "install": "gsd capability install https://github.com/some-org/gsd-cap-linear-sync.git#v1.0.0",
-  "uninstall": "gsd capability remove linear-issue-sync",
+  "install": "gsd_exec capability install https://github.com/some-org/gsd-cap-linear-sync.git#v1.0.0",
+  "uninstall": "gsd_run capability remove linear-issue-sync",
   "interactions": {
     "loopExtensionPoints": ["ship:post"],
     "hookKinds": ["contribution"],

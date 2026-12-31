@@ -18,6 +18,8 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
 const HOOK_SOURCE = path.join(__dirname, '..', 'hooks', 'gsd-path-export.js');
 const { MANAGED_HOOKS } = require('../hooks/managed-hooks-registry.cjs');
@@ -42,7 +44,8 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
   const run = (configDir, env = {}) => runHook(
     path.join(configDir, 'hooks', 'gsd-path-export.js'),
     [],
-    { input: '{}', env: { PATH: process.env.PATH, ...env } },
+    // Home and the session folder are the fixture: the hook also looks there for an install (#7875).
+    { input: '{}', cwd: root, env: isolatedEnv({ home: root, override: { CLAUDE_PROJECT_DIR: root, ...env } }) },
   );
 
   beforeEach(() => {
@@ -219,6 +222,88 @@ describe('#6107: gsd-path-export resolves two spellings of one install to one PA
     const lower = hook.resolveBinDir(path.join(base, 'root', 'hooks'));
     assert.ok(upper && lower);
     assert.notEqual(upper, lower, 'paths that differ only by case are still distinct');
+  });
+});
+
+// ─── #7875: which installs below a project count ──────────────────────────────────────────────────────────
+
+/** `<folder>/gsd-core/bin/gsd_run`; returns the `bin/` directory. */
+function plant(folder) {
+  const bin = path.join(folder, 'gsd-core', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'gsd_run'), '#!/bin/sh\n', { mode: 0o755 });
+  return bin;
+}
+
+describe('#7875: an install below a project counts only when the current user owns it', () => {
+  const { chooseInstall } = require('../hooks/gsd-path-export.js');
+  const posixOwners = { skip: process.platform === 'win32' || typeof process.getuid !== 'function' };
+
+  /** A home, and a repository `main` with a linked worktree `linked`. Each test plants its installs. */
+  function layout(t) {
+    const base = fs.realpathSync.native(createTempDir('gsd-7875-own-'));
+    t.after(() => cleanup(base));
+    const main = path.join(base, 'main');
+    const linked = path.join(base, 'linked');
+    fs.mkdirSync(path.join(main, 'sub'), { recursive: true });
+    gitOrThrow(['init', '-q'], { cwd: main });
+    gitOrThrow(['config', 'user.email', 'test@example.com'], { cwd: main });
+    gitOrThrow(['config', 'user.name', 'Test'], { cwd: main });
+    gitOrThrow(['commit', '-q', '--allow-empty', '-m', 'base'], { cwd: main });
+    gitOrThrow(['worktree', 'add', '-q', linked], { cwd: main });
+    const configDir = path.join(base, 'home', '.claude');
+    const user = plant(configDir);
+    return { base, main, linked, configDir, user, hookDir: path.join(base, 'nohook') };
+  }
+
+  const PLACES = [
+    ['the project folder', (l) => l.main, (l) => l.main],
+    ['the parent repository folder', (l) => l.main, (l) => path.join(l.main, 'sub')],
+    ['the main checkout', (l) => l.main, (l) => l.linked],
+  ];
+
+  for (const [name, owned, session] of PLACES) {
+    test(`${name}: the owner's install counts, another owner's does not`, posixOwners, (t) => {
+      const l = layout(t);
+      const bin = plant(path.join(owned(l), '.claude'));
+      const args = { projectDir: session(l), configDir: l.configDir, hookDir: l.hookDir };
+      assert.equal(chooseInstall({ ...args, uid: process.getuid() }), bin);
+      assert.equal(chooseInstall({ ...args, uid: process.getuid() + 1 }), l.user);
+    });
+  }
+
+  for (const [name, target] of [
+    ['the folder', (l) => l.main],
+    ['gsd_run', (l) => path.join(l.main, '.claude', 'gsd-core', 'bin', 'gsd_run')],
+  ]) {
+    test(`another owner of ${name} alone is enough to skip the install`, posixOwners, (t) => {
+      const l = layout(t);
+      plant(path.join(l.main, '.claude'));
+      const foreign = target(l);
+      const statSync = fs.statSync;
+      t.mock.method(fs, 'statSync', (file, options) => {
+        const stat = statSync(file, options);
+        if (file === foreign) stat.uid = process.getuid() + 1;
+        return stat;
+      });
+      assert.equal(chooseInstall({ projectDir: l.main, configDir: l.configDir, hookDir: l.hookDir }), l.user);
+    });
+  }
+
+  test("the user's configuration folder and the hook's own install are not checked", posixOwners, (t) => {
+    const l = layout(t);
+    const uid = process.getuid() + 1;
+    assert.equal(chooseInstall({ configDir: l.configDir, hookDir: l.hookDir, uid }), l.user);
+    const own = plant(path.join(l.base, 'plugin'));
+    assert.equal(chooseInstall({ hookDir: path.join(l.base, 'plugin', 'hooks'), uid }), own);
+  });
+
+  test('a POSIX folder with ":" in its path is passed over', { skip: process.platform === 'win32' }, (t) => {
+    const l = layout(t);
+    const project = path.join(l.base, 'a:b');
+    plant(path.join(project, '.claude'));
+    assert.equal(chooseInstall({ projectDir: project, configDir: l.configDir, hookDir: l.hookDir }), l.user);
+    assert.equal(chooseInstall({ projectDir: project, hookDir: l.hookDir }), null);
   });
 });
 

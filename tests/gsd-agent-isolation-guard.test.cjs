@@ -2620,8 +2620,8 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
     const open = lines.findIndex((l, i) => i > heading && l.trim() === '```bash');
     const close = lines.findIndex((l, i) => i > open && l.trim() === '```');
     assert.ok(open !== -1 && close !== -1, `${file}: no bash block under "Resolve ISOLATION"`);
-    // The shim preamble locates gsd-tools on disk; the test supplies gsd_run itself.
-    return lines.slice(open + 1, close).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    // The test supplies gsd_run itself.
+    return lines.slice(open + 1, close).join('\n');
   }
 
   function runResolveBlock(dir, file, gsdRunDefinition, extraEnv = {}) {
@@ -2769,7 +2769,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
     assert.notEqual(marker, -1, 'the per-plan re-record block is where this test expects it');
     let open = marker; while (open > 0 && lines[open].trim() !== '```bash') open--;
     let close = marker; while (close < lines.length && lines[close].trim() !== '```') close++;
-    return lines.slice(open + 1, close).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    return lines.slice(open + 1, close).join('\n');
   }
 
   test('per-plan-worktree-gate.md after a held answer: the plan-scoped record keeps the held decision time', { skip: NO_BASH }, (t) => {
@@ -3242,7 +3242,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
       'set -u',
       gsdRun || `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
       `plan_id=${JSON.stringify(planId)}; USE_WORKTREES_FOR_PLAN=true; PHASE_NUMBER=${JSON.stringify(A.phase)}`,
-      ...lines.slice(open + 1, close).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')),
+      ...lines.slice(open + 1, close),
     ].join('\n'));
     const childEnv = { ...process.env, ...env(dir, now) };
     delete childEnv.CLAUDE_ENV_FILE;

@@ -6378,8 +6378,8 @@ describe('bug #376 — Suite 3: hooks/ source files are unchanged by install', (
 // MUST be set before require('bin/install.js') so the main install block
 // (guarded by !GSD_TEST_MODE) does not execute and perform a real global
 // install into $HOME/.claude/ — which would leak gsd-tools.cjs into the
-// ambient HOME and break runtime-launcher-parity test (D) in the same
-// node --test run (all unit tests share the same HOME on CI).
+// ambient HOME of the same node --test run (all unit tests share the same HOME
+// on CI).
 process.env.GSD_TEST_MODE = '1';
 
 const assert = require('assert');
@@ -7984,6 +7984,21 @@ describe('#3184: scripts/lib/ and scripts/changeset/ install/uninstall parity', 
       `GSD_CHANGESET_FILES in bin/install.js — add ${unenumerated.length === 1 ? 'it' : 'them'} to that ` +
       'array so uninstall() removes it (otherwise it ships to every install and orphans on uninstall).');
   });
+
+  // The other direction. Neither an update nor an uninstall removes a file that left the list and
+  // the package: only an installer migration does.
+  for (const [name, folder, listed] of [
+    ['GSD_SCRIPTS_LIB_FILES', 'scripts/lib', GSD_SCRIPTS_LIB_FILES],
+    ['GSD_CHANGESET_FILES', 'scripts/changeset', GSD_CHANGESET_FILES],
+  ]) {
+    test(`every entry of ${name} (bin/install.js) is a file of ${folder}/`, () => {
+      const stale = findUnenumeratedFiles(listed, realFilesIn(folder));
+      assert.deepEqual(stale, [],
+        `${name} in bin/install.js names ${stale.join(', ')}, which ${folder}/ no longer has. Remove the entry, ` +
+        'and add an installer migration (src/installer-migrations/) with a `remove-managed` action for each such ' +
+        'file: an update and an uninstall both leave it in the installs of earlier versions.');
+    });
+  }
 });
 
 // ────────────────────────────────────────────────────────────────────────

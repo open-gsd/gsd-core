@@ -1860,7 +1860,7 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
     const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
       && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('state.planned-phase'));
     assert.ok(hit, 'step 13b must still call state.planned-phase in a fence');
-    return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n')
+    return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n')
       .replace('$ARGUMENTS', () => args).replaceAll('{phase_number}', '01');
   }
 

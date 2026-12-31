@@ -15,7 +15,6 @@ const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { configureOpencodePermissions } = require('../bin/install.js');
-const { PACKAGE_NAME } = require('../gsd-core/bin/lib/package-identity.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -38,6 +37,9 @@ describe('configureOpencodePermissions', () => {
 
   beforeEach(() => {
     configDir = createTempDir('gsd-opencode-');
+    // A global MCP entry is written only where the installed server file is (#7875).
+    fs.mkdirSync(path.join(configDir, 'gsd-core', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(configDir, 'gsd-core', 'bin', 'gsd-mcp-server.cjs'), '');
   });
 
   afterEach(() => {
@@ -102,11 +104,10 @@ describe('configureOpencodePermissions', () => {
     configureOpencodePermissions(true, configDir);
 
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    assert.deepEqual(config.mcp.gsd, {
-      type: 'local',
-      command: ['npx', '-y', '-p', PACKAGE_NAME, 'gsd-mcp-server', '--no-prompts'],
-      enabled: true,
-    });
+    const [runner, ...rest] = config.mcp.gsd.command;
+    assert.match(runner, /(^|\/)node(js)?(\.exe)?$/);
+    assert.deepEqual(rest, [`${configDir.replace(/\\/g, '/')}/gsd-core/bin/gsd-mcp-server.cjs`, '--no-prompts']);
+    assert.deepEqual({ ...config.mcp.gsd, command: [] }, { type: 'local', command: [], enabled: true });
   });
 
   test('does not clobber a user-defined mcp.gsd entry (#1682)', () => {
@@ -138,6 +139,7 @@ describe('configureOpencodePermissions', () => {
     // the wrong directory (or fail to find/produce opencode.json at all),
     // so this can only pass if the real, per-call configDir reaches
     // configureOpencodePermissions.
+    cleanup(path.join(configDir, 'gsd-core')); // the install lays it; an unrecorded server file stops it (#7875)
     const result = runNode(
       [INSTALL_SCRIPT, '--opencode', '--global', '--config-dir', configDir],
       { env: installerEnv(), timeoutMs: INSTALL_TIMEOUT_MS },

@@ -31,7 +31,7 @@ const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.c
 const USAGE = {
   failure: {
     code: 'sdk_missing_arg',
-    message: 'prohibition-enforcement requires a JSON request: check prohibition-enforcement <request.json> | --json \'{"prohibition":{...},"check":{...}}\'',
+    message: 'prohibition-enforcement requires a JSON request: gsd_exec check prohibition-enforcement <request.json> | --json \'{"prohibition":{...},"check":{...}}\'',
   },
 };
 

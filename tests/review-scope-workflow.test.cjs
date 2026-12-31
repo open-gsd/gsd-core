@@ -59,8 +59,7 @@ function bashFence(predicate, label) {
   const lines = content.split(/\r?\n/);
   const body = scanFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
-    // The runtime-launcher preamble (sync-runtime-launcher.cjs) defines gsd_run itself; these rows supply their own gsd_run stub.
-    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n'))
+    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
     .find(predicate);
   assert.ok(body, label);
   return body;

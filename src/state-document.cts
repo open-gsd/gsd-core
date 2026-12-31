@@ -1923,7 +1923,8 @@ export function isStateSectionTarget(target: unknown): target is StateSectionTar
   const level = t['level'];
   return named(t['heading'])
     && (level === undefined || (typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 6))
-    && (t['within'] === undefined || named(t['within']));
+    // No heading stands above level 1, so a section there has no parent.
+    && (t['within'] === undefined || (named(t['within']) && level !== 1));
 }
 
 /** The name a section goes by in assertions and reports, before its heading is known. */
@@ -1934,6 +1935,41 @@ export function stateSectionName(target: StateSectionTarget): string {
 /** The level a `within` parent stands at: one above the section inside it. */
 export function stateParentLevel(target: { readonly level?: number }): number {
   return (target.level ?? 3) - 1;
+}
+
+type StateHeadings = ReturnType<typeof tokenizeHeadings>;
+
+/** A section name as it is compared: with a parent, a run of whitespace counts as one space. */
+function stateNameKey(value: string, collapse: boolean): string {
+  return (collapse ? value.trim().replace(/\s+/g, ' ') : value.trim()).toLowerCase();
+}
+
+/** The index of the heading `target` names as its `within` parent, or -1. */
+function stateParentIndex(headings: StateHeadings, target: StateSectionTarget): number {
+  if ('kind' in target || target.within === undefined) return -1;
+  const level = stateParentLevel(target);
+  const parent = stateNameKey(target.within, true);
+  return headings.findIndex((h) => h.level === level && stateNameKey(h.text, true) === parent);
+}
+
+/** The section of heading `index`, which ends at the first later heading that `ends` accepts. */
+function stateSpanAt(text: string, headings: StateHeadings, index: number, ends: (level: number) => boolean): StateSectionSpan {
+  const heading = headings[index];
+  const next = headings.slice(index + 1).find((h) => ends(h.level));
+  return {
+    heading: heading.text,
+    level: heading.level,
+    start: heading.offset,
+    bodyStart: heading.offset + text.split('\n')[heading.line - 1].length + 1,
+    end: next ? next.offset : text.length,
+  };
+}
+
+/** The `within` parent of a target, found as `resolveStateSection` finds it; `null` when it is missing or not named. */
+export function resolveStateParent(text: string, target: StateSectionTarget): StateSectionSpan | null {
+  const headings = tokenizeHeadings(text);
+  const index = stateParentIndex(headings, target);
+  return index < 0 ? null : stateSpanAt(text, headings, index, (level) => level <= headings[index].level);
 }
 
 /**
@@ -1956,11 +1992,11 @@ export function resolveStateSection(text: string, target: StateSectionTarget): S
     }
   } else {
     const within = target.within;
-    const name = (value: string): string => (within === undefined ? value.trim() : value.trim().replace(/\s+/g, ' ')).toLowerCase();
+    const name = (value: string): string => stateNameKey(value, within !== undefined);
     let from = 0;
     let to = headings.length;
     if (within !== undefined) {
-      const parent = headings.findIndex((h) => h.level === stateParentLevel(target) && name(h.text) === name(within));
+      const parent = stateParentIndex(headings, target);
       if (parent < 0) return null;
       from = parent + 1;
       const after = headings.findIndex((h, i) => i > parent && h.level <= headings[parent].level);
@@ -1972,16 +2008,9 @@ export function resolveStateSection(text: string, target: StateSectionTarget): S
   if (index < 0) return null;
   const heading = headings[index];
   const listSection = 'kind' in target && target.kind !== 'session';
-  const next = headings.slice(index + 1).find((h) => (
-    listSection ? endsStateEntrySection(heading.level, h.level) : h.level <= heading.level
+  return stateSpanAt(text, headings, index, (level) => (
+    listSection ? endsStateEntrySection(heading.level, level) : level <= heading.level
   ));
-  return {
-    heading: heading.text,
-    level: heading.level,
-    start: heading.offset,
-    bodyStart: heading.offset + text.split('\n')[heading.line - 1].length + 1,
-    end: next ? next.offset : text.length,
-  };
 }
 
 const STATE_LIST_ITEM_OR_TABLE_ROW_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/;
@@ -2103,6 +2132,56 @@ function stateNothingDone(content: string, field: string, reason: string, data: 
 /** The heading a missing list section is created with. */
 const SECTION_KIND_SCAFFOLDS = Object.freeze({ decisions: '## Decisions', blockers: '### Blockers', session: '## Session' });
 
+/** What a new section holds: its text as it is written, and the lines an operation reports as added. */
+interface StateNewSectionText {
+  readonly written: string;
+  readonly lines: string[];
+  readonly by: string;
+}
+
+/** A missing section added at the end of the document, under `headings`. */
+function addStateSectionAtEnd(
+  content: string,
+  target: StateSectionTarget,
+  headings: string,
+  { written, lines, by }: StateNewSectionText,
+  data: Record<string, unknown> = { created: true },
+): StateSectionOperationResult {
+  const next = scaffoldStateListSection(content, headings, written);
+  return stateAddition(next, target, next.length - 2, lines, by, data);
+}
+
+/**
+ * The one rule for where a missing section named by its heading is created: at
+ * the end of its `within` parent, which is created too when it is missing, or at
+ * the end of the document. With no level given it stands one below the parent,
+ * or at level 2 without one.
+ */
+function addStateNamedSection(
+  content: string,
+  target: Extract<StateSectionTarget, { readonly heading: string }>,
+  text: StateNewSectionText,
+): StateSectionOperationResult {
+  if (target.within === undefined) {
+    return addStateSectionAtEnd(content, target, `${'#'.repeat(target.level ?? 2)} ${target.heading}`, text);
+  }
+  const parentLevel = stateParentLevel(target);
+  const heading = `${'#'.repeat(parentLevel + 1)} ${target.heading}`;
+  const { body, base } = stateBodyOf(content);
+  const parent = resolveStateParent(body, target);
+  if (parent === null) {
+    return addStateSectionAtEnd(content, target, `${'#'.repeat(parentLevel)} ${target.within}\n\n${heading}`, text,
+      { created: true, subsectionCreated: true });
+  }
+  const { from, to } = stateSectionBounds(content, body, base, parent);
+  const kept = content.slice(from, to).trimEnd();
+  const above = content.slice(0, from);
+  // The parent heading can be the last line of a file that has no final line break.
+  const start = above.endsWith('\n') ? above : `${above}\n`;
+  const head = `${start}${kept ? `${kept}\n\n` : ''}${heading}\n\n${text.written}`;
+  return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, text.lines, text.by, { subsectionCreated: true });
+}
+
 /** Add one entry at the end of its section, taking the place of the placeholder lines there. */
 export function appendStateEntry(
   content: string,
@@ -2110,39 +2189,23 @@ export function appendStateEntry(
 ): StateSectionOperationResult {
   const { target, entry } = change;
   const lines = entry.split(/\r?\n/);
+  const name = stateSectionName(target);
   const { body, base } = stateBodyOf(content);
   const span = resolveStateSection(body, target);
   if (span) {
     const { from, to } = stateSectionBounds(content, body, base, span);
     const section = content.slice(from, to);
     if (change.ifPresent === 'skip' && section.split('\n').some((line) => line.trim() === entry.trim())) {
-      return stateNothingDone(content, stateSectionName(target), 'duplicate');
+      return stateNothingDone(content, name, 'duplicate');
     }
     const head = content.slice(0, from) + stripPlaceholderLines(section).trimEnd() + '\n' + entry;
     return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, lines, lines[0]);
   }
-  if (!change.create) return stateNothingDone(content, stateSectionName(target), 'no_section');
-  // A new section: `next` holds the entry `tail` characters before its end.
-  const added = (next: string, tail: number, data: Record<string, unknown>): StateSectionOperationResult =>
-    stateAddition(next, target, next.length - tail - 1, lines, lines[0], data);
-  if ('kind' in target) {
-    return added(scaffoldStateListSection(content, SECTION_KIND_SCAFFOLDS[target.kind], entry), 1, { created: true });
-  }
-  const heading = `${'#'.repeat(target.level ?? 2)} ${target.heading}`;
-  if (target.within === undefined) return added(scaffoldStateListSection(content, heading, entry), 1, { created: true });
-  const parent = resolveStateSection(body, { heading: target.within, level: stateParentLevel(target), within: undefined });
-  if (parent === null) {
-    const parentHeading = `${'#'.repeat(stateParentLevel(target))} ${target.within}`;
-    return added(
-      scaffoldStateListSection(content, `${parentHeading}\n\n${heading}`, entry),
-      1,
-      { created: true, subsectionCreated: true },
-    );
-  }
-  const { from, to } = stateSectionBounds(content, body, base, parent);
-  const kept = content.slice(from, to).trimEnd();
-  const head = content.slice(0, from) + `${kept ? `${kept}\n\n` : ''}${heading}\n\n${entry}`;
-  return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, lines, lines[0], { subsectionCreated: true });
+  if (!change.create || !isStateSectionTarget(target)) return stateNothingDone(content, name, 'no_section');
+  const text = { written: entry, lines, by: lines[0] };
+  return 'kind' in target
+    ? addStateSectionAtEnd(content, target, SECTION_KIND_SCAFFOLDS[target.kind], text)
+    : addStateNamedSection(content, target, text);
 }
 
 const STATE_BULLET_RE = /^([ \t]*)[-*+](?:\s|$)/;
@@ -2302,13 +2365,16 @@ export function insertStateTableRow(
   const header = `| ${columns.join(' | ')} |`;
   const delimiter = `|${columns.map((column) => '-'.repeat(column.length + 2)).join('|')}|`;
   const { body, base } = stateBodyOf(content);
+  const name = stateSectionName(target);
   const span = resolveStateSection(body, target);
 
   if (!span) {
-    if (!change.create) return stateNothingDone(content, stateSectionName(target), 'no_section');
-    const scaffold = ['', `## ${stateSectionName(target)}`, '', header, delimiter, row, ''].join('\n');
-    const next = content.trimEnd() + '\n' + scaffold;
-    return stateAddition(next, target, next.length - 2, [header, delimiter, row], row, { created: true });
+    if (!change.create || !isStateSectionTarget(target)) return stateNothingDone(content, name, 'no_section');
+    const table = [header, delimiter, row];
+    const text = { written: table.join('\n'), lines: table, by: row };
+    return 'kind' in target
+      ? addStateSectionAtEnd(content, target, `## ${name}`, text)
+      : addStateNamedSection(content, target, text);
   }
 
   const from = base + span.bodyStart;

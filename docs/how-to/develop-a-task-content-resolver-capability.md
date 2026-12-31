@@ -73,6 +73,11 @@ takes, plus margin.
 collision — two installed capabilities both claiming `"beads"` — is a build-time validation
 error, not a runtime ambiguity.
 
+A person who installs your capability sees the tracker prefix, the binary, the arguments,
+`timeoutMs` in milliseconds and each other declared field. If you declare an `activationKey`, the
+text also shows it with its default. The person must give consent. A change to the resolver in a new
+version needs consent again.
+
 ---
 
 ## What your resolver must output

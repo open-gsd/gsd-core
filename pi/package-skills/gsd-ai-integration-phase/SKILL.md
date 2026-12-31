@@ -16,8 +16,8 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <objective>
 Create an AI design contract (AI-SPEC.md) for a phase involving AI system development.
-Orchestrates gsd-framework-selector → gsd-ai-researcher → gsd-domain-researcher → gsd-eval-planner.
-Flow: Select Framework → Research Docs → Research Domain → Design Eval Strategy → Done
+This command orchestrates `gsd-framework-selector`, `gsd-ai-researcher`, `gsd-domain-researcher`, and `gsd-eval-planner` in sequence.
+The workflow proceeds in order: select a framework, research documentation, research the domain, and design an evaluation strategy.
 </objective>
 
 <execution_context>
@@ -27,10 +27,10 @@ Flow: Select Framework → Research Docs → Research Domain → Design Eval Str
 </execution_context>
 
 <context>
-Phase number: the `<arguments>` block — optional; when omitted, the orchestrating workflow reads ROADMAP.md and selects the next unplanned phase. This is not a `gsd-tools.cjs` CLI feature — the CLI's phase-lookup primitives require an explicit phase number.
+The phase number in the `<arguments>` block is optional. When it is omitted, the orchestrating workflow reads `ROADMAP.md` and selects the next unplanned phase. This fallback is handled by the workflow rather than `gsd-tools.cjs`, because the CLI phase-lookup primitives require an explicit phase number.
 </context>
 
 <process>
-Execute end-to-end.
+Execute the workflow end-to-end.
 Preserve all workflow gates.
 </process>

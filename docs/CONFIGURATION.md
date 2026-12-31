@@ -213,7 +213,7 @@ Under `GSD_PROJECT`, `validate health` checks and repairs the project's `.planni
 | `response_language` | string | language code | (none) | Language for agent responses (e.g., `"pt"`, `"ko"`, `"ja"`). Propagates to all spawned agents for cross-phase language consistency. Added in v1.32. UAT checkpoint frames (`/gsd-verify-work`) render a localized banner/instruction for English, Spanish, French, German, Portuguese, Japanese, Chinese, Korean, Italian, Dutch, Polish, Russian, Ukrainian, Turkish, Hindi, Arabic, Vietnamese, and Indonesian (endonyms and ISO codes also accepted); any other value falls back to the English frame. One deliberate exception: the `spec-phase` edge-completeness probe is fed an English translation of each requirement's text, because its shape cues are English-only — the SPEC itself stays in this language. See [Spec-Phase Edge-Completeness Probe](FEATURES.md#144-spec-phase-edge-completeness-probe). Every workflow is required to carry a directive honouring this setting, including for inter-tool narration; authors add or fix one per [response-language coverage](contributing/response-language-coverage.md), and `npm run lint:response-language` enforces it. |
 | `context_window` | number | any integer | `200000` | Context window size in tokens. Set `1000000` for 1M-context models (e.g., `claude-fable-5`). Values `>= 500000` enable adaptive context enrichment (full-body reads of prior SUMMARY.md, deeper anti-pattern reads). Configured via `/gsd-config --advanced`. |
 | `context_profile` | string | `dev`, `research`, `review` | (none) | Execution context preset that applies a pre-configured bundle of mode, model, and workflow settings for the current type of work. Added in v1.34 |
-| `claude_md_path` | string | any file path | `./.claude/CLAUDE.md` | Custom output path for the generated CLAUDE.md file. Useful for monorepos or projects that need CLAUDE.md in a non-root location. Defaults to `./.claude/CLAUDE.md` — a valid project-scoped memory location that keeps GSD-generated content from polluting a hand-crafted repo-root `CLAUDE.md` ([#1098](https://github.com/open-gsd/gsd-core/issues/1098)). An existing file without GSD markers is never overwritten unless `--force` is passed. With `--auto`, `generate-claude-md` keeps a managed section, and lists it in `sections_skipped` as manually edited, when its text matches neither the text the generator would write for it now nor the fallback text it writes while the section's source document is missing or yields nothing. That text is taken as the write would persist it (the write adds blank lines around headings, fences and list ends and collapses runs of blank lines), and differences only in line endings, in runs of empty lines or in white space at the start and end of the section do not count; any other change made by hand, an added blank line included, keeps the section. A blank line the write itself added and a person removed counts as unedited, and the file keeps it removed. A section that already holds the text the generator would write, as the write persists it, is left as it is, so the text around it keeps its spacing; every other managed section is regenerated, and a run without `--auto` regenerates every managed section. The write re-spaces blank lines across the whole document, hand-written text outside the markers included, when the file is over 2 MiB, and it can do so when the sections it regenerates change more than 400 lines, as on any run of `generate-claude-md`; in a file over 2 MiB a change only to blank lines therefore counts as unedited. The comparison predicts a write of the section into the file as it is now, so a section whose spacing an earlier write left differently, or a large section whose rewrite would change more than 400 lines, can be reported as manually edited although nobody edited it; its text is not replaced, and a run without `--auto` regenerates it. Default changed from `./CLAUDE.md` in v1.5. Added in v1.36 |
+| `claude_md_path` | string | any `.md` file in the project | `./.claude/CLAUDE.md` | Custom output path for the generated CLAUDE.md file. Useful for monorepos or projects that need CLAUDE.md in a non-root location. Defaults to `./.claude/CLAUDE.md` — a valid project-scoped memory location that keeps GSD-generated content from polluting a hand-crafted repo-root `CLAUDE.md` ([#1098](https://github.com/open-gsd/gsd-core/issues/1098)). An existing file without GSD markers is never overwritten unless `--force` is passed. With `--auto`, `generate-claude-md` keeps a managed section, and lists it in `sections_skipped` as manually edited, when its text matches neither the text the generator would write for it now nor the fallback text it writes while the section's source document is missing or yields nothing. That text is taken as the write would persist it (the write adds blank lines around headings, fences and list ends and collapses runs of blank lines), and differences only in line endings, in runs of empty lines or in white space at the start and end of the section do not count; any other change made by hand, an added blank line included, keeps the section. A blank line the write itself added and a person removed counts as unedited, and the file keeps it removed. A section that already holds the text the generator would write, as the write persists it, is left as it is, so the text around it keeps its spacing; every other managed section is regenerated, and a run without `--auto` regenerates every managed section. The write re-spaces blank lines across the whole document, hand-written text outside the markers included, when the file is over 2 MiB, and it can do so when the sections it regenerates change more than 400 lines, as on any run of `generate-claude-md`; in a file over 2 MiB a change only to blank lines therefore counts as unedited. The comparison predicts a write of the section into the file as it is now, so a section whose spacing an earlier write left differently, or a large section whose rewrite would change more than 400 lines, can be reported as manually edited although nobody edited it; its text is not replaced, and a run without `--auto` regenerates it. Default changed from `./CLAUDE.md` in v1.5. Added in v1.36. `gsd_run` accepts an `.md` file of a project with a `.planning` folder, and only the instruction file inside a runtime configuration folder; a different place needs `gsd_exec` |
 | `claude_md_assembly.mode` | enum | `embed`, `link` | `embed` | Controls how managed sections are written into CLAUDE.md. `embed` (default) inlines content between GSD markers. `link` writes `@.planning/<source-path>` instead — Claude Code expands the reference at runtime, reducing CLAUDE.md size by ~65% on typical projects. `link` only applies to sections that have a real source file; `workflow` and fallback sections always embed. Per-block overrides: `claude_md_assembly.blocks.<section>` (e.g. `claude_md_assembly.blocks.architecture: link`). Added in v1.38 |
 | `context` | string | any text | (none) | Custom context string injected into every agent prompt for the project. Use to provide persistent project-specific guidance (e.g., coding conventions, team practices) that every agent should be aware of |
 | `phase_naming` | string | `"sequential"`, `"custom"` | `"sequential"` | Directory naming policy. `"custom"` (case-insensitive) enables explicit phase IDs; see [custom phase directories](#custom-phase-directories). Other values retain numeric allocation. |
@@ -534,7 +534,7 @@ All workflow toggles follow the **absent = enabled** pattern. If a key is missin
 
 ## Worktree Settings
 
-> **File:** `.claude/settings.local.json` — not `.planning/config.json`. Unlike all other keys in this reference, `worktree.*` settings live in the Claude Code runtime settings file. Fresh installs and upgrades auto-set `worktree.baseRef: "head"` there (no-clobber) when `workflow.use_worktrees` is enabled. The key can also be set via `gsd-tools worktree set-baseref`.
+> **File:** `.claude/settings.local.json` — not `.planning/config.json`. Unlike all other keys in this reference, `worktree.*` settings live in the Claude Code runtime settings file. Fresh installs and upgrades auto-set `worktree.baseRef: "head"` there (no-clobber) when `workflow.use_worktrees` is enabled. The key can also be set via `gsd_exec worktree set-baseref`.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
@@ -721,11 +721,11 @@ When `planning.commit_docs` is `false` and `.planning/` is listed in `.gitignore
 
 ### `commit_docs` Pre-Commit Guard (opt-in)
 
-`planning.commit_docs: false` only stops GSD's own commit path from committing `.planning/`; a plain `git add -A` and `git commit` still can. `gsd-tools commit-docs-guard enable` writes a `.git/hooks/pre-commit` hook into the current repository that refuses a commit staging `.planning/` files while `commit_docs` resolves to `false` (honoring [`phase_commit_docs`](#per-phase-override-phase_commit_docs)). It is opt-in; no install path wires it.
+`planning.commit_docs: false` only stops GSD's own commit path from committing `.planning/`; a plain `git add -A` and `git commit` still can. `gsd_exec commit-docs-guard enable` writes a `.git/hooks/pre-commit` hook into the current repository that refuses a commit staging `.planning/` files while `commit_docs` resolves to `false` (honoring [`phase_commit_docs`](#per-phase-override-phase_commit_docs)). It is opt-in; no install path wires it.
 
 ```bash
-gsd-tools commit-docs-guard enable   # write the hook
-gsd-tools commit-docs-guard disable  # remove it
+gsd_exec commit-docs-guard enable   # write the hook
+gsd_exec commit-docs-guard disable  # remove it
 ```
 
 The three refusals (an existing hook you did not get from GSD, `core.hooksPath` set, not a git repository), the marker line and the linked-worktree case are in [Keep planning docs out of a shared repo](how-to/keep-planning-docs-private.md#pre-commit-guard-hook-optional).
@@ -1805,7 +1805,7 @@ ladder (#3531) answers for tiered agents before `effort.default` is consulted �
 agents follow the session, set `effort.routing_tier_defaults` (per tier, or all three) or the
 agent's `agent_overrides` entry to `"inherit"`. `query resolve-execution` shows both views.
 
-`query resolve-execution --json` reports two effort views ([#3534](https://github.com/open-gsd/gsd-core/issues/3534)):
+`query resolve-execution <agent>` reports two effort views ([#3534](https://github.com/open-gsd/gsd-core/issues/3534)):
 `effort` is the **resolved** config-cascade value; `effort_effective` is what the installed
 agent will actually run at — read from the installed agent's `effort:` frontmatter for the
 claude runtime (`effort_effective_source: "frontmatter"`), reported as `"inherit"` when the
@@ -2217,17 +2217,21 @@ The global file is the lowest file layer of the precedence ladder, and it merges
 
 ## Observability
 
-The Command Routing Hub emits a structured `DispatchEvent` after every dispatch — including capability commands (`graphify`, `intel`, `audit-uat`, `audit-open`) since #1646. Default behaviour is **silent on success** and **one structured JSON line to stderr on error**.
+The Command Routing Hub emits a structured `DispatchEvent` after every dispatch — including capability commands (`graphify`, `intel`, `audit-uat`, `audit-open`) since #1646. By default, the observability layer writes nothing. When the audit opt-in is on (`GSD_AUDIT=1` or `audit.enabled`, see below), it records each dispatch in the audit file and writes **one structured JSON line to stderr on error**. The opt-in and the file belong to the project of the command.
+
+**Which folder is the project.** `--project-dir` names the project root itself. `--cwd` and the current folder are only start points: GSD walks up from them to the project. In a linked worktree without `.planning/`, this is the project of the main checkout. If there is no project, the start folder is used, and the audit file makes `.planning/` in it.
+
+**Limit.** A command that stops with its own error report writes no audit record and no JSON line. You see only the error text. Examples: `phases list --phase 1 --phase 2`, and `phase add` without a description. A command that the router refuses is recorded. Examples: the unknown subcommand in `phases bogus`, and `phase remove` without a phase number. `phase mvp-mode` and `phase tdd-applicable` write no record, also when they succeed.
 
 ### Stderr error format
 
-When a dispatch fails, one JSON line is emitted to stderr:
+When the audit opt-in is on and a dispatch fails, one JSON line is emitted to stderr:
 
 ```json
-{ "kind": "HandlerFailure", "traceId": "...", "command": "plan", "timestamp": "...", "message": "..." }
+{ "traceId": "...", "command": "phases bogus", "timestamp": "...", "kind": "UnknownCommand", "ok": false }
 ```
 
-The `kind` field matches one of the Hub's error variants: `UnknownCommand`, `InvalidArgs`, `HandlerRefusal`, `HandlerFailure`, `VerificationStatusInvalid` (a verification report whose `status` is outside the closed set), or `LockUnavailable` (a `.planning` lock could not be taken). Args are omitted by default (privacy); see `GSD_AUDIT_ARGS` below.
+The `kind` field matches one of the Hub's error variants: `UnknownCommand`, `InvalidArgs`, `HandlerRefusal`, `HandlerFailure`, `VerificationStatusInvalid` (a verification report whose `status` is outside the closed set), or `LockUnavailable` (a `.planning` lock could not be taken). The `command` field names the command family and the subcommand. The `args` field is absent by default; see [Args redaction](#args-redaction) below.
 
 ### Audit trail (opt-in)
 
@@ -2235,7 +2239,7 @@ Enable the append-only audit file to record every dispatch (success and error):
 
 **Via environment variable:**
 ```bash
-GSD_AUDIT=1 gsd plan
+GSD_AUDIT=1 gsd-tools phases list
 ```
 
 **Via config (`config.audit.enabled`):**
@@ -2255,19 +2259,31 @@ Or set it with `gsd config-set audit.enabled true` — the value must be a boole
 |---|---|---|---|
 | `audit.enabled` | boolean | `false` | Opt in to the dispatch audit trail. Strict boolean: only `true` enables it; any other value (including the string `"true"`) leaves it off. Resolved like `config-get audit.enabled` — the scoped config wins, the root key is inherited under `GSD_WORKSTREAM`. `GSD_AUDIT=1` enables the trail independently. |
 
-**Audit file location:** `.planning/.gsd-trace.jsonl` (gitignored)
+**Audit file location:** `.planning/.gsd-trace.jsonl`
+
+**The audit file and git.** At each record, GSD adds the audit file to the `info/exclude` file of the repository, if the entry is not there. A copy that git already tracks stays tracked. To remove it from git, run `git rm --cached .planning/.gsd-trace.jsonl`. One gap stays: after `git init`, a commit before the next recorded command can pick up an older audit file. A `.gitignore` rule such as `!.planning/**` ranks above `info/exclude`, and then a commit can pick up the file. If GSD cannot write `info/exclude`, the command continues and the file is not excluded. For what this means for arguments, see [Args redaction](#args-redaction).
+
+If the audit file is a symbolic link, or is not a regular file, GSD does not write it. It writes a warning to stderr, and the command continues. The `.planning/` folder can be a symbolic link.
 
 Each line is a full `DispatchEvent` JSON object containing both `traceId` (a unique UUID v4 per dispatch) and `parentTraceId` (present when a caller passes `req.parentTraceId` into `Hub.dispatch`). A future init-composer (Phase 2) will wire `parentTraceId` automatically so that all child dispatches of a single top-level invocation share a common parent; until then, leaf dispatches emit `parentTraceId: undefined`. You can correlate child events to a parent by filtering the audit file on `parentTraceId === <rootTraceId>`. The file is append-only and never truncated; rotate or remove it manually when desired. `parentTraceId` must be a canonical UUID v4 (RFC 4122, format `xxxxxxxx-xxxx-4xxx-[89ab]xxx-xxxxxxxxxxxx`); values that do not match this format are silently dropped from the emitted event and will not appear in audit output.
 
 ### Args redaction
 
-By default, command args are **omitted** from all emitted events (both stderr errors and the audit file). To include args verbatim:
+By default, command args are **omitted** from all emitted events (both stderr errors and the audit file). To include the arguments as typed:
 
 ```bash
-GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd plan --tdd
+GSD_AUDIT_ARGS=1 GSD_AUDIT=1 gsd-tools phases list --type plans
 ```
 
-`GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file simultaneously.
+The `args` field of the record holds the words after the subcommand (here `["--type", "plans"]`). Only the value `1` sets the field. The global options, for example `--cwd` and `--project-dir`, are not in `args`.
+
+Without the variable, a record of an error can still quote a typed word in its `message`, `arg` or `reason` field. An unknown subcommand is also in the `command` field.
+
+The words are stored as typed. If a word is a password, a token or another secret, the record holds that secret. Set the variable only when the audit file and stderr can safely hold these words.
+
+**When the audit file gets no arguments.** In a git repository, GSD writes `args` to the audit file only if git ignores the file. If git does not ignore it (a `.gitignore` rule takes it back, or git tracks it), or git cannot answer, GSD writes the record without `args` and prints one warning on stderr. The stderr error line keeps its `args`, because git does not store it. Outside a git repository the audit file keeps `args`. A record without `args` can still quote a typed word in `message`, `arg`, `reason` or `command`.
+
+`GSD_AUDIT_ARGS` applies to both the stderr error line and the audit file, with the limit above for the audit file.
 
 ---
 

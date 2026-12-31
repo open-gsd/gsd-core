@@ -116,8 +116,11 @@ describe('Pi package: template/installer parity (#5558)', () => {
     parityFor('agent');
   });
 
-  it('stays byte-identical for a root with spaces and a dollar sign', () => {
-    parityFor('pi agent $dir');
+  // #7875: the text names the launcher by a shell path, so the installer escapes `$`, a backtick and
+  // `"` in it. The renderer takes no root with those characters (the refusal test below), so parity is
+  // held for each other character that a shell reads.
+  it('stays byte-identical for a root with spaces and parentheses', () => {
+    parityFor('pi agent (x) ~+@');
   });
 
   it('leaves no token or generator temp path in a rendered skill', () => {

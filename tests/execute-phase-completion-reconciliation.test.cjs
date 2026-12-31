@@ -462,7 +462,7 @@ describe('#7474: the verdict on a dead worker is read from its own worktree', {
     const block = extractFencedBashBlockContaining(
       readFileNormalized(path.join(path.dirname(FRAGMENT_PATH), 'executor-isolation-dispatch.md')), 'VERDICT="preserve"',
     ).replaceAll('{phase_number}', '05').replaceAll('{plan_padded}', '02');
-    // The step defines gsd_run once, in its first block; here it is bound to this checkout's CLI.
+    // In a session gsd_run is on PATH; here it is bound to this checkout's CLI.
     const out = bash(root, `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }\n${block}`, env);
     return Object.fromEntries(out.split('\n').filter((l) => /^[A-Z_]+=/.test(l))
       .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));

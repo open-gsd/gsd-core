@@ -9,14 +9,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
-import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
+import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
+import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
 import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
-import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
+import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
+import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -991,6 +993,8 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
     output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, agents_dir: agentsDir, reason: 'agents directory not found' }, raw, '');
     return;
   }
+  // An agents folder that is a link out is refused as each other write of `gsd_run` is (#7875).
+  if (!dryRun) platformAssertWritable(agentsDir, path.dirname(agentsDir));
 
   // Skip symlinks — only write regular files to avoid clobbering symlink targets.
   const files = fs.readdirSync(agentsDir).filter(f => {
@@ -1091,7 +1095,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
           originalModeInherit = fs.statSync(filePath).mode & 0o7777;
         } catch { /* non-fatal: fall back to writing without an explicit mode */ }
         try {
-          fs.writeFileSync(
+          platformWriteInPlaceSync(
             tmpPathInherit,
             removeEffortFrontmatter(content),
             originalModeInherit !== undefined ? { mode: originalModeInherit } : undefined,
@@ -1165,7 +1169,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
         originalModeSet = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        fs.writeFileSync(
+        platformWriteInPlaceSync(
           tmpPathSet,
           setEffortFrontmatter(content, newEffortValue),
           originalModeSet !== undefined ? { mode: originalModeSet } : undefined,
@@ -1247,6 +1251,7 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
     output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, agents_dir: agentsDir, reason: 'agents directory not found' }, raw, '');
     return;
   }
+  if (!dryRun) platformAssertWritable(agentsDir, path.dirname(agentsDir));
 
   // Skip symlinks — matches the claude branch's existing guard above (only
   // write regular files, never follow a symlink into clobbering its target).
@@ -1340,7 +1345,7 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
         originalMode = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        fs.writeFileSync(tmpPath, renderCodexAgentToml(doc), originalMode !== undefined ? { mode: originalMode } : undefined);
+        platformWriteInPlaceSync(tmpPath, renderCodexAgentToml(doc), originalMode !== undefined ? { mode: originalMode } : undefined);
         // Not redundant with the `mode` option above: `mode` only applies
         // when the file is actually created (O_CREAT). A leftover tmp file
         // from an earlier crashed run would be reused (truncated) at its OLD
@@ -1398,6 +1403,7 @@ function cmdEffortSyncOpencode(ctx: ProjectContext, raw: boolean, dryRun: boolea
     output({ synced: 0, skipped: 0, changes: [], dry_run: dryRun, agents_dir: agentsDir, reason: 'agents directory not found' }, raw, '');
     return;
   }
+  if (!dryRun) platformAssertWritable(agentsDir, path.dirname(agentsDir));
 
   // Skip symlinks — matches the claude branch's existing guard (only write
   // regular files, never follow a symlink into clobbering its target).
@@ -1524,7 +1530,7 @@ function cmdEffortSyncOpencode(ctx: ProjectContext, raw: boolean, dryRun: boolea
         originalMode = fs.statSync(filePath).mode & 0o7777;
       } catch { /* non-fatal: fall back to writing without an explicit mode */ }
       try {
-        fs.writeFileSync(
+        platformWriteInPlaceSync(
           tmpPath,
           modelFormContent ?? (target === null ? removeFrontmatterKeyLine(content, 'variant') : setFrontmatterKeyLine(content, 'variant', target)),
           originalMode !== undefined ? { mode: originalMode } : undefined,
@@ -2091,23 +2097,6 @@ function commitRefusal(
       return p;
     }
   };
-  // Nearest existing ancestor directory of an absolute path, realpath'd, with
-  // the not-yet-existing remainder re-appended (macOS /var <-> /private/var,
-  // Windows 8.3 short names like RUNNER~1).
-  const canonicalAbsolute = (abs: string): string => {
-    const rest: string[] = [path.basename(abs)];
-    let ancestor = path.dirname(abs);
-    for (;;) {
-      try {
-        return path.join(fs.realpathSync.native(ancestor), ...rest);
-      } catch {
-        const parent = path.dirname(ancestor);
-        if (parent === ancestor) return abs;
-        rest.unshift(path.basename(ancestor));
-        ancestor = parent;
-      }
-    }
-  };
   const norm = (p: string): string => {
     const slashed = p.replace(/\\/g, '/');
     return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
@@ -2119,7 +2108,7 @@ function commitRefusal(
   const targets = declared.length > 0 ? declared : ['.planning/'];
   // Lexical against the canonical cwd: a `.planning` symlink component is not followed.
   const resolveTarget = (t: string): string =>
-    path.isAbsolute(t) ? canonicalAbsolute(path.resolve(t)) : path.resolve(realCwd, t);
+    path.isAbsolute(t) ? resolveThroughAncestor(path.resolve(t), fs.realpathSync.native) : path.resolve(realCwd, t);
   const escaping = !inside(realCwd, worktreeRoot)
     ? realCwd
     : targets.map(resolveTarget).find((abs) => !inside(abs, worktreeRoot));
@@ -2915,9 +2904,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // `gitCalls.some((a) => a[0] === 'commit')`), and a leading `-c` would shift
   // every element and break that pinning. Same override the probe already
   // carries, so the two can never disagree again.
-  const commitEnv: Record<string, string> = {
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
-  };
+  const commitEnv = withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty');
   // #3886: `git commit` runs pre-commit hooks (husky/lint-staged routinely
   // idles ~4s on Windows before any task) — 10s is too tight, and a timeout
   // kill is NOT an ordinary failure. Bound comes from `git.commit_timeout_ms`
@@ -3066,6 +3053,13 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     process.stderr.write(`Warning: ${unmatched.length} file(s) did not match any sub-repo prefix: ${unmatched.join(', ')}\n`);
   }
 
+  // #7875: the names come from the project config. Each is checked before git runs in any of them.
+  for (const repo of Object.keys(grouped)) {
+    if (tryWithinRoot(repo, cwd) === null || namesGitEntry(repo.replace(/\\/g, '/'))) {
+      error(`Sub-repo path is unsafe: "${repo}" in sub_repos is not a folder inside the workspace root`);
+    }
+  }
+
   const repos: Record<string, CommitToSubrepoRepoResult> = {};
   for (const [repo, repoFiles] of Object.entries(grouped)) {
     const repoCwd = path.join(cwd, repo);
@@ -3119,9 +3113,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
       : ['commit', '-m', message];
     // #3859 follow-up fix as cmdCommit above (line ~2081) — git 2.39.5 needs
     // this override for pathspec-scoped AND whole-index commits alike.
-    const commitEnvSub: Record<string, string> = {
-      GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
-    };
+    const commitEnvSub = withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty');
     const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvSub });
     if (commitResult.exitCode !== 0) {
       if (isSpawnTimeout(commitResult)) {
@@ -3306,9 +3298,7 @@ function cmdPrSubrepo(
     : ['commit', '-m', commitMessage];
   // #3859 follow-up fix as cmdCommit above (line ~2081) — git 2.39.5 needs
   // this override for pathspec-scoped AND whole-index commits alike.
-  const commitEnvPr: Record<string, string> = {
-    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
-  };
+  const commitEnvPr = withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty');
   const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvPr });
   if (commitResult.exitCode !== 0) {
     rollback();
@@ -4409,53 +4399,30 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
 const COMMIT_DOCS_GUARD_MARKER = '# gsd-core:commit-docs-guard';
 
 /**
- * Locate `gsd-core/workflows/_runtime-launcher.snippet.sh` — the SAME
- * gsd-tools-resolution chain every shipped workflow/agent bash block uses
- * (scripts/sync-runtime-launcher.cjs) — by walking up from this module's own
- * compiled location rather than a fixed literal `../..` join, so the walk
- * tolerates the module living at a different depth under an alternate build
- * or bundling layout (same defensive shape as
- * runtime-artifact-layout.cts#findInstallSourceRoot).
- */
-function findRuntimeLauncherSnippet(): string {
-  let dir = __dirname;
-  for (let i = 0; i < 8; i++) {
-    const candidate = path.join(dir, 'workflows', '_runtime-launcher.snippet.sh');
-    if (fs.existsSync(candidate)) return candidate;
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error(`commit-docs-guard: could not locate workflows/_runtime-launcher.snippet.sh from ${__dirname}`);
-}
-
-/**
  * Build the literal `.git/hooks/pre-commit` content `commit-docs-guard enable`
- * writes. Reuses the canonical gsd_run resolution preamble byte-for-byte
- * (read from disk, never hand-copied — see findRuntimeLauncherSnippet) so this
- * hook resolves `gsd-tools` exactly the way every other shipped workflow bash
- * block does, and cannot drift from it.
+ * writes. Git runs the hook, so no PATH hook of a session supplies `gsd_run`:
+ * the hook names the launcher beside these tools by its full path (ADR-7874 D7).
  *
- * LF-only (#3588 A2): the snippet file and every literal line here are joined
- * with `\n`; platformWriteSync additionally normalizes CRLF→LF on write, so a
- * CRLF shebang — which is not executable under Git Bash — cannot reach disk.
+ * LF-only (#3588 A2): the lines are joined with `\n`; platformWriteSync
+ * additionally normalizes CRLF→LF on write, so a CRLF shebang — which is not
+ * executable under Git Bash — cannot reach disk.
  */
 function buildCommitDocsGuardHookScript(): string {
-  const snippetPath = findRuntimeLauncherSnippet();
-  const preamble = normalizeEol(fs.readFileSync(snippetPath, 'utf8')).replace(/\n+$/, '');
+  const launcher = toPosixPath(path.join(__dirname, '..', 'gsd_run'));
   const lines = [
     '#!/usr/bin/env bash',
     COMMIT_DOCS_GUARD_MARKER,
     '# Refuses a commit that stages .planning/ files when `commit_docs` resolves',
     '# false (honoring any per-phase override). Installed by',
-    '# `gsd-tools commit-docs-guard enable`; remove with',
-    '# `gsd-tools commit-docs-guard disable`. See',
+    '# `gsd_exec commit-docs-guard enable`; remove with',
+    '# `gsd_exec commit-docs-guard disable`. See',
     '# docs/how-to/keep-planning-docs-private.md.',
     'set -euo pipefail',
     '',
-    preamble,
+    `GSD_RUN='${launcher.replace(/'/g, `'\\''`)}'`,
+    '[ -f "$GSD_RUN" ] || { echo "ERROR: no GSD launcher at $GSD_RUN. Run \'gsd_exec commit-docs-guard enable\' again, or \'disable\'." >&2; exit 1; }',
     '',
-    'gsd_run check-commit --raw',
+    'sh "$GSD_RUN" check-commit --raw',
   ];
   return lines.join('\n') + '\n';
 }
@@ -4560,8 +4527,18 @@ function cmdCommitDocsGuardEnable(ctx: ProjectContext, raw: boolean): void {
         ERROR_REASON.COMMIT_DOCS_GUARD_FOREIGN_HOOK,
       );
     }
-    // Already ours — idempotent no-op (row 3). Leave any user edits intact;
-    // just make sure the executable bit survived.
+    // Already ours. The launcher line names the install that enabled the hook: after a move of the
+    // install only that line changes, and every other user edit stays (#7875).
+    const launcherLine = /^GSD_RUN='.*'(?=\r?$)/m;
+    const current = launcherLine.exec(buildCommitDocsGuardHookScript())?.[0];
+    const found = launcherLine.exec(existing)?.[0];
+    if (current !== undefined && found !== undefined && found !== current) {
+      // `verbatim`: the line ends of the file stay as they are.
+      platformWriteSync(hookPath, existing.replace(launcherLine, () => current), { verbatim: true });
+      fs.chmodSync(hookPath, 0o755);
+      output({ enabled: true, action: 'updated', path: hookPath }, raw, 'updated');
+      return;
+    }
     try { fs.chmodSync(hookPath, 0o755); } catch { /* best-effort */ }
     output({ enabled: true, action: 'already_enabled', path: hookPath }, raw, 'already_enabled');
     return;

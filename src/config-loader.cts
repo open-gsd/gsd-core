@@ -937,20 +937,30 @@ function _applyFederatedValues(
   }
 }
 
-/**
- * FIX 2: Apply the federated overlay to a base config object.
- * When validKeys is empty (current registry — all keys are central),
- * returns the baseConfig UNCHANGED (true no-op, preserves reference identity).
- * When validKeys is non-empty, applies values into a shallow clone to avoid
- * mutating shared CONFIG_DEFAULTS/module constants.
- */
+// #7971: `staged` is a capability that an install or an update asks consent for. Its `config` entry
+// takes the place of the installed one of the same id; a key of another owner stays with that owner.
+function _federatedConfigSchema(ctx: ProjectContext, staged?: unknown): Record<string, unknown> | undefined {
+  const schema = _registryConfigSchema(ctx);
+  if (!isConfigSection(staged) || typeof staged['id'] !== 'string') return schema;
+  const id = staged['id'];
+  const config = isConfigSection(staged['config']) ? staged['config'] : {};
+  const merged: Record<string, unknown> = Object.fromEntries(
+    Object.entries(schema ?? {}).filter(([, slice]) => !isConfigSection(slice) || slice['owner'] !== id),
+  );
+  for (const [key, slice] of Object.entries(config)) {
+    if (!isConfigSection(slice) || Object.prototype.hasOwnProperty.call(merged, key)) continue;
+    Object.defineProperty(merged, key, { value: { ...slice, owner: id }, enumerable: true });
+  }
+  return merged;
+}
+
 // Resolve the federated capability config-schema for a project (ADR-1244 D2).
 // A test override (via _setFederatedRegistryForTests) wins; otherwise
 // compose the installed overlay for THAT project —
 // LAZILY (never at module load, so a bare require never scans the filesystem and
 // the result is never cached for the wrong cwd) — falling back to the frozen
 // first-party schema when the loader is unavailable.
-function _federatedConfigSchema(ctx: ProjectContext): Record<string, unknown> | undefined {
+function _registryConfigSchema(ctx: ProjectContext): Record<string, unknown> | undefined {
   const cwd = ctx.projectRoot;
   if (_capabilityRegistry !== _capabilityRegistryReal) {
     return _capabilityRegistry.configSchema; // explicit test override
@@ -969,12 +979,20 @@ function _federatedConfigSchema(ctx: ProjectContext): Record<string, unknown> | 
   return _capabilityRegistryReal.configSchema;
 }
 
+/**
+ * FIX 2: Apply the federated overlay to a base config object.
+ * When validKeys is empty (current registry — all keys are central),
+ * returns the baseConfig UNCHANGED (true no-op, preserves reference identity).
+ * When validKeys is non-empty, applies values into a shallow clone to avoid
+ * mutating shared CONFIG_DEFAULTS/module constants.
+ */
 function _applyFederatedOverlay(
   baseConfig: Record<string, unknown>,
   userConfig: Record<string, unknown>,
   ctx: ProjectContext,
+  staged?: unknown,
 ): Record<string, unknown> {
-  const _fedRegistrySchema = _federatedConfigSchema(ctx);
+  const _fedRegistrySchema = _federatedConfigSchema(ctx, staged);
   if (!_fedRegistrySchema || typeof _fedRegistrySchema !== 'object') return baseConfig;
   const _fedOverlay = mergeFederatedConfig({
     configSchema: _fedRegistrySchema,
@@ -1355,7 +1373,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
 
     let _preWarningFedValidKeys: string[] = [];
     try {
-      const _fedRegistrySchemaEarly = _federatedConfigSchema(ctx);
+      const _fedRegistrySchemaEarly = _federatedConfigSchema(ctx, options['stagedCapability']);
       if (_fedRegistrySchemaEarly && typeof _fedRegistrySchemaEarly === 'object') {
         const _earlyOverlay = mergeFederatedConfig({
           configSchema: _fedRegistrySchemaEarly,
@@ -1500,7 +1518,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     // ADR-857 phase 3b: federated config overlay
     try {
       if (_preWarningFedValidKeys.length > 0) {
-        const _fedRegistrySchema = _federatedConfigSchema(ctx);
+        const _fedRegistrySchema = _federatedConfigSchema(ctx, options['stagedCapability']);
         if (_fedRegistrySchema && typeof _fedRegistrySchema === 'object') {
           const _fedOverlay = mergeFederatedConfig({
             configSchema: _fedRegistrySchema,
@@ -1567,7 +1585,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       // Branch C: .planning/ exists but no config.json and no root config — federated/builtin defaults
       const keys = readGlobalKeys();
       try {
-        return fallback({ config: _withGlobalKeys(_applyFederatedOverlay(defaults, keys, ctx), keys), source: 'builtin-defaults', degraded: false });
+        return fallback({ config: _withGlobalKeys(_applyFederatedOverlay(defaults, keys, ctx, options['stagedCapability']), keys), source: 'builtin-defaults', degraded: false });
       } catch {
         return fallback({ config: _withGlobalKeys(defaults, keys), source: 'builtin-defaults', degraded: false });
       }
@@ -1636,7 +1654,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       // Branch D: global-defaults
       let globalConfig: Record<string, unknown>;
       try {
-        globalConfig = _applyFederatedOverlay(_globalBaseCfg, globalDefaults, ctx);
+        globalConfig = _applyFederatedOverlay(_globalBaseCfg, globalDefaults, ctx, options['stagedCapability']);
       } catch {
         globalConfig = _globalBaseCfg;
       }
@@ -1646,7 +1664,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     } catch {
       // Branch E: no global defaults
       try {
-        return fallback({ config: _applyFederatedOverlay(defaults, {}, ctx), source: 'builtin-defaults', degraded: false });
+        return fallback({ config: _applyFederatedOverlay(defaults, {}, ctx, options['stagedCapability']), source: 'builtin-defaults', degraded: false });
       } catch {
         return fallback({ config: defaults, source: 'builtin-defaults', degraded: false });
       }

@@ -7,10 +7,8 @@
  * The seam (`get-shit-done/bin/lib/package-identity.cjs`, derived from // gsd-allow-legacy-name
  * package.json) is the single source of GSD's published coordinates. Many
  * runtime surfaces still carry a literal copy of those coordinates because
- * they cannot `require()` the seam at runtime: the bash launcher snippet (and
- * its byte-equal copies across ~85 workflows, kept in lockstep by the
- * runtime-launcher parity test) and the installer's user-facing install/help
- * strings.
+ * they cannot `require()` the seam at runtime: the shipped workflow Markdown
+ * and the installer's user-facing install/help strings.
  *
  * This lint makes those literals *value-checked*: every GSD package/repo
  * coordinate that appears as a literal must equal the seam's current value.

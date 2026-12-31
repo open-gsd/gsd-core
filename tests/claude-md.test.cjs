@@ -20,6 +20,12 @@ const path = require('path');
 const { runGsdTools, createTempDir, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
+// A home folder of its own, never the project: `gsd_run` keeps the files of a home below a temp
+// folder out of the temp exception (#7875).
+let home;
+beforeEach(() => { home = createTempDir('gsd-home-'); });
+afterEach(() => { cleanup(home); });
+
 describe('generate-claude-md', () => {
   let tmpDir;
 
@@ -408,7 +414,7 @@ describe('generate-claude-md --auto keeps only sections edited by hand (#7040)',
   }
 
   function generate(dir, flags = '') {
-    const result = runGsdTools(`generate-claude-md${flags ? ' ' + flags : ''}`, dir, isolatedEnv({ home: dir }));
+    const result = runGsdTools(`generate-claude-md${flags ? ' ' + flags : ''}`, dir, isolatedEnv({ home }));
     assert.ok(result.success, `Command failed: ${result.error}`);
     return JSON.parse(result.output);
   }
@@ -1020,7 +1026,7 @@ describe('bug #3163: generate-claude-md uses AGENTS.md for Codex runtime', () =>
       'utf-8'
     );
 
-    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
@@ -1046,7 +1052,7 @@ describe('bug #3163: generate-claude-md uses AGENTS.md for Codex runtime', () =>
       'utf-8'
     );
 
-    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home: tmpDir, override: { GSD_RUNTIME: 'codex' } }));
+    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home, override:{ GSD_RUNTIME: 'codex' } }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
@@ -1072,7 +1078,7 @@ describe('bug #3163: generate-claude-md uses AGENTS.md for Codex runtime', () =>
     const result = runGsdTools(
       ['generate-claude-md', '--output', 'EXPLICIT-OUTPUT.md'],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
@@ -1093,7 +1099,7 @@ describe('bug #3163: generate-claude-md uses AGENTS.md for Codex runtime', () =>
       'utf-8'
     );
 
-    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
@@ -1163,7 +1169,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
@@ -1185,7 +1191,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath],
       tmpDir,
-      isolatedEnv({ home: tmpDir, override: { GSD_RUNTIME: 'codex' } })
+      isolatedEnv({ home, override:{ GSD_RUNTIME: 'codex' } })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
@@ -1204,7 +1210,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath, '--output', 'EXPLICIT-OUTPUT.md'],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
@@ -1221,7 +1227,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
@@ -1243,7 +1249,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath, '--global'],
       tmpDir,
-      isolatedEnv({ home: tmpDir, override: { CODEX_HOME: codexHome } })
+      isolatedEnv({ home, override:{ CODEX_HOME: codexHome } })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
@@ -1252,7 +1258,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     assert.strictEqual(parsed.claude_md_path, expected,
       `Expected <CODEX_HOME>/AGENTS.md but got: ${parsed.claude_md_path}`);
     assert.ok(fs.existsSync(expected), '<CODEX_HOME>/AGENTS.md must exist after generation');
-    assert.ok(!fs.existsSync(path.join(tmpDir, '.claude', 'CLAUDE.md')),
+    assert.ok(!fs.existsSync(path.join(home, '.claude', 'CLAUDE.md')),
       '~/.claude/CLAUDE.md must not be created for Codex global profile');
   });
 
@@ -1260,21 +1266,21 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     writeConfig({ runtime: 'claude' });
     const analysisPath = writeAnalysis();
 
-    // #2659: set USERPROFILE alongside HOME so os.homedir() resolves to tmpDir
+    // #2659: set USERPROFILE alongside HOME so os.homedir() resolves to the sandbox home
     // on Windows too — Node's os.homedir() reads USERPROFILE on Windows and
     // HOME on POSIX, so HOME alone leaves the real user profile in place on
     // Windows and the path assertion fails cross-platform.
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath, '--global'],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
-    assert.strictEqual(parsed.claude_md_path, path.join(tmpDir, '.claude', 'CLAUDE.md'),
+    assert.strictEqual(parsed.claude_md_path, path.join(home, '.claude', 'CLAUDE.md'),
       `Expected ~/.claude/CLAUDE.md for claude global but got: ${parsed.claude_md_path}`);
-    assert.ok(fs.existsSync(path.join(tmpDir, '.claude', 'CLAUDE.md')),
+    assert.ok(fs.existsSync(path.join(home, '.claude', 'CLAUDE.md')),
       '~/.claude/CLAUDE.md must exist for claude global profile');
   });
 
@@ -1286,7 +1292,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     writeConfig({ runtime: 'codex' });
     const analysisPath = writeAnalysis();
 
-    const mdResult = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const mdResult = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home }));
     assert.ok(mdResult.success, `generate-claude-md failed: ${mdResult.error}`);
     const mdParsed = JSON.parse(mdResult.output);
 
@@ -1297,7 +1303,7 @@ describe('bug #2565: generate-claude-profile uses AGENTS.md for Codex runtime', 
     const profileResult = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(profileResult.success, `generate-claude-profile failed: ${profileResult.error}`);
     const profileParsed = JSON.parse(profileResult.output);

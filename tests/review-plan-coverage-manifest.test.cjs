@@ -133,10 +133,12 @@ function stageScript(shell, body, root, runDir) {
 
 function runScript(shell, body, root, runDir, env, cwd = root) {
   const scriptPath = stageScript(shell, body, root, runDir);
+  // The coverage block loads pattern.cjs from beside `gsd_run` (#7875).
+  const launchers = path.join(REPO_ROOT, 'gsd-core', 'bin');
   return runHook(scriptPath, [], {
     interpreter: shell.cmd,
     cwd,
-    env: { ...process.env, ...env },
+    env: { ...process.env, PATH: `${launchers}${path.delimiter}${process.env.PATH}`, ...env },
   });
 }
 

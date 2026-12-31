@@ -760,5 +760,6 @@ module.exports = {
   toManifest,
   serialize,
   expandCell,
+  cellContext,
   MANIFEST_PATH,
 };

@@ -17,7 +17,6 @@ const {
   SECRET,
   assertAllowed,
   assertBlocked,
-  assertBlockedEitherCode,
   bashVerdict,
   assertBashAllowed,
   assertVerdict,
@@ -428,6 +427,19 @@ describe('gsd-secret-read-guard: the command inside an env -S string (#5514)', (
   ];
   for (const [label, command] of SECRET_READS) {
     test(`blocks: ${label}`, () => {
+      assertBlocked(runHook(bash(command)), label, { tool: 'Bash', path: '.env' });
+    });
+  }
+
+  // #5492: the launched sub-command of xargs, find -exec and watch -x is read as a command line,
+  // so an env -S string there is read too (a gap #5514 named; allowed on next before this PR).
+  const SUBCOMMAND_READS = [
+    ['in the sub-command of xargs', "xargs env -S 'cat .env'"],
+    ['in a find -exec action', "find . -exec env -S 'cat .env' \\;"],
+    ['in the sub-command of watch -x', "watch -x env -S 'cat .env'"],
+  ];
+  for (const [label, command] of SUBCOMMAND_READS) {
+    test(`blocks: an env -S read ${label}`, () => {
       assertBlocked(runHook(bash(command)), label, { tool: 'Bash', path: '.env' });
     });
   }
@@ -1352,6 +1364,10 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     'echo .env |\n\nxargs cat',
     'echo .env |  # c\nxargs cat',
     "printf '.env' |\nsh -c 'xargs cat'",
+    // #5492 reads the operands of a stage piped into xargs as the names it may write, so a program that prints a name
+    // from its own code is a read there.
+    "awk 'BEGIN{print \".env\"}' | xargs cat",
+    "python3 -c 'print(\".env\")' | xargs cat",
   ];
   // Without -d or -0, xargs removes the quotes and backslashes in what it reads. #6433 judges a here-string's or
   // heredoc's words first and names the word as written.
@@ -1519,9 +1535,7 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     'ls | xargs -I{} cat {}.ts',
     "ls | xargs -I{} sh -c 'cat {}.ts'",
     'ls | xargs -I{} mv {} {}.bak',
-    // Not covered, as `cat list | xargs cat` is: a program that prints names from its own code.
-    "awk 'BEGIN{print \".env\"}' | xargs cat",
-    "python3 -c 'print(\".env\")' | xargs cat",
+    // Not covered, as `cat list | xargs cat` is: the names a glob expands to.
     "printf '%s\\n' *.md | xargs wc -l",
     // Not covered: a stage the guard cannot read piped in (`cat`, `find`), so `find … | xargs cat` stays allowed.
     'cat names | xargs cat',
@@ -2609,7 +2623,9 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
 
   // Each fed line is read as a whole script, not put into one, and the fed
   // words are cut and charged once per segment and cut; next's reading also
-  // puts each fed word into the script, and the line is denied either way.
+  // puts each fed word into the script. The line is denied for the words `ls`
+  // prints into the xargs actions, which the guard does not see (#6282), before
+  // the read at its end is reached.
   test('denies a read after 1,150 fed lines into a script that runs 50 xargs actions inside the kill bound', () => {
     const BS = '\\';
     const actions = Array.from({ length: 50 }, (_, m) => {
@@ -2617,7 +2633,7 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
       return `-exec xargs -I${r} sh -c "${r}${r}" ${BS}; `;
     }).join('');
     const cmd = `xargs -I{} sh -c 'ls {} ${`${BS}${BS} `.repeat(100)}| find . ${actions}' <<'EOF'\n${Array.from({ length: 1150 }, (_, i) => `a${i}`).join('\n')}\nEOF\ncat .env`;
-    assertBlockedEitherCode(runHook(bash(cmd)), 'fed lines into a script');
+    assertBlocked(runHook(bash(cmd)), 'fed lines into a script', { code: 'xargs-input-unseen', tool: 'Bash' });
   });
   test('blocks 8,000 fed lines into a script nested past the limit inside the kill bound', () => {
     const lines = Array.from({ length: 8000 }, (_, i) => `a${String(i).padStart(4, '0')}`).join('\n');

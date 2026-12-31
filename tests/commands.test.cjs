@@ -3889,7 +3889,6 @@ describe('commit-docs-guard enable/disable (#3588 B1-B15)', () => {
 describe('commit-docs-guard real git commit wiring (#3588 D1-D3)', () => {
   const { createTempGitProject, TEST_ENV_BASE } = require('./helpers.cjs');
   const { runGit } = require('./helpers/process-seam.cjs');
-  const REPO_ROOT = path.join(__dirname, '..');
   let tmpDir;
 
   // #3901: the D suite's premise is the hook firing from .git/hooks/pre-commit
@@ -3934,11 +3933,8 @@ describe('commit-docs-guard real git commit wiring (#3588 D1-D3)', () => {
   }
 
   function commitEnv() {
-    // RUNTIME_DIR pins the hook's gsd_run resolution (the
-    // _runtime-launcher.snippet.sh preamble) to THIS checkout's own
-    // gsd-core/bin/gsd-tools.cjs rather than relying on an ambient PATH
-    // install or a config-dir fallback that would not exist in CI.
-    return { ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT };
+    // The hook names this checkout's launcher by its full path (ADR-7874 D7).
+    return { ...process.env, ...TEST_ENV_BASE };
   }
 
   function commitCount() {
