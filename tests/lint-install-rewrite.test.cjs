@@ -510,7 +510,7 @@ setInterval(() => { if (process.ppid !== parent) process.exit(); }, 50);
 
   test('a command named like a mark is refused', () => {
     assert.deepEqual(check.reservedNames(NAMES), []);
-    assert.deepEqual(check.reservedNames([...NAMES, 'section', 'dispatch']), ['section', 'dispatch']);
+    assert.deepEqual(check.reservedNames([...NAMES, 'section', 'dispatch', 'quick-cell']), ['section', 'dispatch', 'quick-cell']);
   });
 
   test('a machine that reports no processor still installs every cell', (t) => {
