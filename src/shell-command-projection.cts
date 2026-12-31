@@ -1183,6 +1183,7 @@ export function dispatchGsdCommand({
   cwd,
   timeout = 30_000,
   gsdToolsPath,
+  env,
 }: {
   family?: string;
   subcommand?: string;
@@ -1190,6 +1191,8 @@ export function dispatchGsdCommand({
   cwd?: string;
   timeout?: number;
   gsdToolsPath?: string;
+  /** Environment variables that the command gets above those of this process. */
+  env?: Record<string, string>;
 } = {}): DispatchGsdCommandResult {
   if (typeof family !== 'string' || family.length === 0) {
     return {
@@ -1203,19 +1206,22 @@ export function dispatchGsdCommand({
 
   const resolvedCwd = cwd || process.cwd();
   const toolsPath = gsdToolsPath || resolveGsdToolsPath();
+  const call = [family, ...(subcommand ? [subcommand] : []), ...(Array.isArray(args) ? args : [])];
+  // #7948: main() reads no --cwd after a bare `--`, so the flags of the dispatcher go before it.
+  const dashes = call.indexOf('--');
+  const end = dashes === -1 ? call.length : dashes;
   const argv = [
     toolsPath,
-    family,
-    ...(subcommand ? [subcommand] : []),
-    ...(Array.isArray(args) ? args : []),
+    ...call.slice(0, end),
     '--cwd', resolvedCwd,
     '--raw',
     '--json-errors',
+    ...call.slice(end),
   ];
 
   let result: SpawnResultOutput;
   try {
-    result = execTool(process.execPath, argv, { cwd: resolvedCwd, timeout });
+    result = execTool(process.execPath, argv, { cwd: resolvedCwd, timeout, env });
   } catch (e) {
     // Defensive belt-and-suspenders: execTool is spawnSync-based and does not
     // throw today, but a degraded result here keeps this seam's no-throw

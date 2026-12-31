@@ -59,6 +59,35 @@ const SCHEMA_MANIFEST = loadConfigurationManifest('config-schema.manifest.json')
 const VALID_CONFIG_KEYS = new Set<string>(SCHEMA_MANIFEST.validKeys);
 const RUNTIME_STATE_KEYS = new Set<string>(SCHEMA_MANIFEST.runtimeStateKeys);
 
+/**
+ * #7948: the settings whose value GSD or a workflow runs as a command or a program. MCP does not change them.
+ * The `autopause.*` keys are declared by their capability; the others are central keys.
+ */
+const COMMAND_CONFIG_KEYS: readonly string[] = Object.freeze([
+  'workflow.test_command',
+  'workflow.build_command',
+  'workflow.cross_ai_command',
+  'workflow.code_review_command',
+  'workflow.plan_bounce_script',
+  'autopause.guard_command',
+  'autopause.clear_command',
+  'autopause.claim_command',
+  'autopause.context_command',
+]);
+
+/** Keys with a command-like name whose value is not run: `show_last_command` is an on/off display option. */
+const NON_COMMAND_CONFIG_KEYS: readonly string[] = Object.freeze(['statusline.show_last_command']);
+
+/**
+ * A listed key, or a command-like name: a capability of a project can declare one that is not listed. In a family of
+ * the schema (`agent_skills.<name>` and the like) the user chooses the name, and GSD does not run the value.
+ */
+function isCommandConfigKey(key: string): boolean {
+  if (NON_COMMAND_CONFIG_KEYS.includes(key)) return false;
+  if (COMMAND_CONFIG_KEYS.includes(key)) return true;
+  return /_(command|script|cmd)$/.test(key) && !DYNAMIC_KEY_PATTERNS.some((family) => family.test(key));
+}
+
 interface DynamicKeyPattern {
   source: string;
   test: (key: string) => boolean;
@@ -424,10 +453,14 @@ function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskRe
     // reaching writeFileSync at all.
     return { migrated: false, normalizations: [], wrote: null, skipped };
   }
+  const text = JSON.stringify(result, null, 2);
+  // Loaded here and not at the top: see the sibling-import note above. Only a full install migrates.
+  const reader = _require('./config-file-read.cjs') as { mcpConfigSizeRefusal: (c: string) => string | null };
+  const refusal = reader.mcpConfigSizeRefusal(text);
+  if (refusal !== null) throw new Error(refusal);
   try {
-    // Loaded here and not at the top: see the sibling-import note above. Only a full install migrates.
     const seam = _require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string) => void };
-    seam.platformWriteInPlaceSync(configPath, JSON.stringify(result, null, 2));
+    seam.platformWriteInPlaceSync(configPath, text);
   }
   catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -446,4 +479,7 @@ export {
   VALID_CONFIG_KEYS,
   RUNTIME_STATE_KEYS,
   DYNAMIC_KEY_PATTERNS,
+  COMMAND_CONFIG_KEYS,
+  NON_COMMAND_CONFIG_KEYS,
+  isCommandConfigKey,
 };
