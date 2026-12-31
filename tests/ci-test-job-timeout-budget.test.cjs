@@ -51,6 +51,32 @@ function loadWorkflow(name) {
 const HEADROOM_FACTOR = 1.5;
 
 /**
+ * #8081: the measured runs of the full Ubuntu lane with its current shard count.
+ * `runs` holds three entries `{ id, slowestSeconds }`: the GitHub run id and the
+ * job time of the slowest shard of that run, all on `commit`. A change of the
+ * shard count empties the record. It is empty until the runs exist, and the test
+ * below is red until then: that is intended.
+ */
+const SHARD_RECORD = { shards: 7, commit: '', runs: [] };
+
+// The 32-minute cap over a runner that is 1.66 times slower (#7299).
+const SLOWEST_SHARD_LIMIT_SECONDS = 1156;
+
+/** Why `record` does not prove a lane of `shards` shards; empty when it does. */
+function shardRecordFaults(record, shards) {
+  const faults = [];
+  if (record.shards !== shards) faults.push(`the record is for ${record.shards} shards, the matrix has ${shards}`);
+  if (!/^[0-9a-f]{40}$/.test(record.commit)) faults.push('no commit is recorded');
+  const ids = new Set(record.runs.map((run) => run.id).filter((id) => Number.isInteger(id) && id > 0));
+  if (record.runs.length !== 3 || ids.size !== 3) faults.push('three runs with different run ids are not recorded');
+  // The maximum, not the median: one slow run is a cancelled shard.
+  if (record.runs.some((run) => !(run.slowestSeconds > 0 && run.slowestSeconds <= SLOWEST_SHARD_LIMIT_SECONDS))) {
+    faults.push(`a slowest shard is over ${SLOWEST_SHARD_LIMIT_SECONDS} s`);
+  }
+  return faults;
+}
+
+/**
  * Measured wall-clock cost per lane, in whole minutes rounded UP, each from a
  * named run. Raise an entry only alongside a fresh measurement — never to make
  * a red gate green. Raising a measurement raises the required budget with it,
@@ -59,6 +85,8 @@ const HEADROOM_FACTOR = 1.5;
 const LANE_COSTS = [
   {
     job: 'test',
+    // #8081: SHARD_RECORD above sets the cost, when it has runs. The older
+    // figure below holds until then.
     // #4070: the `run 30677442953 — 7m12s` figure this entry carried before
     // was stale — it predated the aux-suite growth this entry now tracks, and
     // being stale meant this gate never caught the drift it exists to catch.
@@ -78,7 +106,9 @@ const LANE_COSTS = [
     // long pole is this lane's windows matrix alone). A cancelled run's own
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
-    measuredMinutes: 21,
+    measuredMinutes: SHARD_RECORD.runs.length === 0
+      ? 21
+      : Math.ceil(Math.max(...SHARD_RECORD.runs.map((run) => run.slowestSeconds)) / 60),
     // Sharded seven ways as of #8081 (four as of #7299, three as of #2952), so
     // this is ONE shard's cost, not the whole unit suite. Five shards were
     // measured at 1,249 to 1,319 s (runs 52925253807, 52925295566, 52925306900).
@@ -88,9 +118,7 @@ const LANE_COSTS = [
     // 53005702209). These two records are the history of the two misses.
     //
     // Seven shards, with the extra suites in a job of their own and a new timing
-    // table: NOT MEASURED YET. After three measured runs, record here the run ids
-    // and the slowest shard of each, and compare their median with the limit of
-    // 1,156 s (the 32-minute cap over a 1.66x-slower runner).
+    // table: the runs go into SHARD_RECORD above.
     //
     // Before sharding the same lane cost 15m20s and blew a 15-minute cap (#2952).
     //
@@ -225,6 +253,24 @@ function hasSufficientBudget(budgetMinutes, measuredMinutes, headroomFactor = HE
   return Number.isInteger(budgetMinutes)
     && budgetMinutes >= requiredBudgetMinutes(measuredMinutes, headroomFactor);
 }
+
+test('three measured runs with the current shard count are recorded (#8081)', () => {
+  const rows = loadWorkflow('test.yml').jobs.test.strategy.matrix.include.filter((e) => e.scope === 'full');
+  assert.deepEqual(shardRecordFaults(SHARD_RECORD, rows.length), []);
+});
+
+test('the shard record check refuses each incomplete record (#8081)', () => {
+  const run = (id, slowestSeconds) => ({ id, slowestSeconds });
+  const good = { shards: 7, commit: 'a'.repeat(40), runs: [run(1, 900), run(2, 1000), run(3, 1155)] };
+  const faults = (change) => shardRecordFaults({ ...good, ...change }, 7).length;
+  assert.equal(faults({}), 0);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, SLOWEST_SHARD_LIMIT_SECONDS)] }), 0);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, SLOWEST_SHARD_LIMIT_SECONDS + 1)] }), 1);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000)] }), 1);
+  assert.equal(faults({ runs: [run(1, 900), run(1, 1000), run(3, 1100)] }), 1);
+  assert.equal(faults({ shards: 6 }), 1);
+  assert.equal(faults({ commit: '' }), 1);
+});
 
 test('CI job timeout budgets carry headroom over measured cost (#2952)', async (t) => {
   for (const lane of LANE_COSTS) {
