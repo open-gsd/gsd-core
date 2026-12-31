@@ -898,6 +898,57 @@ describe('import names the target folder of the phase (#7877)', () => {
     });
   }
 
+  /** Runs the shipped commit block of `plan_finalize` for `phase`, with a `gsd_run` that prints what it commits. */
+  function runCommit(phase) {
+    const finalize = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_finalize">')[1];
+    const block = finalize.split('```bash')[1].split('```')[0].replaceAll('{plan}', `0${phase}-01`).replaceAll('{basename FILEPATH}', 'a $(touch ran) plan.md');
+    const script = path.join(root, 'import-commit.sh');
+    fs.writeFileSync(script, [
+      `gsd_run() { if [[ "$*" == 'query commit '* ]]; then printf 'COMMIT=%s\\n' "$@"; else node "$GSD_TEST_TOOLS" "$@"; fi; }`,
+      block,
+    ].join('\n'));
+    const result = runHook(script, [], {
+      interpreter: 'bash', cwd: root, env: { ...process.env, GSD_TEST_TOOLS: tools, GSD_WS: '', PHASE: phase }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    });
+    assert.equal(result.outcome, OUTCOME.EXITED, result.stderr);
+    return result;
+  }
+
+  test('a folder whose name a command cannot carry is named, and nothing is written or committed', () => {
+    seedPhase(root, '03-a$b', {});
+    const imported = runBlocks('3');
+    assert.notEqual(imported.exitCode, 0);
+    assert.match(imported.stderr, /03-a\$b.*Rename/);
+    assert.equal(folderOf(imported), undefined);
+    const committed = runCommit('3');
+    assert.notEqual(committed.exitCode, 0);
+    assert.doesNotMatch(committed.stdout, /COMMIT=/);
+    assert.deepEqual(fs.readdirSync(absPlanningPath(root, 'phases', '03-a$b')), []);
+  });
+
+  test('a folder name with a space works to the commit, and no text of the plan runs', () => {
+    seedPhase(root, '03-a b', {});
+    const imported = runBlocks('3');
+    assert.equal(imported.exitCode, 0, imported.stderr);
+    const folder = posix(absPlanningPath(root, 'phases', '03-a b'));
+    assert.equal(folderOf(imported), folder);
+    fs.writeFileSync(path.join(folder, '03-01-PLAN.md'), '# plan\n');
+    const committed = runCommit('3');
+    assert.equal(committed.exitCode, 0, committed.stderr);
+    assert.ok(committed.stdout.includes(`COMMIT=${folder}/03-01-PLAN.md\n`), committed.stdout);
+    assert.ok(committed.stdout.includes('COMMIT=docs(03-a b): import plan from a $(touch ran) plan.md\n'), committed.stdout);
+    assert.ok(!fs.existsSync(path.join(root, 'ran')));
+  });
+
+  test('two folders for one number are named, and nothing is made', () => {
+    seedPhase(root, '03-three', {});
+    seedPhase(root, '03-other', {});
+    const result = runBlocks('3');
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /more than one folder: .*03-other.*03-three/);
+    assert.deepEqual(phases(), ['03-other', '03-three']);
+  });
+
   test('a phase that has no folder and no folder name stops, and makes nothing', () => {
     const result = runBlocks('9');
     assert.notEqual(result.exitCode, 0);

@@ -12,6 +12,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { withFsFailure } = require('./helpers/fs-failure.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { lookupRoadmapPhase } = require('../gsd-core/bin/lib/roadmap.cjs');
 const { phaseStartStatus, evaluatePhaseNotStarted } = require('../gsd-core/bin/lib/gate-phase-not-started.cjs');
@@ -122,73 +123,145 @@ describe('check phase-not-started (#7877)', () => {
     });
   }
 
-  // One case for each answer of the phase locator, with a plan in the folder and without one.
-  const LOOKUPS = [
-    // [locator status, config, folders, typed phase, answer: 'folder', 'unreadable' or 'absent', cause]
-    ['directory', {}, ['02-b'], '2', 'folder'],
-    ['directory', { project_code: 'CK' }, ['02-b'], 'CK-02', 'folder'],
-    ['directory', { project_code: 'CK' }, ['02-b'], 'ck-02', 'folder'],
-    ['directory', { phase_naming: 'custom' }, ['AUTH-1-auth'], 'AUTH-1', 'folder'],
-    ['foreign_prefix', {}, ['02-b'], 'CK-02', 'unreadable', /project code/],
-    ['foreign_prefix', {}, ['02-b'], 'CK-2', 'unreadable', /project code/],
-    ['foreign_prefix', {}, ['02-b'], 'XX-2', 'unreadable', /project code/],
-    ['foreign_prefix', { project_code: 'CK' }, ['02-b'], 'ZZ-02', 'unreadable', /project code/],
-    ['absent, with a prefix', {}, ['02-b'], 'ck-02', 'unreadable', /project code/],
-    ['ambiguous', {}, ['03-c', '03-d'], '3', 'unreadable', /more than one folder/],
-    ['ambiguous, with a roadmap row', {}, ['02-a', '02-b'], '2', 'unreadable', /more than one folder/],
-    ['absent', {}, ['02-b'], '99', 'absent'],
-    ['absent, with a prefix', {}, ['02-b'], 'AUTH-9', 'absent'],
-  ];
+  // ─── The complete rule of the start gate (design, "The start gate: complete rule") ─────────────
+  const at = (...parts) => path.join(root, '.planning', ...parts);
+  const section = (id, title = 'B') => `### Phase ${id}: ${title}\n\n**Goal:** g\n`;
+  const CURRENT = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('2')}`;
+  const LATER = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## Milestone v4.0: next\n\n${section('2')}`;
+  const UNVERSIONED = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## Later\n\n${section('2')}`;
+  const SHIPPED = `# Roadmap\n\n<details>\n<summary>v1.0 (shipped)</summary>\n\n${section('2')}\n</details>\n\n## Milestone v3.0: now\n\n${section('8', 'H')}`;
+  const archived = (version, folder) => `milestones/${version}-phases/${folder}`;
 
-  for (const [status, config, folders, phase, answer, cause] of LOOKUPS) {
-    test(`locator answer ${status}: ${phase} with ${JSON.stringify(config)}`, () => {
-      fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 2: B\n\n**Goal:** g\n');
-      fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
-      for (const planned of [true, false]) {
-        const phasesDir = path.join(root, '.planning', 'phases');
-        cleanup(phasesDir);
-        for (const folder of folders) {
-          fs.mkdirSync(path.join(phasesDir, folder), { recursive: true });
-          const token = /^(?:AUTH-)?\d+/.exec(folder)[0];
-          if (planned) fs.writeFileSync(path.join(phasesDir, folder, `${token}-01-PLAN.md`), '# x\n');
-        }
-        for (const force of [false, true]) {
-          const label = `planned ${planned}, force ${force}`;
-          const result = runGsdTools(['check', 'phase-not-started', phase, ...(force ? ['--force'] : [])], root);
-          assert.equal(result.exitCode ?? 0, answer === 'unreadable' ? 69 : 0, `${label}: ${result.output}`);
-          if (answer === 'unreadable') {
-            const got = JSON.parse(result.output);
-            // --force does not open this answer.
-            assert.equal(got.block, true, label);
-            assert.match(got.message, cause, label);
-          } else {
-            const got = JSON.parse(result.output);
-            const started = answer === 'folder' && planned;
-            assert.deepEqual([got.status, got.block], [started ? 'in_progress' : 'not_started', started && !force], label);
-          }
-        }
+  /** A phase folder below `.planning`, with a file for each name of `files`. */
+  function folder(rel, files = ['PLAN']) {
+    fs.mkdirSync(at(...rel.split('/')), { recursive: true });
+    const token = /(\d+)[^/]*$/.exec(rel)[1];
+    for (const name of files) {
+      const body = name === 'VERIFICATION' ? '---\nstatus: passed\n---\n' : '# x\n';
+      fs.writeFileSync(at(...rel.split('/'), name === 'VERIFICATION' || name !== 'PLAN' && name !== 'SUMMARY' ? `${token}-${name}.md` : `${token}-01-${name}.md`), body);
+    }
+  }
+
+  function scene({ roadmap = CURRENT, config = {}, folders = [] }) {
+    for (const rel of ['phases', 'milestones']) cleanup(at(rel));
+    fs.mkdirSync(at('phases'), { recursive: true });
+    fs.writeFileSync(at('ROADMAP.md'), roadmap);
+    fs.writeFileSync(at('config.json'), JSON.stringify(config));
+    fs.writeFileSync(at('STATE.md'), '---\nmilestone: v3.0\n---\n# State\n');
+    for (const [rel, files] of folders) folder(rel, files);
+  }
+
+  /** `answer` is `blocked`, `not_started` or `unreadable`; it holds with and without --force. */
+  function answers(phase, answer, cause) {
+    for (const force of [false, true]) {
+      const label = `${phase}, force ${force}`;
+      const result = runGsdTools(['check', 'phase-not-started', phase, ...(force ? ['--force'] : [])], root);
+      assert.equal(result.exitCode ?? 0, answer === 'unreadable' ? 69 : 0, `${label}: ${result.output}`);
+      const got = JSON.parse(result.output);
+      assert.equal(got.block, answer === 'unreadable' || (answer === 'blocked' && !force), `${label}: ${result.output}`);
+      if (answer === 'unreadable') assert.match(got.message, cause, label);
+      else assert.equal(got.status === 'not_started', answer === 'not_started', `${label}: ${result.output}`);
+    }
+  }
+
+  const RULE = [
+    ['a section of the current milestone without a live folder, two archives hold the number', 'not_started',
+      { folders: [[archived('v1.0', '02-a')], [archived('v2.0', '02-b')]] }],
+    ['a later section with a version, archives of other versions hold the number', 'not_started',
+      { roadmap: LATER, folders: [[archived('v1.0', '02-a')], [archived('v3.0', '02-b')]] }],
+    ['a later section with a version, its archive holds the number', 'blocked',
+      { roadmap: LATER, folders: [[archived('v4.0', '02-b')]] }],
+    ['a later section without a known version, one archive has plans', 'blocked',
+      { roadmap: UNVERSIONED, folders: [[archived('v1.0', '02-a')]] }],
+    ['a later section without a known version, a workstream archive has plans', 'blocked',
+      { roadmap: UNVERSIONED, folders: [['milestones/ws-old-2026-01-01/phases/02-a']] }],
+    ['a shipped section, its archive has plans', 'blocked', { roadmap: SHIPPED, folders: [[archived('v1.0', '02-a')]] }],
+    ['custom naming: API-1 without a folder beside AUTH-1-login', 'not_started',
+      { roadmap: `# Roadmap\n\n${section('API-1')}`, config: { phase_naming: 'custom' }, folders: [['phases/AUTH-1-login']] }, 'API-1'],
+    ['only context and research in the folder', 'not_started', { folders: [['phases/02-b', ['CONTEXT', 'RESEARCH']]] }],
+  ];
+  for (const [name, answer, layout, phase = '2'] of RULE) {
+    test(`rule: ${name}`, () => {
+      scene(layout);
+      answers(phase, answer);
+    });
+  }
+
+  test('rule: whatever spelling get-phase finds takes the number of the section', () => {
+    for (const config of [{}, { project_code: 'CK' }, { phase_naming: 'custom' }]) {
+      scene({ config, folders: [['phases/02-b']] });
+      for (const phase of ['2', '02', '002', 'CK-2', 'ck-02', 'XX-2']) answers(phase, 'blocked');
+    }
+  });
+
+  test('rule: a live folder and archives give the most advanced status', () => {
+    scene({ roadmap: SHIPPED, folders: [['phases/02-b', []], [archived('v1.0', '02-a'), ['PLAN', 'SUMMARY', 'VERIFICATION']]] });
+    assert.equal(gate('2', '--force').disk_status, 'complete');
+  });
+
+  test('rule: a project without a phases folder has no started phase', () => {
+    scene({});
+    cleanup(at('phases'));
+    answers('2', 'not_started');
+  });
+
+  test('rule: two live folders for one number are unreadable', () => {
+    scene({ folders: [['phases/02-a', []], ['phases/02-b']] });
+    answers('2', 'unreadable', /more than one folder/);
+  });
+
+  for (const [name, make] of [
+    ['a link to a folder', () => { folder('other/02-b'); fs.symlinkSync(at('other', '02-b'), at('phases', '02-b'), 'junction'); }],
+    ['a link to nowhere', () => fs.symlinkSync(at('nowhere'), at('phases', '02-b'), 'junction')],
+    ['a file', () => fs.writeFileSync(at('phases', '02-b'), 'x')],
+  ]) {
+    test(`rule: ${name} with a matching name is unreadable`, () => {
+      scene({});
+      make();
+      answers('2', 'unreadable', /02-b/);
+    });
+  }
+
+  // A failed read is injected: permission bits do not bind root, and Windows has none.
+  for (const [name, denied, layout] of [
+    ['the phases folder', ['.planning', 'phases'], { folders: [['phases/02-b']] }],
+    ['the milestones folder', ['.planning', 'milestones'], { roadmap: UNVERSIONED }],
+    ['an archive', ['milestones', 'v1.0-phases'], { roadmap: UNVERSIONED, folders: [[archived('v1.0', '02-a')]] }],
+    ['a phase folder', ['phases', '02-b'], { folders: [['phases/02-b']] }],
+    ['the nested plans folder', ['02-b', 'plans'], { folders: [['phases/02-b/plans', []]] }],
+  ]) {
+    test(`rule: ${name} that cannot be listed is unreadable, and the message names it`, () => {
+      scene(layout);
+      const suffix = path.join(...denied);
+      const ctx = resolveProjectContext(root);
+      for (const force of [false, true]) {
+        const got = withFsFailure('readdirSync', (target) => target.endsWith(suffix), 'EACCES',
+          () => evaluatePhaseNotStarted({ ctx, args: ['2', ...(force ? ['--force'] : [])] }));
+        assert.deepEqual([got.outcome, got.block], ['unreadable', true], got.payload.message);
+        assert.ok(got.payload.message.includes(denied.at(-1)), got.payload.message);
       }
     });
   }
 
-  test('property: no spelling that roadmap get-phase finds passes a phase with a plan', () => {
+  test('property: a phase is blocked exactly when a folder that counts has a plan, for each spelling get-phase finds', () => {
     const ctx = resolveProjectContext(root);
-    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 2: B\n\n**Goal:** g\n');
-    setDisk('02-b', 'planned');
     let found = 0;
     fc.assert(fc.property(
       fc.constantFrom({}, { project_code: 'CK' }, { phase_naming: 'custom' }),
       fc.constantFrom('', 'CK-', 'ck-', 'Ck-', 'XX-', 'AUTH-', 'M1-', 'PROJ.01-', 'Phase '),
       fc.constantFrom('', '0', '00'),
       fc.constantFrom('', '-b', '.0', 'A'),
-      (config, prefix, zeros, tail) => {
-        fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+      fc.constantFrom([[], false], [[['phases/02-b']], true], [[[archived('v1.0', '02-a')]], false], [[['phases/02-b', []]], false]),
+      (config, prefix, zeros, tail, [folders, counts]) => {
+        scene({ config, folders });
         const phase = `${prefix}${zeros}2${tail}`;
-        if (lookupRoadmapPhase(ctx, phase).found !== true) return;
-        found += 1;
-        assert.equal(evaluatePhaseNotStarted({ ctx, args: [phase] }).block, true, `${phase} ${JSON.stringify(config)}`);
+        const got = evaluatePhaseNotStarted({ ctx, args: [phase] });
+        const isFound = lookupRoadmapPhase(ctx, phase).found === true;
+        if (isFound) found += 1;
+        if (isFound) assert.deepEqual([got.outcome, got.block], counts ? ['block', true] : ['pass', false], `${phase} ${JSON.stringify(config)}`);
+        else if (!counts && folders.length === 0) assert.deepEqual([got.outcome, got.block], ['pass', false], phase);
       },
-    ), { seed: 7877, numRuns: 200 });
+    ), { seed: 7877, numRuns: 300 });
     assert.ok(found > 0);
   });
 
