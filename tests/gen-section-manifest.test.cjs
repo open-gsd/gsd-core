@@ -22,6 +22,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { makeProject, ok, startRun } = require('./helpers/quick-run-cli.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   buildFreshManifest,
@@ -712,7 +713,7 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
     ];
     if (flagAtoms.length === 0) continue;
 
-    test(`${workflow}.md forwards [${flagAtoms.join(', ')}] to its gsd_run query init.${workflow} invocation`, () => {
+    test(`${workflow}.md forwards [${flagAtoms.join(', ')}] to its gsd_run query init.${workflow} invocation`, (t) => {
       const workflowMdPath = path.join(ROOT, 'gsd-core', 'workflows', `${workflow}.md`);
       const content = fs.readFileSync(workflowMdPath, 'utf8');
 
@@ -726,6 +727,21 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
       const initLineRe = new RegExp(`^.*gsd_run query init\\.${workflow}\\b.*$`, 'mg');
       const initLineMatches = [...content.matchAll(initLineRe)];
       assert.ok(initLineMatches.length > 0, `${workflow}.md must contain a "gsd_run query init.${workflow}" invocation line`);
+
+      // #7888: a call that names the run takes its flags from the run record. Start a run with each flag and ask.
+      if (initLineMatches.some((match) => match[0].includes('--run {run}'))) {
+        const gated = sections.filter((s) => s.when.startsWith('flag:--')).map((s) => s.id);
+        const sectionsOf = (text) => {
+          const project = makeProject(t);
+          const run = startRun(project, workflow, text);
+          return ok(project, ['query', `init.${workflow}`, '--run', run]).section_manifest;
+        };
+        const withFlags = sectionsOf(`${flagAtoms.join(' ')} Fix it`);
+        assert.deepEqual(gated.filter((id) => !withFlags.included.includes(id)), [], 'left out although its flag was typed');
+        const without = sectionsOf('Fix it');
+        assert.deepEqual(gated.filter((id) => !without.excluded.includes(id)), [], 'included although no flag was typed');
+        return;
+      }
 
       for (const atomFlag of flagAtoms) {
         const forwardedByAnyInvocation = initLineMatches.some((match) => {
