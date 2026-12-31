@@ -332,6 +332,13 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     freePositionals: true,
     valueFlags: ['directory', 'quick-id', 'slug', 'status', 'task'],
   },
+  // #6533 (ADR-6178 D3): the description arrives on stdin, never on argv.
+  'quick-tasks-task-json': {
+    ...RUN,
+    positionals: 1,
+    valueFlags: ['quick-id', 'quick-modes'],
+    requiredFlags: ['quick-id', 'quick-modes'],
+  },
   'quick-tasks-migrate': { ...RUN, positionals: 1 },
   'normalize-test-command': { ...RUN, positionals: 2 },
   'resolve-package-manager': { ...RUN, positionals: 2 },
@@ -418,14 +425,15 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'todo.match-phase': { ...RUN, positionals: 3 },
   // `--phase` is value; `--name` swallows the words up to the next flag.
   scaffold: { ...RUN, positionals: 2, booleanFlags: ['gitkeep'], valueFlags: ['phase'], multiwordFlags: ['name'] },
+  // #6533 (ADR-6178 D1, D3): `context`, `quick` and `quick-modes` get the same treatment as the other value flags.
   'loop.render-hooks': {
     ...RUN,
     positionals: 3,
-    valueFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
-    eqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
-    nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
+    valueFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
+    eqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
+    nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
     // Only the `=` form was ever trimmed; a space-form value reaches the handler as typed.
-    trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
+    trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { ...RUN, positionals: 2, booleanFlags: JSON_FLAG },
@@ -576,7 +584,10 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review-lane.dispatch-step': {
     ...RUN,
     positionals: 2,
-    valueFlags: [...RUN_LANE_COMMON, 'base-sha', 'cap-id', 'depth', 'explicit', 'point'],
+    valueFlags: [...RUN_LANE_COMMON, 'base-sha', 'cap-id', 'context', 'depth', 'explicit', 'point'],
+    eqFlags: ['context'],
+    // An empty context is a caller bug, never the phase loop's default.
+    nonEmptyFlags: ['context'],
   },
   // Tokens after a literal `--` are candidate flags, matched against lane descriptors.
   'review-lane.explicit-from-argv': {
@@ -1622,7 +1633,7 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'phase.list-plans', 'phase.mvp-mode', 'phase.next-decimal', 'phase.remove', 'phase.tdd-applicable',
   'phase.uat-passed', 'phases.clear', 'phases.list', 'planning.inspect', 'pr-subrepo', 'progress.bar',
   'quick-batch.complete', 'quick-batch.create', 'quick-batch.resume', 'quick-batch.update', 'quick-tasks-append',
-  'quick-tasks-migrate', 'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
+  'quick-tasks-migrate', 'quick-tasks-task-json', 'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
   'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
   'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
