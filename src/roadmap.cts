@@ -469,23 +469,24 @@ function phaseEntries(content: string, convention: string | null): PhaseEntry[] 
 type RangeList = { version: string; first: number; last: number };
 
 /**
- * The numbers of the phase list of a version line: `Phase N`, `Phases N-M` or a list of them, directly after the dash
- * or the opening bracket that follows the name. A mention in other text is no list.
+ * The numbers of the phase lists of a version line: `Phase N`, `Phases N-M` or a list of them, directly after any dash
+ * or opening bracket (a hyphen inside a word is no dash). A mention in other text is no list.
  */
 function phaseList(text: string): Array<[number, number]> {
-  const head = text.match(/^[^(]{0,200}?(?:\s[-–—]|\()\s{0,4}(Phases?)\s{1,4}/i);
-  const item = /(\d{1,6})(?:\s{0,4}[-–]\s{0,4}(\d{1,6}))?(?![\w-]|\.\d)/y;
+  const item =/(\d{1,6})(?:\s{0,4}[-–]\s{0,4}(\d{1,6}))?(?![\w-]|\.\d)/y;
   const separator = /\s{0,4}(?:,\s{0,4}(?:and\s{1,4})?|and\s{1,4}|&\s{0,4})(?:Phases?\s{1,4})?/iy;
   const ranges: Array<[number, number]> = [];
-  let at = head?.[0].length;
-  while (head && at !== undefined) {
-    item.lastIndex = at;
-    const [, first, last] = item.exec(text) ?? [];
-    // `Phase 1-01` is an id of a milestone-prefixed roadmap, not a range.
-    if (first === undefined || (last !== undefined && head[1].toLowerCase() === 'phase')) break;
-    ranges.push([Number(first), Number(last ?? first)]);
-    separator.lastIndex = item.lastIndex;
-    at = separator.test(text) ? separator.lastIndex : undefined;
+  for (const head of text.matchAll(/(?:(?<=\s)-|[–—]|\()\s{0,4}(Phases?)\s{1,4}/gi)) {
+    let at: number | undefined = head.index + head[0].length;
+    while (at !== undefined) {
+      item.lastIndex = at;
+      const [, first, last] = item.exec(text) ?? [];
+      // `Phase 1-01` is an id of a milestone-prefixed roadmap, not a range.
+      if (first === undefined || (last !== undefined && head[1].toLowerCase() === 'phase')) break;
+      ranges.push([Number(first), Number(last ?? first)]);
+      separator.lastIndex = item.lastIndex;
+      at = separator.test(text) ? separator.lastIndex : undefined;
+    }
   }
   return ranges;
 }
