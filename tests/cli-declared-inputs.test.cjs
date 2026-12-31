@@ -166,7 +166,9 @@ describe('#6053 needs (rows 21-23)', () => {
     'eval.score:infra': ['ok,ok,ok,ok,ok'],
     'lane-evidence-persist:<3>': ['review.md', 'abc123', 'auto'],
     'package-legitimacy.check:ecosystem': ['npm'],
+    'quick-batch.merge-manifest:eligible': ['["1"]'],
     'quick-batch.merge-routing:kind': ['merged'],
+    'quick-batch.update:updates-file': ['updates.json'],
     'quick-batch.verification-routing:status': ['passed'],
     'record-dispatch-isolation:isolation': ['none'],
     'worktree.create:manifest': ['worktrees.json'],
@@ -179,6 +181,7 @@ describe('#6053 needs (rows 21-23)', () => {
     // `commit-to-subrepo` reads its files only in a project that has sub-repositories.
     fs.writeFileSync(path.join(project.dir, '.planning', 'config.json'), '{"sub_repos":["sub"]}\n');
     fs.writeFileSync(path.join(project.dir, 'request.json'), '{"prohibition":{},"check":{}}\n');
+    fs.writeFileSync(path.join(project.dir, 'updates.json'), '[]\n');
     fs.writeFileSync(path.join(project.dir, 'worktrees.json'),
       `${JSON.stringify({ orchestrator_root: project.dir, worktrees: [] })}\n`);
   }
