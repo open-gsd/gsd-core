@@ -362,7 +362,7 @@ Branch on `$DECISION` — it already applies the order (filter, blocked, not-rea
 - **`exit-unchanged`** — verified and marked complete: genuinely finished. Report "No matching incomplete
   plans" → exit, unchanged.
 - **`present-route`** (`gaps_found`, `human_needed`, `unparseable`, `phase_dir_not_found`): present the
-  owner's `next_action` and `next_command` of the answer → exit. Never `update_roadmap`.
+  owner's `next_action` and `next_command` of the answer, then exit. Never `update_roadmap`.
 
 Report:
 ```

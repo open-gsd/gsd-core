@@ -69,7 +69,7 @@ const EXEMPTIONS = Object.freeze([
   },
   {
     file: 'src/roadmap.cts',
-    symbol: 'cmdRoadmapAnalyze',
+    symbol: 'analyzeRoadmap',
     kind: 'matcher',
     reason: 'It pairs every declared phase with its directory.',
   },

@@ -87,8 +87,8 @@ module.exports = {
         .satisfies((text) => {
           const call = lineOf(text, isQueryLine);
           if (call === undefined) return once(`no-call:${assignmentFile}`, 'it has no gsd_run query phase.tdd-applicable call');
-          return (call.includes('{phase_dir}') && call.includes('{plan_file}')) || `the call is ${call.trim()}`;
-        }, `${name}: the phase.tdd-applicable call must be plan-scoped ({phase_dir}/{plan_file}), not phase-scoped`);
+          return call.includes('"@run:phase_dir/{plan_file}"') || `the call is ${call.trim()}`;
+        }, `${name}: the phase.tdd-applicable call must be plan-scoped (@run:phase_dir/{plan_file}), not phase-scoped`);
     }
 
     docOf(WORKTREE).satisfies((text) => {

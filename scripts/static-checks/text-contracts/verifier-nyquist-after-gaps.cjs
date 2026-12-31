@@ -20,7 +20,7 @@ module.exports = {
       // Since #7879 the status read and the commit are two calls. No verb test holds the commit, so this contract does.
       // The commit is for gaps_found only, and a failed commit does not block.
       .has(/When `status` is `gaps_found` and the phase folder has a `\*-VALIDATION\.md` file, commit/, 'VALIDATION.md must be committed only for gaps_found')
-      .has(/gsd_run query commit "docs\(phase-\{phase_number\}\)[^\n]*--files \{phase_dir\}\/\*-VALIDATION\.md\n/, 'the commit must name the VALIDATION.md file')
+      .has(/gsd_run query commit "docs\(phase-\{phase_number\}\)[^\n]*--files "@run:phase_dir\/\*-VALIDATION\.md"\n/, 'the commit must name the VALIDATION.md file')
       .has(/A failed call is also a warning:\ntell the user that VALIDATION\.md was not committed/, 'a failed commit must be visible and must not block')
       .lacks(/query commit [^\n]*2>/, "the commit's stderr must not be redirected")
       .lacks('frontmatter.set', 'the shared step writes nothing itself');
