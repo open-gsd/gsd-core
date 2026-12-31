@@ -10,14 +10,17 @@ const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 
-const FILES = [
-  'code-review.md', 'code-review-fix.md', 'sync-skills.md', 'code-review/steps/structural-pre-pass.md',
-  'code-review/steps/reviewer-rules.md', 'code-review/steps/dispatch-fix.md',
-];
+const FILES = ['code-review.md', 'code-review-fix.md', 'sync-skills.md', 'code-review/steps/structural-pre-pass.md'];
+// These step files are prose: a shell block in one of them must join `FILES`.
+const PROSE_FILES = ['code-review/steps/reviewer-rules.md', 'code-review/steps/dispatch-fix.md'];
 const NAMES = { run: 'code-review-0123456789abcdef', random: 'q7x2', arguments: '2 --fix' };
 // Records each call in a file; an answer on standard output is empty.
 const RECORDER = 'gsd_run() { printf \'call\\n\' >>"$CALLS"; }\ngsd_exec() { gsd_run "$@"; }\nset -u\n';
 const bodyOf = (block) => block.replace(/<<'([^']+)'\n[\s\S]*?\n\1$/m, '');
+
+test('the prose step files of code-review hold no shell block', () => {
+  for (const file of PROSE_FILES) assert.deepEqual(h.blocksOf(file), [], file);
+});
 
 for (const [shell, skip] of h.SHELLS) {
   // zsh is an optional shell: its cases skip one by one where it is absent. The literal `zsh` admits the file to the
@@ -38,7 +41,9 @@ for (const [shell, skip] of h.SHELLS) {
         if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
         const dir = createTempDir('gsd-7878-blocks-');
         t.after(() => cleanup(dir));
-        for (const raw of h.blocksOf(file)) {
+        const blocks = h.blocksOf(file);
+        assert.ok(blocks.length > 0, `${file} has no bash block to check`);
+        for (const raw of blocks) {
           const block = h.fill(raw, NAMES);
           assert.doesNotMatch(bodyOf(block), /\$\{?[0-9@*#]/, block);
           h.write(dir, 'calls', '');

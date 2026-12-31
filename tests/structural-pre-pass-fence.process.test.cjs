@@ -29,13 +29,16 @@ function runPass(t, fallowBody, scope = 'phase') {
 
 const BASE_ARGS = ['audit', '--format', 'json', '--quiet', '--max-crap', '30'];
 
+/** The temporary files beside `file`: the writer adds a suffix after `.tmp`, so no one name can be asked for. */
+const temporaryIn = (root, file) => fs.readdirSync(path.dirname(path.join(root, file))).filter((name) => name.includes('.tmp'));
+
 describe('#7473 the structural pre-pass block runs as written in a real shell',{ skip: h.BASH_SKIP }, () => {
   test('a report that parses is kept, also when fallow exits 1, and the phase base scopes the audit', (t) => {
     const report = '{"verdict":"fail"}';
     const { root, result, args, json } = runPass(t, `echo '${report}'\nexit 1`);
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(h.read(root, json), `${report}\n`);
-    assert.equal(h.exists(root, `${json}.tmp`), false, 'the temporary report is moved');
+    assert.deepEqual(temporaryIn(root, json), [], 'the temporary report is moved');
     // The phase base is the parent of the first commit that added the phase folder.
     const planned = h.git(root, 'log', '--format=%H', '--grep=plan phase').trim();
     const base = h.git(root, 'rev-parse', `${planned}^`).trim();
@@ -53,7 +56,7 @@ describe('#7473 the structural pre-pass block runs as written in a real shell',{
     assert.equal(result.exitCode, 0, result.stderr);
     assert.match(all, /WARNING: fallow structural pre-pass failed \(usage error, exit 2\): bad flag/);
     assert.equal(h.exists(root, json), false);
-    assert.equal(h.exists(root, `${json}.tmp`), false, 'no report file is left');
+    assert.deepEqual(temporaryIn(root, json), [], 'no report file is left');
   });
 
   test('a binary that is there gives no missing-binary message', (t) => {

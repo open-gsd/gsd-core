@@ -60,14 +60,20 @@ describe('agent_skills injection — review-family workflows (#991)', () => {
       //    (initial + auto-iteration re-spawn); both must inject, or a spawn runs
       //    under-equipped.
       const names = m ? ['${' + m[1] + '}'] : [`{${field}}`, '${' + field.toUpperCase() + '}'];
-      const interpolations = names.reduce((sum, name) => sum + content.split(name).length - 1, 0);
-      const spawnCount = (
-        content.match(new RegExp('subagent_type=["\']' + escapeRe(agentType) + '["\']', 'g')) || []
-      ).length;
-      assert.ok(
-        interpolations >= Math.max(1, spawnCount),
-        `${file}: ${names.join(' or ')} is interpolated ${interpolations}x but ${agentType} is spawned ${spawnCount}x — every spawn must inject the skills block (#991)`,
-      );
+      // Each prompt is read by itself: a table that names the placeholder is not a spawn.
+      const prompts = content.split(new RegExp('subagent_type=["\']' + escapeRe(agentType) + '["\']'))
+        .slice(1).map((rest) => rest.split('\n```')[0]);
+      // eval-review.md names its agent in prose, so its whole text is the one prompt to read.
+      if (prompts.length === 0) {
+        assert.equal(file, 'eval-review.md', `${file}: no spawn of ${agentType}`);
+        prompts.push(content);
+      }
+      for (const [index, prompt] of prompts.entries()) {
+        assert.ok(
+          names.some((name) => prompt.includes(name)),
+          `${file}: spawn ${index + 1} of ${agentType} does not inject ${names.join(' or ')} (#991)`,
+        );
+      }
     });
   }
 });
