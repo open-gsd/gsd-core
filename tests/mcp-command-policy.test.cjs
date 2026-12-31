@@ -269,18 +269,19 @@ describe('a value that is text is not checked as a path', () => {
 
 describe('a text setting of the git section does not start with "-"', () => {
   const reason = (name) => `A value of "${name}" must not start with "-".`;
+  const control = (name) => `A value of "${name}" must not hold a control character.`;
   const nested = (name, value) => ({ git: { [name.slice('git.'.length)]: value } });
-  const bothRefuse = (name, value, chosen = value) => {
+  const bothRefuse = (name, value, chosen = value, expected = reason(name)) => {
     for (const tokens of [
       ['config-set', name, value],
       ['config-new-project', JSON.stringify(nested(name, chosen))],
       ['config-new-project', '--dry-run', JSON.stringify(nested(name, chosen))],
       ['config-new-project', JSON.stringify({ [name]: chosen })],
-    ]) assert.equal(refused(tokens).reason, reason(name), JSON.stringify(tokens));
+    ]) assert.equal(refused(tokens).reason, expected, JSON.stringify(tokens));
   };
 
   test('a value that starts with "-" is refused, also after blanks', () => {
-    for (const value of ['-x', '--name=value', ' -x', '\t-x']) bothRefuse('git.base_branch', value);
+    for (const value of ['-x', '--name=value', ' -x']) bothRefuse('git.base_branch', value);
     bothRefuse('git.phase_branch_template', '-x');
   });
 
@@ -289,7 +290,19 @@ describe('a text setting of the git section does not start with "-"', () => {
     bothRefuse('git.protected_branches', '["\\u0020-x"]', [' -x']);
   });
 
+  test('a value that holds a control character is refused, at any position', () => {
+    const name = 'git.base_branch';
+    for (const value of ['\u0000-x', '\t-x', 'main\u0000x', 'main\u007f', 'main\n', '\u001fmain']) {
+      bothRefuse(name, value, value, control(name));
+    }
+    const list = 'git.protected_branches';
+    bothRefuse(list, '["main","\\u0000-x"]', ['main', '\u0000-x'], control(list));
+  });
+
   test('other values, and settings of other sections, pass', () => {
+    accepted(['config-set', 'git.base_branch', 'entwicklung-\u00e4']);
+    accepted(['config-new-project', JSON.stringify(nested('git.base_branch', 'entwicklung-\u00e4'))]);
+    accepted(['config-set', 'git.protected_branches', '[\n  "main"\n]']);
     for (const value of ['/release', 'main', 'gsd/{phase}', 'release-1', 'a -b']) {
       accepted(['config-set', 'git.base_branch', value]);
       accepted(['config-new-project', JSON.stringify(nested('git.base_branch', value))]);
