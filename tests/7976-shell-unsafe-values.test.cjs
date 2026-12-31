@@ -14,11 +14,17 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { isShellUnsafeText } = require('../gsd-core/bin/lib/io.cjs');
+const { isShellUnsafeText, shellUnsafeMessage, ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+const { isUnsafeFolderName, projectCodeRefusal } = require('../gsd-core/bin/lib/phase-id.cjs');
 
 const BAD = 'a`b';
 const UNSAFE = ['`', "'", '"', '\n', '\r', '\\', '\0', '$'];
-const REFUSED_RE = /is not permitted/;
+
+const folderRefusal = (name) => shellUnsafeMessage('Folder of a phase', name, 'Rename the folder.');
+const settingRemedy = (key) => `Change the setting ${key} in .planning/config.json.`;
+const settingRefusal = (key, value) => (key === 'project_code'
+  ? projectCodeRefusal(value, settingRemedy(key))
+  : shellUnsafeMessage(`The setting ${key}`, value, settingRemedy(key)));
 
 function writeRoadmap(dir, numbers, milestone = 'v1.0') {
   const phases = numbers.map((n) => `### Phase ${n}: P${n}\n**Goal:** g\n`).join('\n');
@@ -64,10 +70,20 @@ function snapshot(dir) {
   return out;
 }
 
-function assertRefused(result, ...texts) {
+/** Run a command that fails, with the typed form of its error on stderr. */
+function refused(command, dir) {
+  const result = runGsdTools(['--json-errors', ...command], dir);
   assert.equal(result.success, false, `expected a refusal, got: ${result.output}`);
-  assert.match(result.error, REFUSED_RE);
-  for (const text of texts) assert.ok(result.error.includes(text), `"${text}" is not in: ${result.error}`);
+  const line = result.error.split('\n').find((text) => text.startsWith('{"ok":false'));
+  assert.ok(line, result.error);
+  return { ...result, payload: JSON.parse(line) };
+}
+
+/** The command refuses with exactly this message of the product. */
+function assertRefused(command, dir, message) {
+  const result = refused(command, dir);
+  assert.equal(result.payload.message, message);
+  return result;
 }
 
 function assertRan(result) {
@@ -115,18 +131,29 @@ const PHASE_COMMANDS = [
   ['init', 'code-review', '1'],
 ];
 
+describe('#7976: one character set and one project_code refusal', () => {
+  test('a folder name is unsafe for a command when shell text cannot carry it or it holds a control character', () => {
+    for (let code = 0; code < 160; code++) {
+      const c = String.fromCharCode(code);
+      const control = code < 32 || code === 127;
+      assert.equal(isUnsafeFolderName(`a${c}b`), isShellUnsafeText(`a${c}b`) || control, JSON.stringify(c));
+      assert.equal(projectCodeRefusal(`a${c}b`, 'x') === null, !isUnsafeFolderName(`a${c}b`), JSON.stringify(c));
+    }
+  });
+});
+
 describe('#7976: a command refuses the folder of the phase that it selects', () => {
   for (const command of PHASE_COMMANDS) {
     for (const name of [BAD, "a'b", 'a$(x)']) {
       test(`${command.join(' ')}: folder 01-${name}`, (t) => {
         const dir = project(t, { folders: [`phases/01-${name}`] });
-        assertRefused(runGsdTools(command, dir), `01-${name}`, 'Rename the folder.');
+        assert.equal(assertRefused(command, dir, folderRefusal(`01-${name}`)).payload.reason, ERROR_REASON.USAGE);
       });
     }
 
     test(`${command.join(' ')}: an archived folder`, (t) => {
       const dir = project(t, { folders: [`milestones/v1.0-phases/01-${BAD}`], phases: [2] });
-      assertRefused(runGsdTools(command, dir), `01-${BAD}`, 'Rename the folder.');
+      assertRefused(command, dir, folderRefusal(`01-${BAD}`));
     });
 
     for (const name of ['a b', 'ä(b)', '{a}', 'a;b']) {
@@ -144,7 +171,7 @@ describe('#7976: a command refuses the folder of the phase that it selects', () 
 
   test('the archive folder that contains the phase folder is checked too', (t) => {
     const dir = project(t, { folders: ["milestones/v1.0'x-phases/01-alpha"], phases: [2] });
-    assertRefused(runGsdTools(['find-phase', '1'], dir), "v1.0'x-phases");
+    assertRefused(['find-phase', '1'], dir, folderRefusal("v1.0'x-phases"));
   });
 
   test('the path of the project is not checked', (t) => {
@@ -162,7 +189,7 @@ describe('#7976: a command that lists folder names refuses such a name', () => {
   for (const command of [['phases', 'list'], ['init', 'progress'], ['audit-uat']]) {
     test(command.join(' '), (t) => {
       const dir = project(t, { folders: ['phases/01-alpha', `phases/02-${BAD}`] });
-      assertRefused(runGsdTools(command, dir), `02-${BAD}`, 'Rename the folder.');
+      assertRefused(command, dir, folderRefusal(`02-${BAD}`));
     });
   }
 
@@ -176,23 +203,44 @@ describe('#7976: a command that lists folder names refuses such a name', () => {
 
   test('phases list --include-archived refuses an archived folder', (t) => {
     const dir = project(t, { folders: ['phases/02-beta', `milestones/v1.0-phases/01-${BAD}`], phases: [2] });
-    assertRefused(runGsdTools(['phases', 'list', '--include-archived'], dir), `01-${BAD}`);
+    assertRefused(['phases', 'list', '--include-archived'], dir, folderRefusal(`01-${BAD}`));
   });
 
   test('init manager stops and prints no result', (t) => {
     const dir = project(t, { folders: [`phases/01-${BAD}`], phases: [1] });
-    const result = runGsdTools(['init', 'manager'], dir);
-    assertRefused(result, `01-${BAD}`, 'Rename the folder.');
+    const result = assertRefused(['init', 'manager'], dir, folderRefusal(`01-${BAD}`));
     assert.equal(result.exitCode, 1);
     assert.equal(result.output, '');
   });
 
-  test('roadmap validate prints the warnings that it has, and then stops', (t) => {
-    const dir = project(t, { folders: [`phases/01-${BAD}`], phases: [1] });
+  test('roadmap validate reports the folder and goes on with the other phases', (t) => {
+    const dir = project(t, { folders: [`phases/01-${BAD}`, 'phases/02-beta'], phases: [1, 2] });
+    fs.appendFileSync(path.join(dir, '.planning', 'ROADMAP.md'), '\nPlans:\n- [ ] 02-02-PLAN.md\n');
     const result = runGsdTools(['roadmap', 'validate'], dir);
-    assertRefused(result, `01-${BAD}`, 'Rename the folder.');
     assert.equal(result.exitCode, 1);
-    assert.ok(Array.isArray(JSON.parse(result.output).warnings), result.output);
+    const { warnings } = JSON.parse(result.output);
+    // V008: the refused folder of phase 1. V006: the row of phase 2, which comes after it.
+    assert.deepEqual(warnings.map((w) => w.code).filter((code) => code === 'V006' || code === 'V008'), ['V008', 'V006']);
+    assert.ok(warnings.find((w) => w.code === 'V008').message.endsWith(folderRefusal(`01-${BAD}`)));
+  });
+
+  // A caller that catches the refusal reports its text, not the exit status.
+  for (const command of [['check', 'verify-failure-directions', '1'], ['check', 'tdd.review-checkpoint', '1']]) {
+    test(`${command.join(' ')} reports the refusal`, (t) => {
+      const dir = project(t, { folders: [`phases/01-${BAD}`], phases: [1] });
+      const result = runGsdTools(command, dir);
+      assert.equal(result.success, false, result.output);
+      const verdict = JSON.parse(result.output);
+      const reason = verdict.readError ?? verdict.unreadable[0].reason;
+      assert.ok(reason.endsWith(folderRefusal(`01-${BAD}`)), reason);
+    });
+  }
+
+  test('review id-seed reports the refusal', (t) => {
+    const dir = project(t, { folders: [`phases/01-${BAD}`], phases: [1] });
+    const result = JSON.parse(runGsdTools(['review', 'id-seed', '--phase', '1'], dir).output);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, `cannot resolve phase 1: ${folderRefusal(`01-${BAD}`)}`);
   });
 
   test('phase complete refuses the folder of the next phase and changes no file', (t) => {
@@ -201,7 +249,7 @@ describe('#7976: a command that lists folder names refuses such a name', () => {
     fs.writeFileSync(path.join(done, '01-01-SUMMARY.md'), '# summary\n');
     fs.writeFileSync(path.join(done, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
     const before = snapshot(dir);
-    assertRefused(runGsdTools(['phase', 'complete', '1'], dir), `02-${BAD}`);
+    assertRefused(['phase', 'complete', '1'], dir, folderRefusal(`02-${BAD}`));
     assert.deepEqual(snapshot(dir), before);
   });
 
@@ -210,7 +258,7 @@ describe('#7976: a command that lists folder names refuses such a name', () => {
     writeRoadmap(dir, [`AB${BAD}`]);
     writeFolder(dir, `phases/AB${BAD}-alpha`);
     fs.writeFileSync(path.join(dir, '.planning', 'phases', `AB${BAD}-alpha`, '.phase-id'), `AB${BAD}`);
-    assertRefused(runGsdTools(['find-phase', `AB${BAD}`], dir), `AB${BAD}-alpha`);
+    assertRefused(['find-phase', `AB${BAD}`], dir, folderRefusal(`AB${BAD}-alpha`));
   });
 
   test('validate health gives the same result as with a permitted name', (t) => {
@@ -227,21 +275,32 @@ describe('#7976: a command that lists folder names refuses such a name', () => {
 });
 
 describe('#7976: a command refuses the name before it writes it', () => {
+  const projectCode = settingRefusal('project_code', BAD);
   const cases = [
-    ['phase add --id', { config: { phase_naming: 'custom' } }, ['phase', 'add', 'New thing', '--id', BAD], BAD],
-    ['phase add, project_code', { config: { project_code: BAD } }, ['phase', 'add', 'New thing'], 'project_code'],
-    ['phase insert, project_code', { config: { project_code: BAD } }, ['phase', 'insert', '1', 'New thing'], 'project_code'],
-    ['scaffold phase-dir, project_code', { config: { project_code: BAD } }, ['scaffold', 'phase-dir', '--phase', '2', '--name', 'Beta'], 'project_code'],
-    ['phase remove, renumber', { folders: ['phases/01-alpha', 'phases/02-beta', `phases/03-${BAD}`] }, ['phase', 'remove', '2', '--force'], `03-${BAD}`],
+    ['phase add --id', { config: { phase_naming: 'custom' } }, ['phase', 'add', 'New thing', '--id', BAD],
+      shellUnsafeMessage('Custom phase id', BAD, 'Choose an id without these characters.')],
+    ['phase add, project_code', { config: { project_code: BAD } }, ['phase', 'add', 'New thing'], projectCode],
+    ['phase add, a tab in project_code', { config: { project_code: 'a\tb' } }, ['phase', 'add', 'New thing'], settingRefusal('project_code', 'a\tb')],
+    ['phase insert, project_code', { config: { project_code: BAD } }, ['phase', 'insert', '1', 'New thing'], projectCode],
+    ['scaffold phase-dir, project_code', { config: { project_code: BAD } }, ['scaffold', 'phase-dir', '--phase', '2', '--name', 'Beta'], projectCode],
+    ['phase remove, renumber', { folders: ['phases/01-alpha', 'phases/02-beta', `phases/03-${BAD}`] }, ['phase', 'remove', '2', '--force'], folderRefusal(`03-${BAD}`)],
+    // A phase of the ROADMAP without a folder: init names the folder that the workflow would make.
+    ['init plan-phase without a folder, project_code', { config: { project_code: BAD } }, ['init', 'plan-phase', '3'], projectCode],
   ];
-  for (const [label, fixture, command, named] of cases) {
+  for (const [label, fixture, command, message] of cases) {
     test(label, (t) => {
       const dir = project(t, fixture);
       const before = snapshot(dir);
-      assertRefused(runGsdTools(command, dir), named);
+      assertRefused(command, dir, message);
       assert.deepEqual(snapshot(dir), before);
     });
   }
+
+  test('init plan-phase without a folder refuses such a phase id of the ROADMAP', (t) => {
+    const dir = project(t, { phases: [], config: { phase_naming: 'custom' } });
+    writeRoadmap(dir, [`AB${BAD}`]);
+    assertRefused(['init', 'plan-phase', `AB${BAD}`], dir, shellUnsafeMessage('Phase id', `AB${BAD}`, 'Change the phase id in ROADMAP.md.'));
+  });
 
   /** A git project whose `.planning` is ignored, so that `roadmap upgrade --apply` sees a clean tree. */
   function upgradeProject(t, { folder, config }) {
@@ -263,19 +322,27 @@ describe('#7976: a command refuses the name before it writes it', () => {
     return dir;
   }
 
-  for (const [label, convention, fixture, named] of [
-    ['an old folder name', [], { folder: `02-${BAD}` }, `02-${BAD}`],
-    ['project_code', [], { folder: '02-beta', config: { project_code: BAD } }, 'project_code'],
-    ['a tab in project_code', [], { folder: '02-beta', config: { project_code: 'a\tb' } }, 'project_code'],
-    ['an old folder name, bracket convention', ['--convention', 'bracket'], { folder: `02-${BAD}`, config: { project_code: 'GSD' } }, `02-${BAD}`],
+  for (const [label, convention, fixture, message] of [
+    ['an old folder name', [], { folder: `02-${BAD}` }, folderRefusal(`02-${BAD}`)],
+    ['project_code', [], { folder: '02-beta', config: { project_code: BAD } }, settingRefusal('project_code', BAD)],
+    ['a tab in project_code', [], { folder: '02-beta', config: { project_code: 'a\tb' } }, settingRefusal('project_code', 'a\tb')],
   ]) {
     test(`roadmap upgrade: ${label}`, (t) => {
       const dir = upgradeProject(t, fixture);
       const before = snapshot(dir);
-      assertRefused(runGsdTools(['roadmap', 'upgrade', ...convention, '--apply'], dir), named);
+      assertRefused(['roadmap', 'upgrade', ...convention, '--apply'], dir, message);
       assert.deepEqual(snapshot(dir), before);
     });
   }
+
+  // The bracket upgrade makes the new name from the title, so the name of the old folder does not go on.
+  test('roadmap upgrade, bracket convention: a folder that gets a permitted name is renamed', (t) => {
+    const dir = upgradeProject(t, { folder: `02-a${BAD}`, config: { project_code: 'GSD' } });
+    assertRan(runGsdTools(['roadmap', 'upgrade', '--convention', 'bracket', '--apply'], dir));
+    const folders = fs.readdirSync(path.join(dir, '.planning', 'phases'));
+    assert.equal(folders.length, 2);
+    assert.deepEqual(folders.filter(isShellUnsafeText), []);
+  });
 });
 
 describe('#7976: git base-branch', () => {
@@ -284,7 +351,9 @@ describe('#7976: git base-branch', () => {
       const dir = project(t, { config: { git: { base_branch: value } } });
       const result = runGsdTools(['git', 'base-branch'], dir);
       assert.equal(result.success, false, result.output);
-      assert.ok(result.error.includes('git.base_branch'), result.error);
+      const { payload } = refused(['git', 'base-branch'], dir);
+      assert.equal(payload.reason, ERROR_REASON.USAGE);
+      if (isShellUnsafeText(value)) assert.equal(payload.message, settingRefusal('git.base_branch', value));
       assert.equal(result.output, '');
     });
   }
@@ -300,7 +369,8 @@ describe('#7976: git base-branch', () => {
     git(['remote', 'add', 'origin', dir]);
     git(['update-ref', `refs/remotes/origin/${BAD}`, 'HEAD']);
     git(['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${BAD}`]);
-    assertRefused(runGsdTools(['git', 'base-branch'], dir), 'The base branch of the repository', BAD);
+    assertRefused(['git', 'base-branch'], dir,
+      shellUnsafeMessage('The base branch of the repository', BAD, 'Rename the branch, or set git.base_branch to a different branch.'));
   });
 
   test('accepts a name with ; and --is-protected does not change', (t) => {
@@ -315,17 +385,19 @@ describe('#7976: git base-branch', () => {
 describe('#7976: init refuses a setting that goes into a branch name or a path', () => {
   const folders = ['phases/01-alpha'];
   const cases = [
-    ['git.phase_branch_template', ['init', 'execute-phase', '1'], { git: { branching_strategy: 'phase', phase_branch_template: 'gsd/`{phase}' } }],
-    ['git.milestone_branch_template', ['init', 'execute-phase', '1'], { git: { branching_strategy: 'milestone', milestone_branch_template: "gsd/'{milestone}" } }],
-    ['project_code', ['init', 'execute-phase', '1'], { project_code: BAD }],
-    ['git.quick_branch_template', ['init', 'quick', 'do a thing'], { git: { quick_branch_template: 'q/`{slug}' } }],
-    ['project_code', ['init', 'quick', 'do a thing'], { project_code: BAD }],
-    ['project_code', ['init', 'quick-batch'], { project_code: BAD }],
+    ['git.phase_branch_template', 'gsd/`{phase}', ['init', 'execute-phase', '1'], { branching_strategy: 'phase' }],
+    ['git.milestone_branch_template', "gsd/'{milestone}", ['init', 'execute-phase', '1'], { branching_strategy: 'milestone' }],
+    ['project_code', BAD, ['init', 'execute-phase', '1']],
+    ['git.quick_branch_template', 'q/`{slug}', ['init', 'quick', 'do a thing']],
+    ['project_code', BAD, ['init', 'quick', 'do a thing']],
+    ['project_code', BAD, ['init', 'quick-batch']],
   ];
-  for (const [setting, command, config] of cases) {
+  for (const [setting, value, command, git] of cases) {
     test(`${command.slice(0, 2).join(' ')}: ${setting}`, (t) => {
+      const key = setting.replace('git.', '');
+      const config = setting === 'project_code' ? { project_code: value } : { git: { ...git, [key]: value } };
       const dir = project(t, { folders, config });
-      assertRefused(runGsdTools(command, dir), setting);
+      assertRefused(command, dir, settingRefusal(setting, value));
     });
   }
 
@@ -334,7 +406,7 @@ describe('#7976: init refuses a setting that goes into a branch name or a path',
     test(`${command.slice(0, 2).join(' ')}: a tab in project_code`, (t) => {
       const dir = project(t, { folders, config: { project_code: 'a\tb' } });
       const before = snapshot(dir);
-      assertRefused(runGsdTools(command, dir), 'project_code', 'control character');
+      assertRefused(command, dir, settingRefusal('project_code', 'a\tb'));
       assert.deepEqual(snapshot(dir), before);
     });
   }
@@ -343,7 +415,9 @@ describe('#7976: init refuses a setting that goes into a branch name or a path',
     const dir = project(t, { folders, config: { git: { branching_strategy: 'milestone' } } });
     writeRoadmap(dir, [1], 'v1.0`x');
     fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v1.0`x\n---\n# State\n');
-    assertRefused(runGsdTools(['init', 'execute-phase', '1'], dir), 'The branch name', 'v1.0`x');
+    const { payload } = refused(['init', 'execute-phase', '1'], dir);
+    assert.equal(payload.reason, ERROR_REASON.USAGE);
+    assert.ok(payload.message.startsWith('The branch name from the setting git.milestone_branch_template '), payload.message);
   });
 });
 
@@ -360,9 +434,11 @@ describe('#7976: config-set refuses such a value and does not change the file', 
     test(`${key} = ${value}`, (t) => {
       const dir = project(t);
       const before = snapshot(dir);
-      const result = runGsdTools(['config-set', key, value], dir);
-      assert.equal(result.success, false, result.output);
-      assert.ok(result.error.includes(key), result.error);
+      const { payload } = refused(['config-set', key, value], dir);
+      assert.equal(payload.reason, ERROR_REASON.USAGE);
+      const remedy = 'Use a value without these characters.';
+      if (key === 'project_code') assert.equal(payload.message, projectCodeRefusal(value, remedy));
+      else if (isShellUnsafeText(value)) assert.equal(payload.message, shellUnsafeMessage(`The setting ${key}`, value, remedy));
       assert.deepEqual(snapshot(dir), before);
     });
   }

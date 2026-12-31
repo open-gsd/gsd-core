@@ -478,6 +478,13 @@ describe('run context: derived values (#7877)', () => {
     }
   });
 
+  // The folders that contain the phase folder go into the path too.
+  test('an archive folder with such a name stops the run, and the phase folder name is safe (#7976)', () => {
+    fs.mkdirSync(path.join(root, '.planning', 'milestones', "v1.0'x-phases", '05-name-5'), { recursive: true });
+    const result = startRun(ctx, { workflow: 'edit-phase', text: '5', clock });
+    assert.equal(reasonOf(result), 'unsafe_phase_folder');
+  });
+
   const assertEscaped = (result, reason) => {
     assert.equal(reasonOf(result), reason);
     assert.ok(!result.message.includes('\n') && !result.message.includes('\u001b'), JSON.stringify(result.message));
