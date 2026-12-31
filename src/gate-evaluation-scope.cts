@@ -43,7 +43,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
-import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, resolveProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -414,11 +414,11 @@ function gitSubcommand(args: readonly string[]): string {
 }
 
 /**
- * git settings a `planning.sub_repos` workspace's own `.git/config` must not override: a configured
- * repo is checkout content, so no setting that makes a read-only command run a program may apply
- * (an fsmonitor command; `log.showSignature` with a `gpg.program` on a signed commit). Applied to
- * every git call of the sub_repos path, root included; the single-repo path keeps its exact argv.
- * These options do not cover a fetch of a missing object: `localObjectsOnly` does.
+ * git settings that hold over a `planning.sub_repos` workspace's own `.git/config`: a read-only command starts no
+ * fsmonitor command, and no `gpg.program` for `log.showSignature` on a signed commit. Applied to every git call of the
+ * sub_repos path, root included; the single-repo path keeps its exact argv.
+ * These options do not cover a fetch of a missing object (`localObjectsOnly` does) or the merge commands of the
+ * repository's own config (`commitFiles` does, with `ownMergeCommands`).
  * Bounded by construction: at most MAX_SUB_REPOS + 1 repos, each a fixed number of calls, each
  * bounded by the runner's timeout.
  */
@@ -656,33 +656,39 @@ export function commitRepositories(ctx: ProjectContext): CommitRepository[] {
 /** Whether `dir` is `outer` or below it, with symlinks resolved. */
 const isInside = (outer: string, dir: string): boolean => tryWithinRoot(dir, outer, PathAcceptance.AbsoluteInsideRoot) !== null;
 
-/** The configured sub-repo, itself a repository, that holds the folder of the shell; null when there is none. */
-function subRepoOfShell(ctx: ProjectContext): string | null {
-  const shell = ctx.worktreeRoot;
-  if (!shell) return null;
+/** Why `planning.sub_repos` cannot be read, or null when it can. */
+export function subReposProblem(ctx: ProjectContext): string | null {
+  requireProjectContext(ctx, 'subReposProblem');
   try {
-    return readSubRepoNames(ctx)
-      .map((name) => containedSubRepoDir(ctx, name))
-      .find((dir) => isInside(dir, shell) && lstatEvidence(path.join(dir, '.git')).kind !== 'none') ?? null;
+    for (const name of readSubRepoNames(ctx)) containedSubRepoDir(ctx, name);
+    return null;
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return null;
+    if (error instanceof ScopeUnreadable) return error.reason;
     throw error;
   }
 }
 
 /**
  * The checkout in which the user works, where HEAD and names are read, and where the git verbs and a merge of a batch
- * run: the configured sub-repo that holds the folder of the shell, also when the project folder is a repository. Else,
- * in a linked worktree that uses the project of the main checkout (it has no `.planning` of its own), the worktree.
- * Else the project folder.
+ * run. It is the checkout of the shell when the repository of the shell is that of a configured sub-repo or of the
+ * project folder, so a linked worktree of either counts. Else it is the project folder. A `planning.sub_repos` list
+ * that cannot be read is a `ScopeUnreadable`.
  */
 function workingCheckout(ctx: ProjectContext): { dir: string; leading: readonly string[] } {
   const { projectRoot, worktreeRoot, repoRoot } = ctx;
-  const sub = subRepoOfShell(ctx);
-  if (sub !== null) return { dir: sub, leading: SUB_REPO_GIT_HARDENING };
-  const linked = !!worktreeRoot && !!repoRoot && !(isInside(repoRoot, worktreeRoot) && isInside(worktreeRoot, repoRoot));
-  const inMain = linked && isInside(repoRoot, projectRoot) && !isInside(worktreeRoot, projectRoot);
-  return { dir: inMain ? worktreeRoot : projectRoot, leading: [] };
+  const subRepos = readSubRepoNames(ctx).map((name) => containedSubRepoDir(ctx, name));
+  if (worktreeRoot && repoRoot) {
+    const isOfShell = (dir: string): boolean => {
+      const of = resolveProjectContext(dir, { explicit: dir }).repoRoot;
+      return isInside(of, repoRoot) && isInside(repoRoot, of);
+    };
+    // A folder without `.git` is no repository of its own.
+    if (subRepos.some((dir) => lstatEvidence(path.join(dir, '.git')).kind !== 'none' && isOfShell(dir))) {
+      return { dir: worktreeRoot, leading: SUB_REPO_GIT_HARDENING };
+    }
+    if (isOfShell(projectRoot)) return { dir: worktreeRoot, leading: [] };
+  }
+  return { dir: projectRoot, leading: [] };
 }
 
 /** The repository of the checkout in which the user works. */
@@ -706,9 +712,9 @@ export type HeadCommit = { id: string } | 'no-commit' | 'no-answer';
 /** The present commit of the checkout in which the user works. */
 export function headCommit(ctx: ProjectContext): HeadCommit {
   requireProjectContext(ctx, 'headCommit');
-  const { dir, leading } = workingCheckout(ctx);
-  const git = makeGit(dir, localObjectsOnly(execGitSeam), leading);
   try {
+    const { dir, leading } = workingCheckout(ctx);
+    const git = makeGit(dir, localObjectsOnly(execGitSeam), leading);
     try {
       return { id: git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).trim() };
     } catch (error) {
@@ -823,6 +829,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
     if (stat.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${stat.reason}`);
     if (stat.kind === 'none' || !stat.value.isDirectory()) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-directory`);
     const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
+    subRepoGits.add(git);
     let top: string;
     try {
       top = topLevelOf(dir, runner, SUB_REPO_GIT_HARDENING);
@@ -1123,6 +1130,24 @@ function supportsRemergeDiff(git: Git): boolean {
   return supported;
 }
 
+/** The git functions of the configured sub-repos. */
+const subRepoGits = new WeakSet<Git>();
+
+/**
+ * The merge commands that the repository's own config names (local or worktree scope, includes too): a merge driver,
+ * or a content filter. The `-c` entries of `SUB_REPO_GIT_HARDENING` cannot name them all, because each has its own name.
+ */
+function ownMergeCommands(git: Git): { driver: boolean; filter: boolean } {
+  const fields = git(['config', '--includes', '--list', '--show-scope', '--name-only', '-z']).split('\0');
+  const found = { driver: false, filter: false };
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    if (fields[i] !== 'local' && fields[i] !== 'worktree') continue;
+    found.driver ||= /^merge\.[\s\S]+\.driver$/.test(fields[i + 1]);
+    found.filter ||= /^filter\.[\s\S]+\.(?:clean|smudge|process)$/.test(fields[i + 1]);
+  }
+  return found;
+}
+
 /**
  * A commit's own file set. A non-merge commit contributes what it changed. A merge commit
  * contributes only what the merge itself changed (conflict resolutions and edits, from
@@ -1135,8 +1160,13 @@ function supportsRemergeDiff(git: Git): boolean {
 function commitFiles(git: Git, sha: string, parents: number): string[] {
   if (parents > 1) {
     if (parents !== 2 || !supportsRemergeDiff(git)) return [];
+    const own = subRepoGits.has(git) ? ownMergeCommands(git) : { driver: false, filter: false };
+    // `--remerge-diff` makes the merge again. `--cc` makes none and lists the files that differ from both parents.
+    const listing = own.driver ? '--cc' : '--remerge-diff';
+    // A merge runs content filters only with `merge.renormalize`.
+    const settings = own.filter ? ['-c', 'merge.renormalize=false'] : [];
     return splitNul(listNames((renames) => git(
-      ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, ...renames, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+      [...settings, '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, ...renames, listing, '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
     )));
   }
   const out = listNames((renames) => git(

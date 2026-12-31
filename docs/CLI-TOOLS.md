@@ -3285,11 +3285,12 @@ node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates
 # must be a full commit id. If it is not, the refusal prints the command that records the present HEAD.
 # A recorded empty value is no revision. A recorded head is checked also without a base revision.
 # A recorded `HEAD` is accepted while the folder has no commit.
-# HEAD and names are read where you work. In a configured planning.sub_repos folder, this is that
-# sub-repo. In a linked worktree without its own .planning, this is the worktree. Else it is the
-# project folder. Create, record, merge and resume a batch from the same folder. If the recorded
-# commit is in another repository, the refusal names that folder. A full commit id of a sub-repo is
-# also a known commit.
+# HEAD and names are read in the checkout of your shell. This applies when its repository is that of
+# the project folder or of a configured planning.sub_repos folder, linked worktrees included. Else
+# they are read in the project folder. Create, record, merge and resume a batch from the same
+# checkout. If the recorded commit is in another repository, the refusal names each folder in quotes.
+# A full commit id of a sub-repo is also a known commit. A planning.sub_repos list that cannot be
+# read is refused with the reason.
 # A lookup never fetches a missing object. `check evaluation-scope` in a partial sub-repo clone can
 # report: a needed object is not in this clone.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]

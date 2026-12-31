@@ -98,9 +98,9 @@ interface EffectiveGitConfig {
 function renderRejected(value: unknown): string {
   try {
     // #7525: a rejected entry can hold a key.
-    return sanitizeLabel(JSON.stringify(maskIfSecret('git.protected_branches', value)) ?? String(value));
+    return printableArg(sanitizeLabel(JSON.stringify(maskIfSecret('git.protected_branches', value)) ?? String(value)));
   } catch {
-    return sanitizeLabel(String(value));
+    return printableArg(sanitizeLabel(String(value)));
   }
 }
 
@@ -644,7 +644,7 @@ export function switchToWorkBranch(
     const reused = stepGit(cwd, ['checkout', '-q', name]);
     return reused.exitCode === 0
       ? { ok: true, value: { branch: name, created: false, warnings } }
-      : failed('unknown', `could not switch to ${name}`, reused.stderr);
+      : failed('unknown', `could not switch to ${printableArg(name)}`, reused.stderr);
   }
 
   const { branch: base, verified } = resolveBaseBranchDiagnostics(ctx);
@@ -658,7 +658,7 @@ export function switchToWorkBranch(
   const remoteBase = `refs/remotes/origin/${base}`;
   const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', `refs/heads/${base}`], fetchEnv(cwd));
   if (stepGit(cwd, ['rev-parse', '--verify', '--quiet', remoteBase]).exitCode !== 0) {
-    return failed('branch_base_unavailable', `there is no origin/${base} to start the branch from`, fetch.stderr);
+    return failed('branch_base_unavailable', `there is no origin/${printableArg(base)} to start the branch from`, fetch.stderr);
   }
   if (fetch.exitCode !== 0) warnings.push({ code: 'fetch_failed_local_copy', branch: base });
 
@@ -675,7 +675,7 @@ export function switchToWorkBranch(
   const made = stepGit(cwd, ['checkout', '-q', '-b', name, '--no-track', `origin/${base}`]);
   return made.exitCode === 0
     ? { ok: true, value: { branch: name, created: true, warnings } }
-    : failed('unknown', `could not create ${name} from origin/${base}`, made.stderr);
+    : failed('unknown', `could not create ${printableArg(name)} from origin/${printableArg(base)}`, made.stderr);
 }
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
@@ -695,7 +695,7 @@ export function commitAllChanges(
       .filter((entry) => entry !== '' && !entry.startsWith('..') && !path.isAbsolute(entry));
     for (const entry of inside) {
       const unstaged = stepGit(cwd, ['reset', '-q', '--', entry]);
-      if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${entry} out`, unstaged.stderr);
+      if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(entry)} out`, unstaged.stderr);
     }
   }
   const staged = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;

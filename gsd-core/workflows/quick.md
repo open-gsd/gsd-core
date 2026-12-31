@@ -551,7 +551,7 @@ Insert after `### Blockers/Concerns` section:
 |---|-------------|------|--------|-----------|
 ```
 
-If the table exists in an old column format, this call moves it to the current columns. It keeps the other columns in Description, and it does nothing on a current or absent table (#3730).
+This call moves a table in an old column format to the current columns. It keeps the other columns in Description, and it does nothing on a current or absent table (#3730).
 
 ```bash
 gsd_run quick-tasks-migrate --run {run}
@@ -579,13 +579,13 @@ Use `date` from init:
 Last activity: ${date} - Completed quick task ${quick_id}: ${TASK_TITLE}
 ```
 
-Use the Edit tool for 7a/7b/7d (section creation and the Last activity line). 7c above writes through `gsd_run quick-tasks-append`, not the Edit tool.
+Use the Edit tool for 7a, 7b and 7d only.
 
 ---
 
 **Step 8: Final commit and completion**
 
-Stage and commit quick task artifacts. This step MUST always run — even if the executor already committed some files (for example when running without worktree isolation). The `gsd_run query commit` command handles already-committed files gracefully, and it stages no `.planning/` file when `commit_docs` is false (#1783).
+Commit the quick task artifacts in the project folder. This step MUST always run, also after commits of the executor. No `.planning/` file is staged when `commit_docs` is false (#1783).
 
 The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}` with those of these files that exist, or with nothing. Write each one in double quotes as `@run:task_dir/<file name>`:
 - `${QUICK_DIR}/${quick_id}-CONTEXT.md` (when `DISCUSS_MODE`)
@@ -594,10 +594,12 @@ The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}`
 - `${QUICK_DIR}/${quick_id}-deferred-items.md`
 
 ```bash
-gsd_run query commit "docs(quick-{quick_id}): @run:{task_key}" --run {run} --files "@run:task_dir/{quick_id}-PLAN.md" "@run:task_dir/{quick_id}-SUMMARY.md" "@run:state_path" {other_files}
+p=$(gsd_run run get planning_root --run {run} --raw) || exit; p=${p%/.planning*}
+git -C "$p" rev-parse --git-dir >/dev/null 2>&1 || { echo "No git in $p: the records stay uncommitted."; exit 0; }
+gsd_run query commit "docs(quick-{quick_id}): @run:{task_key}" --run {run} --project-dir "$p" --files "@run:task_dir/{quick_id}-PLAN.md" "@run:task_dir/{quick_id}-SUMMARY.md" "@run:state_path" {other_files}
 ```
 
-The `hash` of the answer is `commit_hash`.
+`commit_hash` is the `hash` of the answer. It is empty with no commit.
 
 Display completion output:
 

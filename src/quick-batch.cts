@@ -1293,9 +1293,24 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
   return null;
 }
 
+/** The checkouts of the repository that have `commit` as their HEAD. */
+function checkoutsAt(repo: ReturnType<typeof commitRepositories>[number], commit: string): string[] {
+  const listed = repo.git(['worktree', 'list', '--porcelain']);
+  if (listed.exitCode !== 0) return [];
+  return listed.stdout.split(/\r?\n\r?\n/).flatMap((entry) => {
+    const lines = entry.split(/\r?\n/);
+    const folder = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
+    return folder !== undefined && lines.includes(`HEAD ${commit}`) ? [path.resolve(folder)] : [];
+  });
+}
+
+/** A folder name in a message: in quotes, so that it reads as one name, and escaped. */
+const shownFolder = (dir: string): string => `"${printableArg(dir)}"`;
+
 /**
  * Why git cannot say whether `current` descends from `expected`; `lost` when a record of the present HEAD helps.
- * `folders` when the two commits are in two repositories: that of the recorded one, then that of the present one.
+ * `folders` when the two commits are in two repositories: where the recorded one is (each checkout at it, else each
+ * repository that holds it), then where the present one is.
  */
 function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean; folders?: [string, string] } {
   const repos = commitRepositories(ctx);
@@ -1315,7 +1330,11 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
     holders.push(holding);
   }
   if (holders[0].some((repo) => holders[1].includes(repo))) return { text: 'git did not answer', lost: false };
-  const folders: [string, string] = [printableArg(holders[0][0].dir), printableArg(holders[1][0].dir)];
+  const at = holders[0].flatMap((repo) => checkoutsAt(repo, expected));
+  const recordedIn = at.length > 0 ? at : holders[0].map((repo) => repo.dir);
+  const shell = checkoutRepository(ctx);
+  const presentIn = shell.git(['cat-file', '-e', `${current}^{commit}`]).exitCode === 0 ? shell.dir : holders[1][0].dir;
+  const folders: [string, string] = [recordedIn.map(shownFolder).join(' or '), shownFolder(presentIn)];
   return { text: `the recorded commit is in ${folders[0]} and the present commit is in ${folders[1]}`, lost: false, folders };
 }
 
