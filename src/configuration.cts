@@ -59,6 +59,69 @@ const SCHEMA_MANIFEST = loadConfigurationManifest('config-schema.manifest.json')
 const VALID_CONFIG_KEYS = new Set<string>(SCHEMA_MANIFEST.validKeys);
 const RUNTIME_STATE_KEYS = new Set<string>(SCHEMA_MANIFEST.runtimeStateKeys);
 
+/**
+ * #7948: the settings whose value GSD or a workflow runs as a command or a program. MCP does not change them.
+ * The `autopause.*` keys are declared by their capability; the others are central keys.
+ */
+const COMMAND_CONFIG_KEYS: readonly string[] = Object.freeze([
+  'workflow.test_command',
+  'workflow.build_command',
+  'workflow.cross_ai_command',
+  'workflow.code_review_command',
+  'workflow.plan_bounce_script',
+  'autopause.guard_command',
+  'autopause.clear_command',
+  'autopause.claim_command',
+  'autopause.context_command',
+]);
+
+/** Keys with a command-like name whose value is not run: `show_last_command` is an on/off display option. */
+const NON_COMMAND_CONFIG_KEYS: readonly string[] = Object.freeze(['statusline.show_last_command']);
+
+/**
+ * A listed key, or a command-like name: a capability of a project can declare one that is not listed. In a family of
+ * the schema (`agent_skills.<name>` and the like) the user chooses the name, and GSD does not run the value.
+ */
+function isCommandConfigKey(key: string): boolean {
+  if (NON_COMMAND_CONFIG_KEYS.includes(key)) return false;
+  if (COMMAND_CONFIG_KEYS.includes(key)) return true;
+  return /_(command|script|cmd)$/.test(key) && !DYNAMIC_KEY_PATTERNS.some((family) => family.test(key));
+}
+
+/** The sections that hold a listed command setting. */
+const COMMAND_SECTIONS: ReadonlySet<string> = new Set(COMMAND_CONFIG_KEYS.map((key) => key.slice(0, key.lastIndexOf('.'))));
+
+interface CommandSettingSearch {
+  /** The objects that are read inside each other; the search gives `null` for a config that is deeper. */
+  maxDepth: number;
+  /** Whether a literal dotted key counts as the path that it spells. If not, it names no setting. */
+  dottedKeys: boolean;
+}
+
+/**
+ * The command settings that a parsed config holds, and each value that is not an object at a section of a listed one,
+ * by name (#7948). The one search of a config for command settings.
+ */
+function commandSettingsIn(
+  config: unknown, search: CommandSettingSearch, at = '', depth = 1,
+): Array<[string, unknown]> | null {
+  if (!isConfigSection(config)) return [];
+  if (depth > search.maxDepth) return null;
+  const found: Array<[string, unknown]> = [];
+  for (const [key, value] of Object.entries(config)) {
+    if (!search.dottedKeys && key.includes('.')) continue;
+    const name = at === '' ? key : `${at}.${key}`;
+    if (isCommandConfigKey(name) || (COMMAND_SECTIONS.has(name) && !isConfigSection(value))) {
+      found.push([name, value]);
+      continue;
+    }
+    const below = commandSettingsIn(value, search, name, depth + 1);
+    if (below === null) return null;
+    found.push(...below);
+  }
+  return found;
+}
+
 interface DynamicKeyPattern {
   source: string;
   test: (key: string) => boolean;
@@ -424,10 +487,16 @@ function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskRe
     // reaching writeFileSync at all.
     return { migrated: false, normalizations: [], wrote: null, skipped };
   }
+  // Loaded here and not at the top: see the sibling-import note above. Only a full install migrates.
+  const reader = _require('./config-file-read.cjs') as {
+    configJsonText: (config: unknown, end: '' | '\n') => { text: string; refusal: string | null };
+  };
+  // This write is in place and adds no line break.
+  const { text, refusal } = reader.configJsonText(result, '');
+  if (refusal !== null) throw new Error(refusal);
   try {
-    // Loaded here and not at the top: see the sibling-import note above. Only a full install migrates.
     const seam = _require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string) => void };
-    seam.platformWriteInPlaceSync(configPath, JSON.stringify(result, null, 2));
+    seam.platformWriteInPlaceSync(configPath, text);
   }
   catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -446,4 +515,8 @@ export {
   VALID_CONFIG_KEYS,
   RUNTIME_STATE_KEYS,
   DYNAMIC_KEY_PATTERNS,
+  COMMAND_CONFIG_KEYS,
+  NON_COMMAND_CONFIG_KEYS,
+  isCommandConfigKey,
+  commandSettingsIn,
 };

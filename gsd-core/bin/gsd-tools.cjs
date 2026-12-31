@@ -352,7 +352,10 @@ function warnOnCliSkew(ctx) {
 }
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS, CLI_SURFACE, REFUSED_VERBS, isCovered, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
+const {
+  specFor, GLOBAL_FLAGS, CLI_SURFACE, REFUSED_VERBS, isCovered, withoutIgnoredFlags, canonicalVerbWords, ownedPassthroughAt,
+  readGlobalValue, splitDottedCommand,
+} = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -6433,20 +6436,9 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // owns every token after a bare `--`: the user's own argv, which may hold `--json-errors` or `--exit-contract=...`.
   // Split it off BEFORE the two position-independent global-flag blocks below, for these verbs only.
   let passthrough = [];
-  {
-    const dd = args.indexOf('--');
-    if (dd !== -1) {
-      const words = [];
-      const head = args.slice(0, dd);
-      for (let i = 0; i < head.length && words.length < 3; i++) {
-        if (head[i] === 'query' && words.length === 0) continue;
-        if (head[i].startsWith('-')) { if (GLOBAL_FLAGS.valueFlags.includes(head[i].slice(2))) i++; continue; }
-        words.push(head[i]);
-      }
-      const owns = (key) => Object.prototype.hasOwnProperty.call(CLI_SURFACE, key) && CLI_SURFACE[key].passthroughAfter === '--';
-      if ((words.length >= 2 && owns(`${words[0]}.${words[1]}`)) || (words.length >= 1 && owns(words[0]))) passthrough = args.splice(dd);
-    }
-  }
+  // #7948: the MCP command policy reads the tokens through the same functions of cli-surface.
+  const ownedAt = ownedPassthroughAt(args);
+  if (ownedAt !== -1) passthrough = args.splice(ownedAt);
 
   // These two global-flag blocks (--json-errors, --exit-contract) MUST run
   // BEFORE the run-with-timeout interception below. run-with-timeout treats
@@ -6535,21 +6527,11 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
 
   // Optional cwd override for sandboxed subagents running outside project root.
   let cwd = process.cwd();
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const cwdEqArg = args.find(arg => arg.startsWith('--cwd='));
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const cwdIdx = args.indexOf('--cwd');
-  if (cwdEqArg) {
-    const value = cwdEqArg.slice('--cwd='.length).trim();
-    if (!value) error('Missing value for --cwd', ERROR_REASON.USAGE);
-    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
-    args.splice(args.indexOf(cwdEqArg), 1);
-    cwd = path.resolve(value);
-  } else if (cwdIdx !== -1) {
-    const value = args[cwdIdx + 1];
-    if (!value || value.startsWith('--')) error('Missing value for --cwd', ERROR_REASON.USAGE);
-    args.splice(cwdIdx, 2);
-    cwd = path.resolve(value);
+  const cwdRead = readGlobalValue(args, 'cwd');
+  if (cwdRead) {
+    if (cwdRead.value === null) error('Missing value for --cwd', ERROR_REASON.USAGE);
+    args.splice(cwdRead.at, cwdRead.count);
+    cwd = path.resolve(cwdRead.value);
   }
 
   if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
@@ -6564,20 +6546,12 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // runs, and its result must skip that call entirely below. A relative
   // value resolves against process.cwd(), matching --cwd's own resolution.
   let projectDirExplicit = false;
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const projectDirEqArg = args.find(arg => arg.startsWith('--project-dir='));
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const projectDirIdx = args.indexOf('--project-dir');
+  const projectDirRead = readGlobalValue(args, 'project-dir');
   let projectDirValue;
-  if (projectDirEqArg) {
-    projectDirValue = projectDirEqArg.slice('--project-dir='.length).trim();
-    if (!projectDirValue) error('Missing value for --project-dir', ERROR_REASON.USAGE);
-    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
-    args.splice(args.indexOf(projectDirEqArg), 1);
-  } else if (projectDirIdx !== -1) {
-    projectDirValue = args[projectDirIdx + 1];
-    if (!projectDirValue || projectDirValue.startsWith('--')) error('Missing value for --project-dir', ERROR_REASON.USAGE);
-    args.splice(projectDirIdx, 2);
+  if (projectDirRead) {
+    if (projectDirRead.value === null) error('Missing value for --project-dir', ERROR_REASON.USAGE);
+    args.splice(projectDirRead.at, projectDirRead.count);
+    projectDirValue = projectDirRead.value;
   }
   if (projectDirValue !== undefined) {
     const resolvedProjectDir = path.resolve(projectDirValue);
@@ -6623,6 +6597,10 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // #7877: before --ws, so that `--run` never reaches a handler's own parser.
   const runFlag = takeRunFlag(args);
   args = runFlag.args;
+  // #7948: the MCP server marks each command that it starts, and MCP takes no --run. No record is read for such a call.
+  if ((runFlag.id !== null || runFlag.own !== null) && process.env[require('./lib/config-file-read.cjs').MCP_CALL_ENV]) {
+    error('--run is not available from MCP.', ERROR_REASON.USAGE);
+  }
   // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
   readWorkstream(args, () => null);
   args = workstreamContext.args;
@@ -6669,25 +6647,22 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // --pick <name>: extract a single field from JSON output (replaces jq dependency).
   // Supports dot-notation (e.g., --pick workflow.research) and bracket notation
   // for arrays (e.g., --pick directories[-1]).
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const pickIdx = args.indexOf('--pick');
+  const pickRead = readGlobalValue(args, 'pick');
   let pickField = null;
-  if (pickIdx !== -1) {
-    pickField = args[pickIdx + 1];
-    if (!pickField || pickField.startsWith('--')) error('Missing value for --pick', ERROR_REASON.USAGE);
-    args.splice(pickIdx, 2);
+  if (pickRead) {
+    if (pickRead.value === null) error('Missing value for --pick', ERROR_REASON.USAGE);
+    pickField = pickRead.value;
+    args.splice(pickRead.at, pickRead.count);
   }
 
   // --default <value>: for config-get, return this value instead of erroring
   // when the key is absent. Allows workflows to express optional config reads
   // without defensive `2>/dev/null || true` boilerplate (#1893).
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const defaultIdx = args.indexOf('--default');
+  const defaultRead = readGlobalValue(args, 'default');
   let defaultValue = undefined;
-  if (defaultIdx !== -1) {
-    defaultValue = args[defaultIdx + 1];
-    if (defaultValue === undefined) defaultValue = '';
-    args.splice(defaultIdx, 2);
+  if (defaultRead) {
+    defaultValue = defaultRead.value;
+    args.splice(defaultRead.at, defaultRead.count);
   }
 
   let command = args[0];
@@ -6708,15 +6683,9 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // Guard: head and rest must both be non-empty (rejects leading-dot args like
   // ".hidden" and bare-dot ".").
   const originalCommand = command; // preserved for "Unknown command" suggestion
-  if (typeof command === 'string' && command.includes('.')) {
-    const dotIdx = command.indexOf('.');
-    const head = command.slice(0, dotIdx);
-    const rest = command.slice(dotIdx + 1);
-    if (head && rest) {
-      command = head;
-      args = [head, rest, ...args.slice(1)];
-    }
-  }
+  // #7948: `verify summary` is a declared alias of the one-word verb `verify-summary`.
+  args = canonicalVerbWords(splitDottedCommand(args));
+  command = args[0];
 
   // A global value flag may precede the verb. Its original presence survives
   // extraction so a dash-led value cannot be swallowed before route validation.

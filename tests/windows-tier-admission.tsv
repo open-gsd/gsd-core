@@ -236,6 +236,7 @@ tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
 tests/map-codebase-instruction-refresh.test.cjs	#7107: runs the shipped map-codebase refresh fences under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/mcp-catalog.test.cjs	baseline (#6551)
+tests/mcp-command-policy.test.cjs	#7948: joins the tier: path values are compared by real path through directory links (junctions on Windows, the /var to /private/var temp root on macOS)
 tests/mempalace-capture-headless-invocation.test.cjs	baseline (#6551)
 tests/milestone-archive.test.cjs	baseline (#6551)
 tests/milestone-lock.test.cjs	baseline (#6551)

@@ -231,6 +231,7 @@ module.exports = {
   "tests/lockfile-cve-audit.test.cjs",
   "tests/markdown-sectionizer.test.cjs",
   "tests/mcp-catalog.test.cjs",
+  "tests/mcp-command-policy.test.cjs",
   "tests/merge-commit-pr.test.cjs",
   "tests/milestone-archive.test.cjs",
   "tests/milestone-release-tags.test.cjs",
