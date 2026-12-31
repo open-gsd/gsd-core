@@ -4,7 +4,7 @@ title: Quick Mode
 group: Planning Features
 ---
 
-**Command:** `/gsd-quick [--full] [--discuss] [--research]`
+**Command:** `/gsd-quick [--full] [--validate] [--discuss] [--research] [--text] [--ws <name>] [task]`
 
 **Purpose:** Ad-hoc task execution with GSD guarantees but a faster path.
 
@@ -15,6 +15,6 @@ group: Planning Features
 - REQ-QUICK-04: `--full` flag MUST enable plan checking (max 2 iterations) and post-execution verification
 - REQ-QUICK-05: `--discuss` flag MUST run lightweight pre-planning discussion
 - REQ-QUICK-06: `--research` flag MUST spawn focused research agent before planning
-- REQ-QUICK-07: Flags MUST be composable (`--discuss --research --full`)
+- REQ-QUICK-07: Flags MUST be composable (`--discuss --research --validate` equals `--full`)
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution

@@ -4,7 +4,7 @@ title: Fast Mode
 group: v1.27 Features
 ---
 
-**Command:** `/gsd-fast [task description]`
+**Command:** `/gsd-fast [--ws <name>] [task description]`
 
 **Purpose:** Execute trivial tasks inline without spawning subagents or generating PLAN.md files. For tasks too small to justify planning overhead: typo fixes, config changes, small refactors, forgotten commits, simple additions.
 

@@ -1084,6 +1084,8 @@ Execute ad-hoc task with GSD guarantees.
 | `--validate` | Plan-checking (max 2 iterations) + post-execution verification only; no discussion or research |
 | `--discuss` | Lightweight pre-planning discussion |
 | `--research` | Spawn focused researcher before planning |
+| `--text` | Ask questions as numbered text lists, for runtimes without a selection menu |
+| `--ws <name>` | Store the task in this workstream |
 
 Granular flags are composable: `--discuss --research --validate` is equivalent to `--full`.
 
@@ -1092,6 +1094,8 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 | `list` | List all quick tasks with status |
 | `status <slug>` | Show status of a specific quick task |
 | `resume <slug>` | Resume a specific quick task by slug, keeping its quick id, directory and branch; a slug that names more than one task directory stops with the list |
+
+A flag counts at any place in the text. A wrong argument, such as `--ws` without a name, stops the command before it changes a file.
 
 ```bash
 /gsd-quick                          # Basic quick task
@@ -1118,10 +1122,15 @@ Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, disp
 | `--validate` | Per-item plan-checker loop (max 2 iterations) + post-merge verification |
 | `--research` | Per-item researcher dispatched before planning |
 | `--resume <batch-id>` | Skip task-list parsing and batch creation; dispatch only the batch's still-eligible items |
+| `--ws <name>` | Store a new batch in this workstream |
+
+A batch stores its `--validate` and `--research` choice when it is created. Each `--resume` uses the stored choice. A resume with a different choice is refused. A batch that an older version created has no stored choice, and it uses the flags of the resume.
+
+A mode flag counts only before the task list and at the end of the text. Inside a list item it is task text.
 
 **Not supported in v1:** `--discuss` and `--full` are rejected with a usage error before any dispatch — run `/gsd-quick --discuss`/`--full` per item instead.
 
-**How the arguments are validated.** The task text you type is untrusted input. The command feeds it to `gsd-tools quick-batch parse-args --stdin` on standard input through a quoted heredoc, so quotes, `$(...)`, backticks and newlines in it are never parsed by a shell ([ADR-4780](adr/4780-labeled-arguments-block.md)). `parse-args --text "<string>"` and `parse-args -- <tokens>` remain for callers that already hold real argv elements.
+**How the arguments are read.** The task text you type is untrusted input. The command feeds it to `gsd-tools run start quick-batch --stdin` on standard input through a quoted heredoc. Thus a shell never parses quotes, `$(...)`, backticks or newlines in it ([ADR-4780](adr/4780-labeled-arguments-block.md)). The workflow reads the text one time. `gsd-tools quick-batch parse-args` remains for a caller that has its own argument text.
 
 ```bash
 /gsd-quick-batch "- fix the login timeout\n- add the retry banner"   # inline list
