@@ -20,6 +20,7 @@ const {
   resolveEvaluationScope,
   evaluateEvaluationScope,
   commitIsAncestor,
+  driverOverrideEnv,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -394,48 +395,139 @@ describe('#5867 plan unit across planning.sub_repos', () => {
 });
 
 // #7888: the listing of a merge makes the merge again. A sub-repo's own config can name a command for that.
-describe('a merge command from the own config of a sub-repo is not started', () => {
-  const settings = {
-    'a merge driver': (marker) => [['merge.marker.driver', `printf x > '${marker}'`]],
-    'a content filter with renormalize': (marker) => [
-      ['filter.marker.clean', `printf x > '${marker}'; cat`],
-      ['filter.marker.smudge', `printf x > '${marker}'; cat`],
-      ['merge.renormalize', 'true'],
-    ],
-  };
-  for (const [label, entries] of Object.entries(settings)) {
-    for (const place of ['the config file', 'an included file']) {
-      test(`${label} in ${place}: the merge commit is listed`, () => {
-        const ws = makeWorkspace(['app']);
-        const app = ws.repos.app;
-        const line = (text) => { write(app.dir, 'f.txt', `${text}\n`); app.git('add', 'f.txt'); app.git('commit', '-m', text); };
-        line('base');
-        app.git('checkout', '-b', 'side');
-        line('side');
-        app.git('checkout', 'main');
-        line('main');
-        assert.throws(() => app.git('merge', 'side'));
-        write(app.dir, 'f.txt', 'resolved\n');
-        app.git('add', 'f.txt');
-        app.git('commit', '-m', 'feat(01-01): merge side');
-        const merge = app.git('rev-parse', 'HEAD');
+describe('a merge command from the own config of a sub-repo is not started, and the list stays', () => {
+  const lines = (first, last) => `${[first, 'b', 'c', 'd', 'e', 'f', last].join('\n')}\n`;
 
-        const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
-        const included = path.join(app.dir, '.git', 'extra.config');
-        for (const [key, value] of entries(marker)) {
-          app.git('config', ...(place === 'the config file' ? [] : ['--file', included]), key, value);
-        }
-        if (place === 'an included file') app.git('config', 'include.path', 'extra.config');
-        const attribute = label === 'a merge driver' ? 'merge=marker' : 'filter=marker';
-        write(app.dir, '.git/info/attributes', `*.txt ${attribute}\n`);
-
-        const scope = planScope(ws);
-        assert.equal(scope.status, 'resolved', scope.reason);
-        assert.deepEqual(scope.commits.map((c) => c.sha), [merge]);
-        assert.deepEqual(scope.changedFiles, ['app/f.txt']);
-        assert.equal(fs.existsSync(marker), false);
-      });
+  /** A sub-repo whose HEAD is a merge: a conflict resolved to one side (`ours`, `theirs`), or a clean merge. */
+  function merged(shape) {
+    const ws = makeWorkspace(['app']);
+    const app = ws.repos.app;
+    const save = (rel, content, message) => { write(app.dir, rel, content); app.git('add', rel); app.git('commit', '-m', message); };
+    save('f.txt', lines('a', 'g'), 'base');
+    app.git('checkout', '-b', 'side');
+    save('g.txt', 'only on side\n', 'side file');
+    save('f.txt', lines('side', 'g'), 'side');
+    app.git('checkout', 'main');
+    save('f.txt', shape === 'clean' ? lines('a', 'main') : lines('main', 'g'), 'main');
+    if (shape === 'clean') {
+      app.git('merge', '--no-ff', '-m', 'feat(01-01): merge side', 'side');
+    } else {
+      assert.throws(() => app.git('merge', 'side'));
+      app.git('checkout', `--${shape}`, 'f.txt');
+      app.git('add', 'f.txt');
+      app.git('commit', '-m', 'feat(01-01): merge side');
     }
+    return { ws, app };
+  }
+
+  const listOf = (ws) => {
+    const scope = planScope(ws);
+    return { status: scope.status, reason: scope.reason, changedFiles: scope.changedFiles };
+  };
+
+  const run = (marker) => `printf x > '${marker}'`;
+  const settings = {
+    'a driver that no attribute names': [() => [['merge.ours.driver', 'true']], ''],
+    'a driver that an attribute names': [(marker) => [['merge.marker.driver', run(marker)]], '*.txt merge=marker\n'],
+    'a driver whose name holds "="': [(marker) => [['merge.a=b.driver', run(marker)]], '*.txt merge=a=b\n'],
+    'a driver with an empty name': [(marker) => [['merge..driver', run(marker)]], '*.txt merge=\n'],
+    'the driver of merge.default': [(marker) => [['merge.marker.driver', run(marker)], ['merge.default', 'marker']], ''],
+    'a content filter with renormalize': [(marker) => [
+      ['filter.marker.clean', `${run(marker)}; cat`], ['filter.marker.smudge', `${run(marker)}; cat`], ['merge.renormalize', 'true'],
+    ], '*.txt filter=marker\n'],
+    'a content filter with an empty name': [(marker) => [
+      ['filter..clean', `${run(marker)}; cat`], ['filter..smudge', `${run(marker)}; cat`], ['merge.renormalize', 'true'],
+    ], '*.txt filter=\n'],
+  };
+
+  for (const shape of ['ours', 'theirs', 'clean']) {
+    for (const [label, [entries, attributes]] of Object.entries(settings)) {
+      for (const place of ['the config file', 'an included file']) {
+        test(`${label} in ${place}, ${shape} merge`, () => {
+          const { ws, app } = merged(shape);
+          const before = listOf(ws);
+          assert.deepEqual(before.changedFiles, shape === 'clean' ? [] : ['app/f.txt']);
+          const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
+          const included = path.join(app.dir, '.git', 'extra.config');
+          for (const [key, value] of entries(marker)) {
+            app.git('config', ...(place === 'the config file' ? [] : ['--file', included]), key, value);
+          }
+          if (place === 'an included file') app.git('config', 'include.path', 'extra.config');
+          write(app.dir, '.git/info/attributes', attributes);
+          assert.deepEqual(listOf(ws), before);
+          assert.equal(fs.existsSync(marker), false);
+        });
+      }
+    }
+  }
+
+  test('the entries that the environment already gives git stay', () => {
+    const given = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'x.y', GIT_CONFIG_VALUE_0: 'z' };
+    const added = driverOverrideEnv(['a', 'union'], given);
+    assert.equal(added.GIT_CONFIG_COUNT, '3');
+    assert.equal(added.GIT_CONFIG_KEY_0, undefined);
+    assert.equal(added.GIT_CONFIG_KEY_1, 'merge.a.driver');
+    assert.equal(added.GIT_CONFIG_KEY_2, 'merge.union.driver');
+    assert.match(added.GIT_CONFIG_VALUE_2, /merge-file --union /);
+  });
+});
+
+// #7888: a setting of the user that changes which names git lists does not change the answer.
+describe('the phase scope is the same with and without the listing settings of the user', () => {
+  /** A phase branch with a catch-up merge of main and, after it, a merge of a branch forked before it. */
+  function history(repo, record) {
+    const at = { time: 1_700_000_000 };
+    const add = (rel, message) => commit(repo, rel, message, at.time += 10);
+    const join = (branch, message) => {
+      const stamp = `${at.time += 10} +0000`;
+      repo.gitAt({ GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp }, 'merge', '--no-ff', '-m', message, branch);
+      return repo.git('rev-parse', 'HEAD');
+    };
+    add('src/a.txt', 'base');
+    record?.(add);
+    repo.git('checkout', '-b', 'phase');
+    const first = add('src/t1.txt', 'feat(01-01): t1');
+    repo.git('checkout', '-b', 'sub');
+    add('src/e.txt', 'e');
+    repo.git('checkout', 'main');
+    add('src/b.txt', 'b');
+    repo.git('checkout', 'phase');
+    const catchUp = join('main', 'catch up');
+    join('sub', 'merge sub');
+    repo.git('mv', 'src/a.txt', 'src/renamed.txt');
+    const second = add('src/t2.txt', 'feat(01-01): t2');
+    return [first, catchUp, second];
+  }
+
+  const USER = [
+    ['log.diffMerges', 'remerge'], ['diff.renames', 'false'], ['log.showRoot', 'false'],
+    ['diff.orderFile', 'no-such-file'], ['diff.ignoreSubmodules', 'all'], ['merge.renames', 'false'],
+    ['merge.marker.driver', null],
+  ];
+
+  for (const layout of ['a single repository', 'a sub-repo']) {
+    test(`in ${layout}`, () => {
+      const single = layout === 'a single repository';
+      const ws = makeWorkspace(single ? [] : ['app'], { rootIsRepo: single, subRepos: single ? [] : ['app'] });
+      const repo = single ? ws.rootRepo : ws.repos.app;
+      const shas = history(repo, single ? (add) => add(`${PHASE_DIR}/01-01-PLAN.md`, 'plan') : undefined);
+      const rows = shas.map((sha, i) => `${i + 1}. **Task ${i + 1}: work** - \`${sha}\``).join('\n');
+      write(ws.root, `${PHASE_DIR}/01-01-SUMMARY.md`, `# Summary\n\n## Task Commits\n\n${rows}\n\n## Next\n`);
+      const answer = () => {
+        const scope = resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'phase', phase: '1' }, {});
+        return { status: scope.status, changedFiles: scope.changedFiles, outsideUnion: scope.outsideUnion };
+      };
+      const before = answer();
+      const prefix = single ? '' : 'app/';
+      assert.ok(before.outsideUnion.includes(`${prefix}src/b.txt`), JSON.stringify(before));
+
+      const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
+      for (const [key, value] of USER) repo.git('config', key, value ?? `printf x > '${marker}'`);
+      write(repo.dir, '.git/info/attributes', '*.txt merge=marker\n');
+      assert.deepEqual(answer(), before);
+      // No merge of this history needs a driver, so only a sub-repo, whose drivers are never started, is checked.
+      if (!single) assert.equal(fs.existsSync(marker), false);
+    });
   }
 });
 
