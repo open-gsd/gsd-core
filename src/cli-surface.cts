@@ -1411,7 +1411,7 @@ const NEEDS: Record<string, string[][]> = {
   'research-store.put': [ONE],
   'resolve-execution': [ONE],
   'resolve-granularity': [ONE],
-  'resolve-model': [ONE],
+  'resolve-model': [['<1>', 'plan']],
   'review.archive-pass': [PHASE_OR_DIR],
   'review.check-ids': [PHASE_OR_DIR],
   'review.id-seed': [PHASE_OR_DIR],
