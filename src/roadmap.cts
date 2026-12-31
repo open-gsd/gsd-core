@@ -737,11 +737,20 @@ function collectAnalyzePhases(
 
 function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapAnalyze');
+  const { report, statusError } = analyzeRoadmap(ctx);
+  // #5118: a read-only aggregate over a refused report prints nothing and
+  // fails with the error's own reason.
+  if (statusError) failOnVerificationStatusError(statusError);
+  output(report, raw, undefined);
+}
+
+/** The report of `roadmap analyze`, for it and for `check phase-not-started` (#7877). */
+function analyzeRoadmap(ctx: ProjectContext): { report: Record<string, unknown> & { phases: unknown[] }; statusError: PhaseStatusError } {
+  requireProjectContext(ctx, 'analyzeRoadmap');
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
-    output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
-    return;
+    return { report: { error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, statusError: undefined };
   }
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -1096,10 +1105,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
     scope,
   };
 
-  // #5118: a read-only aggregate over a refused report prints nothing and
-  // fails with the error's own reason.
-  if (statusError) failOnVerificationStatusError(statusError);
-  output(result, raw, undefined);
+  return { report: result, statusError };
 }
 
 // ─── cmdRoadmapMilestoneScope ────────────────────────────────────────────────
@@ -2739,6 +2745,7 @@ export = {
   lookupRoadmapPhase,
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
+  analyzeRoadmap,
   cmdRoadmapMilestoneScope,
   cmdRoadmapUpdatePlanProgress,
   cmdRoadmapAnnotateDependencies,

@@ -1032,8 +1032,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     smartEntryMod.runSmartEntry(ctx, args, raw);
   }
 
-  function routeCheck({ args, raw, error, ctx }) {
-    routeCheckCommand({ args, raw, ctx });
+  function routeCheck({ args, raw, error, ctx, workstreamContext }) {
+    routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values });
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {
@@ -4319,6 +4319,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const scaffoldOptions = {
             phase: scaffoldParsed.phase,
             name: scaffoldParsed.name,
+          gitkeep: scaffoldParsed.gitkeep,
           };
           commands.cmdScaffold(ctx, scaffoldType, scaffoldOptions, raw);
   }
