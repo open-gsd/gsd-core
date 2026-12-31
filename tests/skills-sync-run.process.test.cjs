@@ -57,6 +57,18 @@ describe('#7878: skills-sync', () => {
     assert.deepEqual(filesUnder(dir), before);
   });
 
+  // #3024: each supported runtime has a skills root; vscode has none.
+  test('each runtime of the registry but vscode, and grok, syncs to itself (row 27)', (t) => {
+    const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
+    const { LEGACY_NON_REGISTRY_RUNTIME_IDS } = require('../gsd-core/bin/lib/runtime-homes.cjs');
+    const ids = Object.keys(runtimes).filter((id) => id !== 'vscode').concat([...LEGACY_NON_REGISTRY_RUNTIME_IDS]);
+    const dir = home(t);
+    for (const id of ids) {
+      const result = sync(dir, `--from ${id} --to ${id}`);
+      assert.equal(result.exitCode, 0, `${id}: ${result.text}`);
+    }
+  });
+
   test('a bad id, a missing value, both modes and a runtime without a root are refused (row 29)', (t) => {
     const dir = home(t);
     for (const text of [
