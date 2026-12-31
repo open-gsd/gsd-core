@@ -38,7 +38,7 @@
 
 import fs from 'node:fs';
 import nodePath from 'node:path';
-import { assertWithinRoot, resolveThroughAncestor, PathAcceptance } from './security.cjs';
+import { realPathOnDisk, resolveThroughAncestor, validatePath } from './security.cjs';
 
 export type StateIOMode = 'filesystem' | 'sandboxed-storage' | 'session-log-append';
 
@@ -168,24 +168,45 @@ function refuseUnwritableStateMdPath(statePath: string, requested: string, name:
 /** The root as confinement resolves it: a root that does not exist is named through its nearest existing folder. */
 function resolveRoot(root: string): string {
   try {
-    return fs.realpathSync(nodePath.resolve(root));
+    return realPathOnDisk(nodePath.resolve(root));
   } catch {
-    return resolveThroughAncestor(nodePath.resolve(root));
+    return resolveThroughAncestor(nodePath.resolve(root), realPathOnDisk);
   }
+}
+
+/**
+ * The spellings of the root in a path of the caller: each folder above `requested` that is the root. A file system
+ * call on that path names them in its error.
+ */
+function rootSpellingsIn(requested: string, resolvedRoots: string[]): string[] {
+  const found: string[] = [];
+  for (let at = nodePath.resolve(requested); nodePath.dirname(at) !== at; at = nodePath.dirname(at)) {
+    try {
+      if (resolvedRoots.includes(realPathOnDisk(at))) found.push(at);
+    } catch { /* not there */ }
+  }
+  return found;
 }
 
 /**
  * Read, write, lock, lstat and seam errors carry absolute paths. Replace the root in them with
  * its basename and keep `code`: as configured, as resolved before the lock wait
- * (`resolvedBefore`, the spelling the STATE.md path was built from), and as it
- * resolves now, because a linked root can be retargeted during the wait (#5120).
+ * (`resolvedBefore`, the spelling the STATE.md path was built from), as it
+ * resolves now, because a linked root can be retargeted during the wait (#5120),
+ * in the form of `fs.realpathSync`, and as the caller spells it in `requested` (#7948).
  */
-function withoutRootPath(err: unknown, root: string, resolvedBefore: string): Error {
+function withoutRootPath(err: unknown, root: string, resolvedBefore: string, requested: string): Error {
   const { message, code } = err as NodeJS.ErrnoException;
   const base = nodePath.basename(root);
   let text = String(message);
   // Longest first, so a spelling that contains another is replaced whole.
-  const spellings = [resolvedBefore, resolveRoot(root), nodePath.resolve(root)].sort((a, b) => b.length - a.length);
+  const resolved = [resolvedBefore, resolveRoot(root)];
+  let followed = nodePath.resolve(root);
+  try {
+    followed = fs.realpathSync(followed);
+  } catch { /* not there: the configured spelling stands */ }
+  const spellings = [...resolved, followed, nodePath.resolve(root), ...rootSpellingsIn(requested, resolved)]
+    .sort((a, b) => b.length - a.length);
   for (const absolute of spellings) {
     text = text.split(absolute).join(base);
   }
@@ -211,13 +232,12 @@ export function createStateIO(
       if (!nodePath.isAbsolute(path)) {
         throw new TypeError(`state path must be absolute (got ${JSON.stringify(path)})`);
       }
-      try {
-        return assertWithinRoot(path, root, 'state path', PathAcceptance.AbsoluteInsideRoot);
-      } catch {
-        // Fixed text: the helper's message carries the resolved escaping path and the
-        // real root, an existence/realpath oracle for an untrusted MCP client.
-        throw new Error(`state path must be inside ${nodePath.basename(root)}/`);
-      }
+      // #7948: by the spelling of the disk, as `resolveRoot` names the root.
+      const inside = validatePath(path, root, { allowAbsolute: true, realpath: realPathOnDisk });
+      // Fixed text: the helper's message carries the resolved escaping path and the
+      // real root, an existence/realpath oracle for an untrusted MCP client.
+      if (!inside.safe) throw new Error(`state path must be inside ${nodePath.basename(root)}/`);
+      return inside.resolved;
     };
     return Object.freeze({
       io: 'filesystem',
@@ -227,15 +247,16 @@ export function createStateIO(
         try {
           return fs.readFileSync(target, 'utf-8');
         } catch (err) {
-          throw withoutRootPath(err, root, resolvedRoot);
+          throw withoutRootPath(err, root, resolvedRoot, path);
         }
       },
       write(path: string, content: string) {
         const target = confine(path);
         // Case-sensitive, like the rest of the STATE.md write path: the engine
         // only ever names it path.join(planningDir, 'STATE.md'), and both the
-        // drift lint and the test-time guard match that name exactly. On a
-        // case-insensitive filesystem `state.md` reaches the file without the lock.
+        // drift lint and the test-time guard match that name exactly. `target` has the
+        // name that the disk holds, so on a case-insensitive filesystem `state.md`
+        // takes the lock when STATE.md is there; it has no lock when it creates the file.
         if (nodePath.basename(path) !== 'STATE.md' && nodePath.basename(target) !== 'STATE.md') {
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first write
           const seam = require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string, e: 'utf-8') => void };
@@ -243,7 +264,7 @@ export function createStateIO(
           try {
             seam.platformWriteInPlaceSync(target, content, 'utf-8');
           } catch (err) {
-            throw withoutRootPath(err, root, rootBefore);
+            throw withoutRootPath(err, root, rootBefore, path);
           }
           return;
         }
@@ -252,7 +273,7 @@ export function createStateIO(
         let statePath: string = target;
         if (nodePath.basename(path) === 'STATE.md') {
           try {
-            statePath = nodePath.join(fs.realpathSync(nodePath.dirname(path)), 'STATE.md');
+            statePath = nodePath.join(realPathOnDisk(nodePath.dirname(path)), 'STATE.md');
           } catch { /* the parent cannot be resolved; refused below from `target` */ }
         }
         const resolvedRoot = resolveRoot(root);
@@ -261,7 +282,7 @@ export function createStateIO(
         try {
           writeStateMdThroughSeam(statePath, path, name, content, () => { confine(path); });
         } catch (err) {
-          throw withoutRootPath(err, root, resolvedRoot);
+          throw withoutRootPath(err, root, resolvedRoot, path);
         }
       },
     });

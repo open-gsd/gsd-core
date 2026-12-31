@@ -18,7 +18,7 @@ import {
 import type { VerbSpec } from './cli-surface.cjs';
 import { isFlagToken, positionalWords } from './command-arg-projection.cjs';
 import { COMMAND_CONFIG_KEYS, isCommandConfigKey } from './configuration.cjs';
-import { realPathOf, validatePath } from './security.cjs';
+import { realPathOnDisk, validatePath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: the store is an `export =` module
 import workstreamStore = require('./active-workstream-store.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: config-file-read exports through `export =`
@@ -139,19 +139,10 @@ function pathCandidates(token: string): string[] {
 
 /**
  * Whether `target` is one of `folders` or is in one of them, by real path. On Windows the folder of the call can have a
- * short name (`RUNNER~1`) where git gives the long one, so the real path is the one of `realPathOf`.
+ * short name (`RUNNER~1`) where git gives the long one, so the real path is the one of `realPathOnDisk`.
  */
 function isInside(target: string, folders: string[]): boolean {
   return folders.some((folder) => validatePath(target, folder, { allowAbsolute: true, realpath: realPathOnDisk }).safe);
-}
-
-/** The native form fails for a folder on a volume with no final path name. The other form still follows its links. */
-function realPathOnDisk(file: string): string {
-  try {
-    return realPathOf(file);
-  } catch {
-    return fs.realpathSync(file);
-  }
 }
 
 /**
@@ -419,7 +410,13 @@ function isConfigFile(file: string): boolean {
   if (namesConfig(file)) return true;
   const target = writeTarget(file);
   if (target === null || namesConfig(target)) return true;
-  const stat = fs.statSync(target, { throwIfNoEntry: false });
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(target, { throwIfNoEntry: false });
+  } catch {
+    // The write fails for the same cause, and the state seam takes the folders of the machine out of that error.
+    return false;
+  }
   return stat !== undefined && stat.isFile() && stat.nlink > 1;
 }
 

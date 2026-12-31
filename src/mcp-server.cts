@@ -35,7 +35,7 @@ import shellCommandProjection = require('./shell-command-projection.cjs');
 const { dispatchGsdCommand } = shellCommandProjection;
 import fs from 'node:fs';
 import path from 'node:path';
-import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
+import { isContainedIn, realPathOnDisk, validatePath } from './security.cjs';
 import { gitCanMoveProjectFolder, resolveProjectContext } from './project-context.cjs';
 import { commandSettingRefusal, configWriteRefusal, resolveMcpCommand } from './mcp-command-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: config-file-read exports through `export =`
@@ -320,7 +320,9 @@ function linkedStore(projectFolders: string[], store: string | undefined): strin
  */
 function statePathOrNull(cwd: string, p: string): string | null {
   const abs = path.resolve(cwd, p);
-  return tryWithinRoot(abs, path.join(cwd, '.planning'), PathAcceptance.AbsoluteInsideRoot) === null ? null : abs;
+  // #7948: by the spelling of the disk, so a path that spells a folder in another letter case is the same path.
+  const inside = validatePath(abs, path.join(cwd, '.planning'), { allowAbsolute: true, realpath: realPathOnDisk });
+  return inside.safe ? abs : null;
 }
 
 function callTool(name: string, args: unknown, ctx: McpContext): { content: Array<{ type: string; text: string }>; isError?: boolean } {
