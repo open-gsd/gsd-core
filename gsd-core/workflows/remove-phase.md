@@ -124,6 +124,8 @@ Stage and commit the removal. The commit takes the planning directory of the run
 gsd_run query commit "chore: remove phase @run:phase (@run:phase_name)" --files "@run:planning_root" --run {run}
 ```
 
+With `reason` `skipped_no_git_in_project_folder`, tell the user that the records stay uncommitted.
+
 The commit message preserves the historical record of what was removed.
 </step>
 

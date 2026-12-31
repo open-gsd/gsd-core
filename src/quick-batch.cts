@@ -1293,7 +1293,10 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
   return null;
 }
 
-/** The checkouts of the repository that have `commit` as their HEAD, those whose folder is gone (`prunable`) left out. */
+/**
+ * The checkouts of the repository that have `commit` as their HEAD. One whose folder is gone is left out; git calls it
+ * `prunable`, but not when it is locked.
+ */
 function checkoutsAt(repo: ReturnType<typeof commitRepositories>[number], commit: string): string[] {
   const listed = repo.git(['worktree', 'list', '--porcelain']);
   if (listed.exitCode !== 0) return [];
@@ -1301,7 +1304,7 @@ function checkoutsAt(repo: ReturnType<typeof commitRepositories>[number], commit
     const lines = entry.split(/\r?\n/);
     const folder = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
     const gone = lines.some((line) => line === 'prunable' || line.startsWith('prunable '));
-    return folder !== undefined && !gone && lines.includes(`HEAD ${commit}`) ? [path.resolve(folder)] : [];
+    return folder !== undefined && !gone && fs.existsSync(folder) && lines.includes(`HEAD ${commit}`) ? [path.resolve(folder)] : [];
   });
 }
 

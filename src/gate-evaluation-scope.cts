@@ -433,23 +433,25 @@ const SUB_REPO_GIT_HARDENING: readonly string[] = [
  * git's defaults for the settings of a user that change the names that `log`, `show` and `diff` list, in every
  * repository: `diff.relative` (strips the folder's prefix), `diff.renames` and the rename limits, the merge rename
  * settings (a merge that is made again), `log.showRoot` (no names for the first commit) and `log.diffMerges` (`-m`
- * makes a merge again with `remerge`). `core.quotepath` keeps a name as it is.
+ * makes a merge again with `remerge`). `core.quotepath` keeps a name as it is. The rename limit of a diff is 1000
+ * and that of a merge 7000, as in git. `diff.ignoreSubmodules=none` leaves out no submodule for the user's sake; a
+ * `submodule.<name>.ignore` still counts, so the project's `.gitmodules` does.
  */
 const LISTING_SETTINGS: readonly string[] = [
-  'core.quotepath=off', 'diff.relative=false', 'diff.renames=true', 'diff.renameLimit=7000', 'merge.renames=true',
+  'core.quotepath=off', 'diff.relative=false', 'diff.renames=true', 'diff.renameLimit=1000', 'merge.renames=true',
   'merge.renameLimit=7000', 'merge.directoryRenames=conflict', 'log.showRoot=true', 'log.diffMerges=separate',
+  'diff.ignoreSubmodules=none',
 ].flatMap((setting) => ['-c', setting]);
 
-/**
- * The same for two settings that an option overrides: a `diff.orderFile` that is not there stops git, and
- * `diff.ignoreSubmodules` or a `submodule.<name>.ignore` leaves a changed submodule out.
- */
-const LISTING_OPTIONS: readonly string[] = ['-O/dev/null', '--ignore-submodules=none'];
+/** The same for `diff.orderFile`, which only an option overrides: one that is not there stops git. */
+const LISTING_OPTIONS: readonly string[] = ['-O/dev/null'];
 
 /**
  * The environment in which git's own merge stands in for the merge driver of each name of `names`, after the config
- * entries that `given` already has. In the environment a name may hold `=` or a line break. A driver that fails, as
- * `git merge-file` does on a binary file, is a conflict that keeps our side, which is what git does for such a file.
+ * entries that `given` already has. In the environment a name may hold `=`; git itself refuses a line break in a
+ * name. A driver that fails, as `git merge-file` does on a binary file, is a conflict that keeps our side, which is
+ * what git does for such a file. Drivers in the workspace root's own config still run: the root is the user's own
+ * repository.
  */
 export function driverOverrideEnv(
   names: readonly string[], given: Record<string, string | undefined> = process.env,

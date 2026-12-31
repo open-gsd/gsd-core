@@ -2206,8 +2206,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     return;
   }
 
-  // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change.
-  if (toProject && ctx.provenance.reason === 'not_git_repo') {
+  // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change. A
+  // `.git` that git cannot use is not that case: it is refused below, as from the project folder.
+  if (toProject && ctx.provenance.reason === 'not_git_repo'
+    && fs.lstatSync(path.join(ctx.projectRoot, '.git'), { throwIfNoEntry: false }) === undefined) {
     output({ committed: false, skipped: true, hash: null, reason: 'skipped_no_git_in_project_folder' }, raw, 'skipped');
     return;
   }
