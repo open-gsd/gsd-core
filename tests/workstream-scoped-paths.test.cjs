@@ -34,6 +34,7 @@ const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { cleanup } = require('./helpers.cjs');
+const executeRun = require('./helpers/execute-run.cjs');
 
 /** Return the raw text of every ```bash fenced block in `text`. */
 function extractBashBlocks(text) {
@@ -571,13 +572,6 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
     }
 
     test('regression-gate: a phase number that appears in the repo path does not exclude every prior VERIFICATION.md', () => {
-      const gateContent = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'regression-gate.md'), 'utf8');
-      const gateFence = extractBashBlocks(gateContent).find((b) => b.includes('PRIOR_VERIFICATIONS='));
-      assert.ok(gateFence, 'regression-gate.md has a PRIOR_VERIFICATIONS fence');
-      // The harness prelude below supplies gsd_run.
-      const head = gateFence
-        .split('\n')
-        .map((l) => (l === '$ARGUMENTS' ? '7' : l)).join('\n').replaceAll('{phase_number}', '7');
       const parent = repo;
       repo = path.join(parent, 'proj7'); // the absolute path holds the phase number 7
       fs.mkdirSync(repo);
@@ -586,8 +580,9 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
         fs.mkdirSync(path.join(repo, '.planning', 'phases', '06-prior'), { recursive: true });
         fs.writeFileSync(path.join(repo, '.planning', 'phases', '06-prior', '06-VERIFICATION.md'), '# v\n');
         fs.mkdirSync(path.join(repo, '.planning', 'phases', '07-current'), { recursive: true });
-        const out = runFence(`${head}\nprintf 'PRIOR=[%s]\\n' "$PRIOR_VERIFICATIONS"`, {});
-        assert.ok(out.includes('06-VERIFICATION.md'), `prior phase verification must be found, got: ${out}`);
+        const { run } = executeRun.ok(repo, ['run', 'start', 'execute-phase', '--stdin'], { input: '7\n' });
+        const { verifications } = executeRun.ok(repo, ['check', 'prior-verifications', '--run', run]);
+        assert.ok(verifications.some((p) => p.endsWith('06-VERIFICATION.md')), `prior phase verification must be found, got: ${verifications}`);
       } finally {
         repo = parent;
       }
