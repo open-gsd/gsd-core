@@ -67,14 +67,18 @@ function nextFixStep(before: LoopStep, given: LoopInput): LoopResult {
   return to('review', before.iteration + 1);
 }
 
-/** Lexical containment of a `--files` entry. With `path.win32` the Git Bash form `/c/R` names `C:/R`. */
+/** With the Windows path implementation, the Git Bash form `/c/R` of a drive is `C:/R`. */
+function nativeDrive(value: string, pathImpl: path.PlatformPath = path): string {
+  return pathImpl.sep === '\\'
+    ? value.replace(/^\/([a-zA-Z])(?=\/|$)/, (_match, drive: string) => `${drive.toUpperCase()}:`)
+    : value;
+}
+
+/** Lexical containment of a `--files` entry. */
 function isInsideRepository(entry: string, repoRoot: string, pathImpl: path.PlatformPath = path): boolean {
   if (repoRoot === '') return false;
-  const native = (value: string): string => (pathImpl.sep === '\\'
-    ? value.replace(/^\/([a-zA-Z])(?=\/|$)/, (_match, drive: string) => `${drive.toUpperCase()}:`)
-    : value);
-  const root = pathImpl.resolve(native(repoRoot));
-  const relative = pathImpl.relative(root, pathImpl.resolve(root, native(entry)));
+  const root = pathImpl.resolve(nativeDrive(repoRoot, pathImpl));
+  const relative = pathImpl.relative(root, pathImpl.resolve(root, nativeDrive(entry, pathImpl)));
   return relative !== '..' && !relative.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(relative); // allow-handrolled-containment: (b) src/security.cts takes no path implementation, and this check also answers for path.win32
 }
 
@@ -156,8 +160,15 @@ function must<T>(result: { ok: true; value: T } | { ok: false; reason: string; m
   return error(result.message, result.reason as Parameters<typeof error>[1]);
 }
 
-function loadRun(ctx: ProjectContext, id: string): Run {
+/** The record of a run of code-review. A run of another workflow is refused in the words of the `init` verbs. */
+function codeReviewRecord(ctx: ProjectContext, id: string, verb: string) {
   const { record } = must(runContext.readRun(ctx, id));
+  if (record.workflow !== 'code-review') error(`${verb} takes a run of code-review, not one of ${record.workflow}`, ERROR_REASON.INVALID_ARGUMENT);
+  return record;
+}
+
+function loadRun(ctx: ProjectContext, id: string, verb: string): Run {
+  const record = codeReviewRecord(ctx, id, verb);
   const value = (key: string): string => (typeof record.values[key] === 'string' ? String(record.values[key]) : '');
   const flag = (key: string): boolean => record.values[key] === true;
   const phase = value('phase');
@@ -297,7 +308,7 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
 
 /** The fields of `init.code-review` with the values of the reviewer and fixer prompts. */
 function cmdInitCodeReviewRun(ctx: ProjectContext, id: string, raw: boolean): void {
-  const { record } = must(runContext.readRun(ctx, id));
+  const record = codeReviewRecord(ctx, id, 'init code-review');
   const phase = String(record.values['phase'] ?? '');
   const captured = (call: () => void): string => resolveAtFileOutput(captureStdoutMaybeSync(call) as string);
   const fields = JSON.parse(captured(() => init.cmdInitCodeReview(ctx, phase, false, { fix: record.values['fix'] === true }))) as Record<string, unknown>;
@@ -343,7 +354,7 @@ function overrideFiles(run: Run, messages: string[]): string[] {
   const root = run.ctx.worktreeRoot === '' ? '' : realExisting(run.ctx.worktreeRoot);
   const found: string[] = [];
   for (const entry of run.files.split(',').map((name) => name.trim()).filter(Boolean)) {
-    const native = path.sep === '\\' ? entry.replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:') : entry;
+    const native = nativeDrive(entry);
     if (!isInsideRepository(realExisting(path.resolve(run.ctx.projectRoot, native)), root)) {
       messages.push(`Error: File path outside repository, skipping: ${entry}`);
     } else if (isFile(path.resolve(root, native)) || isFile(path.resolve(run.ctx.projectRoot, native))) {
@@ -378,7 +389,7 @@ function summaryScope(run: Run, since: string): { files: string[]; summaries: nu
 }
 
 function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review scope');
   const messages: string[] = [];
   const review = run.artifact('REVIEW');
   if (run.fix) clearLaneEvidence(review);
@@ -471,7 +482,7 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
  * is read. A failure clears the lane evidence, so no later run reads it, and no reviewer starts.
  */
 function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review start');
   const review = run.artifact('REVIEW');
   const stop = (message: string): never => {
     clearLaneEvidence(review);
@@ -489,8 +500,9 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
 
 /** `lane-evidence-clear --run`: the evidence of the review of this run. A phase that is not found has none. */
 function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean): void {
+  codeReviewRecord(ctx, id, 'lane-evidence-clear');
   if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '') return;
-  clearLaneEvidence(loadRun(ctx, id).artifact('REVIEW'), { keepAuto });
+  clearLaneEvidence(loadRun(ctx, id, 'lane-evidence-clear').artifact('REVIEW'), { keepAuto });
 }
 
 // ─── review.structural-findings ──────────────────────────────────────────────
@@ -505,7 +517,7 @@ const FALLOW_FAILURES: Record<number, string> = {
 
 /** Prints the `<structural_findings>` element and nothing else on standard output. */
 function cmdReviewStructuralFindings(ctx: ProjectContext, id: string): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review structural-findings');
   const fallow = init.detectFallowConfig(ctx);
   if (!fallow.enabled) return;
   const binary = resolveFallowBinary({ cwd: ctx.projectRoot });
@@ -557,7 +569,8 @@ function cmdReviewStructuralFindings(ctx: ProjectContext, id: string): void {
   // `\/` is the same character in JSON, so the value stays and no spelling of the closing tag is left. Between the
   // signs stand any characters that a reader can take for blank: all but letters, digits and ASCII punctuation.
   const escaped = json.replace(/<([^!-~\p{L}\p{N}]*)\/([^!-~\p{L}\p{N}]*structural_findings)/giu, '<$1\\/$2');
-  process.stdout.write(`<structural_findings>\n${escaped}\n</structural_findings>\n`);
+  // The text form of `output` writes each byte before the CLI exits, and it never puts an `@file:` line in place.
+  output(null, true, `<structural_findings>\n${escaped}\n</structural_findings>\n`);
 }
 
 // ─── review-lane dispatch-step --run ─────────────────────────────────────────
@@ -572,7 +585,7 @@ interface LaneResults {
 
 /** What the lanes of this run get, or null when no lane is to run. */
 function laneInputs(ctx: ProjectContext, id: string): LaneInputs | null {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review-lane dispatch-step');
   if (run.reviewers.length === 0) return null;
   const scope = run.state['scope'] as Scope | undefined;
   if (!scope) error(`review-lane dispatch-step --run needs query review.scope --run ${id} first`, ERROR_REASON.INVALID_ARGUMENT);
@@ -599,7 +612,7 @@ const dropLaneRun = (inputs: LaneInputs): void => { remove(inputs.runDir, true);
 
 /** Warnings on standard error, the evidence element on standard output, and the state that `review.accept` reads. */
 function laneReport(ctx: ProjectContext, id: string, inputs: LaneInputs, dispatched: LaneResults): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review-lane dispatch-step');
   const results = dispatched.results ?? [];
   const warn = (line: string): void => { process.stderr.write(`Warning: ${line}\n`); };
   if (dispatched.ok === false && dispatched.reason && results.length === 0) {
@@ -624,7 +637,7 @@ function laneReport(ctx: ProjectContext, id: string, inputs: LaneInputs, dispatc
   } catch {
     warn('lane evidence not saved (see the error above) — the review goes on; a later --auto re-review will not see it.');
   }
-  if (block !== '') process.stdout.write(`${block}\n`);
+  if (block !== '') output(null, true, `${block}\n`);
 }
 
 // ─── review.accept ───────────────────────────────────────────────────────────
@@ -673,7 +686,7 @@ function reviewSummary(run: Run, text: string): string[] {
 }
 
 function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review accept');
   const review = run.artifact('REVIEW');
   const text = readText(review);
   const block = text === null ? null : frontmatterOf(text);
@@ -770,7 +783,7 @@ function promptValues(run: Run, action: Waiting | 'fix', iteration: number, file
 }
 
 function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review fix-start');
   const review = run.artifact('REVIEW');
   const linked = FIX_ARTIFACTS.map((name) => run.artifact(name)).find(isLink);
   if (linked !== undefined) stopFix(run, `${linked} is a link. Remove the link and run again.`);
@@ -821,7 +834,7 @@ function findingsInScope(text: string | null): number | null {
 
 function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null, raw: boolean): void {
   if (after !== null && after !== 'review' && after !== 'fix') error('--after takes "review" or "fix"', ERROR_REASON.INVALID_ARGUMENT);
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review fix-loop');
   const review = run.artifact('REVIEW');
   const report = run.artifact('REVIEW-FIX');
   const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
@@ -1001,7 +1014,7 @@ function fixSummary(run: Run, fields: Record<string, unknown>): string[] {
 }
 
 function cmdReviewFixFinish(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id);
+  const run = loadRun(ctx, id, 'review fix-finish');
   const fields = initFields(run);
   const commitDocs = fields['commit_docs'] === true;
   remove(run.artifact('REVIEW-CARRIED'));

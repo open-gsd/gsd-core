@@ -46,7 +46,8 @@ function refusal(from: string, to: string): string {
 function cmdSkillsSync(ctx: ProjectContext, id: string): void {
   const result = runContext.readRun(ctx, id);
   if (!result.ok) return error(result.message, result.reason);
-  const { values } = result.value.record;
+  const { workflow, values } = result.value.record;
+  if (workflow !== 'sync-skills') return error(`skills-sync takes a run of sync-skills, not one of ${workflow}`, ERROR_REASON.INVALID_ARGUMENT);
   const from = typeof values['from'] === 'string' ? values['from'] : '';
   const to = typeof values['to'] === 'string' ? values['to'] : '';
   const destinations = to === 'all' ? ALL_RUNTIMES : [to];
