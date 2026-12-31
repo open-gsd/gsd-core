@@ -236,7 +236,7 @@ printf 'ACCOMPLISHMENTS_FILE=%s\n%s\n' "$ACCOMPLISHMENTS_DIR/accomplishments.jso
 
 If the command refuses, stop and show its message to the user. A refusal does not mean that the list is empty. If the output is shortened, read all of it before you choose.
 
-If the command prints a `WARNING`, or if `would_archive.phases_archive_skipped` is `true`, show that to the user. A `WARNING` can name a SUMMARY file that gives no accomplishment. Ask the user before you go on.
+If the command prints a `WARNING`, or if `would_archive.phases_archive_skipped` is `true`, show that to the user. A `WARNING` can name a SUMMARY file or a folder that gives no accomplishment. Ask the user before you go on.
 
 Choose 4-6 key accomplishments from `accomplishments`. If it holds fewer than 4 different one-liners, list those and add no others. Present:
 
@@ -251,7 +251,7 @@ Key accomplishments for this milestone:
 
 Then write the list with the Write tool to the `ACCOMPLISHMENTS_FILE` path that the block above printed. The file is a JSON array of strings with one single-line string per accomplishment, without tabs or other control characters. It holds at most 32 entries of at most 500 characters each. If the user edits the list, write the file again. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175). MILESTONES.md then carries exactly this curated list instead of every SUMMARY one-liner.
 
-If `accomplishments` is empty, there is nothing to list. When a `WARNING` names a SUMMARY file, this is only true after the user told you to go on. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
+If `accomplishments` is empty, there is nothing to list. When a `WARNING` names a SUMMARY file or a folder, this is only true after the user told you to go on. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
 
 </step>
 

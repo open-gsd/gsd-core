@@ -1045,6 +1045,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // from the single owner, rather than a root-only hand-rolled readdirSync
       // filter.
       const phaseScan = scanPhasePlans(path.join(phasesDir, dir));
+      if (phaseScan.scope !== SCOPE.COMPLETE) warnNoOneLiner(dir, phaseScan.scope === SCOPE.UNREADABLE ? '' : 'plans', 'it cannot be listed');
       const summaries = phaseScan.summaryFiles;
       totalPlans += phaseScan.planCount;
 

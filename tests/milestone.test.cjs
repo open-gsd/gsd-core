@@ -5673,6 +5673,30 @@ describe('#6175: milestone complete accomplishments', () => {
     assert.ok(namedInWarning('--dry-run'));
   });
 
+  test('a phase folder whose plans/ cannot be listed is named on stderr: its SUMMARY files give no line', () => {
+    cleanup(path.join(tmpDir, SUMMARY_REL));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', '02-beta', 'plans'), 'not a directory');
+    for (const mode of ['--dry-run', '--confirm']) {
+      const r = runHook(TOOLS_PATH, ['milestone', 'complete', 'v1.3', mode], { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE } });
+      assertShellExit(r, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout).accomplishments, [A, B]);
+      assert.ok(r.stderr.includes('.planning/phases/02-beta/plans gives no accomplishment'), r.stderr);
+    }
+  });
+
+  test('a phase folder that cannot be listed is named on stderr', (t) => {
+    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) return t.skip('permission bits do not apply');
+    const dir = path.join(tmpDir, '.planning', 'phases', '02-beta');
+    fs.chmodSync(dir, 0o000);
+    try {
+      const r = runHook(TOOLS_PATH, ['milestone', 'complete', 'v1.3', '--dry-run'], { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE } });
+      assertShellExit(r, r.stderr);
+      assert.ok(r.stderr.includes('.planning/phases/02-beta gives no accomplishment'), r.stderr);
+    } finally {
+      fs.chmodSync(dir, 0o755);
+    }
+  });
+
   test('a SUMMARY without a one-liner is normal and is not named', () => {
     fs.writeFileSync(path.join(tmpDir, SUMMARY_REL), '---\nphase: 2\n---\n# Summary\n');
     assert.ok(!namedInWarning('--dry-run'));
