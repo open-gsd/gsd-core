@@ -16,8 +16,7 @@ const { countMatchedSummaries } = coreUtils;
 import phaseIdMod = require('./phase-id.cjs');
 const { normalizePhaseName, stripProjectCodePrefix } = phaseIdMod;
 // The type only: the locator requires this module.
-import type phaseLocator = require('./phase-locator.cjs');
-type PlanPhase = ReturnType<typeof phaseLocator.planPhaseAt>;
+type PlanPhase = ReturnType<typeof import('./phase-locator.cjs').planPhaseAt>;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the id rule of a plan has one owner
 import planDocumentMod = require('./plan-document.cjs');
 const { planIdFromFile } = planDocumentMod;

@@ -45,16 +45,17 @@ import cliSurface = require('./cli-surface.cjs');
 
 /**
  * The text flags of a `worktree` verb, read as the registry declares them (#6090); a flag not given
- * reads as ''. A refused call is answered here as a usage error (exit 2) and yields null.
+ * reads as ''; `given` tells it apart from an empty one. A refused call is answered here as a usage error (exit 2) and
+ * yields null.
  */
-function worktreeFlags(args: string[], verb: string, writeErr: (s: string) => void): ((name: string) => string) | null {
+function worktreeFlags(args: string[], verb: string, writeErr: (s: string) => void): (((name: string) => string) & { given: (name: string) => boolean }) | null {
   const read = cliSurface.readHandlerFlags(args, `worktree.${verb}`);
   if ('refusal' in read) {
     ioMod.writeUsageRefusal(writeErr, `${read.refusal}\n`);
     process.exitCode = 2;
     return null;
   }
-  return (name) => (read.flags[name] as string | null) ?? '';
+  return Object.assign((name: string) => (read.flags[name] as string | null) ?? '', { given: (name: string) => typeof read.flags[name] === 'string' });
 }
 
 // Default timeout for worktree-related git subprocess calls.
@@ -4234,8 +4235,8 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
     process.exitCode = 2;
     return;
   }
-  // A flag that is not given reads as '', and so does an empty one, which is refused.
-  if (args.some((arg) => arg === '--unit' || arg.startsWith('--unit=')) && !isPlanUnit(unit)) {
+  // An empty unit is given, and refused.
+  if (flag.given('unit') && !isPlanUnit(unit)) {
     writeErr(`[gsd] worktree.worker-record: invalid --unit: ${JSON.stringify(unit)}\n`);
     process.exitCode = 2;
     return;
