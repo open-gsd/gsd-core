@@ -2131,7 +2131,7 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
 
-The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase` and `mvp-phase`.
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `code-review` and `sync-skills`.
 
 ```bash
 # Start a run. The arguments stand after `--`, or come from a quoted heredoc.
@@ -2165,6 +2165,49 @@ A phase folder name must not hold a quote, a backtick, `$`, a backslash or a con
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+### Code review and skill sync
+
+These verbs read the arguments from the record of a `code-review` or `sync-skills` run (#7878). The workflows `code-review` and `code-review --fix` use the `code-review` run.
+
+```bash
+# Print the fields of the review, with the values of the reviewer and fixer prompts
+gsd_run query init.code-review --run <id>
+
+# Print the file scope, the depth and the next action
+gsd_run query review.scope --run <id>
+
+# Send the scope to the external reviewers of the run
+gsd_run review-lane dispatch-step --run <id>
+
+# Archive the last pass and print the id seed, right before the reviewer
+gsd_run query review.start --run <id>
+
+# Print the structural findings of fallow (runs fallow)
+gsd_exec query review.structural-findings --run <id>
+
+# Check and commit REVIEW.md, and print the summary
+gsd_run query review.accept --run <id>
+
+# Start a fix pass, step the --auto loop, and finish the fix
+gsd_run query review.fix-start --run <id>
+gsd_run query review.fix-loop --run <id> [--after review|fix]
+gsd_run query review.fix-finish --run <id>
+
+# Remove the reviewer evidence of the review of the run
+gsd_run lane-evidence-clear --run <id>
+
+# Sync the skills of a runtime to itself
+gsd_run skills-sync --run <id>
+```
+
+`review.scope` prints `action` (`review`, `stop` or `fix`), `source`, `base`, `files`, `depth` and `messages`. It exits with 69 when the scope of the phase cannot be read and no `--files` value is given. Call it before `dispatch-step --run`.
+
+A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
+
+`review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. The loop ends after three review passes.
+
+`skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime.
 
 ```bash
 # Answer if a command may convert a phase

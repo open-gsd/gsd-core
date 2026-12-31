@@ -185,12 +185,18 @@ Pure decision logic for `/gsd:quick-batch` (#3676, Phase 4 of epic #3344, ADR-12
 ### Quick-Batch Command Router Module
 Thin CJS subcommand router for `gsd-tools quick-batch` (#3676, Phase 4 of epic #3344, ADR-1239 "Quick-batch binding"). Quick-batch is a first-party, always-on command family (like `/gsd:quick`, which has no capability-registry entry) — wired directly into `HOST_COMMAND_ROUTERS` (`gsd-core/bin/gsd-tools.cjs`), NOT the opt-in capability-registry/`activationKey` path `graphify` uses. Follows `graphify-command-router.cts`'s `routeHubCommandFamily` shape, which gives the Command Routing Hub's `makeUnknownCommand` handling for free on an unrecognized subcommand. Verbs: `create` (wraps `parseTaskListFromFile` + `createBatch`), `update` (wraps `updateBatchItems`), `resume` (wraps `resumeBatch`), `complete` (wraps `completeQuickItem`) — all thin wrappers over Quick-Batch Core Primitives Module's durable manifest read/write, reused as-is — and `effective-concurrency`/`merge-eligible`/`spawn-plan`/`verification-routing`/`merge-routing`/`cleanup-entry`/`parse-args`, thin wrappers over Quick-Batch Dispatch Core Module's pure decision functions. This router performs NO decision logic of its own beyond argument shaping (JSON parsing for array/object-shaped flags via the shared `safeJsonParse`) — every behavioral rule lives in one of the two modules it wraps. A domain `Result` failure (`{ok:false,reason}`) from either wrapped module is routed through `error()`, never silently printed as a success-shaped payload. Test seam: `_quickBatch`/`_quickBatchDispatch` injectable mocks, same `_`-prefix convention `graphify-command-router.cts` established. Source of truth: `gsd-core/bin/lib/quick-batch-command-router.cjs` (generated from `src/quick-batch-command-router.cts`). Tests: `tests/quick-batch-command-router.test.cjs`.
 
+### Code Review Run Module
+Module owning the verbs of a code-review run (#7878; `src/review-run.cts`): the file scope, the start of a review pass, the accept of the report, the steps of the `--auto` loop and the finish of a fix pass. Each verb reads its arguments from the run record. The record also holds the scope and the loop step. `nextFixStep` is the pure function of the loop, and the loop ends after three review passes. `src/skills-sync.cts` owns `skills-sync --run`, which refuses a sync from one runtime to another (#3025).
+
+`SEAM.review-run.owns=the verbs of a code-review run and the step of its --auto loop (src/review-run.cts, #7878)`
+`SEAM.review-run.enforced-by=test:tests/code-review-fix-loop.process.test.cjs`
+
 ### Run Context Module
 Module owning the run of a workflow (ADR-7874 D1 to D4, #7877; `src/run-context.cts`): the argument grammar of each workflow, the defaults, the run record, the derived values and the resume command. `src/run-command-router.cts` reads arguments and standard input and formats failures. The dispatcher owns `--run <id>` and `@run:<key>`. `src/gate-phase-not-started.cts` owns the mapping from a disk status to "may a command convert this phase".
 
 `SEAM.run-context.owns=the argument grammar, run record, derived values and resume command of a workflow run (src/run-context.cts, ADR-7874 D1-D4)`
 `SEAM.run-context.enforced-by=test:tests/run-context.test.cjs`
-`RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase`
+`RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,code-review,sync-skills`
 `RUN_CONTEXT.shipped-block=one GSD verb per block; typed text enters only as a quoted heredoc body of run start or run set; later blocks name @run:<key> (tests/run-workflows.process.test.cjs)`
 `RUN_CONTEXT.reference=gsd-core/references/run-context.md`
 
