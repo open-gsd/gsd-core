@@ -209,8 +209,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--auto': { ...SWITCH('auto'), onResume: 'drop' },
       '--no-transition': { ...SWITCH('no_transition'), onResume: 'drop' },
     },
-    // The `mktemp` file that holds the reply of a failed agent; `agent classify-failure` reads it.
-    steps: { reply_file: null },
+    steps: {},
     state: {
       // A continuation counts the failures of its own waves and collects its own test files.
       waves: { check: isWaves, onContinue: 'drop' },

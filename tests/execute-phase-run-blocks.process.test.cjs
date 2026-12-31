@@ -6,11 +6,12 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
-const { TOOLS_PATH } = require('./helpers.cjs');
+const { TOOLS_PATH, createTempDir, cleanup } = require('./helpers.cjs');
 const { EXEC_PATH } = require('./helpers/launcher-entry.cjs');
-const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+const { runHook, runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -191,6 +192,63 @@ describe('#7879: the parent artifacts of a gap closure phase', { skip: skipUnles
     }
     const committed = splitLines(String(git(p.dir, ['show', '--name-only', '--format=', 'HEAD']).stdout)).filter(Boolean);
     assert.deepEqual(committed, ['.planning/phases/04-x/04-UAT.md']);
+  });
+});
+
+describe('#7879: agent classify-failure --reply-file', () => {
+  const classify = (file) => runNode([TOOLS_PATH, 'agent', 'classify-failure', '--reply-file', file], { env: process.env });
+  const folder = (t) => {
+    const dir = createTempDir('gsd-7879-reply-');
+    t.after(() => cleanup(dir));
+    return dir;
+  };
+  const own = (t, text) => {
+    const file = path.join(os.tmpdir(), `gsd-reply-${process.pid}-${text.length}`);
+    fs.writeFileSync(file, text);
+    t.after(() => cleanup(file));
+    return file;
+  };
+
+  test('a file of mktemp is read and removed', (t) => {
+    const file = own(t, 'HTTP 429 too many requests');
+    const result = classify(file);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).class, 'quota-exceeded');
+    assert.equal(fs.existsSync(file), false);
+  });
+
+  test('a file outside the temporary folder itself is refused and kept', (t) => {
+    const file = path.join(folder(t), 'gsd-reply-x');
+    fs.writeFileSync(file, 'text');
+    assert.notEqual(classify(file).exitCode, 0);
+    assert.equal(fs.existsSync(file), true);
+  });
+
+  test('a link is refused', (t) => {
+    const target = path.join(folder(t), 'other');
+    fs.writeFileSync(target, 'text');
+    const link = path.join(os.tmpdir(), `gsd-reply-link-${process.pid}`);
+    try {
+      fs.symlinkSync(target, link, 'file');
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error;
+      t.skip('this account cannot make a file link');
+      return;
+    }
+    t.after(() => fs.unlinkSync(link));
+    assert.notEqual(classify(link).exitCode, 0);
+  });
+
+  for (const [size, accepted] of [[1024 * 1024, true], [1024 * 1024 + 1, false]]) {
+    test(`a file of ${size} bytes is ${accepted ? 'read' : 'refused'}`, (t) => {
+      assert.equal(classify(own(t, 'x'.repeat(size))).exitCode === 0, accepted);
+    });
+  }
+
+  test('the workflow gives each failed agent a file of its own', () => {
+    const found = calls(HOST).filter((c) => c.includes('agent.classify-failure --reply-file'));
+    assert.equal(found.length, 1, found.join('\n'));
+    assert.match(found[0], /--reply-file \{reply_file\}/);
   });
 });
 
