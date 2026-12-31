@@ -275,6 +275,11 @@ describe('#7979 a text that comes two times is read two times', () => {
     test(`permitted: the control for "${name}"`, () => assert.equal(judged(commandFor(control)).code, null));
   }
 
+  // A here-document in a piped group is its `cat`'s input: without it the other two writes would name the file.
+  test('permitted: a here-document between two writers of a piped group', () => {
+    assert.equal(judged(intoBash("printf '%s\\n' A+=.; cat <<E\nA+='cat '\nE\necho A+=env; ")).code, null);
+  });
+
   // `\c` ends the output of `echo -e` and of `printf '%b'`, with no line break.
   const ENDED = [
     ['echo -e', "echo -e 'cat .\\czzz'", "echo -e 'cat .zzz\\c'"],
