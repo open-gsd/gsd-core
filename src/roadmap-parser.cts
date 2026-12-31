@@ -2554,6 +2554,15 @@ function findRoadmapPhaseInContent(content: string, phaseNum: unknown, phaseSour
   };
 }
 
+/** The heading section of `phaseNum` in `content`, over the shared lookup sources. */
+function findRoadmapPhaseSection(content: string, phaseNum: unknown): string | undefined {
+  for (const source of roadmapPhaseLookupSources(phaseNum)) {
+    const hit = findRoadmapPhaseInContent(content, phaseNum, source);
+    if (hit) return hit.section;
+  }
+  return undefined;
+}
+
 // #3577: markdown-table row fallback. Mirrors the #2199 bullet fallback's
 // tier — used only AFTER heading and bullet lookups fail on scoped + full
 // content, so a heading with a Requirements/Goal section always wins. The row
@@ -3701,6 +3710,7 @@ export = {
   // owner (and its convention gate) instead of a private inline copy.
   extractPhaseFieldMultiline,
   phaseRequirementIds,
+  findRoadmapPhaseSection,
   hasPhaseEntries,
   isPhaseEntryHeading,
   // #4304: exported so `phase.cts`'s milestone-marker

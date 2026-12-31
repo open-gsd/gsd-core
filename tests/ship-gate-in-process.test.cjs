@@ -237,6 +237,35 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(verdictOf(BOTH_DIRS, onId).blocked.map((b) => [b.phase, b.reason]), [['01', SHIP_GATE_REASON.PREDICATE_BLOCKED]]);
   });
 
+  // A phase number that two milestones reuse: the close of v1.0 reads v1.0's section while STATE.md names v2.0.
+  test('G21f a closed version keeps its own requirement ids when STATE.md names a later milestone', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '## v1.0 First', '', '### Phase 1: Foundation', '**Goal:** a', '**Requirements:** OLD-1', '',
+      '## v2.0 Second', '', '### Phase 1: Foundation', '**Goal:** b', '**Requirements:** NEW-1', '',
+    ].join('\n'));
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    const seen = [];
+    verdictOf(['01-foundation'], stubDeps((opts) => { seen.push(opts.env.GSD_GATE_PHASE_REQ_IDS); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; }));
+    assert.deepEqual(seen, ['OLD-1']);
+  });
+
+  // The version's window lists the phase but its section stands outside it: the ids still come from that section.
+  test('G21g a phase section outside the version window still gives its requirement ids', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '## v1.0 First', '', '- [ ] **Phase 1: Foundation**', '',
+      '## Phase Details', '', '### Phase 1: Foundation', '**Goal:** a', '**Requirements:** REQ-9', '',
+    ].join('\n'));
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    const seen = [];
+    verdictOf(['01-foundation'], stubDeps((opts) => { seen.push(opts.env.GSD_GATE_PHASE_REQ_IDS); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; }));
+    assert.deepEqual(seen, ['REQ-9']);
+  });
+
   test('G21e requirement ids that read as a flag make the gate unevaluable', (t) => {
     writeRoadmap('### Phase 1: Foundation\n**Goal:** a\n**Requirements:** --x\n');
     withHome(t, home);
