@@ -431,14 +431,35 @@ const MAX_NESTING_DEPTH = 3;
 // separators every tokenize finds are bounded separately (MAX_SCAN_SEPARATORS),
 // the debugger-spawn check's included. The most any of 1,384,856 distinct real
 // agent commands needed was 3,040,992 (a 126,708-character heredoc write). The
-// costliest shape measured is 1 MiB of redirections in one segment (`b<>`
-// repeated) after a `$'a'`, which the spawned hook scans to the end in at most
-// 2.2 s wall, 2.5 s CPU, at load 42 on 32 cores; at the same load `next`'s own
-// costliest, 1 MiB of `a;b&`, took up to 2.6 s wall. That keeps the hook well
-// inside the 8 s after which the Kilo and OpenCode adapters allow a command.
+// costliest permitted shapes measured (#7979) are 650,000 characters of
+// `{ echo a; } | xargs cat; ` repeated and 1 MiB of `b<>` repeated after a
+// `$'a'`, which judgeBashCommand scans to the end in up to 5.0 s CPU at a load of
+// 6 to 32 on 18 cores, as the code before #7979 does. That is inside the 8 s
+// time limit of the Kilo and OpenCode adapters. These times are of one machine: a
+// slower one takes longer, and there an adapter that stops the hook at its time
+// limit refuses the command.
 // A command that needs more is denied as
 // `command-too-complex` rather than scanned on. Characters here, and in
 // MAX_COMMAND_LENGTH, are UTF-16 code units (`String.length`).
+//
+// #7979: no helper may do work that grows faster than the command unless it
+// spends a budget. A list of fed texts, stdin texts or scripts that joins other
+// lists is made by gatherTexts, which charges each entry: reconstructedScripts,
+// fedTexts, joinedFeeds, reconstructedProcsubs, scanShellStdin, stageScripts, the
+// pipe's and a group's feeds, mentionInStage, the xargs and `parallel` readers,
+// the launcher rescan, compoundOutput, sequenceJoins and mergedStdin. The other
+// lists have their own bound. The heredoc texts that scriptAssignments,
+// reconstructedProcsubs and ownStdin put in a list are at most two for each
+// heredoc token of the text just read. sequenceJoins makes at most
+// MAX_JOINED_TEXTS choices, charges the scan budget for their characters before it
+// joins them, and adds each piece to a choice with no copy of the pieces before it
+// (joinChoices).
+// xargsStdinWords charges XARGS_WORD_WORK for each character before it splits
+// a text. Beside these, the following spend where their work can grow with the
+// square: findParenClose at a `{(` word, parallelDerivedWords, and
+// skipShellKeywords where wrappers stand between keywords. The others look at each
+// character or item a bounded number of times, or keep their answer for a segment
+// or a command. A new helper must do one or the other.
 const MAX_SCAN_CHARACTERS = 8 * MAX_COMMAND_LENGTH;
 
 // Brace-alternative budget for a Grep glob, or a Bash word (#6142), before it is denied as too complex.
@@ -997,8 +1018,8 @@ const MAX_ALIAS_HOPS = 16;
 const MAX_ALIAS_EXPANSIONS = 256;
 
 // Scan work for one Bash command, all its heredoc readings together (#5492).
-// A hook that crashes or outlives its runtime's timeout allows the command
-// (OpenCode kills it at 8 s), so every loop that can do more than linear work in
+// A hook that crashes or outlives its runtime's timeout gives no verdict of its
+// own: the runtime decides (the Kilo and OpenCode adapters set 8 s), so every loop that can do more than linear work in
 // the command's size charges this budget BEFORE it allocates or compares (one
 // linear pass over it is bounded by MAX_COMMAND_LENGTH), and past it the scan
 // stops and blocks: `alias-too-complex` inside an alias expansion,
@@ -3072,7 +3093,7 @@ function consumeHeredocBodies(str, i, tags) {
       body += line + '\n';
       if (heredocJoinsLines && !t.quoted) joinsNext = oddTrailingBackslashes(line);
     }
-    bodies.push({ body, quoted: t.quoted, seg: t.seg, fd: t.fd });
+    bodies.push({ body, quoted: t.quoted, seg: t.seg, fd: t.fd, ...(t.stripTabs && { stripTabs: true }) });
     if (!terminated) break;
   }
   return { bodies, end: i };
@@ -3090,14 +3111,17 @@ function oddTrailingBackslashes(line) {
 // the body, and the rest of that line is command text (`E cat .env)` runs `cat .env` and closes
 // the span at its `)`), so `end` is the index just past the delimiter, not past the line: the
 // caller scans on from there. A line equal to the delimiter ends a body exactly as before. When
-// a prefix line ends a body that is not the last one pending, `left` holds the tags still
-// waiting: bash reads their bodies from the line after this one, so the caller keeps them
-// pending and scans on from `end` (the rest of the prefix line) to the next newline first.
-function consumeHeredocBodiesPrefix(str, i, tags) {
+// a prefix line ends a body that is not the last one pending, `next` is the index of the first tag
+// still waiting: bash reads those bodies from the line after this one, so the caller keeps them
+// pending and scans on from `end` (the rest of the prefix line) to the next newline first. The tags
+// from `from` on are read, but one marked `done`.
+function consumeHeredocBodiesPrefix(str, i, tags, from = 0) {
   const bodies = [];
   let end = i;
-  for (let k = 0; k < tags.length; k++) {
+  for (let k = from; k < tags.length; k++) {
     const t = tags[k];
+    helperSteps++;
+    if (t.done) continue;
     let body = '';
     let terminated = false;
     while (i < str.length) {
@@ -3111,8 +3135,8 @@ function consumeHeredocBodiesPrefix(str, i, tags) {
         // A line equal to the delimiter ends as it always did, past its newline.
         const rest = line.length > lead + t.tag.length;
         if (rest) {
-          bodies.push({ body, quoted: t.quoted, seg: t.seg });
-          return { bodies, end: i + lead + t.tag.length, left: tags.slice(k + 1) };
+          bodies.push({ body, quoted: t.quoted, seg: t.seg, ...(t.stripTabs && { stripTabs: true }) });
+          return { bodies, end: i + lead + t.tag.length, next: k + 1 };
         }
         end = next;
         i = next;
@@ -3121,10 +3145,10 @@ function consumeHeredocBodiesPrefix(str, i, tags) {
       i = next;
       body += line + '\n';
     }
-    bodies.push({ body, quoted: t.quoted, seg: t.seg });
+    bodies.push({ body, quoted: t.quoted, seg: t.seg, ...(t.stripTabs && { stripTabs: true }) });
     if (!terminated) { end = i; break; }
   }
-  return { bodies, end, left: [] };
+  return { bodies, end, next: tags.length };
 }
 
 // #5523 K (heredocLinesJoined only): consumeHeredocBodies as the shell reads an unquoted
@@ -3165,7 +3189,7 @@ function consumeHeredocBodiesJoined(str, i, tags) {
       if (probe === t.tag) { terminated = true; break; }
       body += line + '\n';
     }
-    bodies.push({ body, quoted: t.quoted, seg: t.seg });
+    bodies.push({ body, quoted: t.quoted, seg: t.seg, ...(t.stripTabs && { stripTabs: true }) });
     if (!terminated) break;
   }
   return { bodies, end: i };
@@ -3504,23 +3528,40 @@ function braceCannotNameSecret(raw, reading, shell) {
   return true;
 }
 
+// The place of each operand of a command, and of the first one that is a launcher word, found once for each command.
+const OPERAND_PLACES = new WeakMap();
+function operandPlaces(cmd) {
+  let places = OPERAND_PLACES.get(cmd);
+  if (places === undefined) {
+    places = { of: new Map(), launcher: Infinity };
+    for (let k = 0; k < cmd.operands.length; k++) {
+      const w = cmd.operands[k];
+      if (!places.of.has(w)) places.of.set(w, k);
+      if (places.launcher === Infinity && isLauncherWord(w.text)) places.launcher = k;
+    }
+    helperSteps += cmd.operands.length;
+    OPERAND_PLACES.set(cmd, places);
+  }
+  return places;
+}
+
 // Whether a word past the budget (BRACE_PAST_BUDGET) may be judged as written in its segment's command `cmd`
 // (resolveCommand): only as an operand, not the command or a wrapper's operand, of a command whose operands are
 // all judged by name, so the number and order of the words it makes cannot change a verdict. A positional
 // carve-out (search tools, git pathspecs, cp/mv destinations, container `--env-file`), or a command that reads its
 // operands by position (xargs, find, watch, a shell), could: `grep -m {1..100} .env` makes `.env` a file.
 function braceWordInPlace(word, cmd) {
-  if (cmd === null || !cmd.operands.includes(word)) return false;
+  if (cmd === null) return false;
+  const places = operandPlaces(cmd);
+  const at = places.of.get(word);
+  if (at === undefined) return false;
   const { base } = cmd;
   if (SEARCH_TOOLS.has(base) || CONTAINER_RUNTIMES.has(base) || SHELL_INTERPRETERS.has(base)) return false;
   // Nor a command that launches what its operands name (`source`, a reserved word, a runner or wrapper before a
   // shell: `npx bash /dev/fd/{3..100}`), where a word made may be the fd or file the launched command reads (#5492).
   // `builtin` runs the builtin its operands name, `source` among them (`builtin . /dev/fd/{3..100}`).
   if (LAUNCHING_BASES.has(base) || base === 'builtin') return false;
-  for (const w of cmd.operands) {
-    if (w === word) break;
-    if (isLauncherWord(w.text)) return false;
-  }
+  if (places.launcher < at) return false;
   // echo and printf print their operands for whatever reads their output, a shell among them (reconstructedScript).
   return !['xargs', 'find', 'watch', 'git', 'cp', 'mv', 'echo', 'printf'].includes(base);
 }
@@ -3769,6 +3810,8 @@ function tokenize(str, reading) {
   let dollarDq = false;
   let seg = 0;
   let heredocs = [];
+  // The index in `heredocs` of the first one that no line has ended.
+  let heredocHead = 0;
   let orphanQueue = [];
   let expectTag = null;
   let unreadable = null;
@@ -3847,6 +3890,10 @@ function tokenize(str, reading) {
       let paren = false;
       if (after === '(' && raw === '{') {
         const close = findParenClose(str, wordEnd + 1, reading);
+        // A reading charges what findParenClose reads; the plain one does not, so this caller charges it.
+        const read = Math.min(close, str.length) - wordEnd;
+        if (!reading && closeByCount) chargeReader(read);
+        helperSteps += read;
         paren = close >= str.length || /^[^ \t\n;&|)]/.test(str.slice(close + 1, close + 2));
       } else if (after === '(') {
         paren = split || braceDepth > 0;
@@ -3962,18 +4009,11 @@ function tokenize(str, reading) {
   // runs, kept out of `words`. Returns the index just past the last terminator line.
   const emitHeredocBodies = (r) => {
     for (const b of r.bodies) {
-      tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg, fd: b.fd });
+      tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg, fd: b.fd, ...(b.stripTabs && { stripTabs: true }) });
       if (!b.quoted) {
         const body = funsubs === null ? b.body : funsubsAsSubstitutions(b.body, true);
         if (shellSpans || heredocLinesJoined) collectShellSpans(body, nested); else collectSubstitutions(body, nested, reading); // bash expands $( ) here
         orphanHeredocs = [];
-      }
-    }
-    // #6584: bodies a prefix line left pending are read from the line after the rest of this one.
-    if (r.left && r.left.length) {
-      for (const h of r.left) {
-        h.done = false;
-        if (!heredocs.includes(h)) heredocs.push(h);
       }
     }
     return r.end;
@@ -4129,8 +4169,12 @@ function tokenize(str, reading) {
         if (orphanQueue.length) {
           const orphans = orphanQueue;
           orphanQueue = [];
-          for (const h of orphans) h.done = true;
-          i = emitHeredocBodies(consumeBodies(str, i, orphans));
+          const r = consumeBodies(str, i, orphans);
+          // #6584: one that a prefix line left waiting stays pending, and is read after the next newline.
+          const ended = r.next ?? orphans.length;
+          for (let k = 0; k < ended; k++) orphans[k].done = true;
+          helperSteps += orphans.length;
+          i = emitHeredocBodies(r);
         }
         // #6142: bash's brace expansion sees the word without the continuation, or the body read after it.
         if (hasWord) rawEdits.push(at, i, '');
@@ -4265,10 +4309,19 @@ function tokenize(str, reading) {
       sep('\n');
       i++;
       if (heredocs.length) {
-        const pending = heredocs.filter((h) => !h.done);
-        heredocs = [];
+        const consume = heredocLinesJoined ? consumeHeredocBodiesJoined : consumeBodies;
+        // The prefix reading ends one body a line and keeps the rest waiting (#6584), so it takes the queue from its
+        // head; the other readings end every one.
+        const r = consume === consumeHeredocBodiesPrefix
+          ? consume(str, i, heredocs, heredocHead)
+          : consume(str, i, heredocs.slice(heredocHead).filter((h) => !h.done));
+        heredocHead = consume === consumeHeredocBodiesPrefix ? r.next : heredocs.length;
+        if (heredocHead >= heredocs.length) {
+          heredocs = [];
+          heredocHead = 0;
+        }
         orphanQueue = [];
-        i = emitHeredocBodies((heredocLinesJoined ? consumeHeredocBodiesJoined : consumeBodies)(str, i, pending));
+        i = emitHeredocBodies(r);
         nestedMark = nested.length;
       }
       continue;
@@ -4333,6 +4386,17 @@ function tokenize(str, reading) {
       else if (str.startsWith('<>', j)) { text = '<>'; j += 2; } // read-write: a read, and a write
       else { text = ch; j += 1; }
       if ((text === '<<' || text === '<<-') && i < arithEnd) { i = j; continue; }
+      if ((text === '<<' || text === '<<-') && !namedFd && fd !== '' && fd !== '0' && tokens.length > 0) {
+        const before = tokens[tokens.length - 1];
+        if (!HEREDOC_AFTER.has(before)) HEREDOC_AFTER.set(before, new Set());
+        HEREDOC_AFTER.get(before).add(fd);
+      }
+      // A here-document has no op token: what stands before one that is the command's stdin is marked, one time each.
+      if ((text === '<<' || text === '<<-') && !namedFd && (fd === '' || fd === '0')) {
+        for (let k = tokens.length - 1; k >= 0 && tokens[k].kind !== 'sep' && !BEFORE_HEREDOC.has(tokens[k]); k--) {
+          BEFORE_HEREDOC.add(tokens[k]);
+        }
+      }
       if ((text === '<<' || text === '<<-') && !closeByCount) {
         i = readGrammarHeredoc(str, i + 2, heredocs, seg, reading);
         continue;
@@ -6112,9 +6176,32 @@ const SHELL_KEYWORDS = new Set(['do', 'then', 'else', 'elif', '!', 'while', 'unt
 
 // `do gh api …`, `then http …`, `! gh api …`: the command word follows the shell keyword, so it is resolved again.
 function skipShellKeywords(cmd) {
+  const table = furtherReading ? FURTHER_WRAPPERS : WRAPPERS;
   let current = cmd;
-  while (SHELL_KEYWORDS.has(current.base) && current.operands.length > 0) {
-    const next = resolveCommand(current.operands);
+  for (let again = false; SHELL_KEYWORDS.has(current.base) && current.operands.length > 0; again = true) {
+    const words = current.operands;
+    // Only a wrapper between two keywords (`! env ! cat`) brings the walk here again, over words it has read.
+    if (again) chargeReader(words.length);
+    // A run of keywords is passed in place, with resolveCommand's own steps, and resolved once.
+    const pending = words.slice().reverse();
+    // How many words were left before and after the last keyword passed.
+    let before = words.length;
+    let after = words.length;
+    for (;;) {
+      const size = pending.length;
+      skipShellPrefixes(pending, []);
+      if (pending.length < 2) break;
+      const written = writtenName(pending[pending.length - 1].text);
+      const name = canonicalName(written);
+      if (!SHELL_KEYWORDS.has(name) || table.has(name)) break;
+      pending.pop();
+      before = size;
+      after = pending.length;
+    }
+    helperSteps += words.length;
+    // Where only assignments follow the last keyword, the command is that keyword's.
+    const next = resolveCommand(after === words.length ? words : words.slice(words.length - after))
+      ?? (after === words.length ? null : resolveCommand(words.slice(words.length - before)));
     if (!next) break;
     current = next;
   }
@@ -7912,13 +7999,38 @@ function copyDestinationIndices(operands) {
 // other source (`cat gen.sh | bash`, `curl … | sh`) is not knowable → [].
 const PRINTF_LINE_FORMATS = new Set(['%s\\n', '%s\\\\n']);
 const NO_FEEDS = Object.freeze({ heredocs: [], hereStrings: [] });
+
+// #7979: joins lists of fed texts, stdin texts or scripts. It keeps every entry, in order: one shell runs a text each
+// time it comes, so the same text two times can mean more than one time (`NAME+=`). A copy copies references, not
+// characters, so each entry is charged LIST_ENTRY_WORK to the reader budget before the copy; a caller that makes a new
+// string from the texts charges its characters. The reader budget so ends at MAX_SCAN_CHARACTERS / LIST_ENTRY_WORK
+// (524,288) entries, over all the lists of a command.
+const LIST_ENTRY_WORK = 16;
+function gatherTexts(lists) {
+  const out = [];
+  for (const list of lists) {
+    chargeReader(LIST_ENTRY_WORK * list.length);
+    helperSteps += list.length;
+    for (const text of list) out.push(text);
+  }
+  return out;
+}
+
+// `texts` joined by newlines, a new string, so its characters are charged to the reader budget before it is made.
+function joinTexts(texts) {
+  if (texts.length > 1) chargeReader(texts.reduce((n, text) => n + text.length + 1, 0));
+  return texts.join('\n');
+}
+
+// The texts heredoc tokens `heredocs` are read as (heredocTexts), in order.
+const heredocListTexts = (heredocs) => (heredocs.length === 0 ? [] : gatherTexts(heredocs.map(heredocTexts)));
+
 function reconstructedScripts(words, ctx, feeds = NO_FEEDS) {
   // Each reading of the command (commandReadings), the earlier first.
   const cmds = commandReadings(words);
   if (cmds.length < 2) return cmds.length ? scriptsWritten(cmds[0], ctx, feeds) : [];
-  const scripts = [];
-  for (const cmd of cmds) for (const script of scriptsWritten(cmd, ctx, feeds)) if (!scripts.includes(script)) scripts.push(script);
-  return scripts;
+  // A Set, as before #7979: a script two readings give is kept one time.
+  return [...new Set(gatherTexts(cmds.map((cmd) => scriptsWritten(cmd, ctx, feeds))))];
 }
 
 // What a bare `cat` or a `tee` prints when its stdin is a heredoc or here-string in the command text (#6182): `feeds`,
@@ -7929,8 +8041,18 @@ function catPrintedTexts(cmd, feeds) {
 }
 
 function fedTexts(feeds) {
-  const parts = [...feeds.heredocs, ...feeds.hereStrings];
-  return parts.length > 1 ? [...parts, parts.join('\n')] : parts;
+  // One text or none is no new list, so a long body that one `cat` prints costs nothing here.
+  if (feeds.heredocs.length + feeds.hereStrings.length < 2) return [...feeds.heredocs, ...feeds.hereStrings];
+  const parts = gatherTexts([feeds.heredocs, feeds.hereStrings]);
+  return gatherTexts([parts, [joinTexts(parts)]]);
+}
+
+// The two lists as one: one of them itself where the other is empty, so the commands of a group share what the group
+// is given.
+function joinedFeeds(own, given) {
+  if (own.length === 0) return given;
+  if (given.length === 0) return own;
+  return gatherTexts([own, given]);
 }
 
 // The command words of one segment's tokens: the redirect targets (`<<<` text, `> file`) are not operands of the
@@ -7949,7 +8071,12 @@ function commandWords(segTokens) {
 }
 
 // The here-string targets of one segment's tokens (`cat <<< 'text'`): the word after each `<<<` operator.
+// A segment's tokens are read once, however many commands ask for their targets (one for each find action); the list
+// given out is shared, so a caller copies it before it adds to it.
+const HERE_STRINGS = new WeakMap();
 function hereStringTargets(segTokens) {
+  const kept = HERE_STRINGS.get(segTokens);
+  if (kept !== undefined && kept.length === segTokens.length) return kept.out;
   const out = [];
   for (let k = 0; k < segTokens.length; k++) {
     const t = segTokens[k];
@@ -7957,12 +8084,19 @@ function hereStringTargets(segTokens) {
     const target = segTokens[k + 1];
     if (target && target.kind === 'word') out.push(target.text);
   }
+  helperSteps += segTokens.length;
+  HERE_STRINGS.set(segTokens, { length: segTokens.length, out });
   return out;
 }
 
 // The heredoc bodies of each segment, keyed by the `bySeg` map the scan builds, so a shell reading a pipe can reach
 // the bodies of the segment upstream of it without every scanner taking another parameter.
 const heredocBodiesBySegMap = new WeakMap();
+
+// The tokens that stand before the last here-document of their segment that is the command's stdin (stdinText).
+const BEFORE_HEREDOC = new WeakSet();
+// For another descriptor: the token right before a here-document, with the descriptors of those after it.
+const HEREDOC_AFTER = new WeakMap();
 
 // #7978: the texts that heredoc token `h` is read as, as a script or as printed text. A quoted tag delivers the body
 // as written. Else the shell that opens the heredoc delivers it one escape level down: the backslash before `$`, a
@@ -8022,10 +8156,15 @@ function reconstructedProcsubs(inner, reading, ctx) {
   const bySeg = new Map();
   const segTokens = new Map();
   const heredocsBySeg = new Map();
+  const bodiesBySeg = new Map();
+  const sepAfter = new Map();
   for (const t of tokens) {
+    if (t.kind === 'sep') sepAfter.set(t.seg, t.text);
     if (t.kind === 'heredoc') {
       if (!heredocsBySeg.has(t.seg)) heredocsBySeg.set(t.seg, []);
       heredocsBySeg.get(t.seg).push(...heredocTexts(t));
+      if (!bodiesBySeg.has(t.seg)) bodiesBySeg.set(t.seg, []);
+      bodiesBySeg.get(t.seg).push(t);
     }
     if (t.kind === 'op' || t.kind === 'word') {
       if (!segTokens.has(t.seg)) segTokens.set(t.seg, []);
@@ -8036,27 +8175,59 @@ function reconstructedProcsubs(inner, reading, ctx) {
     bySeg.get(t.seg).push(t);
   }
   const perSeg = [...bySeg.values()].map((words) => reconstructedScripts(words, ctx));
-  const scripts = [];
-  for (const alts of perSeg) for (const a of alts) scripts.push(a);
+  const lists = [...perSeg];
   const lines = perSeg.filter((alts) => alts.length).map((alts) => alts[0]);
-  if (lines.length > 1) scripts.push(lines.join('\n'));
+  if (lines.length > 1) lists.push([joinTexts(lines)]);
+  const scripts = gatherTexts(lists);
+  const firstReadings = new Map([...bySeg.keys()].map((seg, k) => [seg, perSeg[k]]));
   // Beside those, what a segment's `cat` or `tee` prints from its heredocs and here-strings (#6182:
   // `bash <(cat <<EOF …)`, `source <(cat <<< '…')`), its redirect targets dropped from its words.
+  const added = { written: new Set(scripts), scripts, again: [] };
+  const writers = [];
   for (const [seg, toks] of segTokens) {
+    const first = firstReadings.get(seg) || [];
     const feeds = { heredocs: heredocsBySeg.get(seg) || [], hereStrings: hereStringTargets(toks) };
     const cmdWords = commandWords(toks);
-    if (cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length) continue; // read above already
-    for (const a of reconstructedScripts(cmdWords, ctx, feeds)) if (!scripts.includes(a)) scripts.push(a);
+    // A segment with no redirect to drop and no here-document is read above already.
+    const readAbove = cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length;
+    const second = readAbove ? [] : gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]);
+    addPrinted(second, first, added);
+    const piped = pipedOn(seg, sepAfter, segTokens.get(seg + 1), heredocsBySeg.get(seg + 1));
+    const after = sepAfter.get(seg) === '&' ? segTokens.get(seg + 1)?.[0] : undefined;
+    writers.push({ cmdWords: pastReserved(cmdWords), feeds, bodies: bodiesBySeg.get(seg), segTokens: toks, piped, after });
   }
+  for (const text of added.again) scripts.push(text);
+  // The scripts above hold each write apart, and those of `cat` and `tee` after those of `echo` and `printf`; one more
+  // holds all of them as the reader gets them.
+  for (const text of writtenInOrder(writers)) scripts.push(text);
   return scripts;
 }
 
 // The operator connecting segment `s` to the nearest PRECEDING segment that has
 // word tokens, skipping empty grouping segments (`(echo cat .env) | bash` has an
 // empty segment between `)` and `|`). Returns { op, prevSeg }.
+// The walk back is made once for a segment, however many commands ask (one for each find action). A kept answer stays
+// correct: each caller fills `bySeg` and `sepAfter` from all the tokens before it asks, and nothing writes to them
+// after that.
+const PRECEDING_OPS = new WeakMap();
 function precedingOp(s, bySeg, sepAfter) {
+  let kept = PRECEDING_OPS.get(bySeg);
+  if (kept === undefined || kept.sepAfter !== sepAfter) {
+    kept = { sepAfter, found: new Map() };
+    PRECEDING_OPS.set(bySeg, kept);
+  }
+  let found = kept.found.get(s);
+  if (found === undefined) {
+    found = walkBack(s, bySeg, sepAfter);
+    kept.found.set(s, found);
+  }
+  return found;
+}
+
+function walkBack(s, bySeg, sepAfter) {
   let p = s - 1;
   while (p >= 0 && !(bySeg.get(p) || []).some((t) => t.kind === 'word')) p--;
+  helperSteps += s - p;
   if (p < 0) return { op: undefined, prevSeg: -1 };
   let op;
   for (let q = p; q < s; q++) {
@@ -8083,26 +8254,29 @@ function precedingOp(s, bySeg, sepAfter) {
 const PREFIX_GATE_MAX_TAGS = 16;
 function heredocPrefixLineMayExist(command) {
   const open = /(?<!<)<<(?!<)-?[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z0-9_]+)|)/g;
-  const seen = new Set();
+  const tags = new Set();
   let m;
   while ((m = open.exec(command)) !== null) {
     const tag = m[1] ?? m[2] ?? m[3];
-    if (tag === undefined || tag === '') return true;
-    if (seen.has(tag)) continue;
-    seen.add(tag);
-    // Each distinct tag costs one pass over the command and this test is not charged to the scan budget, so a
-    // command holding many distinct tags takes the budgeted pass instead (a too-complex result there is a deny).
-    if (seen.size > PREFIX_GATE_MAX_TAGS) return true;
-    let from = 0;
-    for (;;) {
-      const at = command.indexOf(tag, from);
-      if (at === -1) break;
-      from = at + 1;
-      let k = at - 1;
-      while (k >= 0 && (command[k] === ' ' || command[k] === '\t')) k--;
+    // A tag that starts with a blank cannot be told from the blanks before it, so it counts as "may exist".
+    if (tag === undefined || tag === '' || tag[0] === ' ' || tag[0] === '\t') return true;
+    tags.add(tag);
+    // The comparisons below are not charged to the scan budget, so a command holding many distinct tags takes the
+    // budgeted pass instead (a too-complex result there is a deny).
+    if (tags.size > PREFIX_GATE_MAX_TAGS) return true;
+  }
+  if (tags.size === 0) return false;
+  // One look at each line start for each tag: a line that begins with a tag, past its blanks, and goes on.
+  for (let start = 0; start !== -1;) {
+    let at = start;
+    while (command[at] === ' ' || command[at] === '\t') at++;
+    helperSteps += at - start + tags.size;
+    for (const tag of tags) {
       const after = command[at + tag.length];
-      if ((k < 0 || command[k] === '\n') && after !== undefined && after !== '\n') return true;
+      if (after !== undefined && after !== '\n' && command.startsWith(tag, at)) return true;
     }
+    const newline = command.indexOf('\n', at);
+    start = newline === -1 ? -1 : newline + 1;
   }
   return false;
 }
@@ -8317,6 +8491,7 @@ function findSecretRead(command, depth, ctx = newScanContext()) {
     separatorSize = MAX_SCAN_SEPARATORS;
     readerSpent = false;
     scanSpent = false;
+    helperSteps = 0;
     overflowedTexts = new Map();
   }
   let hit = null;
@@ -8383,7 +8558,7 @@ let budgetSize = MAX_SCAN_CHARACTERS;
 // A pass that finds the budgets spent stops at once, so the scan's total work
 // is bounded per command, not per pass: a command with no read found by then
 // is `command-too-complex`. The Kilo and OpenCode adapters run the hook under
-// an 8 s timeout and allow a command whose hook it kills, so the bound is on
+// an 8 s timeout, and a hook they stop gives no verdict, so the bound is on
 // the whole command. `budget` is for tests, which pin the boundary on a small
 // one, or lift every budget (`workBudget` too) to reach the readers; the hook passes none.
 function scanBashCommand(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS, workBudget = MAX_SCAN_WORK) {
@@ -8402,6 +8577,7 @@ function setCommandBudget(budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SC
   readerSpent = false;
   scanSpent = false;
   commandWork = 0;
+  helperSteps = 0;
   overflowedTexts = new Map();
 }
 
@@ -8645,6 +8821,7 @@ function workSpent() {
   const spent = (left) => budgetSize - left;
   return {
     scan: spent(scanBudget), reader: spent(readerSteps), separators: separatorSize - separatorSteps, exhausted: readerSpent || scanSpent,
+    helper: helperSteps,
   };
 }
 
@@ -8760,6 +8937,10 @@ let separatorSteps = MAX_SCAN_SEPARATORS;
 
 // The size separatorSteps was last set to (workSpent).
 let separatorSize = MAX_SCAN_SEPARATORS;
+
+// The characters and items looked at by the helpers that are linear, or that charge a budget only where their output
+// grows (workSpent). It is a count for the tests and limits nothing.
+let helperSteps = 0;
 
 // Charges `n` characters read to readerSteps, or throws SCAN_BUDGET_SPENT,
 // charging nothing, when that is more than is left.
@@ -9169,7 +9350,7 @@ let homeMaySet = false;
 // command an eval, source or `.` re-reads (`eval 'export GREP_O*'; grep .env`), else null.
 function setsParsingWords(heads, bySeg, maxSeg, rereadText) {
   if (rereadText !== null && (namesParsingVar(rereadText) || ALIAS_RE.test(rereadText.replace(/["'\\]/g, ''))
-    || ALLEXPORT_RE.test(rereadText.replace(/["'\\]/g, '')))) return true;
+    || allexportIn(rereadText.replace(/["'\\]/g, '')))) return true;
   for (let s = 0; s <= maxSeg; s++) {
     const head = heads[s];
     if (head === null) continue;
@@ -9184,11 +9365,67 @@ function setsParsingWords(heads, bySeg, maxSeg, rereadText) {
   return false;
 }
 
+// Whether `text` is one word of option letters with `letter` among them, led by one of `signs`.
+function isOptionCluster(text, signs, letter) {
+  if (text.length < 2 || !signs.includes(text[0])) return false;
+  let held = false;
+  let at = 1;
+  for (; at < text.length; at++) {
+    const code = text.charCodeAt(at) | 32;
+    if (code < 97 || code > 122) break;
+    if (text[at] === letter) held = true;
+  }
+  helperSteps += at;
+  return held && at === text.length;
+}
+
+const WORD_PATH_CHAR = /[\w./-]/;
+
 // `set -a` / `set -o allexport` exports every variable set after it, so a parsing variable `read` or a glob sets
 // reaches the tool: withdrawn outright (any `a` in a short-option cluster, either sign, or `-o a…`).
-const ALLEXPORT_RE = /(?<![\w./-])set\s+(?:[^;&|\n]*\s)?(?:[-+][A-Za-z]*a[A-Za-z]*|[-+]o\s+a\w*)(?![\w./-])/;
+// Whether `set` with `-a` or `-o a…` stands in `text`, a command that is read again: `set`, not part of a longer word,
+// then on the same command (no `;`, `&`, `|` or newline between) such an option word. One pass over the text.
+function allexportIn(text) {
+  const space = (at) => /\s/.test(text[at]);
+  // Whether the option starts at `q`.
+  const optionAt = (q) => {
+    if (text[q] !== '-' && text[q] !== '+') return false;
+    let at = q + 1;
+    let held = false;
+    for (; /^[A-Za-z]$/.test(text[at] ?? ''); at++) if (text[at] === 'a') held = true;
+    helperSteps += at - q;
+    if (held && !WORD_PATH_CHAR.test(text[at] ?? '')) return true;
+    if (text[q + 1] !== 'o' || q + 2 >= text.length || !space(q + 2)) return false;
+    let value = q + 2;
+    while (value < text.length && space(value)) value++;
+    if (text[value] !== 'a') return false;
+    let end = value + 1;
+    while (/^\w$/.test(text[end] ?? '')) end++;
+    helperSteps += end - q;
+    return !WORD_PATH_CHAR.test(text[end] ?? '');
+  };
+  // `open`: a `set` earlier whose command still goes on before the blank in front of the word at `q`.
+  let open = false;
+  // Where the run of blanks in front of `q` starts.
+  let blanks = -1;
+  for (let q = 1; q < text.length; q++) {
+    helperSteps++;
+    if (!space(q - 1)) {
+      blanks = -1;
+      if (';&|'.includes(text[q - 1])) open = false;
+      continue;
+    }
+    if (blanks === -1) blanks = q - 1;
+    const first = !space(q) && blanks >= 3 && text.startsWith('set', blanks - 3)
+      && !(blanks > 3 && WORD_PATH_CHAR.test(text[blanks - 4]));
+    if ((open || first) && optionAt(q)) return true;
+    if (text[q - 1] === '\n') open = false;
+    if (first) open = true;
+  }
+  return false;
+}
 function setsAllexport(operands) {
-  return operands.some((w, k) => /^[-+][A-Za-z]*a[A-Za-z]*$/.test(w.text)
+  return operands.some((w, k) => isOptionCluster(w.text, '-+', 'a')
     || (/^[-+]o$/.test(w.text) && k + 1 < operands.length && operands[k + 1].text.startsWith('a')));
 }
 
@@ -10145,12 +10382,8 @@ function startupFileRead(cmd, base, sources, heredocs, hereStrings, s, bySeg, se
 // The scripts on a stdin-mode shell's stdin, or `source /dev/stdin`'s: heredoc bodies, here-strings, and what a
 // piped echo/printf source writes; past a filter stage, every stage back to the producer fails closed (#5492).
 function scanShellStdin(heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx) {
-  for (const text of heredocs.flatMap(heredocTexts)) {
+  for (const text of gatherTexts([...heredocs.map(heredocTexts), hereStrings])) {
     const hit = findSecretReadWithDefaults(text, depth + 1, ctx);
-    if (hit) return hit;
-  }
-  for (const hs of hereStrings) {
-    const hit = findSecretReadWithDefaults(hs, depth + 1, ctx);
     if (hit) return hit;
   }
   const stages = pipeStages(s, bySeg, sepAfter, ctx, true);
@@ -10175,12 +10408,191 @@ function pipedScripts(s, bySeg, sepAfter, ctx) {
 // `cat` or a `tee` (#6182).
 function stageScripts(stages, ctx) {
   const scripts = [];
+  // As before #7979, what the second reading of a stage adds is added one time (addPrinted).
+  const written = new Set();
+  const again = [];
   for (const { words, cmdWords, feeds } of stages) {
-    for (const script of reconstructedScripts(words, ctx)) scripts.push(script);
+    const first = gatherTexts([reconstructedScripts(words, ctx)]);
+    for (const text of first) {
+      written.add(text);
+      scripts.push(text);
+    }
     if (cmdWords.length === words.length && !feeds.heredocs.length && !feeds.hereStrings.length) continue; // read above already
-    for (const script of reconstructedScripts(cmdWords, ctx, feeds)) if (!scripts.includes(script)) scripts.push(script);
+    addPrinted(gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]), first, { written, scripts, again });
   }
+  for (const text of again) scripts.push(text);
+  // The stages come nearest first, so the written order is the reverse.
+  for (const text of writtenInOrder([...stages].reverse())) scripts.push(text);
   return scripts;
+}
+
+// The scripts of what `writers`, one segment or stage each and in written order, are read to give to their reader, each
+// made of two writes or more. A writer whose output goes into the next command of a pipe (`piped`) or to another place
+// writes none of it. A writer to standard error may still reach the reader, and one whose input is not known may write
+// nothing, so both texts are given, with and without such writers. These forms, for example, are not read in order and
+// belong to #7977: a group with its own redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run;
+// a loop body, which is read once; a chain of pipes without a group; `exec` redirects; `printf %d`; `cat -n`;
+// `builtin echo`. The characters of each text are charged before the string is made.
+function writtenInOrder(writers) {
+  const all = [];
+  const kept = [];
+  helperSteps += writers.length;
+  for (const { cmdWords, feeds, bodies, segTokens = [], piped = false, after } of writers) {
+    if (piped || stdoutGoes(segTokens) === 'away') continue;
+    const input = { known: true };
+    const text = writerBytes(cmdWords, feeds, segTokens, bodies, input);
+    if (!text) continue;
+    all.push(text);
+    if (input.known && !goesToStderr(segTokens, after)) kept.push(text);
+  }
+  const texts = [];
+  for (const parts of kept.length < all.length ? [all, kept] : [all]) {
+    if (parts.length < 2) continue;
+    chargeReader(parts.reduce((n, part) => n + part.length, 0));
+    texts.push(parts.join(''));
+  }
+  return texts;
+}
+
+// Whether the last redirect of the segment's stdout names standard error. `>& 2` is split at its `&`: the segment ends
+// with `>` and `after` is the first token of the next one. writtenInOrder reads the text with such a writer too, so a
+// wrong answer here (`2>&1 >&2`, a group with `2>&1`) can only add a script.
+function goesToStderr(segTokens, after) {
+  let last = -1;
+  for (let k = 0; k < segTokens.length; k++) {
+    const t = segTokens[k];
+    if (t.kind === 'op' && !t.read && STDOUT_REDIRECT_RE.test(t.text)) last = k;
+  }
+  if (last < 0) return false;
+  const { text } = segTokens[last];
+  if (/^1?>&2-?$/.test(text)) return true;
+  const target = segTokens[last + 1];
+  if (target === undefined) return /^1?>$/.test(text) && after?.text === '2';
+  return target.text === '/dev/stderr' || target.text === '/dev/fd/2';
+}
+
+// What an `echo`, `printf`, `cat` or `tee` is read to write, or null. `echo` and a here-string end with a line break,
+// `printf` only where its format has one, and `\c` ends the output of `echo -e` with none.
+function writerBytes(cmdWords, feeds, segTokens, bodies, input) {
+  const [cmd] = commandReadings(cmdWords);
+  if (cmd === undefined) return null;
+  if (cmd.base === 'cat' || cmd.base === 'tee') {
+    if (cmd.base === 'cat' && catReadsFilesOnly(cmd.operands)) return null;
+    return stdinText(segTokens, bodies, feeds, input);
+  }
+  if (cmd.base !== 'echo' && cmd.base !== 'printf') return null;
+  const texts = writtenBy(cmd);
+  if (texts === null) return null;
+  if (cmd.base === 'echo') {
+    let start = 0;
+    let escapes = false;
+    for (; start < cmd.operands.length && /^-[neE]+$/.test(cmd.operands[start].text); start++) {
+      const flags = cmd.operands[start].text;
+      if (flags.includes('e') || flags.includes('E')) escapes = flags.lastIndexOf('e') > flags.lastIndexOf('E');
+    }
+    if (escapes) {
+      const ended = printfEscapes(cmd.operands.slice(start).map((w) => w.text).join(' '), 'echo');
+      if (ended.stop) return ended.text.replaceAll('\0', ' ');
+    }
+  }
+  const text = texts[0].replaceAll('\0', ' ');
+  return cmd.base === 'echo' && !hasEchoNoNewline(cmd.operands) ? `${text}\n` : text;
+}
+
+// The text a `cat` or `tee` reads on its stdin, or null where it reads a file or nothing. Of the redirects of file
+// descriptor 0 the last one counts: a here-string, a here-document (`bodies`, its tokens), a file or a copy of another
+// descriptor. `<&0` and a file that is stdin keep the input found before. With none of its own, or one that is not
+// known (`input.known` is then false), the command is read as given `feeds` (anyFeed).
+const STDIN_REDIRECT_RE = /^0?(?:<<<|<>|<|<&[\d-]*)$/;
+const KEEPS_STDIN_RE = /^\/dev\/(?:stdin|fd\/0)$/;
+function stdinText(segTokens, bodies = [], feeds, input) {
+  let last = -1;
+  for (let k = 0; k < segTokens.length; k++) {
+    const t = segTokens[k];
+    if (t.kind !== 'op' || t.namedFd || !STDIN_REDIRECT_RE.test(t.text)) continue;
+    if (/^0?<&0-?$/.test(t.text) || (/^0?<>?$/.test(t.text) && KEEPS_STDIN_RE.test(segTokens[k + 1]?.text))) continue;
+    last = k;
+  }
+  let body = null;
+  for (const h of bodies) if (!h.fd || h.fd === '0') body = h; // one kind of heredoc token has no `fd`
+  helperSteps += segTokens.length + bodies.length;
+  if (body !== null && (last < 0 || BEFORE_HEREDOC.has(segTokens[last]))) return deliveredBody(body);
+  if (last < 0) return anyFeed(feeds);
+  const { text } = segTokens[last];
+  const target = segTokens[last + 1];
+  if (text.endsWith('<<<')) return target?.kind === 'word' ? `${target.text}\n` : null;
+  const copy = /^0?<&(\d+)-?$/.exec(text);
+  if (copy) return descriptorText(copy[1], segTokens, last, bodies, feeds, input);
+  if (text.includes('<&')) return null; // `<&-` closes stdin
+  // `<& 3` and `<&$n` are split at the `&`, and an expansion may name stdin: not known.
+  if (target?.kind !== 'word' || expands(target)) return unknownInput(feeds, input);
+  const named = /^\/dev\/fd\/(\d+)$/.exec(target.text);
+  return named ? descriptorText(named[1], segTokens, last, bodies, feeds, input) : null;
+}
+
+function unknownInput(feeds, input) {
+  input.known = false;
+  return anyFeed(feeds);
+}
+
+// What descriptor `n` holds at token `at`, where a redirect of the same command gave it; else unknownInput.
+function descriptorText(n, segTokens, at, bodies, feeds, input) {
+  const redirect = new RegExp(`^${n}[<>]`);
+  for (let k = at - 1; k >= 0; k--) {
+    const t = segTokens[k];
+    if (t.kind !== 'op' || !redirect.test(t.text)) continue;
+    const target = segTokens[k + 1];
+    if (target?.kind !== 'word' || expands(target)) break;
+    if (t.text === `${n}<<<`) {
+      // A here-document of the same descriptor after it is the last one.
+      if (segTokens.slice(k + 1, at).some((u) => HEREDOC_AFTER.get(u)?.has(n))) break;
+      return `${target.text}\n`;
+    }
+    if ((t.text === `${n}<` || t.text === `${n}<>`) && !target.text.startsWith('/dev/')) return null; // a file
+    break;
+  }
+  const body = bodies.findLast((h) => h.fd === n);
+  return body === undefined ? unknownInput(feeds, input) : deliveredBody(body);
+}
+
+// The last here-string, or else the last here-document, that the command or a group around it is given, or null.
+function anyFeed({ hereStrings, heredocs }) {
+  if (hereStrings.length > 0) return `${hereStrings[hereStrings.length - 1]}\n`;
+  return heredocs.length > 0 ? heredocs[heredocs.length - 1] : null;
+}
+
+// The body of heredoc token `h` as the command reads it (heredocTexts has it last); `<<-` removes the leading tabs.
+function deliveredBody(h) {
+  const read = heredocTexts(h);
+  const text = read[read.length - 1];
+  if (!h.stripTabs) return text;
+  chargeReader(text.length);
+  return text.replace(/^\t+/gm, '');
+}
+
+// Whether what segment `seg` writes goes into the next command and not on to the reader of the whole list: a pipe
+// follows it, and the command after the pipe is not one that passes its stdin on.
+function pipedOn(seg, sepAfter, nextTokens = [], nextBodies = []) {
+  const sep = sepAfter.get(seg);
+  if (sep !== '|' && sep !== '|&') return false;
+  return nextBodies.length > 0 || hereStringTargets(nextTokens).length > 0 || !passesStdinOn(commandWords(nextTokens));
+}
+
+// Adds what a `cat` or `tee` prints for one segment or stage, whose first reading gave `first`. A text not written
+// before goes to `scripts`, one time. A text that another segment or stage wrote already is one more run of it
+// (`NAME+=`): it goes to `again`, which the caller adds after all the other scripts, so no script before it changes.
+// The scripts of writtenInOrder hold the repeats too; `again` helps where such a script lacks a writer or holds one
+// that does not run.
+function addPrinted(texts, first, { written, scripts, again }) {
+  const own = new Set(first);
+  for (const text of texts) {
+    if (!written.has(text)) {
+      written.add(text);
+      scripts.push(text);
+    } else if (!own.has(text)) {
+      again.push(text);
+    }
+  }
 }
 
 // The word tokens of the stages piped into segment `s`, as pipeStages finds them through filter stages (#5492);
@@ -10211,7 +10623,7 @@ function pipeStages(s, bySeg, sepAfter, ctx, throughFilters = false) {
     const seg = bySeg.get(segIdx) || [];
     const all = seg.filter((t) => t.kind === 'word');
     const words = inner ? pastReserved(all) : all;
-    const heredocs = ((bodies && bodies.get(segIdx)) || []).flatMap(heredocTexts);
+    const heredocs = heredocListTexts((bodies && bodies.get(segIdx)) || []);
     if (ctx.pipeSourcesRead.has(seg)) {
       let bytes = 0;
       for (const w of words) bytes += w.text.length;
@@ -10222,7 +10634,10 @@ function pipeStages(s, bySeg, sepAfter, ctx, throughFilters = false) {
     }
     const cmdWords = inner ? pastReserved(commandWords(seg)) : commandWords(seg);
     const moved = fdMoved(seg, (bodies && bodies.get(segIdx)) || []);
-    const stage = { words, cmdWords, feeds: { heredocs, hereStrings: hereStringTargets(seg), moved }, filtered };
+    const piped = pipedOn(segIdx, sepAfter, bySeg.get(segIdx + 1), bodies && bodies.get(segIdx + 1));
+    const feeds = { heredocs, hereStrings: hereStringTargets(seg), moved };
+    const after = sepAfter.get(segIdx) === '&' ? bySeg.get(segIdx + 1)?.[0] : undefined;
+    const stage = { words, cmdWords, segTokens: seg, after, bodies: bodies && bodies.get(segIdx), piped, feeds, filtered };
     stages.push(stage);
     return stage;
   };
@@ -10279,8 +10694,8 @@ function pipeStages(s, bySeg, sepAfter, ctx, throughFilters = false) {
       const fed = groupFeeds(group.close, at, bySeg, bodies, ctx);
       const isFed = fed.heredocs.length > 0 || fed.hereStrings.length > 0;
       for (const stage of isFed ? inner : []) {
-        stage.feeds = { heredocs: [...stage.feeds.heredocs, ...fed.heredocs], hereStrings: [...stage.feeds.hereStrings, ...fed.hereStrings],
-          moved: stage.feeds.moved || fed.fdMoved };
+        stage.feeds = { heredocs: joinedFeeds(stage.feeds.heredocs, fed.heredocs),
+          hereStrings: joinedFeeds(stage.feeds.hereStrings, fed.hereStrings), moved: stage.feeds.moved || fed.fdMoved };
       }
       if (group.start === -1 || !throughFilters || (isFed && !fed.fdMoved)) return stages;
       if (fed.fdMoved) {
@@ -10320,8 +10735,8 @@ function pipeStages(s, bySeg, sepAfter, ctx, throughFilters = false) {
       const fed = groupFeeds(prevSeg - 1, prevSeg + 1, bySeg, bodies, ctx);
       const isFed = fed.heredocs.length > 0 || fed.hereStrings.length > 0;
       for (const stage of isFed ? inner : []) {
-        stage.feeds = { heredocs: [...stage.feeds.heredocs, ...fed.heredocs], hereStrings: [...stage.feeds.hereStrings, ...fed.hereStrings],
-          moved: stage.feeds.moved || fed.fdMoved };
+        stage.feeds = { heredocs: joinedFeeds(stage.feeds.heredocs, fed.heredocs),
+          hereStrings: joinedFeeds(stage.feeds.hereStrings, fed.hereStrings), moved: stage.feeds.moved || fed.fdMoved };
       }
       if (opener === -1) return stages;
       filtered = true;
@@ -10381,16 +10796,20 @@ function opensGroup(text, segTokens) {
 // redirected there, or one is given on another fd than 0 (`3<<< x`), which may keep the pipe readable.
 const STDIN_FEED_RE = /^0?<<<$/;
 function groupFeeds(close, at, bySeg, bodies, ctx) {
-  const feeds = { heredocs: [], hereStrings: [], fdMoved: false };
+  let moved = false;
+  const heredocs = [];
+  const hereStrings = [];
   for (let g = close + 1; g < at; g++) {
     const seg = bySeg.get(g) || [];
-    if (fdMoved(seg, (bodies && bodies.get(g)) || [])) feeds.fdMoved = true;
-    for (const h of (bodies && bodies.get(g)) || []) feeds.heredocs.push(...heredocTexts(h));
-    for (const text of hereStringTargets(seg)) feeds.hereStrings.push(text);
+    if (fdMoved(seg, (bodies && bodies.get(g)) || [])) moved = true;
+    for (const h of (bodies && bodies.get(g)) || []) heredocs.push(heredocTexts(h));
+    hereStrings.push(hereStringTargets(seg));
     charge(ctx, TOKEN_WORK * seg.length + 1);
   }
+  const feeds = { heredocs: gatherTexts(heredocs), hereStrings: gatherTexts(hereStrings), fdMoved: moved };
   let bytes = 0;
-  for (const text of [...feeds.heredocs, ...feeds.hereStrings]) bytes += text.length;
+  for (const text of feeds.heredocs) bytes += text.length;
+  for (const text of feeds.hereStrings) bytes += text.length;
   charge(ctx, TOKEN_WORK * bytes);
   return feeds;
 }
@@ -10549,7 +10968,7 @@ function catReadsFilesOnly(operands) {
 // here-strings mention, a `/` read as a break too (`sed 's/x/cat .env/'`), charged its words and eight times its
 // bytes first.
 function mentionInStage({ words, feeds }, ctx) {
-  const fed = [...feeds.heredocs, ...feeds.hereStrings];
+  const fed = gatherTexts([feeds.heredocs, feeds.hereStrings]);
   let bytes = 0;
   for (const w of words) bytes += w.text.length;
   for (const text of fed) bytes += text.length;
@@ -10694,7 +11113,7 @@ function scanXargsSub(resolvedSub, operands, { subIdx, argFile, replaceStr, deli
       // fewer, so it ends. The words xargs adds are ones the guard does not see, so a search tool in it keeps no
       // carve-out, and one that ends in wrappers or another xargs has a command, theirs (`xargs xargs -a list`).
       // Scanned once, plainly: the words are quoted, so the readings would only repeat it.
-      const stdin = argFile !== null && subLaunches ? [...heredocs.flatMap(heredocTexts), ...hereStrings].map((text) => `<<< ${shellQuote(text)}`) : [];
+      const stdin = argFile !== null && subLaunches ? gatherTexts([...heredocs.map(heredocTexts), hereStrings]).map((text) => `<<< ${shellQuote(text)}`) : [];
       const added = resolvedSub === null || subBase === 'xargs' ? ['"$@"'] : [];
       const text = [...operands.slice(subIdx).map((w) => shellQuote(w.text)), ...added, ...stdin].join(' ');
       charge(ctx, text.length);
@@ -10755,14 +11174,15 @@ function xargsStdinRead(operands, { subIdx, argFile, replaceStr, delimiter }, su
   // With `-a`, stdin is the sub-command's, not xargs's: the arg file is judged below (#6282).
   if (argFile === null) {
     // A here-string feeds xargs its text as stdin (`xargs cat <<< .env`, #6433): each word of it is a candidate.
-    const hereWords = hereStringTargets(bySeg.get(s) || []).flatMap((text) => splitOutsideParams(text)).map((text) => ({ text }));
+    const hereTexts = gatherTexts([hereStringTargets(bySeg.get(s) || [])]);
+    const hereWords = hereTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text }));
     if (hereWords.length) {
       const hit = judgeStdinWords(hereWords);
       if (hit) return hit;
     }
     // A heredoc is stdin the same way: its body's words are the names xargs reads.
-    const bodyWords = ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || [])
-      .flatMap(heredocTexts).flatMap((body) => splitOutsideParams(body)).map((text) => ({ text }));
+    const bodyWords = gatherTexts(((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).map(heredocTexts))
+      .flatMap((body) => splitOutsideParams(body)).map((text) => ({ text }));
     if (bodyWords.length) {
       const hit = judgeStdinWords(bodyWords);
       if (hit) return hit;
@@ -10837,7 +11257,7 @@ function xargsStagesRead(operands, subIdx, replaceStr, { resolvedSub, subBase, s
   // The here-string or heredoc xargs reads its words from (#6433, above) is read again as an echo of its words
   // (#5492), for what the words alone do not show: `dd`'s `if=`, the fail-closed mention below, and the escapes an
   // echo decodes. Without `-a` only; with it, the shell above was given them instead.
-  for (const text of [...heredocs.flatMap(heredocTexts), ...hereStrings]) {
+  for (const text of gatherTexts([...heredocs.map(heredocTexts), hereStrings])) {
     charge(ctx, text.length * TOKEN_WORK);
     sources.push([{ text: 'echo' }, ...splitOutsideParams(text).map((t) => ({ text: t }))]);
   }
@@ -10916,7 +11336,6 @@ function npmCallScripts(operands, ctx) {
 // its own.
 const PNPM_RUNNERS = new Set(['pnpm', 'pnpx', 'pnx']);
 const YARN_RUNNERS = new Set(['yarn']);
-const PNPM_SHELL_MODE_RE = /^-[a-zA-Z]*c[a-zA-Z]*$/;
 function packageRunnerScripts(base, operands) {
   const texts = operands.map((w) => w.text);
   let from;
@@ -10924,7 +11343,7 @@ function packageRunnerScripts(base, operands) {
     from = texts.indexOf('exec');
     if (from === -1) return [];
   } else {
-    if (!texts.some((t) => t === '--shell-mode' || PNPM_SHELL_MODE_RE.test(t))) return [];
+    if (!texts.some((t) => t === '--shell-mode' || isOptionCluster(t, '-', 'c'))) return [];
     from = base.startsWith('pnpm') ? texts.findIndex((t) => t === 'exec' || t === 'dlx') : -1;
   }
   const rest = texts.slice(from + 1).filter((t) => !t.startsWith('-'));
@@ -11482,9 +11901,9 @@ function findXargsFedText(s, bySeg, sepAfter) {
 // null. Each token walked is charged to the reader budget.
 function segmentFedText(s, bySeg) {
   chargeReader((bySeg.get(s) || []).length);
-  const heredocs = ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).flatMap(heredocTexts);
-  const parts = [...heredocs, ...hereStringTargets(bySeg.get(s) || [])];
-  return parts.length > 0 ? parts.join('\n') : null;
+  const bodies = (heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || [];
+  const parts = gatherTexts([...bodies.map(heredocTexts), hereStringTargets(bySeg.get(s) || [])]);
+  return parts.length > 0 ? joinTexts(parts) : null;
 }
 
 // The block for a word xargs reads from the text xargsFedText finds, read as
@@ -11507,9 +11926,9 @@ function ownFeedWords(s, bySeg) {
   if (!found) ownFeedWordsBySegMap.set(bySeg, (found = new Map()));
   if (!found.has(s)) {
     found.set(s, {
-      hereWords: hereStringTargets(bySeg.get(s) || []).flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
-      bodyWords: ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || [])
-        .flatMap(heredocTexts).flatMap((body) => splitOutsideParams(body)).map((text) => ({ text })),
+      hereWords: gatherTexts([hereStringTargets(bySeg.get(s) || [])]).flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+      bodyWords: gatherTexts(((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).map(heredocTexts))
+        .flatMap((body) => splitOutsideParams(body)).map((text) => ({ text })),
     });
   }
   return found.get(s);
@@ -11846,7 +12265,7 @@ function compoundOutput(range, ctx) {
   let result = mergedStdin(outs) || NO_TEXTS;
   if (result.unseen === null) {
     const joins = sequenceJoins(range, ctx, staged);
-    if (joins !== null) result = { texts: [...result.texts, ...joins.texts], unseen: null, unjoined: joins.unjoined || result.unjoined };
+    if (joins !== null) result = { texts: gatherTexts([result.texts, joins.texts]), unseen: null, unjoined: joins.unjoined || result.unjoined };
   }
   ctx.compoundOut.set(range, result);
   return result;
@@ -11946,7 +12365,8 @@ function sequenceJoins(range, ctx, staged) {
   if (inner) return { texts: [], unjoined: ctx.sepAfter.get(inner.to) || '{ }' };
   const choices = pieces.map(({ seg, texts }) => {
     const ends = echoEndsLine(stageCommandWords(seg, ctx));
-    return [...new Set(texts)].map((text) => (ends ? `${text}\n` : text));
+    // A Set, as before #7979: a choice is a text, and equal texts are one choice.
+    return [...new Set(gatherTexts([texts]))].map((text) => (ends ? `${text}\n` : text));
   });
   let count = 1;
   for (const c of choices) {
@@ -11955,9 +12375,39 @@ function sequenceJoins(range, ctx, staged) {
   }
   // Charged before any text is built: every choice is joined twice.
   chargeScan(2 * count * choices.reduce((n, c) => n + Math.max(...c.map((text) => text.length)) + 1, 0));
-  let combos = [[]];
-  for (const c of choices) combos = combos.flatMap((combo) => c.map((text) => [...combo, text]));
-  return { texts: combos.flatMap((combo) => [combo.join(''), combo.join('\n')]), unjoined: null };
+  const bare = joinChoices(choices, '');
+  const lined = joinChoices(choices, '\n');
+  return { texts: bare.flatMap((text, k) => [text, lined[k]]), unjoined: null };
+}
+
+// One string for every choice of one text from each of `choices`, joined by `sep`, the first one's choice changing
+// last. A run of pieces with one choice is joined one time and added as one piece, so the strings are made as the
+// pieces come, with no copy of a list of pieces for each choice. A caller charges the characters before the call.
+function joinChoices(choices, sep) {
+  let made = [''];
+  let started = false;
+  let run = [];
+  const add = (texts) => {
+    made = made.flatMap((head) => texts.map((text) => (started ? `${head}${sep}${text}` : text)));
+    started = true;
+    helperSteps += made.length;
+  };
+  const addRun = () => {
+    if (run.length === 0) return;
+    helperSteps += run.length;
+    add([run.join(sep)]);
+    run = [];
+  };
+  for (const c of choices) {
+    if (c.length === 1) {
+      run.push(c[0]);
+      continue;
+    }
+    addRun();
+    add(c);
+  }
+  addRun();
+  return made;
 }
 
 // Where a stage's stdout redirects send it: null for none, 'away' when every one goes to a known other place, 'unsure'
@@ -12151,7 +12601,7 @@ function mergedStdin(stdins) {
   if (given.length === 0) return null;
   if (given.length === 1) return given[0];
   return given.find((stdin) => stdin.unseen !== null) || {
-    texts: given.flatMap((stdin) => stdin.texts), unseen: null, unjoined: (given.find((stdin) => stdin.unjoined) || {}).unjoined,
+    texts: gatherTexts(given.map((stdin) => stdin.texts)), unseen: null, unjoined: (given.find((stdin) => stdin.unjoined) || {}).unjoined,
   };
 }
 
@@ -12858,7 +13308,7 @@ function spanText(body, variant) {
   const printed = plain ? printedInOrder(all, variant) : null;
   // A `{…}` a printer has unquoted is expanded before it prints; one it has quoted is printed, and stays literal.
   const braces = tokens.some((t) => t.braced);
-  if (printed !== null) return { text: printed.replaceAll('\0', '').replace(/\n+$/, ''), braces };
+  if (printed !== null) return { text: withoutFinalNewlines(printed.replaceAll('\0', '')), braces };
   for (const cmd of cmds) {
     for (const w of cmd.operands) {
       const named = operandSecretMatch(w.text);
@@ -12866,6 +13316,14 @@ function spanText(body, variant) {
     }
   }
   return null;
+}
+
+// `text` without the newlines at its end, by one look from the end: a pattern anchored at the end is tried again from
+// each newline of a run that other text follows.
+function withoutFinalNewlines(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') end--;
+  return text.slice(0, end);
 }
 
 // `text` written where the span stood so that the shell reads it as bash reads the span. Unquoted text is split at
@@ -12882,7 +13340,7 @@ function asWritten(text, context, braces) {
   // #7978: the second fill does not know the quotes around a span, so its one word has no quote and no escape: every
   // character that could end the word or a quote is written as `_`. The word stays one word in `bash -c '…'` too, and a
   // name at its end stays. The first fill has the value as it is.
-  if (context === 'word') return text.replace(/\n+$/, '').replace(/[^\w./@:=,%+-]/g, '_');
+  if (context === 'word') return withoutFinalNewlines(text).replace(/[^\w./@:=,%+-]/g, '_');
   // An escaped newline disappears in the shell, so a value with a blank is quoted.
   return /[ \t\n]/.test(text) ? `'${text.replaceAll("'", "'\\''")}'` : text.replace(/[^\w./@:=,%+-]/g, '\\$&');
 }
@@ -12906,15 +13364,14 @@ const occurrences = (operands, replaceStr) => operands.reduce((n, w) => n + w.te
 // and its own here-strings and heredocs write, an expansion in them as written, split as xargs may split them.
 function xargsFilledRead(base, subOperands, replaceStr, delimiter, s, bySeg, sepAfter, ctx) {
   if (!readsByForm(base) || replaceStr === '') return null;
-  const texts = [...(resolvedStdin(xargsStdinFrom) || NO_STDIN).texts, ...hereStringTargets(bySeg.get(s) || []),
-    ...((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).flatMap(heredocTexts)];
-  for (const words of pipeSources(s, bySeg, sepAfter, ctx)) {
-    for (const written of reconstructedScripts(words, ctx, STAGE_OF.get(words).feeds)) texts.push(written);
-  }
+  const lists = [(resolvedStdin(xargsStdinFrom) || NO_STDIN).texts, hereStringTargets(bySeg.get(s) || []),
+    ...((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).map(heredocTexts)];
+  for (const words of pipeSources(s, bySeg, sepAfter, ctx)) lists.push(reconstructedScripts(words, ctx, STAGE_OF.get(words).feeds));
   const split = delimiter === null ? null : xargsDelimiter(delimiter);
   const size = subOperands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0);
   const times = replaceStr === null ? 0 : occurrences(subOperands, replaceStr);
-  for (const text of new Set(texts)) {
+  // A Set, as before #7979: each text is filled one time.
+  for (const text of new Set(gatherTexts(lists))) {
     const words = xargsStdinWords([text], split);
     if (replaceStr === null) {
       chargeScan(size + XARGS_WORD_WORK * words.length);
@@ -13138,7 +13595,7 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading, ctx, her
   }
   if (!rescan || !rescans) return null;
   // The launcher's stdin goes with the words it launches (#5492): a heredoc body as a here-string.
-  const stdin = [...heredocs.flatMap(heredocTexts), ...hereStrings].map((text) => `<<< ${shellQuote(text)}`);
+  const stdin = gatherTexts([...heredocs.map(heredocTexts), hereStrings]).map((text) => `<<< ${shellQuote(text)}`);
   return rescanCommand([...words.map((w) => shellQuote(w.text)), ...stdin].join(' '), depth, ctx);
 }
 
@@ -13239,6 +13696,9 @@ function parallelDerivedWords(text) {
   out.push(word);
   while (word.lastIndexOf('.') > 0) {
     word = word.slice(0, word.lastIndexOf('.'));
+    // Each word made is read again, so the words together grow with the square of the dots.
+    chargeReader(word.length + 1);
+    helperSteps += word.length + 1;
     out.push(word);
   }
   return out;
@@ -13278,7 +13738,6 @@ function scanParallel(operands, s, bySeg, sepAfter, depth, reading, ctx) {
   // What parallel reads on stdin: piped operands, a here-string, a heredoc body.
   const hereTexts = hereStringTargets(bySeg.get(s) || []);
   const bodies = (heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || [];
-  const bodyTexts = bodies.flatMap(heredocTexts);
   const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
   const piped = (op === '|' || op === '|&') && prevSeg >= 0;
   const prevCmd = piped ? resolveCommand((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word')) : null;
@@ -13302,8 +13761,8 @@ function scanParallel(operands, s, bySeg, sepAfter, depth, reading, ctx) {
   // With `--pipe` stdin is the command's data, not names it is given.
   if (dataMode) return null;
   const stdinWords = [
-    ...hereTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
-    ...bodyTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+    ...gatherTexts([hereTexts]).flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+    ...gatherTexts(bodies.map(heredocTexts)).flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
     ...(prevCmd ? prevCmd.operands : []),
   ];
   const stdinHit = judge(stdinWords);
@@ -13561,12 +14020,12 @@ function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget
 // Runs `run` and then gives the command's budgets back as they were.
 function keepingBudgets(run) {
   const size = [budgetSize, separatorSize, workLimit, overflowedTexts];
-  const left = [scanBudget, readerSteps, separatorSteps, readerSpent, scanSpent, commandWork];
+  const left = [scanBudget, readerSteps, separatorSteps, readerSpent, scanSpent, commandWork, helperSteps];
   try {
     return run();
   } finally {
     [budgetSize, separatorSize, workLimit, overflowedTexts] = size;
-    [scanBudget, readerSteps, separatorSteps, readerSpent, scanSpent, commandWork] = left;
+    [scanBudget, readerSteps, separatorSteps, readerSpent, scanSpent, commandWork, helperSteps] = left;
   }
 }
 
@@ -13862,6 +14321,8 @@ function main() {
 // MAX_SCAN_WORK units one reading of a command spends, so the budget's
 // boundary rows sit exactly at it.
 module.exports = {
+  allexportIn, heredocPrefixLineMayExist, isOptionCluster, withoutFinalNewlines, reconstructedProcsubs, stageScripts,
+  braceWordInPlace, hereStringTargets, isLauncherWord, precedingOp, resolveCommand, skipShellKeywords, GROUPING_SEPS, SHELL_KEYWORDS,
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, fillAfresh, underFirstState,
   stateFlags: STATE_FLAGS, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, PRINTED_WORD_COST, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
