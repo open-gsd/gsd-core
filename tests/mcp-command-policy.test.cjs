@@ -189,6 +189,84 @@ describe('each command states whether MCP can start it', () => {
   });
 });
 
+// A new setting stops this test until a person says whether its value names a file or folder.
+describe('each setting is a path setting, a text setting, or a command setting', () => {
+  const {
+    MCP_PATH_SETTINGS, MCP_TEXT_SETTINGS, MCP_PATH_FAMILIES, MCP_TEXT_FAMILIES,
+  } = require('../gsd-core/bin/lib/mcp-command-policy.cjs');
+  const names = () => [...new Set([...VALID_CONFIG_KEYS, ...Object.keys(getCapabilityConfigSchema())])];
+  const covers = (entry, name) => (entry.endsWith('.*') ? name.startsWith(entry.slice(0, -1)) : entry === name);
+  const entries = () => [...MCP_PATH_SETTINGS, ...MCP_TEXT_SETTINGS, ...COMMAND_CONFIG_KEYS];
+
+  test('each setting is in exactly one group', () => {
+    const wrong = names().filter((name) => entries().filter((entry) => covers(entry, name)).length !== 1);
+    assert.deepEqual(wrong, [], 'Add each of these settings to MCP_PATH_SETTINGS or MCP_TEXT_SETTINGS in '
+      + 'src/mcp-command-policy.cts: the first for a value that names a file or folder.');
+  });
+
+  test('each entry of a group names a setting', () => {
+    const stale = [...MCP_PATH_SETTINGS, ...MCP_TEXT_SETTINGS].filter((entry) => !names().some((name) => covers(entry, name)));
+    assert.deepEqual(stale, []);
+  });
+
+  test('each family of names is in exactly one group', () => {
+    const families = [...new Set(SCHEMA.dynamicKeyPatterns.map((family) => family.topLevel))];
+    assert.deepEqual([...MCP_PATH_FAMILIES, ...MCP_TEXT_FAMILIES].sort(), families.sort());
+  });
+});
+
+describe('a value that is text is not checked as a path', () => {
+  const choices = (value) => ['config-new-project', JSON.stringify(value)];
+
+  test('config-set of a text setting takes any text', () => {
+    for (const tokens of [
+      ['config-set', 'response_language', '~ German'],
+      ['config-set', 'response_language', 'a/../b'],
+      ['config-set', 'git.base_branch', '/release'],
+      ['config-set', 'review.models.codex', '/models/x'],
+      ['config-set', 'model_overrides.gsd-planner', '/models/x'],
+      ['config-set', 'response_language', '~ German', '--dry-run'],
+    ]) accepted(tokens);
+  });
+
+  test('config-set of a path setting, or of a name that is not listed, keeps the path in the project', () => {
+    for (const key of ['graphify.graph_path', 'claude_md_path', 'external_job.artifact_dir', 'agent_skills.gsd-planner', 'no.such_key']) {
+      accepted(['config-set', key, 'sub/x']);
+      for (const value of [outside, '../x', '~/x', 'out/x']) refused(['config-set', key, value]);
+    }
+  });
+
+  test('config-set reads a JSON value of a path setting as the command does', () => {
+    accepted(['config-set', 'planning.sub_repos', '["sub"]']);
+    for (const value of [JSON.stringify([outside]), '["sub","../x"]', JSON.stringify(outside), '["\\u002e\\u002e/x"]']) {
+      refused(['config-set', 'planning.sub_repos', value]);
+    }
+  });
+
+  test('config-new-project follows the same rule', () => {
+    accepted(choices({ response_language: '~ German', git: { base_branch: '/release' }, models: { planning: '/m' } }));
+    accepted(choices({ claude_md_path: 'sub/CLAUDE.md', planning: { sub_repos: ['sub'] } }));
+    for (const value of [
+      { claude_md_path: path.join(outside, 'CLAUDE.md') },
+      { graphify: { graph_path: '../graph.json' } },
+      { planning: { sub_repos: ['sub', outside] } },
+      { agent_skills: { 'gsd-planner': ['~/skill'] } },
+    ]) {
+      refused(choices(value));
+      refused(['config-new-project', '--dry-run', JSON.stringify(value)]);
+    }
+  });
+
+  test('template fill takes JSON text in --fields', () => {
+    accepted(['template', 'fill', 'summary', '--phase', '1', '--fields', '{"one-liner":"adds login, /healthz"}']);
+  });
+
+  test('config-get only prints --default; another command keeps the check', () => {
+    accepted(['config-get', 'external_job.artifact_dir', '--default', '/tmp/jobs']);
+    refused(['state', 'json', '--default', outside]);
+  });
+});
+
 describe('a refused command does not start', () => {
   const spellings = {
     'words': (words) => words,

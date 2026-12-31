@@ -1335,6 +1335,18 @@ test('config-new-project refuses a choice that sets a command, a null, or a sect
   assert.strictEqual(JSON.parse(fs.readFileSync(config, 'utf-8')).workflow.research, false);
 });
 
+test('config-new-project writes no path outside the project, and refuses a command after --dry-run (#7948)', (t) => {
+  const { base, config, ctx } = makeCommandProject(t);
+  fs.unlinkSync(config);
+  const choices = JSON.stringify({ claude_md_path: path.join(base, 'CLAUDE.md') });
+  const res = invoke(['config-new-project', choices], ctx);
+  assert.strictEqual(res.isError, true, res.content[0].text);
+  assert.match(res.content[0].text, /"claude_md_path" is outside the project/);
+  assert.strictEqual(fs.existsSync(config), false);
+  const command = '{"workflow":{"build_command":"echo"}}';
+  assertSettingRefused(invoke(['config-new-project', '--dry-run', command], ctx), 'workflow.build_command', '--dry-run');
+});
+
 function assertConfigNotWritten(res, base, label) {
   assert.strictEqual(res.isError, true, `${label}: ${res.content[0].text}`);
   const text = res.content[0].text;
