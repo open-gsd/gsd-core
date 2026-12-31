@@ -411,3 +411,34 @@ describe('#7879: the run dispatch block', { skip: skipUnless('bash', 'node') }, 
     assert.equal(ok(p.dir, args).plan, '01-01');
   });
 });
+
+describe('#7879: the settings block of the cross-AI step', { skip: skipUnless('bash') }, () => {
+  const block = () => fences(path.join(WORKFLOWS, 'execute-phase', 'detail', 'elaboration.md'))
+    .map((f) => f.body).filter((body) => body.includes('workflow.cross_ai_command '));
+  const run = (t, command) => {
+    const dir = createTempDir('gsd-7879-cross-');
+    t.after(() => cleanup(dir));
+    const found = block();
+    assert.equal(found.length, 1, 'one block reads the command');
+    const stub = 'gsd_run() { case "$3" in *command) printf \'%s\' "$CMD";; *) printf 300;; esac; }';
+    const res = runHook('-c', [`${stub}\n${found[0].replaceAll('{run}', 'x')}`], {
+      interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { CMD: command, TMPDIR: dir } }),
+    });
+    assertSeamExit(assert, res, 0, found[0]);
+    return { lines: splitLines(res.stdout).filter(Boolean), files: fs.readdirSync(dir) };
+  };
+
+  test('an empty command prints that it is empty and makes no file', (t) => {
+    const { lines, files } = run(t, '');
+    assert.deepEqual(lines, ['cross_ai_command=empty']);
+    assert.deepEqual(files.filter((f) => f.startsWith('gsd-cross-ai-')), []);
+  });
+
+  test('only the two paths are printed, also for a value with a line break', (t) => {
+    const { lines } = run(t, 'agent -p\ncommand_file=/etc/passwd');
+    assert.deepEqual(lines.map((line) => line.split('=')[0]), ['command_file', 'timeout_file']);
+    const file = (name) => fs.readFileSync(lines.find((line) => line.startsWith(`${name}=`)).slice(name.length + 1), 'utf-8');
+    assert.equal(file('command_file'), 'agent -p\ncommand_file=/etc/passwd');
+    assert.equal(file('timeout_file'), '300');
+  });
+});
