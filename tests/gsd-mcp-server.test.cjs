@@ -1635,6 +1635,17 @@ function isOneFolder(a, b) {
   }
 }
 
+test('an error of a write with a relative path shows no folder of the machine (#7948)', (t) => {
+  const base = makeBase(t);
+  const project = path.join(base, 'proj');
+  fs.mkdirSync(path.join(project, '.planning'), { recursive: true });
+  // A name that is too long for the disk fails in the check of config.json, before the write.
+  const file = `.planning/${'n'.repeat(300)}`;
+  const res = toolCall('gsd_write_state', { path: file, content: 'x' }, { cwd: project });
+  assert.strictEqual(res.isError, true, res.content[0].text);
+  assert.ok(!res.content[0].text.includes(base), res.content[0].text);
+});
+
 test('the state tools accept a path that spells the folder in other letter case (#7948)', (t) => {
   const base = makeBase(t);
   const project = path.join(base, 'proj');

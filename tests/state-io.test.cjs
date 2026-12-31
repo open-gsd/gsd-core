@@ -537,8 +537,8 @@ test('tools/call gsd_write_state: a symlinked STATE.md returns a tool error and 
 // targetsStatePath in scripts/lint-state-write-path-drift.cjs matches /STATE\.md/;
 // scripts/raw-state-write-guard.cjs matches the basename exactly). Another spelling
 // is written as given with no lock. It is a different file only on a
-// case-sensitive filesystem; on a case-insensitive one it reaches STATE.md itself,
-// unlocked, which src/state-io.cts states beside the match.
+// case-sensitive filesystem; on a case-insensitive one a new file of that name is
+// STATE.md itself, unlocked, which src/state-io.cts states beside the match.
 test('filesystem stateIO: the STATE.md match is case-sensitive (#5120)', (t) => {
   const dir = createTempDir('state-io-case-');
   t.after(() => cleanup(dir));
