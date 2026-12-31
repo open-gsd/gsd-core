@@ -175,6 +175,23 @@ function resolveRoot(root: string): string {
 }
 
 /**
+ * #7948: whether `file` names STATE.md: by that exact name, or as the STATE.md entry of its folder in another letter
+ * case, which only a disk that ignores case has.
+ */
+function namesStateMd(file: string): boolean {
+  const name = nodePath.basename(file);
+  if (name === 'STATE.md') return true;
+  if (name.toLowerCase() !== 'state.md') return false;
+  try {
+    const [given, exact] = [file, nodePath.join(nodePath.dirname(file), 'STATE.md')]
+      .map((entry) => fs.lstatSync(entry, { bigint: true }));
+    return given.dev === exact.dev && given.ino === exact.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The spellings of the root in a path of the caller: each folder above `requested` that is the root. A file system
  * call on that path names them in its error.
  */
@@ -254,10 +271,11 @@ export function createStateIO(
         const target = confine(path);
         // Case-sensitive, like the rest of the STATE.md write path: the engine
         // only ever names it path.join(planningDir, 'STATE.md'), and both the
-        // drift lint and the test-time guard match that name exactly. `target` has the
-        // name that the disk holds, so on a case-insensitive filesystem `state.md`
-        // takes the lock when STATE.md is there; it has no lock when it creates the file.
-        if (nodePath.basename(path) !== 'STATE.md' && nodePath.basename(target) !== 'STATE.md') {
+        // drift lint and the test-time guard match that name exactly. On a
+        // case-insensitive filesystem `state.md` is STATE.md when that file is there
+        // (#7948); it has no lock when it creates the file.
+        const stateNamed = namesStateMd(path);
+        if (!stateNamed && nodePath.basename(target) !== 'STATE.md') {
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first write
           const seam = require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string, e: 'utf-8') => void };
           const rootBefore = resolveRoot(root);
@@ -271,7 +289,7 @@ export function createStateIO(
         // The STATE.md location itself: confinement resolves a symlink, and the lock and
         // the regular-file check belong to the name, not to what a link points at.
         let statePath: string = target;
-        if (nodePath.basename(path) === 'STATE.md') {
+        if (stateNamed) {
           try {
             statePath = nodePath.join(realPathOnDisk(nodePath.dirname(path)), 'STATE.md');
           } catch { /* the parent cannot be resolved; refused below from `target` */ }

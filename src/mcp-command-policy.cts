@@ -373,27 +373,42 @@ function namesConfig(file: string): boolean {
   return name.normalize('NFKC').toUpperCase().toLowerCase() === 'config.json';
 }
 
+/** A file whose links or names the check cannot read, for a cause that is not an absent file. */
+class UncheckedFile extends Error {}
+
+const UNCHECKED_FILE = 'GSD cannot check this file for a link to config.json, so MCP does not write it.';
+
+/** Whether a file system call failed with one of `codes`. Another cause says nothing about the file. */
+function failedWith(err: unknown, ...codes: string[]): boolean {
+  return codes.includes((err as NodeJS.ErrnoException).code ?? '');
+}
+
 /**
  * Where a write to `file` goes: the end of its links, also when that file is not there. `null` when the chain is
- * longer than `LINK_LIMIT`.
+ * longer than `LINK_LIMIT`. It reads a path as the write does, with `realPathOnDisk`, so a path above the path limit
+ * of the native call names the same file for both. Throws `UncheckedFile` when a call cannot tell.
  */
 function writeTarget(file: string): string | null {
   try {
-    return fs.realpathSync.native(file);
-  } catch {
+    return realPathOnDisk(file);
+  } catch (err) {
+    if (!failedWith(err, 'ENOENT', 'ENOTDIR', 'ELOOP')) throw new UncheckedFile();
     let at = file;
     for (let hops = 0; hops <= LINK_LIMIT; hops++) {
       let link: string;
       try {
         link = fs.readlinkSync(at);
-      } catch {
-        return at;
+      } catch (notRead) {
+        // EINVAL: the entry is not a link.
+        if (failedWith(notRead, 'EINVAL', 'ENOENT', 'ENOTDIR', 'ELOOP')) return at;
+        throw new UncheckedFile();
       }
       // A relative link starts at the real folder of the link.
       let from = path.dirname(at);
       try {
-        from = fs.realpathSync.native(from);
-      } catch {
+        from = realPathOnDisk(from);
+      } catch (notRead) {
+        if (!failedWith(notRead, 'ENOENT', 'ENOTDIR', 'ELOOP')) throw new UncheckedFile();
         // The folder is named as it is spelled.
       }
       at = path.resolve(from, link);
@@ -404,7 +419,7 @@ function writeTarget(file: string): string | null {
 
 /**
  * Whether `file` is a config.json, in any spelling of its path, or can be one through a link: a chain of links that
- * can end at one, or a file with a second hard link.
+ * can end at one, or a file with a second hard link. Throws `UncheckedFile` when a call cannot tell.
  */
 function isConfigFile(file: string): boolean {
   if (namesConfig(file)) return true;
@@ -413,9 +428,8 @@ function isConfigFile(file: string): boolean {
   let stat: fs.Stats | undefined;
   try {
     stat = fs.statSync(target, { throwIfNoEntry: false });
-  } catch {
-    // The write fails for the same cause, and the state seam takes the folders of the machine out of that error.
-    return false;
+  } catch (err) {
+    if (!failedWith(err, 'ENOENT', 'ENOTDIR')) throw new UncheckedFile();
   }
   return stat !== undefined && stat.isFile() && stat.nlink > 1;
 }
@@ -425,15 +439,20 @@ function isConfigFile(file: string): boolean {
  * below a folder with that name.
  */
 export function configWriteRefusal(file: string, planningFolder: string): string | null {
-  const target = writeTarget(file) ?? file;
-  let store = planningFolder;
   try {
-    store = fs.realpathSync.native(planningFolder);
-  } catch {
-    // The folder is not there yet.
+    const target = writeTarget(file) ?? file;
+    let store = planningFolder;
+    try {
+      store = realPathOnDisk(planningFolder);
+    } catch {
+      // The folder is not there yet.
+    }
+    const parts = [path.relative(planningFolder, file), path.relative(store, target)].flatMap((at) => at.split(path.sep));
+    return isConfigFile(file) || parts.some((part) => namesConfig(part)) ? CONFIG_NOT_WRITTEN : null;
+  } catch (err) {
+    if (err instanceof UncheckedFile) return UNCHECKED_FILE;
+    throw err;
   }
-  const parts = [path.relative(planningFolder, file), path.relative(store, target)].flatMap((at) => at.split(path.sep));
-  return isConfigFile(file) || parts.some((part) => namesConfig(part)) ? CONFIG_NOT_WRITTEN : null;
 }
 
 /** The commands that write a file that the client names, and where each takes that name. */
@@ -479,7 +498,12 @@ export function commandSettingRefusal(
   if (Object.hasOwn(FILE_WRITERS, command)) {
     const spec: VerbSpec = CLI_SURFACE[command.replace(' ', '.')];
     const named = FILE_WRITERS[command](positionalWords(all, spec, 2), all);
-    if (!named.some((file) => folders.some((folder) => isConfigFile(path.resolve(folder, file))))) return null;
+    try {
+      if (!named.some((file) => folders.some((folder) => isConfigFile(path.resolve(folder, file))))) return null;
+    } catch (err) {
+      if (err instanceof UncheckedFile) return UNCHECKED_FILE;
+      throw err;
+    }
     return `The command "${command}" does not write config.json from MCP, because it can remove a command setting. `
       + `Set command settings ${IN_A_TERMINAL}`;
   }

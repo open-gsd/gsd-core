@@ -1652,7 +1652,7 @@ test('an error of a write with a relative path shows no folder of the machine (#
 const longPathTo = (planning, name) => path.join(planning, ...new Array(2100).fill('a'), name);
 
 const LONG_PATH_CASES = [
-  { label: 'a link to config.json', name: 'n.json', make: ({ planning }, file) => fs.symlinkSync('config.json', file), link: true },
+  { label: 'a link to config.json', name: 'n.json', make: (_dirs, file) => fs.symlinkSync('config.json', file), link: true },
   { label: 'a second hard link of config.json', name: 'h.txt', make: ({ config }, file) => fs.linkSync(config, file) },
   { label: 'a broken link in .planning', name: 'broken.md', make: (_dirs, file) => fs.symlinkSync('missing.md', file), link: true },
   { label: 'a broken link that leads outside', name: 'out.md', make: ({ outside }, file) => fs.symlinkSync(outside, file), link: true },
