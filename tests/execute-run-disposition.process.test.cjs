@@ -61,12 +61,16 @@ function runOld({ dir, phaseDir }, at) {
   return { stdout: without(stdout, dir), exitCode };
 }
 
-function runVerb({ dir, phaseDir }, at) {
+function runVerb({ dir, phaseDir }, at, runtime = 'claude') {
   const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', phaseDir, '--phase-number', '1'], {
-    cwd: dir, env: clockEnv(dir, at),
+    cwd: dir, env: { ...clockEnv(dir, at), GSD_RUNTIME: runtime },
   });
   return { stdout: without(res.stdout, dir), exitCode: res.exitCode };
 }
+
+// The follow-up command is the one name that differs: the installer rewrote it in the old step, and the verb prints it
+// in the form of the runtime.
+const unnamed = (stdout, command) => stdout.replaceAll(command, '<code-review>');
 
 const ledgerOf = ({ dir, phaseDir }) => {
   const file = path.join(phaseDir, LEDGER);
@@ -93,7 +97,7 @@ function pair(t) {
     const at = `2026-01-0${(pass += 1)}T00:00:00.000Z`;
     const before = runOld(old, at);
     const after = runVerb(verb, at);
-    assert.equal(after.stdout, before.stdout, `pass ${pass}: standard output`);
+    assert.equal(unnamed(after.stdout, '/gsd-code-review'), unnamed(before.stdout, '/gsd:code-review'), `pass ${pass}: standard output`);
     assert.equal(after.exitCode, before.exitCode, `pass ${pass}: exit code`);
     assert.equal(ledgerOf(verb), ledgerOf(old), `pass ${pass}: ledger bytes`);
     return { ...before, ledger: ledgerOf(old) };
@@ -231,6 +235,18 @@ describe('#7879: review disposition writes what the old step wrote', { skip: pos
     p.put('01-REVIEW.md', review([], { critical: 0, warning: 0, info: 0, status: 'clean' }));
     assert.match(p.step().stdout, /status clean; reconciling/);
   });
+});
+
+describe('#7879: review disposition names the follow-up command of the runtime', () => {
+  for (const [runtime, command] of [['claude', '/gsd-code-review'], ['codex', '$gsd-code-review']]) {
+    test(`${runtime}: ${command}`, (t) => {
+      const side = copy(t);
+      fs.writeFileSync(path.join(side.phaseDir, '01-REVIEW.md'), FIRST);
+      const { stdout, exitCode } = runVerb(side, '2026-01-01T00:00:00.000Z', runtime);
+      assert.equal(exitCode, 0);
+      assert.ok(stdout.includes(`Consider running: ${command} 1 --fix`), stdout);
+    });
+  }
 });
 
 // The old step committed the ledger in a shell block of its own. The verb does that now.

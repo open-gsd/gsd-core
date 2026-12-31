@@ -6,15 +6,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempDir, createTempGitProject, cleanup, TOOLS_PATH } = require('../helpers.cjs');
+const { createTempDir, createTempGitProject, cleanup } = require('../helpers.cjs');
+const { entryFor } = require('./launcher-entry.cjs');
 const { runNode } = require('./process-seam.cjs');
 const { gitOrThrow } = require('./git-fixture.cjs');
 
 const environment = (env) => ({ ...process.env, GSD_WORKSTREAM: '', GSD_PROJECT: '', GIT_TERMINAL_PROMPT: '0', ...env });
 
-/** One CLI call with `--json-errors`: parsed stdout of a success, parsed error of a failure. */
+/**
+ * One CLI call with `--json-errors`, through the launcher of the verb (`gsd-exec.cjs` for a verb of `gsd_exec`):
+ * parsed stdout of a success, parsed error of a failure.
+ */
 function cli(cwd, args, { input, env = {} } = {}) {
-  const result = runNode([TOOLS_PATH, '--json-errors', ...args], { cwd, env: environment(env), input });
+  const result = runNode([entryFor(args), '--json-errors', ...args],{ cwd, env: environment(env), input });
   const failed = result.exitCode !== 0;
   const text = (failed ? result.stderr.trim().split('\n').pop() : result.stdout).trim();
   let json = null;

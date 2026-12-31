@@ -8,8 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
-const { cli, ok, project, git, commit, start, record, summary } = require('./helpers/execute-run.cjs');
+const { createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
+const { cli, ok, environment, project, git, commit, start, record, summary } = require('./helpers/execute-run.cjs');
 
 const gate = (p, args) => ok(p.dir, ['check', ...args]);
 const started = (t, options, text) => {
@@ -440,6 +441,19 @@ describe('#7879: a predicate hook gate', () => {
     assert.notEqual(result.exitCode, 0, result.stdout);
     assert.match(result.stderr, /no-such-capability/);
   });
+});
+
+describe('#7879: the gates that run a command are verbs of gsd_exec', () => {
+  for (const verb of [['hook-gate', '--point', 'execute:pre', '--cap', 'beads'], ['regression-gate']]) {
+    test(`check ${verb[0]} through gsd-tools.cjs exits 2, names gsd_exec and runs nothing`, (t) => {
+      const command = 'node -e "require(\'fs\').writeFileSync(\'ran.marker\', \'\')"';
+      const p = started(t, { config: { workflow: { test_command: command } } });
+      const result = runNode([TOOLS_PATH, '--json-errors', 'check', ...verb, '--run', p.run], { cwd: p.dir, env: environment() });
+      assert.equal(result.exitCode, 2, result.stderr);
+      assert.match(result.stderr, /gsd_exec/);
+      assert.equal(fs.existsSync(path.join(p.dir, 'ran.marker')), false);
+    });
+  }
 });
 
 describe('#7879: a predicate of the registry', () => {

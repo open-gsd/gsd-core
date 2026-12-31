@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { TOOLS_PATH } = require('./helpers.cjs');
+const { EXEC_PATH } = require('./helpers/launcher-entry.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -182,7 +183,7 @@ describe('#7879: the shipped blocks call the verbs', () => {
   // The verbs of #7888 and a predicate gate need a capability or a worktree runtime; the stub answers for them.
   const STUB = [
     'gsd_run() { case "$*" in *dispatch-gate*|*git.work-branch*|*hook-gate*) printf \'{}\\n\' ;; *) node "$TOOLS" "$@" ;; esac; }',
-    'gsd_exec() { gsd_run "$@"; }',
+    'gsd_exec() { case "$*" in *hook-gate*) printf \'{}\\n\' ;; *) node "$EXEC" "$@" ;; esac; }',
   ].join('\n');
 
   test('each block of this part that calls the launcher runs in a new shell with printed values only', { skip: skipUnless('bash', 'node') }, (t) => {
@@ -202,7 +203,7 @@ describe('#7879: the shipped blocks call the verbs', () => {
         const unfilled = filled.match(/(?<!\$)\{[A-Za-z_]+\}/g);
         if (unfilled) { failed.push(`${where}: not a printed value: ${unfilled.join(' ')}`); continue; }
         const res = runHook('-c', [`${STUB}\n${filled}`], {
-          interpreter: 'bash', cwd: p.dir, env: isolatedEnv({ home: p.dir, override: { TOOLS: TOOLS_PATH } }),
+          interpreter: 'bash', cwd: p.dir, env: isolatedEnv({ home: p.dir, override: { TOOLS: TOOLS_PATH, EXEC: EXEC_PATH } }),
         });
         ran += 1;
         if (res.exitCode !== 0) failed.push(`${where}: exit ${res.exitCode}: ${res.stderr.trim().split('\n').pop()}`);
