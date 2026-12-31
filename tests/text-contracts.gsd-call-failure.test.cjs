@@ -59,7 +59,6 @@ describe('gsd-call-failure (#7876): one finding for each bad form, at its line',
     ['a function whose last call has no handler', ['f() { gsd_run query a || exit; gsd_run query b; }', 'f', 'echo done'], 5, 'unchecked_call'],
     ['a $? in single quotes after the call', ['gsd_run query a', "echo 'see $?'"], 4, 'unchecked_call'],
     ['a substitution before the last one of a word', ['X="$(gsd_run query a)$(date)" || exit'], 4, 'status_lost_word'],
-    ['a clean-up call before the exit of another variable', ['gsd_run query a || { rc=$?; gsd_run query b; exit "$other"; }', 'echo done'], 4, 'unchecked_call'],
     ['a status saved after the clean-up call', ['gsd_run query a || { gsd_run query b; rc=$?; exit "$rc"; }', 'echo done'], 4, 'status_replaced'],
     ['a saved status after &&', ['gsd_run query a && { rc=$?; gsd_run query b; exit "$rc"; }'], 4, 'unchecked_call'],
     ['a saved status outside a handler', ['rc=$?', 'gsd_run query a', 'exit "$rc"'], 5, 'unchecked_call'],
@@ -84,6 +83,89 @@ describe('gsd-call-failure (#7876): a saved status that is set again', () => {
     const findings = check('gsd_run query a || { rc=$?; gsd_run query b; rc=0; exit "$rc"; }', 'echo done').findings;
     assert.deepEqual(findings.map((f) => `${f.line} ${f.kind}`).sort(), ['4 status_replaced', '4 unchecked_call']);
   });
+
+  test('an exit with another variable loses the status of the call and of the clean-up call', () => {
+    const findings = check('gsd_run query a || { rc=$?; gsd_run query b; exit "$other"; }', 'echo done').findings;
+    assert.deepEqual(findings.map((f) => `${f.line} ${f.kind}`).sort(), ['4 status_replaced', '4 unchecked_call']);
+  });
+});
+
+describe('gsd-call-failure (#7876): a child shell takes no loop from its parent and keeps the function', () => {
+  test('continue in $( ) ends only the child shell', () => {
+    const lines = ['for i in 1; do', '  X=$(gsd_run query a || { echo "skipped" >&2; continue; }); use "$X"', 'done'];
+    assert.deepEqual(check(...lines).findings, [{ line: 5, kind: 'status_replaced' }]);
+  });
+
+  test('return in $( ) in a function is a way out of the child', () => {
+    const lines = ['f() {', '  X=$(gsd_run query a || return 1) || return 1', '}', 'f || exit'];
+    assert.deepEqual(check(...lines), { calls: 1, findings: [] });
+  });
+});
+
+describe('gsd-call-failure (#7876): a saved status is read after its block, before the next heading', () => {
+  const pair = ['# Step', '', '```bash', 'gsd_run query a && RC=0 || RC=$?', 'echo done', '```', ''];
+  const findings = (...text) => contract.checkText([...text, ''].join('\n')).findings;
+
+  for (const prose of ['Branch on `RC`.', 'The exit status says which way it went.']) {
+    test(`text after the block reads it: ${prose}`, () => {
+      assert.deepEqual(findings(...pair, prose), []);
+    });
+
+    test(`text before the block or below the next heading does not: ${prose}`, () => {
+      const lost = [{ kind: 'status_replaced' }];
+      assert.deepEqual(findings(prose, ...pair).map(({ kind }) => ({ kind })), lost);
+      assert.deepEqual(findings(...pair, '## Next', prose).map(({ kind }) => ({ kind })), lost);
+    });
+  }
+});
+
+// Each way out, at each place of a handler, in each context.
+describe('gsd-call-failure (#7876): the table of ways out of a handler', () => {
+  // [way out, whether it needs a function, whether it keeps the status as the first command only]
+  const exits = [
+    ['exit', false, true],
+    ['exit $?', false, true],
+    ['return', true, true],
+    ['return $?', true, true],
+    ['exit 1', false, false],
+    ['return 1', true, false],
+    ['exit 0', false, null],
+    ['return 0', true, null],
+  ];
+  const places = [
+    ['first', (out) => `${out}`],
+    ['after echo', (out) => `{ echo "failed" >&2; ${out}; }`],
+    ['after a GSD call', (out) => `{ gsd_run query b; ${out}; }`],
+    ['after the saved status', (out) => `{ rc=$?; gsd_run query b; ${out}; }`],
+  ];
+  const contexts = [
+    ['at the top', false, (handler) => [`gsd_run query a || ${handler}`, 'echo done']],
+    ['in $( )', false, (handler) => [`X=$(gsd_run query a || ${handler}) || exit`, 'echo "$X"']],
+    ['in a subshell', false, (handler) => [`(gsd_run query a || ${handler}) || exit`, 'echo done']],
+    ['in a pipe', false, (handler) => [`true | { gsd_run query a || ${handler}; }`]],
+    ['in a function', true, (handler) => ['f() {', `  gsd_run query a || ${handler}`, '  echo done', '}', 'f || exit']],
+    ['in a loop', false, (handler) => ['for i in 1 2; do', `  gsd_run query a || ${handler}`, 'done']],
+  ];
+
+  for (const [out, needsFunction, firstOnly] of exits) {
+    for (const [place, handler] of places) {
+      for (const [context, inFunction, lines] of contexts) {
+        const isReturnOutside = needsFunction && !inFunction;
+        const clean = !isReturnOutside && firstOnly !== null && (place === 'first' || !firstOnly);
+        test(`${out}, ${place}, ${context}: ${clean ? 'clean' : 'a finding'}`, () => {
+          const kinds = check(...lines(handler(out))).findings.map((f) => f.kind);
+          if (clean) assert.deepEqual(kinds, []);
+          else assert.ok(kinds.includes('status_replaced'), JSON.stringify(kinds));
+        });
+      }
+    }
+  }
+
+  for (const [context, , lines] of contexts) {
+    test(`exit with the saved status after a GSD call, ${context}: clean`, () => {
+      assert.deepEqual(check(...lines('{ rc=$?; gsd_run query b; exit "$rc"; }')).findings, []);
+    });
+  }
 });
 
 describe('gsd-call-failure (#7876): a clean form gives no finding', () => {
@@ -109,7 +191,6 @@ describe('gsd-call-failure (#7876): a clean form gives no finding', () => {
     ['a clean-up call before the saved status, unquoted', ['gsd_run query a || { rc=$?; gsd_run query clear; exit ${rc}; }', 'echo done'], 2],
     ['captured error output that the handler prints', ['X=$(gsd_run query a 2>&1) || { echo "$X" >&2; exit 1; }', 'echo "$X"'], 1],
     ['|| return in a function', ['f() {', '  gsd_run query a || return', '}', 'f || exit'], 1],
-    ['a saved status that the text of the block names', ['gsd_run query a && RC=0 || RC=$?', '# RC says which way it went'], 1],
     ['a printed failure that leaves the turn of a loop', ['for i in 1 2; do', '  X=$(gsd_run query a) || { echo "skipped" >&2; continue; }', '  echo "$X"', 'done'], 1],
     ['a printed failure that leaves the loop', ['while read -r i; do', '  X=$(gsd_run query a) || { echo "stopped" >&2; break; }', 'done'], 1],
   ]) {
