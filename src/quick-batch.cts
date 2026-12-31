@@ -1053,7 +1053,7 @@ function completeQuickItem(
       let warnings: string[] = [];
       let refused: { ok: false; reason: string } | null = null;
       let keepCrlf = false;
-      readModifyWriteStateMd(statePath,(stateContent: string): string => {
+      readModifyWriteStateMd(statePath, (stateContent: string): string => {
         if (hasQuickTaskRow(stateContent, quickId)) return stateContent;
         // #7888: a STATE.md without the section gets it here; an absent STATE.md is refused as before.
         const withSection = fs.existsSync(statePath) ? ensureQuickTasksSection(stateContent) : stateContent;
