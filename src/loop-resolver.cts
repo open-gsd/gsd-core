@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output: coreOutput, error: coreError } = ioMod;
+const { output: coreOutput, error: coreError, printableArg } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
@@ -780,7 +780,7 @@ function readUnlessAbsent<T>(what: string, absent: T, read: () => T): T {
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
     if (code === 'ENOENT') return absent;
-    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${toPosixPath(what)} (${code})`, code);
+    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${printableArg(toPosixPath(what))} (${code})`, code);
   }
 }
 
@@ -802,7 +802,7 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
   const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix) && e.name.length > prefix.length);
   if (matches.length !== 1) {
     throw quickRefusal(matches.length === 0 ? ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND : ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS,
-      `quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
+      `quick task ${quickId}: expected exactly one directory ${printableArg(toPosixPath(path.join(quickRoot, prefix)))}*/, found ${matches.length}`);
   }
   const writeDir = path.join(quickRoot, matches[0].name);
   return { dir: fs.realpathSync(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
@@ -888,7 +888,7 @@ function cmdQuickTasksTaskJson(
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
   if (fs.existsSync(taskFile)) {
-    coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
+    coreError(`quick-tasks-task-json: ${printableArg(toPosixPath(taskFile))} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
     return;
   }
   let description: string;
@@ -919,7 +919,7 @@ function cmdQuickTasksTaskJson(
     platformWriteSync(path.join(taskDir.writeDir, path.basename(taskFile)), JSON.stringify(body, null, 2) + '\n', { atomic: true });
   } catch (err: unknown) {
     quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_WRITE_FAILED,
-      `could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
+      `could not write ${printableArg(toPosixPath(taskFile))}: ${printableArg(err instanceof Error ? err.message : String(err))}`, (err as NodeJS.ErrnoException | null)?.code));
     return;
   }
   coreOutput({ written: true, task_file: toPosixPath(taskFile), scheduled }, raw);
