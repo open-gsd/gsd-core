@@ -521,6 +521,27 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     });
   }
 
+  // HEAD then holds the link and not the text of the plan, so a new worktree does not hold the plan.
+  for (const state of ['unchanged', 'changed']) {
+    test(`plan_in_commit: a plan committed as a link, its target ${state}: left out`, { skip: noLinks }, (t) => {
+      const project = gateFixture(t);
+      const outside = createTempDir('gsd-linked-');
+      t.after(() => cleanup(outside));
+      const target = path.join(outside, 'plan.md');
+      fs.writeFileSync(target, 'plan\n');
+      writeFile(project, taskPlan);
+      cleanup(path.join(project.root, taskPlan));
+      fs.symlinkSync(target, path.join(project.root, taskPlan), 'file');
+      gitIn(project, ['add', taskPlan]);
+      gitIn(project, ['commit', '-q', '-m', 'docs(261021-abc): create phase plan']);
+      if (state === 'changed') fs.appendFileSync(target, 'changed\n');
+      const before = headOf(project);
+      const out = ok(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', taskPlan]);
+      assert.deepEqual([out.committed, out.plan_commit, out.plan_parent, out.plan_in_commit, headOf(project)],
+        [false, before, '', false, before]);
+    });
+  }
+
   // The name need not be spelled as git spells the checkout.
   test('plan_in_commit: a linked task folder is found under another absolute name of the checkout', { skip: noLinks }, (t) => {
     const project = gateFixture(t);
