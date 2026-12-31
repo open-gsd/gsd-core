@@ -47,6 +47,7 @@ tests/check-update-config-dir.test.cjs	baseline (#6551)
 tests/check-update-fail-open.test.cjs	baseline (#6551)
 tests/chunked-planning-parallel.test.cjs	baseline (#6551)
 tests/ci-conformance-pr-gating.test.cjs	baseline (#6551)
+tests/ci-full-lane-sharding.test.cjs	#8081: joins the tier: runs the shard count step of the workflow in bash through the process seam, carries the win32 skip
 tests/ci-rebase-check.test.cjs	baseline (#6551)
 tests/ci-test-scope.test.cjs	baseline (#6551)
 tests/claude-loader-env.test.cjs	baseline (#6551)
