@@ -78,9 +78,9 @@ cap. That is a maintainer call among three options, each with real tradeoffs:
   was the cautionary case — shards the packer scored identically ran 0.75x / 1.21x / 1.04x of an
   equal split (#5029) — and with win32 measurements in place that imbalance measures 1.01-1.02,
   so a long pole on this lane is now a capacity question rather than a mis-pricing one.
-- **Trim what runs on the long-pole shard** — for the `test` job, shard 1 also carries the
-  unsharded aux suites (integration/security/install/slow); moving one elsewhere changes what
-  shard 1 costs.
+- **Trim what the long job runs.** The shards of the `test` job run only unit tests. The job
+  `test-extra-suites` runs the integration, security, install and slow suites (#8081). Each of
+  the two jobs has its own time.
 
 `tests/ci-test-job-timeout-budget.test.cjs` will keep failing to accept a lowered
 `timeout-minutes` beneath 1.5x whatever `LANE_COSTS`/`COVERED[*].timeoutMinutes` records as that

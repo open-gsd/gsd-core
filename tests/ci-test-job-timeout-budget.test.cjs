@@ -51,6 +51,44 @@ function loadWorkflow(name) {
 const HEADROOM_FACTOR = 1.5;
 
 /**
+ * #8081: the runs of the current shard count, `{ id, slowestSeconds }` on `commit`.
+ * The first three runs on the commit count. Only these three were started and
+ * none was dropped; the Ubuntu lane of each was complete, macOS and Windows jobs
+ * were still in progress. A miss is not replaced, it stays in the `test` entry of
+ * LANE_COSTS as history. A change of the shard count empties the record.
+ *
+ * The margin is 15 s in the slowest run (1,141 of 1,156 s). The model said 940
+ * to 997 s, so the real maximum was 144 s above it: the model error of about
+ * 75 s is too low. A change of the layout needs measured runs.
+ */
+const SHARD_RECORD = {
+  shards: 7,
+  commit: 'b1d9bea4990bcae8833cf3938768376e0775cf5b',
+  runs: [
+    { id: 53031955297, slowestSeconds: 1089 },
+    { id: 53031965070, slowestSeconds: 1141 },
+    { id: 53031974553, slowestSeconds: 1109 },
+  ],
+};
+
+// The 32-minute cap over a runner that is 1.66 times slower (#7299).
+const SLOWEST_SHARD_LIMIT_SECONDS = 1156;
+
+/** Why `record` does not prove a lane of `shards` shards; empty when it does. */
+function shardRecordFaults(record, shards) {
+  const faults = [];
+  if (record.shards !== shards) faults.push(`the record is for ${record.shards} shards, the matrix has ${shards}`);
+  if (!/^[0-9a-f]{40}$/.test(record.commit)) faults.push('no commit is recorded');
+  const ids = new Set(record.runs.map((run) => run.id).filter((id) => Number.isInteger(id) && id > 0));
+  if (record.runs.length !== 3 || ids.size !== 3) faults.push('three runs with different run ids are not recorded');
+  // The maximum, not the median: one slow run is a cancelled shard.
+  if (record.runs.some((run) => !(run.slowestSeconds > 0 && run.slowestSeconds <= SLOWEST_SHARD_LIMIT_SECONDS))) {
+    faults.push(`a slowest shard is over ${SLOWEST_SHARD_LIMIT_SECONDS} s`);
+  }
+  return faults;
+}
+
+/**
  * Measured wall-clock cost per lane, in whole minutes rounded UP, each from a
  * named run. Raise an entry only alongside a fresh measurement — never to make
  * a red gate green. Raising a measurement raises the required budget with it,
@@ -59,6 +97,8 @@ const HEADROOM_FACTOR = 1.5;
 const LANE_COSTS = [
   {
     job: 'test',
+    // #8081: SHARD_RECORD above sets the cost. The older figure below holds
+    // only when a change of the shard count has emptied the record.
     // #4070: the `run 30677442953 — 7m12s` figure this entry carried before
     // was stale — it predated the aux-suite growth this entry now tracks, and
     // being stale meant this gate never caught the drift it exists to catch.
@@ -78,15 +118,22 @@ const LANE_COSTS = [
     // long pole is this lane's windows matrix alone). A cancelled run's own
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
-    measuredMinutes: 21,
-    // Sharded four ways as of #7299 (three ways as of #2952), so this is ONE
-    // shard's cost, not the whole unit suite. Shard 1 carries the unsharded aux
-    // suites (integration/security/install/slow) — #4070 fixed the LPT
-    // unit-test packer to reserve shard 1's aux-suite cost
-    // (RUN_TESTS_SHARD_RESERVE, see .github/workflows/test.yml and
-    // tests/ci-full-lane-sharding.test.cjs) so shard 1 gets a smaller
-    // unit-test share than the other shards. Before sharding the same lane cost
-    // 15m20s and blew a 15-minute cap (#2952).
+    measuredMinutes: SHARD_RECORD.runs.length === 0
+      ? 21
+      : Math.ceil(Math.max(...SHARD_RECORD.runs.map((run) => run.slowestSeconds)) / 60),
+    // Sharded seven ways as of #8081 (four as of #7299, three as of #2952), so
+    // this is ONE shard's cost, not the whole unit suite. Five shards were
+    // measured at 1,249 to 1,319 s (runs 52925253807, 52925295566, 52925306900).
+    // Six shards, with the extra suites on shard 1, were measured twice: the
+    // slowest shard took 1,267 / 1,323 / 1,341 s with a reserve of 80 (runs
+    // 52997703670, 52997707918, 52997711829) and 1,184 / 1,359 / 1,353 s with a
+    // reserve of 140 (runs 53005675663, 53005689067, 53005702209). These two
+    // records are the history of the two misses.
+    //
+    // Seven shards, with the extra suites in a job of their own and a new timing
+    // table: the three runs are in SHARD_RECORD above.
+    //
+    // Before sharding the same lane cost 15m20s and blew a 15-minute cap (#2952).
     //
     // #7299 re-measured the long pole under the three-way shape: shard 3/3 ran
     // 30m58s — 96.8% of this cap — on push run 50606904472, and the post-merge
@@ -104,12 +151,22 @@ const LANE_COSTS = [
     // The `scope: windows` matrix entries this budget used to also cover were
     // deleted by #4641 (test-conformance is the sole Windows selector), so this
     // one job-level budget now covers the ubuntu rows alone.
-    evidence: 'run 33278340189 — 13m48s completed; run 33285384930 — CANCELLED at ~14m51s (#4070)',
+    evidence: SHARD_RECORD.runs.length === 0
+      ? 'run 33278340189 — 13m48s completed; run 33285384930 — CANCELLED at ~14m51s (#4070)'
+      : `the slowest shards of the runs ${SHARD_RECORD.runs.map((run) => run.id).join(', ')} (#8081)`,
+  },
+  {
+    job: 'test-extra-suites',
+    measuredMinutes: 8,
+    // #8081: the integration, security, install and slow suites. The job took
+    // 345, 465 and 400 s in the three runs of SHARD_RECORD; 465 s is the figure.
+    // The cap is the cap of the shards.
+    evidence: 'run 53031965070: the job took 465 s, the longest of three',
   },
   {
     job: 'coverage-gate',
     measuredMinutes: 2,
-    // Downloads three shards' raw V8 dumps, renders one merged report and runs
+    // Downloads each shard's compacted V8 dump, renders one merged report and runs
     // both thresholds. Run 30677442953: 1m20s end to end, most of it npm ci.
     evidence: 'run 30677442953 — 1m20s',
   },
@@ -210,6 +267,25 @@ function hasSufficientBudget(budgetMinutes, measuredMinutes, headroomFactor = HE
   return Number.isInteger(budgetMinutes)
     && budgetMinutes >= requiredBudgetMinutes(measuredMinutes, headroomFactor);
 }
+
+test('three measured runs with the current shard count are recorded (#8081)', () => {
+  const rows = loadWorkflow('test.yml').jobs.test.strategy.matrix.include.filter((e) => e.scope === 'full');
+  assert.deepEqual(shardRecordFaults(SHARD_RECORD, rows.length), []);
+});
+
+test('the shard record check refuses each incomplete record (#8081)', () => {
+  const run = (id, slowestSeconds) => ({ id, slowestSeconds });
+  const good = { shards: 7, commit: 'a'.repeat(40), runs: [run(1, 900), run(2, 1000), run(3, 1155)] };
+  const faults = (change) => shardRecordFaults({ ...good, ...change }, 7).length;
+  assert.equal(faults({}), 0);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, SLOWEST_SHARD_LIMIT_SECONDS)] }), 0);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, SLOWEST_SHARD_LIMIT_SECONDS + 1)] }), 1);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000)] }), 1);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, 1100), run(4, 1100)] }), 1);
+  assert.equal(faults({ runs: [run(1, 900), run(1, 1000), run(3, 1100)] }), 1);
+  assert.equal(faults({ shards: 6 }), 1);
+  assert.equal(faults({ commit: '' }), 1);
+});
 
 test('CI job timeout budgets carry headroom over measured cost (#2952)', async (t) => {
   for (const lane of LANE_COSTS) {
@@ -498,6 +574,7 @@ test('mutation.yml mutate job timeout budgets (#4036)', async (t) => {
 test('near-cap check CI_JOB_TIMEOUT_MINUTES literals match each job\'s own timeout-minutes (#4036)', async (t) => {
   const staticLanes = [
     { workflowFile: 'test.yml', jobKey: 'test', envLiteral: '32' },
+    { workflowFile: 'test.yml', jobKey: 'test-extra-suites', envLiteral: '32' },
     { workflowFile: 'test.yml', jobKey: 'test-conformance', envLiteral: '45' },
     { workflowFile: 'install-smoke.yml', jobKey: 'smoke', envLiteral: '12' },
   ];
@@ -525,6 +602,11 @@ test('near-cap check CI_JOB_TIMEOUT_MINUTES literals match each job\'s own timeo
     assert.ok(testWorkflow.jobs.test.name.startsWith('test ('),
       'test.yml jobs.test.name no longer starts with "test (" — update JOB_RULES in scripts/ci-timeout-report.cjs to match');
     assert.equal(testRule.test('test (ubuntu-latest, 24, shard 1/3)'), true);
+
+    const extraRule = JOB_RULES.find((r) => r.workflowFile === 'test.yml' && r.jobKey === 'test-extra-suites');
+    assert.equal(testWorkflow.jobs['test-extra-suites'].name, 'extra suites (ubuntu-latest, 24)',
+      'test.yml jobs.test-extra-suites.name changed — update JOB_RULES to match');
+    assert.equal(extraRule.test('extra suites (ubuntu-latest, 24)'), true);
 
     const testInertRule = JOB_RULES.find((r) => r.workflowFile === 'test.yml' && r.jobKey === 'test-inert');
     assert.equal(testWorkflow.jobs['test-inert'].name, 'test (inert CI)',
