@@ -213,19 +213,31 @@ test('the extra-suites job has the setup and the conditions of the shards (#8081
     assert.deepEqual(extra[key], jobs.test[key], key);
   }
   assert.equal(extra['runs-on'], 'ubuntu-latest');
-  // Each setup step is a step of the `test` job, with the Node version of its rows.
-  const setup = (step) => JSON.stringify({
-    uses: step.uses, run: step.run, env: step.env, with: step.with,
-  }).replaceAll('${{ matrix.node-version }}', '24');
-  const shardSteps = new Set(jobs.test.steps.map(setup));
+  // The setup of the two jobs is the same list of steps, in the same order. The
+  // `test` job has one more checkout, for Windows, and its Linux checkout names
+  // that: on ubuntu-latest the condition is always true.
+  const setup = (steps) => steps
+    .filter((step) => step.if !== "runner.os == 'Windows'")
+    .map((step) => JSON.stringify({
+      if: step.if === "runner.os != 'Windows'" ? undefined : step.if,
+      uses: step.uses, run: step.run, env: step.env, with: step.with,
+    }).replaceAll('${{ matrix.node-version }}', '24'));
+  const scoped = jobs.test.steps.findIndex((s) => s.name === 'Prepare scoped test list');
   const first = extra.steps.findIndex((s) => String(s.run || '').startsWith('npm run test:'));
-  assert.ok(first > 0, 'the job runs no suite after its setup');
-  for (const step of extra.steps.slice(0, first)) {
-    assert.ok(shardSteps.has(setup(step)), `not a setup step of the shards: ${step.name || step.uses}`);
-  }
-  for (const needle of ['ci-guard-runner.cjs', 'ci-rebase-check.cjs', 'npm ci', 'check-npm-integrity.cjs']) {
+  assert.ok(scoped > 0 && first > 0, 'a job runs no test after its setup');
+  assert.deepEqual(setup(extra.steps.slice(0, first)), setup(jobs.test.steps.slice(0, scoped)));
+  for (const needle of ['ci-guard-runner.cjs', 'ci-rebase-check.cjs', 'npm run check:env', 'npm ci', 'check-npm-integrity.cjs']) {
     assert.ok(extra.steps.slice(0, first).some((s) => String(s.run || '').includes(needle)), needle);
   }
+  assert.ok(extra.steps.slice(0, first).some((s) => String(s.uses || '').startsWith('actions/cache/restore@')),
+    'the emitted-baseline cache is not restored');
+});
+
+// #8081: the owner chose seven shards. A change of the count needs new measured
+// runs: see the `test` entry in ci-test-job-timeout-budget.test.cjs.
+test('the full Ubuntu lane has seven shards (#8081)', () => {
+  const { jobs } = loadWorkflow('test.yml');
+  assert.equal(jobs.test.strategy.matrix.include.filter((e) => e.scope === 'full').length, 7);
 });
 
 test('no job reserves weight for another step (#8081)', () => {

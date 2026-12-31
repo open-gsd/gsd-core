@@ -3494,15 +3494,31 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // #7877: cli-declared-inputs.test.cjs and
   // gsd-secret-read-guard-git-config.test.cjs had no price and counted as an
   // average file. Measured, they run about 200 s and 245 s.
+  //
+  // #8081: the whole unit table is measured again in six runs of the six-shard
+  // lane, and scripts/gen-test-timings.cjs keeps the longest of the six times.
+  // Twenty files now clear the bar.
   const EXPECTED_ISOLATED_UNIT_FILES = [
     'cli-declared-inputs.test.cjs',
+    'cli-surface-host-router-locks.test.cjs',
+    'cli-surface-orchestration-gate-locks.test.cjs',
+    'cli-surface-parity.test.cjs',
+    'codex-config-install.test.cjs',
+    'emitted-attribution.test.cjs',
     'gsd-secret-read-guard-git-config.test.cjs',
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
+    'gsd-secret-read-guard-part-4.test.cjs',
+    'gsd-secret-read-guard-part-5.test.cjs',
+    'gsd-secret-read-guard.test.cjs',
     'hooks-crash-policy.test.cjs',
+    'install-minimal-hooks.test.cjs',
+    'install-runtime-artifacts.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
     'orphaned-hooks.test.cjs',
+    'phase.test.cjs',
     'run-tests-harness.test.cjs',
+    'state.test.cjs',
   ].sort();
 
   function liveTableFixtures() {
@@ -3715,9 +3731,16 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
     });
   });
 
-  test('non-win32 platforms are unchanged', () => {
-    assert.strictEqual(defaultMaxFilesPerChunk('linux'), 60);
-    assert.strictEqual(defaultMaxFilesPerChunk('darwin'), 60);
+  // #8081: the cap is a number of weight units, and one unit is the mean of the
+  // committed table. A new table with a higher mean makes each chunk longer.
+  test('the linux and darwin chunk budget, priced by the committed table, fits the working budget', () => {
+    const { mean } = loadTestTimings(DEFAULT_TIMINGS_PATH);
+    for (const platform of ['linux', 'darwin']) {
+      const cap = defaultMaxFilesPerChunk(platform);
+      assert.strictEqual(cap, 39, platform);
+      assert.ok(cap * mean <= TARGET_MS, `${platform}: ${cap} x ${mean.toFixed(0)}ms is over ${TARGET_MS}ms`);
+      assert.ok((cap + 2) * mean > TARGET_MS, `${platform}: the cap ${cap} could be raised`);
+    }
   });
 
   test('the cap is still overridable by RUN_TESTS_MAX_FILES_PER_CHUNK', () => {
