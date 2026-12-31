@@ -1112,9 +1112,11 @@ All four fields are **optional and additive** — STATE.md files without them ke
 The values of `git.base_branch`, the three branch templates and `project_code` go into shell
 commands of workflows. A value must not contain a backtick, a quotation mark, an apostrophe, a
 backslash, a line break, a NUL character or a dollar sign. `git.base_branch` must also not start
-with `-`. `project_code` must also not contain another control character, such as a tab, because it
-starts a folder name. `config-set` refuses such a value. To correct the error, change the setting or
-rename the branch.
+with `-` and must not contain a character that git does not permit in a branch name: a colon, a
+space, a control character, `~`, `^`, `?`, `*` or `[`. Spaces at its start and end are removed.
+`project_code` must also not contain another control character, such as a tab, because it starts a
+folder name. `config-set` refuses such a value. To correct the error, change the setting or rename
+the branch.
 
 The graph path and the MemPalace wing do not have this check. They go through shell variables, so a
 `$` in them does not change.

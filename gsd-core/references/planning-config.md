@@ -361,7 +361,7 @@ Set via `git.*` namespace (e.g., `"git": { "branching_strategy": "phase" }`).
 | Key | Type | Default | Allowed Values | Description |
 |-----|------|---------|----------------|-------------|
 | `git.branching_strategy` | string | `"none"` | `"none"`, `"phase"`, `"milestone"` | Git branching approach for phase/milestone isolation |
-| `git.base_branch` | string\|null | `null` (auto-detect) | A branch name without a backtick, a quotation mark, an apostrophe, a backslash or a dollar sign, not starting with `-` | Target branch for PRs and merges; auto-detects from `origin/HEAD` when `null` |
+| `git.base_branch` | string\|null | `null` (auto-detect) | A branch name that git permits, without a quotation mark, an apostrophe, a backtick or a dollar sign, not starting with `-` | Target branch for PRs and merges; auto-detects from `origin/HEAD` when `null` |
 | `git.protected_branches` | array of non-empty strings | (none) | Non-empty branch names | Optional protected names added to the resolved base branch for execute-phase and ship warnings |
 | `git.create_tag` | boolean | `true` | `true`, `false` | Create git tags on milestone completion |
 | `git.commit_timeout_ms` | integer (ms) | `30000` | Integer 1–3600000; otherwise `30000` | Timeout for each SDK `git commit`; raise for slow pre-commit hooks. |

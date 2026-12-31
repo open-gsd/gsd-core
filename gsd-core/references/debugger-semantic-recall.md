@@ -74,7 +74,22 @@ WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws
 case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
 case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
 case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
-mempalace mine ".planning/.mempalace-stage/debug" --wing "$WING"
+# #6266, #4700: the same route as the capture in commands/gsd/mempalace-capture.md.
+STAGE=".planning/.mempalace-stage/debug"
+mempalace daemon status >/dev/null 2>&1; PROBE=$?
+if [ "$PROBE" = 0 ]; then
+  mempalace mine "$STAGE" --wing "$WING" --daemon --background
+else
+  DIRECT=1; [ "$PROBE" = 2 ] && DIRECT=
+  MINED=0
+  for DELAY in 1 2 4; do
+    mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} && { MINED=1; break; }
+    MRC=$?
+    [ "$MRC" = 1 ] || break
+    [ "$DELAY" = 4 ] || sleep "$DELAY"
+  done
+  [ "$MINED" = 1 ] || { [ "$MRC" = 1 ] && echo "MemPalace capture skipped — palace locked" || echo "MemPalace capture skipped — mine failed (exit $MRC)"; }
+fi
 ```
 
 If this block stops, report the error. The knowledge-base file on disk stays the source of truth.

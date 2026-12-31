@@ -1739,6 +1739,7 @@ function planFileStems(phaseDir: string): Set<string> {
  * PLAN file is gone (V006), and a live PLAN file that no plan row anywhere in the roadmap names (V007; a
  * `status: superseded` plan is excluded, as from every count, and so is a file whose name has no canonical plan id, which
  * could never have a row). A phase that lists no plan rows has no list to disagree with and is skipped.
+ * A phase folder whose name is not permitted is reported as V008 (#7976), and the other phases are checked.
  */
 function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): Array<{ code: string; message: string }> {
   requireProjectContext(ctx, 'checkPlanRowsAgainstDisk');

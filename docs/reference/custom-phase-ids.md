@@ -59,11 +59,10 @@ reports the folder as `V008` and checks the other phases.
 
 `phase complete` stops before the first change when the folder of the next phase
 has such a name. `phase remove` stops before the first change if it must keep
-such a name. `roadmap upgrade` also stops before the first change. With the
-bracket convention, it stops if a new folder name has such a character. With the
-milestone-prefixed convention, it stops if it must rename such a folder.
-`/gsd-cleanup` stops when it lists such a folder. To correct the error, rename the
-folder.
+such a name. With the milestone-prefixed convention, `roadmap upgrade` stops
+before the first change if it must rename such a folder. With the bracket
+convention, the new folder names have no such character. `/gsd-cleanup` stops
+when it lists such a folder. To correct the error, rename the folder.
 
 A phase ID, a phase slug and `project_code` must also not contain another
 control character, such as a tab. A run also refuses a phase folder that has one

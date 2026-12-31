@@ -1743,10 +1743,6 @@ function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
 
     const newDir = buildBracketDirName(code, hit.mapping, matchedSlug, dirName);
     if (newDir !== dirName) {
-      // #7976: the new name can keep part of the old one. Check the name that the rename makes, before any change.
-      if (isShellUnsafeText(newDir)) {
-        throw new Error(shellUnsafeMessage('New folder name of a phase', newDir, 'Rename the old folder of the phase.'));
-      }
       const oldDirPath = path.join(phasesDir, dirName);
       // #4698 Blocker 3: rename this directory's own phase-qualified
       // artifacts (computed against the OLD path — nothing has moved yet,

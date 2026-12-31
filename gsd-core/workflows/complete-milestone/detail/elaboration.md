@@ -332,7 +332,7 @@ check_conflicts() { # <branch>
   stop "the merge of $name stopped on a conflict. $how Then $next."
 }
 
-# The new .planning/ files that a merge leaves on disk.
+# The new .planning/ files that a merge leaves on disk, each as "<hash of its text> <path>".
 left=()
 
 # commit_docs false: each .planning/ file that this merge changed leaves the index.
@@ -344,7 +344,7 @@ restore_planning() { # <branch>
     if git cat-file -e "HEAD:./$p" 2>/dev/null; then
       git --literal-pathspecs checkout -q HEAD -- "$p" || stop "cannot restore $(printf %q "$p") after the merge of $(printf %q "$1")."
     else
-      left+=("$p")
+      left+=("$(git rev-parse -q --verify "refs/heads/$1:./$p") $p")
     fi
   done < <(git --no-optional-locks diff --cached --no-renames -z --name-only --relative -- .planning/)
   # Nothing of .planning/ stays staged, also when the list above could not be read.
@@ -352,7 +352,16 @@ restore_planning() { # <branch>
 }
 
 merge_one() { # <branch>
-  local message="feat: $1 for v[X.Y]"
+  local message="feat: $1 for v[X.Y]" entry p now
+  # A file that an earlier merge left on disk blocks this merge when this branch changes it. Remove
+  # it only when its text is still the text that the merge left. The user can have changed it.
+  for entry in "${left[@]}"; do
+    p=${entry#* }
+    [ -f "$p" ] && git cat-file -e "refs/heads/$1:./$p" 2>/dev/null || continue
+    ! git --literal-pathspecs diff --quiet "HEAD...refs/heads/$1" -- "$p" || continue
+    now=$(git hash-object -- "$p") || continue
+    [ -z "${entry%% *}" ] || [ "${entry%% *}" != "$now" ] || rm -f -- "$p"
+  done
   if [ "$MERGE_STYLE" = "squash" ]; then
     # --ff: the setting merge.ff must not decide.
     git merge --ff --squash "refs/heads/$1" || check_conflicts "$1"
@@ -375,10 +384,13 @@ for branch in $(printf '%s' "$BRANCHES"); do
 done
 
 # A file that is left on disk blocks the checkout when the start branch tracks it. Remove it only
-# when the start branch has the same text, which the checkout writes again.
-for p in "${left[@]}"; do
+# when the start branch has the same text, which the checkout writes again. A failed read gives no
+# hash, and no hash is equal to no other.
+for entry in "${left[@]}"; do
+  p=${entry#* }
   [ -f "$p" ] || continue
-  if [ "$(git rev-parse -q --verify "refs/heads/$CURRENT_BRANCH:./$p")" = "$(git hash-object -- "$p")" ]; then
+  h=$(git rev-parse -q --verify "refs/heads/$CURRENT_BRANCH:./$p") || continue
+  if [ -n "$h" ] && [ "$h" = "$(git hash-object -- "$p")" ]; then
     rm -f -- "$p"
   fi
 done
