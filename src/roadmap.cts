@@ -469,26 +469,45 @@ function phaseEntries(content: string, convention: string | null): PhaseEntry[] 
 type RangeList = { version: string; first: number; last: number };
 
 /**
- * The numbers of the phase lists of a version line: `Phase N`, `Phases N-M` or a list of them, directly after any dash
- * or opening bracket (a hyphen inside a word is no dash). A mention in other text is no list.
+ * The one phase list of a version line, without its markup; empty without one. The grammar:
+ *
+ *   list   = opener ("Phase" | "Phases") item { ("," | "&" | "and") item }
+ *   opener = a dash or "--" with a space before it, an opening bracket, a colon or a comma
+ *   item   = number [ ("-" | "to" | "through") number ]
+ *
+ * An item is valid when a further item, a bracket, a dash with a space before it, ".", ";", "," or the end of the line
+ * follows it. The list ends before an item that is not valid; the first list with a valid item counts.
  */
 function phaseList(text: string): Array<[number, number]> {
-  const item =/(\d{1,6})(?:\s{0,4}[-–]\s{0,4}(\d{1,6}))?(?![\w-]|\.\d)/y;
-  const separator = /\s{0,4}(?:,\s{0,4}(?:and\s{1,4})?|and\s{1,4}|&\s{0,4})(?:Phases?\s{1,4})?/iy;
-  const ranges: Array<[number, number]> = [];
-  for (const head of text.matchAll(/(?:(?<=\s)-|[–—]|\()\s{0,4}(Phases?)\s{1,4}/gi)) {
-    let at: number | undefined = head.index + head[0].length;
-    while (at !== undefined) {
-      item.lastIndex = at;
-      const [, first, last] = item.exec(text) ?? [];
+  const tokens = [...text.matchAll(/\d+|\p{L}+|--|\S/gu)]
+    .map((match) => ({ word: match[0].toLowerCase(), spaced: /\s/.test(text.charAt(match.index - 1)) }));
+  const word = (at: number): string => tokens[at]?.word ?? '';
+  const isNumber = (at: number): boolean => /^\d+$/.test(word(at));
+  const isDash = (at: number): boolean => ['-', '–', '—', '--'].includes(word(at));
+
+  for (let opener = 0; opener < tokens.length; opener += 1) {
+    const opens = ['(', '[', ':', ','].includes(word(opener)) || (isDash(opener) && tokens[opener].spaced);
+    const keyword = word(opener + 1);
+    if (!opens || (keyword !== 'phase' && keyword !== 'phases') || !tokens[opener + 2]?.spaced) continue;
+    const ranges: Array<[number, number]> = [];
+    let at = opener + 2;
+    while (isNumber(at)) {
+      const joined = ['-', '–', '—', 'to', 'through'].includes(word(at + 1)) && isNumber(at + 2);
       // `Phase 1-01` is an id of a milestone-prefixed roadmap, not a range.
-      if (first === undefined || (last !== undefined && head[1].toLowerCase() === 'phase')) break;
-      ranges.push([Number(first), Number(last ?? first)]);
-      separator.lastIndex = item.lastIndex;
-      at = separator.test(text) ? separator.lastIndex : undefined;
+      if (joined && keyword === 'phase') break;
+      const end = at + (joined ? 3 : 1);
+      const more = [',', '&', 'and'].includes(word(end)) && isNumber(end + 1);
+      const decimal = word(end) === '.' && isNumber(end + 1) && !tokens[end + 1].spaced;
+      const closes = end >= tokens.length || ['(', '[', ')', ']', ';', ','].includes(word(end))
+        || (word(end) === '.' && !decimal) || (isDash(end) && tokens[end].spaced);
+      if (!more && !closes) break;
+      ranges.push([Number(word(at)), Number(word(joined ? at + 2 : at))]);
+      if (!more) break;
+      at = end + 1;
     }
+    if (ranges.length > 0) return ranges;
   }
-  return ranges;
+  return [];
 }
 
 /** The phase lists of the versions, such as `- v1.0 MVP - Phases 1-4`: a bullet, heading or summary. */
@@ -2944,6 +2963,7 @@ export = {
   phaseSection,
   phaseSectionIds,
   milestoneByLine,
+  phaseList,
   phaseFolderStatus,
   cmdRoadmapMilestoneScope,
   cmdRoadmapUpdatePlanProgress,
