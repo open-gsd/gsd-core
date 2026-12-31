@@ -208,10 +208,10 @@ TDD_MODE=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} 
 Before you trust `STATE.md` or dispatch an executor, run this gate for each incomplete plan:
 
 ```bash
-gsd_run check safe-resume --plan {plan_id} --run {run}
+gsd_run check safe-resume --run {run} --plan {plan_id}
 ```
 
-The answer has `block`, `reason`, `message` and `commits`. The gate blocks when production commits exist and `SUMMARY.md is missing`, because a new executor would do the work again. A matching `.planning/async-jobs/*.json` manifest is a legal `external_job_waiting` deferral. Reconcile it per `docs/reference/planning-artifacts.md` and never dispatch that plan again.
+The answer has `block`, `reason`, `message` and `commits`. The gate blocks when production commits exist and `SUMMARY.md is missing`, because a new executor would do the work again. A matching `.planning/async-jobs/*.json` manifest is a legal `external_job_waiting` deferral. Reconcile it per `docs/reference/planning-artifacts.md` and never re-dispatch that plan.
 
 If `block` is true, show `message`, which holds the recovery options, and stop. If the call fails, stop.
 </step>

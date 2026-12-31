@@ -37,33 +37,23 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
 
 ## Resolution
 
-Set `plan_id` to this plan's `id` from the `phase-plan-index` JSON, in each block that reads it.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+In the block below, write this plan's `id` from the `phase-plan-index` JSON for `{plan_id}`, the phase number for `{phase_number}` and the run id for `{run}`.
 
 ```bash
 # One resolution from the plan on disk: the routing toggle (workflow.agent_hint_routing, default
 # on), the plan's own agent_hint and the installed-agent check, the same one the dispatch-isolation
 # record uses. stderr stays visible: a refused GSD-role hint prints its warning there (stdout is the name only).
-: "${GSD_WS?}"
-EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase {phase_number} --plan {plan_id} --raw --run {run}) || exit
 
 # #6213: the model follows the routed executor (hinted name first, gsd-executor's tier when the
 # hint has no model_overrides entry and no catalog tier). A failed resolve is NOT "omit model=":
 # it prints EXECUTOR_MODEL_SOURCE=init and the orchestrator keeps init's {executor_model}.
 EXECUTOR_MODEL_SOURCE=init
-if EXECUTOR_MODEL=$(gsd_run query resolve-model "$EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}); then
+if EXECUTOR_MODEL=$(gsd_run query resolve-model "$EXECUTOR_TYPE" --fallback-agent gsd-executor --raw --run {run}); then
   EXECUTOR_MODEL_SOURCE=resolved
 else
   echo "⚠ resolve-model failed; the dispatch goes on with init's executor model" >&2
   EXECUTOR_MODEL=""
-fi
-
-# #1689 v1 routes only the Agent()-based dispatch. On the orchestrator-worktree
-# backend (process-spawn; no subagent_type) a routed hinted executor cannot be honored
-# yet — surface it so a set hint is never silently ignored.
-if [ "${ISOLATION:-}" = "orchestrator-worktree" ] && [ "$EXECUTOR_TYPE" != "gsd-executor" ]; then
-  echo "note: plan ${plan_id} routed to executor '${EXECUTOR_TYPE}', but orchestrator-worktree dispatch does not route subagent types in this release — using the default executor." >&2
 fi
 
 # The orchestrator reads these three lines and substitutes them into the Agent() template.
@@ -81,7 +71,9 @@ misspelled hint never blocks dispatch. A call that fails stops the block.
 Routing applies to the `Agent()`-based dispatch (harness-worktree and sequential
 modes). The `orchestrator-worktree` isolation backend spawns executors via a
 separate process path that has no `subagent_type` and is not routed in this
-release.
+release (#1689 v1). When `ISOLATION` is `orchestrator-worktree` and the printed
+`EXECUTOR_TYPE` is not `gsd-executor`, tell the user that the plan uses the
+default executor, so that a set hint is never silently ignored.
 
 ## Checkpoint gate rule (#3370)
 

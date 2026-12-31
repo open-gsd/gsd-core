@@ -4,12 +4,11 @@ Run this from the `handle_branching` step's `"none"` arm, after deciding to
 continue on the current branch. It warns without refusing execution — the
 `"none"` strategy still runs on whatever branch it started on.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Write the run id for `{run}`.
 
 ```bash
 CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)
-: "${GSD_WS?}"
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ git.base-branch --is-protected failed; the step goes on without the answer" >&2; IS_PROTECTED=unknown; }
+IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" --run {run}) || { echo "⚠ git.base-branch --is-protected failed; the step goes on without the answer" >&2; IS_PROTECTED=unknown; }
 if [ "$IS_PROTECTED" = true ]; then
   echo "⚠ Current branch '$CURRENT_BRANCH' is a protected branch; branching_strategy=none will continue here." >&2
 elif [ -z "$IS_PROTECTED" ] || [ "$IS_PROTECTED" = unknown ]; then

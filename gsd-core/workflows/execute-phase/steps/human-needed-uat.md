@@ -59,12 +59,11 @@ blocked: 0
 
 Commit the file:
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
-
 ```bash
-: "${GSD_WS?}"
-gsd_run query commit "test({phase_num}): persist human verification items as UAT" ${GSD_WS:+--ws=${GSD_WS##* }} --files "{phase_dir}/{phase_num}-UAT.md"
+gsd_run query commit "test({phase_number}): persist human verification items as UAT" --run {run} --files "{phase_dir}/{phase_number}-UAT.md"
 ```
+
+The `{phase_num}` of the file names above is the same number as `{phase_number}`.
 
 **Step B: Present to user**:
 
