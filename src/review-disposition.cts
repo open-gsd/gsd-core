@@ -10,7 +10,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execTool, platformWriteSync, resolveGsdToolsPath } from './shell-command-projection.cjs';
+import { commitAnswer, execTool, platformWriteSync, resolveGsdToolsPath } from './shell-command-projection.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: io.cjs is an export= CommonJS module
+import ioMod = require('./io.cjs');
 import { runtimeCommand } from './runtime-slash.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
@@ -599,14 +601,9 @@ function commitLedger(cwd: string, ledger: string, padded: string): void {
     [resolveGsdToolsPath(), 'query', 'commit', `docs(${padded}): record code review disposition`, '--files', ledger],
     { cwd },
   );
-  // The verb also ends with 0 when nothing was committed, so its answer is read. `skipped` is the configured choice.
-  let answer: { committed?: unknown; skipped?: unknown; reason?: unknown } = {};
-  if (committed.exitCode === 0) {
-    try { answer = JSON.parse(committed.stdout) as typeof answer; } catch { /* an answer that cannot be read is no commit */ }
-  }
-  if (answer.committed === true || answer.skipped === true) return;
-  const why = typeof answer.reason === 'string' && answer.reason !== '' ? ` (${answer.reason})` : '';
-  process.stderr.write(`⚠ The disposition record was not committed${why}; the step goes on without the commit\n`);
+  const { done, why } = commitAnswer(committed);
+  if (done) return;
+  process.stderr.write(`⚠ The disposition record was not committed${ioMod.printableArg(why)}; the step goes on without the commit\n`);
 }
 
 /**
@@ -617,9 +614,11 @@ function containedDir(typed: string, padded: string, projectRoot: string): { dir
   if (!fs.existsSync(typed)) return { dir: typed };
   const checked = checkPhaseDirPath(typed, projectRoot);
   if (!checked.ok) return { refused: checked.detail };
-  const linked = fs.readdirSync(checked.path, { withFileTypes: true })
-    .find((entry) => entry.isSymbolicLink() && entry.name.startsWith(`${padded}-REVIEW`));
-  return linked === undefined ? { dir: checked.path } : { refused: `${linked.name} is a symbolic link` };
+  // The listed names, and the names that the step opens: some disks open a name in another letter case.
+  const opened = ['REVIEW.md', 'REVIEW-DISPOSITION.md', 'REVIEW-FIX.md'].map((end) => `${padded}-${end}`);
+  const linked = [...fs.readdirSync(checked.path).filter((name) => name.startsWith(`${padded}-REVIEW`)), ...opened]
+    .find((name) => fs.lstatSync(path.join(checked.path, name), { throwIfNoEntry: false })?.isSymbolicLink() === true);
+  return linked === undefined ? { dir: checked.path } : { refused: `${linked} is a symbolic link` };
 }
 
 /** The whole step. Returns what goes to standard output: the report lines first, then the lines about the ledger. */
@@ -629,14 +628,16 @@ function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNu
   const printed = (): string => lines.map((line) => `${line}\n`).join('');
   const padded = paddedPhase(phaseDir, phaseNumber);
   if (!padded) {
-    say(`Code review reporting skipped (unusable phase number or directory: '${phaseNumber}')`);
-    say(`Code review disposition skipped (unusable phase number or directory: '${phaseNumber}')`);
+    const shown = ioMod.printableArg(phaseNumber);
+    say(`Code review reporting skipped (unusable phase number or directory: '${shown}')`);
+    say(`Code review disposition skipped (unusable phase number or directory: '${shown}')`);
     return printed();
   }
   const contained = containedDir(path.resolve(cwd, phaseDir), padded, projectRoot);
   if ('refused' in contained) {
-    say(`Code review reporting skipped (${contained.refused})`);
-    say(`Code review disposition skipped (${contained.refused})`);
+    const why = ioMod.printableArg(contained.refused);
+    say(`Code review reporting skipped (${why})`);
+    say(`Code review disposition skipped (${why})`);
     return printed();
   }
   const { dir } = contained;

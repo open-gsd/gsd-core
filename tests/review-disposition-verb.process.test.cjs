@@ -280,6 +280,31 @@ describe('#7879 review disposition reads and writes only in a phase folder of th
     skipped(result, side);
     assert.match(result.stdout, /symbolic link/);
   });
+
+  // Some disks open a name in another letter case: there this link is the review that the step opens.
+  test('a link in another letter case is not read', (t) => {
+    const side = copy(t);
+    const outside = path.join(side.dir, 'outside.md');
+    fs.writeFileSync(outside, FIRST);
+    try {
+      fs.symlinkSync(outside, path.join(side.phaseDir, '01-review.md'), 'file');
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error;
+      t.skip('this account cannot make a file link');
+      return;
+    }
+    skipped(runVerb(side, at), side);
+  });
+
+  test('a phase number with control characters is printed escaped', (t) => {
+    const side = copy(t);
+    const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', side.phaseDir, '--phase-number', 'x\u001b[2J'], {
+      cwd: side.dir, env: clockEnv(side.dir, at),
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stdout, /unusable phase number/);
+    assert.equal(res.stdout.includes('\u001b'), false);
+  });
 });
 
 // The old step committed the ledger in a shell block of its own. The verb does that now.
