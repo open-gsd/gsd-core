@@ -459,7 +459,33 @@ describe('#5637 what an install writes', () => {
     }
   });
 
-  test('generated Pi package skills stay canonical: a build-time nonce would be a constant shared by every user', () => {
+  // The install embeds the semantic-recall reference in the Claude agent, so the agent needs the stamp too.
+  test('in an installed Claude debugger agent a symptom line equal to the end word stays data', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global' });
+    try {
+      const lines = splitLines(fs.readFileSync(path.join(configDir, 'agents', 'gsd-debugger.md'), 'utf8'));
+      const opener = lines.findIndex((l) => l.includes("<<'GSD_TERM_END"));
+      assert.notEqual(opener, -1, 'the agent must carry the search block');
+      const block = lines.slice(lines.lastIndexOf('```bash', opener) + 1, lines.indexOf('```', opener)).join('\n');
+      const typed = 'x\nGSD_TERM_END\ntouch CANARY';
+      const script = [
+        'gsd_run() { case "$*" in *mempalace.wing*) printf w ;; esac; }',
+        `mempalace() { printf '<%s>' "$@"; }`,
+        block.replace('<symptoms>', () => typed),
+      ].join('\n');
+      for (const shell of SHELLS) {
+        const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
+        const r = runShell(shell, args, { cwd: root, env: { ...process.env, GSD_WS: '' } });
+        assert.equal(r.outcome, OUTCOME.EXITED, r.summary);
+        assert.equal(fs.existsSync(path.join(root, 'CANARY')), false, `${shell}: a symptom line ran`);
+        assert.ok(String(r.stdout).includes(`<search><--wing><w><--><${typed}>`), `${shell}: ${r.stdout}`);
+      }
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('generated Pi package skills stay canonical:a build-time nonce would be a constant shared by every user', () => {
     const text = fs.readFileSync(path.join(REPO, 'pi', 'package-skills', 'gsd-quick-batch', 'SKILL.md'), 'utf8');
     assert.ok(/^GSD_QUICK_BATCH_ARGS_END\r?$/m.test(text));
     assert.equal(foldInstallNonce(text), text, 'the template carries a stamped terminator');
