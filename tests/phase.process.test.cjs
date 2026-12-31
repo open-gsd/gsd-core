@@ -1151,4 +1151,46 @@ describe('planning threat-ID revision issues from fresh plans', () => {
     assert.equal(result.exitCode, 1);
     assert.match(result.stderr, /BLOCKED: cannot read threat-ID scan payload/);
   });
+
+  // #7877: an `@file:` answer has no size limit; one environment variable or argument does (32,767 characters on
+  // Windows, 128 KB on Linux, about 1 MB in all on macOS). The size here is above each of them.
+  function largeScan(duplicates) {
+    fs.writeFileSync(path.join(root, 'scan.json'), JSON.stringify({
+      phase_found: true,
+      phase_dir: 'phases/47-security',
+      threat_id_duplicates: duplicates,
+      threat_id_duplicate_count: duplicates.length,
+      filler: 'x'.repeat(1_200_000),
+    }));
+    return { cli: "printf '%s' '@file:scan.json'" };
+  }
+  const collision = [{ id: 'T-47-01', plans: ['47-01-PLAN.md', '47-02-PLAN.md'] }];
+
+  test('a large scan without duplicates passes both shipped blocks', () => {
+    const options = largeScan([]);
+    assert.deepEqual(scan(options), []);
+    for (const commit of ['planner', 'import']) {
+      const result = runScan({ ...options, commit });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(result.stdout, /commit reached/);
+    }
+  });
+  test('a large scan with a duplicate stops both shipped blocks and names it', () => {
+    const options = largeScan(collision);
+    assert.match(scan(options)[0].description, /T-47-01/);
+    const planner = runScan({ ...options, commit: 'planner' });
+    assert.equal(planner.exitCode, 1);
+    assert.match(planner.stderr, /phase commit requires a clear threat-ID scan/);
+    const imported = runScan({ ...options, commit: 'import' });
+    assert.equal(imported.exitCode, 1);
+    assert.match(imported.stderr, /BLOCKED: imported plan threat-ID scan did not clear.*T-47-01/);
+  });
+  test('an empty or broken file-backed scan blocks', () => {
+    for (const text of ['', '{']) {
+      fs.writeFileSync(path.join(root, 'scan.json'), text);
+      const result = runScan({ cli: "printf '%s' '@file:scan.json'" });
+      assert.equal(result.exitCode, 1);
+      assert.match(result.stderr, /BLOCKED: cannot validate threat-ID scan/);
+    }
+  });
 });
