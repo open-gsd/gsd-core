@@ -823,14 +823,13 @@ function collectHostCandidates(manifest: CapabilityManifest, key: string, defaul
     const found: HostCandidate[] = [];
     const declared = manifest['config'] as Record<string, unknown> | null | undefined;
     const parts = key && typeof declared === 'object' && declared !== null ? key.split('.') : [];
-    // The entries at or above the key, each with the number of parts of its name.
-    const above: Array<[string, number]> = [];
-    let name = '';
-    parts.forEach((part, at) => {
-      name = at === 0 ? part : `${name}.${part}`;
-      if (Object.prototype.hasOwnProperty.call(declared, name)) above.push([name, at + 1]);
-    });
-    for (const [entry, length] of above.reverse()) {
+    // The entries at or above the key, longest first. The search goes over the declared names, so its
+    // cost does not grow with the square of the key length.
+    const above = parts.length === 0 ? [] : Object.keys(declared as Record<string, unknown>)
+      .filter((name) => name === key || key.startsWith(`${name}.`))
+      .sort((a, b) => b.length - a.length);
+    for (const entry of above) {
+      const length = entry === key ? parts.length : entry.split('.').length;
       let value: unknown = (declared?.[entry] as { default?: unknown } | null | undefined)?.default;
       for (let at = length; at < parts.length && typeof value === 'object' && value !== null; at += 1) {
         value = Object.prototype.hasOwnProperty.call(value, parts[at])

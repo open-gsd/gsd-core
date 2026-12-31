@@ -351,7 +351,8 @@ const MAX_CONFIG_NAME_CHARS = 256;
 
 /**
  * #7971: one error for each config name of a manifest that is longer than the limit: a key of the
- * `config` section, the `activationKey`, a `when` or `pointFrom`, and each `…Key` field of a lane.
+ * `config` section, the `activationKey`, a `when` or `pointFrom`, a name in the `configValues` of a
+ * contribution, and each `…Key` field of a lane.
  */
 function validateConfigNameLengths(cap) {
   const body = (v) => (typeof v === 'object' && v !== null ? v : {});
@@ -361,6 +362,10 @@ function validateConfigNameLengths(cap) {
     if (!Array.isArray(cap[list])) continue;
     cap[list].forEach((entry, i) => {
       for (const field of ['when', 'pointFrom']) named.push([list + '[' + i + '].' + field, body(entry)[field]]);
+      if (list !== 'contributions') return;
+      for (const [alias, name] of Object.entries(body(body(entry).configValues))) {
+        named.push([list + '[' + i + '].configValues.' + describeKey(alias), name]);
+      }
     });
   }
   const lane = body(cap.reviewer);
