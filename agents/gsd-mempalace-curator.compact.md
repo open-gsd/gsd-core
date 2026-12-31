@@ -33,7 +33,7 @@ A line reading `config-get-failed` means the setting could not be read (unset pr
 `mempalace.enabled !== true` → do nothing, report `MemPalace disabled — curation skipped`. Check first.
 
 ## Wing / mode / transport
-- **Wing:** `mempalace.wing` if non-empty, else `project_code`, else repo dir name. Every call is scoped to this one wing.
+- **Wing:** `mempalace.wing` if non-empty, else `project_code`, else the name of the project folder (linked worktree: the folder in the main checkout). Every call is scoped to this one wing.
 - **Mode** (`mempalace.memory_mode`): `augment` → KG writes are additive mirror of `.planning/graphs/`. `kg_backend`/`replace` → palace KG is authoritative — still mirror every fact here as primary target; GSD's normal graphify keeps `.planning/graphs/` current so an unreachable palace never loses history.
 - **Transport:** prefer `mempalace_*` MCP tools interactively; fall back to `mempalace` CLI headless/cron. Neither reachable → report unavailability and stop, do not error.
 
@@ -51,11 +51,12 @@ A line reading `config-get-failed` means the setting could not be read (unset pr
 : "${GSD_WS?}"
 WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
 case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
-case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
 mempalace sync --wing "$WING" --apply
 ```
 
-If a `config-get` command fails, the block stops. Prune nothing then, and report the failure.
+If a `gsd_run` command fails or no project folder is known, the block stops. Prune nothing then, and report the failure.
 
 ## Hard rules
 - Best-effort only: catch/report every MemPalace failure; never propagate an error that fails `ship:post`.

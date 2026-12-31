@@ -59,7 +59,7 @@ This step uses `onError: skip` at `discuss:post`, `plan:post`, and `verify:post`
    - `PLAN.md` maps to `planning`
    - `SUMMARY.md` maps to `milestones`
    (Confirmed problem-to-fix pairs go to `problems`. See the `capture-problems` fragment used at `execute:post`.)
-3. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise use `config.project_code`. Otherwise fall back to the repository directory name.
+3. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise use `config.project_code`. Otherwise use the name of the project folder. In a linked worktree, this is the folder in the main checkout.
 4. **Mode and transport.** Read `config.mempalace.memory_mode`. Prefer MCP (`mempalace_*`) when your MemPalace MCP server is registered and your runtime permits those tools. Otherwise use the `mempalace` CLI (covered by this skill's `Bash` allow-tool), as in `mempalace-recall`.
 
 ## Step 3 -- File verbatim (idempotent)
@@ -108,11 +108,12 @@ cp "<artifact-path>" "$ROOM_DIR/<basename>"
 # reported. Exit 2 from the probe is a CLI without the daemon subcommand
 # (and without --direct): a plain mine. The probe-to-mine window is small
 # and accepted: a daemon that stops in it is restarted by --daemon.
-# The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
+# The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
 : "${GSD_WS?}"
 WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
 case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
-case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
 mempalace daemon status >/dev/null 2>&1; PROBE=$?
 if [ "$PROBE" = 0 ]; then
   mempalace mine "$STAGE" --wing "$WING" --daemon --background

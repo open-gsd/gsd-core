@@ -56,7 +56,7 @@ This step uses `onError: skip` at `plan:pre` so recall never blocks planning.
 
 ## Step 2 -- Resolve wing, mode, and transport
 
-1. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise derive it from `config.project_code`. Otherwise fall back to the repository directory name.
+1. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise derive it from `config.project_code`. Otherwise use the name of the project folder. In a linked worktree, this is the folder in the main checkout.
 2. **Mode.** Read `config.mempalace.memory_mode` (`augment`, `kg_backend`, or `replace`, default `augment`). This setting determines how authoritative the palace is during recall:
    - `augment`: the palace is an *additional* layer. Read native memory (`.planning/graphs/`, `STATE.md`) as well and treat the palace as supplementary.
    - `kg_backend`: for knowledge-graph facts, query the palace's temporal KG *first as the primary source*, and fall back to `.planning/graphs/` when the palace is unreachable. Non-KG drawer recall remains additive.
@@ -78,10 +78,11 @@ All calls in this step are side-effect-free. On any error or timeout, stop retri
 
    ```bash
    : "${GSD_WS?}"
-   # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
+   # The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
    WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-   case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+   case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+   case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
    mempalace wake-up --wing "$WING"
    mempalace search "<topic>" --wing "$WING"
    ```

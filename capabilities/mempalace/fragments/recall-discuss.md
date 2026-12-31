@@ -23,7 +23,7 @@ Each line shows the value in effect; an empty value means the key is not set (st
 
 Otherwise — before gathering new context, surface what you already know. This is read-only and side-effect-free; if MemPalace is unreachable, note "memory unavailable" and continue — recall never blocks discussion.
 
-1. **Resolve the wing.** Use `mempalace.wing` if set; otherwise derive it from the `project_code` printed above (fall back to the project directory name).
+1. **Resolve the wing.** Use `mempalace.wing` if set; otherwise derive it from the `project_code` printed above (fall back to the name of the project folder; in a linked worktree, the folder in the main checkout).
 2. **Wake up (cheap, ~600–900 tokens).**
    - In an interactive run, call `mempalace_search` after a wake-up read of the wing.
    - In a headless or cron run (no MCP server), run `mempalace wake-up` as the block below shows.
@@ -33,10 +33,11 @@ Otherwise — before gathering new context, surface what you already know. This 
 
    ```bash
    GSD_WS="" # the same value as in the block above
-   # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
+   # The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
    WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-   case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+   case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+   case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
    mempalace wake-up --wing "$WING"
    mempalace search "<phase topic>" --wing "$WING"
    ```

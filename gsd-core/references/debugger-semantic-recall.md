@@ -46,9 +46,10 @@ through the **Bash CLI** (the headless or autonomous path). Use `mempalace searc
 to recall, and the matching index command on archive. If an
 `mempalace_search(query, wing)` MCP tool is registered in the runtime, prefer it.
 **Resolve the wing** from `config.mempalace.wing`. If it is not set, use the
-`project_code` of the project. If that is not set, use the project directory name.
-Each other MemPalace integration uses the same order. The block reads the wing
-into a variable.
+`project_code` of the project. If that is not set, use the name of the project
+folder. In a linked worktree, this is the folder in the main checkout. Each other
+MemPalace integration uses the same order. The block reads the wing into a
+variable.
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
@@ -56,11 +57,27 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 : "${GSD_WS?}"
 WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
 mempalace search "<symptoms>" --wing "$WING"
 ```
 
 If the block stops, report the error and use keyword-overlap matching.
+
+To index on archive, write the redacted `Resolution` summary into a Markdown file
+in `.planning/.mempalace-stage/debug/`. Then run this block. It reads the wing
+again, because each block runs in its own shell.
+
+```bash
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+mempalace mine ".planning/.mempalace-stage/debug" --wing "$WING"
+```
+
+If this block stops, report the error. The knowledge-base file on disk stays the source of truth.
 
 ## Read — query MemPalace at Phase 0
 

@@ -389,9 +389,25 @@ function refuseUnsafeSetting(key: string, value: unknown, what = 'The setting'):
   if (refusal !== null) error(refusal, ERROR_REASON.USAGE);
 }
 
+/**
+ * #7976: the name of the folder of the project, the last part of the order that gives a MemPalace wing. A linked
+ * worktree gets the name of the same folder in the main checkout, so that all checkouts give one name. Null when
+ * no project was found.
+ */
+function projectFolderName(ctx: ProjectContext): string | null {
+  if (ctx.provenance.source === 'none') return null;
+  let root = ctx.projectRoot;
+  if (ctx.isLinkedWorktree && ctx.worktreeRoot && ctx.repoRoot) {
+    const below = path.relative(fs.realpathSync.native(ctx.worktreeRoot), fs.realpathSync.native(root));
+    if (below.split(path.sep)[0] !== '..' && !path.isAbsolute(below)) root = path.join(ctx.repoRoot, below);
+  }
+  return path.basename(root) || null;
+}
+
 function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): Record<string, unknown> {
   const cwd = ctx.projectRoot;
   result['project_root'] = cwd;
+  result['project_folder_name'] = projectFolderName(ctx);
   // #3245: the reported agent_runtime gets a host-detection rung below the two explicit sources; every other resolveRuntime caller keeps the old ladder (ADR-2313 scope boundary).
   const activeRuntime = resolveReportedRuntime(cwd);
   const agentStatus = checkAgentsInstalled(activeRuntime, cwd);

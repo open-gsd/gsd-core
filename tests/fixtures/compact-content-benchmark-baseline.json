@@ -8,9 +8,9 @@
   "label": "PROXY-TOKENIZER DELTA — gpt-tokenizer is a stand-in; Anthropic publishes no tokenizer for Claude 3+. The on/off COMPARISON is exact under this pinned tokenizer; absolute counts are not Claude's real token counts.",
   "splits": {
     "complete-milestone": {
-      "offTokens": 17721,
-      "onTokens": 10329,
-      "reductionPct": 41.71
+      "offTokens": 18471,
+      "onTokens": 10819,
+      "reductionPct": 41.43
     },
     "docs-update": {
       "offTokens": 14903,
