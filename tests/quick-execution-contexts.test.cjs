@@ -571,6 +571,12 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
       ['quick-tasks-task-json', '--quick-modes', 'none', '--raw'],
     ];
     for (const argv of refused) assert.equal(refusal(argv).reason, 'usage', argv.join(' '));
+    // With no flag at all, or one of the pair missing, the message names what is missing, as the render does.
+    for (const argv of [['quick-tasks-task-json', '--raw'], refused[3], refused[4]]) {
+      const { reason, message } = refusal(argv);
+      assert.equal(reason, 'usage', argv.join(' '));
+      assert.match(message, /requires --run <id>, or --quick-id <id> and --quick-modes <set>/, argv.join(' '));
+    }
     assert.equal(refusal(taskJson('none', '260101-zzz')).reason, 'quick_task_dir_not_found');
     assert.deepEqual(taskFiles(), []);
   });

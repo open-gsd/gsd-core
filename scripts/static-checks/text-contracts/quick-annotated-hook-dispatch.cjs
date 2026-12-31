@@ -25,6 +25,7 @@ const QUICK = 'gsd-core/workflows/quick.md';
 const VERIFICATION = 'gsd-core/workflows/quick/steps/quick-verification.md';
 const CHECKER = 'gsd-core/workflows/quick/steps/plan-checker-loop.md';
 const REFERENCE = 'gsd-core/references/loop-hook-dispatch.md';
+const ROUTES = 'Then route on `resume_stage`:';
 const STEP_4 = '**Step 4: Create quick task directory**';
 const DISCUSSION = '<!-- gsd:section id="discussion-phase"';
 const STEP_5 = '**Step 5: Spawn planner (quick mode)**';
@@ -176,6 +177,16 @@ module.exports = {
       const step4 = squash(text.slice(text.indexOf(STEP_4), text.indexOf(DISCUSSION)));
       return step4.includes('If the answer holds `note`, show it to the user') || 'Step 4 shows no note';
     }, NOTE_RULE);
+    // A resume route that goes on skips the annotated hooks, so it runs Step 4. `unplanned` has no `resume` key when it
+    // goes on.
+    ctx.doc(QUICK).satisfies((text) => {
+      const at = text.indexOf(ROUTES);
+      const list = at === -1 ? '' : text.slice(at).split('\n\n')[1] || '';
+      const goOn = list.split('\n').filter((l) => /^- `/.test(l) && !l.startsWith('- `unplanned`') && !/and stop\.$/.test(l));
+      if (goOn.length === 0) return 'no resume route goes on';
+      const bad = goOn.filter((l) => !/Steps 2\.5, 3 and 4\b/.test(l));
+      return bad.length === 0 || `skips Step 4: ${bad.map((l) => l.split('`')[1]).join(', ')}`;
+    }, 'every resume route that goes on must run Step 4, which shows the note');
 
     ctx.doc(QUICK).satisfies((text) => {
       const at = text.indexOf(STEP_8);
