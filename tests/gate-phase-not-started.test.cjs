@@ -275,6 +275,16 @@ describe('check phase-not-started (#7877)', () => {
       { ...restarted({ current: '(in progress, continues after Phase 4)' }), folders: [[archived('v1.0', '01-a')]] }, '1'],
     ['a list in the brackets after the name', 'not_started',
       { roadmap: listedBy('- ✅ v1.0 MVP (Phases 1-4) - SHIPPED 2026-01-01\n', '1'), folders: [[archived('v2.0', '01-a')]] }, '1'],
+    ...[
+      'v1.0 MVP (beta) — Phases 1-4 (shipped 2026-01-01)',
+      'v1.0 Sign-in - part one - Phases 1-4',
+      'v1.0 MVP (beta) (Phases 1-4)',
+    ].map((bullet) => [`a list in \`${bullet}\``, 'not_started',
+      { roadmap: listedBy(`- ✅ ${bullet}\n`, '1'), folders: [[archived('v2.0', '01-a')]] }, '1']),
+    ['a mention after a dash lists nothing', 'blocked', {
+      roadmap: listedBy('- ✅ v1.0 MVP - Phases 1-4\n- 🚧 v1.1 Security — continues after Phase 4\n', '4'),
+      milestone: 'v1.1', folders: [[archived('v1.0', '04-a')]],
+    }, '4'],
     ['a line indented below a version bullet belongs to that version', 'not_started', {
       roadmap: listedBy('- ✅ v1.0 MVP - Phases 1-4\n- 🚧 v3.0 Now\n  - [x] **Phase 2: B**\n', '2'),
       folders: [[archived('v1.0', '02-a')]],
