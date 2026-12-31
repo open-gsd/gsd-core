@@ -3664,18 +3664,8 @@
         "quick-id": "value",
         "quick-modes": "value"
       },
-      "required": [
-        "quick-id",
-        "quick-modes"
-      ],
-      "needs": [
-        [
-          "quick-id"
-        ],
-        [
-          "quick-modes"
-        ]
-      ],
+      "required": [],
+      "needs": [],
       "workstreamScoped": true
     },
     {
