@@ -2679,6 +2679,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // following a held degrade rather than deciding a new one, and carries the
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
+    // #7876: it shows as one warning line on stderr.
     readPromptFileArg(parsed, cwd, ctx.worktreeRoot, 'dispatch-isolation');
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
@@ -2771,6 +2772,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       truncatedRecord = true;
       process.stderr.write(`warning: dispatch-isolation phase ${phaseArg}: executor_types capped at 64 names or did not fit the record; names left out: ${dropped.join(', ')} (#6213)\n`);
     };
+    const warnUnrecorded = (error) => {
+      process.stderr.write(`warning: dispatch-isolation: the decision was not recorded${error ? ` (${error})` : ''}; an older record can stay in force\n`);
+    };
     if (heldDegrade !== null) {
       const identity = writeExecutorIdentityRecord(cwd, {
         phase: phaseArg, plan: planArg,
@@ -2837,9 +2841,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           executorTypes: planArg ? null : deriveRecordedExecutorTypes(ctx, phaseArg, planArg),
         });
         if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
-      } catch {
+        // #7876: a failed write keeps the exit status and stdout, so stderr is where it shows.
+        if (written.recorded === false) warnUnrecorded(written.error);
+      } catch (err) {
         // writeDispatchIsolationSentinel already swallows its own errors into
         // a { recorded: false } result; this catch is defense in depth only.
+        warnUnrecorded(err && err.message);
       }
     }
 

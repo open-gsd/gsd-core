@@ -440,12 +440,12 @@ fi
 # harness flag, and the guard denies the dispatch with exit 2. `--force-isolation`
 # pushes the FINAL, shell-computed value through that SAME single write path
 # (`none` also clears the stored harnessFlag, since none applies to sequential
-# dispatch). Best-effort: a write failure here must never fail the task — the
-# guards' own sentinel-absent fallback is safe, just less precise.
+# dispatch). A failed call stops the block. A failed write only warns: with no record the guards'
+# fallback is safe, but an older record that applies can stay in force until it lapses.
 # `--phase "quick-${quick_id}"` keys the record to this quick run (#6596); the executor
 # prompt below opens with the matching `[gsd:dispatch phase="quick-${quick_id}"]` marker,
 # so a recorded `none` still governs the run's later executors after the trust window.
-gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || echo "Warning: dispatch-isolation record failed (see the error above) — the task goes on without the sentinel update." >&2
+gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"} --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
 ```
 
 **Sequential-dispatch check (#6594):** when `ISOLATION=none` (including the auto-degrade above),

@@ -175,8 +175,10 @@ simply calls it again — record immediately before dispatch so the sentinel is 
 `_RENEW_HELD` is set only by the resolve block above, when it followed a held `none`, to that
 answer's `decidedAt`; the expansions then add `--renew-held <decidedAt>` as two words, so the re-record keeps
 the decision time of the hold this site followed instead of restarting it.
-Best-effort by design: a write failure must never fail the dispatch, since the guards'
-sentinel-absent fallback is safe, just less precise.
+A failed write shows a warning and does not stop the dispatch. Without a record, the guards'
+fallback is safe. An older record that applies can stay in force until it lapses. A failed call
+stops the block where the forced record must replace an older one: the per-plan gate,
+diagnose-issues, `/gsd:quick` and quick-batch.
 
 **A plain re-query reports the held decision (#4561, #4904).** Once a fresh `none` is recorded
 with `--force-isolation`, a later plain `query dispatch-isolation` — a subagent's own `gsd_run`

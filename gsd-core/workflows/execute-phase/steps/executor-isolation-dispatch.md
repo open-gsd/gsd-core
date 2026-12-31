@@ -103,9 +103,9 @@ fi
 # harness-worktree entry means "this host CAN isolate", not "this dispatch
 # SHOULD be isolated", and every degrade above (project opt-out, the #683
 # base-check auto-degrade) is a legitimate ISOLATION=none outcome the guards
-# must not treat as a bypass. Best-effort: a write failure here must never
-# fail the wave — the guards' own sentinel-absent fallback is safe, just less
-# precise. A HELD `none` is re-recorded too, for the reason the gate's own
+# must not treat as a bypass. A failed write shows a warning and does not stop
+# the wave: with no record the guards' fallback is safe, but an older record that
+# applies can stay in force until it lapses. A HELD `none` is re-recorded too, for the reason the gate's own
 # block gives: the guard reads the record at dispatch time, and the held one
 # can name another plan or expire before this wave dispatches. `--renew-held`
 # passes the held answer's `decidedAt`, so this re-record does not restart
