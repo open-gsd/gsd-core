@@ -14,8 +14,9 @@ const path = require('node:path');
 const { runSeamAsync } = require('./process-seam.cjs');
 
 const FAILED = 'gsd_run failed';
-// With ONCE set, only the first call of the block fails.
-const FAILING = `gsd_run() { if [ -n "\${ONCE-}" ]; then if [ -e "$ONCE" ]; then echo ok; return 0; fi; : >"$ONCE"; fi
+// With ONCE set, only the first call of the block fails; with ONLY set, only the call with that argument.
+const FAILING = `gsd_run() { if [ -n "\${ONLY-}" ] && [ "$1" != "$ONLY" ]; then echo ok; return 0; fi
+if [ -n "\${ONCE-}" ]; then if [ -e "$ONCE" ]; then echo ok; return 0; fi; : >"$ONCE"; fi
 echo "${FAILED}" >&2; return 7; }`;
 const HEALTHY = 'gsd_run() { echo ok; return 0; }';
 const CALLS = ['gsd_run a', 'X=$(gsd_run a)'];
@@ -236,10 +237,23 @@ function jobBlocks() {
     for (const keep of keeps) {
       for (const wait of waits) {
         for (const after of [way, 'echo done', '']) {
-          const form = body.endsWith('exit') && keep === 'P="$!"' && wait === waits[0] && after === way ? 'background job' : null;
-          const block = [`f() { ${body}; }`, 'P=""; RC=0', 'f &', keep, wait, after].filter(Boolean).join('\n');
-          out.push({ form, block });
+          for (const init of ['P=""; RC=0', 'RC=0']) {
+            const single = init === 'RC=0' && keep === 'P="$!"';
+            const form = body.endsWith('exit') && single && wait === waits[0] && after === way ? 'background job' : null;
+            out.push({ form, block: [`f() { ${body}; }`, init, 'f &', keep, wait, after].filter(Boolean).join('\n') });
+          }
         }
+      }
+    }
+  }
+  // Two jobs, of which only the first fails: in a loop and in a row.
+  const lists = ['P="$!"', 'P=$!', 'P="$P $!"', 'P+=" $!"'];
+  for (const keep of lists) {
+    for (const wait of waits.slice(0, 2)) {
+      const top = 'f() { gsd_run "$1" || exit; }\nP=""; RC=0';
+      const form = keep === 'P="$P $!"' && wait === waits[1] ? 'list of jobs' : null;
+      for (const jobs of [`for i in a b; do f "$i" &\n${keep}\ndone`, `f a &\n${keep}\nf b &\n${keep}`]) {
+        out.push({ form: jobs.startsWith('for') ? form : null, only: 'a', block: `${top}\n${jobs}\n${wait}\n${way}` });
       }
     }
   }
@@ -267,7 +281,15 @@ function messageBlocks() {
     (p) => `if [ "$RC" -ne 0 ]; then echo warn >&2; else ${p}; fi`,
     (p) => `${p}\necho "warn $RC" >&2`,
     (p) => `echo "warn $RC" >&2\n${p}`,
+    (p) => `[ "$RC" -ne 0 ] || ${p}\nexit "$RC"`,
+    (p) => `case $RC in 0) ${p};; esac\nexit "$RC"`,
+    (p) => `case $RC in 0) ;; *) ${p};; esac\nexit "$RC"`,
   ];
+  const tests = ['[ "$RC" = 0 ]', '[ "$RC" != 0 ]', '[ "$RC" -gt 0 ]', '[[ $RC -ne 0 ]]', '(( RC ))',
+    '[ "$RC" -ne 0 ] && true', '[ "$RC" -eq 0 ] && true'];
+  for (const test of tests) {
+    tails.push((p) => `if ${test}; then ${p}; fi\nexit "$RC"`, (p) => `if ${test}; then :; else ${p}; fi\nexit "$RC"`);
+  }
   for (const [call, print] of messages) {
     for (const save of saves) {
       tails.forEach((tail, at) => {
@@ -287,11 +309,11 @@ const ASSIGNED_RE = /(?<![\w$-])(X|RC|rc|VERIFY_ERROR|STATE|Y|V)(?==)/g;
  */
 function blocks() {
   const all = [...handlerBlocks(), ...flowBlocks(), ...ifBlocks(), ...nextBlocks(), ...jobBlocks(), ...messageBlocks()];
-  return all.flatMap(({ form, block, last = false, once = false }) => {
+  return all.flatMap(({ form, block, last = false, once = false, only }) => {
     if (last) return [{ form, last, once, text: block }];
     const names = [...new Set(block.match(ASSIGNED_RE))];
     const markers = ['echo END', ...(names.length ? [`echo "END ${names.map((n) => `[\${${n}-}]`).join(' ')}"`] : [])];
-    return markers.map((marker) => ({ form, last, once, text: `${block}\n${marker}` }));
+    return markers.map((marker) => ({ form, last, once, only, text: `${block}\n${marker}` }));
   });
 }
 
@@ -317,9 +339,10 @@ function shows({ last }, failing, healthy) {
 /** Runs `accepted` with `stub` in one bash process below `dir`; returns the result of each block. */
 async function runAll(stub, accepted, dir) {
   fs.mkdirSync(dir);
-  const script = [stub];
+  // A variable that the developer's shell exports has no effect.
+  const script = ['unset ONCE ONLY X RC rc other unknown VERIFY_ERROR STATE V Y ERRORS P J i', stub];
   accepted.forEach((block, n) => {
-    const once = block.once ? `ONCE=once.${n}` : ':';
+    const once = block.only ? `ONLY=${block.only}` : block.once ? `ONCE=once.${n}` : ':';
     script.push('(', once, block.text, `) >${n}.o 2>${n}.e </dev/null`, `echo ${n} $? >>status`);
   });
   fs.writeFileSync(path.join(dir, 'blocks.sh'), `${script.join('\n')}\n`);
@@ -339,7 +362,7 @@ async function oracle(check, dir) {
     runAll(HEALTHY, accepted, path.join(dir, 'healthy')),
   ]);
   const forms = [...Object.keys(DOCUMENTED), 'last command', 'branch', 'false in the branch of a last if',
-    'status read by the next statement', 'background job', 'print before the exit'];
+    'status read by the next statement', 'background job', 'list of jobs', 'print before the exit'];
   return {
     generated: all.length,
     accepted: accepted.length,
