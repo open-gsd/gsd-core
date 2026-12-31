@@ -648,7 +648,16 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     blankIsMissingFlags: ['resume'],
     booleanFlags: ['discuss', 'research', 'validate', 'full'],
   },
-  'init.quick-batch': { ...RUN, positionals: 2, booleanFlags: ['research', 'validate'], valueFlags: ['resume'], eqFlags: ['resume'] },
+  'init.quick-batch': {
+    ...RUN,
+    positionals: 2,
+    booleanFlags: ['research', 'validate'],
+    valueFlags: ['resume'],
+    eqFlags: ['resume'],
+    // An empty batch id reaches the handler, which refuses it.
+    nonEmptyFlags: ['resume'],
+    emptyValueFlags: ['resume'],
+  },
   'init.ingest-docs': { ...RUN, positionals: 2 },
   'init.resume': { ...RUN, positionals: 2 },
   'init.milestone-op': { ...RUN, positionals: 2 },
@@ -907,7 +916,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // a --updates without a value is refused in the handler's own words.
   'quick-batch.update': noWord({
     ...RUN,
-    valueFlags: ['batch', 'head-revision', 'updates'],
+    valueFlags: ['batch', 'head-revision', 'updates', 'updates-file'],
+    booleanFlags: ['record-head'],
     bareEmptyFlags: ['head-revision'],
     nonEmptyFlags: ['updates'],
     emptyValueFlags: ['updates'],
@@ -1373,7 +1383,15 @@ const NEEDS: Record<string, string[][]> = {
   'quick-batch.merge-routing': each('kind'),
   'quick-batch.resume': each('batch'),
   'quick-batch.spawn-plan': each('eligible', 'capacity', 'in-flight'),
-  'quick-batch.update': [['batch'], ['updates', 'head-revision']],
+  'quick-batch.update': [['batch'], ['updates', 'updates-file', 'head-revision', 'record-head']],
+  // #7888
+  'quick-batch.item': each('batch', 'quick-id'),
+  'quick-batch.merge-manifest': each('batch', 'eligible'),
+  'git.work-branch': [ONE],
+  'git.commit-changes': [ONE],
+  'git.commit-plan': [ONE, ['plan']],
+  // The run holds the task text, so the verb takes nothing else.
+  'quick-tasks-log': [['run']],
   'quick-batch.verification-routing': each('status'),
   'quick-tasks-append': [['task', '<1>']],
   'record-dispatch-isolation': each('isolation'),
@@ -1545,6 +1563,7 @@ const READ_PATHS: Record<string, string[]> = {
   'quick-batch.cleanup-entry': ['worktree-path'],
   'quick-batch.complete': ['directory'],
   'quick-batch.create': ['file'],
+  'quick-batch.update': ['updates-file'],
   'quick-tasks-append': ['directory'],
   'research-plan': ['input'],
   'review-lane.availability': reviewLane(['run-dir']),

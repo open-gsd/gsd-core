@@ -1622,7 +1622,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -1635,7 +1639,14 @@
         "plan": "value"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "plan"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -1645,7 +1656,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -2135,6 +2150,12 @@
       "needs": [],
       "workstreamScoped": true,
       "eq": [
+        "resume"
+      ],
+      "nonEmpty": [
+        "resume"
+      ],
+      "emptyValue": [
         "resume"
       ]
     },
@@ -3356,7 +3377,14 @@
         "quick-id": "value"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "batch"
+        ],
+        [
+          "quick-id"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -3392,7 +3420,14 @@
         "eligible": "value"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "batch"
+        ],
+        [
+          "eligible"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -3518,7 +3553,9 @@
       "flags": {
         "batch": "value",
         "head-revision": "value-or-bare",
-        "updates": "value"
+        "record-head": "boolean",
+        "updates": "value",
+        "updates-file": "value"
       },
       "required": [],
       "needs": [
@@ -3527,7 +3564,9 @@
         ],
         [
           "updates",
-          "head-revision"
+          "updates-file",
+          "head-revision",
+          "record-head"
         ]
       ],
       "workstreamScoped": true,
@@ -3592,7 +3631,11 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false
     },
     {

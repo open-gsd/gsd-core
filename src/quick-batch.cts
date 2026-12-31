@@ -409,12 +409,12 @@ function parseTaskList(text: string): Result<QuickBatchTaskItem[]> {
 }
 
 /**
- * Parse a task list from a file, strictly confined to the planning workspace
- * root (`.planning/`) — traversal, symlink escape, and non-regular-file
- * targets (directory, socket, device, FIFO) are all rejected.
+ * The text of a file that a flag names, strictly confined to the planning
+ * workspace root (`.planning/`) — traversal, symlink escape, and
+ * non-regular-file targets (directory, socket, device, FIFO) are all rejected.
  */
-function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<QuickBatchTaskItem[]> {
-  requireProjectContext(ctx, 'parseTaskListFromFile');
+function readPlanningFile(ctx: ProjectContext, filePath: string, flag: string): Result<{ path: string; content: string }> {
+  requireProjectContext(ctx, 'readPlanningFile');
   const root = planningRoot(ctx);
   // #7474: a relative path is read below .planning/ first, then below the project root; the check below confines both.
   const fromProject = path.resolve(ctx.projectRoot, filePath);
@@ -423,7 +423,7 @@ function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<Qu
     : filePath;
   let safePath: string;
   try {
-    safePath = requireSafePath(typed, root, 'quick-batch --file', PathAcceptance.AbsoluteInsideRoot);
+    safePath = requireSafePath(typed, root, `quick-batch ${flag}`, PathAcceptance.AbsoluteInsideRoot);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -431,18 +431,23 @@ function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<Qu
   try {
     stat = fs.statSync(safePath);
   } catch (err) {
-    return { ok: false, reason: `unable to stat --file path: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `unable to stat ${flag} path: ${err instanceof Error ? err.message : String(err)}` };
   }
   if (!stat.isFile()) {
-    return { ok: false, reason: `--file path is not a regular file: ${filePath}` };
+    return { ok: false, reason: `${flag} path is not a regular file: ${filePath}` };
   }
-  let content: string;
   try {
-    content = fs.readFileSync(safePath, 'utf-8');
+    return { ok: true, value: { path: safePath, content: fs.readFileSync(safePath, 'utf-8') } };
   } catch (err) {
-    return { ok: false, reason: `unable to read --file path: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `unable to read ${flag} path: ${err instanceof Error ? err.message : String(err)}` };
   }
-  return parseTaskList(content);
+}
+
+/** Parse a task list from a file under the rule of `readPlanningFile`. */
+function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<QuickBatchTaskItem[]> {
+  requireProjectContext(ctx, 'parseTaskListFromFile');
+  const read = readPlanningFile(ctx, filePath, '--file');
+  return read.ok ? parseTaskList(read.value.content) : read;
 }
 
 // ─── Dependency-DAG validation ──────────────────────────────────────────────────
@@ -1439,13 +1444,23 @@ export = {
   allocateIdsGivenUsed,
   MAX_TIME_BLOCK,
   createBatch,
-  loadBatch: (ctx: ProjectContext, batchId: string) => inBatchScope(ctx, batchId, () => loadBatchHere(ctx, batchId)),
+  readPlanningFile,
+  loadBatch: (ctx: ProjectContext, batchId: string) => {
+    requireProjectContext(ctx, 'loadBatch');
+    return inBatchScope(ctx, batchId, () => loadBatchHere(ctx, batchId));
+  },
   computeWaves,
-  resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) =>
-    inBatchScope(ctx, batchId, () => resumeBatch(ctx, batchId, options)),
-  completeQuickItem: (ctx: ProjectContext, batchId: string, quickId: string, fields: CompleteQuickItemFields, options: { clock?: Clock } = {}) =>
-    inBatchScope(ctx, batchId, () => completeQuickItem(ctx, batchId, quickId, fields, options)),
+  resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) => {
+    requireProjectContext(ctx, 'resumeBatch');
+    return inBatchScope(ctx, batchId, () => resumeBatch(ctx, batchId, options));
+  },
+  completeQuickItem: (ctx: ProjectContext, batchId: string, quickId: string, fields: CompleteQuickItemFields, options: { clock?: Clock } = {}) => {
+    requireProjectContext(ctx, 'completeQuickItem');
+    return inBatchScope(ctx, batchId, () => completeQuickItem(ctx, batchId, quickId, fields, options));
+  },
   hasQuickTaskRow,
-  updateBatchItems: (ctx: ProjectContext, batchId: string, updates: QuickBatchItemUpdate[], options: { clock?: Clock; headRevision?: string } = {}) =>
-    inBatchScope(ctx, batchId, () => updateBatchItems(ctx, batchId, updates, options)),
+  updateBatchItems: (ctx: ProjectContext, batchId: string, updates: QuickBatchItemUpdate[], options: { clock?: Clock; headRevision?: string } = {}) => {
+    requireProjectContext(ctx, 'updateBatchItems');
+    return inBatchScope(ctx, batchId, () => updateBatchItems(ctx, batchId, updates, options));
+  },
 };

@@ -43,7 +43,7 @@ import cliSurface = require('./cli-surface.cjs');
 import nodeFs = require('node:fs');
 import nodePath from 'node:path';
 import nodeOs from 'node:os';
-import { execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { execGit, platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 // #5118: the writer set is owned by src/verification.cts.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -202,7 +202,9 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
     if (result && typeof result === 'object' && 'ok' in result) {
       const r = result as Failed & { ok: boolean; value?: unknown };
       if (!r.ok) {
-        refuse(error, r);
+        // #7888: without a run, a missing batch stays the `usage` refusal that callers of these verbs read.
+        const older = !run && r.code === 'batch_not_found' && ['resume', 'update', 'complete'].includes(args[1]);
+        refuse(error, older ? { reason: r.reason } : r);
         return;
       }
       output(r.value, raw);
@@ -224,11 +226,24 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
     }));
   }
 
+  /** The HEAD of the checkout, or undefined when git cannot say. */
+  function presentHead(): string | undefined {
+    const head = execGit(['rev-parse', 'HEAD'], { cwd });
+    return head.exitCode === 0 && head.stdout.trim() !== '' ? head.stdout.trim() : undefined;
+  }
+
+  /** `resumeBatch` against `base`, or without the base check when there is none. */
+  function resume(batchId: string, base: string | undefined): unknown {
+    return qb.resumeBatch(ctx, batchId, base !== undefined ? { currentBaseRevision: base } : {});
+  }
+
   /** `quick-batch create --run`: the tasks and modes of the run. A second call gives the batch of the first. */
   function createFromRun(current: RunInput): void {
     const made = current.steps['batch_id'];
     if (made !== undefined) {
-      withBatch(made, (manifest) => ({ ok: true, value: { batch_id: made, batchId: made, manifest } }));
+      // A second call resumes the batch, so a HEAD that the batch did not record is refused (REQ-QB-12).
+      const again = resume(made, presentHead()) as Failed & { ok: boolean; value?: { manifest: LoadedManifest } };
+      emit(again.ok && again.value ? { ok: true, value: { batch_id: made, batchId: made, manifest: again.value.manifest } } : again);
       return;
     }
     const file = given(current.values['file']);
@@ -239,10 +254,9 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       refuse(error, parsed);
       return;
     }
-    const head = execGit(['rev-parse', 'HEAD'], { cwd });
     const modes = quickBatch.QUICK_BATCH_MODES.filter((mode) => current.values[mode] === true);
     const created = qb.createBatch(ctx, (parsed.value ?? []).map((it) => ({ description: it.description })), {
-      baseRevision: head.exitCode === 0 ? head.stdout : undefined,
+      baseRevision: presentHead(),
       batchOptions: { modes },
     }) as Failed & { ok: boolean; value?: { batchId: string } };
     if (!created.ok || !created.value) {
@@ -281,7 +295,12 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         if (!batchId || !quickId) {
           return makeInvalidArgs('--batch/--quick-id', 'Usage: gsd-tools quick-batch item (--batch <id> | --run <id>) --quick-id <id>', ERROR_REASON.USAGE);
         }
-        withBatch(batchId, (manifest) => quickBatch.describeItem(ctx as never, manifest as never, quickId));
+        // #7888: the verb makes the folder, so that no shell line holds its path.
+        withBatch(batchId, (manifest) => {
+          const described = quickBatch.describeItem(ctx as never, manifest as never, quickId) as { ok: boolean; value?: { item_dir: string } };
+          if (described.ok && described.value) platformEnsureDir(described.value.item_dir);
+          return described;
+        });
       },
       // `quick-batch merge-manifest --batch <id>|--run <id> --eligible <json-array>`
       'merge-manifest': () => {
@@ -329,20 +348,28 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         const created = qb.createBatch(ctx, items, { baseRevision, batchOptions }) as { ok?: boolean; value?: { batchId?: string } };
         emit(created.ok && created.value ? { ok: true, value: { batch_id: created.value.batchId, ...created.value } } : created);
       },
-      // `quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]`
-      // `--head-revision` records the HEAD the batch itself left behind (#6203);
-      // `--updates` defaults to `[]` when only a head revision is recorded.
+      // `quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]`
+      // `--head-revision` records the HEAD the batch itself left behind (#6203), and `--record-head` takes it from the
+      // checkout (#7888); `--updates` defaults to `[]` when only a head revision is recorded.
       update: () => {
         const flags = read('update');
         const batchId = batchOf(flags['batch']);
         // '' is a --head-revision given without a revision (bare, or before a flag).
         const headRaw = given(flags['head-revision']);
-        const headRevision = headRaw || undefined;
-        if (!batchId || (headRaw !== undefined && !headRevision)) {
-          return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]', ERROR_REASON.USAGE);
+        const recordHead = flags['record-head'] === true;
+        const headRevision = headRaw || (recordHead ? presentHead() : undefined);
+        const file = given(flags['updates-file']);
+        if (!batchId || (headRaw !== undefined && !headRaw) || (file !== undefined && given(flags['updates']) !== undefined)) {
+          return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]', ERROR_REASON.USAGE);
         }
+        if (recordHead && !headRevision) return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
         let updates: unknown[] = [];
-        const updatesRaw = given(flags['updates']);
+        let updatesRaw = given(flags['updates']);
+        if (file !== undefined) {
+          const read = quickBatch.readPlanningFile(ctx as never, file, '--updates-file');
+          if (!read.ok) return makeInvalidArgs('--updates-file', read.reason, ERROR_REASON.USAGE);
+          updatesRaw = read.value.content;
+        }
         if (updatesRaw !== undefined || headRevision === undefined) {
           const updatesResult = parseJsonArg<unknown[]>(updatesRaw, '--updates');
           if (!updatesResult.ok) return makeInvalidArgs('--updates', updatesResult.reason, ERROR_REASON.USAGE);
@@ -360,7 +387,9 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch resume --batch <id> [--current-base-revision <sha>]', ERROR_REASON.USAGE);
         }
         const currentBaseRevision = given(flags['current-base-revision']);
-        emit(qb.resumeBatch(ctx, batchId, currentBaseRevision !== undefined ? { currentBaseRevision } : {}));
+        if (currentBaseRevision === '') return makeInvalidArgs('--current-base-revision', '--current-base-revision needs a revision', ERROR_REASON.USAGE);
+        // #7888: a run is checked against the present HEAD (REQ-QB-12).
+        emit(resume(batchId, currentBaseRevision ?? (run ? presentHead() : undefined)));
       },
       // `quick-batch complete --batch <id> --quick-id <id> --description <t> --date <d> --commit <sha> [--directory <dir>]`
       complete: () => {

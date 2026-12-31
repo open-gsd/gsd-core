@@ -84,6 +84,10 @@ const RUN_SUPPLIES = Object.freeze({
   'quick-batch.effective-concurrency': ['jobs'],
   'quick-batch.resume': ['batch'],
   'quick-batch.update': ['batch'],
+  'quick-batch.item': ['batch'],
+  'quick-batch.merge-manifest': ['batch'],
+  // Its one input is the run itself.
+  'quick-tasks-log': ['run'],
 });
 
 let surface;
