@@ -2192,3 +2192,33 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
     }
   });
 });
+
+// #7888: an update entry with a field that the verb does not know was dropped and reported as a success.
+describe('updateBatchItems refuses an unknown field', () => {
+  test('the message names the field, the quick id and the known fields, and nothing is written', () => {
+    const dir = mkTmpProject();
+    try {
+      const ctx = stubProjectContext(dir);
+      const created = createBatch(ctx, [{ description: 'first task' }, { description: 'second task' }], {});
+      assert.equal(created.ok, true, created.ok ? '' : created.reason);
+      const { batchId, manifest } = created.value;
+      const [first, second] = manifest.items.map((item) => item.quick_id);
+      const file = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
+      const before = fs.readFileSync(file, 'utf8');
+
+      const result = updateBatchItems(ctx, batchId, [
+        { quickId: first, plannedFiles: ['a.txt'] },
+        { quickId: second, status: 'failed' },
+      ]);
+
+      assert.equal(result.ok, false);
+      const known = ['quickId', 'dependsOn', 'plannedFiles', 'dispatchedWorktree', 'dispatchedBranch', 'dispatchedBase'];
+      for (const part of ['status', second, ...known]) {
+        assert.ok(result.reason.includes(part), `${part} is missing from: ${result.reason}`);
+      }
+      assert.equal(fs.readFileSync(file, 'utf8'), before);
+    } finally {
+      cleanupDir(dir);
+    }
+  });
+});
