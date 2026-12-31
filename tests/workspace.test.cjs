@@ -205,6 +205,23 @@ describe('#8113 new-workspace.md: the source check refuses a folder for which gi
     assert.strictEqual(run('TIMESTAMP=$(date', { REPO_NAME: 'tree' }), 0);
     assert.strictEqual(branches(source).filter((name) => name.startsWith('work-')).length, 1);
     assert.deepStrictEqual(branches(current), ['main']);
+
+    // `git -C ""` runs in the current folder: a missing value stops the block before git runs.
+    const worktrees = () => splitLines(gitOrThrow(['worktree', 'list', '--porcelain'], { cwd: current }))
+      .filter((line) => line.startsWith('worktree '));
+    const blocks = ['worktree add "$TARGET_PATH/$REPO_NAME" -b "$BRANCH_NAME"', 'TIMESTAMP=$(date', 'git clone'];
+    for (const marker of blocks) {
+      for (const value of ['', undefined]) {
+        const env = { SOURCE_REPO_PATH: value, REPO_NAME: 'none' };
+        assert.notStrictEqual(run(marker, env), 0, marker);
+        assert.deepStrictEqual(branches(current), ['main'], marker);
+        assert.strictEqual(worktrees().length, 1, marker);
+      }
+      for (const name of ['TARGET_PATH', 'REPO_NAME', 'BRANCH_NAME']) {
+        assert.notStrictEqual(run(marker, { REPO_NAME: 'none', [name]: '' }), 0, `${marker}: ${name}`);
+        assert.ok(!fs.existsSync(path.join(target, 'none')), `${marker}: ${name}`);
+      }
+    }
   });
 });
 
