@@ -45,7 +45,7 @@ target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$'
 case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
 [[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
 [ -n "$target" ] || { echo "ERROR: Phase number required" >&2; exit 1; }
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 

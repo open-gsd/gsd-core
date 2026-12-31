@@ -54,7 +54,7 @@ set --; while IFS= read -r GSD_W; do [ -z "$GSD_W" ] || set -- "$@" "$GSD_W"; do
 while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done
 GSD_AFTER=$(printf '%s' "${1-}" | tr -d "\"'"); [ $# -gt 0 ] && shift
 GSD_DESC="$*"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_AFTER")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_AFTER") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 

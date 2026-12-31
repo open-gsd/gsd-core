@@ -50,7 +50,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 MILESTONE_VERSION=$(echo "$INIT" | jq -r '.milestone_version // empty')
 ```
@@ -105,10 +105,10 @@ PLAN_START_EPOCH=$(date +%s)
 : "${GSD_WS?}"
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 TASK_COUNT=$(grep -cE '^\s*<task[[:space:]>]' "{phase_dir}/{phase}-{plan}-PLAN.md" 2>/dev/null || echo "0")
-INLINE_THRESHOLD=$(gsd_run query config-get workflow.inline_plan_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "2")
-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
-RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "claude")
-HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
+INLINE_THRESHOLD=$(gsd_run query config-get workflow.inline_plan_threshold --default 2 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 grep -n "type=\"checkpoint" "{phase_dir}/{phase}-{plan}-PLAN.md"
 ```
 
@@ -383,8 +383,7 @@ If verification fails:
 **Check if node repair is enabled** (default: on):
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-NODE_REPAIR=$(gsd_run query config-get workflow.node_repair --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+NODE_REPAIR=$(gsd_run query config-get workflow.node_repair --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 If `NODE_REPAIR` is `true`: invoke `@~/.claude/gsd-core/workflows/node-repair.md` with:
@@ -549,7 +548,7 @@ Set `REQ_IDS` to those IDs (e.g. `AUTH-01 AUTH-02`). If there are none, skip thi
 
 ```bash
 : "${GSD_WS?}"
-READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" ${REQ_IDS})
+READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" ${REQ_IDS}) || exit
 READY_IDS=$(printf '%s' "$READY" | jq -r '.ready[]' 2>/dev/null | tr '\n' ' ')
 if [ -n "$(printf '%s' "$READY_IDS" | tr -d '[:space:]')" ]; then
   gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${GSD_WS##* }} ${READY_IDS}

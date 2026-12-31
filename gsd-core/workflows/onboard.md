@@ -15,9 +15,9 @@ Run the projection from the runtime root:
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 _GSD_RUNTIME_ROOT="${_GSD_RUNTIME_ROOT:-${RUNTIME_DIR:-$(gsd_run query project-context --raw 2>/dev/null || pwd)}}"
 # If --fast was parsed from $ARGUMENTS:
-INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --fast --raw)
+INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --fast --raw) || exit
 # Otherwise:
-INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --raw)
+INIT=$(gsd_run --cwd "$_GSD_RUNTIME_ROOT" init onboard --raw) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 

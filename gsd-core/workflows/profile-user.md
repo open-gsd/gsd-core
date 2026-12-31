@@ -14,7 +14,7 @@ Key references:
 
 <process>
 ```bash
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -161,7 +161,7 @@ Display: "✓ Sampled N messages from M projects"
 Display: "◆ Analyzing patterns..."
 
 ```bash
-PROFILER_MODEL=$(gsd_run query resolve-model gsd-user-profiler --raw)
+PROFILER_MODEL=$(gsd_run query resolve-model gsd-user-profiler --raw) || exit
 ```
 
 <!-- #2517 model-omit-on-inherit -->
@@ -210,7 +210,7 @@ Display: "Using questionnaire to build your profile."
 
 **Get questions:**
 ```bash
-QUESTIONS=$(gsd_run query profile-questionnaire --json 2>/dev/null)
+QUESTIONS=$(gsd_run query profile-questionnaire --json) || exit
 ```
 
 Parse the questions JSON. It contains 8 questions, one per dimension.
@@ -235,7 +235,7 @@ Write the answers JSON to `$ANSWERS_PATH`.
 
 **Convert answers to analysis:**
 ```bash
-ANALYSIS_RESULT=$(gsd_run query profile-questionnaire --answers "$ANSWERS_PATH" --json 2>/dev/null)
+ANALYSIS_RESULT=$(gsd_run query profile-questionnaire --answers "$ANSWERS_PATH" --json) || exit
 ```
 
 Parse the analysis JSON from the result.

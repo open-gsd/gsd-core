@@ -72,12 +72,12 @@ if [ "$FIX_FLAG" = "true" ]; then FIX_PARAM="--fix"; fi
 
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.code-review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" $FIX_PARAM)
+INIT=$(gsd_run query init.code-review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" $FIX_PARAM) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_REVIEWER=$(gsd_run query agent-skills gsd-code-reviewer ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_REVIEWER=$(gsd_run query agent-skills gsd-code-reviewer ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # #2072: resolve the routed model so model_overrides / models.verification are honored
 # (the resolver maps gsd-code-reviewer → phaseType "verification"); thread it below.
-REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Parse from init JSON: `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number`, `phase_name`, `padded_phase` as `PADDED_PHASE`, `commit_docs` as `COMMIT_DOCS`, `fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp`, `fallow_max_crap`. Write these values into each block that reads them: shell variables do not survive between blocks.
@@ -112,8 +112,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 If `CODE_REVIEW_ENABLED` is not `"true"`:
@@ -492,9 +491,9 @@ Determine review depth via the path-scoped depth resolver (`code-review-depth.cj
 
 ```bash
 : "${GSD_WS?}"
-CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
-DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '[]')
-REPO_ROOT=$(gsd_run query project-context --raw 2>/dev/null)
+CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+REPO_ROOT=$(gsd_run query project-context --raw) || exit
 
 # Files travel on stdin, never argv — a 50+-file scope with long paths approaches the
 # Windows execFileSync 32,767-char argv ceiling; stdin has no such bound.

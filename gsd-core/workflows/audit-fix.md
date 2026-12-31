@@ -104,7 +104,7 @@ For each **auto-fixable** finding (up to `--max`, ordered by severity desc):
 
 ```bash
 : "${GSD_WS?}"
-EXECUTOR_MODEL=$(gsd_run query resolve-model gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+EXECUTOR_MODEL=$(gsd_run query resolve-model gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 <!-- #2517 model-omit-on-inherit -->
@@ -149,7 +149,7 @@ fi
 # #1857: normalize to one-shot (defeat vitest/jest watch mode) + bound with a
 # timeout so a watch-mode runner cannot hang the audit gate indefinitely.
 AUDIT_TEST_CMD=$(gsd_run query normalize-test-command "$AUDIT_TEST_CMD" --cwd . 2>/dev/null || echo "$AUDIT_TEST_CMD")
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "600")
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 gsd_exec run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$AUDIT_TEST_CMD" 2>&1 | tail -20
 AUDIT_TEST_EXIT=${PIPESTATUS[0]}
 if [ "$AUDIT_TEST_EXIT" -eq 124 ]; then

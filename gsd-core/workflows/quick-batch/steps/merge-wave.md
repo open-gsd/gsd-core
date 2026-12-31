@@ -22,7 +22,7 @@ by `$ITEM_COUNT` rounds):
    an out-of-order finisher waits). Set `WAVE_ORDER_JSON` and `READY_JSON` to
    those JSON arrays of quick ids in the block:
    ```bash
-   QB_MERGE_ELIG_JSON=$(gsd_run quick-batch merge-eligible --wave-order "$WAVE_ORDER_JSON" --ready "$READY_JSON" --raw)
+   QB_MERGE_ELIG_JSON=$(gsd_run quick-batch merge-eligible --wave-order "$WAVE_ORDER_JSON" --ready "$READY_JSON" --raw) || exit
    ```
    Parse `mergeable` — the PREFIX of `$WAVE_ORDER_JSON` currently mergeable.
    If empty, skip this wave this round (its first item hasn't finished yet).
@@ -49,7 +49,7 @@ by `$ITEM_COUNT` rounds):
        echo "NO_WORKTREE_RECORD quick_id=$quick_id"
        continue
      fi
-     SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw)
+     SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw) || exit
      ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
      PLAN_CONTENT=$(cat "${ITEM_DIR}/${quick_id}-PLAN.md") || { echo "NO_PLAN quick_id=$quick_id"; continue; }
      ENTRY_JSON=$(gsd_run quick-batch cleanup-entry \

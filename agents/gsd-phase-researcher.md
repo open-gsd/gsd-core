@@ -574,7 +574,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
 gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}

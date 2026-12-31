@@ -63,9 +63,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
-RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "claude")
+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **Resolve isolation now (#2584/#2652).** Read @~/.claude/gsd-core/references/dispatch-isolation-gate.md
@@ -107,7 +106,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-AGENT_SKILLS_DEBUGGER=$(gsd_run query agent-skills gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_DEBUGGER=$(gsd_run query agent-skills gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 EXPECTED_BASE=$(git rev-parse HEAD)
 ```
 
@@ -141,7 +140,7 @@ fi
 gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
 
 # Model resolution for the debugger spawns below (#3602).
-DEBUGGER_MODEL=$(gsd_run query resolve-model gsd-debugger --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+DEBUGGER_MODEL=$(gsd_run query resolve-model gsd-debugger --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **Spawn debug agents — parallel only when each one is isolated:**
@@ -292,7 +291,7 @@ Update status in frontmatter to "diagnosed".
 Commit the updated UAT.md:
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs({phase_num}): add root causes from diagnosis" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${PLANNING_ROOT}/phases/XX-name/{phase_num}-UAT.md"
 ```

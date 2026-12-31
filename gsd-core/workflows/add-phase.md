@@ -40,7 +40,7 @@ GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E -e 's/(^|[[:space:]])["'\'']--ws(=[A
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "0")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "0") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 

@@ -226,7 +226,7 @@ Set `CREATE_LIST`, `UPDATE_LIST` and `REMOVE_LIST` to this destination's skill n
 ```bash
 # Bind DEST_ROOT for this iteration's destination (see Step 3's identical
 # re-resolution note — Step 2 already validated this resolves successfully).
-DEST_ROOT=$(gsd_run query skills-root "$DEST_RUNTIME" --raw)
+DEST_ROOT=$(gsd_run query skills-root "$DEST_RUNTIME" --raw) || exit
 
 [[ "$SRC_SKILLS_ROOT" == /* ]] || { echo "error: SRC_SKILLS_ROOT is empty or not absolute: '$SRC_SKILLS_ROOT'" >&2; exit 1; }
 [[ "$DEST_ROOT" == /* ]] || { echo "error: DEST_ROOT is empty or not absolute: '$DEST_ROOT'" >&2; exit 1; }

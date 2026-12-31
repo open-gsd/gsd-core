@@ -74,7 +74,7 @@ as a verdict, and never drop the item silently.
 `routeVerificationOutcome`, `src/quick-batch-dispatch.cts` — the single
 source of truth for this routing, never re-derived inline):
 ```bash
-QB_VERIFY_ROUTE_JSON=$(gsd_run quick-batch verification-routing --status "$STATUS" --raw)
+QB_VERIFY_ROUTE_JSON=$(gsd_run quick-batch verification-routing --status "$STATUS" --raw) || exit
 ```
 
 | `action` | Meaning | What this step does |

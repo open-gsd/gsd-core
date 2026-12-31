@@ -22,7 +22,7 @@ Determine what kind of work is being paused and set the handoff destination acco
 ```bash
 : "${GSD_WS?}"
 # Check for active phase
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 phase=$(ls -t "${PLANNING_ROOT}"/phases/*/*-PLAN.md 2>/dev/null | head -1 || true)
 phase=${phase:+$(basename "$(dirname "$phase")")}
@@ -148,7 +148,7 @@ Ask user for clarifications if needed via conversational questions, except in an
 ```bash
 : "${GSD_WS?}"
 # Check for placeholder content in existing summaries
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 grep -l "To be filled\|placeholder\|TBD" "${PLANNING_ROOT}"/phases/*/*.md 2>/dev/null || true
 ```
@@ -159,7 +159,7 @@ Report any summaries with placeholder content as incomplete items.
 **Write structured handoff to `.planning/${HANDOFF_FILE}`** (from the identify step):
 
 ```bash
-timestamp=$(gsd_run query current-timestamp full --raw)
+timestamp=$(gsd_run query current-timestamp full --raw) || exit
 ```
 
 ```json
@@ -312,7 +312,7 @@ Be specific enough for a fresh Claude to understand immediately.
 
 Use `current-timestamp` for last_updated field. You can use init todos (which provides timestamps) or call directly:
 ```bash
-timestamp=$(gsd_run query current-timestamp full --raw)
+timestamp=$(gsd_run query current-timestamp full --raw) || exit
 ```
 </step>
 
@@ -326,7 +326,7 @@ STOPPED=$(cat <<'GSD_STOP_EOF'
 Paused at [X]/[Y]: [next action]
 GSD_STOP_EOF
 )
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 STATE_FILE=""
 if [ -f "${PLANNING_ROOT}/STATE.md" ]; then

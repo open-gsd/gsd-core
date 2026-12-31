@@ -13,9 +13,9 @@ Read all files referenced by the invoking prompt's execution_context before star
 Extract workspace name from $ARGUMENTS. Set `WORKSPACE_NAME` to it in each block below that reads it, single-quoted, each `'` written `'\''`. Init takes only the name of a folder directly inside the workspace folder; stop when it refuses.
 
 ```bash
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw) || exit
 [ -z "$WORKSPACE_NAME" ] || case "$WORKSPACE_NAME" in .|..|*/*|*\\*) echo "ERROR: not a workspace name: $WORKSPACE_NAME" >&2; exit 1;; esac
-INIT=$(gsd_run query init.remove-workspace "$WORKSPACE_NAME")
+INIT=$(gsd_run query init.remove-workspace "$WORKSPACE_NAME") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 

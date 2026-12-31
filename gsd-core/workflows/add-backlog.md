@@ -18,7 +18,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/ROADMAP.md"
 ```
@@ -27,7 +27,7 @@ cat "${PLANNING_ROOT}/ROADMAP.md"
 
 ```bash
 : "${GSD_WS?}"
-NEXT=$(gsd_run query phase.next-decimal 999 --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+NEXT=$(gsd_run query phase.next-decimal 999 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 If no 999.x phases exist yet, `phase.next-decimal` returns `999.1`. Sparse numbering
@@ -66,8 +66,8 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw)
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw) || exit
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 PROJECT_CODE=$(gsd_run query config-get project_code --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
 PREFIX=$([ -n "$PROJECT_CODE" ] && echo "${PROJECT_CODE}-" || echo "")
@@ -84,7 +84,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs: add backlog item ${NEXT} — ${GSD_ARGS}" --files "${PLANNING_ROOT}/ROADMAP.md" "${PHASE_DIR}/.gitkeep" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```

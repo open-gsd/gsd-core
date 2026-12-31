@@ -76,7 +76,7 @@ command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here
 if echo "$GSD_ARGS" | grep -qE '(^|[[:space:]])--override-gate([[:space:]]|$)'; then
   CONVERGENCE_ENABLED="override"
 else
-  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 fi
 ```
 
@@ -131,7 +131,7 @@ done
 # unconfigured users (#2315 AC3). REVIEWER_DISPLAY mirrors the resolved value
 # so the startup banner reflects what will actually run (#2315 AC4).
 if [ -z "$REVIEWER_FLAGS" ]; then
-  DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+  DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   if ! command -v jq >/dev/null 2>&1; then
     # Without jq the configured default cannot be read: fail safe with --codex and say why (#2315).
     echo "WARNING: jq not on PATH — cannot read review.default_reviewers; falling back to --codex (#2315)" >&2
@@ -161,7 +161,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-INIT=$(gsd_run init plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands)
+INIT=$(gsd_run init plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -179,7 +179,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-PHASE_INFO=$(gsd_run roadmap get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+PHASE_INFO=$(gsd_run roadmap get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 ```
 
 **If `found` is false:** Error with available phases. Exit.
@@ -279,15 +279,13 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 4a. **Resolve effective authority** (deterministic — replaces manual `intel.enabled` reasoning):
    ```bash
    : "${GSD_WS?}"
-   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-   EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+   EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    ```
 4. **Severity & gating** — classify each symbol's verdict using the seam (do not apply the table manually):
    ```bash
    : "${GSD_WS?}"
    # For each symbol, e.g.:
-   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-   RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY" ${GSD_WS:+--ws=${GSD_WS##* }})
+   RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    # $RESULT is JSON: {"severity":"…","hardBlock":true|false}
    ```
    - `hardBlock: true` (HIGH at authority `lsp`/`scip`) — stops the review cycle immediately; do not proceed until the plan author resolves the missing symbol.
@@ -311,7 +309,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
    GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-   DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}")
+   DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}") || exit
    # $DRIFT is JSON: {"verdict":"consistent|lag|drifted|uncheckable","stateStatus":…,"roadmapStatus":…}
    ```
 

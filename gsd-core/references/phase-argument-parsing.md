@@ -17,7 +17,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PHASE_INFO=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+PHASE_INFO=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Returns JSON with:
@@ -64,5 +64,5 @@ Use `find-phase` for directory lookup:
 
 ```bash
 : "${GSD_WS?}"
-PHASE_DIR=$(gsd_run query find-phase "${PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+PHASE_DIR=$(gsd_run query find-phase "${PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```

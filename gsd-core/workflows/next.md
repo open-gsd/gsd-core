@@ -58,7 +58,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-if [ -n "$ROLE" ]; then PAUSED=$(gsd_run state sessions --role "$ROLE" --pick paused); else PAUSED=$(gsd_run state sessions --pick paused); fi
+if [ -n "$ROLE" ]; then PAUSED=$(gsd_run state sessions --role "$ROLE" --pick paused) || exit; else PAUSED=$(gsd_run state sessions --pick paused) || exit; fi
 [ "$PAUSED" = "true" ]
 ```
 A session that paused under a role and wrote no session record (no STATE.md) passes `--role <text>` here as well. If the fence exits 0, or if STATE.md shows `paused_at`, do not route forward: the next action is `/gsd:resume-work` (Route 8). Skip Gate 1 and the other gates and routes and continue at `show_and_execute`.
@@ -217,7 +217,7 @@ Choice [S]:
 2. Commit the deferral record:
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs: defer incomplete Phase {src} items to backlog" \
   --files "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -285,8 +285,8 @@ If all phases are complete, bind the current milestone and read its route:
 
 ```bash
 : "${GSD_WS?}"
-MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version)
-MILESTONE_ROUTE=$(gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route)
+MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version) || exit
+MILESTONE_ROUTE=$(gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route) || exit
 ```
 
 → `audit` or `close` (no audit, a stale one or an unreadable status routes to the audit; passed or tech debt to the close): Next action: `: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command`
@@ -333,7 +333,7 @@ If `PLAN_STRATEGY` is `converge`, fail fast unless the convergence feature gate 
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 : "${GSD_WS?}"
 if [ "$PLAN_STRATEGY" = "converge" ]; then
-  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   if [ "$CONVERGENCE_ENABLED" != "true" ]; then
     printf '%s\n' \
       '/gsd:progress --next --converge is disabled (workflow.plan_review_convergence=false).' \

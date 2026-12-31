@@ -26,7 +26,7 @@ if [ "${TEST_EXIT}" -eq 0 ]; then
     [ -f "$PLAN_PATH" ] || continue
     REQ_IDS=$(gsd_run query frontmatter.get ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" requirements | jq -r '.requirements[]?' | tr '\n' ' ')
     [ -n "$(printf '%s' "$REQ_IDS" | tr -d '[:space:]')" ] || continue
-    READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" $(printf '%s' "$REQ_IDS"))
+    READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" $(printf '%s' "$REQ_IDS")) || exit
     READY_IDS=$(printf '%s' "$READY" | jq -r '.ready[]' 2>/dev/null | tr '\n' ' ')
     if [ -n "$(printf '%s' "$READY_IDS" | tr -d '[:space:]')" ]; then
       gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${GSD_WS##* }} $(printf '%s' "$READY_IDS")

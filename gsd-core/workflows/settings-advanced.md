@@ -28,7 +28,7 @@ Ensure config exists and resolve the workstream-aware config path (mirrors `sett
 : "${GSD_WS?}"
 gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
 if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
-  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})"
+  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})" || exit
 fi
 ```
 

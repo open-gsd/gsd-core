@@ -17,7 +17,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 description=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(j.items.find((i)=>i.quick_id===process.argv[2])?.description??"")' "${quick_batches_dir}/${BATCH_ID}/BATCH.json" "$quick_id")
-SLUG=$(gsd_run query generate-slug " $description" --raw)
+SLUG=$(gsd_run query generate-slug " $description" --raw) || exit
 ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
 date=$(date +%Y-%m-%d)
 : "${GSD_WS?}"
@@ -49,8 +49,7 @@ diverges between bash and zsh, the #4109 word-splitting bug class).
 Set `BATCH_ARTIFACT_FILES` to those paths in the block:
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$COMMIT_DOCS" != "false" ]; then
   git add "${BATCH_ARTIFACT_FILES[@]}" 2>/dev/null
   gsd_run query commit "docs(quick-batch-${BATCH_ID}): ${ITEM_COUNT} item(s)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${BATCH_ARTIFACT_FILES[@]}"

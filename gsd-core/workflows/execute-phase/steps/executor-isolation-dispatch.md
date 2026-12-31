@@ -157,7 +157,7 @@ The host has no harness-native isolation primitive, so **GSD** creates each work
 **Resume-first guard (#4624).** The launching turn may end while external workers are still live — that is expected here, not an error. So before dispatching ANY plan in this section, sweep for workers a previous session left behind:
 
 ```bash
-ORCH_ROOT=$(gsd_run query project-context --raw)
+ORCH_ROOT=$(gsd_run query project-context --raw) || exit
 gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null || true
 ```
 
@@ -167,7 +167,7 @@ Every entry with `needsReconciliation: true` (recorded running, process gone) is
 
 ```bash
 : "${GSD_WS?}"
-ORCH_ROOT=$(gsd_run query project-context --raw)
+ORCH_ROOT=$(gsd_run query project-context --raw) || exit
 WORKER=$(gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" | jq -c --arg id "$AGENT_ID" '.workers[] | select(.agentId == $id)')
 WT_PATH=$(jq -r '.worktreePath // empty' <<<"$WORKER")
 SUMMARY_PATH=$(jq -r '.summaryPath // empty | gsub("\\\\"; "/")' <<<"$WORKER")

@@ -75,8 +75,8 @@ Resolve the project root now, once, while the current branch still has its `.pla
 (#7150). It is shown below as `Root`: carry that value as `$PROJECT_ROOT` into every later block.
 
 ```bash
-WORKTREE=$(gsd_run query project-context --raw)
-PROJECT_ROOT=$(gsd_run query project-context --pick projectRoot)
+WORKTREE=$(gsd_run query project-context --raw) || exit
+PROJECT_ROOT=$(gsd_run query project-context --pick projectRoot) || exit
 # Never leave this work tree: a linked worktree or a parent workspace can resolve elsewhere.
 # With no `.planning/` found, `projectRoot` is only the start directory.
 [ -d "$PROJECT_ROOT/.planning" ] && [ "$(cd "$PROJECT_ROOT" && gsd_run query project-context --raw)" = "$WORKTREE" ] || PROJECT_ROOT=$WORKTREE
@@ -115,7 +115,7 @@ subsequent command executions:
 ```bash
 # #5548: drop inherited repo-location vars (set inside git hooks) so cwd picks ROOT.
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
-ROOT=$(gsd_run query project-context --raw)
+ROOT=$(gsd_run query project-context --raw) || exit
 DIRTY_FILE=$(mktemp)
 
 node -e "

@@ -722,7 +722,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -780,7 +780,7 @@ Map errors/warnings to verification dimensions:
 Extract must_haves from each plan using `gsd_run query`. Set `PLAN_PATH` to each plan's path in turn:
 
 ```bash
-MUST_HAVES=$(gsd_run query frontmatter.get "$PLAN_PATH" must_haves)
+MUST_HAVES=$(gsd_run query frontmatter.get "$PLAN_PATH" must_haves) || exit
 ```
 
 Returns JSON: `{ truths: [...], artifacts: [...], key_links: [...] }`

@@ -63,7 +63,7 @@ Check whether CONTEXT.md already exists for the next phase:
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/*{next}*/{next}-CONTEXT.md 2>/dev/null || echo "no-context"
 ```

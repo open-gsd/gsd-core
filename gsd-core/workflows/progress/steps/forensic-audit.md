@@ -26,7 +26,7 @@ Read STATE.md `status` / `stopped_at` fields (from the STATE snapshot already lo
 Check for existence of:
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 ls .planning/HANDOFF*.json "${PLANNING_ROOT}"/phases/*/.continue-here*.md "${PLANNING_ROOT}"/phases/*/*HANDOFF*.md 2>/dev/null || true
 ```
@@ -41,7 +41,7 @@ Emit:
 Search phase artifacts (CONTEXT.md, DISCUSSION-LOG.md, BUG-BRIEF.md, VERIFICATION.md, SUMMARY.md, HANDOFF.md files under `{planning_root}/phases/` (`{planning_root}`: the active scope's root, from `planning.inspect`)) for patterns:
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 grep -rl --exclude-dir='.removing-*' --exclude-dir='.removed-*' "defer to Phase\|future phase\|out of scope Phase\|deferred to Phase" "${PLANNING_ROOT}/phases/" 2>/dev/null || true
 ```
@@ -95,7 +95,7 @@ Emit:
 Glob every phase directory's SCOPE BOUNDARY log (executor writes out-of-scope discoveries here per `agents/gsd-executor.md`):
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/*/deferred-items.md 2>/dev/null || true
 ```

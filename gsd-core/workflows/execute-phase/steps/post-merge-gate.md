@@ -27,8 +27,8 @@ if ! command -v gsd_run >/dev/null 2>&1 || ! command -v gsd_exec >/dev/null 2>&1
 # #5822: workflow.post_merge_gate=on_merge skips the whole gate, #6511's dependency install included, when
 # workflow.use_worktrees reads false (read the way execute-phase reads it) and HEAD^2 does not resolve.
 # post_merge_gate is read as JSON (no --raw), so a hand-edited array or a value with a trailing newline is not "on_merge".
-POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '"always"')
-GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "false" ] && ! git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
   BUILD_EXIT=0
   echo "○ Post-merge build gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
@@ -153,8 +153,8 @@ fi # #5822 post_merge_gate
 : "${GSD_WS?}"
 if ! command -v gsd_run >/dev/null 2>&1 || ! command -v gsd_exec >/dev/null 2>&1; then echo "ERROR: gsd_run and gsd_exec are not defined here: the test gate did not run" >&2; exit 1; fi
 # #5822: Step A's check, made again here on a fresh read of both keys rather than read from a variable Step A set.
-POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo '"always"')
-GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "false" ] && ! git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
   TEST_EXIT=0
   echo "○ Post-merge test gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
@@ -212,7 +212,7 @@ fi
 # same shared normalize-test-command helper the regression gate uses, then bound
 # with the configured timeout so a watch-mode runner cannot hang the gate.
 TEST_CMD=$(gsd_run query normalize-test-command "$TEST_CMD" --cwd . 2>/dev/null || echo "$TEST_CMD")
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "600")
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # gsd-handoff:begin test-gate-run
 _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"
 TEST_EXIT=0

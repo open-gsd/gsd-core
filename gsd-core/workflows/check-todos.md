@@ -20,7 +20,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.todos ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.todos ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -169,7 +169,7 @@ If todo was moved to completed/, commit the change:
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 git rm --cached --quiet --ignore-unmatch ".planning/todos/pending/[filename]" 2>/dev/null || true
 gsd_run query commit "docs: start work on todo - [title]" --files ".planning/todos/completed/[filename]" "${PLANNING_ROOT}/STATE.md" --files-removed ".planning/todos/pending/[filename]" ${GSD_WS:+--ws=${GSD_WS##* }}
