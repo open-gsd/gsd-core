@@ -1647,8 +1647,8 @@ test('an error of a write with a relative path shows no folder of the machine (#
   assert.ok(!res.content[0].text.includes(base), res.content[0].text);
 });
 
-// `.planning/a` is a link to `.planning`, so this many `a` segments give a path above the path limit of each platform
-// that names a file of `.planning`. A native call fails on it, and `fs.realpathSync` still follows its links.
+// `.planning/a` is a link to `.planning`, so this many `a` segments name a file of `.planning` with a path of more
+// than 4096 characters. The check reads no such path, so each platform refuses it.
 const longPathTo = (planning, name) => path.join(planning, ...new Array(2100).fill('a'), name);
 
 const LONG_PATH_CASES = [
@@ -1683,6 +1683,7 @@ for (const { label, name, make, link } of LONG_PATH_CASES) {
     ];
     for (const res of calls) {
       assert.strictEqual(res.isError, true, res.content[0].text.slice(0, 200));
+      assert.match(res.content[0].text, /does not write config\.json|cannot check this file/);
     }
     assert.ok(!calls[0].content[0].text.includes(base), calls[0].content[0].text.slice(0, 200));
     assert.strictEqual(fs.readFileSync(config, 'utf-8'), '{}\n');
@@ -1690,6 +1691,25 @@ for (const { label, name, make, link } of LONG_PATH_CASES) {
     assert.strictEqual(fs.existsSync(outside), false);
   });
 }
+
+test('the check of config.json reads a path of 4096 characters and refuses a longer one (#7948)', (t) => {
+  const base = makeBase(t);
+  const planning = path.join(base, 'proj', '.planning');
+  fs.mkdirSync(planning, { recursive: true });
+  fs.symlinkSync(planning, path.join(planning, 'a'), 'junction');
+  for (const [length, refused] of [[4096, false], [4097, true]]) {
+    // `a` segments through the folder link, and then a file name that fills the path to the length.
+    const links = Math.floor((length - planning.length - 10) / 2);
+    const head = path.join(planning, ...new Array(links).fill('a'));
+    const name = 'f'.repeat(length - head.length - 1);
+    fs.writeFileSync(path.join(planning, name), 'x\n');
+    const file = path.join(head, name);
+    assert.strictEqual(file.length, length);
+    const res = commandPolicy().configWriteRefusal(file, planning);
+    if (refused) assert.match(res, /cannot check this file/);
+    else assert.strictEqual(res, null);
+  }
+});
 
 test('the state tools accept a path that spells the folder in other letter case (#7948)', (t) => {
   const base = makeBase(t);

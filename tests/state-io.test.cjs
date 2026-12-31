@@ -561,7 +561,8 @@ test('filesystem stateIO: the STATE.md match is case-sensitive (#5120)', (t) => 
   }
 });
 
-test('filesystem stateIO: another letter case of a symlinked STATE.md is refused like the exact name (#7948)', (t) => {
+// U+017F (long s) folds to `s`, so some disks take the second name for STATE.md too.
+for (const spelled of ['state.md', '\u017ftate.md']) test(`filesystem stateIO: ${spelled} of a symlinked STATE.md is refused like the exact name (#7948)`, (t) => {
   const dir = createTempDir('state-io-7948-case-link-');
   t.after(() => cleanup(dir));
   const target = path.join(dir, 'shared.md');
@@ -571,13 +572,13 @@ test('filesystem stateIO: another letter case of a symlinked STATE.md is refused
     t.skip('fs.symlinkSync needs a privilege on this Windows host');
     return;
   }
-  if (!fs.lstatSync(path.join(dir, 'state.md'), { throwIfNoEntry: false })) {
-    t.skip('this disk tells letter case apart, so state.md is another file');
+  if (!fs.lstatSync(path.join(dir, spelled), { throwIfNoEntry: false })) {
+    t.skip(`this disk does not take ${spelled} for STATE.md, so it is another file`);
     return;
   }
 
   const io = createStateIO({ io: 'filesystem' }, { root: dir });
-  assert.throws(() => io.write(path.join(dir, 'state.md'), '# new\n'), REFUSAL);
+  assert.throws(() => io.write(path.join(dir, spelled), '# new\n'), REFUSAL);
   assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
 });
 
