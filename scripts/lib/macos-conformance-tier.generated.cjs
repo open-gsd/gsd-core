@@ -136,6 +136,7 @@ module.exports = {
   "tests/gate-decision-coverage-verify.unit.test.cjs",
   "tests/gate-evaluation-scope.test.cjs",
   "tests/gate-gap-analysis-plan-post.unit.test.cjs",
+  "tests/gate-phase-not-started.test.cjs",
   "tests/gate-predicate.unit.test.cjs",
   "tests/gate-tdd-red-evidence-containment.test.cjs",
   "tests/gate-tdd-red-evidence.unit.test.cjs",

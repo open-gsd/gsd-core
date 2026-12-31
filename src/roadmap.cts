@@ -38,7 +38,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo, currentMilestoneRawRanges, milestoneVersionAtOffset } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -385,6 +385,32 @@ function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchR
   return malformed ?? { found: false, phase_number: phaseNum };
 }
 
+/**
+ * The section that `roadmap get-phase` finds for `phaseNum`: the number that its heading (or table row) gives, its
+ * milestone version (null when not known) and whether it is in the current milestone. Null without a section.
+ * Throws when ROADMAP.md is missing or cannot be read.
+ */
+function phaseSection(ctx: ProjectContext, phaseNum: string): { number: string; version: string | null; current: boolean } | null {
+  requireProjectContext(ctx, 'phaseSection');
+  const raw = fs.readFileSync(planningPaths(ctx).roadmap, 'utf-8');
+  const found = lookupRoadmapPhase(ctx, phaseNum);
+  if (found.found !== true || !('section' in found) || !found.section) return null;
+  const section = found.section;
+  const convention = resolvePhaseIdConvention(ctx);
+  const heading = tokenizeHeadings(section)[0]?.text ?? '';
+  const number = heading.match(buildPhaseHeadingRegex('([^\\s:(]+)', convention))?.[1]
+    ?? collectTablePhaseRows(raw).find((row) => row.row.trim() === section)?.id
+    ?? phaseNum;
+  const ranges = currentMilestoneRawRanges(raw, ctx, convention);
+  const current = [ranges?.primary, ranges?.details].some((range) => !!range && raw.slice(range.start, range.end).includes(section));
+  // The version is read below the parent heading, so a heading without a version does not take an earlier one.
+  const at = Math.max(raw.indexOf(section), 0);
+  const headings = tokenizeHeadings(raw);
+  const level = headings.find((candidate) => candidate.offset === at)?.level ?? 7;
+  const from = headings.filter((candidate) => candidate.offset < at && candidate.level < level).at(-1)?.offset ?? 0;
+  return { number, version: milestoneVersionAtOffset(raw.slice(from), at - from), current };
+}
+
 function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapGetPhase');
   // A sentinel id is answered as not found whether or not there is a ROADMAP.md.
@@ -461,13 +487,16 @@ type AnalyzePhaseCollection = {
 /** The disk status of one phase folder, for the report rows and for {@link phaseFolderStatus} (#7877). */
 function readDiskStatus(dirPath: string, convention: string | null | undefined, has: { hasResearch: boolean; hasContext: boolean }) {
   const ps = phaseStatus(dirPath, { convention });
-  return { statusError: ps.value.statusError, diskStatus: toDiskStatus(ps.value.status, has) as string };
+  return { statusError: ps.value.statusError, diskStatus: toDiskStatus(ps.value.status, has) as string, scope: ps.scope };
 }
 
-/** The same reading for a folder that no report row names: a phase outside the current milestone. */
-function phaseFolderStatus(ctx: ProjectContext, dirPath: string): { statusError: PhaseStatusError; diskStatus: string } {
+/** The same reading for one folder. `partial` says that a part of the folder could not be read. */
+function phaseFolderStatus(ctx: ProjectContext, dirPath: string): { statusError: PhaseStatusError; diskStatus: string; partial: boolean } {
   const convention = resolvePhaseIdConvention(ctx);
-  return readDiskStatus(dirPath, convention, countPhasePlansAndSummaries(dirPath, convention));
+  const counts = countPhasePlansAndSummaries(dirPath, convention);
+  const read = readDiskStatus(dirPath, convention, counts);
+  const partial = [counts.scope, read.scope].some((scope) => scope === SCOPE.UNREADABLE || scope === SCOPE.TRUNCATED);
+  return { statusError: read.statusError, diskStatus: read.diskStatus, partial };
 }
 
 /**
@@ -749,24 +778,11 @@ function collectAnalyzePhases(
 
 function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapAnalyze');
-  const { report, statusError } = analyzeRoadmap(ctx);
-  if (report === null) {
-    output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
-    return;
-  }
-  // #5118: a read-only aggregate over a refused report prints nothing and
-  // fails with the error's own reason.
-  if (statusError) failOnVerificationStatusError(statusError);
-  output(report, raw, undefined);
-}
-
-/** The report of `roadmap analyze`, for it and for `check phase-not-started` (#7877). Null without a ROADMAP.md. */
-function analyzeRoadmap(ctx: ProjectContext): { report: (Record<string, unknown> & { phases: unknown[] }) | null; statusError: PhaseStatusError } {
-  requireProjectContext(ctx, 'analyzeRoadmap');
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
-    return { report: null, statusError: undefined };
+    output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
+    return;
   }
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -1121,7 +1137,10 @@ function analyzeRoadmap(ctx: ProjectContext): { report: (Record<string, unknown>
     scope,
   };
 
-  return { report: result, statusError };
+  // #5118: a read-only aggregate over a refused report prints nothing and
+  // fails with the error's own reason.
+  if (statusError) failOnVerificationStatusError(statusError);
+  output(result, raw, undefined);
 }
 
 // ─── cmdRoadmapMilestoneScope ────────────────────────────────────────────────
@@ -2761,7 +2780,7 @@ export = {
   lookupRoadmapPhase,
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
-  analyzeRoadmap,
+  phaseSection,
   phaseFolderStatus,
   cmdRoadmapMilestoneScope,
   cmdRoadmapUpdatePlanProgress,

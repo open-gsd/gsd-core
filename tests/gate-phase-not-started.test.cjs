@@ -128,17 +128,18 @@ describe('check phase-not-started (#7877)', () => {
   const section = (id, title = 'B') => `### Phase ${id}: ${title}\n\n**Goal:** g\n`;
   const CURRENT = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('2')}`;
   const LATER = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## Milestone v4.0: next\n\n${section('2')}`;
-  const UNVERSIONED = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## Later\n\n${section('2')}`;
+  const UNVERSIONED = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## 📋 Later\n\n${section('2')}`;
   const SHIPPED = `# Roadmap\n\n<details>\n<summary>v1.0 (shipped)</summary>\n\n${section('2')}\n</details>\n\n## Milestone v3.0: now\n\n${section('8', 'H')}`;
   const archived = (version, folder) => `milestones/${version}-phases/${folder}`;
 
   /** A phase folder below `.planning`, with a file for each name of `files`. */
   function folder(rel, files = ['PLAN']) {
     fs.mkdirSync(at(...rel.split('/')), { recursive: true });
-    const token = /(\d+)[^/]*$/.exec(rel)[1];
     for (const name of files) {
+      const token = /(\d+)[^/]*$/.exec(rel)[1];
       const body = name === 'VERIFICATION' ? '---\nstatus: passed\n---\n' : '# x\n';
-      fs.writeFileSync(at(...rel.split('/'), name === 'VERIFICATION' || name !== 'PLAN' && name !== 'SUMMARY' ? `${token}-${name}.md` : `${token}-01-${name}.md`), body);
+      const plan = name === 'PLAN' || name === 'SUMMARY' ? '-01' : '';
+      fs.writeFileSync(at(...rel.split('/'), `${token}${plan}-${name}.md`), body);
     }
   }
 

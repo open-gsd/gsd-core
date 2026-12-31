@@ -2171,7 +2171,15 @@ The record is in `runs/` of the planning folder, or of the workstream. Git ignor
 gsd_run query check phase-not-started <phase> [--force]
 ```
 
-The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. A phase that the current milestone does not list gets the status of its folder; only a phase without a folder has `disk_status` `no_directory`. A missing roadmap, or one that cannot be read, gives exit status `69`. These cases also give exit status `69`: two folders for one number, and a prefix that is not the `project_code` of the project while the number has a folder. `--force` does not open an answer with exit status `69`. With `--run`, the `force` value of the run applies.
+The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. With `--run`, the `force` value of the run applies.
+
+The verb answers three questions in this order:
+
+1. **Which phase?** The section of ROADMAP.md that `roadmap get-phase` finds for the typed text. The number in that section is the phase from then on. Without a section, the typed text is the phase.
+2. **Which folders?** A section of the current milestone counts only the live folder. Another section with a known milestone version counts the live folder and the archive of that version. A section without a known version, or no section, counts the live folder and all archives.
+3. **Which status?** The disk status of each folder that counts. The most advanced status wins. Without a folder, `disk_status` is `no_directory`.
+
+The exit status is `69` when an answer is not possible, and `message` names what to repair: ROADMAP.md is missing or cannot be read, a folder cannot be listed or read, a matching name is a link or not a folder, or two live folders have the same number. `--force` does not open this answer.
 
 ---
 

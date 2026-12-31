@@ -48,10 +48,13 @@ Usage: /gsd:import --from <path>
 Verify the path does not contain traversal sequences and the file exists:
 
 ```bash
-case "{FILEPATH}" in
+IFS= read -r PLAN_SOURCE <<'GSD_PATH_END'
+{FILEPATH}
+GSD_PATH_END
+case "$PLAN_SOURCE" in
   *..* ) echo "SECURITY_ERROR: path contains traversal sequence"; exit 1 ;;
 esac
-test -f "{FILEPATH}" || echo "FILE_NOT_FOUND"
+test -f "$PLAN_SOURCE" || echo "FILE_NOT_FOUND"
 ```
 
 If FILE_NOT_FOUND: display error and exit:
@@ -188,10 +191,19 @@ Determine the target directory by querying `init.phase-op` for the phase number 
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}") || exit
+IFS= read -r PHASE <<'GSD_PHASE_END'
+{NN}
+GSD_PHASE_END
+[[ "$PHASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "ERROR: the plan does not name a phase number." >&2; exit 1; }
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-phase_dir=$(printf '%s' "$INIT" | node -e "const p=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(p.phase_dir||p.expected_phase_dir||'')")
-[ -n "$phase_dir" ] || { echo "ERROR: phase {NN} has no folder and no folder name. Add it to ROADMAP.md with a name, or make its number unique." >&2; exit 1; }
+phase_dir=$(printf '%s' "$INIT" | node -e '
+const p=JSON.parse(require("fs").readFileSync("/dev/stdin","utf8"));
+const stop=m=>{console.error("ERROR: "+m);process.exit(1)};
+if(p.ambiguous_matches)stop("the phase has more than one folder: "+p.ambiguous_matches.join(", ")+". Keep one folder, then import again.");
+if(p.unsafe_phase_dir_name)stop("the phase folder "+p.unsafe_phase_dir_name+" has a name that a command cannot use. Rename the folder, then import again.");
+process.stdout.write(p.phase_dir||p.expected_phase_dir||"")') || exit
+[ -n "$phase_dir" ] || { echo "ERROR: phase $PHASE has no folder and no folder name. Add it to ROADMAP.md with a name." >&2; exit 1; }
 mkdir -p "$phase_dir"
 printf '%s\n' "$phase_dir"
 ```
@@ -274,7 +286,19 @@ if [[ "${THREAT_ID_ISSUES:-}" != "[]" ]]; then
 fi
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs({phase}): import plan from {basename FILEPATH}" --files "${PLANNING_ROOT}/phases/{phase}/{plan}-PLAN.md" "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
+PHASE_INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
+if [[ "$PHASE_INIT" == @file:* ]]; then PHASE_INIT=$(cat "${PHASE_INIT#@file:}"); fi
+PHASE_FOLDER=$(printf '%s' "$PHASE_INIT" | node -e '
+const p=JSON.parse(require("fs").readFileSync("/dev/stdin","utf8"));
+if(!p.phase_dir||p.unsafe_phase_dir_name){console.error("BLOCKED: the phase has no folder that a command can use. Rename the folder, or keep one folder for the phase.");process.exit(1)}
+process.stdout.write(p.phase_dir)') || exit
+IFS= read -r PLAN_ID <<'GSD_PLAN_END'
+{plan}
+GSD_PLAN_END
+IFS= read -r PLAN_SOURCE <<'GSD_NAME_END'
+{basename FILEPATH}
+GSD_NAME_END
+gsd_run query commit "docs(${PHASE_FOLDER##*/}): import plan from ${PLAN_SOURCE}" --files "${PHASE_FOLDER}/${PLAN_ID}-PLAN.md" "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Display completion:

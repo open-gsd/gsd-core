@@ -124,6 +124,7 @@ const { pathExistsInternal, generateSlugInternal, toPosixPath } = coreUtils;
 const {
   comparePhaseNum,
   phaseDirectoryName,
+  isUnsafeFolderName,
   customPhaseQuery,
   customDirectoryOwner,
   phaseScanTokenSource,
@@ -2337,6 +2338,8 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
     phase_dir: phaseDir ? toPosixPath(path.join(cwd, phaseDir)) : null,
+    // #7877: present only for an existing folder whose name a command cannot use.
+    ...(phaseDir && isUnsafeFolderName(path.basename(phaseDir)) && { unsafe_phase_dir_name: path.basename(phaseDir) }),
     expected_phase_dir: expectedPhaseDir,
     phase_number: phaseNumber,
     phase_name: phaseName,
