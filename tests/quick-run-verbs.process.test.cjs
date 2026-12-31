@@ -198,6 +198,16 @@ function assertMode(project, verdict, isolation) {
 }
 
 describe('#7888: check dispatch-gate', () => {
+  test('--host-only refuses a host without an isolation primitive, passes another, and writes no record', (t) => {
+    const sentinel = (project) => path.join(project.root, '.gsd', 'dispatch-isolation-sentinel.json');
+    for (const [runtime, expected] of [['copilot', [true, 'no_isolation_primitive']], ['claude', [false, null]]]) {
+      const project = gateFixture(t, { runtime });
+      const verdict = gate(project, ['--host-only', '--single-agent']);
+      assert.deepEqual([verdict.block, verdict.reason], expected, JSON.stringify(verdict));
+      assert.equal(fs.existsSync(sentinel(project)), false, runtime);
+    }
+  });
+
   test('row 27: an equal fork base keeps the harness worktree with its flag', (t) => {
     const project = gateFixture(t);
     const verdict = gate(project);

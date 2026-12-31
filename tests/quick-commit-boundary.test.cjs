@@ -42,6 +42,15 @@ describe('quick workflow commit boundary (#1503)', () => {
       'Step 8 should state it must always run regardless of executor commits'
     );
   });
+
+  test('a host without an isolation primitive is asked for in Step 2, before the run makes anything (#7888)', () => {
+    for (const [file, firstWrite] of [['quick.md', 'gsd_run query init.quick '], ['quick-batch.md', 'steps/batch-init.md']]) {
+      const text = fs.readFileSync(path.join(WORKFLOWS_DIR, file), 'utf-8');
+      const step2 = text.slice(text.indexOf('**Step 2: '));
+      const asked = step2.search(/gsd_run check dispatch-gate --host-only [^\n]*--run \{run\}/);
+      assert.ok(asked >= 0 && asked < step2.indexOf(firstWrite), `${file}: ${asked}`);
+    }
+  });
 });
 
 

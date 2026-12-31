@@ -165,6 +165,41 @@ describe('decideDispatchGate', () => {
     assert.deepEqual(recordsOf(calls), []);
   });
 
+  describe('a host-only question (#7888)', () => {
+    const ask = (answers, input = {}) => gate(answers, { hostOnly: true, commitPaths: ['a'], ...input });
+    const writesNothing = (calls) => {
+      assert.deepEqual(names(calls).filter((name) => ['record', 'baseCheck', 'pendingFiles'].includes(name)), []);
+    };
+
+    test('a host without a primitive, and a harness host without its flag, block', () => {
+      const none = ask({ resolve: { isolation: 'none', held: false, decidedAt: null } });
+      assert.deepEqual(none.verdict, blocked('no_isolation_primitive', noPrimitiveMessage));
+      writesNothing(none.calls);
+      const flagless = ask({ harnessFlag: null });
+      assert.equal(flagless.verdict.reason, 'no_isolation_primitive');
+      writesNothing(flagless.calls);
+    });
+
+    test('a resolver that cannot answer blocks', () => {
+      const { verdict } = ask({ resolve: throws('no registry') });
+      assert.deepEqual(verdict, blocked('isolation_unreadable', unreadableMessage('no registry')));
+    });
+
+    for (const [name, answers, input, expected] of [
+      ['a harness host', {}, {}, worktrees(HARNESS, '--worktree')],
+      ['an orchestrator host', { resolve: { isolation: ORCHESTRATOR, held: false, decidedAt: null } }, {}, worktrees(ORCHESTRATOR, null)],
+      ['a single-agent site of an orchestrator host', { resolve: { isolation: ORCHESTRATOR, held: false, decidedAt: null } },
+        { singleAgent: true }, sequential('single-agent site', SINGLE_AGENT_MESSAGE)],
+      ['the opt-out', { optedOut: true }, {}, sequential('workflow.use_worktrees is false')],
+    ]) {
+      test(`${name} passes and writes nothing`, () => {
+        const { verdict, calls } = ask(answers, input);
+        assert.deepEqual(verdict, expected);
+        writesNothing(calls);
+      });
+    }
+  });
+
   test('a single-agent site of an orchestrator host runs sequentially', () => {
     const { verdict, calls } = gate({ resolve: { isolation: ORCHESTRATOR, held: false, decidedAt: null } }, { singleAgent: true });
     assert.deepEqual(verdict, sequential('single-agent site', SINGLE_AGENT_MESSAGE));
