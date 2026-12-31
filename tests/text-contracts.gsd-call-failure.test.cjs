@@ -15,6 +15,8 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 const contract = require('../scripts/static-checks/text-contracts/gsd-call-failure.cjs');
+const { oracle } = require('./helpers/gsd-call-oracle.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -296,6 +298,19 @@ describe('gsd-call-failure (#7876): a form outside the list is a finding', () =>
   test('each listed handler is clean and no changed one is', () => {
     for (const parts of handlers) assert.deepEqual(check(...lines(parts)).findings, [], parts.join('; '));
     for (const parts of variants) assert.notDeepEqual(check(...lines(parts)).findings, [], parts.join('; '));
+  });
+});
+
+describe('gsd-call-failure (#7876): each accepted form shows the failure when bash runs it', () => {
+  test('no accepted block of the grammar hides a failed call, and each documented form is accepted', async (t) => {
+    if (process.platform === 'win32') return t.skip('the oracle runs the blocks in the POSIX bash of the platform');
+    const dir = createTempDir('gsd-7876-oracle-');
+    t.after(() => cleanup(dir));
+    const { generated, accepted, missingForms, hidden } = await oracle(contract.checkShell, dir);
+    assert.ok(generated > 3000 && accepted > 500, `generated ${generated}, accepted ${accepted}`);
+    assert.deepEqual(missingForms, []);
+    assert.deepEqual(hidden.slice(0, 20).map((run) => `status ${run.status}\n${run.block}`), []);
+    assert.equal(hidden.length, 0);
   });
 });
 
