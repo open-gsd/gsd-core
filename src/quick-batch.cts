@@ -1173,17 +1173,22 @@ function updateBatchItems(
         manifest.head_revision = options.headRevision;
       }
 
+      // #7888: the list and its entries come from a flag or a file.
+      if (!Array.isArray(updates)) return { ok: false, reason: 'the updates must be a list of entries' };
       for (const update of updates) {
+        if (update === null || typeof update !== 'object' || Array.isArray(update)) {
+          return { ok: false, reason: 'each entry of the updates must be an object with a quickId' };
+        }
         const item = byId.get(update.quickId);
         if (!item) {
-          return { ok: false, reason: `batch ${batchId} has no item ${update.quickId}` };
+          return { ok: false, reason: `batch ${batchId} has no item ${shownValue(String(update.quickId))}` };
         }
         // #7888: a field that the verb does not know is refused, never dropped.
         const unknown = Object.keys(update).find((key) => !UPDATE_KEYS.includes(key));
         if (unknown !== undefined) {
           return {
             ok: false,
-            reason: `update of item ${update.quickId} has an unknown field ${JSON.stringify(unknown)}. Known fields: ${UPDATE_KEYS.join(', ')}.`,
+            reason: `update of item ${update.quickId} has an unknown field "${shownValue(unknown)}". Known fields: ${UPDATE_KEYS.join(', ')}.`,
           };
         }
         // A value that the loader refuses is not written: the batch could not be loaded again.
@@ -1197,7 +1202,7 @@ function updateBatchItems(
               return { ok: false, reason: `item ${update.quickId} declares a dependency on itself` };
             }
             if (!byId.has(dep)) {
-              return { ok: false, reason: `item ${update.quickId} declares an unknown dependency reference: ${JSON.stringify(dep)}` };
+              return { ok: false, reason: `item ${update.quickId} declares an unknown dependency reference: "${shownValue(String(dep))}"` };
             }
           }
           item.depends_on = [...update.dependsOn];
