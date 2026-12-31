@@ -217,7 +217,7 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     stub(root, 'main');
     stub(linked, 'linked');
     for (const [name, ran] of [['linked', 'linked'], ['fallback', 'main']]) {
-      if (name === 'fallback') fs.rmSync(path.join(linked, 'node_modules'), { recursive: true });
+      if (name === 'fallback') cleanup(path.join(linked, 'node_modules'));
       const { res, elements } = findings(linked);
       assert.equal(res.exitCode, 0, res.stderr);
       assert.equal(elements, 1, `${name}: ${res.stderr}`);

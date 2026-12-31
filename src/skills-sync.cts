@@ -7,7 +7,6 @@
  * be reached and is not here.
  */
 
-import fs from 'node:fs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 io.cjs is a CommonJS module
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 CJS interop import, as in the sibling modules
