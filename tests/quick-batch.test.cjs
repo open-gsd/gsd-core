@@ -2129,6 +2129,22 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(result.exitCode, 0, result.output);
   });
 
+  test('with GSD_PROJECT, the batch is looked for in the workstreams of that project', (t) => {
+    const project = makeProject(t);
+    const home = path.join(project.planning, 'p', 'workstreams', 'w');
+    fs.mkdirSync(home, { recursive: true });
+    for (const dir of [path.join(project.planning, 'p'), home]) {
+      fs.writeFileSync(path.join(dir, 'ROADMAP.md'), '# Roadmap\n');
+    }
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const env = { GSD_PROJECT: 'p' };
+    const id = cli(project, ['quick-batch', 'create', '--file', file, '--ws', 'w'], { env }).json.batch_id;
+    const result = cli(project, ['quick-batch', 'resume', '--batch', id], { env });
+    const error = JSON.parse(result.stderr.trim().split('\n').pop());
+    assert.equal(error.code ?? error.reason, 'batch_scope_conflict', result.output);
+  });
+
   /** The one `query commit` block of a shipped workflow file, with `fill` put in. */
   function commitBlock(file, fill) {
     const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', ...file), 'utf-8'));

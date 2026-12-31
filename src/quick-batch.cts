@@ -61,7 +61,7 @@ import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom, listAvailableWorkstreams } = planningWorkspace;
+const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (readModifyWriteStateMd)
 import stateMod = require('./state.cjs');
 const { readModifyWriteStateMd } = stateMod;
@@ -1536,6 +1536,18 @@ function resumeBatch(
 
 const toPosix = (p: string): string => p.split(path.sep).join('/');
 
+/** The workstream names of the planning folder in which a batch of this run is looked for (`GSD_PROJECT`). */
+function projectWorkstreams(ctx: ProjectContext): string[] {
+  try {
+    return fs.readdirSync(path.join(planningDir(ctx, null), 'workstreams'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && WORKSTREAM_NAME_RE.test(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Where an existing batch is: the workstream of the run's own scope, or null for the planning root of the project. A
  * batch that is not in its own scope is looked for in the other scopes of the same project (never outside
@@ -1552,8 +1564,7 @@ function findBatchScope(ctx: ProjectContext, batchId: string): { ok: true; value
   const own = process.env.GSD_WORKSTREAM?.trim() || null;
   if (holds(own)) return { ok: true, value: own };
 
-  const others = [null, ...listAvailableWorkstreams(ctx).filter((name) => WORKSTREAM_NAME_RE.test(name)).sort()]
-    .filter((ws) => ws !== own && holds(ws));
+  const others = [null, ...projectWorkstreams(ctx)].filter((ws) => ws !== own && holds(ws));
   if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
   if (own !== null && others.length === 1) {
     const there = inWorkstream(others[0], () => loadBatchHere(ctx, batchId));
