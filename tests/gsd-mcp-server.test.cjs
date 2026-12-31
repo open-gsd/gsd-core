@@ -1244,17 +1244,7 @@ test('--project-dir names a folder of the project by its real path (#7948)', (t)
 
 // ─── Settings that hold a command (#7948) ────────────────────────────────────
 
-const COMMAND_SETTINGS = [
-  'workflow.test_command',
-  'workflow.build_command',
-  'workflow.cross_ai_command',
-  'workflow.code_review_command',
-  'workflow.plan_bounce_script',
-  'autopause.guard_command',
-  'autopause.clear_command',
-  'autopause.claim_command',
-  'autopause.context_command',
-];
+const { COMMAND_CONFIG_KEYS: COMMAND_SETTINGS } = require('../gsd-core/bin/lib/configuration.cjs');
 
 const HELD = {
   workflow: { research: true, test_command: 'npm test' },
