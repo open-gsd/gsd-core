@@ -775,8 +775,8 @@ Pass archive, id seed (#6699):
 : "${GSD_WS?}"
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 [ ! -L "$REVIEW_PATH" ] || { echo "Error: $REVIEW_PATH is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
-gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
-ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
+ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
 echo "id_seed: ${ID_SEED}"
 ```
 
@@ -926,7 +926,7 @@ if [ -f "${REVIEW_PATH}" ]; then
 
   if [ "$HAS_STATUS" = "valid" ]; then
     echo "REVIEW.md created at ${REVIEW_PATH}"
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
 
     if [ "$COMMIT_DOCS" = "true" ]; then
       ( shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
@@ -950,7 +950,7 @@ if [ "${FIX_AUTO:-}" = "true" ]; then
 fi
 if [ -n "${LANE_RUN_DIR:-}" ]; then
   KEPT_EVIDENCE=""
-  [ -z "$KEEP_AUTO" ] || KEPT_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH") || exit
+  [ -z "$KEEP_AUTO" ] || KEPT_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH") || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
   [ -n "$KEPT_EVIDENCE" ] || rm -rf "$LANE_RUN_DIR"
 fi
 ```

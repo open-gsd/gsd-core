@@ -96,7 +96,7 @@ else
   fi
 fi
 if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:-}" | tr -d '[:space:]')" ]; then
-  _ef=$(mktemp 2>/dev/null || mktemp -t gsd.XXXXXX 2>/dev/null || echo "/tmp/gsd.$$.$RANDOM")
+  _ef=$(mktemp 2>/dev/null || mktemp -t gsd.XXXXXX) || exit
   _ready_ws_name=${GSD_WS:-}
   _ready_ws_name=${_ready_ws_name##* }
   # Split requirement lists on standard whitespace regardless of the caller's IFS.

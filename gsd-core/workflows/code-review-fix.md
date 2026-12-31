@@ -99,7 +99,7 @@ Check if code review is active via `workflow.code_review` (the capability's on/o
 
 ```bash
 : "${GSD_WS?}"
-CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
 ```
 
 If `CODE_REVIEW_ENABLED` is not `"true"`:
@@ -364,11 +364,11 @@ if [ "$AUTO_MODE" = "true" ]; then
     fi
     
     # #6699: the seed spans the `.iterN.md` copies just written
-    ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+    ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
     echo "id_seed: ${ID_SEED}"
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
-    LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH") || exit
+    LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH") || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
     # The prompt below starts with exactly what this prints (nothing: no evidence).
     printf '%s' "$LANE_EVIDENCE"
     EXTERNAL_EVIDENCE_BLOCK=""
@@ -386,7 +386,7 @@ if [ "$AUTO_MODE" = "true" ]; then
         console.log('unknown');
       }
     " 2>/dev/null)
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
     
     if [ "$NEW_STATUS" = "clean" ]; then
       # Converged: REVIEW.md stays `status: clean`, which `cleanup_iteration_backups` reads.

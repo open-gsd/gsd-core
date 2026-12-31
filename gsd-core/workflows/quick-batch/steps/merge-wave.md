@@ -49,7 +49,7 @@ by `$ITEM_COUNT` rounds):
        echo "NO_WORKTREE_RECORD quick_id=$quick_id"
        continue
      fi
-     SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw) || exit
+     SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw) || { rc=$?; rm -f "$MERGE_MANIFEST_PATH"; exit "$rc"; }
      ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
      PLAN_CONTENT=$(cat "${ITEM_DIR}/${quick_id}-PLAN.md") || { echo "NO_PLAN quick_id=$quick_id"; continue; }
      if ! ENTRY_JSON=$(gsd_run quick-batch cleanup-entry \

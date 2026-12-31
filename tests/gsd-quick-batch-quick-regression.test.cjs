@@ -491,7 +491,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     // #7875: the launcher stop of a block that reads or writes with gsd_run, added only.
     if (isLauncherStopSweepLine(file, line[0], body)) return false;
     if (isFailedCallStopSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
-    if (body === ''|| body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
+    if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
     // #4780 fourth mechanical-sweep carve-out: the labeled-arguments sweep adds
     // the standing <arguments> block (plus its note) to EVERY argument-taking
