@@ -3950,6 +3950,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
            //   --raw (default) -> prints the resolved type (the hint, or 'gsd-executor')
            //   --json          -> prints { runtime, requested, resolved, fallback }
     const FALLBACK = 'gsd-executor';
+    // #7879: a `--phase` that is given and empty finds no plan, which would answer the fallback with exit 0.
+    // Refused here, outside the try that turns each failure into the fallback.
+    if (parsed.phase === '') error('--phase needs a phase number', ERROR_REASON.USAGE);
     try {
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       const runtimeId = resolveRuntime(cwd);

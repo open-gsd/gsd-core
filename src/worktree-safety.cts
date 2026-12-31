@@ -4393,9 +4393,9 @@ function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], dep
   const worktreePath = flag('path');
   const exitText = flag('exit-code');
   // The note is free text of an agent. `--note-stdin` takes it from a quoted heredoc, so it never stands in a shell word.
-  const note = flag('note') ?? (args.includes('--note-stdin')
-    ? ((deps.readStdin as (() => string) | undefined) ?? (() => (process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8'))))().trim()
-    : undefined);
+  const note = flag('note') || (flag('note-stdin')
+    ? ((deps.readStdin as (() => string) | undefined) ?? (() => (process.stdin.isTTY ? '' : fs.readFileSync(0).toString('utf8'))))().trim()
+    : '');
   if (!worktreePath || !exitText) {
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info> | --note-stdin]\n');
     process.exitCode = 2;

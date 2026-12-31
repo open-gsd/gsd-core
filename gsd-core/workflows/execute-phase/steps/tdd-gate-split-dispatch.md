@@ -31,7 +31,7 @@ step 2.5; **Part 2** dispatches, in step 3.
 
 Set `plan_id` to this plan's `id` from `phase-plan-index`, in each block that reads it.
 
-From the caller: `PHASE_NUMBER`. Write the run id for `{run}`.
+Write the run id for `{run}`.
 
 `ISOLATION` and `USE_WORKTREES_FOR_PLAN` are in scope.
 
@@ -59,7 +59,7 @@ if [ "$TDD_MODE" = "true" ] && [ "$TDD_PLAN_TYPE" = "tdd" ]; then
     tdd_same_model() {
       [ "$(tdd_norm_model "$1")" = "$(tdd_norm_model "$2")" ]
     }
-    TDD_EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw --run {run}) || exit
+    TDD_EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase @run:phase --plan "$plan_id" --raw --run {run}) || exit
     TDD_MODEL_ERROR=""
     TDD_BASE=$(gsd_run query resolve-model "$TDD_EXECUTOR_TYPE" --fallback-agent gsd-executor --raw --run {run}) || TDD_MODEL_ERROR=1
     TDD_RED_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-red") || TDD_MODEL_ERROR=1

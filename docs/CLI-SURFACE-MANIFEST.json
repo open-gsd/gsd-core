@@ -50,7 +50,9 @@
         "agent classify-failure"
       ],
       "positionals": "rest",
-      "flags": {},
+      "flags": {
+        "reply-file": "value"
+      },
       "required": [],
       "needs": [],
       "workstreamScoped": false
@@ -668,7 +670,8 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
-        "plan": "value"
+        "plan": "value",
+        "use-worktrees": "value"
       },
       "required": [
         "plan"
@@ -6285,6 +6288,7 @@
       "flags": {
         "exit-code": "value",
         "note": "value-or-bare",
+        "note-stdin": "boolean",
         "path": "value"
       },
       "required": [],
