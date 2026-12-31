@@ -122,7 +122,8 @@ fi
 
 2. **Source repos exist and are git repos** — run this once for each repo path. Set `REPO_PATH` to that path, single-quoted, under the same rule as section 2:
 ```bash
-if [ ! -d "$REPO_PATH/.git" ]; then
+# git must answer "inside a work tree, at its top": the output is `true`, then an empty line.
+if [ ! -d "$REPO_PATH/.git" ] || [ "$(git -C "$REPO_PATH" -c safe.bareRepository=explicit rev-parse --is-inside-work-tree --show-prefix 2>/dev/null; echo x)" != "$(printf 'true\n\nx')" ]; then
   echo "Error: Not a git repo: $REPO_PATH"
   exit 1
 fi
