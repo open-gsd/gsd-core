@@ -123,7 +123,8 @@ function block(relative, words, names = {}, without = []) {
   return fill(found[0], names);
 }
 
-const LAUNCHER = 'gsd_run() { node "$TOOLS" "$@"; }\ngsd_exec() { gsd_run "$@"; }\n';
+// `gsd_exec` has an entry file of its own, beside that of `gsd_run`.
+const LAUNCHER = 'gsd_run() { node "$TOOLS" "$@"; }\ngsd_exec() { node "${TOOLS%gsd-tools.cjs}gsd-exec.cjs" "$@"; }\n';
 
 /** Runs `source` in a new shell that has the launcher and nothing else. */
 function shell(source, cwd, { interpreter = 'bash', env = {}, preamble = LAUNCHER } = {}) {

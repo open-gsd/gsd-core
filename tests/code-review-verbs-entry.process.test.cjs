@@ -9,8 +9,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { platformSkip } = require('./helpers/bash-probe.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 // These take `--phase` or `--phase-dir` and no run. Each other `review.` verb that is declared is a verb of a run.
@@ -20,9 +21,16 @@ const OF_A_RUN = [
   'review-lane.dispatch-step',
 ].sort();
 
-const argsOf = (name, run) => (name === 'review-lane.dispatch-step'
-  ? ['review-lane', 'dispatch-step', '--run', run]
-  : ['query', name, '--run', run]);
+const EXEC = path.join(path.dirname(TOOLS_PATH), 'gsd-exec.cjs');
+
+/** One call through the launcher that the verb is declared for. */
+function callVerb(root, name, run) {
+  const args = name === 'review-lane.dispatch-step' ? ['review-lane', 'dispatch-step', '--run', run] : ['query', name, '--run', run];
+  if (CLI_SURFACE[name].launcher !== 'gsd_exec') return h.cli(root, args);
+  const result = runNode([EXEC, '--json-errors', ...args], { cwd: root, env: h.envOf(root) });
+  requireExited(result, name);
+  return { exitCode: result.exitCode, stderr: result.stderr, text: result.stderr };
+}
 
 const REVIEW = '---\nphase: 02-b\nstatus: issues_found\ndepth: standard\nfiles_reviewed_list:\n  - src/a.js\n---\n';
 const REPORT = '---\nphase: 02-b\nstatus: partial\nfindings_in_scope: 1\nfixed: 0\nskipped: 1\niteration: 1\n---\n';
@@ -70,7 +78,7 @@ describe('#7878: the entry of the review verbs', () => {
       const { outside, phases } = linkPhases(t, f.root);
       const before = snapshot(outside);
       const head = h.git(f.root, 'rev-parse', 'HEAD');
-      const result = h.cli(f.root, argsOf(name, f.run));
+      const result = callVerb(f.root, name, f.run);
       assert.notEqual(result.exitCode, 0, result.text);
       assert.ok(result.stderr.includes('phases is a link. Replace the link with a folder'), result.stderr);
       assert.ok(fs.lstatSync(phases).isSymbolicLink());
@@ -83,7 +91,7 @@ describe('#7878: the entry of the review verbs', () => {
       h.write(f.root, '.planning/config.json', '{ not json');
       const before = snapshot(f.root);
       const head = h.git(f.root, 'rev-parse', 'HEAD');
-      const result = h.cli(f.root, argsOf(name, f.run));
+      const result = callVerb(f.root, name, f.run);
       assert.notEqual(result.exitCode, 0, result.text);
       assert.match(result.stderr, /config/i);
       assert.deepEqual(snapshot(f.root), before);
