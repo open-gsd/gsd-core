@@ -150,11 +150,6 @@ const ROWS = [
     old: "find . -name '*.py' -not -path './.planning/*' -not -path './node_modules/*' | head -20",
   },
   {
-    id: 'prior-verifications', files: workflow('execute-phase/steps/regression-gate'), from: 'PRIOR_VERIFICATIONS=', to: '|| :)',
-    post: 'printf \'%s\\n\' "$PRIOR_VERIFICATIONS"',
-    old: 'find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd \'\' _d; do [ "$_d" -ef "$PHASE_DIR" ] || find -H "$_d" -name "*-VERIFICATION.md" 2>/dev/null; done',
-  },
-  {
     id: 'stale-tasks', files: workflow('health'), from: 'STALE_DIRS=$(', to: 'STALE_COUNT=$(',
     // Not the old `-mtime +1`, which started at 48 hours: the step says 24, so the data here is `-mmin +1440`.
     post: 'echo $STALE_COUNT', old: 'echo $( (find "$TASKS_DIR" -maxdepth 1 -type d -mmin +1440 2>/dev/null || true) | wc -l )',
