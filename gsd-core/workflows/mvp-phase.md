@@ -201,7 +201,7 @@ If either assertion fails, surface the discrepancy to the user, run step 9 and e
 
 ## 7. Delegate to /gsd:plan-phase
 
-Invoke `/gsd:plan-phase {phase}{workstream_args}` (no other flags). Phase 1's MVP_MODE resolution chain (CLI flag → roadmap mode → config → false) will detect the new `**Mode:** mvp` line and run plan-phase in vertical-slice mode automatically.
+Invoke `/gsd:plan-phase {phase}{workstream_args}` (no other flags). Phase 1's MVP_MODE resolution chain (CLI flag, then roadmap mode, then config, then false) will detect the new `**Mode:** mvp` line and run plan-phase in vertical-slice mode automatically.
 
 The Walking Skeleton gate (also from Phase 1) will fire automatically if `{phase} == "01"` and there are zero prior phase summaries.
 

@@ -39,7 +39,7 @@ is fine (e.g. 999.1, 999.3) — always use `phase.next-decimal`, never guess.
 reliable indicator that the phase is already registered, which prevents false duplicate
 detection in any hook that checks for existing 999.x directories (#2280).
 
-Add under a `## Backlog` section of `{roadmap_path}`. If the section doesn't exist, create it at the end
+Add under a `## Backlog` section of `{roadmap_path}`. If the section does not exist, create it at the end
 of ROADMAP.md:
 
 ```markdown
