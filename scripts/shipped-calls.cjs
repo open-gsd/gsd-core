@@ -22,8 +22,10 @@ const { fencedBlocks, shellFences, logicalLines, readFence } = require('./lib/sh
 const { tokenize, verbOfArgv } = require('./lib/shipped-command-scan.cjs');
 const { BINDING_FORMS, MAX_PROSE_LINE, WORKSTREAM_SENTENCE } = require('./lib/shipped-bindings.cjs');
 
-const LAUNCHERS = new Set(['gsd_run', 'gsd-tools', 'gsd-tools.cjs']);
-const LAUNCHER_PATH_RE = /(?:^|\/)gsd-tools(?:\.cjs)?$|GSD_TOOLS\}?$/;
+const LAUNCHERS = new Set(['gsd_run', 'gsd_exec', 'gsd-tools', 'gsd-tools.cjs', 'gsd-exec.cjs']);
+const LAUNCHER_PATH_RE = /(?:^|\/)gsd-(?:tools|exec)(?:\.cjs)?$|GSD_TOOLS\}?$/;
+/** A name or path that runs the launcher of `gsd_exec`. */
+const EXEC_PATH_RE = /(?:^|\/)gsd[-_]exec(?:\.cjs)?$/;
 const DYNAMIC_RE = /[$`{<]/;
 /** `${X:+…}` and `${X+…}`: the words the shell passes only when X is set. */
 const CONDITIONAL_RE = /^\$\{[A-Za-z_]\w*:?\+([\s\S]*)\}$/;
@@ -91,6 +93,9 @@ function launcherArgs({ name, args }) {
   if (name === 'node' && LAUNCHER_PATH_RE.test(args[0] ?? '')) return args.slice(1);
   return null;
 }
+
+/** The launcher that `call` runs: `gsd_exec` in any of its spellings, else `gsd_run`. */
+const launcherOf = ({ name, args }) => (EXEC_PATH_RE.test(name === 'node' ? args[0] ?? '' : name) ? 'gsd_exec' : 'gsd_run');
 
 /** `--ws x`, `--ws=x` or a conditional expansion that passes one of them. */
 const isWsFlag = (token) =>
@@ -630,9 +635,10 @@ function cliRefusal(entry, words, assigned, elidable, head = entry.verb.split('.
 /**
  * The R1, R2 and R3 findings of one launcher call, and the verb it names; `skip`
  * as in readInputs, `assigned` and `elidable` as in cliRefusal. `verbOnly` tells
- * that no argument follows the verb, `tail` holds those that do.
+ * that no argument follows the verb, `tail` holds those that do. `by` is the
+ * launcher that runs the call: the registry names the one of each verb (#7875).
  */
-function judgeCall(args, skip, raws, assigned, elidable = false) {
+function judgeCall(args, skip, raws, assigned, elidable = false, by = 'gsd_run') {
   const { global } = loadSurface();
   const { words, flags } = beforeVerb(args, global);
   const stray = flags.filter((name) => !Object.hasOwn(global, name))
@@ -652,6 +658,15 @@ function judgeCall(args, skip, raws, assigned, elidable = false) {
   // Global flags before the verb count as passed.
   for (const name of flags) if (Object.hasOwn(global, name)) passed.add(name);
   const found = [...stray];
+  const declared = CLI_SURFACE[entry.verb.replace(/ /g, '.')];
+  // A shipped text does not write through `gsd_run` what a verb may never write.
+  const never = declared?.writeTargets?.some((target) => target.kind === 'never');
+  const wanted = never ? 'gsd_exec' : declared?.launcher;
+  // `gsd_exec` may also run a verb whose write targets the registry declares.
+  const allowed = wanted === by || (by === 'gsd_exec' && declared?.writeTargets !== undefined);
+  if (wanted && !allowed) {
+    found.push({ rule: 'R1', reason: 'wrong_launcher', detail: `${entry.verb} runs through ${wanted}, not ${by}` });
+  }
   /** The flags a finding already names. */
   const named = new Set();
   const groups = [...entry.needs, ...(entry.callSiteFlags ?? []).map((flag) => [flag])];
@@ -871,7 +886,7 @@ function choosesWorkstream(call) {
 
 /** A code span of prose, which may wrap but holds no blank line. */
 const SPAN_RE = /(?<!`)(`+)(?!`)((?:(?!\n[^\S\n]*\n)[\s\S])+?)(?<!`)\1(?!`)/g;
-const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd-tools(?:\.cjs)?["']?)\s/;
+const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd_exec|gsd-(?:tools|exec)(?:\.cjs)?["']?)\s/;
 /** The guard first, or an assignment that is a command of its own. */
 const SPAN_GUARD_RE = /^\s*: "\$\{GSD_WS\?\}"\s*(?:;|&&)/;
 const SPAN_ASSIGNMENT_RE = /(?:^|[;&(]\s*|\bexport\s+)GSD_WS=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s*(?:;|&&)/;
@@ -933,7 +948,7 @@ const assignedIn = (readings) => (name) => readings.flatMap((reading) => reading
 function judgeStated(call, args, reading, file) {
   const ws = workstreamOf({ args, pos: call.pos }, reading.assignments, reading.assignments);
   const { found, entry, name, second, verbOnly, tail } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args),
-    assignedIn([...file, reading]), true);
+    assignedIn([...file, reading]), true, launcherOf(call));
   return { found: verbOnly ? [] : found, entry, name, second, verbOnly, tail };
 }
 
@@ -1026,7 +1041,7 @@ function writtenCommands(line) {
   return matches.map((match, i) => {
     let rest = line.slice(match.index + match[0].length, matches[i + 1]?.index).split(/<\/[A-Za-z]/)[0];
     if (line[match.index - 1] === '`') rest = rest.split('`')[0];
-    return `gsd_run ${firstSentence(rest)}`;
+    return `${/^gsd[-_]exec/.test(match[0]) ? 'gsd_exec' : 'gsd_run'} ${firstSentence(rest)}`;
   });
 }
 
@@ -1086,7 +1101,7 @@ const UNSPLIT = 'zsh passes this as one word: write ${GSD_WS:+--ws=${GSD_WS##* }
 const UNSTRIPPED = 'GSD_WS holds "--ws <name>", so this passes all of it as the name: write ${GSD_WS:+--ws=${GSD_WS##* }}';
 
 /** `<launcher> query <name>` wherever a text writes it; the name is the last group. */
-const WRITTEN_NAME_RE = /(?:\bgsd_run|\bgsd-tools(?:\.cjs)?["']?|\bGSD_TOOLS\}?["']?)[ \t]+(?:--[\w-]+(?:=\S+)?[ \t]+)*query(?:[ \t]|\\\r?\n)+([A-Za-z0-9][\w.-]*)/g;
+const WRITTEN_NAME_RE = /(?:\bgsd_run|\bgsd_exec|\bgsd-(?:tools|exec)(?:\.cjs)?["']?|\bGSD_TOOLS\}?["']?)[ \t]+(?:--[\w-]+(?:=\S+)?[ \t]+)*query(?:[ \t]|\\\r?\n)+([A-Za-z0-9][\w.-]*)/g;
 /** What fills a name that a text leaves open. */
 const OPEN_NAME_RE = /^(?:[<{$*[]|…|\.\.)/;
 /** The second word of a name: a subcommand, where the name has no dot. */
@@ -1198,7 +1213,7 @@ function judgeText(text) {
       const args = launcherArgs(call);
       if (!args) return [];
       const ws = workstreamOf({ args, pos: call.pos }, reaching, written);
-      const { found, entry, name, second } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings));
+      const { found, entry, name, second } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings), false, launcherOf(call));
       read.push({ by: 'fence', line: call.line, last: lastLine(lines, call.line), name, second });
       // A variable of another name is set when the fence takes it from a `GSD_WS` that is set.
       const taken = ws.conditions.map((name) => [name, derivation(reaching, name, call.pos)]);

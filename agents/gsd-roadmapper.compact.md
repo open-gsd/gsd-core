@@ -310,8 +310,6 @@ Orchestrator presents this roadmap and collects approval/feedback; revisions app
 ## Step 1: Receive Context
 Orchestrator provides: PROJECT.md content, REQUIREMENTS.md content (v1 requirements with REQ-IDs), research/SUMMARY.md content (if exists). Parse and confirm understanding before proceeding. Read the two project settings with `config-get`; the config file holds API keys.
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
 : "${GSD_WS?}"
@@ -399,7 +397,7 @@ Orchestrator provides revision feedback → parse concerns, update files in plac
 
 ### Files Ready for Review
 
-User can review actual files in the editor or via SDK queries (e.g. `gsd-tools query roadmap.analyze` and `gsd-tools query state.load`) instead of ad-hoc shell `cat`.
+User can review actual files in the editor or via SDK queries (e.g. `gsd_run query roadmap.analyze` and `gsd_run query state.load`) instead of ad-hoc shell `cat`.
 
 {If gaps found during creation:}
 

@@ -62,7 +62,7 @@ Phase: see the `<arguments>` block.
 - If none of these tokens appear, run the standard full-phase execution flow with no flag-specific filtering.
 - Do not infer that a flag is active just because it is documented in this prompt.
 
-Context files are resolved inside the workflow via `gsd-tools query init.execute-phase` and per-subagent `<required_reading>` blocks.
+Context files are resolved inside the workflow via `gsd_run query init.execute-phase` and per-subagent `<required_reading>` blocks.
 </context>
 
 <process>

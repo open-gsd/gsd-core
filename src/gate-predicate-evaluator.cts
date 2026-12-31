@@ -9,7 +9,7 @@
  * enforced shape (dispatched via `gsd_run check <query>`), and `check.predicate`
  * was declaration-only. This module is the generic evaluation path.
  *
- * The workflow gate-dispatch calls this evaluator (via the `gsd_run check predicate`
+ * The workflow gate-dispatch calls this evaluator (via the `gsd_exec check predicate`
  * subcommand, implemented by gate-predicate.cts) for any gate whose `check` carries a
  * `predicate` instead of a `query`. The evaluator dispatches by `predicate.kind`
  * and returns the existing `{ block, message }` gate contract. A THROWN error

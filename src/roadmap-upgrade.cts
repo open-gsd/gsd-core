@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSync, toPosixPath, entryTakenByAnother } from './shell-command-projection.cjs';
+import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSync, toPosixPath, entryTakenByAnother, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
@@ -2570,7 +2570,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
               fileBackups.set(originalPath, { existed: true, content: Buffer.from(rewrite.from, 'utf8') });
             }
             writeInFlight.add(originalPath);
-            fs.writeFileSync(currentPath, rewrite.to, 'utf8');
+            platformWriteInPlaceSync(currentPath, rewrite.to, 'utf8');
             writeInFlight.delete(originalPath);
             migrationWrote.set(originalPath, Buffer.from(rewrite.to, 'utf8'));
             editedFiles.push(path.join('phases', phaseEntry.newDir, rewrite.finalName));
@@ -2586,7 +2586,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
 
       snapshotFile(roadmapPath);
       writeInFlight.add(roadmapPath);
-      fs.writeFileSync(roadmapPath, newRoadmapContent, 'utf8');
+      platformWriteInPlaceSync(roadmapPath, newRoadmapContent, 'utf8');
       writeInFlight.delete(roadmapPath);
       migrationWrote.set(roadmapPath, Buffer.from(newRoadmapContent, 'utf8'));
       editedFiles.push('ROADMAP.md');
@@ -2607,7 +2607,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
       if (rewritten !== original) {
         snapshotFile(projectPath);
         writeInFlight.add(projectPath);
-        fs.writeFileSync(projectPath, rewritten, 'utf8');
+        platformWriteInPlaceSync(projectPath, rewritten, 'utf8');
         writeInFlight.delete(projectPath);
         migrationWrote.set(projectPath, Buffer.from(rewritten, 'utf8'));
         editedFiles.push('PROJECT.md');
@@ -2672,7 +2672,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
         const configText = JSON.stringify(configData, null, 2) + '\n';
         writeInFlight.add(configPath);
         try {
-          fs.writeFileSync(configPath, configText, 'utf8');
+          platformWriteInPlaceSync(configPath, configText, 'utf8');
           writeInFlight.delete(configPath);
           migrationWrote.set(configPath, Buffer.from(configText, 'utf8'));
         } catch (err) {
@@ -2787,7 +2787,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
           return;
         }
         try {
-          if (backup.existed) fs.writeFileSync(filePath, backup.content);
+          if (backup.existed) platformWriteInPlaceSync(filePath, backup.content);
           else if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
         } catch { /* checked below */ }
         if (!holdsBackup(filePath, backup)) restoreFailed.push(`${planningName(filePath)} (the restore failed)`);

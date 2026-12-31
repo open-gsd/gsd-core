@@ -239,3 +239,7 @@ A fifth dispatch site joins the three generic workflow sites listed under Evalua
 ### A capability that fails to load does not refuse the close
 
 The close keeps the fail-open rule of [ADR-1244](1244-capability-ecosystem.md) D2 and issue 2009. A skipped gate is not enforced. The engine warns `capability_load_failed` once for each skipped `ship:pre` gate. The warning names the capability, the load error, the point and the remedy `gsd capability remove <id>`. A gate of a copy whose id also loaded is not skipped and gets no warning.
+
+## Amendment (2026-12-29): the command that runs a predicate
+
+Since [ADR-7874](7874-workflow-run-context.md) D7 point 5, `check predicate` runs through `gsd_exec`, not through `gsd_run`. Where this record says `gsd_run check predicate`, run `gsd_exec check predicate`. `gsd_run` refuses the verb.

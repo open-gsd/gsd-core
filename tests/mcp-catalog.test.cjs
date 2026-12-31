@@ -646,3 +646,28 @@ describe('shouldCompose — the shared F1 predicate', () => {
     assert.equal(shouldCompose('commands/gsd/plan-phase.md'), false);
   });
 });
+
+describe('#7875 the commands of an install, in gsd-core/commands/gsd', () => {
+  test('are prompts and resources with the names of commands/gsd', () => {
+    const fake = makeFakeFs('/fake/install', { 'gsd-core/commands/gsd/help.md': '# installed' });
+
+    const catalog = buildCatalog(fake);
+
+    assert.deepEqual([...catalog.prompts.keys()], ['help']);
+    assert.ok(catalog.resources.has(resourceUri('commands', 'help.md')));
+    assert.equal(catalog.prompts.get('help').relPath, 'gsd-core/commands/gsd/help.md');
+  });
+
+  test('are not read when commands/gsd exists', () => {
+    const fake = makeFakeFs('/fake/package', {
+      'commands/gsd/help.md': '# package',
+      'gsd-core/commands/gsd/help.md': '# installed',
+      'gsd-core/commands/gsd/other.md': '# installed',
+    });
+
+    const catalog = buildCatalog(fake);
+
+    assert.deepEqual([...catalog.prompts.keys()], ['help']);
+    assert.equal(catalog.prompts.get('help').relPath, 'commands/gsd/help.md');
+  });
+});

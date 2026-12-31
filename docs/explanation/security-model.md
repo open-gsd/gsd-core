@@ -381,6 +381,208 @@ mediated. A newline cannot be represented in a Windows command line, so
 mediating it would silently truncate the argument; failing visibly is the
 safer outcome.
 
+### For its own packages, GSD starts npm outside the project
+
+npm and `npx` read the `.npmrc` of the folder that they start in. They also put
+the `node_modules/.bin` of that folder before `PATH`. A repository supplies both.
+Thus, when GSD chooses a package, GSD starts npm in a new temporary folder. Only
+the npm configuration of the user counts there.
+
+This applies to the update step, the version check, capability sources and the
+DevTools driver of the UI auditor. A global install writes an MCP entry that
+starts the installed server with `node`, without npm.
+
+The rule does not apply to commands that run a tool of your project, such as
+`playwright` or `tsc`. It does not apply to commands that GSD prints for you to
+type. The MCP entry of a `--local` install still uses `npx` in the project.
+
+---
+
+## Layer 5 — Permission rules for the launchers
+
+GSD has two launchers. `gsd_run` reads and writes GSD's own files. `gsd_exec`
+runs the verbs that start a program or change what GSD installed, such as
+`run-with-timeout` and `capability install`. `gsd_run` refuses those verbs.
+`gsd_exec` also runs each `gsd_run` verb, and it then writes to any place.
+
+For Claude Code, the installer adds `Bash(gsd_run *)` to `permissions.allow`.
+It adds no rule for `gsd_exec`, so Claude Code asks you before each `gsd_exec`
+command. It adds no rule for `gsd-tools`. An install puts no program with that
+name on `PATH`, so the rule would allow a different program. The installer does
+not change your `deny` and `ask` rules. Uninstall removes the allow rule. See
+[Installer permissions](installer-permissions.md).
+
+### Where `gsd_run` writes
+
+A model that reads hostile text can call each `gsd_run` verb with each argument,
+and no prompt stops it. Some verbs take the place that they write to from the
+command line or from `.planning/config.json`. `gsd_run` checks that place before
+it writes. These places are permitted:
+
+- the `.planning` folder of the project.
+- the temporary folders.
+- the project instruction file, such as `CLAUDE.md`, for the verbs that write it.
+- each `.md` file in the project, for `generate-claude-md` and
+  `generate-claude-profile`.
+- `.claude/worktrees` in the project, for the worktree verbs.
+- a runtime configuration folder that the installer computes, for `--config-dir`.
+  One in the project must not be a link that leads out of the project. A global
+  configuration folder is an exception: it can be such a link.
+- the user profile file in that folder, for `write-profile`.
+- the fixed graph snapshot file beside the configured graph.
+
+The temporary folders are the folders that the system defines. They are `/tmp` and
+`/var/tmp`, on macOS the temporary folder of the user below `/var/folders`, and
+on Windows `AppData\Local\Temp` in the user profile. A folder that only
+`TMPDIR`, `TEMP` or `TMP` names counts too, but not when it holds a home folder.
+A home folder can be below a temporary folder. Then the temporary folder does
+not cover the files of that home folder. A home folder can also be a temporary
+folder, such as `HOME=/tmp`. Then only its runtime configuration folders are not
+covered.
+
+The `.md` rule applies only to a project that has a `.planning` folder. A home
+folder, or a folder that holds one, is not such a project. A global runtime
+configuration folder is not one also. Inside a runtime configuration folder, such
+as `.claude`, only the exact name of the instruction file is permitted. A root
+in a configuration folder is not such a project. With a `.git` entry, the check
+starts at the checkout folder, and a checkout with the name `.github` is a normal
+repository. Thus a `.github` submodule is also accepted. Without a `.git` entry,
+the check reads each folder of the path. A `.claude/worktrees/<name>` part of
+the path does not count. The exact name of the instruction file is permitted in
+each root, because `generate-claude-profile --global` writes that file.
+
+`.planning` can be a link to a planning store outside the project. `gsd_run`
+accepts the store only when it holds `PROJECT.md`, `STATE.md` or `ROADMAP.md`.
+It refuses a store that also holds a project manifest, such as `package.json`,
+and a store that holds a home folder or the project. It also refuses a link that
+git tracks in the project, because then the repository selects the store. The
+letter case of the tracked name does not matter. `gsd_run` also refuses the link
+when git gives no answer and a `.git` entry is at or above the project. To keep
+a store of your own, end the tracking with `git rm --cached .planning`. A new
+store that is empty has none of these files, so `gsd_run` refuses it. Make the
+first file in the store with `gsd_exec`, or write it yourself. A folder that is
+not a planning store, but holds one of the three files and no manifest, passes
+this check.
+
+`capability set`, `enable` and `disable` write the skills, agents and commands of
+a configuration folder. `gsd_run` refuses a link below that folder that leads out
+of it or to a protected place. It also refuses a file that is a link to a
+different file. It checks each of these destinations before it writes the first
+one. With `--gate`, `capability set` writes `.planning/config.json` before that
+check. Use `gsd_exec` for a configuration folder that you link yourself.
+
+`capability remove` deletes only files below the folder of the capability. It
+refuses a ledger that names another place. When a removal changes a settings file
+of the runtime, `gsd_run` refuses it and `gsd_exec` does it.
+
+In a project, each launcher refuses a removal when `.gsd`, `capabilities` or the
+folder of the capability is a link. A link on the way to a recorded file also
+counts. With `--purge-data`, a link on the way to the data folder counts too.
+`capability install` and `update` also refuse a link at `.gsd`, `capabilities`,
+`.staging`, the folder of the capability or the backup that an interrupted update
+kept. Replace such a link by a real folder.
+A removal in a project refuses a linked store also for an unknown id.
+
+In a project, `capability update` asks for consent when the capability has
+executable parts and this machine has no record of the installed bundle. It
+also asks when you did not accept the source of the update on this machine. For
+a local source, GSD compares the absolute path.
+
+The `capability` commands never write a `.git` entry or a file below one. They
+do not replace a shared file that has content but holds no JSON object. Such a
+file can hold an entry of a capability. When it names the marker or cannot be
+read, the operation stops. `gsd_run` also writes no shared file in a protected
+place.
+
+The recovery step of the `capability` commands does nothing in a project when
+`.gsd`, `capabilities` or `.staging` is a link, and it gives a warning. A linked
+folder of one capability stops only the rollback of that capability. In a
+project, recovery applies the hooks and MCP servers of a bundle only with your
+consent on this machine. Without that consent, the interrupted upgrade stays.
+Recovery also leaves an upgrade that would write a shared file that GSD does not
+write. The warning gives the whole commands to run next.
+
+The link checks do not apply to the global scope, so your own links there work.
+
+`from-gsd2 --path <folder>` writes fixed names below `<folder>/.planning`.
+`gsd_run` accepts each folder whose `.planning` is in that folder or is a
+planning store, as it does for `--cwd`.
+
+For a place that the caller names, `gsd_run` refuses a `.git` folder and a
+settings file. In a configuration folder of a runtime, it also refuses the
+`hooks`, `plugins` and `extensions` folders. There it refuses too each folder that
+the installer fills for a runtime: `agents`, `command`, `commands`, `gsd-core`,
+`gsd-hooks`, `scripts`, `skills` and `workflows`. The user profile file in
+`gsd-core` is an exception. A project below one of these folders is not an
+exception. For example, use `gsd_exec` for a project in `~/.claude/plugins`.
+
+A folder in `profiles` of a configuration folder counts as a configuration folder
+too, because Hermes keeps one for each profile. The `.clinerules` folder of Cline
+also counts as one.
+
+This rule has two limits:
+
+- A local Cline install puts `agents`, `gsd-core` and `scripts` in the root of the
+  project, which is no configuration folder. The verbs that write each `.md` file
+  in the project can write the `.md` files there.
+- `.kimi` and `.gemini/config` are not configuration folders for this rule.
+  In your home folder, they are outside the permitted places, so `gsd_run` refuses
+  them. Below a temporary folder, it does not.
+
+These are settings files:
+
+- `.claude.json`, in each folder.
+- In a configuration folder of a runtime: `settings.json`, `settings.local.json`
+  and `managed-settings.json`.
+- In such a folder also the MCP server files `mcp.json`, `.mcp.json`,
+  `mcp_config.json` and `mcp-config.json`.
+- `config.yaml` directly in such a folder.
+- In such a folder also `hooks.json`, `config.toml` and the permission files of
+  the runtimes that use them.
+- `mcp.json` directly in a `.vscode` folder.
+- At the root of the project: `.mcp.json` and the permission files, for example
+  `opencode.json`.
+
+This list is fixed. A program file that a runtime reads from a different place is
+not in it.
+
+`gsd_run` follows each link before the decision. It refuses a link that does not
+resolve and a path with `..`. It also refuses
+`commit-docs-guard enable` and `disable` and `worktree set-baseref`, because they
+write a git hook or a settings file. The refusal names the full path that was
+checked and the `gsd_exec` command. If it cannot show that command exactly, it
+names `gsd_exec` only. `gsd_exec` accepts the same command with each path.
+
+The check of the named places runs before the command does its work. A command
+also checks each file that it writes, makes or renames. A rename or a removal
+through a linked folder also checks the entry itself. Thus a link in the
+project does not take a write outside the permitted places. That check can stop
+a command after it wrote other files.
+
+Verbs with their own fixed files keep them. For example, `effort sync` writes
+the agent files of GSD in the configuration folder.
+
+### What `gsd_run` still starts without a prompt
+
+- `git`, which runs the hooks and reads the configuration of your repository.
+  `gsd_run` sets `safe.bareRepository=explicit`, so a folder of ordinary files
+  that looks like a bare repository is not used as one. Git before 2.38 does not
+  read that setting. `gsd_run` also sets `core.fsmonitor=false`, which those
+  versions obey, so such a folder cannot start a file system monitor. With those
+  versions, a command that commits or merges there can still run the hooks of
+  that folder.
+- the reviewer command-line tools of the review lanes.
+- `graphify` and `python3`.
+- the resolver program of a capability that you installed.
+- `grep` and `git`, for a `--replay` check.
+
+The limit checks the paths that a call names. It is not a sandbox for these
+programs.
+
+One limit of ADR-7874 stays: a GSD install in the folder of the project runs
+without a prompt. Claude Code asks you to trust that folder before it uses the
+settings and hooks of the folder. The allow rule relies on that decision.
+
 ---
 
 ## Trade-offs and limits

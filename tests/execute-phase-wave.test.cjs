@@ -1398,8 +1398,7 @@ function fenceOf() {
   const open = text.indexOf('```bash\n');
   assert.ok(open >= 0, 'the fragment must carry its bash fence');
   const close = text.indexOf('\n```', open + 8);
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return postWaveSplitLines(text.slice(open + 8, close)).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return postWaveSplitLines(text.slice(open + 8, close)).join('\n');
 }
 
 // Plan layouts the orchestrator meets: root plans named by stem, and a slug id plus a nested `plans/PLAN-<n>.md`.
@@ -1538,8 +1537,7 @@ function probeFence() {
   assert.ok(heading >= 0, 'the progress policy must carry the #6117 section');
   const open = text.indexOf('```bash\n', heading);
   assert.ok(open >= 0, 'the #6117 section must carry the probe fence');
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).join('\n');
 }
 
 function stallGit(proj, args, env = {}) {

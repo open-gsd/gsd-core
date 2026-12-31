@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execGit as execGitSeam, posixNormalize, type SpawnResultOutput } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, posixNormalize, platformCopyFileSync, platformEnsureDir, platformWriteInPlaceSync, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
 import { runWatchedGit, REMOVE_STALL_MS, type WatchOptions } from './watched-git.cjs';
 import type { ProjectContext } from './project-context.cjs';
@@ -950,8 +950,8 @@ function rescueSummaryArtifacts(
 ): { rescuedRelPaths: Set<string>; failures: Array<{ relPath: string; error: string }> } {
   const existsSync = deps.existsSync || fs.existsSync;
   const readFileSync = deps.readFileSync || ((p: string) => fs.readFileSync(p, 'utf8'));
-  const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
-  const copyFileSync = deps.copyFileSync || fs.copyFileSync;
+  const mkdirSync = deps.mkdirSync || ((d: string) => platformEnsureDir(d));
+  const copyFileSync = deps.copyFileSync || platformCopyFileSync;
 
   const rescuedRelPaths = new Set<string>();
   const failures: Array<{ relPath: string; error: string }> = [];
@@ -1075,9 +1075,9 @@ function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDep
   const ignored = ignoredKeptFor(worktreePath, repoRoot, deps, new Set(summaries.map((s) => s.relPath)));
   if (ignored !== null) return ignored;
 
-  const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
+  const mkdirSync = deps.mkdirSync || ((d: string) => platformEnsureDir(d));
   // Exclusive: a file that appears after the look above is not overwritten either.
-  const copyFileSync = deps.copyFileSync || ((src: string, dest: string) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL));
+  const copyFileSync = deps.copyFileSync || ((src: string, dest: string) => platformCopyFileSync(src, dest, fs.constants.COPYFILE_EXCL));
   for (const { absPath, relPath, dest } of missing) {
     try {
       mkdirSync(path.dirname(dest), { recursive: true });
@@ -2601,7 +2601,7 @@ function cmdWorktreeRecordAgent(ctx: ProjectContext, args: string[] = [], deps: 
     return { ok: false, reason: plan.reason, hint: plan.hint, entry: null };
   }
 
-  const writeFile = deps.writeFile || ((p: string, content: string) => fs.writeFileSync(p, content, 'utf8'));
+  const writeFile = deps.writeFile || ((p: string, content: string) => platformWriteInPlaceSync(p, content, 'utf8'));
   writeFile(resolved, plan.manifest);
   write(`${JSON.stringify({ ok: true, reason: 'ok', entry: plan.entry, manifest_path: resolved }, null, 2)}\n`);
   return { ok: true, reason: 'ok', entry: plan.entry, manifest_path: resolved };
@@ -3038,7 +3038,7 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
   //    means a REAL worktree now exists with NO manifest entry — roll it back
   //    (best-effort) rather than leaving an orphan cleanup-wave/reap-orphans
   //    can never reach (#2584 FIX 1). Never throws past this function.
-  const writeFile = deps.writeFile || ((p: string, content: string) => fs.writeFileSync(p, content, 'utf8'));
+  const writeFile = deps.writeFile || ((p: string, content: string) => platformWriteInPlaceSync(p, content, 'utf8'));
   try {
     writeFile(resolved, manifestToWrite);
   } catch (err) {
@@ -4194,7 +4194,7 @@ function writeWorkerRecord(
   record: WorkerRecord,
   deps: Record<string, unknown> = {}
 ): void {
-  const writeFile = (deps.writeFile as ((p: string, d: string) => void)) || ((p: string, d: string) => fs.writeFileSync(p, d));
+  const writeFile = (deps.writeFile as ((p: string, d: string) => void)) || ((p: string, d: string) => platformWriteInPlaceSync(p, d));
   const tmp = `${recordPath}.tmp-${process.pid}`;
   writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`);
   renameWithRetry(tmp, recordPath);

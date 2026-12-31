@@ -770,7 +770,7 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
     const command = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'graphify.md'), 'utf8');
     const lines = splitLines(command.split('### Step 2a -- Query')[1]);
     const block = lines.slice(lines.indexOf('```bash') + 1);
-    const script = block.slice(0, block.indexOf('```')).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const script = block.slice(0, block.indexOf('```')).join('\n');
     const root = makeLockProject();
     try {
       const term = 'a "b" $(touch pwned) `touch pwned`';
@@ -793,7 +793,7 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
       if (!text.includes("<<'GSD_TERM_END")) continue;
       const lines = splitLines(text.split('### Step 2a -- Query')[1]);
       const block = lines.slice(lines.indexOf('```bash') + 1);
-      return block.slice(0, block.indexOf('```')).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+      return block.slice(0, block.indexOf('```')).join('\n');
     }
     return assert.fail('the install wrote no graphify query block');
   }
@@ -943,7 +943,7 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
   for (const line of splitLines(step)) {
     if (open === null && line === '```bash') open = [];
     else if (open !== null && line === '```') {
-      fences.push(open.filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n'));
+      fences.push(open.join('\n'));
       open = null;
     } else if (open !== null) open.push(line);
   }

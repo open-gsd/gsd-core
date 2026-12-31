@@ -36,30 +36,30 @@ If no subcommand is given, default to `list`.
 ## Step 2: Execute Operation
 
 ### list
-Run: `gsd-tools query workstream.list --raw`
+Run: `gsd_run query workstream.list --raw`
 Display the workstreams in a table showing the name, status, current phase, and progress.
 
 ### create
-Run: `gsd-tools query workstream.create <name> --raw`
+Run: `gsd_run query workstream.create <name> --raw`
 After creation, display the new workstream path and suggest the next step:
 - `/gsd:new-milestone --ws <name>` to set up the milestone.
 
 ### status
-Run: `gsd-tools query workstream.status <name> --raw`
+Run: `gsd_run query workstream.status <name> --raw`
 Display a detailed phase breakdown and state information.
 
 ### switch
-Run: `gsd-tools query workstream.set <name> --raw`
+Run: `gsd_run query workstream.set <name> --raw`
 Also set `GSD_WORKSTREAM` for the current session when the runtime supports it.
 If the runtime exposes a session identifier, GSD also stores the active workstream
 session-locally so concurrent sessions do not overwrite one another.
 
 ### progress
-Run: `gsd-tools query workstream.progress --raw`
+Run: `gsd_run query workstream.progress --raw`
 Display a progress overview across all workstreams.
 
 ### complete
-Run: `gsd-tools query workstream.complete <name> --raw`
+Run: `gsd_run query workstream.complete <name> --raw`
 Archive the workstream to `milestones/`.
 
 ### resume
@@ -67,5 +67,5 @@ Set the workstream as active and suggest `/gsd:resume-work --ws <name>`.
 
 ## Step 3: Display Results
 
-Format the JSON output from `gsd-tools query` into a human-readable display.
+Format the JSON output from `gsd_run query` into a human-readable display.
 Include the `${GSD_WS}` flag in any routing suggestions.

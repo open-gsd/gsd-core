@@ -314,7 +314,7 @@ describe('init remove-workspace', () => {
     if (process.platform === 'win32') { t.skip('bash block'); return; }
     const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'remove-workspace.md'), 'utf-8');
     const blocks = doc.split(/```bash\r?\n/).map((b) => b.split('```')[0]);
-    const setup = blocks.find((b) => b.includes('INIT=$(')).split('\n').filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const setup = blocks.find((b) => b.includes('INIT=$('));
     const block = blocks.find((b) => b.includes('rm -rf "$WORKSPACE_PATH"'));
     const base = path.join(tmpDir, 'gsd-workspaces');
     for (const dir of ['my ws', "o'neil", path.join('a', 'b'), 'a\\b']) fs.mkdirSync(path.join(base, dir), { recursive: true });

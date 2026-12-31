@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
-const { createTempProject, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
+const { createTempProject, createTempDir, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -379,14 +379,18 @@ function makeProject(t, config = {}) {
     { mode: 0o755 },
   );
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify(config, null, 2));
-  return { dir, binDir, runDir, seen, promptPath: path.join(runDir, 'gsd-review-prompt.md') };
+  // A home folder of its own, never the project: `gsd_run` keeps the files of a home below a temp
+  // folder out of the temp exception (#7875).
+  const home = createTempDir('gsd-home-');
+  t.after(() => cleanup(home));
+  return { dir, home, binDir, runDir, seen, promptPath: path.join(runDir, 'gsd-review-prompt.md') };
 }
 
 async function invoke(p, extraArgs = [], slug = 'claude') {
   const r = await runGsdToolsAsync(
     ['review-lane', 'invoke', '--slug', slug, '--run-dir', p.runDir, '--repo-root', p.dir, ...extraArgs],
     p.dir,
-    isolatedEnv({ home: p.dir, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
+    isolatedEnv({ home: p.home, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
   );
   assert.ok(r.output, `review-lane invoke printed nothing: ${r.error}`);
   return JSON.parse(r.output);
@@ -834,7 +838,7 @@ describe('#7912 what a lane gives its reviewer CLI as stdin', () => {
     const r = await runGsdToolsAsync(
       ['review-lane', 'invoke', '--slug', 'claude', '--run-dir', p.runDir, '--repo-root', p.dir],
       p.dir,
-      isolatedEnv({ home: p.dir, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
+      isolatedEnv({ home: p.home, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
     );
 
     assert.equal(r.success, false);

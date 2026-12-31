@@ -149,7 +149,7 @@ Set `PHASE_SCOPE` and `API_COVERAGE_BIN` to the phase's scope text (single-quote
 ```bash
 echo "$PHASE_SCOPE" | node "$API_COVERAGE_BIN" --json
 # $API_COVERAGE_BIN = <gsd-core/bin>/lib/api-coverage.cjs, resolved from
-# $GSD_TOOLS or the PATH-resolved gsd_run launcher (symlinks followed)
+# the PATH-resolved gsd_run launcher (symlinks followed)
 # exit 0 = integration detected, 1 = none (real input, examined, no signal)
 # NO_INPUT = stdin was empty or whitespace-only (registry code — ADR-3889 Phase 3, #3907)
 # UNAVAILABLE = stdin read failed (registry code)

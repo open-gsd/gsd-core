@@ -18,7 +18,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 <objective>
 Validate `.planning/` directory integrity and report actionable issues, including missing files, invalid configurations, inconsistent state, and orphaned plans.
 
-The `--context` flag runs an orthogonal check on the current session's context utilization. The workflow requests the model's `tokensUsed` and `contextWindow` values, calls `gsd-tools query validate.context`, and reports one of three states:
+The `--context` flag runs an orthogonal check on the current session's context utilization. The workflow requests the model's `tokensUsed` and `contextWindow` values, calls `gsd_run query validate.context`, and reports one of three states:
 
 | Utilization | State | Action |
 |-------------|----------|-------------------------------------------------------|

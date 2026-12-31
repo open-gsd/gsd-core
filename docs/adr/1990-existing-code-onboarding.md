@@ -82,3 +82,7 @@ The gate order is load-bearing: **partial-planning and fast-map-completeness are
 - Init Command Module (`src/init.cts` → `gsd-core/bin/lib/init.cjs`) — owner of the `init.*` handler family that consumes this projection via `initOnboard`.
 - `CONTEXT.md` § Init Command Module — where the onboarding projection is registered.
 - Issue #1990 — feature spec and acceptance criteria.
+
+## Amendment (2026-12-30): the onboarding workflow has no launcher bootstrap (#7875)
+
+The second open question applies no more. ADR-7874 D7 removed the shared resolver snippet. The `/gsd:onboard` workflow now calls the `gsd_run` command that GSD supplies.

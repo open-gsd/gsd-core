@@ -14,15 +14,16 @@ const { execFileSync } = require('node:child_process');
 const { TEST_ENV_BASE } = require('../helpers.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./timeouts.cjs');
 const { runNode } = require('./process-seam.cjs');
+const { entryFor } = require('./launcher-entry.cjs');
 
 const TOOLS_PATH = path.join(__dirname, '..', '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 /**
- * `runTools(args, cwd, { preload })`: `args` is the argv after `gsd-tools.cjs`; `preload` is an optional
+ * `runTools(args, cwd, { preload })`: `args` is the argv after the entry file of its launcher; `preload` is an optional
  * `--require` module (a fault-injection preload) loaded before the CLI starts.
  */
 function runTools(args, cwd, { preload } = {}) {
-  const argv = [...(preload === undefined ? [] : ['--require', preload]), TOOLS_PATH, ...args];
+  const argv = [...(preload === undefined ? [] : ['--require', preload]), entryFor(args), ...args];
   try {
     const stdout = execFileSync(process.execPath, argv, {
       cwd,
@@ -45,7 +46,7 @@ function runTools(args, cwd, { preload } = {}) {
  * returns stdout only, so `runTools` reports an empty stderr at exit 0).
  */
 function runToolsKeepingStderr(args, cwd, { preload } = {}) {
-  const argv = [...(preload === undefined ? [] : ['--require', preload]), TOOLS_PATH, ...args];
+  const argv = [...(preload === undefined ? [] : ['--require', preload]), entryFor(args), ...args];
   const run = runNode(argv, { cwd, env: { ...process.env, ...TEST_ENV_BASE }, timeout: LOOP_HOOK_POINT_CLI_TIMEOUT_MS });
   return { exitCode: run.exitCode, stdout: run.stdout.trim(), stderr: run.stderr.trim() };
 }

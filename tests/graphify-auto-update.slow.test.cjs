@@ -797,9 +797,7 @@ describe('auto-update', () => {
   }, () => {
     const runtimeCommands = [
       ['gsd_run', () => 'gsd_run query commit "docs: complete plan" --files .planning/STATE.md'],
-      ['canonical multiline launcher', () => fs.readFileSync(
-        path.join(__dirname, '..', 'gsd-core/workflows/_runtime-launcher.snippet.sh'), 'utf8',
-      ) + '\ngsd_run query commit "docs: complete plan" --files .planning/STATE.md'],
+      ['multiline command with a function definition', () => '_pick() { [ -d "$1" ] || return 1; }\ngsd_run query commit "docs: complete plan" --files .planning/STATE.md'],
       ['gsd-tools.cjs', () => 'gsd-tools.cjs query commit "docs: complete plan" --files .planning/STATE.md'],
       ['path-prefixed legacy launcher', () => '/opt/gsd/bin/gsd-tools query commit "docs: complete plan" --files .planning/STATE.md'],
       ['quoted node entrypoint', () => 'node "$HOME/.claude/gsd-core/bin/gsd-tools.cjs" query commit "docs: complete plan" --files .planning/STATE.md'],

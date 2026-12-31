@@ -352,7 +352,7 @@ test('agents-toml-derived declares AGENT_TRANSFORM_SRCS as transforms', () => {
   const got = attributeEmittedPath('agents/gsd-planner.toml', 'codex');
   assert.equal(got.kind, 'derived');
   assert.deepEqual(got.sources, ['agents/gsd-planner.md']);
-  assert.deepEqual(got.transforms, AGENT_TRANSFORM_SRCS);
+  assert.deepEqual(got.transforms, [...AGENT_TRANSFORM_SRCS, 'src/launcher-text.cts']);
 });
 
 test('agents-verbatim is reclassified to derived with the same transforms, sources unchanged', () => {
@@ -362,25 +362,27 @@ test('agents-verbatim is reclassified to derived with the same transforms, sourc
   assert.deepEqual(got.transforms, [...AGENT_TRANSFORM_SRCS, 'src/install-profiles.cts']);
   const local = attributeEmittedPath('agents/gsd-planner.md', 'claude-local');
   assert.deepEqual([local.sources, local.transforms], [got.sources, got.transforms]);
-  assert.deepEqual(attributeEmittedPath('agents/gsd-planner.md', 'codex').transforms, AGENT_TRANSFORM_SRCS);
+  assert.deepEqual(attributeEmittedPath('agents/gsd-planner.md', 'codex').transforms, [...AGENT_TRANSFORM_SRCS, 'src/launcher-text.cts']);
 });
 
 test('#4482 runtime-note-filtered command and skill surfaces declare their converter transform', () => {
   const command = attributeEmittedPath('commands/gsd-plan-phase.md', 'opencode');
   const skill = attributeEmittedPath('skills/gsd-plan-phase/SKILL.md', 'opencode');
   const workflow = attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'opencode');
-  assert.deepEqual(command.transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
-  assert.deepEqual(skill.transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
-  assert.deepEqual(workflow.transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
+  // #7875: an installed text of a runtime other than Claude Code names the launchers by path.
+  const named = [...RUNTIME_NOTE_FILTER_TRANSFORM_SRCS, 'src/launcher-text.cts'];
+  assert.deepEqual(command.transforms, named);
+  assert.deepEqual(skill.transforms, named);
+  assert.deepEqual(workflow.transforms, named);
 
-  assert.deepEqual(attributeEmittedPath('commands/gsd-plan-phase.md', 'kilo').transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
-  assert.deepEqual(attributeEmittedPath('skills/gsd-plan-phase/SKILL.md', 'cursor').transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
+  assert.deepEqual(attributeEmittedPath('commands/gsd-plan-phase.md', 'kilo').transforms, named);
+  assert.deepEqual(attributeEmittedPath('skills/gsd-plan-phase/SKILL.md', 'cursor').transforms, named);
   assert.deepEqual(attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'claude-local').transforms, RUNTIME_NOTE_FILTER_TRANSFORM_SRCS);
-  assert.deepEqual(attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'copilot').transforms, []);
+  assert.deepEqual(attributeEmittedPath('gsd-core/workflows/mvp-phase.md', 'copilot').transforms, ['src/launcher-text.cts']);
 });
 
 test('a rule with no transforms field still returns an empty array, never undefined', () => {
-  const got = attributeEmittedPath('agents/gsd-planner.agent.md', 'copilot');
+  const got = attributeEmittedPath('gsd-hooks/gsd-statusline.js', 'pi');
   assert.deepEqual(got.transforms, [], 'absence of transforms must be a stable empty array, not undefined');
 });
 

@@ -8,8 +8,11 @@
 // CLI tests: the rules"). The parser and the pure helpers are tested in
 // slurm-adapter.test.cjs.
 
-const { describe, test } = require('node:test');
+const { before, describe, test } = require('node:test');
 const { cleanup } = require('./helpers.cjs'); // #4020: fixture-tree removal
+const { installRuntimeFixture } = require('./helpers/install-shared.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -18,7 +21,12 @@ const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-const ADAPTER = path.join(__dirname, '..', 'scripts', 'slurm-adapter.cjs');
+// #7875: each install has the program; the path in a checkout is a wrapper with the same command line.
+const PROGRAMS = [
+    path.join(__dirname, '..', 'scripts', 'slurm-adapter.cjs'),
+    path.join(__dirname, '..', 'gsd-core', 'bin', 'slurm-adapter.cjs'),
+];
+let adapterPath;
 const FRAGMENT = path.join(__dirname, '..', 'capabilities', 'external-job', 'fragments', 'execute-wave-post.md');
 const REQUIRED = { plan: '3.1', phase: '3', expected: 'out.txt', verify: 'true' };
 const SUBMIT_FLAGS = ['plan', 'phase', 'expected', 'verify', 'resume', 'ws'];
@@ -47,7 +55,7 @@ function project(t, config) {
 }
 
 function adapter(p, argv, { cwd = p.root, env = {}, nodeArgs = [] } = {}) {
-    const result = runNode([...nodeArgs, ADAPTER, ...argv], { cwd, env: isolatedEnv({ home: p.root, override: env }) });
+    const result = runNode([...nodeArgs, adapterPath, ...argv], { cwd, env: isolatedEnv({ home: p.root, override: env }) });
     requireExited(result, 'slurm-adapter');
     return result;
 }
@@ -72,7 +80,10 @@ function refused(p, result, named) {
     assert.strictEqual(fs.existsSync(p.manifestFile), false, 'no manifest');
 }
 
-describe('slurm-adapter as a real process, because a refusal must come before the job process starts (#7892)', () => {
+for (const program of PROGRAMS) {
+describe(`${path.relative(path.join(__dirname, '..'), program)} as a real process, because a refusal must come before the job process starts (#7892)`, () => {
+    before(() => { adapterPath = program; });
+
     for (const [label, config, env, expected] of [
         ['codex by config', { runtime: 'codex' }, {}, '$gsd-execute-phase 3'],
         ['codex by GSD_RUNTIME', {}, { GSD_RUNTIME: 'codex' }, '$gsd-execute-phase 3'],
@@ -200,7 +211,7 @@ describe('slurm-adapter as a real process, because a refusal must come before th
     test('the submit command in the shipped fragment is accepted by the adapter (#7892)', (t) => {
         // allow-test-rule: runtime-contract-is-the-product #7892 -- the fragment is the command the executor runs; keep while it is shipped
         const text = splitLines(fs.readFileSync(FRAGMENT, 'utf8')).map((line) => line.replace(/\\$/, ' ')).join(' ');
-        const blocks = text.split('```').filter((block) => block.includes('slurm-adapter.cjs submit'));
+        const blocks = text.split('```').filter((block) => block.includes('"$SLURM_ADAPTER" submit'));
         assert.strictEqual(blocks.length, 1, 'one submit command in the fragment');
         const words = blocks[0].match(/"[^"]{0,200}"|'[^']{0,200}'|[^\s"']{1,200}/g);
         // In double quotes the shell would run `$(...)` of the command when the job is submitted.
@@ -219,4 +230,46 @@ describe('slurm-adapter as a real process, because a refusal must come before th
         const manifest = accepted(p, adapter(p, ['submit', ...given, '--', ...p.command]));
         assert.deepStrictEqual(manifest.expected_artifacts, ['a.txt', 'b.txt']);
     });
+});
+}
+
+describe('the submit block of an installed text submits the job (#7875)', () => {
+    for (const runtime of ['claude', 'codex']) {
+        test(`${runtime}: the block that the executor gets writes the manifest`, { skip: process.platform === 'win32' && 'SLURM and its sbatch are not Windows programs' }, (t) => {
+            const { configDir, root: home } = installRuntimeFixture({ runtime, scope: 'global' });
+            const p = project(t, { runtime, external_job: { enabled: true } });
+            const env = isolatedEnv({ home });
+            const rendered = runNode(
+                [path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs'), 'loop', 'render-hooks', 'execute:wave:post', '--raw'],
+                { cwd: p.root, env },
+            );
+            requireExited(rendered, 'render-hooks');
+            assert.strictEqual(rendered.exitCode, 0, rendered.stderr);
+            const hook = JSON.parse(rendered.stdout).activeHooks.find((h) => h.capId === 'external-job');
+            // allow-adhoc-markdown: takes the body of the fenced shell block that the executor runs
+            const block = [...hook.fragment.inline.matchAll(/```bash\r?\n([\s\S]*?)```/g)]
+                .map((match) => match[1])
+                .find((body) => body.includes('slurm-adapter.cjs'))
+                .replace('<plan_id>', '3.1')
+                .replace('<phase>', '3')
+                .replace('"<path>[,<path>]"', 'out.txt')
+                .replace("'<command>'", "'true'");
+
+            const tools = path.join(p.root, 'tools');
+            fs.mkdirSync(tools);
+            fs.writeFileSync(path.join(tools, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+            fs.writeFileSync(path.join(tools, 'sbatch'), '#!/bin/sh\necho 777\n', { mode: 0o755 });
+            // Claude Code finds `gsd_run` on PATH; the text of another runtime names it by its path.
+            const launchers = runtime === 'claude' ? [path.join(configDir, 'gsd-core', 'bin')] : [];
+            const result = runHook('-c', [block], {
+                interpreter: 'bash',
+                cwd: p.root,
+                env: { ...env, PATH: [...launchers, tools, '/usr/bin', '/bin'].join(path.delimiter) },
+                timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+            });
+            requireExited(result, 'submit block');
+            assert.strictEqual(result.exitCode, 0, result.stderr);
+            assert.strictEqual(p.manifest().job_id, '777');
+        });
+    }
 });

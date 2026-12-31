@@ -40,6 +40,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformCopyFileSync } from './shell-command-projection.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- type-only; erased at compile time, no runtime require emitted
 import type planningSnapshotMod = require('./planning-snapshot.cjs');
@@ -410,7 +411,7 @@ function runRepairAction(
       if (fs.existsSync(statePath)) {
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         const backupPath = `${statePath}.bak-${timestamp}`;
-        fs.copyFileSync(statePath, backupPath);
+        platformCopyFileSync(statePath, backupPath);
         extraDetails.push({ action: 'backupState', success: true, path: backupPath });
       }
       writeStateMd(statePath, stateContent, rebuildStateTransaction({
