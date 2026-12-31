@@ -68,6 +68,8 @@ The guard leaves out the quoted strings and heredoc bodies of a command only whe
 
 bash 3.2 can end that form early at a `)` of the body. Thus the guard accepts it only when no command with text follows it. The body must also have no `)`. As an alternative, it must have no quote, backslash, backquote or `$`, and its parentheses must pair. So a message is refused when it has a form, a protected name, a `)` and one of those four characters.
 
+Some bodies have no `)` but do not pass the second rule. After such a body, the line can have no quoted text and no heredoc. So `gh pr create --body "$(cat … )" --title '…'` is refused when the title has a form and a protected name. Put the title before the body.
+
 Each command must be one of these, by its plain name:
 
 - `git commit`, `tag` or `notes`, with no option but `-m`, `--message`, `-am`, `-a` or `-q`. `git commit` also has `-s`, `--signoff` and `--no-verify`.
@@ -91,12 +93,12 @@ To continue, run the part with the protected name as a separate command, or use 
 The guard also refuses a command that gives a command reader the text of two or more writers. A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. The writers are `echo`, `printf`, `cat` and `tee`:
 
 - The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
-- A text that ends its line joins nothing after it. This is not true when a pipe stage that is not a known shell has a further stage. It is also not true when such a stage is in a substitution. A known shell is the plain name of a shell, or `source` or `.`. An example is `| tr -d '\n' | bash`. No text can append to a variable. The text cannot end with a backslash.
+- A text that ends its line joins nothing after it. This is not true when a pipe stage that is not a known shell has a further stage. It is also not true when such a stage is in a substitution. A known shell is the plain name of a shell, or `source` or `.`. An example is `| tr -d '\n' | bash`. No text can have `+=`. No text can assign, where a command starts, a value that begins with a variable. The text cannot end with a backslash.
 - A writer between two others keeps them apart only in a plain list. A plain list has writers with `;` or newlines between them, and no inner group, `&&`, `||`, pipe, function, `exec`, `trap`, alias or output redirect. The command must not define `echo` or `printf` again.
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
 
-In a substitution, a text of a here-string or heredoc is also judged alone. It is refused when the whole text is a protected name. When the output of the substitution is run, it is refused when it reads a protected file as a script. The output is run when the substitution starts a command. It is also run when the line has a command reader, unless `git commit`, `git tag` or `gh` holds the substitution. The guard reads at most 8 substitutions inside one another. A command with more is refused with `command-too-complex`. A `$(` without its `)` counts as one of these.
+In a substitution, a text of a here-string or heredoc is also judged alone. It is refused when the whole text is a protected name. When the output of the substitution is run, it is refused when it reads a protected file as a script. The output is run when the substitution starts a command. It is also run when the line has a command reader, unless `git commit`, `git tag` or `gh` holds the substitution. The guard reads at most 128 substitutions inside one another. A command with more is refused with `command-too-complex`. A `$(` without its `)` counts as one of these.
 
 To continue, write the command in the plain form. Use one command for each step, with plain words, redirects and quotes.
 

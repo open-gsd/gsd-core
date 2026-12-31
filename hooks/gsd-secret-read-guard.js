@@ -8219,25 +8219,33 @@ function precedingOp(s, bySeg, sepAfter) {
   }
   let found = kept.found.get(s);
   if (found === undefined) {
-    found = walkBack(s, bySeg, sepAfter);
-    kept.found.set(s, found);
+    found = walkBack(s, bySeg, sepAfter, kept.found);
   }
   return found;
 }
 
-function walkBack(s, bySeg, sepAfter) {
-  let p = s - 1;
-  while (p >= 0 && !(bySeg.get(p) || []).some((t) => t.kind === 'word')) p--;
-  helperSteps += s - p;
-  if (p < 0) return { op: undefined, prevSeg: -1 };
-  let op;
-  for (let q = p; q < s; q++) {
+// The walk goes back to a segment with words or with a kept answer, and then keeps the answer of each segment on the way
+// to `s`, so each segment is walked one time however many are asked.
+function walkBack(s, bySeg, sepAfter, found) {
+  const hasWords = (k) => (bySeg.get(k) || []).some((t) => t.kind === 'word');
+  // The operator so far, with the separator after segment `q` added; `p` is the segment with words.
+  const step = (op, q, p) => {
     const text = sepAfter.get(q);
     // A newline after a pipe, on a line with no words (`a |` then `b`, or a comment), continues the pipeline (#6282).
-    if (text === '\n' && q > p && (op === '|' || op === '|&')) continue;
-    if (text !== undefined && !GROUPING_SEPS.has(text)) op = text; // last non-grouping wins
+    if (text === '\n' && q > p && (op === '|' || op === '|&')) return op;
+    return text !== undefined && !GROUPING_SEPS.has(text) ? text : op; // last non-grouping wins
+  };
+  let k = s;
+  while (k > 0 && !found.has(k) && !hasWords(k - 1)) k--;
+  let answer = found.get(k) ?? (k > 0 ? { op: step(undefined, k - 1, k - 1), prevSeg: k - 1 } : { op: undefined, prevSeg: -1 });
+  helperSteps += s - k + 1;
+  found.set(k, answer);
+  while (k < s) {
+    k++;
+    if (answer.prevSeg >= 0) answer = { op: step(answer.op, k - 1, answer.prevSeg), prevSeg: answer.prevSeg };
+    found.set(k, answer);
   }
-  return { op, prevSeg: p };
+  return answer;
 }
 
 // #5513: the same scan under the other readings of a heredoc: bash 3.2.57's `$( )` span
@@ -10527,8 +10535,8 @@ function plainList(writers) {
   });
 }
 
-// A text that appends to a variable, or gives one a value that begins with another.
-const APPEND_RE = /\+=|=["']?\$\{?[A-Za-z_]/;
+// A text that appends to a variable, or that assigns, where a command starts, a value that begins with a variable.
+const APPEND_RE = /\+=|(?:^|[;&|\n({])[ \t]*(?:(?:export|declare|typeset|local|readonly)[ \t]+)?[A-Za-z_]\w*=["']?\$\{?[A-Za-z_]/;
 // A quoted string, also one that does not close, or an escaped character. One pass reads them.
 const QUOTED_OR_ESCAPED_RE = /'[^']*(?:'|$)|"[^"\\]*(?:\\[^][^"\\]*)*(?:"|\\?$)|\\[^]/g;
 const STAGE_END_RE = /(\|\||&&|;|\n|(?<!>)\|&?)/;
@@ -14557,40 +14565,42 @@ function isListedLine(commands) {
   const names = commands.map((c) => c.args[0]);
   // A line with git or gh writes no file, which could be their configuration or a hook.
   if (commands.some((c) => c.toFile) && names.some((name) => name === 'git' || name === 'gh')) return false;
-  // After a command with text, no command that could run a file of that text.
-  const first = commands.findIndex((c) => c.text);
   // After the heredoc string, no other command with text.
   const string = commands.findIndex((c) => c.substituted);
   if (string >= 0 && commands.slice(string + 1).some((c) => c.text)) return false;
+  // After a command with text, no command that could run a file of that text.
+  const first = commands.findIndex((c) => c.text);
   if (first >= 0 && names.slice(first + 1).some((name) => name !== 'git' && name !== 'gh' && name !== 'echo')) return false;
   return commands.every((c) => (isTextCommand(c) || isWordCommand(c))
     && (!c.substituted || c.args[0] === 'gh' || (c.args[0] === 'git' && c.args[1] === 'commit')));
 }
 
 // bash 3.2 can end `"$(cat <<'TAG'` early at a `)` of the body, and run the rest. Only a body that passes one of two
-// rules, both tried in bash 3.2, is text: no `)` at all, or no quote, backslash, backquote or `$` and parentheses that
-// pair by a count that never goes below zero.
-function endsAtItsDelimiter(body) {
-  if (!body.includes(')')) return true;
-  if (/["'\\`$]/.test(body)) return false;
-  let depth = 0;
-  for (const [paren] of body.matchAll(/[()]/g)) {
-    depth += paren === '(' ? 1 : -1;
-    if (depth < 0) return false;
+// rules, both tried in bash 3.2, is text. 'balanced': no quote, backslash, backquote or `$`, and parentheses that pair
+// by a count that never goes below zero. 'open': no `)` at all; a quote in such a body changes how bash 3.2 reads the
+// quoted text after it, so none may follow on the line. Returns the rule that the body passes, or null.
+function heredocStringRule(body) {
+  if (!/["'\\`$]/.test(body)) {
+    let depth = 0;
+    for (const [paren] of body.matchAll(/[()]/g)) {
+      depth += paren === '(' ? 1 : -1;
+      if (depth < 0) break;
+    }
+    if (depth === 0) return 'balanced';
   }
-  return depth === 0;
+  return body.includes(')') ? null : 'open';
 }
 
-// The end of the `"$(cat <<'TAG'` … `TAG` `)"` that starts at `at`, -1 where there is none, or null where it is not
-// that form to its end. The body ends at the first line that is exactly the delimiter.
-function catStringEnd(command, at) {
+// The `"$(cat <<'TAG'` … `TAG` `)"` that starts at `at`: undefined where there is none, and null where it is not that
+// form to its end or its body passes no rule. The body ends at the first line that is exactly the delimiter.
+function catStringAt(command, at) {
   CAT_STRING_RE.lastIndex = at;
   const tag = CAT_STRING_RE.exec(command)?.[1];
-  if (tag === undefined) return -1;
+  if (tag === undefined) return undefined;
   const end = command.indexOf(`\n${tag}\n`, CAT_STRING_RE.lastIndex - 1);
-  const found = end >= 0 && command.startsWith(')"', end + tag.length + 2)
-    && endsAtItsDelimiter(command.slice(CAT_STRING_RE.lastIndex, end + 1));
-  return found ? end + tag.length + 4 : null;
+  if (end < 0 || !command.startsWith(')"', end + tag.length + 2)) return null;
+  const rule = heredocStringRule(command.slice(CAT_STRING_RE.lastIndex, end + 1));
+  return rule === null ? null : { end: end + tag.length + 4, rule };
 }
 
 function readStrict(command) {
@@ -14600,15 +14610,17 @@ function readStrict(command) {
   let redirect = '';
   let delimiter = null;
   let glued = false; // the token before is a word or a string
+  let open = false; // a heredoc string with an 'open' body is before this point
   let i = 0;
   while (i < command.length) {
-    const stringEnd = catStringEnd(command, i);
-    if (stringEnd !== -1) {
-      if (stringEnd === null || glued || redirect !== '' || current === null) return null;
+    const cat = catStringAt(command, i);
+    if (cat !== undefined) {
+      if (cat === null || open || glued || redirect !== '' || current === null) return null;
       current.args.push('');
       current.text = current.substituted = glued = true;
+      open = cat.rule === 'open';
       out.push("''");
-      i = stringEnd;
+      i = cat.end;
       continue;
     }
     STRICT_RE.lastIndex = i;
@@ -14617,6 +14629,7 @@ function readStrict(command) {
     i = STRICT_RE.lastIndex;
     const [token, blank, newline, separator, operator, string, word] = found;
     const value = string === undefined ? word : string.slice(1, -1);
+    if (open && (string !== undefined || token === '<<')) return null;
     if (glued && value !== undefined) return null;
     glued = value !== undefined;
     if (blank !== undefined) {
@@ -14686,15 +14699,32 @@ const UNREAD_FORMS = [
   ['a backquote in the delimiter of a here-document', ({ code }) => BACKQUOTE_TAG_RE.test(code)],
 ];
 
-// A substitution where a command starts, also after a prefix that runs it: what it prints is run.
-const COMMAND_POSITION_RE = /(?:^|[;&|\n({])[ \t]*(?:(?:env|command|exec|nice|time|then|if|elif|else|while|until|do|!|trap|-c|-i|\d?>\/dev\/null|case[ \t]+\S+[ \t]+in[ \t]+[^ \t\n();]+\)|\$\{?(?:BASH|SHELL)\}?|[A-Za-z_]\w*=[^ \t\n]*)[ \t]+)*["']?(?:\$\(|`)$/;
+// What may stand before a substitution where a command starts, beside the wrappers and assignments that resolveCommand
+// knows: a redirect, the words and the `case` pattern before a command, and a shell variable with its `-c`.
+const REDIRECT_WORD_RE = /\d*(?:&>>?|>>|>&|<&|>\||>|<)[ \t]*[^ \t\n;&|()<>]*/g;
+const CASE_PATTERN_RE = /\bcase[ \t]+(?:"[^"]*"|'[^']*'|[^ \t\n]+)[ \t]+in[ \t]+\(?[^ \t\n();]*\)/g;
+const BEFORE_COMMAND_RE = /^(?:then|if|elif|else|while|until|do|!|trap|-c|-i|\$\{?(?:BASH|SHELL)\}?)$/;
+
+// Whether the substitution that `text` ends with is where a command starts: what it prints is run. The words before it
+// are read as written, and again with each quoted string covered.
+function startsCommand(text) {
+  const before = text.replace(/["']?(?:\$\(|`)$/, '').replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' ');
+  return [before, before.replace(QUOTED_OR_ESCAPED_RE, '_')].some((read) => {
+    const words = read.slice(Math.max(...[';', '&', '|', '\n', '(', '{'].map((c) => read.lastIndexOf(c))) + 1)
+      .split(/[ \t]+/).filter(Boolean);
+    let k = 0;
+    while (k < words.length && BEFORE_COMMAND_RE.test(words[k])) k++;
+    return k === words.length || resolveCommand(words.slice(k).map((word) => ({ text: word }))) === null;
+  });
+}
+
 // A command that only keeps the text it is given, and a command line that may give its name another meaning.
 const KEEPS_TEXT_RE = /(?:^|[;&|\n])[ \t]*(?:git (?:commit|tag)|gh (?:pr|issue) (?:create|edit|comment)) [^;&|\n]*$/;
 const RENAMES_RE = /\([ \t]*\)[ \t\n]*\{|\b(?:alias|function)\b/;
 // How far before a substitution its command is looked for.
 const BEFORE_SPAN = 256;
 // Each substitution is searched and read to its end, so this bounds how many times a character is read.
-const MAX_SPAN_DEPTH = 8;
+const MAX_SPAN_DEPTH = 128;
 
 // A command that runs the text it is given, looked for in the command without quotes and backslashes.
 const COMMAND_READER_RE = new RegExp(String.raw`(?:^|[^\w.-])(?:${SHELL_NAME}|eval)(?![\w.-])|\$\{?SHELL\b|(?:^|[^\w.-])(?:source|\.)[ \t]+(?:<\(|\/dev\/)`);
@@ -14745,7 +14775,7 @@ function readSubstitutions(command) {
     const holder = holders[holders.length - 1];
     // Read once for each substitution that holds another one; its length is charged above.
     if (holder !== undefined) holder.reader ??= hasReader(command.slice(holder.from, holder.to));
-    const position = COMMAND_POSITION_RE.test(command.slice(Math.max(0, from - BEFORE_SPAN), from));
+    const position = startsCommand(command.slice(Math.max(0, from - BEFORE_SPAN), from));
     // What the substitution gives is run where it starts a command, and else where the line or the substitution around
     // it has a reader, unless its own command keeps it. A substitution inside one that is run is run too.
     const before = holder === undefined ? bare.slice(Math.max(0, from - BEFORE_SPAN), from)
