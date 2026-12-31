@@ -561,6 +561,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     requiredFlags: ['status'],
   },
   'skills-root': { ...RUN, positionals: 2 },
+  // #7878: `--from` and `--to` come from the record of the run (the global `--run`).
+  'skills-sync': { ...RUN, positionals: 1 },
 
   // ─── review-lane ───────────────────────────────────────────────────────────
   // Every sub reads --run-dir, --repo-root and --selected before branching (gsd-tools.cjs 1673-1799).
@@ -1663,7 +1665,7 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   // The workstream of a run comes from its argument text and its record (#7877).
   'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
-  'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'state.sessions',
+  'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'skills-sync', 'state.sessions',
   'summary-extract', 'task.is-behavior-adding', 'task.resolve-content', 'template.select', 'todo.complete',
   'uat.classify-coverage', 'update-context', 'user-story.validate', 'verification.append-audit',
   'verification.fingerprint', 'verification.resolve-file', 'verify-path-exists', 'verify-summary',

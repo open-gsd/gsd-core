@@ -643,6 +643,7 @@
       "session-store.cjs",
       "settings-jsonc.cjs",
       "shell-command-projection.cjs",
+      "skills-sync.cjs",
       "smart-entry.cjs",
       "spec-section.cjs",
       "stale-bake-guard.cjs",
