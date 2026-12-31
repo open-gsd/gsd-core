@@ -49,12 +49,13 @@ archive folder that contains the phase folder.
 GSD refuses to create such a name. A command stops with the name when it reads
 the folder of the selected phase. A read-only lookup of that phase stops too.
 These commands also stop when they read such a folder: `phases list`,
-`init progress`, `init manager`, `audit-uat`, `audit-open`, `roadmap validate`
-and `state begin-phase`. `phase complete` stops before the first change when the
+`init progress`, `init manager`, `audit-uat`, `roadmap validate` and
+`state begin-phase`. `phase complete` stops before the first change when the
 folder of the next phase has such a name. `phase remove` and `roadmap upgrade`
 stop before the first change if they must keep such a name. `/gsd-cleanup` stops
 when it lists such a folder. To correct the error, rename the folder.
 
 `validate health`, `validate consistency`, `roadmap analyze`, `state validate`,
 `state advance-plan`, `state planned-phase`, `state sync` and `state rebuild`
-run to their end. The path of the project is not checked.
+run to their end. `audit-open` also runs to its end. It escapes the control
+characters in the names that it prints. The path of the project is not checked.
