@@ -1450,6 +1450,11 @@ const NEEDS: Record<string, string[][]> = {
   'worktree.worker-status': [['path', 'root']],
   'write-profile': each('input'),
 };
+// #7878: each verb of one existing run takes its values from the global `--run`, and stops without it.
+for (const verb of [
+  'review.accept', 'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
+  'review.structural-findings', 'run.end', 'run.get', 'run.resume-command', 'run.set', 'skills-sync',
+]) NEEDS[verb] = [['run']];
 declare(Object.entries(NEEDS).map(([verb, needs]) => [verb, { needs }] as const));
 declare([['check.predicate', { callSiteFlags: ['phase-dir', 'phase-number', 'phase-req-ids'] }]]);
 
