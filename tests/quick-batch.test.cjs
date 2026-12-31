@@ -1915,11 +1915,14 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       assert.ok(named.success, named.error);
       assert.equal(stored().head_revision, head());
     }
-    for (const cwd of [project.root, folders.other]) {
-      const made = runGsdTools(['quick-batch', 'create', '--file', 'tasks.md', '--base-revision', 'HEAD'], cwd);
-      assert.equal(made.success, false, cwd);
-      assert.match(String(made.error), /git knows no commit/);
-    }
+    const create = (cwd) => runGsdTools(['quick-batch', 'create', '--file', 'tasks.md', '--base-revision', 'HEAD'], cwd);
+    const made = create(project.root);
+    assert.equal(made.success, false);
+    assert.match(String(made.error), /git knows no commit/);
+    // A repository that `sub_repos` does not name is its own project, so the file is looked for in it.
+    const unlisted = create(folders.other);
+    assert.equal(unlisted.success, false);
+    assert.match(String(unlisted.error), /unable to stat --file path/);
   });
 
   test('with a repository at the root too, a shell in a configured sub-repo reads that sub-repo', (t) => {
