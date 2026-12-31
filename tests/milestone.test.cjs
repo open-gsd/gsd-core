@@ -5564,9 +5564,10 @@ describe('#6175: milestone complete accomplishments', () => {
     assert.ok(r.success, r.error);
     assert.deepEqual(bulletsOf(milestonesText()), ['- Curated one', '- Curated two']);
     assert.deepEqual(JSON.parse(r.output).accomplishments, [A, B, B]);
+    assert.deepEqual(JSON.parse(r.output).accomplishments_file, { entries: 2 }, 'the result says that the file was used');
   });
 
-  test('--accomplishments-file: leading and trailing spaces are dropped, inner ones and U+00A0 are kept', () => {
+  test('--accomplishments-file: leading and trailing whitespace is dropped, inner spaces and U+00A0 are kept', () => {
     const r = complete('--accomplishments-file', writeFile('curated.json', ['  Curated  one  ', 'Curated\u00a0two']));
     assert.ok(r.success, r.error);
     assert.deepEqual(bulletsOf(milestonesText()), ['- Curated  one', '- Curated\u00a0two']);
@@ -5578,6 +5579,38 @@ describe('#6175: milestone complete accomplishments', () => {
     const r = complete('--force');
     assert.ok(r.success, r.error);
     assert.deepEqual(bulletsOf(milestonesText()), ['- (none recorded)']);
+  });
+
+  // A SUMMARY that should give a line and gives none is named; the run goes on without it.
+  const SUMMARY_REL = '.planning/phases/02-beta/02-01-SUMMARY.md';
+  const namedInWarning = (...args) => {
+    const r = runHook(TOOLS_PATH, ['milestone', 'complete', 'v1.3', ...args], { cwd: tmpDir, env: { ...process.env, ...TEST_ENV_BASE } });
+    assertShellExit(r, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).accomplishments, [A, B]);
+    return r.stderr.includes(SUMMARY_REL);
+  };
+  const noOneLiner = {
+    'frontmatter that is not YAML': '---\none-liner: Real work\nbad: [a\n---\n# Summary\n',
+    'a list-valued one-liner': '---\none-liner:\n  - x\n  - y\n---\n# Summary\n',
+    'an empty one-liner': '---\none-liner:\n---\n# Summary\n',
+  };
+  for (const [label, content] of Object.entries(noOneLiner)) {
+    test(`a SUMMARY with ${label} is named on stderr, in the dry run and in the real call`, () => {
+      fs.writeFileSync(path.join(tmpDir, SUMMARY_REL), content);
+      assert.ok(namedInWarning('--dry-run'));
+      assert.ok(namedInWarning('--confirm'));
+    });
+  }
+
+  test('a SUMMARY that cannot be read is named on stderr', (t) => {
+    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) return t.skip('permission bits do not apply');
+    fs.chmodSync(path.join(tmpDir, SUMMARY_REL), 0o000);
+    assert.ok(namedInWarning('--dry-run'));
+  });
+
+  test('a SUMMARY without a one-liner is normal and is not named', () => {
+    fs.writeFileSync(path.join(tmpDir, SUMMARY_REL), '---\nphase: 2\n---\n# Summary\n');
+    assert.ok(!namedInWarning('--dry-run'));
   });
 
   test('--dry-run validates the file too (a bad file is refused, a good one changes nothing)', () => {
@@ -5605,6 +5638,11 @@ describe('#6175: milestone complete accomplishments', () => {
     'entry with a C1 control (U+009B)': () => writeFile('a.json', ['a\u009b31mb']),
     'entry with a trailing tab': () => writeFile('a.json', ['line\t']),
     'entry with a leading line break': () => writeFile('a.json', ['\nline']),
+    'a Latin-1 file': () => {
+      const file = path.join(tmpDir, 'a.json');
+      fs.writeFileSync(file, Buffer.from('["Caf\u00e9"]', 'latin1'));
+      return file;
+    },
     'over-long entry': () => writeFile('a.json', ['x'.repeat(milestoneMod.MAX_ACCOMPLISHMENT_LENGTH + 1)]),
     'oversized file': () => writeFile('a.json', JSON.stringify(['x']) + ' '.repeat(milestoneMod.MAX_ACCOMPLISHMENTS_FILE_BYTES)),
   };
@@ -5737,11 +5775,11 @@ describe('#6175: the complete-milestone workflow passes the curated list on ever
   const runExtractBlock = (cwd, gsdWs = '') => runHook('-c', [
     `gsd_run() { node "${TOOLS_PATH}" "$@"; }\n${extractFencedBash(wf, '<step name="extract_accomplishments">').replaceAll('v[X.Y]', 'v1.3')}`,
   ], { interpreter: 'bash', cwd, env: { ...process.env, ...TEST_ENV_BASE, TMPDIR: cwd, GSD_WS: gsdWs } });
-  // What a successful run prints: the command's JSON, then the scratch path.
+  // What a successful run prints: the scratch path, then the command's JSON.
   const readExtract = (r) => {
     assertShellExit(r, r.stderr);
-    const [json, file] = r.stdout.split('\nACCOMPLISHMENTS_FILE=');
-    return { accomplishments: JSON.parse(json).accomplishments, file: file.trim() };
+    const [first, ...json] = splitLines(r.stdout);
+    return { accomplishments: JSON.parse(json.join('\n')).accomplishments, file: first.replace(/^ACCOMPLISHMENTS_FILE=/, '') };
   };
   const extractProject = (t, roadmap) => {
     const tmpDir = createTempProject('gsd-6175-extract-');
@@ -5799,7 +5837,7 @@ describe('#6175: the complete-milestone workflow passes the curated list on ever
   });
 
   test('every mutating `milestone complete` invocation in the workflow carries --accomplishments-file', () => {
-    const invocations = splitLines(wf).filter((l) => /^(ARCHIVE=\$\()?gsd_run query milestone[. ]complete /.test(l) && !l.includes('--dry-run'));
+    const invocations = splitLines(wf).filter((l) => /^gsd_run query milestone[. ]complete /.test(l) && !l.includes('--dry-run'));
     assert.ok(invocations.length >= 2, `expected the default and --no-archive-phases forms; found ${invocations.length}`);
     for (const l of invocations) assert.match(l, /--accomplishments-file/, `invocation without the flag: ${l}`);
   });

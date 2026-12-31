@@ -77,7 +77,7 @@ const { isSummaryFileBlocked, isSummaryFileHalted } = planDependencyGraphMod;
 import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 const { planningPaths, resolvePhaseIdConvention } = planningWorkspace;
-const { extractFrontmatter } = frontmatterMod;
+const { extractFrontmatter, FRONTMATTER_UNPARSEABLE } = frontmatterMod;
 // ADR-3408 §8.3 / #3469: `writeStateMd` gets sync and NO preservation — the
 // same #3374-shaped exposure the milestone-complete write used to carry (a
 // stale body value silently clobbering fresher frontmatter, with no
@@ -142,7 +142,7 @@ type AccomplishmentsLoad = { ok: true; accomplishments: string[] } | { ok: false
  * regular file of at most 64 KiB holding a non-empty JSON array of at most 32
  * single-line, non-blank strings. Every problem is reported in one pass, like
  * `loadReleaseMapFile` (over the entry limit, the first 32 are still checked).
- * Leading and trailing spaces of an entry are dropped.
+ * Leading and trailing whitespace of an entry is dropped.
  */
 function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
   const read = readBoundedJsonFile(filePath, MAX_ACCOMPLISHMENTS_FILE_BYTES, 'accomplishments');
@@ -166,6 +166,7 @@ function loadAccomplishmentsFile(filePath: string): AccomplishmentsLoad {
     // a bullet is one line of plain text: refuse every control character (C0, DEL and C1, so
     // CR, LF and NEL too) and the line and paragraph separators (U+2028, U+2029), at the ends too
     if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(entry)) errors.push(`entries[${i}] must be a single line without control characters or line separators`);
+    if (entry.includes('\ufffd')) errors.push(`entries[${i}] holds U+FFFD, so the file is probably not UTF-8`);
     accomplishments.push(line);
   });
   return errors.length > 0 ? { ok: false, errors } : { ok: true, accomplishments };
@@ -1030,6 +1031,13 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     phaseIdConvention: phaseConvention,
   });
 
+  // #6175: the accomplishments are chosen from this list, so a SUMMARY that should give a line and gives none is named.
+  // One without any one-liner is normal and is not.
+  const warnNoOneLiner = (dir: string, summary: string, why: string): void => {
+    const shown = path.relative(cwd, path.join(phasesDir, dir, summary)).split(path.sep).join('/').replace(/[\x00-\x1f\x7f]/g, '?');
+    process.stderr.write(`[gsd-tools] WARNING: ${shown} gives no accomplishment: ${why}.\n`);
+  };
+
   try {
     for (const dir of milestonePhaseDirs) {
       phaseCount++;
@@ -1049,6 +1057,10 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
           const oneLiner = (typeof rawOneLiner === 'string' ? rawOneLiner : '') || extractOneLinerFromBody(content);
           if (oneLiner) {
             accomplishments.push(oneLiner);
+          } else if ((fm as unknown as Record<symbol, unknown>)[FRONTMATTER_UNPARSEABLE] === true) {
+            warnNoOneLiner(dir, s, 'its frontmatter is not parseable YAML');
+          } else if ('one-liner' in fm) {
+            warnNoOneLiner(dir, s, 'its `one-liner` field holds no line of text');
           }
           // Count tasks: prefer **Tasks:** N from Performance section,
           // then <task XML tags, then ## Task N markdown headers
@@ -1060,11 +1072,12 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
             const mdTaskMatches = content.match(/##\s*Task\s*\d+/gi) || [];
             totalTasks += xmlTaskMatches.length || mdTaskMatches.length;
           }
-        } catch {
+        } catch (e) {
+          warnNoOneLiner(dir, s, `it cannot be read (${(e as NodeJS.ErrnoException).code ?? 'unknown'})`);
           /* best-effort (#2245 audit): one unreadable/malformed SUMMARY.md
            * must not abort the accomplishments/task-count roll-up for every
            * OTHER summary across every OTHER phase — it's simply excluded
-           * from the milestone's shipped-summary text. */
+           * from the milestone's shipped-summary text, and named on stderr (#6175). */
         }
       }
     }
@@ -1482,6 +1495,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     preservation_warnings: preservationWarnings,
     ...(movedPositionLines.length > 0 ? { moved_current_position_lines: movedPositionLines } : {}),
     ...(releaseMapReport ? { release_map: releaseMapReport } : {}),
+    // #6175: present only when the curated file was used, as release_map is; the entry then holds its lines.
+    ...(curatedAccomplishments ? { accomplishments_file: { entries: curatedAccomplishments.length } } : {}),
   };
 
   output(result, raw);

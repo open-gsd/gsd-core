@@ -159,6 +159,7 @@ describe('#7111 complete-milestone quick tasks follow the active workstream', ()
     runFence(dir, answerYes(fence('milestone.complete')), 'v1.0 --ws alpha');
     assert.ok(fs.existsSync(path.join(wsDir(dir), 'milestones', 'v1.0-quick', '260101-ws-task')));
     assert.ok(!fs.existsSync(path.join(wsDir(dir), 'quick', '260101-ws-task')));
+    assert.ok(readFileNormalized(path.join(wsDir(dir), 'MILESTONES.md')).split('\n').includes('- Shipped a'), 'the supplied line reaches the entry (#6175)');
     assert.deepEqual(snapshotRoot(dir), before);
   });
 

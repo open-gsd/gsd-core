@@ -219,20 +219,22 @@ Milestone Stats:
 
 <step name="extract_accomplishments">
 
-Get the SUMMARY one-liners of this milestone from the command that archives it. `--dry-run` changes nothing. Its `accomplishments` field holds the one-liners of exactly the phases that belong to this milestone:
+Get the SUMMARY one-liners of this milestone from the command that archives it. `--dry-run` changes nothing. Its `accomplishments` field holds the one-liners of the phases that the command counts for this milestone:
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query milestone.complete "v[X.Y]" --dry-run ${GSD_WS:+--ws=${GSD_WS##* }} || exit 1
+PREVIEW=$(gsd_run query milestone.complete "v[X.Y]" --dry-run ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
 ACCOMPLISHMENTS_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-accomplishments-XXXXXX") || exit 1
 # Git Bash: the Write tool and Node need the Windows spelling of the path
 if command -v cygpath >/dev/null 2>&1; then ACCOMPLISHMENTS_DIR=$(cygpath -m "$ACCOMPLISHMENTS_DIR") || exit 1; fi
-printf '\nACCOMPLISHMENTS_FILE=%s\n' "$ACCOMPLISHMENTS_DIR/accomplishments.json"
+printf 'ACCOMPLISHMENTS_FILE=%s\n%s\n' "$ACCOMPLISHMENTS_DIR/accomplishments.json" "$PREVIEW"
 ```
 
-If the command refuses, stop and show its message to the user. A refusal does not mean that the list is empty.
+If the command refuses, stop and show its message to the user. A refusal does not mean that the list is empty. If the output is shortened, read all of it before you choose.
 
-Choose 4-6 key accomplishments from `accomplishments`. Present:
+If the command prints a `WARNING`, or if `would_archive.phases_archive_skipped` is `true`, show that to the user. A `WARNING` can name a SUMMARY file that gives no accomplishment. Ask the user before you go on.
+
+Choose 4-6 key accomplishments from `accomplishments`. If it holds fewer than 4 different one-liners, list those and add no others. Present:
 
 ```
 Key accomplishments for this milestone:
@@ -243,9 +245,9 @@ Key accomplishments for this milestone:
 5. [Achievement from phase 5]
 ```
 
-Then write the list with the Write tool to the `ACCOMPLISHMENTS_FILE` path that the block above printed. The file is a JSON array of strings with one single-line string per accomplishment. It holds at most 32 entries of at most 500 characters each. If the user edits the list, write the file again. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175). MILESTONES.md then carries exactly this curated list instead of every SUMMARY one-liner.
+Then write the list with the Write tool to the `ACCOMPLISHMENTS_FILE` path that the block above printed. The file is a JSON array of strings with one single-line string per accomplishment, without tabs or other control characters. It holds at most 32 entries of at most 500 characters each. If the user edits the list, write the file again. Replace `[ACCOMPLISHMENTS_FILE]` below with that path. Never build the file with `echo`, a heredoc or any shell interpolation of the text. `archive_milestone` passes this file to `milestone complete` as `--accomplishments-file` (#6175). MILESTONES.md then carries exactly this curated list instead of every SUMMARY one-liner.
 
-If `accomplishments` is empty, there is nothing to list. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
+If `accomplishments` is empty, there is nothing to list. When a `WARNING` names a SUMMARY file, this is only true after the user told you to go on. Write no file, invent no entry, and leave `--accomplishments-file` off the call. The command then records `- (none recorded)`.
 
 </step>
 
@@ -311,10 +313,10 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-ARCHIVE=$(gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "[ACCOMPLISHMENTS_FILE]")
+gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --confirm $ARCHIVE_QUICK_FLAG ${GSD_WS:+--ws=${GSD_WS##* }} --accomplishments-file "[ACCOMPLISHMENTS_FILE]"
 ```
 
-**Curated accomplishments (#6175).** `--accomplishments-file` is the file that `extract_accomplishments` wrote. Pass it on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. If that step had nothing to list and wrote no file, leave the flag and its value off. The command validates the file before it changes anything. A missing, oversized or malformed file is refused and nothing is written. Otherwise the command writes exactly those lines under "Key accomplishments". A resumed session can lose the path or the file of a list that was written. In that case, run `extract_accomplishments` again to write the file, then make the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
+**Curated accomplishments (#6175).** `--accomplishments-file` is the file that `extract_accomplishments` wrote. Pass it on EVERY `milestone complete` call in this step, including the `--no-archive-phases` form below. If that step had nothing to list and wrote no file, leave the flag and its value off. The command validates the file before it changes anything. A missing, oversized or malformed file is refused and nothing is written. Correct the file and make the call again. When the file is valid, the command writes exactly those lines under "Key accomplishments", and the result holds `accomplishments_file` with their number. A resumed session can lose the path or the file of a list that was written. In that case, run `extract_accomplishments` again to write the file, then make the call. The `accomplishments` field of the result stays the raw SUMMARY one-liner list.
 
 `--confirm` is required (#3726): the archive is irreversible (ROADMAP/REQUIREMENTS archived, phase
 directories MOVED, STATE.md rewritten), so `milestone complete` refuses to mutate without it. This
