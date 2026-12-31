@@ -492,6 +492,23 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     assert.deepEqual([out.committed, out.plan_commit, out.plan_in_commit], [false, before, false]);
   });
 
+  // git still tracks these names, and takes none of them through the link.
+  for (const where of ['outside', 'inside']) {
+    test(`plan_in_commit: a tracked .planning that was moved ${where} the project and linked is left out`, { skip: noLinks }, (t) => {
+      const project = gateFixture(t);
+      commitPlanFile(project);
+      const parent = where === 'outside' ? createTempDir('gsd-planning-') : project.root;
+      if (where === 'outside') t.after(() => cleanup(parent));
+      const target = path.join(parent, 'planning-kept');
+      fs.cpSync(project.planning, target, { recursive: true });
+      cleanup(project.planning);
+      fs.symlinkSync(target, project.planning, 'dir');
+      fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
+      // Held by HEAD still: the call makes no commit, so no deletion of the name either.
+      notHeld(project);
+    });
+  }
+
   // With log.showSignature, git writes the signature lines before the commit id of the format.
   test('the read of the plan commit asks git for no signature text', (t) => {
     const project = gateFixture(t);

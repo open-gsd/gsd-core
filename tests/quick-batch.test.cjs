@@ -3382,11 +3382,10 @@ describe('quick-batch create in a project whose .planning is a link (#7888)', ()
     cleanup(folder);
     fs.symlinkSync(outside, folder, 'dir');
     const run = cli(project, ['run', 'start', 'quick-batch', '--stdin'], { input: `--ws ws1\n${tasks}` });
-    // The start of the run can refuse the link first; with a run, the create must.
-    if (run.exitCode === 0) {
-      assert.notEqual(cli(project, ['quick-batch', 'create', '--run', run.json.run]).exitCode, 0);
-    }
+    assert.equal(run.exitCode, 0, run.output);
+    assert.notEqual(cli(project, ['quick-batch', 'create', '--run', run.json.run]).exitCode, 0);
     assert.equal(fs.existsSync(path.join(outside, 'quick-batches')), false);
+    assert.notEqual(cli(project, ['run', 'get', 'batch_id', '--run', run.json.run]).exitCode, 0);
   });
 });
 
