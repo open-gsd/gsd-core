@@ -21,15 +21,6 @@ const crossAiSection = CROSS_AI_STEP_START >= 0
   ? executePhaseContent.substring(CROSS_AI_STEP_START, CROSS_AI_STEP_END)
   : '';
 
-// Extract the parse_args step body once.
-const PARSE_ARGS_STEP_OPEN = '<step name="parse_args"';
-const PARSE_ARGS_STEP_START = executePhaseContent.indexOf(PARSE_ARGS_STEP_OPEN);
-const PARSE_ARGS_STEP_END =
-  executePhaseContent.indexOf('</step>', PARSE_ARGS_STEP_START) + '</step>'.length;
-const parseArgsSection = PARSE_ARGS_STEP_START >= 0
-  ? executePhaseContent.substring(PARSE_ARGS_STEP_START, PARSE_ARGS_STEP_END)
-  : '';
-
 describe('workflow.cross_ai_execution feature', () => {
 
   describe('config keys', () => {
