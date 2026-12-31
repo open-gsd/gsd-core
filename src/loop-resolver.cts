@@ -810,11 +810,23 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
   return { dir: fs.realpathSync(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
 }
 
+/**
+ * Whether the task file is there; throws when anything but a regular file is at its path. lstat: a link is what stands
+ * at the path, whatever it points to. The renders and `quick-tasks-task-json` answer alike through it.
+ */
+function hasQuickTaskFile(taskFile: string): boolean {
+  const stats = readUnlessAbsent<fs.Stats | null>(taskFile, null, () => fs.lstatSync(taskFile));
+  if (stats && !stats.isFile()) {
+    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `${toPosixPath(taskFile)} is not a regular file`);
+  }
+  return stats !== null;
+}
+
 /** The quick context object a D2 call site hands its annotated hooks (built by core, never by the workflow). */
 function buildQuickContext(ctx: ProjectContext, quickId: string, modes: string): QuickContext {
   const { dir } = findQuickTaskDir(ctx, quickId);
   const taskFile = path.join(dir, `${quickId}-TASK.json`);
-  const hasTaskFile = readUnlessAbsent(taskFile, false, () => fs.statSync(taskFile).isFile());
+  const hasTaskFile = hasQuickTaskFile(taskFile);
   return {
     quick_id: quickId,
     task_dir: toPosixPath(dir),
@@ -960,17 +972,16 @@ function cmdQuickTasksTaskJson(
   }
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
-  let existing: fs.Stats | null;
+  let exists: boolean;
   try {
-    // lstat: a link is what stands at the path, whatever it points to.
-    existing = readUnlessAbsent<fs.Stats | null>(taskFile, null, () => fs.lstatSync(taskFile));
+    exists = hasQuickTaskFile(taskFile);
   } catch (err: unknown) {
     quickError('quick-tasks-task-json', err);
     return;
   }
-  if (existing) {
+  if (exists) {
     // A run that goes on after it wrote the file calls again, so under --run this is no failure.
-    if (run && existing.isFile()) {
+    if (run) {
       coreOutput({ written: false, task_file: toPosixPath(taskFile), scheduled }, raw);
       return;
     }
