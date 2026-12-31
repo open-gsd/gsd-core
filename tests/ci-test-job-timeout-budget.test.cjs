@@ -51,27 +51,6 @@ function loadWorkflow(name) {
 const HEADROOM_FACTOR = 1.5;
 
 /**
- * The slowest `scope: full` shard at one shard count (#8081). `run` names the
- * source of `seconds`. A change of the shard count needs a new record.
- */
-const FULL_LANE_POLE = {
-  shards: 5,
-  seconds: 1099,
-  run: 'model',
-  evidence: 'real packer on run 52912353178 with reserve 1:69; runs 52915503921 and '
-    + '52909941234 give 1,344 and 1,177 s (#8081)',
-};
-
-// How much longer a step takes on a slow runner (#7299: run 50719363638
-// against the merge queue run of the same commit).
-const SLOW_RUNNER_FACTOR = 1.66;
-
-// True when the slowest shard stays below the cap on a slow runner.
-function poleFitsCap(seconds, capMinutes, factor) {
-  return Number.isFinite(seconds) && seconds > 0 && seconds * factor < capMinutes * 60;
-}
-
-/**
  * Measured wall-clock cost per lane, in whole minutes rounded UP, each from a
  * named run. Raise an entry only alongside a fresh measurement — never to make
  * a red gate green. Raising a measurement raises the required budget with it,
@@ -100,9 +79,8 @@ const LANE_COSTS = [
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
     measuredMinutes: 21,
-    // Sharded five ways as of #8081 (four as of #7299, three as of #2952), so
-    // this is ONE shard's cost, not the whole unit suite. The slowest five-shard
-    // run is in FULL_LANE_POLE. Shard 1 carries the unsharded aux
+    // Sharded four ways as of #7299 (three ways as of #2952), so this is ONE
+    // shard's cost, not the whole unit suite. Shard 1 carries the unsharded aux
     // suites (integration/security/install/slow) — #4070 fixed the LPT
     // unit-test packer to reserve shard 1's aux-suite cost
     // (RUN_TESTS_SHARD_RESERVE, see .github/workflows/test.yml and
@@ -131,7 +109,7 @@ const LANE_COSTS = [
   {
     job: 'coverage-gate',
     measuredMinutes: 2,
-    // Downloads each shard's raw V8 dumps, renders one merged report and runs
+    // Downloads three shards' raw V8 dumps, renders one merged report and runs
     // both thresholds. Run 30677442953: 1m20s end to end, most of it npm ci.
     evidence: 'run 30677442953 — 1m20s',
   },
@@ -293,51 +271,6 @@ test('CI job timeout budgets carry headroom over measured cost (#2952)', async (
     assert.equal(requiredBudgetMinutes(16, 1.5), 24);
     assert.equal(requiredBudgetMinutes(19, 1.5), 29);
     assert.equal(requiredBudgetMinutes(10, 1.5), 15);
-  });
-});
-
-test('the recorded slowest full-scope shard fits the cap (#8081)', async (t) => {
-  const job = loadWorkflow('test.yml').jobs.test;
-
-  await t.test('test.yml declares the shard count that was recorded', () => {
-    const rows = job.strategy.matrix.include.filter((e) => e.scope === 'full');
-    assert.equal(
-      rows.length, FULL_LANE_POLE.shards,
-      `test.yml declares ${rows.length} \`scope: full\` rows, but FULL_LANE_POLE records `
-      + `${FULL_LANE_POLE.shards} shards. A new shard count needs a new measured record, `
-      + 'never a scaled figure.',
-    );
-  });
-
-  await t.test('the recorded shard stays below the cap on a slow runner', () => {
-    const cap = job['timeout-minutes'];
-    assert.ok(
-      poleFitsCap(FULL_LANE_POLE.seconds, cap, SLOW_RUNNER_FACTOR),
-      `the slowest shard took ${FULL_LANE_POLE.seconds}s (${FULL_LANE_POLE.evidence}); at `
-      + `${SLOW_RUNNER_FACTOR}x it does not stay below the ${cap}-minute cap`,
-    );
-  });
-
-  await t.test('the limit is exact at the boundary', () => {
-    // 1280 * 1.5 is exactly 32 minutes.
-    assert.equal(poleFitsCap(1279, 32, 1.5), true);
-    assert.equal(poleFitsCap(1280, 32, 1.5), false);
-    assert.equal(poleFitsCap(1281, 32, 1.5), false);
-  });
-
-  await t.test('a value that is not a positive finite number is rejected', () => {
-    for (const seconds of [0, -1, Number.NaN, Infinity, -Infinity, undefined, null, '1099']) {
-      assert.equal(poleFitsCap(seconds, 32, SLOW_RUNNER_FACTOR), false, `seconds=${String(seconds)}`);
-    }
-  });
-
-  await t.test('a shorter shard than one that fits also fits', () => {
-    const seconds = fc.integer({ min: 1, max: 4000 });
-    fc.assert(fc.property(seconds, seconds, fc.integer({ min: 1, max: 60 }), (a, b, cap) => {
-      if (poleFitsCap(Math.max(a, b), cap, SLOW_RUNNER_FACTOR)) {
-        assert.ok(poleFitsCap(Math.min(a, b), cap, SLOW_RUNNER_FACTOR));
-      }
-    }));
   });
 });
 

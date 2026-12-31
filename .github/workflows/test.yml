@@ -1007,6 +1007,18 @@ jobs:
           path: coverage/tmp
           merge-multiple: true
 
+      # The dumps expire after one day, so a later partial re-run can lack one.
+      # A lost dump only lowers the percentage, and the floors can still pass.
+      - name: Check that the coverage of every shard arrived
+        env:
+          EXPECTED_SHARDS: 5
+        run: |
+          found=$(find coverage/tmp -name 'shard-*.json' -type f | wc -l)
+          if [ "$found" -ne "$EXPECTED_SHARDS" ]; then
+            echo "::error::found the coverage of $found shards, expected $EXPECTED_SHARDS. Run all jobs again."
+            exit 1
+          fi
+
       # c8's default --temp-directory is ./coverage/tmp, which is exactly where
       # the download above landed every shard's dumps — so these run unmodified
       # against merged data and the thresholds stay defined in package.json.

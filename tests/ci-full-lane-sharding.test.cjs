@@ -344,6 +344,23 @@ test('the merged coverage gate survives sharding (#2952)', async (t) => {
     );
   });
 
+  await t.test('the gate stops unless the coverage of every shard arrived (#8081)', () => {
+    const { steps } = workflow.jobs['coverage-gate'];
+    const at = steps.findIndex((s) => s.env && s.env.EXPECTED_SHARDS !== undefined);
+    assert.ok(at >= 0, 'coverage-gate has no step that counts the shard dumps');
+    const rows = workflow.jobs.test.strategy.matrix.include.filter((e) => e.scope === 'full');
+    assert.equal(steps[at].env.EXPECTED_SHARDS, rows.length,
+      'EXPECTED_SHARDS differs from the number of `scope: full` rows');
+    const download = steps.findIndex((s) => String(s.uses || '').includes('download-artifact'));
+    const report = steps.findIndex((s) => String(s.run || '').includes('test:coverage:report'));
+    assert.ok(download < at && at < report, 'the count must run after the download and before the report');
+    // The counted names are the names that the compact step writes.
+    const compact = workflow.jobs.test.steps.find((s) => String(s.run || '').includes('ci-compact-v8-coverage'));
+    assert.match(compact.run, /coverage\/compact\/shard-\$\{\{ strategy\.job-index \}\}\.json/);
+    assert.match(steps[at].run, /-name 'shard-\*\.json'/);
+    assert.match(steps[at].run, /-ne "\$EXPECTED_SHARDS"[^]*exit 1/);
+  });
+
   await t.test('both coverage thresholds are still enforced', () => {
     const runs = workflow.jobs['coverage-gate'].steps
       .map((s) => s.run).filter((r) => typeof r === 'string').join('\n');
