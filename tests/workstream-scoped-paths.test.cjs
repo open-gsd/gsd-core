@@ -844,7 +844,10 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
         const rel = `${WORKFLOWS}/${skill.replace(/^gsd-/, '')}.md`;
         if (!fs.existsSync(path.join(ROOT, rel))) return true;
         const text = read(rel);
-        return !/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo -E " $GSD_ARGS "');
+        // #7879: a workflow with a run gives the typed text to `run start`, which reads --ws itself.
+        const started = text.split(/\r?\n/).join('\n')
+          .includes(`gsd_run run start ${skill.replace(/^gsd-/, '')} --stdin <<'GSD_RUN_{random}'\n{arguments}\n`);
+        return !started && (!/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo -E " $GSD_ARGS "'));
       });
     assert.deepEqual(unbound, [], 'set GSD_WS from $ARGUMENTS in the workflow, or add the skill to NOT_WORKSTREAM_SCOPED with a reason');
   });
