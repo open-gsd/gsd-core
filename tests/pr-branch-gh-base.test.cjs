@@ -38,7 +38,7 @@ const GIT = 'git -c commit.gpgsign=false -c user.email=t@example.test -c user.na
  * `main` (so a base chosen from the sub-repo's default branch is distinguishable from the requested one). The target
  * fence runs with `target` as its first argument, then the companion-PR fence runs against `repoRel`.
  */
-function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash', prepare = () => {}, control = false }) {
+function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash', prepare = () => {}, control = false, inherited = '' }) {
   const dir = createTempDir('gsd-5972-');
   // git itself records every git process here, also those that the node blocks start. Outside every repository.
   const traceDir = createTempDir('gsd-5972-trace-');
@@ -59,6 +59,7 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       runCompanion ? [
         `ROOT="$PWD"; REPO_REL="${repoRel}"; SUB_BRANCH=feature-sub-pr; COMMIT_MSG=m`,
         `RESULT='{"remote_slug":"o/r"}'`,
+        inherited,
         COMPANION_FENCE,
         // The same block again for the repository of its own, so that the record is known to see its calls.
         control ? `REPO_REL=sub; GH_ARGS="$GH_ARGS.control"\n${COMPANION_FENCE}` : '',
@@ -119,6 +120,11 @@ describe('#5972: gh receives the bare base branch, derived once from the target'
       assert.deepEqual(callsIn(repoRel), [], repoRel);
       assert.match(r.stderr, new RegExp(`Refusing .*${repoRel}`));
       assert.equal(r.ghBase, 'main', repoRel);
+    }
+    // A repository-location variable from the caller does not change the answer.
+    for (const [repoRel, prepare] of kinds.filter(([name]) => name === 'empty' || name === 'parent/invalid')) {
+      const r = run({ target: 'main', repoRel, prepare, inherited: 'export GIT_DIR="$PWD/sub/.git"' });
+      assert.match(r.stderr, new RegExp(`Refusing .*${repoRel}`), `GIT_DIR: ${repoRel}`);
     }
   });
 

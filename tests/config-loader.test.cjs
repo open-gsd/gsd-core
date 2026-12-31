@@ -1517,6 +1517,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     // and the enclosing catch discarded the user's entire config. It also
     // consumed `multiRepo` and wrote the file back with no diagnostic at all.
     fs.mkdirSync(path.join(tmpDir, 'sub', '.git'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'sub', '.git', 'HEAD'), 'ref: refs/heads/main\n');
     writeConfig(tmpDir, { planning: 'docs', multiRepo: true, model_profile: 'balanced' });
     const before = readRawConfig();
 
@@ -1536,6 +1537,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
   test('multiRepo still migrates normally when the planning section is usable', () => {
     // Negative space: refusing on a bad section must not break the good path.
     fs.mkdirSync(path.join(tmpDir, 'sub', '.git'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'sub', '.git', 'HEAD'), 'ref: refs/heads/main\n');
     writeConfig(tmpDir, { multiRepo: true });
 
     assert.doesNotThrow(() => { loadConfig(stubProjectContext(tmpDir)); });

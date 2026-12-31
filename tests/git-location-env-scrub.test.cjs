@@ -245,6 +245,16 @@ describe('git location env scrub (#5548)', () => {
       assert.deepEqual(left, []);
     });
 
+    test('#8113: each block that judges a listed or source folder has the same unset line', () => {
+      const unsetLines = (name) => fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', name), 'utf8')
+        .split('\r').join('').split('\n').map((l) => l.trim())
+        .filter((l) => l.startsWith('unset GIT_ALTERNATE_OBJECT_DIRECTORIES'));
+      const all = [...unsetLines('pr-branch.md'), ...unsetLines('new-workspace.md')];
+      // pr-branch: dirty scan and base branch. new-workspace: source check and three create blocks.
+      assert.equal(all.length, 6);
+      assert.equal(new Set(all).size, 1);
+    });
+
     // execGit drops GIT_INDEX_FILE, but git commit -a / <path> runs the pre-commit
     // hook against a temporary index named only by that var: the guard must read it.
     test('commit-docs guard sees files staged by `git commit -a` (hook GIT_INDEX_FILE)', (t) => {

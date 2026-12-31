@@ -483,7 +483,7 @@ test('mergeDefaults clones defaults without JSON serialization fragility (#321)'
       try {
         let result;
         __emissionsDuring3760(() => { result = __migrate3760(stubProjectContext(dir), require('node:path').join(dir, '.planning', 'config.json')); });
-        __assert3760.strictEqual(result.migrated, false,'nothing migrated, so nothing written');
+        __assert3760.strictEqual(result.migrated, false, 'nothing migrated, so nothing written');
         __assert3760.strictEqual(
           __readConfig3760(dir), text,
           'the file must be byte-identical: planning intact AND multiRepo still present',

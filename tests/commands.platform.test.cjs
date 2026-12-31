@@ -622,6 +622,42 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
     assert.deepStrictEqual(state(), before);
   });
 
+  // The loader takes the list of the workstream file, in either spelling, before the root one.
+  test('commit-to-subrepo: the list of the workstream file is the written one, also in the older spelling', (t) => {
+    const { readSubRepoNames } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+    const { root } = makeProject(t, ['api']);
+    folders.makeRepo(path.join(root, 'api'));
+    folders.makePlainFolder(root, 'plain');
+    const stream = path.join(root, '.planning', 'workstreams', 'w1', 'config.json');
+    fs.mkdirSync(path.dirname(stream), { recursive: true });
+    const saved = process.env.GSD_WORKSTREAM;
+    process.env.GSD_WORKSTREAM = 'w1';
+    t.after(() => {
+      if (saved === undefined) delete process.env.GSD_WORKSTREAM;
+      else process.env.GSD_WORKSTREAM = saved;
+    });
+    const rows = [
+      [{}, ['api']],
+      [{ planning: { sub_repos: ['nested'] } }, ['nested']],
+      [{ sub_repos: ['nested-wins'], planning: { sub_repos: ['nested'] } }, ['nested']],
+      [{ sub_repos: ['plain'] }, ['plain']],
+    ];
+    for (const [config, names] of rows) {
+      fs.writeFileSync(stream, JSON.stringify(config));
+      assert.deepStrictEqual(readSubRepoNames(resolveProjectContext(root)), names, JSON.stringify(config));
+    }
+
+    const rootConfig = path.join(root, '.planning', 'config.json');
+    const state = () => ({ parent: parentState(root), root: fs.readFileSync(rootConfig, 'utf-8'), stream: fs.readFileSync(stream, 'utf-8') });
+    const before = state();
+    const res = runGsdTools(['query', 'commit-to-subrepo', 'msg', '--files', 'plain/a.txt'], root, { GSD_WORKSTREAM: 'w1' });
+    assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+    assert.match(res.error, REFUSAL);
+    assert.match(res.error, /"plain"/);
+    assert.deepStrictEqual(state(), before);
+  });
+
   test('commit-to-subrepo: a listed folder that no file of the call uses does not stop it', (t) => {
     const { root } = makeProject(t, ['pkg/api', 'plain']);
     folders.makeRepo(path.join(root, 'pkg', 'api'));
