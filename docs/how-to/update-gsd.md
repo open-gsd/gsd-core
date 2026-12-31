@@ -44,13 +44,13 @@ Restart your runtime after a successful update to pick up new commands and agent
 
 | Flag | What it does |
 |------|--------------|
-| `--sync` | After updating, sync skills from the GSD registry |
+| `--sync --from <runtime> --to <runtime>` | Check the managed skills of one runtime. `--to` must name the same runtime as `--from`. |
 | `--reapply` | After updating, merge locally modified GSD files back in from `gsd-local-patches/` |
 | `--reapply --interactive[=exceptions\|all]` | Decide each reapplied edit yourself — see [Review reapplied patches hunk by hunk](review-reapplied-patches.md) |
 | `--next` / `--rc` | Target the `@next` RC dist-tag instead of `@latest` (installs or refreshes a release candidate; see ADR #660) |
 
 ```bash
-/gsd-update --sync        # Update and sync skills
+/gsd-update --sync --from claude --to claude   # Check the skills of one runtime
 /gsd-update --reapply     # Update and reapply local patches
 /gsd-update --next        # Install from the @next RC dist-tag
 ```

@@ -33,11 +33,11 @@ GSD 将执行以下操作：
 
 | 标志 | 功能说明 |
 |------|--------------|
-| `--sync` | 更新后，从 GSD 注册表同步技能 |
+| `--sync --from <runtime> --to <runtime>` | 检查一个运行时的 GSD 技能。`--to` 必须与 `--from` 是同一个运行时 |
 | `--reapply` | 更新后，将 `gsd-local-patches/` 中本地修改的 GSD 文件合并回来 |
 
 ```bash
-/gsd-update --sync        # Update and sync skills
+/gsd-update --sync --from claude --to claude   # 检查一个运行时的技能
 /gsd-update --reapply     # Update and reapply local patches
 ```
 

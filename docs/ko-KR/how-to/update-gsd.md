@@ -33,11 +33,11 @@ GSD가 수행하는 작업:
 
 | 플래그 | 수행하는 작업 |
 |------|--------------|
-| `--sync` | 업데이트 후 GSD 레지스트리에서 스킬 동기화 |
+| `--sync --from <runtime> --to <runtime>` | 한 런타임의 GSD 스킬을 확인한다. `--to`는 `--from`과 같은 런타임이어야 한다 |
 | `--reapply` | 업데이트 후 `gsd-local-patches/`에서 로컬에서 수정된 GSD 파일 다시 병합 |
 
 ```bash
-/gsd-update --sync        # 업데이트 및 스킬 동기화
+/gsd-update --sync --from claude --to claude   # 한 런타임의 스킬 확인
 /gsd-update --reapply     # 업데이트 및 로컬 패치 재적용
 ```
 
