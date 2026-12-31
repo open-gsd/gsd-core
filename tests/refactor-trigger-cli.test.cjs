@@ -273,6 +273,19 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     assert.strictEqual(gitBaseBranch.phaseStartCommit(stubProjectContext('/does-not-matter'), '.planning/phases/01-feat', timeoutExecGit), null);
   });
 
+  test('phaseStartCommit answers the commit id alone when git is set to print signature text (#7888)', () => {
+    const sha = 'a'.repeat(40);
+    const signingExecGit = (args) => ({
+      exitCode: 0,
+      stdout: args.includes('--no-show-signature') ? sha : `gpg: Signature made by a test key\n${sha}`,
+      stderr: '',
+      signal: null,
+      error: null,
+      timedOut: false,
+    });
+    assert.strictEqual(gitBaseBranch.phaseStartCommit(stubProjectContext('/does-not-matter'), '.planning/phases/01-feat', signingExecGit), sha);
+  });
+
   test('roundTripsHostilePathsViaNulSeparatedDiff', (t) => {
     const dir = createTempGitProject('gsd-refactor-cli-60-');
     t.after(() => cleanup(dir));

@@ -52,6 +52,12 @@ describe('quick workflow commit boundary (#1503)', () => {
     }
   });
 
+  test('quick.md defines TASK_TITLE, which its completion texts name (#7888)', () => {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');
+    assert.match(text, /\$\{TASK_TITLE\}/);
+    assert.match(text, /^\| `TASK_TITLE` \|/m);
+  });
+
   // A resumed task that runs no executor must not stop on such a host.
   test('a quick run that goes on is asked only when an executor runs (#7888)', () => {
     const text = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');

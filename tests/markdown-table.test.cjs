@@ -1702,6 +1702,24 @@ describe('resetQuickTaskRows (#2142)', () => {
     assert.ok(section.includes('\r\n'), 'expected \\r\\n to be preserved');
   });
 
+  test('a commented table before the real one keeps its rows, and the real table is reset (#7888)', () => {
+    const hidden = '<!--\n### Quick Tasks Completed\n\n| # | Description | Date | Commit | Directory |\n|---|---|---|---|---|\n| 9 | example | 2026-01-09 | 999 | — |\n-->';
+    const result = resetQuickTaskRows(`# STATE\n\n${hidden}\n\n${noStatusState}`);
+    assert.equal(result.ok, true);
+    assert.equal(result.value.cleared, 2);
+    assert.ok(result.value.content.includes(hidden), 'the commented table is as it was');
+    assert.ok(!result.value.content.includes('fix typo'));
+  });
+
+  test('a fenced legacy table before the real one is not migrated (#7888)', () => {
+    const hidden = '```md\n### Quick Tasks Completed\n\n| Task | Date |\n|---|---|\n| example | 2026-01-09 |\n```';
+    const state = `# STATE\n\n${hidden}\n\n${noStatusState}`;
+    const result = migrateQuickTasksTable(state);
+    assert.equal(result.ok, true);
+    assert.equal(result.value.migrated, false);
+    assert.equal(result.value.content, state);
+  });
+
   test('an unrelated preceding table (different schema) is untouched; only the quick table is cleared', () => {
     const doc = [
       '# STATE',
