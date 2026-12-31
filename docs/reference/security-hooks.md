@@ -45,8 +45,8 @@ The guard does not follow these forms:
 - The decompressors that `rg -z` starts under an exemption.
 - A zsh group that is only a part of a span body. Only zsh runs this form.
 - Some forms that only zsh runs, after a quoted expansion that bash and dash reject. Examples are a `case` pattern or a heredoc in a span body. Others are a span after an argument with `=` and a backtick body that starts on its next line.
-- One form is the exception to "only zsh", because bash also runs it. In a span, `case` or `esac` can be a pattern or a function name. A span can also hold an empty `case ... in esac`. Such a span can hide the start of the next argument with `=`. The guard then reads this argument as an assignment. This also occurs, for example, with `for i do case ...` and after `time --` or `coproc N`. It also occurs in dash, which does not know `$'…'` and pairs those quotes differently.
-- An assigned value that is more than 200 characters long before the span, or has quoted text with a newline there. The guard refuses the span if it prints a message that names a protected file. Put the span inside the double quotes.
+- One form is the exception to "only zsh", because bash also runs it. In a span, `case` or `esac` can be a pattern or a function name. A span can also hold an empty `case ... in esac` or, in bash 3.2, a `case` that is not closed. Such a span can hide the start of the next argument with `=`. The guard then reads this argument as an assignment. This also occurs, for example, with `for i do case ...` and after `time --` or `coproc N`. It also occurs in dash, which does not know `$'…'` and pairs those quotes differently.
+- An assigned value that has 200 characters or more before the span, or has quoted text with a newline there. The guard refuses the span if it prints a message that names a protected file. Put the span inside the double quotes.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
 

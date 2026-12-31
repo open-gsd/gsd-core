@@ -268,14 +268,15 @@
 //   body, a span after an argument with `=`, or a backtick body that starts on
 //   its next line. One form that bash also runs is the one exception to "only
 //   zsh": a span in which `case` or `esac` stands as a pattern, as a function
-//   name, or with an empty `case … in esac` can hide the start of the next
-//   argument with `=`. The guard then reads this argument as an assignment.
+//   name, or with an empty `case … in esac`, or (bash 3.2) a `case` that is not
+//   closed, can hide the start of the next argument with `=`. The guard then
+//   reads this argument as an assignment.
 //   This also holds, for example, for `for i do case …`, for what follows
 //   `time --` or `coproc N`, and in dash, which does not know `$'…'` and so
-//   pairs those quotes in another way. An assigned word is read back at most
-//   200 characters, and not past a newline in quotes: a span further from
-//   `NAME=` is refused when it prints a message that names a protected file.
-//   Put such a span inside the double quotes.
+//   pairs those quotes in another way. An assigned word is read back less than
+//   200 characters, and not past a newline in quotes. A span with 200 or more
+//   characters between `NAME=` and it is refused when it prints a message that
+//   names a protected file. Put such a span inside the double quotes.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
@@ -12279,8 +12280,8 @@ function fillAlone(text, variant, spans, level) {
 // argument from an assignment, and a script in quotes gets a first fill of its own when the guard reads that script.
 // The walk back stays within WORD_HEAD characters. `known` keeps, for each place it passed in one fill, where the value
 // of the assignment starts, -1 where none does, or `-2 - at` where the walk, or a search for a pair, stopped at the
-// limit: a span before this one reaches further, and goes on from `at`. So the spans of one long word do not each walk it again. The read forward
-// from the start of the value is made for each span.
+// limit: a span before this one reaches further, and goes on from `at`. So the spans of one long word do not each walk
+// it again. The read forward from the start of the value is made for each span.
 function inAssignedWord(text, i, known) {
   const limit = Math.max(0, i - WORD_HEAD);
   const passed = [];
