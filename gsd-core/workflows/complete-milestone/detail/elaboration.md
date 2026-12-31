@@ -222,7 +222,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick phase_branch_template | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
-PHASE_BRANCHES=$(git branch --list "${BRANCH_PREFIX}*" 2>/dev/null | sed 's/^\*//' | tr -d ' ')
+PHASE_BRANCHES=$(git branch --list --format='%(refname:short)' "${BRANCH_PREFIX}*" 2>/dev/null)
 ```
 
 **For "milestone" strategy:**
@@ -236,7 +236,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick milestone_branch_template | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
-MILESTONE_BRANCH=$(git branch --list "${BRANCH_PREFIX}*" 2>/dev/null | sed 's/^\*//' | tr -d ' ' | head -1)
+MILESTONE_BRANCH=$(git branch --list --format='%(refname:short)' "${BRANCH_PREFIX}*" 2>/dev/null | head -1)
 ```
 
 **If no branches found:** Skip to git_tag.
@@ -267,41 +267,54 @@ A stopped squash merge records no merge in git. After you commit a resolved conf
 MERGE_STYLE="${MERGE_STYLE:-}"   # write squash or history here, from the answer
 case "$MERGE_STYLE" in squash|history) ;; *) echo "ERROR: MERGE_STYLE must be squash or history" >&2; exit 1 ;; esac
 CURRENT_BRANCH=$(git branch --show-current)
-stop() { echo "ERROR: $1 You started on $CURRENT_BRANCH." >&2; exit 1; }
+stop() { printf 'ERROR: %s You started on %q.\n' "$1" "$CURRENT_BRANCH" >&2; exit 1; }
 # A staged file of the user would go into the merge commit.
 git diff --cached --quiet || stop "there are staged changes. Commit or unstage them, then start again."
-[ -n "${BASE_BRANCH}" ] || exit 1
+[ -n "${BASE_BRANCH}" ] || stop "there is no base branch."
 case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
-# With commit_docs false: git can replace an ignored file without a message.
-if [ "$COMMIT_DOCS" = "false" ]; then
-  for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
-    while IFS= read -r -d '' p; do
-      { [ -e "$p" ] || [ -L "$p" ]; } && ! git --literal-pathspecs ls-files --error-unmatch -- "$p" >/dev/null 2>&1 \
-        && stop "git does not track $p, and $ref has it. Move such files away or commit them, then start again."
-    done < <(git ls-tree -r -z --name-only "$ref" -- .planning/)
-  done
-fi
+[ -n "$BRANCHES" ] || stop "there is no branch to merge."
+for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
+  git rev-parse -q --verify "$ref^{commit}" >/dev/null || stop "there is no local commit $(printf %q "$ref")."
+  [ "$COMMIT_DOCS" = "false" ] || continue
+  # git can replace an ignored file without a message. Compare each .planning/ path of
+  # $ref, and each parent of it that is not a folder here, with the untracked files.
+  while IFS= read -r -d '' p; do
+    q=$p
+    while :; do
+      if [ -L "$q" ] || { [ -e "$q" ] && { [ "$q" = "$p" ] || [ ! -d "$q" ]; }; }; then
+        [ -z "$(git --literal-pathspecs ls-files -o -- "$q")" ] \
+          || stop "git does not track what is at $(printf %q "$q"), and $(printf %q "$ref") has $(printf %q "$p"). Move such files away or commit them, then start again."
+      fi
+      case "$q" in */*) q=${q%/*} ;; *) break ;; esac
+    done
+  done < <(git ls-tree -r -z --name-only "$ref" -- .planning/)
+done
 git checkout "${BASE_BRANCH}" -- || exit 1
 
 # After a failed merge: go on only if commit_docs is false, each conflict is in
 # .planning/ and HEAD has each such file. Else change nothing and stop.
 check_conflicts() { # <branch>
-  local p only=1 how="Resolve it and commit it." next="run this block again"
+  local p name only=1 how="Resolve it and commit it." next="run this block again"
+  name=$(printf %q "$1")
   if git diff --quiet --diff-filter=U; then
     [ "$MERGE_STYLE" = "history" ] || next="run this block for this branch and the ones after it"
-    stop "git did not merge $1. Move the files that git names out of the way, or read the git text above. Then $next."
+    stop "git did not merge $name. Move the files that git names out of the way, or read the git text above. Then $next."
   fi
   if [ "$COMMIT_DOCS" = "false" ]; then
     # Git decides by exit code: a conflict outside .planning/ of this folder stops.
     git -c diff.relative=false diff --quiet --diff-filter=U -- ':/' ':(exclude).planning' || only=0
     while IFS= read -r -d '' p; do
-      git cat-file -e "HEAD:./$p" 2>/dev/null || only=0
-    done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U)
+      git cat-file -e "HEAD:./$p" 2>/dev/null && continue
+      only=0
+      # Stage 2 without a file in HEAD: the side of the base moved a file to this path.
+      ! git cat-file -e ":2:./$p" 2>/dev/null \
+        || stop "the merge of $name stopped: a file moved into .planning/ as $(printf %q "$p"). Put it back at its source path or commit it by hand, then start again."
+    done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U -- .planning/)
     [ "$only" = 0 ] || return 0
     how="Resolve it, run 'git reset -q HEAD -- .planning/', then commit."
   fi
   [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
-  stop "the merge of $1 stopped on a conflict. $how Then $next."
+  stop "the merge of $name stopped on a conflict. $how Then $next."
 }
 
 # commit_docs false: each .planning/ file that this merge changed leaves the index.
@@ -309,13 +322,13 @@ check_conflicts() { # <branch>
 restore_planning() { # <branch>
   local p
   while IFS= read -r -d '' p; do
-    git --literal-pathspecs reset -q HEAD -- "$p" || stop "cannot take $p out of the merge of $1."
+    git --literal-pathspecs reset -q HEAD -- "$p" || stop "cannot take $(printf %q "$p") out of the merge of $(printf %q "$1")."
     if git cat-file -e "HEAD:./$p" 2>/dev/null; then
-      git --literal-pathspecs checkout -q HEAD -- "$p" || stop "cannot restore $p after the merge of $1."
+      git --literal-pathspecs checkout -q HEAD -- "$p" || stop "cannot restore $(printf %q "$p") after the merge of $(printf %q "$1")."
     fi
   done < <(git --no-optional-locks diff --cached --no-renames -z --name-only --relative -- .planning/)
   # Nothing of .planning/ stays staged, also when the list above could not be read.
-  git reset -q HEAD -- .planning/ || stop "cannot take the planning files out of the merge of $1."
+  git reset -q HEAD -- .planning/ || stop "cannot take the planning files out of the merge of $(printf %q "$1")."
 }
 
 merge_one() { # <branch>
@@ -329,7 +342,7 @@ merge_one() { # <branch>
   [ "$COMMIT_DOCS" != "false" ] || restore_planning "$1"
   # A commit with nothing in it is not a failure. A merge that is still open is one.
   if ! { git commit -m "$message" || git diff --cached --quiet; } || git rev-parse -q --verify MERGE_HEAD >/dev/null; then
-    stop "the commit for $1 failed. Correct it and commit, then continue with the next branch."
+    stop "the commit for $(printf %q "$1") failed. Correct it and commit, then continue with the next branch."
   fi
 }
 
@@ -341,7 +354,7 @@ for branch in $(printf '%s' "$BRANCHES"); do
 done
 
 git checkout "$CURRENT_BRANCH" -- \
-  || { echo "ERROR: the merges are committed, but git cannot go back to $CURRENT_BRANCH. Move the files that git names out of the way, then check out that branch." >&2; exit 1; }
+  || { printf 'ERROR: the merges are committed, but git cannot go back to %q. Move the files that git names out of the way, then check out that branch.\n' "$CURRENT_BRANCH" >&2; exit 1; }
 ```
 
 **Delete without merging:**
