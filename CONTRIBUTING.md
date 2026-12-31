@@ -1515,6 +1515,8 @@ A missing launcher, a missing verb or a damaged settings file must not read as a
 (#7876). `scripts/static-checks/text-contracts/gsd-call-failure.cjs` reads each shell fence and
 reports a call that hides its failure. The check has no baseline and no allowlist.
 
+The check accepts only the forms below. It reports each other form.
+
 | The call | Write it like this |
 |---|---|
 | reads a value | `X=$(gsd_run query <verb> …) \|\| exit` |
@@ -1522,6 +1524,18 @@ reports a call that hides its failure. The check has no baseline and no allowlis
 | has a command after it | `gsd_run query <verb> … \|\| exit` |
 | is the last command of the block | `gsd_run query <verb> …` |
 | is optional | `gsd_run query <verb> … \|\| echo "<what> failed; the step goes on without it" >&2` |
+| needs a clean-up first | `X=$(gsd_run …) \|\| { rc=$?; rm -f "$F"; exit "$rc"; }` |
+| needs its own message | `X=$(gsd_run …) \|\| { echo "<what> failed" >&2; exit 1; }` |
+| gives a status that the block reads | `gsd_run … && RC=0 \|\| RC=$?`, then use `$RC` |
+| selects a branch | `if ! X=$(gsd_run …); then echo "<what> failed" >&2; exit 1; fi` |
+
+- `exit` and `return` take no status, `"$?"`, or a number from 1 to 255. A bare `exit` is the only command of its group.
+- Only `echo`, `printf`, `rm` and GSD calls can stand before the `exit` of a group.
+- A group can end with `false` when its statement is the last command of the block.
+- The `|| echo` form is only for output that nothing takes: no `$( )`, no file, no function. `>/dev/null` is permitted.
+- The failure branch of an `if` ends with a number from 1 to 255, or prints a warning. It does not use `$?`.
+  In a loop, it can print a line and use `continue`.
+- The next statement can read the status, with `RC=$?` or `if [ $? -ne 0 ]`.
 
 - Do not send the error text to `/dev/null`. The message tells the user what to repair.
 - Do not put a normal answer in the place of a failed call, as `|| echo "true"` does.

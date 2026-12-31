@@ -56,6 +56,9 @@ damaged, and then the guess reads as an answer. The check
 AUTO_MODE=$(gsd_run query check auto-mode --pick active) || exit
 ```
 
+The check accepts only a closed list of forms. See the list in
+[CONTRIBUTING.md](../../CONTRIBUTING.md#every-gsd_run-and-gsd_exec-call-in-shipped-content-must-stop-its-block-when-it-fails).
+
 To see the status of an absent field, run this command:
 
 ```bash
