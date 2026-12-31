@@ -55,7 +55,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-# The search text is data: nothing in this quoted heredoc runs.
+# The search text is data: nothing in this quoted heredoc runs. A line equal to the marker would end it early; an
+# install gives the marker a random suffix, a plugin, Pi or source copy does not (ADR-4780).
 IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
 <symptoms>
 GSD_TERM_END

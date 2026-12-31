@@ -33,7 +33,7 @@ Otherwise — before gathering new context, surface what you already know. This 
 
 ```bash
 GSD_WS="" # the same value as in the block above
-# The search text is data: nothing in this quoted heredoc runs.
+# The search text is data: nothing in this quoted heredoc runs. Put the phase topic on one line.
 IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
 <phase topic>
 GSD_TERM_END
