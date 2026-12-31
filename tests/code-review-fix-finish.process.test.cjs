@@ -153,6 +153,32 @@ describe('#7878: review.fix-finish', () => {
     }
   });
 
+  test('without commit_docs the backups follow the same rule and nothing is committed (row 25)', (t) => {
+    for (const [status, stays] of [['clean', false], ['issues_found', true]]) {
+      const f = fixture(t, { text: '2 --fix --auto', config: { commit_docs: false } });
+      h.write(f.root, f.paths.review, review(status));
+      h.write(f.root, f.paths.fix, report());
+      const backup = `${f.phase}/02-REVIEW.iter2.md`;
+      h.write(f.root, backup, 'b\n');
+      const before = h.lastSubject(f.root);
+      f.call('review.fix-finish');
+      assert.equal(h.exists(f.root, backup), stays, status);
+      assert.equal(h.lastSubject(f.root), before, status);
+    }
+  });
+
+  test('a commit of the retained backups that fails is reported, and the backups stay (#5506)', (t) => {
+    const f = fixture(t, { text: '2 --fix --auto' });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.write(f.root, f.paths.fix, report());
+    const backup = `${f.phase}/02-REVIEW.iter2.md`;
+    h.write(f.root, backup, 'b\n');
+    fs.writeFileSync(path.join(f.root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const answer = said(f.call('review.fix-finish'));
+    assert.ok(answer.includes('iteration backup commit failed'), answer);
+    assert.equal(h.exists(f.root, backup), true);
+  });
+
   test('a follow-up command names the workstream only in a workstream run (row 26)', (t) => {
     const inRoot = said(fixture(t).call('review.accept'));
     assert.ok(inRoot.includes('code-review 2') && !inRoot.includes('--ws'), inRoot);
