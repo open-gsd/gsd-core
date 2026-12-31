@@ -11,9 +11,7 @@ wording and bash there, so nothing about them is deferred to this file.)
 
 ## § 1 — check_interactive_mode
 
-**Parse `--interactive` flag from $ARGUMENTS.**
-
-**If `--interactive` flag present:** Switch to interactive execution mode.
+**If `values.interactive` of the `run start` answer is true:** Switch to interactive execution mode.
 
 Interactive mode executes plans sequentially **inline** (no subagent spawning) with user
 checkpoints between tasks. The user can review, modify, or redirect work at any point.
@@ -66,25 +64,33 @@ executor skips them.
 
 **Activation logic:**
 
-1. If `CROSS_AI_DISABLED` is true (`--no-cross-ai` flag): skip this step entirely.
-2. If `CROSS_AI_FORCE` is true (`--cross-ai` flag): mark ALL incomplete plans that are `ready` (#4628 — every dependency has completion evidence) for cross-AI execution. A not-ready plan is never delegated: it would dispatch over an incomplete predecessor, the exact failure #4628 reports.
+1. If `values.no_cross_ai` is true (`--no-cross-ai` flag): skip this step entirely.
+2. If `values.cross_ai` is true (`--cross-ai` flag): mark ALL incomplete plans that are `ready` (#4628 — every dependency has completion evidence) for cross-AI execution. A not-ready plan is never delegated: it would dispatch over an incomplete predecessor, the exact failure #4628 reports.
 3. Otherwise: check each plan's frontmatter for `cross_ai: true` AND verify config
    `workflow.cross_ai_execution` is `true`. Plans matching both conditions are marked for cross-AI.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Run each of the three blocks in the same shell, so that step 3 reads the values.
 
 ```bash
-: "${GSD_WS?}"
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the cross-AI settings were not read" >&2; exit 1; }
-CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --default false --raw --run {run}) || exit
+printf 'CROSS_AI_ENABLED=%s\n' "$CROSS_AI_ENABLED"
+```
+
+```bash
+CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw --run {run}) || exit
+printf 'CROSS_AI_CMD=%s\n' "$CROSS_AI_CMD"
+```
+
+```bash
+CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
+printf 'CROSS_AI_TIMEOUT=%s\n' "$CROSS_AI_TIMEOUT"
 ```
 
 **If no plans are marked for cross-AI:** Skip to execute_waves.
 
 **If plans are marked but `cross_ai_command` is empty:** Error — tell user to set
-`workflow.cross_ai_command` via `: "${GSD_WS?}"; gsd_run query config-set workflow.cross_ai_command "<command>" ${GSD_WS:+--ws=${GSD_WS##* }}`.
+`workflow.cross_ai_command` via `gsd_run query config-set workflow.cross_ai_command "<command>" --run {run}`.
 
 **For each cross-AI plan (sequentially):**
 
