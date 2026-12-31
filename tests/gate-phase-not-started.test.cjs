@@ -386,6 +386,14 @@ describe('check phase-not-started (#7877)', () => {
     ['v1.1 Next — Phases 1-4.1', ['1', '2.1', '4.1'], ['4.2', '5']],
     ['v1.1 Next — Phases 1-4', ['2.1', '4'], ['4.1']],
     ['v1.1 Next — Phase 1-01', [], ['1']],
+    ['v1.1 Next (follows v1.0, Phases 1-1) — Phases 2-3', ['2', '3'], ['1']],
+    ['v1.1 Next (after v1.0 — Phases 1-1): Phases 2-3', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 5-6 in progress', ['5', '6'], ['4']],
+    ['v1.1 Next — Phases 5-6 🚧', ['5', '6'], ['4']],
+    ['v1.1 Next — Phases 5-6 _(in progress)_', ['5', '6'], ['4']],
+    ['v1.1 Next — Phases 05-06 (in progress)', ['5', '6'], ['4']],
+    ['v1.1 Next — Phase 5 — 3 plans', ['5'], ['3', '4']],
+    ['v1.1 Next — Phase 5 - 2026-02-01', ['5'], ['6']],
   ]) {
     test(`rule: the phase list of \`${line}\``, () => {
       const ids = [...listed, ...unlisted];
@@ -405,9 +413,13 @@ describe('check phase-not-started (#7877)', () => {
       .map(([whole, decimal]) => (decimal === null ? `${whole}` : `${whole}.${decimal}`));
     const item = fc.oneof(
       number.map((n) => ({ text: n, range: [n, n] })),
-      fc.tuple(number, number, fc.constantFrom('-', '–', ' - ', ' — ', ' to ', ' through ')).map(
-        ([first, last, joiner]) => ({ text: `${first}${joiner}${last}`, range: [first, last] })),
+      fc.tuple(number, number, fc.constantFrom('-', '–', ' - ', ' — ', ' to ', ' through ')).map(([a, b, joiner]) => {
+        const [first, last] = [a, b].sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+        return { text: `${first}${joiner}${last}`, range: [first, last] };
+      }),
     );
+    // A side note in brackets with a valid list of its own; the list outside brackets goes first.
+    const note = fc.option(fc.constantFrom('(follows v1.0, Phases 1-1)', '(after v1.0 — Phases 7-8)', '[was: Phase 3]'));
     const free = fc.array(fc.oneof(
       fc.constantFrom('MVP', 'Sign-in', '(beta)', '[Name]', 'rework', '3 plans', '(2 hotfixes)', '- part one'),
       number.map((n) => `after Phase ${n}`),
@@ -418,10 +430,13 @@ describe('check phase-not-started (#7877)', () => {
     const items = fc.array(fc.tuple(item, separator), { minLength: 1, maxLength: 4 });
     fc.assert(fc.property(
       free, fc.constantFrom(' — ', ' - ', ' -- ', ' (', ': ', ', '), items,
-      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix', ' and later', ', Phase 9 rework'), free,
-      (before, opener, list, follower, after) => {
+      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix', ' and later', ', Phase 9 rework'), free, note, note,
+      (before, opener, list, follower, after, noteBefore, noteAfter) => {
         const text = list.map(([entry, separator], i) => `${i === 0 ? '' : separator}${entry.text}`).join('');
-        const line = `v1.0 ${before}${opener}Phases ${text}${follower} ${follower === '' ? '' : after}`.trimEnd();
+        // A side note stands beside a list outside brackets only.
+        const [first, last] = opener === ' (' ? ['', ''] : [noteBefore ?? '', noteAfter ?? ''];
+        const tail = follower === '' ? '' : `${after} ${last}`;
+        const line = `v1.0 ${first} ${before}${opener}Phases ${text}${follower} ${tail}`.trimEnd();
         assert.deepEqual(phaseList(line), list.map(([entry]) => entry.range), line);
       },
     ), { numRuns: 500, seed: 7877 });
