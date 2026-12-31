@@ -131,6 +131,7 @@ The exit status follows the verdict through `src/gate-exit.cts`. In the `check` 
 6. A verb belongs to `gsd_exec` when one of these is true:
    - It runs a command that comes from its arguments, from standard input, or from a file that a model can edit without a prompt.
    - It installs, updates or gives trust to executable code. Today these are `capability install` and `capability update`. There the flag `--yes` is the consent, and a model can write the flag. The other `capability` verbs stay with `gsd_run`: they read, remove, or act on code that the user has accepted.
+   - It runs a program that it finds in the project. Today this is `review structural-findings` (#7878). It runs the `fallow` program of `node_modules/.bin` or of `PATH`, and a model can write that file without a prompt.
 7. Each verb declares its launcher in the CLI surface registry. The type makes the field mandatory, so a new verb without it does not compile.
 8. The installer adds `Bash(gsd_run *)` and `Bash(gsd-tools *)` for Claude Code. It adds no rule for `gsd_exec`.
 
