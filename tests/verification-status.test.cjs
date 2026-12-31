@@ -46,6 +46,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const { cleanup, createTempGitProject } = require('./helpers.cjs');
+const { ok, runIn } = require('./helpers/execute-run.cjs');
 const { runGit: seamRunGit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -5886,12 +5887,10 @@ describe('#5118 G: workflows surface verification-status errors instead of readi
   // echo must not re-print the raw, unsanitized phase path.
   test('V48c: execute-phase status-read failure echoes do not interpolate PHASE_DIR (review H)', () => {
     const lines = bashFenceLines(fs.readFileSync(path.join(WORKFLOWS, 'execute-phase.md'), 'utf-8'))
-      .filter((line) => /gsd_run\s+query\s+verification[. ](?:status|all-summarized)\b/.test(line) && /\|\|\s*\{\s*echo\b/.test(line));
+      .filter((line) => /gsd_run\s+query\s+verification[. ](?:status|all-summarized)\b/.test(line));
     assert.ok(lines.length >= 1, 'non-vacuous: the resume ladder reads the all-summarized decision (#6096: one call, no separate status and route reads)');
-    for (const line of lines) {
-      const echoPart = line.slice(line.indexOf('|| {'));
-      assert.doesNotMatch(echoPart, /\$\{?PHASE_DIR\}?/, `echo re-prints the raw path: ${line.trim()}`);
-    }
+    // #7879: the call names the run only, so neither the line nor a handler of it can print the phase path.
+    for (const line of lines) assert.doesNotMatch(line, /\$\{?PHASE_DIR\}?/, `the line re-prints the raw path: ${line.trim()}`);
   });
 });
 
@@ -6423,12 +6422,18 @@ describe('#6096: the workflow branches on the decision command and on every deci
     assert.deepEqual([...bullets].sort(), Object.values(D).sort());
   });
 
-  test('the call hands the command the plan index and the filters, not model-asserted skip flags', () => {
-    const call = splitLines(step()).find((line) => line.startsWith('ALL_SUMMARIZED=$(gsd_run query verification all-summarized'));
-    assert.ok(call, 'the block must make the all-summarized call');
-    assert.ok(call.includes('--plan-index "$PLAN_INDEX"'), 'the plan index is the input');
-    assert.ok(call.includes(':+--filter-active}'), 'the filter flag comes from the --gaps-only / WAVE_FILTER variables');
-    for (const flag of ['--blocked-skip', '--not-ready-skip']) assert.equal(call.includes(flag), false, `${flag} no longer exists`);
+  test('the call names only the run: the command reads the filters of the run itself (#7879)', (t) => {
+    const call = splitLines(step()).find((line) => line.startsWith('gsd_run query verification all-summarized'));
+    assert.equal(call, 'gsd_run query verification all-summarized --run {run}');
+    const proj = createTempGitProject('gsd-6096-run-');
+    t.after(() => cleanup(proj));
+    runIn(proj, '01');
+    const decisionOf = (args) => {
+      const { run } = ok(proj, ['run', 'start', 'execute-phase', '--stdin'], { input: `${args}\n` });
+      return ok(proj, ['query', 'verification', 'all-summarized', '--run', run]).decision;
+    };
+    assert.equal(decisionOf('01 --gaps-only'), D.EXIT_FILTERED);
+    assert.notEqual(decisionOf('01'), D.EXIT_FILTERED);
   });
 });
 }
