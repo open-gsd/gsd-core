@@ -3146,3 +3146,175 @@ describe('quick-batch messages show a given value printable and short', () => {
     });
   }
 });
+
+// ─── #7888: a stored id, two create calls, and the merge file ───────────────
+
+describe('quick-batch create --run: the stored id and a second call (#7888)', () => {
+  const noLinks = process.platform === 'win32' && 'a directory link needs a right that a Windows test account lacks';
+  const items = [{ description: 'one' }, { description: 'two' }];
+  const batches = (project) => {
+    const folder = path.join(project.planning, 'quick-batches');
+    return fs.existsSync(folder) ? fs.readdirSync(folder) : [];
+  };
+  /** `create --run` with the run record read before the other call wrote; `stored` reads it as it is now. */
+  const create = (project, record, tasks) => {
+    const refusals = [];
+    const snapshot = { ...record };
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      cwd: project.root,
+      raw: false,
+      ctx: resolveProjectContext(project.root),
+      error: (message, reason) => refusals.push(reason),
+      run: {
+        values: { tasks },
+        steps: snapshot,
+        store: () => {},
+        stored: (key) => record[key],
+        tryStore: (key, value) => { record[key] = value; return null; },
+      },
+    });
+    return refusals;
+  };
+
+  for (const id of ['CON', 'foreign-1']) {
+    test(`a stored id "${id}" is not the form of a quick id, and no batch is made`, (t) => {
+      const project = makeProject(t);
+      assert.equal(create(project, { batch_id: id }, '- one\n- two').length, 1);
+      assert.deepEqual(batches(project), []);
+    });
+  }
+
+  for (const [label, linked] of [['quick-batches', () => []], ['the batch folder', (id) => [id]]]) {
+    test(`${label} that is a link takes no batch`, { skip: noLinks }, (t) => {
+      const project = makeProject(t);
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-outside-'));
+      t.after(() => cleanup(outside));
+      const id = '260101-abc';
+      const link = path.join(project.planning, 'quick-batches', ...linked(id));
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      fs.symlinkSync(outside, link, 'dir');
+      const result = createBatch(resolveProjectContext(project.root), items, { reserved: () => id });
+      assert.equal(result.ok, false);
+      assert.deepEqual(fs.readdirSync(outside), []);
+    });
+  }
+
+  test('a BATCH.json of the reserved id is never replaced', (t) => {
+    const project = makeProject(t);
+    const ctx = resolveProjectContext(project.root);
+    const first = createBatch(ctx, items);
+    const before = fs.readFileSync(first.value.manifestPath, 'utf8');
+    const second = createBatch(ctx, [{ description: 'other' }], { reserved: () => first.value.batchId });
+    assert.deepEqual([second.ok, second.code, second.batchId], [false, 'batch_exists', first.value.batchId]);
+    assert.equal(fs.readFileSync(first.value.manifestPath, 'utf8'), before);
+  });
+
+  test('a second call that read the run before the first wrote answers that batch and makes none', (t) => {
+    const project = makeProject(t);
+    const record = {};
+    assert.deepEqual(create(project, record, '- one\n- two'), []);
+    const made = batches(project);
+    // The second call: its copy of the record holds no id.
+    const stale = { ...record };
+    delete stale.batch_id;
+    delete stale.batch_written;
+    const refusals = [];
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      cwd: project.root,
+      raw: false,
+      ctx: resolveProjectContext(project.root),
+      error: (message, reason) => refusals.push(reason),
+      run: { values: { tasks: '- one\n- two' }, steps: stale, store: () => {}, stored: (key) => record[key], tryStore: () => null },
+    });
+    assert.deepEqual([refusals, batches(project)], [[], made]);
+  });
+
+  test('a stored id whose batch holds other tasks is refused', (t) => {
+    const project = makeProject(t);
+    const record = {};
+    create(project, record, '- one\n- two');
+    delete record.batch_written;
+    const file = path.join(project.planning, 'quick-batches', record.batch_id, 'BATCH.json');
+    const before = fs.readFileSync(file, 'utf8');
+    const refusals = [];
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      cwd: project.root,
+      raw: false,
+      ctx: resolveProjectContext(project.root),
+      error: (message, reason) => refusals.push(reason),
+      run: { values: { tasks: '- three\n- four' }, steps: {}, store: () => {}, stored: (key) => record[key], tryStore: () => null },
+    });
+    assert.equal(refusals.length, 1);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+  });
+});
+
+describe('quick-batch merge-manifest: the file beside the run record (#7888)', () => {
+  const { RETENTION_MS } = require('../gsd-core/bin/lib/run-context.cjs');
+  const merge = (project) => {
+    const run = startRun(project, 'quick-batch', '- one\n- two');
+    cli(project, ['quick-batch', 'create', '--run', run]);
+    const file = cli(project, ['quick-batch', 'merge-manifest', '--run', run, '--eligible', '[]']).json.manifest_path;
+    return { run, file };
+  };
+
+  test('only its owner reads it', (t) => {
+    const project = makeProject(t);
+    const { file } = merge(project);
+    assert.equal(fs.statSync(file).isFile(), true);
+    // Windows has no such mode.
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  });
+
+  test('run end removes it with the record', (t) => {
+    const project = makeProject(t);
+    const { run, file } = merge(project);
+    assert.equal(cli(project, ['run', 'end', '--run', run]).exitCode, 0);
+    assert.equal(fs.existsSync(file), false);
+  });
+
+  test('the retention removes it with its record, and no other file of the folder', (t) => {
+    const project = makeProject(t);
+    const { file } = merge(project);
+    const other = path.join(path.dirname(file), 'mine-merge.json');
+    fs.writeFileSync(other, '{}\n');
+    const later = { env: { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.now() + RETENTION_MS + 60_000) } };
+    assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { ...later, input: '- one\n- two' }).exitCode, 0);
+    assert.deepEqual([fs.existsSync(file), fs.existsSync(other)], [false, true]);
+  });
+});
+
+describe('Quick Tasks readers read the table that the writers write (#7888)', () => {
+  const table = '| # | Description | Date | Commit | Directory |\n| --- | --- | --- | --- | --- |\n';
+  const rows = (project, id) => readState(project.root).split('\n').filter((line) => line.startsWith(`| ${id} |`)).length;
+
+  for (const [label, hidden] of [['commented', `<!--\n${table}-->`], ['fenced', `\`\`\`\n${table}\`\`\``]]) {
+    const state = `# State\n\n## Quick Tasks Completed\n\n${hidden}\n\n${table}`;
+
+    test(`a ${label} table before the real one: a second append writes nothing, and state_row is true`, (t) => {
+      const project = makeProject(t, { state });
+      fs.mkdirSync(path.join(project.planning, 'quick', '260101-abc-my-task'), { recursive: true });
+      const append = ['quick-tasks-append', '--quick-id', '260101-abc', '--slug', 'my-task', '--task', 'Do it'];
+      cli(project, append);
+      cli(project, append);
+      assert.equal(rows(project, '260101-abc'), 1);
+      const run = startRun(project, 'quick', 'resume my-task');
+      assert.equal(cli(project, ['query', 'init.quick', '--run', run]).json.resume.state_row, true);
+    });
+
+    test(`a ${label} table before the real one: a second complete writes no row`, (t) => {
+      const project = makeProject(t, { state });
+      const ctx = resolveProjectContext(project.root);
+      const { batchId, manifest } = createBatch(ctx, [{ description: 'one' }]).value;
+      const id = manifest.items[0].quick_id;
+      const fields = { description: 'one', date: '2026-01-01', commit: 'abc1234' };
+      assert.equal(completeQuickItem(ctx, batchId, id, fields).value.appended, true);
+      assert.equal(completeQuickItem(ctx, batchId, id, fields).value.appended, false);
+      assert.equal(rows(project, id), 1);
+      assert.equal(hasQuickTaskRow(readState(project.root), id), true);
+    });
+  }
+});
