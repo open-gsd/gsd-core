@@ -38,7 +38,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo, currentMilestoneRawRanges, sameMilestoneVersion, blankCodeAndComments } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo, currentMilestoneRawRanges, sameMilestoneVersion, blankCodeAndComments, detailsSummaryText, VERSION_TOKEN } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -396,7 +396,7 @@ type PhaseSection = { number: string; bracket?: { project: string; milestone: st
 /** The text of a list item, heading or summary line without its marker. */
 const listText = (line: string): string => line
   .replace(/^\s{0,10}(?:[-*+]|#{1,3})?\s{0,10}(?:\[[ xX]\]\s{0,10})?(?:<summary>\s{0,10})?/, '')
-  .replace(/\*/g, '');
+  .replace(/<[^>]{0,200}>|\*/g, '');
 
 type Ancestor = { level: number; version: string | null; parent: Ancestor | null };
 
@@ -422,8 +422,9 @@ function milestoneByLine(content: string, step: () => void = () => {}): Array<st
         const closed = blocks.pop();
         if (closed) top = closed.restore;
       } else {
-        const summary = doc.slice(at, at + 1200).match(/^<details\b[^>]{0,200}>[\s>]{0,100}<summary[^>]{0,200}>([^<]{0,300})/i);
-        blocks.push({ restore: top, summary: summary?.[1].match(/v\d+(?:\.\d+)+/i)?.[0] ?? null });
+        // Up to the next tag, so a block without a summary does not take a later one.
+        const summary = detailsSummaryText(doc.slice(at, Math.min(at + 1200, tags[next + 1]?.index ?? doc.length)));
+        blocks.push({ restore: top, summary: summary?.match(VERSION_TOKEN)?.[0] ?? null });
       }
     }
     const heading = headings.get(offset);
@@ -467,16 +468,36 @@ function phaseEntries(content: string, convention: string | null): PhaseEntry[] 
 
 type RangeList = { version: string; first: number; last: number };
 
-/** The lists of a version that give numbers, such as `- v1.0 MVP - Phases 1-4` or `Phase 5`: a bullet, heading or summary. */
+/**
+ * The numbers of the phase list of a version line: `Phase N`, `Phases N-M` or a list of them, directly after the dash
+ * or the opening bracket that follows the name. A mention in other text is no list.
+ */
+function phaseList(text: string): Array<[number, number]> {
+  const head = text.match(/^[^(]{0,200}?(?:\s[-–—]|\()\s{0,4}(Phases?)\s{1,4}/i);
+  const item = /(\d{1,6})(?:\s{0,4}[-–]\s{0,4}(\d{1,6}))?(?![\w-]|\.\d)/y;
+  const separator = /\s{0,4}(?:,\s{0,4}(?:and\s{1,4})?|and\s{1,4}|&\s{0,4})(?:Phases?\s{1,4})?/iy;
+  const ranges: Array<[number, number]> = [];
+  let at = head?.[0].length;
+  while (head && at !== undefined) {
+    item.lastIndex = at;
+    const [, first, last] = item.exec(text) ?? [];
+    // `Phase 1-01` is an id of a milestone-prefixed roadmap, not a range.
+    if (first === undefined || (last !== undefined && head[1].toLowerCase() === 'phase')) break;
+    ranges.push([Number(first), Number(last ?? first)]);
+    separator.lastIndex = item.lastIndex;
+    at = separator.test(text) ? separator.lastIndex : undefined;
+  }
+  return ranges;
+}
+
+/** The phase lists of the versions, such as `- v1.0 MVP - Phases 1-4`: a bullet, heading or summary. */
 function rangeLists(content: string): RangeList[] {
   return splitLines(blankFencesAndComments(content)).flatMap((line) => {
     if (!/^\s{0,10}(?:[-*+]\s|#{1,3}\s|<summary)/.test(line)) return [];
     const text = listText(line);
-    const range = text.match(/\bPhases\s{1,4}(\d{1,6})\s{0,4}[-–]\s{0,4}(\d{1,6})(?![\w-]|\.\d)/i);
-    const single = range ? null : text.match(/\bPhase\s{1,4}(\d{1,6})(?![\w-]|\.\d)/i);
-    const [first, last] = range ? [range[1], range[2]] : [single?.[1], single?.[1]];
-    const version = first ? listMilestoneHeadings(`## ${text}`)[0]?.version : undefined;
-    return version ? [{ version, first: Number(first), last: Number(last) }] : [];
+    const ranges = phaseList(text);
+    const version = ranges.length > 0 ? listMilestoneHeadings(`## ${text}`)[0]?.version : undefined;
+    return version ? ranges.map(([first, last]) => ({ version, first, last })) : [];
   });
 }
 
