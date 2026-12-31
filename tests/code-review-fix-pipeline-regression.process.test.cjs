@@ -596,7 +596,8 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     const reader2 = names.map((n) =>
       !/disposition skipped \(status: clean\)/.test(verb(n, '---\nstatus: clean\n---\n').record));
     const reader3 = names.map((n) =>
-      /\| CR-01 \| critical \| fixed \|/.test(verb(n, '---\nstatus: issues_found\n---\n\n### CR-01: Boom\n').ledger));
+      // A backup decides only a finding that the current review no longer lists (#7304), so the review lists another.
+      /\| CR-01 \| critical \| fixed \|/.test(verb(n, '---\nstatus: issues_found\n---\n\n### CR-02: Other\n').ledger));
     assert.deepStrictEqual(reader1, expected, 'cleanup fence');
     assert.deepStrictEqual(reader2, expected, 'disposition: a backup makes a clean review worth reconciling');
     assert.deepStrictEqual(reader3, expected, 'disposition: a backup is read as a fix report');
