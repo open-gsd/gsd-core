@@ -195,6 +195,8 @@ const KEBAB_RE = /^[a-z][a-z0-9-]*$/;
 const VALID_ROLES = new Set(['feature', 'runtime', 'reviewer']);
 const VALID_TIERS = new Set(['core', 'standard', 'full']);
 const VALID_ON_ERROR = new Set(['skip', 'halt']);
+// The shape of steps[].ref.command, as gsd-core/references/loop-hook-dispatch.md names it.
+const REF_COMMAND_RE = /^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$/;
 const RUNTIME_COMPAT_WILDCARD = '*';
 
 // ── ADR-1244 D1: versioned-manifest envelope ─────────────────────────────────
@@ -344,6 +346,40 @@ function validateVersionEnvelope(cap) {
   return errors;
 }
 
+/** #7971: the longest config name in a manifest. The consent text walks each part of a name. */
+const MAX_CONFIG_NAME_CHARS = 256;
+
+/**
+ * #7971: one error for each config name of a manifest that is longer than the limit: a key of the
+ * `config` section, the `activationKey`, a `when` or `pointFrom`, a name in the `configValues` of a
+ * contribution, and each `…Key` field of a lane.
+ */
+function validateConfigNameLengths(cap) {
+  const body = (v) => (typeof v === 'object' && v !== null ? v : {});
+  const named = Object.keys(body(cap.config)).map((key) => ['config key', key]);
+  named.push(['activationKey', cap.activationKey]);
+  for (const list of ['steps', 'contributions', 'gates']) {
+    if (!Array.isArray(cap[list])) continue;
+    cap[list].forEach((entry, i) => {
+      for (const field of ['when', 'pointFrom']) named.push([list + '[' + i + '].' + field, body(entry)[field]]);
+      if (list !== 'contributions') return;
+      for (const [alias, name] of Object.entries(body(body(entry).configValues))) {
+        named.push([list + '[' + i + '].configValues.' + describeKey(alias), name]);
+      }
+    });
+  }
+  const lane = body(cap.reviewer);
+  for (const [prefix, fields] of [['reviewer', lane], ['reviewer.invoke', body(lane.invoke)], ['reviewer.probe', body(lane.probe)]]) {
+    for (const [field, name] of Object.entries(fields)) {
+      if (field.endsWith('Key')) named.push([prefix + '.' + describeKey(field), name]);
+    }
+  }
+  return named
+    .filter(([, name]) => typeof name === 'string' && name.length > MAX_CONFIG_NAME_CHARS)
+    .map(([field, name]) => 'capability "' + describeKey(cap.id) + '" ' + field + ' is longer than ' +
+      MAX_CONFIG_NAME_CHARS + ' characters: "' + describeKey(name) + '"');
+}
+
 /**
  * Validate a single capability declaration.
  *
@@ -395,6 +431,7 @@ function validateCapability(cap, folderId) {
 
   // ── Versioned-manifest envelope (ADR-1244 D1) ──────────────────────────────
   errors.push(...validateVersionEnvelope(cap));
+  errors.push(...validateConfigNameLengths(cap));
 
   // ── Role-specific body ────────────────────────────────────────────────────
 
@@ -684,16 +721,21 @@ function validateFeatureBody(cap) {
     }
   }
 
-  // Build the declared skill/agent sets for ref membership checks (used in validateStep).
-  // Only build these if the arrays are valid (already validated above).
+  // Build the declared skill/agent/command-family sets for ref membership checks (used in
+  // validateStep). Only build these if the arrays are valid (already validated above).
   const declaredSkills = Array.isArray(cap.skills) ? new Set(cap.skills.filter((s) => typeof s === 'string')) : null;
   const declaredAgents = Array.isArray(cap.agents) ? new Set(cap.agents.filter((a) => typeof a === 'string')) : null;
+  // `commands` is optional: an absent one declares no family.
+  const commands = cap.commands === undefined ? [] : cap.commands;
+  const declaredCommands = Array.isArray(commands)
+    ? new Set(commands.map((c) => c?.family).filter((f) => typeof f === 'string'))
+    : null;
 
   if (!Array.isArray(cap.steps)) {
     errors.push('steps must be an array');
   } else {
     for (let i = 0; i < cap.steps.length; i++) {
-      errors.push(...validateStep(cap.steps[i], 'steps[' + i + ']', declaredSkills, declaredAgents));
+      errors.push(...validateStep(cap.steps[i], 'steps[' + i + ']', declaredSkills, declaredAgents, declaredCommands));
     }
   }
 
@@ -1098,6 +1140,10 @@ const DENIED_LANE_ENV_KEYS = new Set([
 // (`http://localhost:11434` / `llama3` and friends) existed only inside the bash leg. Once the
 // lane is invoked from data, an unset host with no declared default would POST to a garbage URL.
 const HTTP_ONLY_INVOKE_FIELDS  = ['hostConfigKey', 'defaultHost', 'path', 'modelDiscovery', 'fallbackModel'];
+
+// #7971: a request path is appended to the host and must not change it. The same rule as
+// `isRequestPath` in review-lane-invocation; a parity test holds the two together.
+const REQUEST_PATH_RE = /^\/(?![/\\])/;
 
 // Feature-only fields are as forbidden on a lane-only capability as on a runtime
 // one; a `role: "reviewer"` capability owns no artefacts and wires no loop point.
@@ -2688,6 +2734,8 @@ function validateLaneProbe(ctx, probe) {
     }
     if (typeof probe.path !== 'string' || probe.path.length === 0) {
       errors.push(ctx + ' reviewer.probe.path must be a non-empty string for kind "http-reachable"');
+    } else if (!REQUEST_PATH_RE.test(probe.path)) {
+      errors.push(ctx + ' reviewer.probe.path must start with one "/" that no "/" or "\\" follows');
     }
   } else {
     if (probe.hostConfigKey !== undefined) {
@@ -2897,6 +2945,8 @@ function validateHttpInvoke(ctx, invoke) {
 
   if (typeof invoke.path !== 'string' || invoke.path.length === 0) {
     errors.push(ctx + ' reviewer.invoke.path must be a non-empty string for transport "openai-http" (e.g. "/v1/chat/completions")');
+  } else if (!REQUEST_PATH_RE.test(invoke.path)) {
+    errors.push(ctx + ' reviewer.invoke.path must start with one "/" that no "/" or "\\" follows');
   }
 
   errors.push(...validateEnumField(ctx, 'reviewer.invoke.modelDiscovery', invoke.modelDiscovery, VALID_MODEL_DISCOVERY));
@@ -3027,9 +3077,12 @@ function validateFragment(fragment, prefix) {
  *                                   or null if the skills array was not valid (skip membership check).
  * @param {Set|null} declaredAgents  Set of agent names declared in this capability's agents array,
  *                                   or null if the agents array was not valid (skip membership check).
+ * @param {Set|null} declaredCommands Set of command families declared in this capability's commands
+ *                                   array (empty when absent), or null if `commands` is present and
+ *                                   not an array (skip membership check).
  * @returns {string[]}
  */
-function validateStep(step, prefix, declaredSkills, declaredAgents) {
+function validateStep(step, prefix, declaredSkills, declaredAgents, declaredCommands) {
   const errors = [];
 
   if (!VALID_LOOP_POINTS.has(step.point)) {
@@ -3079,6 +3132,16 @@ function validateStep(step, prefix, declaredSkills, declaredAgents) {
     }
     if (hasCommand && typeof step.ref.command !== 'string') {
       errors.push(prefix + '.ref.command must be a string');
+    } else if (hasCommand && !REF_COMMAND_RE.test(step.ref.command)) {
+      errors.push(
+        prefix + '.ref.command ' + JSON.stringify(step.ref.command) + ' must match ' + String(REF_COMMAND_RE),
+      );
+    } else if (hasCommand && declaredCommands !== null && !declaredCommands.has(step.ref.command.split(' ')[0])) {
+      // #7971: a step names only a command of its own capability.
+      errors.push(
+        prefix + '.ref.command "' + step.ref.command + '" is not declared in this capability\'s commands: [' +
+        [...declaredCommands].join(', ') + ']',
+      );
     }
   }
 
@@ -4132,6 +4195,8 @@ module.exports = {
   VALID_EVIDENCE_CLASSES,
   VALID_LANE_HANDLERS,
   KNOWN_REVIEWER_FIELDS,
+  KNOWN_PROBE_FIELDS,
+  HTTP_ONLY_INVOKE_FIELDS,
   KNOWN_HOST_BEHAVIORS,
   DEPRECATED_HOST_BEHAVIORS,
   MAX_REPORTED_UNKNOWN_KEYS,

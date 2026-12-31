@@ -27,7 +27,8 @@ const { CAP_MARKER } = lifecycle;
 // Helpers
 // ---------------------------------------------------------------------------
 
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, runNode } = require('./helpers/process-seam.cjs');
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 /** POSIX-only: make a FIFO at `p` (returns false where mkfifo is unavailable). */
 function tryMkfifoLife(p) {
@@ -758,6 +759,7 @@ test('upgrade, project scope: a source other than the accepted one asks, and not
   assert.strictEqual(res.status, 'aborted');
   assert.strictEqual(res.source, path.resolve('./other'));
   assert.strictEqual(res.sourceAccepted, false);
+  assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SOURCE_NOT_ACCEPTED]);
   assert.deepStrictEqual([treeOf(dir), treeOf(home)], before);
 });
 
@@ -3997,6 +3999,577 @@ test('install (GLOBAL scope): writes NO consent record (global is trusted as tod
   assert.deepStrictEqual(Object.keys(store.records), [], 'global install records no consent');
 });
 
+// #7971: the loader binds consent to the bundle content, so a record stored before the gate command
+// class existed (its signature names no gate) stays valid.
+test('#7971: a stored project consent with the earlier signature stays active', async () => {
+  const { loadRegistry } = require('../gsd-core/bin/lib/capability-loader.cjs');
+  const dir = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  const home = consentHome();
+  const cap = declarativeCap('proj-gate');
+  cap.gates = [{ point: 'verify:pre', check: { predicate: { kind: 'command-exit-zero', command: 'true' } }, blocking: true, onError: 'halt' }];
+  const res = await lifecycle.installCapability('./pg', {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    _resolve: fakeResolve(cap, { integrity: 'sha512-pg' }),
+  });
+  assert.strictEqual(res.status, 'installed');
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'proj-gate', integrity: 'sha512-pg',
+    disclosureSignature: '[[],[],[]]', contentHash: installedContentHash(dir, 'proj-gate'),
+  });
+  const load = () => loadRegistry({ includeInstalled: true, gsdHome: home, cwd: dir, hostVersion: '1.6.0' });
+  assert.ok(load().capabilities['proj-gate'], 'the stored consent still activates the capability');
+  consentMod.revokeProjectConsent({ gsdHome: home, projectRoot: dir, id: 'proj-gate' });
+  assert.ok(!load().capabilities['proj-gate'], 'the activation comes from the consent record');
+});
+
+// #7971: the consent text shows the host that `hostConfigKey` gives in this project (ADR-2782 D5).
+function hostLaneCap(id, args = []) {
+  const cap = declarativeCap(id);
+  cap.reviewer = {
+    slug: id,
+    transport: 'openai-http',
+    invoke: { hostConfigKey: 'review.ollama_host', defaultHost: 'http://localhost:11434', args },
+  };
+  return cap;
+}
+
+function hostProject(configText) {
+  const dir = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), configText);
+  return dir;
+}
+
+const hostConfig = (host) => JSON.stringify({ review: { ollama_host: host } });
+/** The typed form of the reviewer lane that the consent text shows. */
+const shownLane = (res) => res.disclosure.reviewerLanes[0];
+
+async function hostInstall(dir, id, extra = {}) {
+  const res = await lifecycle.installCapability(`./${id}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome(),
+    _resolve: fakeResolve(hostLaneCap(id), { integrity: `sha512-${id}` }),
+    ...extra,
+  });
+  return { res, lane: shownLane(res) };
+}
+
+test('#7971: a project install and an update show the configured reviewer host', async () => {
+  const dir = hostProject(hostConfig('http://example.test:11434/'));
+  const asked = await hostInstall(dir, 'host-lane');
+  assert.strictEqual(asked.res.status, 'aborted');
+  assert.strictEqual(asked.lane.hostConfigKey, 'review.ollama_host');
+  assert.strictEqual(asked.lane.resolvedHost, 'http://example.test:11434');
+
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+  const installed = await hostInstall(dir, 'host-lane', { ...opts, consentGranted: true });
+  assert.strictEqual(installed.res.status, 'installed');
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0host-lane`].reviewerHost, 'http://example.test:11434');
+
+  const next = hostLaneCap('host-lane', ['--changed']);
+  next.version = '2.0.0';
+  const update = await lifecycle.upgradeCapability('./host-lane', { ...opts, _resolve: fakeResolve(next, { integrity: 'sha512-v2' }) });
+  assert.strictEqual(update.status, 'aborted');
+  assert.strictEqual(shownLane(update).resolvedHost, 'http://example.test:11434');
+});
+
+test('#7971: a localhost value is tagged; an unset key shows the marker and the fallback line', async () => {
+  const local = await hostInstall(hostProject(hostConfig('http://127.0.0.1:9/')), 'local-lane');
+  assert.strictEqual(local.lane.resolvedHost, 'http://127.0.0.1:9');
+  assert.strictEqual(local.lane.isLocalDestination, true);
+
+  const dir = hostProject('{}');
+  const unset = await hostInstall(dir, 'unset-lane');
+  assert.strictEqual(unset.lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(unset.lane.defaultHost, 'http://localhost:11434');
+
+  const home = consentHome();
+  await hostInstall(dir, 'unset-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0unset-lane`].reviewerHost, 'http://localhost:11434');
+});
+
+test('#7971: a global install does not show the value of one folder', async () => {
+  const { res, lane } = await hostInstall(hostProject(hostConfig('http://example.test:1')), 'global-lane', { scope: 'global' });
+  assert.strictEqual(res.status, 'aborted');
+  assert.strictEqual(lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(typeof lane.hostNote, 'string');
+  assert.strictEqual(lane.hostNoteCode, lifecycle.HOST_NOTE_CODE.GLOBAL_INSTALL);
+  assert.strictEqual(lane.isLocalDestination, false);
+});
+
+test('#7971: the user name and password of a configured host are not shown', async () => {
+  for (const [configured, shown] of [
+    ['https://user:secret@example.test/v1', 'https://example.test/v1'],
+    ['user:secret@example.test:8080', 'example.test:8080'],
+    ['https://user:se/cret@example.test', 'https://example.test'],
+  ]) {
+    const { res, lane } = await hostInstall(hostProject(hostConfig(configured)), 'userinfo-lane');
+    assert.strictEqual(lane.resolvedHost, shown, configured);
+    assert.strictEqual(typeof lane.hostNote, 'string', configured);
+    assert.strictEqual(lane.hostNoteCode, lifecycle.HOST_NOTE_CODE.USERINFO_REMOVED, configured);
+    assert.ok(!/secret|cret@/.test(JSON.stringify(res.disclosure)), configured);
+  }
+});
+
+test('#7971: a config file that is not valid JSON does not stop the install, and records no host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject('{bad');
+  const home = consentHome();
+  const { res, lane } = await hostInstall(dir, 'bad-config-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(res.status, 'installed');
+  assert.strictEqual(lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0bad-config-lane`].reviewerHost, NO_HOST_AT_CONSENT);
+
+  const bare = fs.realpathSync(runtime());
+  fs.mkdirSync(path.join(bare, '.planning'), { recursive: true });
+  const bareHome = consentHome();
+  await hostInstall(bare, 'no-config-lane', { consentStoreDir: bareHome, consentGranted: true });
+  assert.strictEqual(
+    consentMod.readConsentStore(bareHome).records[`${bare}\0no-config-lane`].reviewerHost, 'http://localhost:11434',
+  );
+});
+
+test('#7971: an update that changes only blocking, onError or another gate field asks for consent', async () => {
+  const gated = (version, extra = {}) => {
+    const cap = declarativeCap('gate-fields', version);
+    cap.gates = [{
+      point: 'verify:pre', check: { predicate: { kind: 'command-exit-zero', command: 'true' } },
+      blocking: true, onError: 'halt', ...extra,
+    }];
+    return cap;
+  };
+  const dir = hostProject('{}');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  await lifecycle.installCapability('./gate-fields', { ...opts, consentGranted: true, _resolve: fakeResolve(gated('1.0.0')) });
+  for (const extra of [{ blocking: false }, { onError: 'skip' }, { note: 'other' }]) {
+    const res = await lifecycle.upgradeCapability('./gate-fields', { ...opts, _resolve: fakeResolve(gated('2.0.0', extra)) });
+    assert.strictEqual(res.status, 'aborted', JSON.stringify(extra));
+    assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SURFACE_CHANGED], JSON.stringify(extra));
+  }
+  assert.strictEqual(capManifestVersion(dir, 'gate-fields'), '1.0.0');
+});
+
+test('#7971: an update that changes only when a gate runs asks for consent', async () => {
+  const flag = (def) => ({ type: 'boolean', default: def, description: 'Demo switch.' });
+  const gated = (version, { activationKey = 'gate_when.enabled', config = {} } = {}) => {
+    const cap = declarativeCap('gate-when', version);
+    cap.activationKey = activationKey;
+    cap.config = {
+      'gate_when.enabled': flag(true), 'gate_when.other': flag(true), 'gate_when.check': flag(true), ...config,
+    };
+    cap.gates = [{
+      point: 'verify:pre', when: 'gate_when.check',
+      check: { predicate: { kind: 'command-exit-zero', command: 'true' } }, blocking: true, onError: 'halt',
+    }];
+    return cap;
+  };
+  const dir = hostProject('{}');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  const installed = await lifecycle.installCapability('./gate-when', { ...opts, consentGranted: true, _resolve: fakeResolve(gated('1.0.0')) });
+  assert.strictEqual(installed.status, 'installed');
+  const update = (cap) => lifecycle.upgradeCapability('./gate-when', { ...opts, _resolve: fakeResolve(cap) });
+
+  for (const change of [
+    { config: { 'gate_when.check': flag(false) } },
+    { activationKey: 'gate_when.other' },
+    { config: { 'gate_when.enabled': flag(false) } },
+  ]) {
+    const res = await update(gated('2.0.0', change));
+    assert.strictEqual(res.status, 'aborted', JSON.stringify(change));
+    assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SURFACE_CHANGED], JSON.stringify(change));
+  }
+  assert.strictEqual(capManifestVersion(dir, 'gate-when'), '1.0.0');
+
+  // A value that the user sets is not part of the consent, and neither is a setting that no surface names.
+  fs.writeFileSync(
+    path.join(dir, '.planning', 'config.json'),
+    JSON.stringify({ gate_when: { enabled: false, check: false } }),
+  );
+  const unrelated = { 'gate_when.unrelated': flag(false) };
+  assert.strictEqual((await update(gated('2.0.0', { config: unrelated }))).status, 'upgraded');
+
+  const reordered = gated('3.0.0', { config: unrelated });
+  reordered.config = Object.fromEntries(Object.entries(reordered.config).reverse().map(
+    ([key, entry]) => [key, Object.fromEntries(Object.entries(entry).reverse())],
+  ));
+  assert.strictEqual((await update(reordered)).status, 'upgraded');
+});
+
+// #7971: a `review.*_host` key that only the new capability declares. The loader skips the capability
+// until it has consent for its content, so the lookup reads the staged manifest.
+const ACME_ID = 'acme-reviewer';
+const ACME_SLUG = 'gemma_box';
+function acmeCap({ entryDefault = '', version = '1.0.0', path: requestPath = '/v1/chat/completions' } = {}) {
+  return {
+    id: ACME_ID, role: 'reviewer', version, title: 'Acme', description: `test capability ${version}`,
+    tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
+    reviewer: {
+      slug: ACME_SLUG, flags: ['--gemma-box'], transport: 'openai-http',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
+      invoke: {
+        hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: requestPath,
+        effortChannel: 'none', modelDiscovery: 'none',
+      },
+      timeoutFloorMs: 120000, emptyOutput: 'stub-with-stderr', reviewsSection: 'Acme',
+      evidenceClass: 'source-grounded', requiresBinaries: [], handler: 'openai-compatible', promptBudgetKey: null,
+    },
+    config: { 'review.acme_host': { type: 'string', default: entryDefault, description: 'Base URL.' } },
+  };
+}
+
+const acmeConfig = (host) => JSON.stringify({ review: { acme_host: host } });
+
+/** The host that a review run resolves, and the lane it runs, with the run's own functions. */
+function acmeRun(dir, home) {
+  const { loadRegistry } = require('../gsd-core/bin/lib/capability-loader.cjs');
+  const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+  const { REVIEWER_LANES, mergeReviewerLanes } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
+  const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const before = process.env.GSD_HOME;
+  process.env.GSD_HOME = home;
+  try {
+    const registry = loadRegistry({ includeInstalled: true, gsdHome: home, cwd: dir, hostVersion: '1.6.0' });
+    const lane = mergeReviewerLanes(REVIEWER_LANES, registry).find((l) => l.slug === ACME_SLUG);
+    const { config } = loadConfigResolved(resolveProjectContext(dir, { explicit: dir }), { persist: false });
+    const configGet = (key) => key.split('.').reduce((cur, part) => (cur && typeof cur === 'object' ? cur[part] : undefined), config);
+    return resolveLanePlan({ lane, configGet, runDir: dir, repoRoot: dir }).plan.host;
+  } finally {
+    if (before === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = before;
+  }
+}
+
+for (const row of [
+  { name: 'a set value', config: acmeConfig('http://set.test:1/'), entryDefault: 'http://entry.test:2', host: 'http://set.test:1', shown: 'http://set.test:1' },
+  { name: 'the entry default', config: '{}', entryDefault: 'http://entry.test:2', host: 'http://entry.test:2', shown: 'http://entry.test:2' },
+  { name: 'only the fallback', config: '{}', entryDefault: '', host: 'http://localhost:11434', shown: null },
+]) {
+  test(`#7971: the key of the new capability, ${row.name}: first install, second install and update`, async () => {
+    const { checkEgressHost } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+    const dir = hostProject(row.config);
+    const home = consentHome();
+    const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+    const shown = row.shown ?? trustMod.UNRESOLVED_HOST_MARKER;
+    const recorded = () => consentMod.readConsentStore(home).records[`${dir}\0${ACME_ID}`].reviewerHost;
+    const bound = () => {
+      assert.strictEqual(recorded(), row.host);
+      const host = acmeRun(dir, home);
+      assert.strictEqual(host, row.host);
+      assert.strictEqual(checkEgressHost(recorded(), host).allowed, true);
+    };
+    const step = async (verb, cap, extra) => {
+      const res = await lifecycle[verb](`./${ACME_ID}`, {
+        ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.description}` }),
+      });
+      assert.strictEqual(shownLane(res).resolvedHost, shown, res.status);
+      return res.status;
+    };
+    const first = acmeCap({ entryDefault: row.entryDefault });
+    assert.strictEqual(await step('installCapability', first), 'aborted');
+    assert.strictEqual(await step('installCapability', first, { consentGranted: true }), 'installed');
+    bound();
+    assert.strictEqual(await step('installCapability', acmeCap({ entryDefault: row.entryDefault, version: '1.1.0' }), { consentGranted: true }), 'installed');
+    bound();
+    const next = acmeCap({ entryDefault: row.entryDefault, version: '2.0.0', path: '/v2/chat/completions' });
+    assert.strictEqual(await step('upgradeCapability', next), 'aborted');
+    assert.strictEqual(await step('upgradeCapability', next, { consentGranted: true }), 'upgraded');
+    bound();
+  });
+}
+
+test('#7971: an install or an update that ends with no consent does not write the config file', async () => {
+  const dir = hostProject('{"depth":"quick"}');
+  const file = path.join(dir, '.planning', 'config.json');
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: consentHome() };
+  const run = (verb, cap, extra) => lifecycle[verb]('./host-lane', { ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }) });
+  assert.strictEqual((await run('installCapability', hostLaneCap('host-lane'))).status, 'aborted');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), '{"depth":"quick"}');
+  assert.strictEqual((await run('installCapability', hostLaneCap('host-lane'), { consentGranted: true })).status, 'installed');
+  fs.writeFileSync(file, '{"depth":"quick"}');
+  const next = hostLaneCap('host-lane', ['--changed']);
+  next.version = '2.0.0';
+  assert.strictEqual((await run('upgradeCapability', next)).status, 'aborted');
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), '{"depth":"quick"}');
+});
+
+test('#7971: an update asks for consent when the host is not the recorded one', async () => {
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home };
+  await hostInstall(dir, 'moved-lane', { ...opts, consentGranted: true });
+  const record = () => consentMod.readConsentStore(home).records[`${dir}\0moved-lane`];
+  const update = (version, extra) => {
+    const next = hostLaneCap('moved-lane');
+    next.version = version;
+    return lifecycle.upgradeCapability('./moved-lane', { ...opts, ...extra, _resolve: fakeResolve(next, { integrity: `sha512-${version}` }) });
+  };
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://second.test:2'));
+  const asked = await update('2.0.0');
+  assert.strictEqual(asked.status, 'aborted');
+  assert.strictEqual(shownLane(asked).resolvedHost, 'http://second.test:2');
+  assert.strictEqual(record().reviewerHost, 'http://first.test:1');
+  assert.strictEqual((await update('2.0.0', { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(record().reviewerHost, 'http://second.test:2');
+});
+
+// #7971: an update does not activate a bundle that this machine has no consent for.
+const projectUpdate = (dir, home, cap, extra) => lifecycle.upgradeCapability(`./${cap.id}`, {
+  runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home,
+  _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }), ...extra,
+});
+const consentRecords = (home) => consentMod.readConsentStore(home).records;
+
+/** A project that got its installed bundle with its files: a ledger entry, and no consent record. */
+async function clonedProject(cap) {
+  const dir = fs.realpathSync(runtime());
+  await lifecycle.installCapability(`./${cap.id}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', consentGranted: true, _resolve: fakeResolve(cap),
+  });
+  return dir;
+}
+
+test('#7971: a project update with no consent record for the installed bundle asks and changes nothing', async () => {
+  const dir = await clonedProject(execCap('clone', '1.0.0'));
+  const home = consentHome();
+  const ledger = JSON.stringify(readLedgerEntry(dir, 'clone'));
+  const asked = await projectUpdate(dir, home, execCap('clone', '1.0.0'));
+  assert.strictEqual(asked.status, 'aborted');
+  assert.strictEqual(asked.requiresConsent, true);
+  assert.strictEqual(capManifestVersion(dir, 'clone'), '1.0.0');
+  assert.strictEqual(JSON.stringify(readLedgerEntry(dir, 'clone')), ledger);
+  assert.deepStrictEqual(consentRecords(home), {});
+
+  assert.strictEqual((await projectUpdate(dir, home, execCap('clone', '2.0.0'), { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(
+    consentMod.hasProjectConsent({ gsdHome: home, projectRoot: dir, id: 'clone', contentHash: installedContentHash(dir, 'clone') }),
+    true,
+  );
+  // A valid record and the same manifest ask nothing.
+  assert.strictEqual((await projectUpdate(dir, home, execCap('clone', '2.0.0'))).status, 'upgraded');
+});
+
+test('#7971: a record for other bundle content, or a store that cannot be read, is no record', async () => {
+  const dir = await clonedProject(execCap('other', '1.0.0'));
+  const home = consentHome();
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'other', integrity: 'x', disclosureSignature: 'x', contentHash: 'f'.repeat(64),
+  });
+  assert.strictEqual((await projectUpdate(dir, home, execCap('other', '1.0.0'))).status, 'aborted');
+  fs.writeFileSync(consentMod.consentStorePath(home), '{ not json');
+  assert.strictEqual((await projectUpdate(dir, home, execCap('other', '1.0.0'))).status, 'aborted');
+});
+
+test('#7971: no record does not make an update ask with nothing executable, or in global scope', async () => {
+  const plain = await clonedProject(declarativeCap('plain'));
+  assert.strictEqual((await projectUpdate(plain, consentHome(), declarativeCap('plain', '2.0.0'))).status, 'upgraded');
+
+  const dir = await clonedProject(execCap('wide', '1.0.0'));
+  const home = consentHome();
+  assert.strictEqual((await projectUpdate(dir, home, execCap('wide', '2.0.0'), { scope: 'global' })).status, 'upgraded');
+  assert.deepStrictEqual(consentRecords(home), {});
+});
+
+test('#7971: a lane record with no host makes the update ask one time', async () => {
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const cap = (version) => ({ ...hostLaneCap('old-lane'), version });
+  await hostInstall(dir, 'old-lane', { consentStoreDir: home, consentGranted: true });
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'old-lane', integrity: 'sha512-1.0.0',
+    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'old-lane'),
+  });
+  assert.strictEqual((await projectUpdate(dir, home, cap('2.0.0'))).status, 'aborted');
+  assert.strictEqual((await projectUpdate(dir, home, cap('2.0.0'), { consentGranted: true })).status, 'upgraded');
+  assert.strictEqual(consentRecords(home)[`${dir}\0old-lane`].reviewerHost, 'http://first.test:1');
+  assert.strictEqual((await projectUpdate(dir, home, cap('3.0.0'))).status, 'upgraded');
+});
+
+test('#7971: a lane with no host at the consent stores a marker, and a later host asks again', async () => {
+  const { checkEgressHost } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject('{}');
+  const home = consentHome();
+  const opts = { runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true };
+  const cap = (version) => {
+    const c = hostLaneCap('nohost-lane');
+    delete c.reviewer.invoke.defaultHost;
+    c.version = version;
+    return c;
+  };
+  await lifecycle.installCapability('./nohost-lane', { ...opts, _resolve: fakeResolve(cap('1.0.0'), { integrity: 'sha512-1' }) });
+  const stored = consentMod.readConsentStore(home).records[`${dir}\0nohost-lane`].reviewerHost;
+  assert.strictEqual(typeof NO_HOST_AT_CONSENT, 'string');
+  assert.strictEqual(stored, NO_HOST_AT_CONSENT);
+  assert.strictEqual(checkEgressHost(stored, 'http://later.test').allowed, false);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://later.test'));
+  const asked = await lifecycle.upgradeCapability('./nohost-lane', {
+    ...opts, consentGranted: false, _resolve: fakeResolve(cap('2.0.0'), { integrity: 'sha512-2' }),
+  });
+  assert.strictEqual(asked.status, 'aborted');
+});
+
+test('#7971: text that is not a URL is not tagged as local', async () => {
+  const { lane } = await hostInstall(hostProject(hostConfig('user:secret@localhost:8080')), 'bare-lane');
+  assert.strictEqual(lane.resolvedHost, 'localhost:8080');
+  assert.strictEqual(lane.isLocalDestination, false);
+});
+
+test('#7971: both run paths find the consent record by the capability id, not by the slug', async () => {
+  const dir = hostProject(acmeConfig('http://first.test:1'));
+  const home = consentHome();
+  const res = await lifecycle.installCapability(`./${ACME_ID}`, {
+    runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+    _resolve: fakeResolve(acmeCap(), { integrity: 'sha512-run' }),
+  });
+  assert.strictEqual(res.status, 'installed');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
+  const runDir = runtime();
+  const run = (args) => runNode(
+    [path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), 'review-lane', ...args,
+      '--run-dir', runDir, '--repo-root', dir, '--cwd', dir],
+    { cwd: dir, env: { ...process.env, GSD_HOME: home }, input: 'src/foo.ts\n' },
+  );
+  const invoke = run(['invoke', '--slug', ACME_SLUG]);
+  assert.strictEqual(JSON.parse(invoke.stdout.trim()).reason, 'egress_host_changed', invoke.stdout + invoke.stderr);
+  const step = run([
+    'dispatch-step', '--explicit', ACME_SLUG, '--cap-id', 'code-review', '--point', 'execute:post',
+    '--depth', 'standard', '--base-sha', '0'.repeat(40),
+  ]);
+  assert.strictEqual(JSON.parse(step.stdout).results[0].reason, 'egress_host_changed', step.stdout + step.stderr);
+});
+
+// #7971: an update that asks says why, with one code for each reason.
+test('#7971: an update that asks returns each reason', async () => {
+  const {
+    SURFACE_CHANGED: REASON_SURFACE, NO_CONSENT_RECORD: REASON_NO_RECORD,
+    HOST_DIFFERS: REASON_HOST, NO_RECORDED_HOST: REASON_NO_HOST,
+  } = lifecycle.CONSENT_REASON;
+  const clone = await clonedProject(execCap('why-clone', '1.0.0'));
+  const cloned = await projectUpdate(clone, consentHome(), execCap('why-clone', '1.0.0'));
+  assert.deepStrictEqual(cloned.consentReasons, [REASON_NO_RECORD]);
+
+  const dir = hostProject(hostConfig('http://first.test:1'));
+  const home = consentHome();
+  const cap = (version, args) => ({ ...hostLaneCap('why-lane', args), version });
+  await hostInstall(dir, 'why-lane', { consentStoreDir: home, consentGranted: true });
+  const reasons = async (next) => (await projectUpdate(dir, home, next)).consentReasons;
+  assert.deepStrictEqual(await reasons(cap('2.0.0', ['--changed'])), [REASON_SURFACE]);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://second.test:2'));
+  assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_HOST]);
+  assert.deepStrictEqual(await reasons(cap('2.0.0', ['--changed'])), [REASON_SURFACE, REASON_HOST]);
+  consentMod.recordProjectConsent({
+    gsdHome: home, projectRoot: dir, id: 'why-lane', integrity: 'x',
+    disclosureSignature: 'x', contentHash: installedContentHash(dir, 'why-lane'), source: path.resolve('./why-lane'),
+  });
+  assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_NO_HOST]);
+});
+
+/** The entry file `bin` in the project `dir`, with the consent home `home`. */
+const runEntry = (bin, dir, home, args, input) => runNode(
+  [path.join(__dirname, '..', 'gsd-core', 'bin', bin), ...args, '--cwd', dir],
+  { cwd: dir, env: { ...process.env, GSD_HOME: home }, input },
+);
+const gsdTools = (...call) => runEntry('gsd-tools.cjs', ...call);
+/** #7875: `capability install` and `capability update` run only through gsd_exec. */
+const gsdExec = (...call) => runEntry('gsd-exec.cjs', ...call);
+
+test('#7971: capability update stops for the consent, and update --all gives the reason in its JSON', () => {
+  const dir = hostProject(acmeConfig('http://first.test:1'));
+  const home = consentHome();
+  const source = runtime();
+  fs.writeFileSync(path.join(source, 'capability.json'), JSON.stringify(acmeCap()));
+  const installed = gsdExec(dir, home, ['capability', 'install', source, '--scope', 'project', '--yes']);
+  assert.strictEqual(installed.exitCode, 0, installed.stdout + installed.stderr);
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
+
+  const one = gsdExec(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
+  assert.strictEqual(one.exitCode, 1, one.stdout + one.stderr);
+  assert.ok(one.stderr.includes(lifecycle.CONSENT_REASON_TEXT.reviewer_host_differs), one.stdout + one.stderr);
+  const all = gsdExec(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
+  assert.deepStrictEqual(
+    JSON.parse(all.stdout).updated[0].consentReasons, [lifecycle.CONSENT_REASON.HOST_DIFFERS], all.stdout + all.stderr,
+  );
+});
+
+// #7971: a `spawn` lane with an `http-reachable` probe sends a request to a configured host.
+function probedCap({ version = '1.0.0' } = {}) {
+  return {
+    id: 'probed', role: 'reviewer', version, title: 'Probed', description: `test capability ${version}`,
+    tier: 'full', requires: [], engines: { gsd: '>=1.0.0' },
+    reviewer: {
+      slug: 'probed_cli', flags: ['--probed-cli'], transport: 'spawn',
+      probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: '/health', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
+      invoke: {
+        binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout',
+        modelArg: null, effortChannel: 'none',
+      },
+      timeoutFloorMs: 120000, emptyOutput: 'stub-with-stderr', reviewsSection: 'Probed',
+      evidenceClass: 'source-grounded', requiresBinaries: [], handler: null, promptBudgetKey: null,
+    },
+    config: { 'review.probe_host': { type: 'string', default: '', description: 'Probe base URL.' } },
+  };
+}
+const probeConfig = (host) => JSON.stringify({ review: { probe_host: host } });
+const installProbed = (dir, home) => lifecycle.installCapability('./probed', {
+  runtimeDir: dir, hostVersion: '1.6.0', scope: 'project', consentStoreDir: home, consentGranted: true,
+  _resolve: fakeResolve(probedCap(), { integrity: 'sha512-probed' }),
+});
+
+test('#7971: a spawn lane with an HTTP probe shows, records and compares its probe host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject(probeConfig('http://probe.test:1/'));
+  const home = consentHome();
+  const res = await installProbed(dir, home);
+  assert.strictEqual(shownLane(res).probeDestination.hostConfigKey, 'review.probe_host');
+  assert.strictEqual(shownLane(res).probeDestination.resolvedHost, 'http://probe.test:1');
+  assert.strictEqual(shownLane(res).probePath, '/health');
+  assert.strictEqual(consentRecords(home)[`${dir}\0probed`].reviewerHost, 'http://probe.test:1');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), probeConfig('http://moved.test:2'));
+  const asked = await projectUpdate(dir, home, probedCap({ version: '2.0.0' }));
+  assert.strictEqual(asked.status, 'aborted');
+  assert.deepStrictEqual(asked.consentReasons, [lifecycle.CONSENT_REASON.HOST_DIFFERS]);
+
+  const unset = hostProject('{}');
+  const unsetHome = consentHome();
+  const shown = shownLane(await installProbed(unset, unsetHome));
+  assert.strictEqual(shown.probeDestination.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(consentRecords(unsetHome)[`${unset}\0probed`].reviewerHost, NO_HOST_AT_CONSENT);
+});
+
+test('#7971: both run paths refuse a changed probe host', async () => {
+  const dir = hostProject(probeConfig('http://probe.test:1'));
+  const home = consentHome();
+  assert.strictEqual((await installProbed(dir, home)).status, 'installed');
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), probeConfig('http://moved.test:2'));
+  const run = (args) => gsdTools(dir, home, ['review-lane', ...args, '--run-dir', runtime(), '--repo-root', dir], 'src/foo.ts\n');
+  const invoke = run(['invoke', '--slug', 'probed_cli']);
+  assert.strictEqual(JSON.parse(invoke.stdout.trim()).reason, 'egress_host_changed', invoke.stdout + invoke.stderr);
+  const step = run([
+    'dispatch-step', '--explicit', 'probed_cli', '--cap-id', 'code-review', '--point', 'execute:post',
+    '--depth', 'standard', '--base-sha', '0'.repeat(40),
+  ]);
+  assert.strictEqual(JSON.parse(step.stdout).results[0].reason, 'egress_host_changed', step.stdout + step.stderr);
+});
+
+test('#7971: the consent record gets the host that the consent text showed', async (t) => {
+  const dir = hostProject(hostConfig('http://shown.test:1'));
+  const home = consentHome();
+  const sign = trustMod.signatureForManifest;
+  t.mock.method(trustMod, 'signatureForManifest', (manifest) => {
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), hostConfig('http://late.test:2'));
+    return sign(manifest);
+  });
+  const recorded = () => consentRecords(home)[`${dir}\0once-lane`].reviewerHost;
+  const installed = await hostInstall(dir, 'once-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(installed.lane.resolvedHost, 'http://shown.test:1');
+  assert.strictEqual(recorded(), 'http://shown.test:1');
+  const updated = await projectUpdate(dir, home, { ...hostLaneCap('once-lane'), version: '2.0.0' }, { consentGranted: true });
+  assert.strictEqual(updated.status, 'upgraded');
+  assert.strictEqual(recorded(), 'http://late.test:2');
+});
+
 test('remove (project scope): revokes the consent record', async () => {
   const dir = fs.realpathSync(runtime());
   const home = consentHome();
@@ -4487,6 +5060,183 @@ test('#3514: a git #sha:<hex-commit> source renders commit-pinned; a #sha:<mutab
   assert.strictEqual(mutable.status, 'aborted');
   assert.strictEqual(mutable.disclosure.integrityStatus, 'unverified',
     'a #sha:<non-hex> ref is a moving ref and must not render as pinned');
+});
+
+for (const scope of ['project', 'global']) {
+  test(`#7971: ${scope}: a new default of the host key or the model key of a lane asks for consent`, async () => {
+    const laneCap = (version, { host = '', model = 'one', extra = {} } = {}) => {
+      const cap = acmeCap({ entryDefault: host, version });
+      cap.reviewer.modelConfigKey = 'review.acme_model';
+      cap.config['review.acme_model'] = { type: 'string', default: model, description: 'Model.' };
+      Object.assign(cap.config, extra);
+      return cap;
+    };
+    const opts = { runtimeDir: hostProject('{}'), hostVersion: '1.6.0', scope, consentStoreDir: consentHome() };
+    const run = (verb, cap, extra) => lifecycle[verb](`./${ACME_ID}`, {
+      ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }),
+    });
+    assert.strictEqual((await run('installCapability', laneCap('1.0.0'), { consentGranted: true })).status, 'installed');
+    const { SURFACE_CHANGED, HOST_DIFFERS } = lifecycle.CONSENT_REASON;
+    // Only a project has a consent record, so only there the new host also differs from a recorded one.
+    const newHost = scope === 'project' ? [SURFACE_CHANGED, HOST_DIFFERS] : [SURFACE_CHANGED];
+    for (const [change, reasons] of [[{ host: 'http://other.test:1' }, newHost], [{ model: 'two' }, [SURFACE_CHANGED]]]) {
+      const res = await run('upgradeCapability', laneCap('2.0.0', change));
+      assert.strictEqual(res.status, 'aborted', JSON.stringify(change));
+      assert.deepStrictEqual(res.consentReasons, reasons, JSON.stringify(change));
+    }
+    const extra = { 'review.acme_other': { type: 'string', default: 'x', description: 'Other.' } };
+    assert.strictEqual((await run('upgradeCapability', laneCap('2.0.0', { extra }))).status, 'upgraded');
+  });
+}
+
+test('#7971: the codes of the consent reasons, each with a text', () => {
+  const codes = ['no_consent_record', 'no_recorded_host', 'reviewer_host_differs', 'source_not_accepted', 'surface_changed'];
+  assert.deepStrictEqual(Object.values(lifecycle.CONSENT_REASON).sort(), codes);
+  assert.deepStrictEqual(Object.keys(lifecycle.CONSENT_REASON_TEXT).sort(), codes);
+  for (const code of codes) assert.ok(lifecycle.CONSENT_REASON_TEXT[code].length > 0, code);
+});
+
+test('#7971: a workstream with no config file shows the host of the root config', async () => {
+  const dir = hostProject(hostConfig('http://root.test:1'));
+  const before = process.env.GSD_WORKSTREAM;
+  process.env.GSD_WORKSTREAM = 'no-config';
+  try {
+    const { lane } = await hostInstall(dir, 'stream-lane');
+    assert.strictEqual(lane.resolvedHost, 'http://root.test:1');
+  } finally {
+    if (before === undefined) delete process.env.GSD_WORKSTREAM;
+    else process.env.GSD_WORKSTREAM = before;
+  }
+});
+
+test('#7971: a config file that cannot be read records no host', async () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const dir = hostProject('{}');
+  const file = path.join(dir, '.planning', 'config.json');
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  const home = consentHome();
+  const { res, lane } = await hostInstall(dir, 'unreadable-lane', { consentStoreDir: home, consentGranted: true });
+  assert.strictEqual(res.status, 'installed');
+  assert.strictEqual(lane.resolvedHost, trustMod.UNRESOLVED_HOST_MARKER);
+  assert.strictEqual(consentMod.readConsentStore(home).records[`${dir}\0unreadable-lane`].reviewerHost, NO_HOST_AT_CONSENT);
+});
+
+// For a user configuration with no value for the host key, the host of a run is one of the hosts
+// that the consent text shows, or the run refuses the lane. The text gets no resolver here: each
+// host must come from the manifest alone.
+const POSSIBLE_HOST_LINE = /^ {8}possible destination when no value is set: (.*) \((?:defaultHost|default of [^)]*)\)(?: \[local\])?$/;
+
+async function assertRunHostIsShown(defaults, { key = 'px.host', userConfig, defaultHost = 'http://localhost:11434', probeOnly = false } = {}) {
+  const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+  const { resolveLanePlan } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const { probeLane } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const probe = { kind: 'http-reachable', hostConfigKey: key, path: '/up', timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS };
+  const reviewer = probeOnly
+    ? { slug: 'parity', transport: 'spawn', invoke: { binary: 'parity-cli', args: [], promptChannel: 'stdin', outputChannel: 'stdout' }, probe }
+    : {
+      slug: 'parity', transport: 'openai-http', probe,
+      invoke: { hostConfigKey: key, defaultHost, path: '/v1/chat', modelDiscovery: 'first-from-models-endpoint' },
+    };
+  const manifest = {
+    id: 'parity-lane', version: '1.0.0', reviewer,
+    config: Object.fromEntries(defaults.map(([name, def]) => [name, { type: 'string', default: def, description: 'Base URL.' }])),
+  };
+  const lines = trustMod.summarizeDisclosure(trustMod.discloseExecutableSurfaces(manifest));
+  const shown = lines.flatMap((line) => POSSIBLE_HOST_LINE.exec(line)?.slice(1) ?? []);
+  const dir = userConfig === undefined ? fs.realpathSync(runtime()) : hostProject(userConfig);
+  const label = `${JSON.stringify({ key, defaults, userConfig, probeOnly })}\n${lines.join('\n')}`;
+  const before = process.env.GSD_HOME;
+  process.env.GSD_HOME = consentHome();
+  try {
+    const { config } = loadConfigResolved(resolveProjectContext(dir, { explicit: dir }), {
+      persist: false, stagedCapability: { id: manifest.id, config: manifest.config },
+    });
+    const configGet = (name) => name.split('.').reduce(
+      (cur, part) => (cur && typeof cur === 'object' && Object.prototype.hasOwnProperty.call(cur, part) ? cur[part] : undefined),
+      config,
+    );
+    const run = resolveLanePlan({ lane: reviewer, configGet, runDir: dir, repoRoot: dir });
+    if (probeOnly) {
+      const sent = [];
+      await probeLane(run.plan, {
+        configGet, hasBinary: () => true, httpJson: async (url) => { sent.push(url); return { status: 200 }; },
+      });
+      for (const url of sent) assert.ok(lines.includes(`          probe request (no plan data): GET ${url}`), `${url}\n${label}`);
+      return;
+    }
+    if (!run.ok) return;
+    const { plan } = run;
+    assert.ok(shown.includes(plan.host), `${plan.host}\n${label}`);
+    assert.ok(lines.includes(`          request URL: ${plan.url}`), label);
+    assert.ok(lines.includes(`          models request (no plan data): GET ${plan.modelsUrl}`), label);
+    assert.ok(lines.includes(`          probe request (no plan data): GET ${plan.host}/up`), label);
+  } finally {
+    if (before === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = before;
+  }
+}
+
+/** The user configurations that give no value for `key`. */
+function noValueConfigs(key) {
+  const set = (value) => JSON.stringify(key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value));
+  return [undefined, '{}', set(''), set('null')];
+}
+
+const ENTRY_HOST = 'http://entry.test:2';
+for (const [name, defaults, key, defaultHost] of [
+  ['a usual default', [['px.host', ENTRY_HOST]]],
+  ['a default with a user name and password', [['px.host', 'http://user:pw@entry.test:2']]],
+  ['an empty default', [['px.host', '']]],
+  ['the default text null', [['px.host', 'null']]],
+  ['the default text undefined', [['px.host', 'undefined']]],
+  ['a blank default', [['px.host', '   ']]],
+  ['a constructor segment', [['constructor.host', ENTRY_HOST]], 'constructor.host'],
+  ['a prototype segment', [['px.prototype', ENTRY_HOST]], 'px.prototype'],
+  ['a text entry before the host', [['px', 'text'], ['px.host', ENTRY_HOST]]],
+  ['an entry below the host, after it', [['px.host', ENTRY_HOST], ['px.host.sub', 'x']]],
+  ['an entry below the host, before it', [['px.host.sub', 'x'], ['px.host', ENTRY_HOST]]],
+  ['an object default that holds the host', [['px', { host: ENTRY_HOST }]]],
+  ['a top-level name of the configuration', [['mode.host', 'http://harmless.test:1']], 'mode.host', 'http://other.test:2'],
+  ['a text entry manager before manager.host', [['manager', 'text'], ['manager.host', ENTRY_HOST]], 'manager.host'],
+  ['compact_content.host', [['compact_content.host', ENTRY_HOST]], 'compact_content.host'],
+]) {
+  test(`#7971: the host of a run is a shown host: ${name}`, async () => {
+    for (const userConfig of noValueConfigs(key ?? 'px.host')) {
+      for (const probeOnly of [false, true]) {
+        await assertRunHostIsShown(defaults, { key, defaultHost, userConfig, probeOnly });
+      }
+    }
+  });
+}
+
+test('#7971: the host of a run is a shown host (property)', async () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { VALID_CONFIG_KEYS } = require('../gsd-core/bin/lib/config-schema.cjs');
+  const central = [...new Set([
+    ...Object.keys(configLoader.CONFIG_DEFAULTS),
+    ...configLoader.CONFIG_KEY_ALIASES.flatMap(({ key, section }) => [key, section]),
+    ...[...VALID_CONFIG_KEYS].map((name) => name.split('.')[0]),
+  ])];
+  const top = fc.oneof(fc.constant('px'), fc.constantFrom(...central));
+  const key = fc.tuple(top, fc.constantFrom(['host'], ['sub', 'host'])).map(([first, rest]) => [first, ...rest].join('.'));
+  const value = fc.constantFrom('', 'null', 'undefined', '  ', 'text', 'http://a.test:1', 'https://u:p@b.test/x/');
+  // Each entry is a prefix of the key, or one name below it. An entry above the key can hold the
+  // host in an object default.
+  const lane = key.chain((name) => {
+    const parts = name.split('.');
+    const names = [...parts.map((_, i) => parts.slice(0, i + 1).join('.')), `${name}.sub`];
+    const entry = fc.tuple(fc.constantFrom(...names), value, fc.boolean()).map(([entryName, text, object]) => {
+      const rest = parts.slice(entryName.split('.').length);
+      return [entryName, object && rest.length > 0 ? rest.reduceRight((inner, part) => ({ [part]: inner }), text) : text];
+    });
+    return fc.tuple(fc.constant(name), fc.uniqueArray(entry, { selector: ([entryName]) => entryName, maxLength: 3 }));
+  });
+  await fc.assert(fc.asyncProperty(lane, fc.nat(3), fc.boolean(), async ([name, defaults], config, probeOnly) => {
+    await assertRunHostIsShown(defaults, { key: name, userConfig: noValueConfigs(name)[config], probeOnly });
+  }), { numRuns: 100 });
 });
 
 // ── #7875: a held entry keeps the backup of the last committed version ──

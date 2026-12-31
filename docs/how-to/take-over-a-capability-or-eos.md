@@ -64,7 +64,7 @@ Each item below breaks an existing install if you get it wrong.
 - **Keep the `id`.** Consent is stored per `(realpath(projectRoot), capability id)`. Changing the `id` re-prompts consent in every project that has the capability installed, and orphans the old `gsd_exec capability update <id>` path.
 - **Re-state `integrity`.** The `sha512-<base64>` hash is computed over the published artifact. A rebuild under new ownership produces a new hash, and anyone who pinned with `--integrity` will fail verification until you publish and communicate the new value.
 - **Re-state `provenance`.** `sourceRepo` and `commit` must point at the new repository and the exact commit you published.
-- **Re-consent on executable-surface change.** If the set of hooks, MCP servers, or command modules changes, installers are re-prompted. Keep it identical through the takeover so the handoff itself is not a consent event.
+- **Re-consent on executable-surface change.** If the set of hooks, MCP servers, command modules, reviewer lanes, gate commands, or task content resolvers changes, installers are re-prompted. Keep it identical through the takeover so the handoff itself is not a consent event.
 - **Do not narrow `engines.gsd`.** If you raise the floor, add the corresponding `compatVersions` row so older GSD versions can still resolve a working version.
 - **Make `install` and `uninstall` copy-pasteable against the new repo.** They are exact commands, not descriptions, for capability and reviewer entries.
 - **Do not drop `protocolVersion`** on an EoS entry. It must stay an integer of 1 or greater and must still name the ADR-1239 protocol the integration actually implements.
