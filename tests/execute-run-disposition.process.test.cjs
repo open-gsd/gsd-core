@@ -8,8 +8,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { createTempDir, createTempGitProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { runHook, runNode } = require('./helpers/process-seam.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -229,5 +230,41 @@ describe('#7879: review disposition writes what the old step wrote', { skip: pos
     p.step();
     p.put('01-REVIEW.md', review([], { critical: 0, warning: 0, info: 0, status: 'clean' }));
     assert.match(p.step().stdout, /status clean; reconciling/);
+  });
+});
+
+// The old step committed the ledger in a shell block of its own. The verb does that now.
+describe('#7879 review disposition commits the ledger', () => {
+  /** A git project with `commit_docs` on and one review in a phase folder. */
+  function project(t) {
+    const dir = createTempGitProject('gsd-7879-commit-');
+    t.after(() => cleanup(dir));
+    const phaseDir = path.join(dir, '.planning', 'phases', '01-x');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"commit_docs":true}');
+    fs.writeFileSync(path.join(phaseDir, '01-REVIEW.md'), FIRST);
+    const git = (...args) => String(gitOrThrow(args, { cwd: dir }));
+    return { dir, phaseDir, git };
+  }
+
+  test('with commit_docs on, the ledger alone is committed', (t) => {
+    const p = project(t);
+    assert.equal(runVerb(p, '2026-01-01T00:00:00.000Z').exitCode, 0);
+    assert.equal(p.git('log', '-1', '--format=%s').trim(), 'docs(01): record code review disposition');
+    assert.deepEqual(splitLines(p.git('show', '--name-only', '--format=', 'HEAD')).filter(Boolean),
+      [`.planning/phases/01-x/${LEDGER}`]);
+  });
+
+  test('a commit that fails leaves the record, exits 0 and says so', (t) => {
+    const p = project(t);
+    const head = p.git('rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(p.dir, '.git', 'index.lock'), '');
+    const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', p.phaseDir, '--phase-number', '1'], {
+      cwd: p.dir, env: clockEnv(p.dir, '2026-01-01T00:00:00.000Z'),
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.match(res.stderr, /not committed/);
+    assert.equal(fs.existsSync(path.join(p.phaseDir, LEDGER)), true);
+    assert.equal(p.git('rev-parse', 'HEAD'), head);
   });
 });

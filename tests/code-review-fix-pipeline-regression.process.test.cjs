@@ -27,6 +27,7 @@ const {
   GIT_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
 } = require('./helpers/timeouts.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
+const { runDisposition } = require('./helpers/review-disposition.cjs');
 
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
 // status.showUntrackedFiles), so the stub, the fence and the real CLI see the same git settings.
@@ -560,12 +561,11 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       'a newline in the path: the backup is committed');
   });
 
-  // The three readers of "what is a backup": the cleanup fence, the disposition step's bash loop,
-  // and the disposition step's node `iterOf`. They must classify every name alike.
-  test('T6h — #5506: the three backup readers agree on which names are backups (real bash, node)',
+  // The readers of "what is a backup": the cleanup fence and `review disposition` (#7879), which first decides
+  // whether a clean review has anything to reconcile and then reads the backups. They must classify every name alike.
+  test('T6h — #5506: the cleanup fence and the disposition verb agree on which names are backups (real bash, node)',
     { skip: BASH_SKIP }, (t) => {
     const FIX = 'gsd-core/workflows/code-review-fix.md';
-    const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
     // `iter3` is what auto_iteration_loop writes (`.iter${ITERATION}.md`) at ITERATION=3.
     const stems = ['iter2', 'iter02', 'iter12', 'iter3', 'iter', 'iter2-notes', 'iter2.bak',
       'iterations-notes', 'iter2x.iter3'];
@@ -583,43 +583,24 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       (d) => ['cd "' + d + '"', 'shopt -s nullglob', 'REVIEW_PATH="' + d + '/01-REVIEW.md"',
         'FIX_REPORT_PATH="' + d + '/01-REVIEW-FIX.md"'],
       'echo "${#BACKUP_FILES[@]}"') !== '0');
-    const reader2 = names.map((n) => one(n, span(DISP, '_fix_any=0', 'done'),
-      (d) => ['_pd="' + d + '"', 'PADDED=01'], 'echo "$_fix_any"') !== '0');
-    const nodeReader = span(DISP, 'const FIX_FINAL = process.env.FIX_REPORT_FILE;', 'const iterOf');
-    const node = runBash(
-      ['node -e "const path = require(\'path\');', ...nodeReader,
-        'for (const n of process.argv.slice(1)) console.log(iterOf(n) !== null)" '
-          + names.join(' ')],
-      { stdout: '', rc: 0 },
-      { setE: false, preamble: ['export FIX_REPORT_FILE=/x/01-REVIEW-FIX.md'] });
-    assert.strictEqual(node.status, 0, node.stderr);
-    const reader3 = splitLines(node.stdout).filter(Boolean).map((l) => l === 'true');
-    assert.deepStrictEqual(reader1, expected, 'cleanup fence');
-    assert.deepStrictEqual(reader2, expected, 'disposition bash loop');
-    assert.deepStrictEqual(reader3, expected, 'disposition node iterOf');
-    assert.strictEqual(expected.filter(Boolean).length, 4, 'iter2, iter02, iter12, iter3');
-  });
-
-  // The disposition step's backup loop under zsh, whose default NOMATCH aborts an unmatched glob
-  // with `no matches found`. No backup is the common case: every non---auto run.
-  // Skips where zsh is absent: the lane that provides it is the macOS runner (as for T6g).
-  test('T6j — #5506: the disposition backup loop runs under zsh (real zsh)',
-    { skip: ZSH_SKIP }, (t) => {
-    const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
-    const loop = span(DISP, '_fix_any=0', '[ "$NG_WAS_SET" = true ]').join('\n');
-    // The probe exits with `_fix_any` (0 or 1), or 9 when the caller's NULL_GLOB was not restored.
-    const fixAny = (name) => {
-      const dir = createTempDir('gsd-5506-disp-zsh-');
+    const verb = (name, review) => {
+      const dir = createTempDir('gsd-5506-verb-');
       t.after(() => cleanup(dir));
-      if (name) fs.writeFileSync(path.join(dir, name), 'x');
-      const script = ['set -euo pipefail', '_pd="' + dir + '"', 'PADDED=01', loop,
-        '[[ -o NULL_GLOB ]] && exit 9', 'exit "$_fix_any"'].join('\n');
-      const res = runHook('-c', [script], { interpreter: 'zsh', ...T6_OPTS });
-      return res.exitCode;
+      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), review);
+      fs.writeFileSync(path.join(dir, name), '## Fixed Issues\n\n### CR-01: Boom\n');
+      const res = runDisposition(dir, '1');
+      assert.strictEqual(res.exitCode, 0, res.stderr);
+      const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
+      return { record: res.record, ledger: fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8') : '' };
     };
-    assert.strictEqual(fixAny(null), 0, 'no backup');
-    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2.md'), 1, 'a digit backup');
-    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2-notes.md'), 0, 'a notes-only name');
+    const reader2 = names.map((n) =>
+      !/disposition skipped \(status: clean\)/.test(verb(n, '---\nstatus: clean\n---\n').record));
+    const reader3 = names.map((n) =>
+      /\| CR-01 \| critical \| fixed \|/.test(verb(n, '---\nstatus: issues_found\n---\n\n### CR-01: Boom\n').ledger));
+    assert.deepStrictEqual(reader1, expected, 'cleanup fence');
+    assert.deepStrictEqual(reader2, expected, 'disposition: a backup makes a clean review worth reconciling');
+    assert.deepStrictEqual(reader3, expected, 'disposition: a backup is read as a fix report');
+    assert.strictEqual(expected.filter(Boolean).length, 4, 'iter2, iter02, iter12, iter3');
   });
 
   // The stub is only worth its place if cmdCommit does what it does: run both over the same
