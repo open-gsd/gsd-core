@@ -385,12 +385,15 @@ function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchR
   return malformed ?? { found: false, phase_number: phaseNum };
 }
 
+/** The identity of a phase section. `bracket` is set for a heading with a bracket id, which is a part of the identity. */
+type PhaseSection = { number: string; bracket?: { project: string; milestone: string }; version: string | null; current: boolean };
+
 /**
- * The section that `roadmap get-phase` finds for `phaseNum`: the number that its heading (or table row) gives, its
+ * The section that `roadmap get-phase` finds for `phaseNum`: the id that its heading (or table row) gives, its
  * milestone version (null when not known) and whether it is in the current milestone. Null without a section.
  * Throws when ROADMAP.md is missing or cannot be read.
  */
-function phaseSection(ctx: ProjectContext, phaseNum: string): { number: string; version: string | null; current: boolean } | null {
+function phaseSection(ctx: ProjectContext, phaseNum: string): PhaseSection | null {
   requireProjectContext(ctx, 'phaseSection');
   const raw = fs.readFileSync(planningPaths(ctx).roadmap, 'utf-8');
   const found = lookupRoadmapPhase(ctx, phaseNum);
@@ -398,7 +401,12 @@ function phaseSection(ctx: ProjectContext, phaseNum: string): { number: string; 
   const section = found.section;
   const convention = resolvePhaseIdConvention(ctx);
   const heading = tokenizeHeadings(section)[0]?.text ?? '';
-  const number = heading.match(buildPhaseHeadingRegex('([^\\s:(]+)', convention))?.[1]
+  // The prefix of `buildPhaseHeadingRegex`, capturing the bracket id too.
+  const capturing = convention === 'bracket';
+  const match = heading.match(new RegExp(`^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention, capturing)}([^\\s:(]+)`, 'i'));
+  const [bracketId, headingNumber] = capturing ? [match?.[1], match?.[2]] : [undefined, match?.[1]];
+  const [project, milestone] = bracketId?.split('.') ?? [];
+  const number = headingNumber
     ?? collectTablePhaseRows(raw).find((row) => row.row.trim() === section)?.id
     ?? phaseNum;
   const ranges = currentMilestoneRawRanges(raw, ctx, convention);
@@ -408,7 +416,8 @@ function phaseSection(ctx: ProjectContext, phaseNum: string): { number: string; 
   const headings = tokenizeHeadings(raw);
   const level = headings.find((candidate) => candidate.offset === at)?.level ?? 7;
   const from = headings.filter((candidate) => candidate.offset < at && candidate.level < level).at(-1)?.offset ?? 0;
-  return { number, version: milestoneVersionAtOffset(raw.slice(from), at - from), current };
+  const bracket = project && milestone ? { project, milestone } : undefined;
+  return { number, bracket, version: milestoneVersionAtOffset(raw.slice(from), at - from), current };
 }
 
 function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {

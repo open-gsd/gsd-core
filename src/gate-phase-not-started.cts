@@ -58,7 +58,11 @@ function entriesOf(dir: string): fs.Dirent[] {
   try {
     return fs.readdirSync(dir, { withFileTypes: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return [];
+      // The entry exists, so it is a link that leads nowhere.
+      throw new Error(`${dir} is a link that leads nowhere`, { cause: error });
+    }
     throw new Error(`cannot list ${dir}: ${reasonOf(error)}`, { cause: error });
   }
 }
@@ -74,7 +78,11 @@ function archiveRoots(ctx: ProjectContext, version: string | null): string[] {
   const workstreams = version === null ? names.filter((name) => name.startsWith('ws-')) : [];
   return [
     ...flat.map((name) => path.join(milestones, name)),
-    ...workstreams.map((name) => path.join(milestones, name, 'phases')),
+    // The workstream archive is listed first, so a link that leads nowhere is seen.
+    ...workstreams.map((name) => {
+      entriesOf(path.join(milestones, name));
+      return path.join(milestones, name, 'phases');
+    }),
   ];
 }
 
@@ -87,7 +95,9 @@ function countedFolders(ctx: ProjectContext, typed: string): string[] {
   const matchesIn = (root: string): string[] => {
     const entries = entriesOf(root).filter((entry) => !coreUtils.isRemovalLeftover(entry.name));
     const context = phaseDirectoryContextForRoot(directoryContext, root);
-    const { matches } = lookupPhaseInDir(root, resolvePhaseDirectoryLookup(ctx, id, undefined, context), {
+    const lookup = resolvePhaseDirectoryLookup(ctx, id, undefined, context);
+    // The bracket of the section wins over the current milestone, which the lookup takes by itself.
+    const { matches } = lookupPhaseInDir(root, section?.bracket ? { ...lookup, bracketContext: section.bracket } : lookup, {
       directoryContext: context, candidates: entries.map((entry) => entry.name),
     });
     return matches.map((name) => {
