@@ -122,8 +122,18 @@ fi
 
 2. **Source repos exist and are git repos** — run this once for each repo path. Set `REPO_PATH` to that path, single-quoted, under the same rule as section 2:
 ```bash
+# Drop inherited repo-location vars (set inside git hooks) so git reads REPO_PATH.
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
 # git must answer "inside a work tree, at its top": the output is `true`, then an empty line.
-if [ ! -d "$REPO_PATH/.git" ] || [ "$(git -C "$REPO_PATH" -c safe.bareRepository=explicit rev-parse --is-inside-work-tree --show-prefix 2>/dev/null; echo x)" != "$(printf 'true\n\nx')" ]; then
+# A `.git` folder that is a bare repository has no work tree. For it the output is `false`, then an
+# empty line, git says that it is bare, and it names this `.git` folder.
+ANSWER=$(git -C "$REPO_PATH" -c safe.bareRepository=explicit rev-parse --is-inside-work-tree --show-prefix 2>/dev/null; echo x)
+if [ "$ANSWER" = "$(printf 'false\n\nx')" ] &&
+  [ "$(git -C "$REPO_PATH" -c safe.bareRepository=explicit rev-parse --is-bare-repository 2>/dev/null)" = "true" ] &&
+  [ "$(git -C "$REPO_PATH" -c safe.bareRepository=explicit rev-parse --absolute-git-dir 2>/dev/null)" -ef "$REPO_PATH/.git" ]; then
+  ANSWER=$(printf 'true\n\nx')
+fi
+if [ ! -d "$REPO_PATH/.git" ] || [ "$ANSWER" != "$(printf 'true\n\nx')" ]; then
   echo "Error: Not a git repo: $REPO_PATH"
   exit 1
 fi
@@ -148,24 +158,27 @@ Set `SOURCE_REPO_PATH` and `REPO_NAME` to this repo's values, single-quoted, und
 
 **Worktree strategy:**
 ```bash
-cd "$SOURCE_REPO_PATH"
-git worktree add "$TARGET_PATH/$REPO_NAME" -b "$BRANCH_NAME" 2>&1
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
+git -C "$SOURCE_REPO_PATH" worktree add "$TARGET_PATH/$REPO_NAME" -b "$BRANCH_NAME" 2>&1
 ```
 
 If `git worktree add` fails because the branch already exists, try with a timestamped branch:
 ```bash
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
 TIMESTAMP=$(date +%Y%m%d%H%M%S)
-git worktree add "$TARGET_PATH/$REPO_NAME" -b "${BRANCH_NAME}-${TIMESTAMP}" 2>&1
+git -C "$SOURCE_REPO_PATH" worktree add "$TARGET_PATH/$REPO_NAME" -b "${BRANCH_NAME}-${TIMESTAMP}" 2>&1
 ```
 
 If that also fails, report the error and continue with remaining repos.
 
 **Clone strategy:**
 ```bash
-git clone "$SOURCE_REPO_PATH" "$TARGET_PATH/$REPO_NAME" 2>&1
-cd "$TARGET_PATH/$REPO_NAME"
-git checkout -b "$BRANCH_NAME" 2>&1
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
+git clone "$SOURCE_REPO_PATH" "$TARGET_PATH/$REPO_NAME" 2>&1 &&
+  git -C "$TARGET_PATH/$REPO_NAME" checkout -b "$BRANCH_NAME" 2>&1
 ```
+
+If `git clone` fails, report the error and continue with remaining repos.
 
 Track results: which repos succeeded, which failed, what branch was used.
 

@@ -595,16 +595,15 @@ function emptyScope(unit: ScopeUnit): EvaluationScope {
 // ─── planning.sub_repos (#5867) ───────────────────────────────────────────────
 
 /**
- * The configured `planning.sub_repos` names (a legacy top-level `sub_repos` is honored when the
- * nested key is absent, the order `detectSubRepos` and `loadConfig` apply). Empty when none are
- * configured. Read with the scope-aware config reader (no `loadConfig`: it rewrites config.json and
+ * The configured `planning.sub_repos` names (a legacy top-level `sub_repos` is honored in a file
+ * without the nested key). A workstream file with either spelling wins over the root file, the order
+ * of layers `loadConfig` applies. Empty when none are configured. Read with the scope-aware config reader (no `loadConfig`: it rewrites config.json and
  * spawns git). A blank string is dropped like `detectSubRepos` drops it; any other non-string is
  * `unresolvable`, never silently skipped, because a skipped repo narrows the scope.
  * `tolerant` is for a verb that judges only the folders it uses: no cap, and a non-string names no folder.
  */
 export function readSubRepoNames(ctx: ProjectContext, { tolerant = false }: { tolerant?: boolean } = {}): string[] {
-  const nested = readScopedConfigValue(ctx, ['planning', 'sub_repos']);
-  const raw = nested.present ? nested.value : readScopedConfigValue(ctx, ['sub_repos']).value;
+  const raw = readScopedConfigValue(ctx, ['planning', 'sub_repos'], undefined, [['sub_repos']]).value;
   if (!Array.isArray(raw)) return [];
   // Each repo costs several bounded git spawns; refuse rather than amplify.
   if (!tolerant && raw.length > MAX_SUB_REPOS) throw new ScopeUnreadable('sub-repo-too-many');

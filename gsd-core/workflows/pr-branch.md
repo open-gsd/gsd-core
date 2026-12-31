@@ -235,6 +235,8 @@ if [ -n "$REMOTE_SLUG" ]; then
   # invocations on the same value. Resolve it through symlinks with the SAME realpath
   # containment the seam uses (path.resolve alone would not catch a symlink escape),
   # and run git against the validated absolute path rather than re-concatenating.
+  # Drop inherited repo-location vars (set inside git hooks), so git reads that path.
+  unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
   SUB_REPO_DIR=$(node -e "
     const fs = require('fs'), path = require('path');
     try {

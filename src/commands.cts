@@ -3055,7 +3055,7 @@ function requireOwnSubRepos(repos: string[], cwd: string): void {
   for (const repo of repos) requireOwnRepository(repo, path.join(cwd, repo));
 }
 
-function cmdCommitToSubrepo(ctx: ProjectContext,message: string | undefined, files: string[] | undefined, raw: boolean): void {
+function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdCommitToSubrepo');
   // ADR-4908 §3: `sub_repos` names are relative to the workspace that holds `.planning`.
   const cwd = ctx.projectRoot;
