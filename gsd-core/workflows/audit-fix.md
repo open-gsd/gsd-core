@@ -124,6 +124,7 @@ Agent(
 
 **b. Run tests:**
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no test ran" >&2; exit 1; }
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no test ran" >&2; exit 1; }
 : "${GSD_WS?}"
 AUDIT_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
