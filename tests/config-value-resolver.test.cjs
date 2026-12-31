@@ -621,6 +621,23 @@ describe('Config Value Resolution Module (#5096)', () => {
     assert.deepEqual([...covered].sort(), ['git', 'planning', 'review', 'workflow']);
   });
 
+  test('a blocked workflow section drops the flat security_audit_phase key (#6222)', () => {
+    withLayers((cwd) => {
+      // The global-defaults layer (no .planning/ in the cwd) is where the flat key
+      // is visible: present while workflow is an object, gone once workflow is null.
+      writeLayer(cwd, 'global-defaults', { workflow: {} });
+      assert.equal(
+        Object.hasOwn(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config, 'security_audit_phase'),
+        true
+      );
+      writeLayer(cwd, 'global-defaults', { workflow: null });
+      assert.equal(
+        Object.hasOwn(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config, 'security_audit_phase'),
+        false
+      );
+    });
+  });
+
   test('a blocked review section keeps only its explicit flat field', () => {
     withLayers((cwd) => {
       writeLayer(cwd, 'root', { review: null, max_prompt_tokens: 5000 });

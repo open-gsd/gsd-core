@@ -78,6 +78,42 @@ How the table row gets there: `audit-open` puts statuses and texts through `sani
 Exact per-category bash (including the `@file:` large-payload handling, the `todos` 5-per-scan cap, and the phase-scoped `--archived-milestone` handling) and the exact STATE.md table shape: `gsd-core/workflows/complete-milestone/detail/elaboration.md` § 1.
 </step>
 
+<step name="security_audit_reminder">
+
+**Security-audit reminder (opt-in — `workflow.security_audit_phase`, default `false`).** When the key is `false` this step prints nothing and changes nothing.
+
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+SECURITY_AUDIT_PHASE=$(gsd_run query config-get workflow.security_audit_phase --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+```
+
+If `SECURITY_AUDIT_PHASE` is not `"true"`: skip this step silently — zero output.
+
+If `"true"`: look for evidence that a security audit of the code this milestone ships was performed during the milestone. Look in the milestone's phase artifacts, verification summaries, or notes in the milestone's own planning root. That root is the workstream's planning directory when `--ws` is used. Resolve it with the same scoped lookup the close uses below: `: "${GSD_WS?}"; gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root`. For example, a security-audit report or record can be evidence. Per-phase `secure-phase` verification and code review are NOT a whole-codebase security audit. They do not count as evidence.
+
+**If evidence exists:** note it in one line and continue.
+
+**If no evidence exists:** first look for an installed audit skill or tool (stay tool-agnostic — do not assume a specific one). When there is none, print `no audit tooling available`. Then print this reminder — it is advisory only and NEVER blocks, gates, or delays the close:
+
+```
+⚠ SECURITY AUDIT REMINDER (workflow.security_audit_phase: true)
+
+No security-audit evidence was found for this milestone. Before closing, consider
+running a security audit of the code this milestone ships — using whatever audit
+skill or tooling is installed (e.g. a security-audit skill). If no audit tooling
+is available, report "no audit tooling available" — NEVER fabricate audit results
+or findings. This is a reminder only; the close proceeds either way.
+```
+
+Then continue with the close regardless.
+
+</step>
+
 <step name="verify_readiness">
 
 **Use `init.manager` for canonical readiness check:**
@@ -663,6 +699,7 @@ Milestone completion is successful when:
 - [ ] Pre-close artifact audit run and output shown to user
 - [ ] Deferred items recorded in STATE.md if user acknowledged
 - [ ] Known deferred items count noted in MILESTONES.md entry
+- [ ] Security-audit reminder surfaced when `workflow.security_audit_phase` is true and no audit evidence was found (non-blocking, silent when the key is false)
 
 - [ ] MILESTONES.md entry created with stats and accomplishments
 - [ ] PROJECT.md full evolution review completed (flat mode only; skipped under `--ws`)

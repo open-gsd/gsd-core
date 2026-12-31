@@ -12,7 +12,7 @@ watchdog is the fail-safe exception: `"planner": null` still leaves
 
 An explicit `workflow: null` removes every `workflow.*` default, including research,
 plan-checker, verifier, Nyquist validation, TDD, subagent timeout and the security settings
-`security_enforcement`, `security_asvs_level` and `security_block_on`. Init payloads report
+`security_enforcement`, `security_asvs_level`, `security_block_on` and `security_audit_phase`. Init payloads report
 absent gate flags as `false`. An explicit `review: null`
 removes the prompt-budget default, so reviewer lanes run without default prompt trimming.
 Use an object with explicit settings when those safeguards should remain enabled.
