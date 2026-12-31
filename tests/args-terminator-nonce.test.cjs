@@ -285,25 +285,57 @@ describe('#5637 what an install writes', () => {
     }
   });
 
+  /** Run the `/gsd-surface` re-stage of a global install with its installed modules. */
+  function restage(runtime, root, configDir) {
+    const lib = path.join(configDir, 'gsd-core', 'bin', 'lib');
+    const script = `
+      const s = require(${JSON.stringify(path.join(lib, 'surface.cjs'))});
+      const L = require(${JSON.stringify(path.join(lib, 'runtime-artifact-layout.cjs'))});
+      const P = require(${JSON.stringify(path.join(lib, 'install-profiles.cjs'))});
+      const C = require(${JSON.stringify(path.join(lib, 'clusters.cjs'))});
+      const layout = L.resolveRuntimeArtifactLayout(${JSON.stringify(runtime)}, ${JSON.stringify(configDir)}, 'global');
+      const manifest = P.loadSkillsManifest(${JSON.stringify(path.join(configDir, 'gsd-core', 'commands', 'gsd'))});
+      s.applySurface(${JSON.stringify(configDir)}, layout, manifest, C.CLUSTERS);
+    `;
+    const surfaceRun = runNode(['-e', script], {
+      cwd: root,
+      // `base: {}`: the child had exactly PATH, HOME, USERPROFILE and GSD_HOME before; it does not inherit the rest.
+      env: isolatedEnv({ home: root, path: process.env.PATH, base: {}, override: { GSD_HOME: root } }),
+    });
+    assertSeamExit(assert, surfaceRun, 0);
+  }
+
+  test('/gsd-surface re-stages the Claude debugger agent with the same end word', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global' });
+    try {
+      const agent = path.join(configDir, 'agents', 'gsd-debugger.md');
+      const before = fs.readFileSync(agent, 'utf8');
+      assert.match(before, /^GSD_TERM_END_[0-9a-f]{32}\r?$/m);
+      fs.rmSync(agent);
+      restage('claude', root, configDir);
+      assert.equal(fs.readFileSync(agent, 'utf8'), before);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('a project-local Claude install stamps the debugger agent with the word of its workflows', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'local' });
+    try {
+      const text = fs.readFileSync(path.join(configDir, 'agents', 'gsd-debugger.md'), 'utf8');
+      assert.equal(BARE_RE.test(text), false, 'the agent still has a bare terminator');
+      const nonce = readInstalledNonce(configDir);
+      assert.ok(nonce !== null, 'the workflows must be stamped');
+      assert.match(text, new RegExp(`^GSD_TERM_END_${nonce}\\r?$`, 'm'));
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test('/gsd-surface re-stages commands and skills without dropping the nonce', () => {
     const { root, configDir } = runMinimalInstall({ runtime: 'opencode', scope: 'global' });
     try {
-      const lib = path.join(configDir, 'gsd-core', 'bin', 'lib');
-      const script = `
-        const s = require(${JSON.stringify(path.join(lib, 'surface.cjs'))});
-        const L = require(${JSON.stringify(path.join(lib, 'runtime-artifact-layout.cjs'))});
-        const P = require(${JSON.stringify(path.join(lib, 'install-profiles.cjs'))});
-        const C = require(${JSON.stringify(path.join(lib, 'clusters.cjs'))});
-        const layout = L.resolveRuntimeArtifactLayout('opencode', ${JSON.stringify(configDir)}, 'global');
-        const manifest = P.loadSkillsManifest(${JSON.stringify(path.join(configDir, 'gsd-core', 'commands', 'gsd'))});
-        s.applySurface(${JSON.stringify(configDir)}, layout, manifest, C.CLUSTERS);
-      `;
-      const surfaceRun = runNode(['-e', script], {
-        cwd: root,
-        // `base: {}`: the child had exactly PATH, HOME, USERPROFILE and GSD_HOME before; it does not inherit the rest.
-        env: isolatedEnv({ home: root, path: process.env.PATH, base: {}, override: { GSD_HOME: root } }),
-      });
-      assertSeamExit(assert, surfaceRun, 0);
+      restage('opencode', root, configDir);
       const surfaces = installedMarkdown(configDir).filter(({ rel }) => /(?:^|[\\/])(?:commands|skills)[\\/].*quick-batch/.test(rel));
       assert.ok(surfaces.length > 0);
       for (const { file, rel } of surfaces) {
