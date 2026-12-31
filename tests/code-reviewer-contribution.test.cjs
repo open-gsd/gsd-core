@@ -242,10 +242,13 @@ describe('every reviewer spawn carries the capability review rules (#6915)', { s
       'depth: standard',
       'phase_dir: phase',
       'review_path: phase/01-REVIEW.md',
-      'id_seed: {the id_seed echoed above; omit this line when empty}',
+      // #7878: {id_seed} and {files_note} are answers of review.fix-loop; the table above the prompt says to omit
+      // each of their lines when the answer is empty.
+      'id_seed: {id_seed}',
       'files:',
       '  - a.js',
       '</config>',
+      '{files_note}',
       '<workstream>GSD_WS="{GSD_WS}"</workstream>',
       '',
       'Re-review the phase at standard depth. Write findings to phase/01-REVIEW.md.',

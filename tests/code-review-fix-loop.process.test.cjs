@@ -302,9 +302,11 @@ describe('#7878: the step that the run record keeps', () => {
       const previous = `${f.phase}/02-REVIEW-FIX.previous.md`;
       h.write(f.root, f.paths.fix, 'EARLIER-RUN\n');
       assert.equal(f.fixStart().resumed, undefined, text);
-      h.write(f.root, f.paths.fix, 'THIS-RUN\n');
       const second = f.fixStart();
       assert.deepEqual([...step(second), second.resumed], ['fix', 1, true], text);
+      // A report that is there now is that of this pass, so the fixer has returned and the file stays.
+      h.write(f.root, f.paths.fix, 'THIS-RUN\n');
+      assert.notEqual(f.fixStart().action, 'fix', text);
       assert.equal(h.read(f.root, previous), 'EARLIER-RUN\n', text);
       assert.equal(h.read(f.root, f.paths.fix), 'THIS-RUN\n', text);
     }

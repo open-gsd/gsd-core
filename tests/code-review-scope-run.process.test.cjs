@@ -432,7 +432,7 @@ describe('#7878: review.scope, the folder of a name', () => {
     const run = h.start(app, '2').run;
     const scope = h.verb(app, 'review.scope', run);
     assert.deepEqual(scope.files, [fs.realpathSync.native(path.join(app, 'src', 'new.js'))], messagesOf(scope));
-    const stored = h.ok(app, ['run', 'get', '--run', run]).json.scope.files;
+    const stored = JSON.parse(h.read(app, `.planning/runs/${run}.json`)).state.scope.files;
     assert.deepEqual(stored, ['app/src/new.js']);
   });
 
@@ -446,9 +446,13 @@ describe('#7878: review.scope, the folder of a name', () => {
     h.write(backend, 'src/a.js', 'x\n');
     h.git(backend, 'init', '-q');
     h.commit(backend, 'feat(02-01): work');
+    // The helper makes the current folder the home, and no project is looked for above the home.
+    const home = createTempDir('gsd-7878-home-');
+    t.after(() => cleanup(home));
     for (const [cwd, name] of [[backend, 'src/a.js'], [root, 'backend/src/a.js']]) {
       for (const text of ['2', '2 --files backend/src/a.js']) {
-        const scope = scopeOf(cwd, text);
+        const run = h.ok(cwd, ['run', 'start', 'code-review', '--stdin'], { input: `${text}\n`, home }).json.run;
+        const scope = h.ok(cwd, ['query', 'review.scope', '--run', run], { home }).json;
         assert.ok(scope.files.includes(name), `${cwd} ${text}: ${scope.files.join()}\n${messagesOf(scope)}`);
       }
     }
