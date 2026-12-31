@@ -4319,7 +4319,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const scaffoldOptions = {
             phase: scaffoldParsed.phase,
             name: scaffoldParsed.name,
-          gitkeep: scaffoldParsed.gitkeep,
+            gitkeep: scaffoldParsed.gitkeep,
           };
           commands.cmdScaffold(ctx, scaffoldType, scaffoldOptions, raw);
   }
