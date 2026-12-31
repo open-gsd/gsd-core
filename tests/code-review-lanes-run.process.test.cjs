@@ -22,10 +22,13 @@ describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
   test('lanes asked for without a base are skipped with the warning of today (row 15)', (t) => {
     const { root } = h.project(t, { sources: [], summary: null });
     h.write(root, 'src/a.js', 'x\n');
-    h.commit(root, 'chore: unrelated');
+    // A history with no commit of the phase: only then is there no diff base.
+    h.git(root, 'checkout', '-q', '--orphan', 'unrelated');
+    h.git(root, 'rm', '-r', '-q', '--cached', '.');
+    h.commit(root, 'chore: unrelated', 'src/a.js');
     const env = stubLane(root);
     const { run } = h.start(root, '2 --codex --files src/a.js');
-    h.verb(root, 'review.scope', run);
+    assert.equal(h.verb(root, 'review.scope', run).base, '');
     const res = h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
     assert.ok(res.stderr.includes('external reviewer lane(s) requested (codex) but no diff base could be resolved'), res.stderr);
     assert.ok(!res.stdout.includes('<external_reviewer_evidence>'), res.stdout);
