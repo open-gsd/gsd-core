@@ -508,19 +508,23 @@ function checkShell(source, after = '') {
       };
     }
     // With a saved status the block goes on: the message is printed before a statement can leave it.
-    const saved = form === 'saved' || (!branch && scope.status === 'next' && savesStatus(scope.next));
+    const saved = form === 'saved' ? savedName(handler) : !branch && scope.status === 'next' && statusName(scope.next);
     // For a `$( )` call the statements after the assignment count, not those inside the substitution.
-    return saved ? !shownBeforeLeaving(name ? scope.outerLater : scope.later, shown) : !shown(path(rest));
+    return saved ? !shownBeforeLeaving(name ? scope.outerLater : scope.later, shown, saved) : !shown(path(rest));
   }
 
   /**
    * The one accepted job: `item` keeps `$!`; a later `wait` names that id, or the loop variable over the kept list,
    * with `|| RC=$?`; then `[ "$RC" -eq 0 ] || exit "$RC"`.
    */
-  function awaited(item) {
+  function awaited(item, loop) {
     const keep = item && soleCommand(item);
     if (!keep || !onlyAssignments(keep) || keep.words.length !== 1 || !keep.words[0].value.includes('$!')) return false;
     const id = assignedName(keep.words[0]);
+    // The kept word holds its old value. `P=$!` alone keeps one job: outside a loop, with no other write of P.
+    const { value } = keep.words[0];
+    const appends = value.startsWith(`${id}+=`) || new RegExp(`\\$\\{?${id}(?!\\w)`).test(valueOf(keep.words[0]));
+    if (!appends && (loop || source.match(new RegExp(`(?<![\\w$-])${id}\\+?=`, 'g')).length !== 1)) return false;
     const rest = source.slice(item.end).replace(/(^|[ \t;])#.*$/gm, '$1');
     const named = (name) => `"\\$\\{?${name}\\}?"`;
     const status = '[ \\t]*\\|\\|[ \\t]*([A-Za-z_]\\w*)=\\$\\?[ \\t]*(?=\\n|;|$)';
@@ -535,21 +539,34 @@ function checkShell(source, after = '') {
     return Boolean(out) && !writeOf(name).test(after.slice(0, out.index));
   }
 
-  const savesStatus =(item) => Boolean(savedName(item?.parts[0].pipeline.cmds[0]));
+  const statusName = (item) => savedName(item?.parts[0].pipeline.cmds[0]);
 
-  /** Whether one of `items` prints the message before any of them can leave the block. */
-  function shownBeforeLeaving(items = [], shown) {
+  /**
+   * Whether one of `items` prints the message before any of them can leave the block. A test of the saved status
+   * `rc` counts as `[ "$rc" -ne 0 ]` or `[ "$rc" -eq 0 ]` only, with the print in the branch of a failed call.
+   */
+  function shownBeforeLeaving(items = [], shown, rc) {
     const text = (node) => source.slice(node.start, node.end);
     const list = (body) => (body?.length ? source.slice(body[0].start, body[body.length - 1].end) : '');
+    const tests = new RegExp(`(?:\\[|\\(\\(|\\btest\\b|\\bcase\\b)[^\\n]*(?<![A-Za-z0-9_])${rc}(?![A-Za-z0-9_])`);
+    const exact = `\\[ "?\\$\\{?${rc}\\}?"? -(ne|eq) 0 \\]`;
     for (const item of items) {
       const [first] = item.parts[0].pipeline.cmds;
       if (first.type === 'if') {
-        // A test of the status alone: the branch that a failed call takes must print. Any other `if`: one branch.
         const test = list(first.clauses[0].condition);
         const branches = [list(first.clauses[0].body), list(first.otherwise)];
-        const status = first.clauses.length === 1 && /^\[[^\]&|]* -(ne|eq) 0 \]$/.exec(test)?.[1];
-        if (status ? shown(branches[status === 'ne' ? 0 : 1]) : branches.some(shown)) return true;
-      } else if (shown(text(item)) && !/^\[[^\]]* -eq 0 \][ \t]*&&/.test(text(item))) return true;
+        if (!tests.test(test)) {
+          if (branches.some(shown)) return true;
+        } else if (first.clauses.length === 1) {
+          const status = new RegExp(`^${exact}$`).exec(test)?.[1];
+          if (status && shown(branches[status === 'ne' ? 0 : 1])) return true;
+          // The shape of progress.md: `-ne 0 && <one command>`, and both branches print.
+          if (new RegExp(`^\\[ "\\$${rc}" -ne 0 \\] && [^&|;\\n]+$`).test(test) && branches.every(shown)) return true;
+        }
+      } else if (tests.test(text(item))) {
+        const guard = new RegExp(`^${exact}[ \\t]*(\\|\\||&&)`).exec(text(item));
+        if (guard && (guard[1] === 'eq') === (guard[2] === '||') && shown(text(item))) return true;
+      } else if (shown(text(item))) return true;
       if (/(?:^|[;{&|\n]|\bthen|\belse|\bdo)[ \t]*(?:exit|return|break|continue)(?![\w-])/.test(text(item))) return false;
     }
     return false;
@@ -753,7 +770,7 @@ function checkShell(source, after = '') {
       if (hidden(fds, scope, offset)) report(offset, 'stderr_dropped');
       // A function that exits on failure ends the script, unless it runs in a child shell.
       // A job in the background loses its status, unless the block waits for it as review.md does.
-      const dropped = scope.background && !(/^[ \t]*&/.test(source.slice(cmd.end)) && awaited(scope.job));
+      const dropped = scope.background && !(/^[ \t]*&/.test(source.slice(cmd.end)) && awaited(scope.job, scope.loop));
       if (launcher || !invoked.exits || scope.subshell || dropped || scope.status === 'lost') {
         settle(cmd, offset, { ...scope, out: fds.out });
       }
