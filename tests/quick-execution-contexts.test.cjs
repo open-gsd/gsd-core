@@ -51,6 +51,9 @@ function withHost(fn) {
   }
 }
 
+/** The `commands` entries of the families that the command steps name: a step runs only a declared one (#7971). */
+const commandFamilies = (steps = []) => [...new Set(steps.map((s) => s.ref.command.split(' ')[0]))]
+  .map((family) => ({ family, module: 'router.cjs', router: 'run' }));
 const manifest = (id, extra) => ({
   id,
   role: 'feature',
@@ -67,6 +70,7 @@ const manifest = (id, extra) => ({
   steps: [],
   contributions: [],
   gates: [],
+  commands: commandFamilies(extra.steps),
   ...extra,
 });
 const step = (point, command, executionContexts, more = {}) => ({

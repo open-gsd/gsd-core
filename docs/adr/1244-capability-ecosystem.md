@@ -201,6 +201,18 @@ Each phase ships as its own PR with a changeset and full gate compliance (per CO
 3. **Centralized-registry-only** (no URL import). Rejected for launch — gates every capability behind maintainer review (the Obsidian one-PR-per-version pitfall). URL/git import keeps distribution decentralized; a registry can layer on top later.
 4. **Regenerate the committed registry on the user's machine at install.** Rejected — requires the full build toolchain on every machine and mutates a shipped file; the overlay achieves the same without a build step.
 
+## Amendment (2026-12-30): gate commands and task content resolvers need consent
+
+D5 has two more executable-surface disclosure classes ([#7971](https://github.com/open-gsd/gsd-core/issues/7971)). A *gate command* is a `gates[]` entry whose predicate kind runs a command. A *task content resolver* is described in [ADR-3646](3646-per-task-content-resolution-seam.md). The executable classes are now hooks, command modules, MCP servers, reviewer lanes, gate commands and task content resolvers.
+
+Rule 2 of the security section applies to the two new classes. GSD discloses each gate command and each task content resolver, and binds each of their declared fields in the disclosure signature.
+
+For a manifest with one of the two classes, the signature also binds the `activationKey`. It binds the declared `config` entry of each key that `activationKey`, a `when` or a `pointFrom` names. The consent text shows each of these keys with its declared default. A value that the user sets is not part of the consent. A `when` can name an undeclared key only when the manifest has no `config` object. The default of that key is not part of the consent.
+
+The signature also binds the declared entry of each config key that a reviewer lane names, when the manifest declares one. A lane key with no declared entry in this manifest can get a default that another capability declares. That default is not part of the consent, and the consent text marks such a host key. Another capability can also change a value of a named key with a name that overlaps it, not only with the same name; this is not part of the consent either, and a global install can run in folders with other capabilities. For a host key, the consent text lists each host that the manifest can give when no value is set, with its request URL, and does not say which one a run uses. For all three surfaces, the signature covers each entry whose name overlaps a named key as a dotted prefix, each entry that overlaps a covered entry, and the declared order of these names.
+
+A gate also runs only when each skill of the capability is installed and surfaced. An update that adds a skill or changes `tier` can stop a gate for an install profile without that skill. This asks for no consent, because skills stay out of the signature ([ADR-2363](2363-capability-instruction-surface-trust.md), D4). A changed `engines.gsd` range can also stop a gate, with a loader warning.
+
 ## Amendment (2026-12-30): consent for an update in a project (D5, D6)
 
 The ledger and the bundle of a project can come from the repository. Thus `capability update` in a project has two more rules.
@@ -210,3 +222,5 @@ The ledger and the bundle of a project can come from the repository. Thus `capab
 - For a local source, the record holds the absolute path. The ledger keeps the text as given.
 
 A record without a source stays valid at load. The next update asks once. The global scope works as before.
+
+A version of a project without an executable surface asks nothing, as at install. In an aborted update, the reason code of an unaccepted source is `source_not_accepted`.

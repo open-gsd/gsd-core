@@ -39,6 +39,7 @@ const MANIFEST = {
   agents: [],
   hooks: [],
   config: {},
+  commands: [{ family: 'compat', module: 'router.cjs', router: 'run' }],
   steps: [
     { point: 'plan:pre', ref: { command: 'compat plan-pre' }, produces: [], consumes: [], onError: 'skip' },
     { point: 'execute:post', ref: { command: 'compat execute-post' }, produces: [], consumes: [], onError: 'skip' },
