@@ -1779,6 +1779,14 @@ When every plan in a phase has a `SUMMARY.md`, `execute-phase` has no plan work 
 
 The three plan-index exits never read the report, so they answer even when the report's `status` is outside the closed set; every other decision reads it and fails with `verification_status_invalid` like `verification status`. The branch is derived from the same `VERIFICATION_ROUTES` table as `verification status`, not a second one.
 
+With `--run <id>` the command takes no phase folder and no flag:
+
+```bash
+node gsd-tools.cjs verification all-summarized --run <id>
+```
+
+The filters are the `--wave` and `--gaps-only` of the run. The command reads the plan index, the roadmap checkbox and the report of the phase folder itself. The answer holds `decision`, `status`, `next_action` and `next_command`; the three are `null` when the decision did not need the report. A plan index or a `ROADMAP.md` that cannot be read is an error, never a decision.
+
 ---
 
 ## Validation Commands
@@ -2166,7 +2174,7 @@ gsd_run run list
 gsd_run run end --run <id>
 ```
 
-`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `requirements_path`, `phase_padded`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
 
 An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
 
@@ -2176,7 +2184,7 @@ A phase folder name must not hold a quote, a backtick, `$`, a backslash or a con
 
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
-`run dispatch`, `run wave` and `run test-files` write the typed state of an `execute-phase` or `verify-work` run. A second dispatch of a plan replaces the first. `run wave` prints `wave`, `failures`, `head_before_merge`, `install_failed` and `failure_count`. `failure_count` counts the failures of all waves of the run. `--failure install` sets `install_failed` and clears `head_before_merge`. `--installed` clears both. `--installed` with `--failure` is refused. `run resume-command --without` leaves a flag out, and `--with` sets a flag. The flag must be a flag of the workflow. The run does not change.
+`run dispatch`, `run wave` and `run test-files` write the typed state of an `execute-phase` or `verify-work` run. A second dispatch of a plan replaces the first. `run wave` prints `wave`, `failures`, `head_before_merge`, `install_failed` and `failure_count`. `failure_count` counts the failures of all waves of the run. `--mark-merge` fails when the checkout is not on the branch of the newest dispatch of the run; without a dispatch it does not check. `--failure install` sets `install_failed` and clears `head_before_merge`. `--installed` clears both. `--installed` with `--failure` is refused. `run resume-command --without` leaves a flag out, and `--with` sets a flag. The flag must be a flag of the workflow. The run does not change.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
 
@@ -2930,6 +2938,8 @@ node gsd-tools.cjs from-gsd2 [--path <dir>] [--force] [--dry-run]
 # Git commit with config checks
 node gsd-tools.cjs commit <message> [--files f1 f2] [--files-removed f3 dir/] [--amend] [--no-verify]
 ```
+
+> `--files` patterns: a `*` in the file name of an entry names the matching files of that folder, so the caller needs no shell to expand it. Names that start with a dot do not match. A pattern without a match is reported in `skipped_files`.
 
 > `--files-removed <paths>` (#4208): the caller-declared deletions. A `--files` entry that is missing on disk is skipped, never staged as a deletion (#2014) — so a moved file's old path cannot be recorded through `--files` at all, and the only form that recorded a move was a directory entry, which also commits any unrelated file sitting in that directory. Each `--files-removed` entry names a file, or a directory whose tracked-but-absent files are the removals; those paths are staged as deletions and join the commit pathspec. "Tracked" means in the index or in `HEAD`, so a deletion the caller already staged with `git rm` is committed too; "present" is the path itself (`lstat`), so a symlink counts as present even when its target is gone. A file entry that is still present on disk fails the commit closed (`reason: 'staging_failed'`); a path git never tracked is a no-op. Absence alone is not removal: an index entry that is absent from the worktree by design — a submodule gitlink, a skip-worktree (sparse-checkout) path, an assume-unchanged path, an unmerged entry, an intent-to-add (`git add -N`) entry — is never staged as a deletion; under a directory entry it is left alone like a present file, and named directly (by any spelling that resolves to it) it fails closed naming the state. On a staging failure the rollback puts back every index entry this call removed with its recorded mode and blob (`update-index --cacheinfo`), including on an unborn `HEAD` where `git reset` has nothing to restore from; like the addition-side reset it is best-effort — an index that cannot be written reports the staging error, not a clean rollback. `--files` keeps its skip-if-missing contract unchanged. A move is therefore `--files new/path --files-removed old/path`. GSD's own `close_phase_todos` step (`execute-phase.md`) uses exactly that form, naming each moved todo on both sides rather than passing the two directories: a directory entry would also commit an unrelated todo a concurrent session dropped into `pending/` or `completed/` while the phase was closing.
 

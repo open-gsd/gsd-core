@@ -3276,6 +3276,8 @@ const verificationModule = {
   cmdVerificationStatus,
   ALL_SUMMARIZED_DECISION,
   decideAllSummarized,
+  planIndexSkipFacts,
+  readStatusAsGiven,
   parseAllSummarizedFacts,
   cmdVerificationAllSummarized,
   cmdVerificationResolveFile,

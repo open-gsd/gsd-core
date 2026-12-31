@@ -988,11 +988,15 @@ function collectAnalyzePhases(
 
 function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapAnalyze');
+  output(analyzeRoadmap(ctx), raw, undefined);
+}
+
+/** What `roadmap analyze` prints, as data. Without a ROADMAP.md it holds `error`. */
+function analyzeRoadmap(ctx: ProjectContext): { error?: string; phases: AnalyzePhase[] } & Record<string, unknown> {
   const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
-    output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
-    return;
+    return { error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null };
   }
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -1350,7 +1354,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // #5118: a read-only aggregate over a refused report prints nothing and
   // fails with the error's own reason.
   if (statusError) failOnVerificationStatusError(statusError);
-  output(result, raw, undefined);
+  return result;
 }
 
 // ─── cmdRoadmapMilestoneScope ────────────────────────────────────────────────
@@ -2990,6 +2994,7 @@ export = {
   lookupRoadmapPhase,
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
+  analyzeRoadmap,
   phaseSection,
   phaseSectionIds,
   milestoneByLine,

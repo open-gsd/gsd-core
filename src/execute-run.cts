@@ -32,6 +32,10 @@ import predicateEvaluator = require('./gate-predicate-evaluator.cjs');
 import roadmapParser = require('./roadmap-parser.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: config.cjs is an export= CommonJS module
 import config = require('./config.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: roadmap.cjs is an export= CommonJS module
+import roadmap = require('./roadmap.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: verification.cjs is an export= CommonJS module
+import verification = require('./verification.cjs');
 import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
@@ -121,6 +125,24 @@ function waveAnswer(state: Record<string, unknown>, wave: string): WaveAnswer {
 }
 
 /**
+ * #3174: a wave merges only onto the branch of its newest dispatch. A branch name can hold any character a shell
+ * reads, so the two are compared here and the name is never pasted into a command. No dispatch record: no check.
+ */
+function onDispatchBranch(ctx: ProjectContext, id: string): Result<null> {
+  const loaded = runContext.readRun(ctx, id);
+  if (!loaded.ok) return loaded;
+  const dispatches = Object.values((loaded.value.record.state?.['dispatches'] ?? {}) as Record<string, Dispatch>);
+  const expected = dispatches.sort((a, b) => a.at.localeCompare(b.at)).at(-1)?.branch;
+  if (expected === undefined) return good(null);
+  const head = git(ctx.worktreeRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const actual = head.exitCode === 0 ? head.stdout.trim() : '';
+  return actual === expected
+    ? good(null)
+    : fail(ERROR_REASON.INVALID_ARGUMENT,
+      `FATAL: orchestrator on '${actual}' but expected '${expected}' before worktree cleanup — refusing to merge (#3174-class drift)`);
+}
+
+/**
  * Records a failed gate, the head before the merge or a finished install of one wave, or only reads the wave. A
  * failed install and a finished one both use up the recorded head, so that one recorded head serves one gate.
  */
@@ -143,6 +165,8 @@ function waveState(
   }
   let head: string | null = null;
   if (markMerge) {
+    const pinned = onDispatchBranch(ctx, id);
+    if (!pinned.ok) return pinned;
     const resolved = git(ctx.worktreeRoot, ['rev-parse', '--verify', 'HEAD']);
     if (resolved.exitCode !== 0) return fail(ERROR_REASON.INVALID_ARGUMENT, 'HEAD has no commit to record before the merge');
     head = resolved.stdout.trim();
@@ -297,6 +321,39 @@ function planProgress(ctx: ProjectContext, id: string, plan: string, { clock = D
     stalled: idle >= limit && summaryOf(run.value.phaseDir, plan) === null,
     reason: read ? null : scope.reason,
   }));
+}
+
+// ─── A phase whose plans all have a SUMMARY ──────────────────────────────────
+
+/**
+ * #6096, #7879: what `verification all-summarized --run` answers. The filters are the `--wave` and `--gaps-only` of
+ * the run; the plan index, the roadmap checkbox and the report of the phase folder are read here. A plan index or a
+ * ROADMAP.md that cannot be read is a failure, never a decision.
+ */
+function allSummarized(ctx: ProjectContext, id: string): Result<Record<string, unknown>> {
+  const run = runOf(ctx, id);
+  if (!run.ok) return run;
+  const { values, phaseDir, padded } = run.value;
+  // A file that cannot be read throws: the call fails with the reader's own error.
+  const index: Record<string, unknown> = phaseMod.readPlanIndex(ctx, String(values['phase']));
+  const analyzed = roadmap.analyzeRoadmap(ctx);
+  if (typeof index['error'] === 'string') return fail(ERROR_REASON.PHASE_NOT_FOUND, index['error']);
+  if (analyzed.error !== undefined) return fail(ERROR_REASON.PHASE_NOT_FOUND, analyzed.error);
+  const wanted = roadmap.foldPhaseId(padded);
+  const facts = {
+    filterActive: values['gaps_only'] === true || Boolean(values['wave']),
+    ...verification.planIndexSkipFacts(index),
+    phaseMarked: analyzed.phases.find((phase) => roadmap.foldPhaseId(phase.number) === wanted)?.roadmap_complete === true,
+  };
+  // The three exits of the plan index never read the report.
+  const report = facts.filterActive || facts.blockedSkip || facts.notReadySkip
+    ? null
+    : verification.readStatusAsGiven(ctx, phaseDir);
+  return good({
+    status: null, next_action: null, next_command: null,
+    ...report,
+    decision: verification.decideAllSummarized(facts, report),
+  });
 }
 
 // ─── Gates ───────────────────────────────────────────────────────────────────
@@ -728,6 +785,7 @@ function startFacts(
 
 export = {
   startFacts,
+  allSummarized,
   recordDispatch,
   waveState,
   setTestFiles,

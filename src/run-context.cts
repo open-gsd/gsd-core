@@ -890,6 +890,7 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
   planning_root: (ctx, record) => toPosix(planningDir(ctx, record.workstream)),
   roadmap_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).roadmap),
   state_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).state),
+  requirements_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).requirements),
   phase_padded: paddedPhase,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,

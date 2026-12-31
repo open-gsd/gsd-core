@@ -1425,7 +1425,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeEvalCommand({ evalMod, args, cwd: ctx.projectRoot, raw, error });
   }
 
-  function routeVerification({ args, cwd, raw, error, ctx }) {
+  function routeVerification({ args, cwd, raw, error, ctx, workstreamContext }) {
     routeVerificationCommand({
             verification,
             args,
@@ -1433,6 +1433,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             ctx,
             raw,
             error,
+            runId: workstreamContext?.run?.record.run,
           });
   }
 
@@ -4332,7 +4333,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdScaffold(ctx, scaffoldType, scaffoldOptions, raw);
   }
 
-  function routeLoop({ args, cwd, raw, error, ctx }) {
+  function routeLoop({ args, cwd, raw, error, ctx, workstreamContext }) {
     // loop render-hooks <point>
           const loopSubcommand = args[1];
           if (loopSubcommand === 'render-hooks') {
@@ -4350,6 +4351,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               activeCap: loopValue('active-cap'),
               runtime: loopValue('runtime'),
               afterFingerprint: loopValue('after-fingerprint'),
+              // #7879: `--tdd` of the run turns the TDD hooks on, as it does for `init execute-phase`.
+              tdd: workstreamContext?.run?.record.values.tdd === true,
             });
           } else {
             error(

@@ -2124,6 +2124,25 @@ function commitRefusal(
 }
 
 /**
+ * #7879: a `*` in the file name of a `--files` entry names the files of its folder, so that no caller needs a shell
+ * to expand one. An entry that exists as it is written, and a pattern without a match, stay as they are.
+ */
+function expandFilePattern(cwd: string, entry: string): string[] {
+  const name = path.basename(entry);
+  if (!name.includes('*') || fs.existsSync(path.resolve(cwd, entry))) return [entry];
+  const shape = new RegExp(`^${name.split('*').map(escapeRegex).join('.*')}$`);
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.resolve(cwd, path.dirname(entry)));
+  } catch {
+    // An unreadable folder matches nothing: the entry is reported as skipped.
+    return [entry];
+  }
+  const found = names.filter((file) => !file.startsWith('.') && shape.test(file)).sort();
+  return found.length === 0 ? [entry] : found.map((file) => path.join(path.dirname(entry), file).split(path.sep).join('/'));
+}
+
+/**
  * Declared paths are relative to the project root (where `.planning` lives); git runs in the
  * worktree root. Equal roots (the common layout) leave every path as the caller wrote it; a
  * project nested inside the worktree gets its paths re-based so git sees the same files.
@@ -2390,7 +2409,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const removedDeclared = filesRemoved ?? [];
   const explicitFiles = (files && files.length > 0) || removedDeclared.length > 0;
   // The default scope is a project-relative path too: rebase it like the declared ones.
-  const filesToStage = explicitFiles ? (files ?? []) : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
+  const filesToStage = explicitFiles
+    ? (files ?? []).flatMap((file) => expandFilePattern(cwd, file))
+    : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
   const stagedPaths: string[] = [];
   // #2608: a `git add` that fails must abort the commit, not be skipped.
   // #2523 stopped a failed path entering the commit pathspec, but skipping it
