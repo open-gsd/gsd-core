@@ -372,10 +372,61 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         fs.writeFileSync(path.join(dir, '.planning', 'notes.md'), 'of the user\n');
         const result = merge(shell, dir, marker, onMain);
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /git does not track \.planning\/notes\.md, and p1 has it/);
+        assert.match(result.stderr, /git does not track what is at \.planning\/notes\.md, and p1 has/);
         assert.equal(git('branch', '--show-current'), 'work');
         assert.equal(fs.readFileSync(path.join(dir, '.planning', 'notes.md'), 'utf8'), 'of the user\n');
       });
+
+      test(`${shell}: ${mode} merge: an ignored file where the branch has a folder stops and is kept`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', '.planning/x/y', 'from p1\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.planning/\n');
+        fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(dir, '.planning', 'x'), 'of the user\n');
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /git does not track what is at \.planning\/x, and p1 has \.planning\/x\/y/);
+        assert.equal(git('branch', '--show-current'), 'work');
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'x'), 'utf8'), 'of the user\n');
+      });
+
+      test(`${shell}: ${mode} merge: an ignored file in a folder where the branch has a file stops and is kept`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('main', '.planning/x/a', 'start\n');
+        git('branch', '-f', 'work', 'main');
+        git('checkout', '-b', 'p1', 'work');
+        git('rm', '-r', '-q', '.planning/x');
+        fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(dir, '.planning', 'x'), 'from p1\n');
+        git('add', '.planning/x');
+        git('commit', '-m', 'p1');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '*.note\n');
+        fs.writeFileSync(path.join(dir, '.planning', 'x', 'my.note'), 'of the user\n');
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /git does not track what is at \.planning\/x, and p1 has \.planning\/x/);
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'x', 'my.note'), 'utf8'), 'of the user\n');
+      });
+
+      for (const [name, change, message] of [
+        ['no base branch', { BASE_BRANCH: '' }, /there is no base branch/],
+        ['no branch to merge', { MILESTONE_BRANCH: '' }, /there is no branch to merge/],
+        ['a strategy without branches', { BRANCHING_STRATEGY: 'none' }, /there is no branch to merge/],
+        ['a base that is not a local commit', { BASE_BRANCH: 'absent' }, /there is no local commit absent/],
+        ['a branch that is not a local commit', { MILESTONE_BRANCH: 'absent' }, /there is no local commit absent/],
+      ]) {
+        test(`${shell}: ${mode} merge: ${name} stops before a checkout`, (t) => {
+          const { git, dir, branch } = repository(t);
+          branch('p1', 'p1.txt', 'from p1\n');
+          git('checkout', 'work');
+          const result = merge(shell, dir, marker, { ...onMain, ...change });
+          assert.equal(result.exitCode, 1, result.stderr);
+          assert.match(result.stderr, message);
+          assert.equal(git('branch', '--show-current'), 'work');
+        });
+      }
 
       test(`${shell}: ${mode} merge: a staged file stops the block and stays staged`, (t) => {
         const { git, dir, branch } = repository(t);
@@ -397,7 +448,8 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const { git, dir } = diverged(t, { 'src/big.txt': text('start') }, { 'src/big.txt': null, '.planning/big.txt': text('p1') }, { 'src/big.txt': text('main') });
         const result = merge(shell, dir, marker, onMain);
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /stopped on a conflict/);
+        assert.match(result.stderr, /a file moved into \.planning\/ as \.planning\/big\.txt/);
+        assert.doesNotMatch(result.stderr, /git reset/);
         assert.match(git('status', '--porcelain'), /^UU \.planning\/big\.txt$/m);
       });
 
@@ -554,9 +606,26 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const found = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', 'git checkout "${BASE_BRANCH}"');
         assert.equal(found.length, 1);
         for (const block of found) {
-          const log = calls(t, shell, block, { MERGE_STYLE: 'squash', BASE_BRANCH: base });
+          const log = calls(t, shell, block, { MERGE_STYLE: 'squash', BASE_BRANCH: base, BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'm' });
           assert.ok(log.includes(`<git><checkout><${base}><-->\n`), log);
         }
+      });
+    }
+
+    for (const [field, template] of [['PHASE_BRANCHES', 'phase_branch_template'], ['MILESTONE_BRANCH', 'milestone_branch_template']]) {
+      test(`${shell}: complete-milestone elaboration.md: ${field} has the name of a branch of another worktree`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'p1.txt', 'from p1\n');
+        git('checkout', 'work');
+        const other = createTempDir('gsd-7976-worktree-');
+        t.after(() => cleanup(other));
+        git('worktree', 'add', path.join(other, 'w'), 'p1');
+        const [block] = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', template);
+        const script = `gsd_run() { printf %s 'p{x}'; }\n${block}\nprintf '<%s>' "$${field}"`;
+        const args = shell === 'bash' ? ['--noprofile', '--norc', '-c'] : ['-f', '-c'];
+        const result = runHook(args[0], [...args.slice(1), script], { interpreter: shell, cwd: dir, env: GIT_ENV });
+        assert.equal(result.outcome, OUTCOME.EXITED, result.summary);
+        assert.equal(result.stdout, '<p1>', result.stderr);
       });
     }
   }
