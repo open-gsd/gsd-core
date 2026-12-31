@@ -3037,6 +3037,7 @@ function requireOwnRepository(repo: string, dir: string): void {
   if (own.kind === 'no-answer') {
     error(`git could not read the repository of sub-repo "${repo}".${own.result.stderr ? ` git: ${own.result.stderr}` : ''}`);
   }
+  if (own.kind === 'other-top-level') error(`git does not accept the \`.git\` entry of sub-repo "${repo}".`);
   error(`Sub-repo "${repo}" is not a git repository of its own. Run \`git init\` in it, or remove it from planning.sub_repos.`);
 }
 

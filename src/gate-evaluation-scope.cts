@@ -533,12 +533,13 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
         const stat = statEvidence(dir);
         if (stat.kind !== 'found' || !stat.value.isDirectory()) return null;
         const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
-        if (own.kind === 'unreadable') return null;
+        // #8113: a `.git` entry that cannot be read, or that git passes over, can hide the answer.
+        if (own.kind === 'unreadable' || own.kind === 'other-top-level') return null;
         if (own.kind === 'no-answer') {
           const { timedOut, error, signal, exitCode } = own.result;
           if (timedOut || error || signal || exitCode !== 128) return null;
         }
-        // #8113: a folder that is not a repository of its own gives no answer.
+        // A folder with no `.git` entry, or for which git reports no repository, gives no answer.
         if (own.kind !== 'own') continue;
         git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
       }
@@ -718,17 +719,14 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
       if (rootCovers && nearestGitEntryDir(name, realDir(dir), realDir(projectDir)) === realDir(projectDir)) continue;
       throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-repo-root`);
     }
+    // A folder with its own `.git` entry is never covered by the root: git passed over the entry.
+    if (own.kind === 'other-top-level') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-repo-root`);
     let top: string;
     try {
       top = own.kind === 'no-answer' ? stdoutOrThrow(own.result, ['rev-parse']) : own.topLevel;
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
-    }
-    if (own.kind !== 'own') {
-      // git passed over a `.git` entry that it does not accept: the same rule as for a plain folder.
-      if (rootCovers && realDir(top) === realDir(projectDir)) continue;
-      throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-repo-root`);
     }
     if (seen.has(realDir(dir))) continue;
     seen.add(realDir(dir));
