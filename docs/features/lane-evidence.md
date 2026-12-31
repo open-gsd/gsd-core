@@ -19,7 +19,7 @@ These verbs remove the evidence:
 - Each verb whose failure ends the review or the fix.
 - `lane-evidence-clear --run`, after a failed reviewer agent.
 
-The state is `<suffix>\n<auto|once>\n<block>`. Only a suffix of 6 letters or digits names a directory `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when `TMPDIR` is not set, `os.tmpdir()` on Windows). These states are not read: a link, a file of another user, a malformed state, a `once` state, a state without its lane directory, and a state that was idle for 6 hours. A rejected state prints a warning. Only a usable read starts the 6 hours again.
+The state is `<suffix>\n<auto|once>\n<block>`. Only a suffix of 6 letters or digits names a directory `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when `TMPDIR` is not set, `os.tmpdir()` on Windows). These states are not read: a link, a file of another user, a malformed state, and a `once` state. A state without its lane directory is not read. A state that was idle for 6 hours is not read. A rejected state prints a warning. Only a usable read starts the 6 hours again.
 
 The removal of a malformed state keeps the lane directory that it can name, because its suffix cannot be trusted. When the evidence cannot be saved, the verb prints a warning and the lane directory stays in the temporary folder. The three verbs exit 0 also when there was nothing to do. They fail for a usage error. `lane-evidence-persist` also fails when it cannot read the block from standard input. The lane directory then stays under a `once` state, which `review.accept` removes.
 
