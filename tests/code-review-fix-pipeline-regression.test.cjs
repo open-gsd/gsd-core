@@ -23,11 +23,14 @@ const WORKFLOW_PATH = path.join(ROOT, 'gsd-core', 'workflows', 'code-review-fix.
 // (code-review-fix-finish.process.test.cjs); the loop is in code-review-fix-loop.process.test.cjs (#7878).
 describe('#3861 — the ledger reads the iteration backups before review.fix-finish removes them', () => {
   test('code-review-fix.md records the disposition first', () => {
-    const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-    const recordAt = src.indexOf('<step name="record_disposition">');
-    const finishAt = src.indexOf('review.fix-finish');
+    const lines = fs.readFileSync(WORKFLOW_PATH, 'utf8').split(/\r?\n/);
+    const recordAt = lines.indexOf('<step name="record_disposition">');
+    // The finishing call that removes backups. The --agent-failed call above the step removes none.
+    const finishAt = lines.indexOf('gsd_run query review.fix-finish --run {run}');
     assert.ok(recordAt > -1 && finishAt > -1, 'both must exist');
     assert.ok(recordAt < finishAt);
+    const before = lines.slice(0, recordAt).filter((line) => line.startsWith('gsd_run query review.fix-finish'));
+    assert.deepEqual(before, ['gsd_run query review.fix-finish --run {run} --agent-failed']);
   });
 });
 
