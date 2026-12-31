@@ -11,6 +11,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { platformSkip } = require('./helpers/bash-probe.cjs');
 
 const FIX = 'code-review-fix.md';
 const PASSES = 3;
@@ -238,5 +239,104 @@ describe('#7878: review.fix-loop', () => {
     none.fixStart();
     none.fixer();
     assert.deepEqual(none.loop().files, []);
+  });
+
+  test('CRLF line ends give the same status, scope count and file list as LF (rows 19, 20 and 24)', (t) => {
+    const crlf = (text) => text.replaceAll('\n', '\r\n');
+
+    const clean = fixture(t);
+    clean.fixStart();
+    clean.fixer();
+    clean.loop();
+    h.write(clean.root, clean.paths.review, crlf(review('clean')));
+    assert.equal(clean.loop('review').action, 'done');
+
+    const zero = fixture(t);
+    zero.fixStart();
+    h.write(zero.root, zero.paths.fix, crlf(fixReport(0)));
+    const none = zero.loop();
+    assert.equal(none.action, 'done');
+    assert.ok(none.message.includes('No findings in fix scope (critical_warning)'), none.message);
+
+    const listed = fixture(t);
+    h.write(listed.root, listed.paths.review, crlf(review('issues_found')));
+    listed.fixStart();
+    listed.fixer();
+    assert.deepEqual(listed.loop().files, ['src/a.js', 'src/b.js']);
+  });
+
+  test('a files_reviewed_list in bracket form is the file list of the re-review (row 24)', (t) => {
+    const f = fixture(t);
+    h.write(f.root, f.paths.review, '---\nphase: 02-b\nstatus: issues_found\ndepth: standard\nfiles_reviewed_list: [src/a.js, src/b.js]\n---\n');
+    f.fixStart();
+    f.fixer();
+    assert.deepEqual(f.loop().files, ['src/a.js', 'src/b.js']);
+  });
+
+  test('a later pass without a report stops the loop and keeps the reports of the earlier passes (rows 19 and 23)', (t) => {
+    const f = fixture(t);
+    f.fixStart();
+    f.fixer();
+    f.loop();
+    const firstReview = h.read(f.root, `${f.phase}/02-REVIEW.iter2.md`);
+    assert.ok(firstReview.includes('status: issues_found'), firstReview);
+    f.reviewer();
+    f.loop('review');
+    const answer = f.loop('fix');
+    assert.equal(answer.action, 'done');
+    assert.ok(answer.message.includes('Warning: Iteration 2 fixer failed to produce fix report. Stopping auto-loop.'), answer.message);
+    assert.ok(!answer.message.includes('All issues resolved'), answer.message);
+    assert.equal(h.read(f.root, `${f.phase}/02-REVIEW-FIX.iter2.md`), fixReport(2));
+    assert.equal(h.exists(f.root, f.paths.fix), false);
+  });
+});
+
+describe('#7878: review.fix-start', () => {
+  const refused = (f) => {
+    const result = h.cli(f.root, ['query', 'review.fix-start', '--run', f.run]);
+    assert.notEqual(result.exitCode, 0, result.text);
+    return `${result.text}\n${result.stderr}`;
+  };
+
+  test('an earlier fix report is moved aside, and a folder in its way stops before any fix (row 25)', (t) => {
+    const f = fixture(t);
+    h.write(f.root, f.paths.fix, fixReport(2));
+    assert.equal(f.fixStart().action, 'fix');
+    assert.equal(h.exists(f.root, f.paths.fix), false);
+    assert.equal(h.read(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`), fixReport(2));
+
+    const blocked = fixture(t);
+    h.write(blocked.root, blocked.paths.fix, fixReport(2));
+    fs.mkdirSync(path.join(blocked.root, `${blocked.phase}/02-REVIEW-FIX.previous.md`));
+    const text = refused(blocked);
+    assert.ok(text.includes('cannot move the earlier REVIEW-FIX.md aside; no fix was attempted'), text);
+    assert.equal(h.read(blocked.root, blocked.paths.fix), fixReport(2));
+  });
+
+  test('a report path that is a link is refused, for each name that the fix writes (row 25)', (t) => {
+    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    const names = ['REVIEW', 'REVIEW-FIX', 'REVIEW-FIX.previous', 'REVIEW-CARRIED', 'REVIEW.iter2', 'REVIEW.iter3',
+      'REVIEW-FIX.iter2', 'REVIEW-FIX.iter3'];
+    for (const name of names) {
+      const f = fixture(t);
+      const file = path.join(f.root, `${f.phase}/02-${name}.md`);
+      fs.rmSync(file, { force: true });
+      fs.symlinkSync(path.join(f.root, 'nowhere'), file);
+      const text = refused(f);
+      assert.ok(text.includes(`02-${name}.md is a link. Remove the link and run again.`), `${name}: ${text}`);
+    }
+  });
+
+  test('a clean or skipped review has nothing to fix, and a missing one names the command (row 25)', (t) => {
+    for (const status of ['clean', 'skipped']) {
+      const f = fixture(t, { status });
+      const answer = f.fixStart();
+      assert.notEqual(answer.action, 'fix', status);
+      assert.ok(JSON.stringify(answer).includes(`No issues to fix in Phase 2 REVIEW.md (status: ${status}).`), JSON.stringify(answer));
+    }
+    const missing = fixture(t);
+    fs.rmSync(path.join(missing.root, missing.paths.review));
+    const text = refused(missing);
+    assert.ok(text.includes('No REVIEW.md found for Phase 2. Run /gsd') && text.includes('code-review 2 first.'), text);
   });
 });
