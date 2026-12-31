@@ -377,6 +377,25 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(fs.readFileSync(path.join(dir, '.planning', 'notes.md'), 'utf8'), 'of the user\n');
       });
 
+      // A letter outside ASCII is a case of its own: git's `icase` does not fold it.
+      for (const [mine, theirs] of [['STATE.md', 'state.md'], ['\u00c4.md', '\u00e4.md']]) {
+        test(`${shell}: ${mode} merge: an ignored ${mine} with ${theirs} in the branch stops and is kept`, (t) => {
+          const { git, dir, branch } = repository(t);
+          // The disk decides, not the platform.
+          fs.writeFileSync(path.join(dir, '.git', 'case-probe'), '');
+          if (!fs.existsSync(path.join(dir, '.git', 'CASE-PROBE'))) return t.skip('the disk is case-sensitive');
+          branch('p1', `.planning/${theirs}`, 'from p1\n');
+          git('checkout', 'work');
+          fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.planning/\n');
+          fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+          fs.writeFileSync(path.join(dir, '.planning', mine), 'of the user\n');
+          const result = merge(shell, dir, marker, onMain);
+          assert.equal(result.exitCode, 1, result.stderr);
+          assert.match(result.stderr, /git does not track what is at/);
+          assert.equal(fs.readFileSync(path.join(dir, '.planning', mine), 'utf8'), 'of the user\n');
+        });
+      }
+
       test(`${shell}: ${mode} merge: an ignored file where the branch has a folder stops and is kept`, (t) => {
         const { git, dir, branch } = repository(t);
         branch('p1', '.planning/x/y', 'from p1\n');
@@ -450,6 +469,8 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(result.exitCode, 1, result.stderr);
         assert.match(result.stderr, /a file moved into \.planning\/ as \.planning\/big\.txt/);
         assert.doesNotMatch(result.stderr, /git reset/);
+        // A squash of this branch again would remove the file that the user puts back.
+        assert.match(result.stderr, mode === 'squash' ? /Then run this block for the branches after this one only\./ : /Then run this block again\./);
         assert.match(git('status', '--porcelain'), /^UU \.planning\/big\.txt$/m);
       });
 
