@@ -27,7 +27,10 @@ const SHELLS = ['bash', 'zsh'].filter((shell) => {
   return r.outcome === OUTCOME.EXITED && r.exitCode === 0;
 });
 
-/** The `bash` fences of a shipped file that hold `marker`, without the indentation of the fence. */
+/**
+ * The `bash` fences of a shipped file that hold `marker`, without the indentation of the fence. A
+ * fence with a heredoc keeps the shipped text: its end word must start at column 0.
+ */
 function blocks(file, marker) {
   const found = [];
   let indent = null;
@@ -37,10 +40,12 @@ function blocks(file, marker) {
       const open = /^(\s*)```bash\s*$/.exec(line);
       if (open) [indent, body] = [open[1].length, []];
     } else if (/^\s*```\s*$/.test(line)) {
-      if (body.some((text) => text.includes(marker))) found.push(body.join('\n'));
+      const heredoc = body.some((text) => /(?<!<)<<-?(?!<)\s*['"\\]?[A-Za-z_]/.test(text));
+      const shown = heredoc ? body : body.map((text) => (text.slice(0, indent).trim() === '' ? text.slice(indent) : text));
+      if (shown.some((text) => text.includes(marker))) found.push(shown.join('\n'));
       indent = null;
     } else {
-      body.push(line.slice(0, indent).trim() === '' ? line.slice(indent) : line);
+      body.push(line);
     }
   }
   assert.notEqual(found.length, 0, `${file} must carry a bash block with ${marker}`);

@@ -59,6 +59,8 @@ const REFERENCE_LISTED = [
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'check ...', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'check predicate', 'for a quick task; a predicate reads the checkout, not a workstream'],
+  // The whole line after `gsd_exec`: the scan reads to the end of the line.
+  ['loop-hook-dispatch.md', 'check predicate --predicate "$PREDICATE_JSON" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$? # gsd-scan-ignore: #7976 -- a quick task has no phase, so no phase flag', 'the block of a quick gate; the check needs no workstream'],
   ['loop-hook-dispatch.md', 'task resolve-content --plan <path> --task-id <tracker-id> --raw', 'reads the plan at the path it is given'],
   ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick <field>', 'a template; the same sentence adds the workstream option'],
   ['tdd.md', 'check tdd-red-evidence', 'names the command in prose'],
