@@ -503,3 +503,63 @@ describe('#7878: review.fix-start', () => {
     assert.ok(text.includes('No REVIEW.md found for Phase 2. Run /gsd') && text.includes('code-review 2 first.'), text);
   });
 });
+
+// A folder that became a link does not say what its report was named, so the run records its evidence.
+describe('#7878: the lane evidence of a run whose phase folder is now a link', { skip: h.BASH_SKIP }, () => {
+  // [typed, the number in the ROADMAP, the folder, the configuration]
+  const CASES = [
+    ['2', '2', 'proj-2-x', {}],
+    ['3a', '3A', '03A-login', {}],
+    ['AUTH-1', 'AUTH-1', 'AUTH-1-login', { phase_naming: 'custom' }],
+    ['CK-05', '05', 'CK-05-login', { project_code: 'CK' }],
+  ];
+  const roadmapOf = (number) => `# Roadmap\n\n## Milestone v1.0\n\n### Phase ${number}: Login\n**Goal:** g\n`;
+  const link = (root, target) => fs.symlinkSync(path.join(root, 'gone'), target, 'junction');
+
+  for (const [typed, number, folder, config] of CASES) {
+    for (const verb of [['query', 'review.start'], ['lane-evidence-clear']]) {
+      test(`${verb.at(-1)} removes the evidence of ${typed} in ${folder}, and no other`, (t) => {
+        const { root, phase: unused } = h.project(t, { sources: [], summary: null, config });
+        cleanup(path.join(root, unused));
+        h.write(root, '.planning/ROADMAP.md', roadmapOf(number));
+        const phase = `.planning/phases/${folder}`;
+        h.write(root, `${phase}/.gitkeep`, '');
+        h.commit(root, 'docs: plan the phase');
+        h.write(root, 'src/a.js', 'module.exports = 1;\n');
+        h.commit(root, 'feat: work');
+        const tmp = createTempDir('gsd-7878-tmp-');
+        t.after(() => cleanup(tmp));
+        const stub = path.join(root, 'stub');
+        fs.mkdirSync(stub);
+        fs.writeFileSync(path.join(stub, 'codex'), '#!/bin/sh\ncat >/dev/null 2>&1\necho "## Review"\necho ok\n', { mode: 0o755 });
+        const env = { TMPDIR: tmp, PATH: `${stub}${path.delimiter}${process.env.PATH}` };
+        const states = () => fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-')).sort();
+
+        h.ok(root, ['lane-evidence-persist', 'other/REVIEW.md', 'XyZ789', 'auto'], { env, input: 'other\n' });
+        const others = states();
+        const { run } = h.start(root, `${typed} --codex --files src/a.js`);
+        h.verb(root, 'review.scope', run);
+        h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+        assert.equal(states().length, 2, 'the dispatch saved the evidence');
+
+        cleanup(path.join(root, phase));
+        link(root, path.join(root, phase));
+        const result = h.cli(root, [...verb, '--run', run], { env });
+        // review.start refuses the link; the clear verb only removes.
+        assert.equal(result.exitCode === 0, verb[0] === 'lane-evidence-clear', result.text);
+        assert.deepEqual(states(), others);
+      });
+    }
+  }
+
+  test('a custom id without a folder is not found, whatever link has its file prefix', (t) => {
+    const { root } = h.project(t, { config: { phase_naming: 'custom' } });
+    h.write(root, '.planning/ROADMAP.md', roadmapOf('AUTH-1'));
+    link(root, path.join(root, '.planning', 'phases', '01-setup'));
+    const { run } = h.start(root, 'AUTH-1');
+    const result = h.cli(root, ['query', 'review.scope', '--run', run]);
+    assert.notEqual(result.exitCode, 0, result.text);
+    assert.ok(result.text.includes('Phase AUTH-1 not found'), result.text);
+    assert.ok(!result.text.includes('01-setup'), result.text);
+  });
+});
