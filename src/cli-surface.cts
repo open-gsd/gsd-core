@@ -1680,7 +1680,7 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
   'agent-skills', 'agent.classify-failure', 'assumption-delta.scan', 'audit-open', 'audit-open.acknowledge',
   'audit-uat', 'check-commit', 'check.api-coverage-verify-pre', 'check.auto-mode', 'check.decision-coverage-plan',
   'check.decision-coverage-verify', 'check.decision-format', 'check.evaluation-scope',
-  'check.gap-analysis-plan-post', 'check.tdd-red-evidence', 'check.tdd-review-checkpoint', 'check.ui-plan-gate',
+  'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.tdd-red-evidence','check.tdd-review-checkpoint', 'check.ui-plan-gate',
   'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
   'check.verify-failure-directions', 'check.verify-schema-drift', 'commit', 'config-ensure-section', 'config-get',
   'config-new-project', 'config-path', 'config-set', 'config-set-model-profile', 'context-predicates',
@@ -1729,7 +1729,8 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * The other verbs: they start a program, install a capability, work on worktrees, or write the files of the user
  * with values of the caller (profile, knowledge and defaults files). `config-new-project`, `config-ensure-section`
  * and `config-set-model-profile` are not here: each one can rename the old key `depth` in the defaults file of the
- * user (`src/config.cts`), and that migration takes no value from the caller.
+ * user (`src/config.cts`), and that migration takes no value from the caller. The `run` verbs serve the shell blocks
+ * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
@@ -1747,7 +1748,7 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'quick-batch.cleanup-entry', 'record-dispatch-isolation', 'research-store.get', 'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
   'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
-  'scan-sessions', 'skill-manifest', 'skills-root', 'task.resolve-content', 'update-context', 'websearch',
+  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest', 'skills-root', 'task.resolve-content', 'update-context', 'websearch',
   'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
   'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
   'worktree.worker-status', 'write-profile',

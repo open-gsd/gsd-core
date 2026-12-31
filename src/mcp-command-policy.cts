@@ -232,6 +232,9 @@ function resolve(request: McpCommandRequest): McpCommandResolution {
     refuse('A part of a dotted command name is empty or starts with "-".');
   }
   args = canonicalVerbWords(splitDottedCommand(args));
+  // #7877: `--run` loads the record of a workflow run, which can be in another checkout.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #7877: a global flag (GLOBAL_FLAGS), which MCP does not take
+  if (args.some((arg) => arg === '--run' || arg.startsWith('--run='))) refuse('--run is not available from MCP.');
   if (args.some(isGlobalFlag)) refuse('A global flag is left in the command. Give each global flag one time.');
 
   const [command, sub] = args;

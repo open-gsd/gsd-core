@@ -204,7 +204,7 @@ The table gives examples.
 
 | The tool starts | The tool refuses |
 |-----------------|------------------|
-| Commands that read and change the planning files: `state`, `roadmap`, `phase`, `milestone`, `requirements`, `todo`, `frontmatter`, `config-get`, `config-set` | `capability`, `graphify`, `learnings`, `worktree`, `review-lane`, `research-store`, `claude-orchestration`, `lane-evidence`, `dispatch-*`, `git base-branch`, `commit-docs-guard`, `effort sync` |
+| Commands that read and change the planning files: `state`, `roadmap`, `phase`, `milestone`, `requirements`, `todo`, `frontmatter`, `config-get`, `config-set` | `capability`, `graphify`, `learnings`, `worktree`, `review-lane`, `research-store`, `claude-orchestration`, `lane-evidence`, `dispatch-*`, `git base-branch`, `commit-docs-guard`, `effort sync`, `run` |
 | Commands that examine a project: `init` (not `init update` and the workspace commands), `verify`, `validate`, `progress`, `check` (not `check predicate` and `check prohibition-enforcement`) | Workspace commands, `run-with-timeout`, `websearch`, commands that write profile or instruction files, and commands that change the GSD installation or its defaults |
 | `commit`, `template`, `workstream` | `commit-to-subrepo`, `pr-subrepo` |
 
