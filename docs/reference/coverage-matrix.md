@@ -288,7 +288,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `quick-batch.parse-args` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
 | `quick-batch.resume` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
 | `quick-batch.spawn-plan` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 4/4 | — |
-| `quick-batch.update` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 3/3 | — |
+| `quick-batch.update` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 5/5 | — |
 | `quick-batch.verification-routing` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 1/1 | — |
 | `quick-tasks-append` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 6/6 | — |
 | `quick-tasks-log` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |

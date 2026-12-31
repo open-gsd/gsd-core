@@ -77,8 +77,8 @@ the isolation mode:
 
 | Isolation | Effect on the mutating (executor/worktree) stage |
 |---|---|
-| `harness-worktree` / `orchestrator-worktree` | Runs up to the effective concurrency computed above. |
-| `none` (no worktree isolation available, or `workflow.use_worktrees=false`) | Forced to concurrency **1**, regardless of `--jobs` or capacity — everything executes sequentially on the primary checkout. |
+| `harness-worktree` | Runs up to the effective concurrency computed above. |
+| `none` (no worktree isolation available, an `orchestrator-worktree` host, or `workflow.use_worktrees=false`) | Forced to concurrency **1**, regardless of `--jobs` or capacity — everything executes sequentially on the primary checkout. |
 
 This cap applies **only** to the mutating stage. Planning and research are
 never worktree-isolated, so they run at full effective concurrency even when

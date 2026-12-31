@@ -2271,6 +2271,11 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
 | `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
 | `init quick-batch [--research] [--validate] [--resume <id>]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. `--resume <id>` reads the batch where it is and uses the modes it stores. |
+| `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
+| `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
+| `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
+| `init list-workspaces` | Every directory under the workspace base that has a `WORKSPACE.md`, with its repository count and strategy. |
+| `init remove-workspace <name>` | That workspace's repositories and which of them have uncommitted changes. It removes nothing. |
 
 **Verbs of a quick, fast or quick-batch run** (#7888). With `--run <id>`, a verb takes what it needs from the run record.
 
@@ -2286,12 +2291,8 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `git commit-changes <message>` | Commits all changes. `.planning/` stays out when `commit_docs` is false. |
 | `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Prints `committed`, `plan_commit`, `plan_parent`. A failed commit is refused with `plan_commit_failed`. |
 
-A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found` or `usage`.
-| `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
-| `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
-| `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
-| `init list-workspaces` | Every directory under the workspace base that has a `WORKSPACE.md`, with its repository count and strategy. |
-| `init remove-workspace <name>` | That workspace's repositories and which of them have uncommitted changes. It removes nothing. |
+A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found` or `usage`. Without `--run`, `resume`, `update` and `complete`
+report a missing batch as `usage`.
 
 **Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
 
@@ -3272,8 +3273,9 @@ User-facing entry point: `/gsd-graphify` (see [Command Reference](COMMANDS.md#gs
 # Create a batch from a task list
 node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--options <json>]
 
-# Apply item updates, record the head revision
-node gsd-tools.cjs quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]
+# Apply item updates, record the head revision. --updates-file names a file below .planning/
+# that holds the updates. --record-head takes HEAD from the checkout.
+node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]
 
 # Resume a batch
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
