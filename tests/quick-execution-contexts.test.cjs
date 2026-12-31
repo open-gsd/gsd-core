@@ -27,6 +27,7 @@ const loader = require('../gsd-core/bin/lib/capability-loader.cjs');
 const validator = require('../gsd-core/bin/lib/capability-validator.cjs');
 const registryGenerator = require('../scripts/gen-capability-registry.cjs');
 const contractGenerator = require('../scripts/gen-loop-host-contract.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions.cjs');
 const loopResolver = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
@@ -1162,7 +1163,7 @@ describe('#6534 the discuss:* and verify:* hooks of /gsd-quick (ADR-6178 D2)', {
     fs.writeFileSync(script, [`gsd_run() { echo "$1 $2" >> calls.txt; ${gsdRun}; }`,
       ...fenceShell({ quickId: QUICK_ID, taskDir: '.', descriptionFile: 'd.txt' }), ...fenceLines(call, 'demo --validate', { whole: true }), ''].join('\n'));
     const r = runHook(posix(script), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
-    return { r, made: fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim().split('\n') };
+    return { r, made: splitLines(fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim()) };
   }
 
   test('a verdict that cannot be read stops the verify:post block with its error, and nothing is rendered', (t) => {

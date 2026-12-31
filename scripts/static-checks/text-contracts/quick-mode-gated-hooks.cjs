@@ -82,7 +82,7 @@ module.exports = {
 
     ctx.doc(VERIFICATION).satisfies((text) => {
       const s = squash(text);
-      return (s.includes('then this verification runs again from its start, with its annotated `verify:*` hooks')
+      return (s.includes('Then this verification runs again from its start, with its annotated `verify:*` hooks')
         && s.includes('"Re-run the verifier" also runs this step again from its start')) || 'a new verifier run skips the verify:* hooks';
     }, 'each new verifier run must pass through verify:pre and verify:post again');
 
