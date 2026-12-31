@@ -64,15 +64,16 @@ tests/code-review-fix-finish.process.test.cjs	#7878: real git commits of the fix
 tests/code-review-fix-loop.process.test.cjs	#7878: runs the shipped loop blocks with the built CLI, and the loop renames and removes files
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
 tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: every case skips on win32 (the fences are POSIX bash), so the file is admitted for its import and skip path only
+tests/code-review-iteration-backup-name.property.test.cjs	#7878: review.fix-finish removes backup files through the built CLI
 tests/code-review-lanes-run.process.test.cjs	#7878: starts a stand-in reviewer on PATH; its cases skip on win32, so it is admitted for its import and skip path
 tests/code-review-necessity.test.cjs	baseline (#6551)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it), its read-only phase directory row is a POSIX chmod case that carries the win32 skip, and the shipped workflow fences run under bash (Git Bash on win32) through the process seam
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-run-context.test.cjs	#7878: the path containment grammar has a Windows path form
 tests/code-review-run.process.test.cjs	#7878: run records and linked paths through the built CLI, and shipped blocks under a shell
 tests/code-review-scope-run.process.test.cjs	#7878: scope resolution over real git, path containment and a real file link
 tests/code-review-shipped-blocks.process.test.cjs	#7878: every shipped block in a new bash
 tests/code-review-structural-findings.process.test.cjs	#7878: runs the shipped findings block under Git Bash with a stand-in fallow on the project bin path
-tests/code-review.test.cjs	baseline (#6551)
 tests/code-reviewer-contribution.test.cjs	baseline (#6551)
 tests/codex-agentless-dangling-config-5951.test.cjs	#5951: joins the tier: it runs the shipped installer as a real subprocess against a dangling config.toml symlink (the cases skip themselves on win32), symlink-refusal behavior only a real Windows lane proves
 tests/codex-config-agents-part-2.test.cjs	#5807: carries the install-driving blocks split out of tests/codex-config-agents.test.cjs, which was already in the tier (they run the shipped installer in-process on a real Windows lane)
