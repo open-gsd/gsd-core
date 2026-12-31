@@ -1530,7 +1530,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   function routeSkillsSync({ args, error, ctx, workstreamContext }) {
     parseNamedArgsOrExit(args, specFor('skills-sync'), error);
     const id = workstreamContext?.run?.record.run;
-    if (!id) error('skills-sync needs --run <id>', ERROR_REASON.USAGE);
+    if (!id) error('skills-sync requires --run <id>', ERROR_REASON.USAGE);
     require('./lib/skills-sync.cjs').cmdSkillsSync(ctx, id);
   }
 
@@ -1761,7 +1761,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const options = parseNamedArgsOrExit(args, specFor(`review.${sub}`), error);
     if (Object.hasOwn(ofRun, sub)) {
       const id = workstreamContext?.run?.record.run;
-      if (!id) error(`review ${sub} needs --run <id>`, ERROR_REASON.USAGE);
+      if (!id) error(`review ${sub} requires --run <id>`, ERROR_REASON.USAGE);
       const run = require('./lib/review-run.cjs');
       if (sub === 'structural-findings') run.cmdReviewStructuralFindings(ctx, id);
       else if (sub === 'fix-loop') run.cmdReviewFixLoop(ctx, id, options.after ?? null, raw);

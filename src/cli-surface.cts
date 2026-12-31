@@ -1455,6 +1455,8 @@ for (const verb of [
   'review.accept', 'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
   'review.structural-findings', 'run.end', 'run.get', 'run.resume-command', 'run.set', 'skills-sync',
 ]) NEEDS[verb] = [['run']];
+// `run set` also stops without a key, and without a value from either source.
+NEEDS['run.set'].push(['key'], ['value', 'stdin']);
 declare(Object.entries(NEEDS).map(([verb, needs]) => [verb, { needs }] as const));
 declare([['check.predicate', { callSiteFlags: ['phase-dir', 'phase-number', 'phase-req-ids'] }]]);
 

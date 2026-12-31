@@ -4492,6 +4492,13 @@
       "needs": [
         [
           "run"
+        ],
+        [
+          "key"
+        ],
+        [
+          "value",
+          "stdin"
         ]
       ],
       "workstreamScoped": false,
