@@ -253,7 +253,8 @@ describe('#7879: agent classify-failure --reply-file', () => {
   // A longer reply is classified by its first MiB, and the file does not stay.
   for (const [size, found] of [[1024 * 1024 - 1, true], [1024 * 1024, true], [1024 * 1024 + 1, false]]) {
     test(`a file of ${size} bytes is read up to 1 MiB and removed`, (t) => {
-      const text = 'HTTP 429 too many requests';
+      // The words end at the last byte, so a cut of one byte leaves no words that name a quota.
+      const text = 'rate limit';
       const file = own(t, `${'x'.repeat(size - text.length - 1)} ${text}`);
       const result = classify(file);
       assert.equal(result.exitCode, 0, result.stderr);
