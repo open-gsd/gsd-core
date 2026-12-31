@@ -577,6 +577,8 @@ BASE_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) && [ 
 
 If branches exist, present them and ask (AskUserQuestion): **Squash merge** (recommended) / **Merge with history** / **Delete without merging** / **Keep branches**. All three merge/delete options iterate every matching branch (phase strategy) or the one milestone branch, checking out `BASE_BRANCH` first and returning to the original branch after; both merge options strip `.planning/` from staging first when `commit_docs` is false. "Keep branches" just reports them as preserved for manual handling.
 
+**Before a merge or delete answer:** Read `gsd-core/workflows/complete-milestone/detail/elaboration.md` and run the blocks of its § 2. This Read is necessary in each mode, also when `COMPACT_CONTENT` is `"true"`. If the Read fails, merge nothing, delete nothing and report the failure.
+
 Exact bash for each of the four options (squash, history-preserving merge, delete, keep): `gsd-core/workflows/complete-milestone/detail/elaboration.md` § 2.
 
 </step>

@@ -3,7 +3,7 @@
 Read in full when `workflow.compact_content` is `false` (the default) — see
 `gsd-core/references/compact-content-gate.md` for the check and resolution rule this
 spine defers to. Each `§` below is the full text the spine condenses at the point it
-names. The spine also reads § 1 for answer [A] when `workflow.compact_content` is `true`.
+names. The spine also reads § 1 and § 2 before their actions when `workflow.compact_content` is `true`.
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
@@ -257,28 +257,57 @@ Options:
 
 AskUserQuestion with options: Squash merge (Recommended), Merge with history, Delete without merging, Keep branches.
 
-**Squash merge:**
+**Squash merge and Merge with history:**
+
+One block does both. Before you run it, set `MERGE_STYLE` in it: `squash` for Squash merge, `history` for Merge with history.
+
+A stopped squash merge records no merge in git. After you commit the resolved merge, run the block for the branches after that one only. Put only those names in `PHASE_BRANCHES`. A stopped merge with history records the merge, so the full block can run again.
 
 ```bash
+MERGE_STYLE="${MERGE_STYLE:-}"   # write squash or history here, from the answer
+case "$MERGE_STYLE" in squash|history) ;; *) echo "ERROR: MERGE_STYLE must be squash or history" >&2; exit 1 ;; esac
 CURRENT_BRANCH=$(git branch --show-current)
 [ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
 
-# A failed merge stops the block. With commit_docs false, a conflict that is only
-# in .planning/ is cleared first: each such file gets its committed text again,
-# so no conflict marker stays in it. No file is deleted.
-merge_or_stop() { # <branch> <git merge options>
-  local name=$1 cleared p; shift
-  git merge "$@" "$name" && return 0
-  cleared=$(git diff --name-only --diff-filter=U)
-  if [ "$COMMIT_DOCS" = "false" ] && [ -n "$cleared" ]; then
-    git reset -q HEAD .planning/
-    if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
-      printf '%s\n' "$cleared" | while IFS= read -r p; do git checkout -q HEAD -- "$p" 2>/dev/null || true; done
-      return 0
-    fi
+# After a failed merge. With commit_docs false, conflicts that are only in
+# .planning/ are cleared: each such file that HEAD has gets its text of HEAD
+# again. In each other case nothing changes. No file is deleted.
+clear_planning_conflicts() { # <branch>
+  local p failed=0 next="run this block again"
+  [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
+  if git diff --quiet --diff-filter=U; then
+    echo "ERROR: git did not merge $1. Move the files that git names out of the way, or read the git text above. Then start again." >&2
+    return 1
   fi
-  echo "ERROR: the merge of $name failed; resolve the conflict and commit it, then start again" >&2
-  exit 1
+  # Git decides by exit code: a conflict outside .planning/ of this folder stops.
+  if [ "$COMMIT_DOCS" != "false" ] || ! git -c diff.relative=false diff --quiet --diff-filter=U -- ':/' ':(exclude).planning'; then
+    echo "ERROR: the merge of $1 stopped on a conflict. Resolve it and commit it. Then $next." >&2
+    return 1
+  fi
+  while IFS= read -r -d '' p; do
+    git --literal-pathspecs reset -q HEAD -- "$p" || failed=1
+    if git cat-file -e "HEAD:./$p" 2>/dev/null; then
+      git --literal-pathspecs checkout -q HEAD -- "$p" || { echo "ERROR: cannot restore $p" >&2; failed=1; }
+    fi
+  done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U)
+  return "$failed"
+}
+
+merge_one() { # <branch> <commit message>
+  if [ "$MERGE_STYLE" = "squash" ]; then
+    git merge --squash "$1" || clear_planning_conflicts "$1" || exit 1
+  else
+    git merge --no-ff --no-commit "$1" || clear_planning_conflicts "$1" || exit 1
+  fi
+  if [ "$COMMIT_DOCS" = "false" ]; then
+    # .planning/ is not committed, also when the branch deletes all of it.
+    git reset -q HEAD -- .planning/ || [ -z "$(git ls-tree --name-only HEAD -- .planning/)" ] \
+      || { echo "ERROR: cannot take .planning/ out of the merge of $1" >&2; exit 1; }
+    # Bring back files that the merge removed. A file that is there is not changed.
+    git ls-files -z -- .planning/ | git checkout-index -q -z --stdin
+  fi
+  git commit -m "$2" || git diff --cached --quiet \
+    || { echo "ERROR: the commit for $1 failed; correct it and commit, then continue with the next branch" >&2; exit 1; }
 }
 
 if [ "$BRANCHING_STRATEGY" = "phase" ]; then
@@ -286,75 +315,24 @@ if [ "$BRANCHING_STRATEGY" = "phase" ]; then
   # `$VAR` word-splits under bash but not zsh, collapsing every element onto
   # one iteration there.
   for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    merge_or_stop "$branch" --squash
-    # Strip .planning/ from staging if commit_docs is false
-    if [ "$COMMIT_DOCS" = "false" ]; then
-      git reset HEAD .planning/ 2>/dev/null || true
+    if [ "$MERGE_STYLE" = "squash" ]; then
+      merge_one "$branch" "feat: $branch for v[X.Y]"
+    else
+      merge_one "$branch" "Merge branch '$branch' for v[X.Y]"
     fi
-    git commit -m "feat: $branch for v[X.Y]"
   done
 fi
 
 if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  merge_or_stop "$MILESTONE_BRANCH" --squash
-  # Strip .planning/ from staging if commit_docs is false
-  if [ "$COMMIT_DOCS" = "false" ]; then
-    git reset HEAD .planning/ 2>/dev/null || true
+  if [ "$MERGE_STYLE" = "squash" ]; then
+    merge_one "$MILESTONE_BRANCH" "feat: $MILESTONE_BRANCH for v[X.Y]"
+  else
+    merge_one "$MILESTONE_BRANCH" "Merge branch '$MILESTONE_BRANCH' for v[X.Y]"
   fi
-  git commit -m "feat: $MILESTONE_BRANCH for v[X.Y]"
 fi
 
-git checkout "$CURRENT_BRANCH" --
-```
-
-**Merge with history:**
-
-```bash
-CURRENT_BRANCH=$(git branch --show-current)
-[ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
-
-# A failed merge stops the block. With commit_docs false, a conflict that is only
-# in .planning/ is cleared first: each such file gets its committed text again,
-# so no conflict marker stays in it. No file is deleted.
-merge_or_stop() { # <branch> <git merge options>
-  local name=$1 cleared p; shift
-  git merge "$@" "$name" && return 0
-  cleared=$(git diff --name-only --diff-filter=U)
-  if [ "$COMMIT_DOCS" = "false" ] && [ -n "$cleared" ]; then
-    git reset -q HEAD .planning/
-    if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
-      printf '%s\n' "$cleared" | while IFS= read -r p; do git checkout -q HEAD -- "$p" 2>/dev/null || true; done
-      return 0
-    fi
-  fi
-  echo "ERROR: the merge of $name failed; resolve the conflict and commit it, then start again" >&2
-  exit 1
-}
-
-if [ "$BRANCHING_STRATEGY" = "phase" ]; then
-  # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
-  # `$VAR` word-splits under bash but not zsh, collapsing every element onto
-  # one iteration there.
-  for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    merge_or_stop "$branch" --no-ff --no-commit
-    # Strip .planning/ from staging if commit_docs is false
-    if [ "$COMMIT_DOCS" = "false" ]; then
-      git reset HEAD .planning/ 2>/dev/null || true
-    fi
-    git commit -m "Merge branch '$branch' for v[X.Y]"
-  done
-fi
-
-if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  merge_or_stop "$MILESTONE_BRANCH" --no-ff --no-commit
-  # Strip .planning/ from staging if commit_docs is false
-  if [ "$COMMIT_DOCS" = "false" ]; then
-    git reset HEAD .planning/ 2>/dev/null || true
-  fi
-  git commit -m "Merge branch '$MILESTONE_BRANCH' for v[X.Y]"
-fi
-
-git checkout "$CURRENT_BRANCH" --
+git checkout "$CURRENT_BRANCH" -- \
+  || { echo "ERROR: the merges are committed, but git cannot go back to $CURRENT_BRANCH. Move the files that git names out of the way, then check out that branch." >&2; exit 1; }
 ```
 
 **Delete without merging:**

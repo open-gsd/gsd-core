@@ -614,9 +614,14 @@ them). That is data loss, not filtering — report it, do not tell the user to p
 rebuild the branch.
 
 A branch name can hold an apostrophe. Print the two values of the next steps with shell
-quoting, and copy them as printed into `{PUSH_REF}` and `{HEAD_ARG}`:
+quoting, and copy them as printed into `{PUSH_REF}`, `{HEAD_ARG}` and `{BASE_ARG}`. Carry
+`$PR_BASE` from `detect_state` into this block:
 ```bash
-printf 'PUSH_REF=%q\nHEAD_ARG=%q\n' "refs/heads/${PR_BRANCH}" "${PR_BRANCH}"
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] && [ -n "${PR_BASE:-}" ] \
+  || { echo "ERROR: no current branch or no PR_BASE: run this on the feature branch" >&2; exit 1; }
+PR_BRANCH="${CURRENT_BRANCH}-pr"
+printf 'PUSH_REF=%q\nHEAD_ARG=%q\nBASE_ARG=%q\n' "refs/heads/${PR_BRANCH}" "${PR_BRANCH}" "${PR_BASE}"
 ```
 
 Display results:
@@ -631,7 +636,7 @@ Planning deletions: {PLANNING_DELETIONS} (must be 0 — #3679)
 
 Next steps:
   git push origin {PUSH_REF}
-  gh pr create --base '{PR_BASE}' --head {HEAD_ARG}
+  gh pr create --base {BASE_ARG} --head {HEAD_ARG}
 
 Or use /gsd:ship to create the PR automatically.
 ```
