@@ -2199,7 +2199,7 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | `check plan-progress --plan <id> [--harness-worktree]` | `last_plan_commit`, `last_branch_commit`, `idle_minutes` and `stalled`. With `--harness-worktree` the plan commit is looked for on every local branch, else on the branch of the dispatch |
 | `check safe-resume --plan <id>` | Blocks a plan with stranded or partial work |
 | `check orchestrator-root` | Blocks a run that does not stand in the orchestrator root |
-| `check plan-isolation --plan <id> [--use-worktrees <true\|false>]` | `use_worktrees` for the plan. It is false when the caller passes `false`. |
+| `check plan-isolation --plan <id> [--use-worktrees <true\|false>]` | `use_worktrees` for the plan. It is false when the caller passes `false`. A plan that the index does not give is blocked, also then. |
 | `check sequential-dispatch` | Blocks a sequential dispatch that is not safe |
 | `check executor-prompt --plan <id> [--create]` | With `--create`, `prompt_file`. Without it, the checked `prompt` |
 | `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
@@ -2207,7 +2207,9 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 
 `phase-plan-index <phase> --incomplete` prints one JSON object on a line for each plan without a SUMMARY, then `END OF INCOMPLETE PLANS`. When the phase cannot be read, the command fails and prints no end mark.
 
-`state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It fails for a phase that has no folder and no entry in `ROADMAP.md`.
+A run hands out each open plan for dispatch. An open plan is a plan that has no completion record and is not superseded. The name of its file must start with a letter or a digit, and then has only letters, digits, `.`, `_` and `-`. With `--run`, `phase-plan-index` and `init execute-phase` refuse another name and write nothing. Rename the plan file, and its SUMMARY if it has one. Without `--run`, and for a finished or superseded plan, each call accepts the name.
+
+With `--run`, `state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It then fails for a phase that has no folder and no entry in `ROADMAP.md`. Without `--run`, it does neither.
 
 ```bash
 # Answer if a command may convert a phase

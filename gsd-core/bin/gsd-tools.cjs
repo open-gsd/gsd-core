@@ -4373,9 +4373,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routePhasePlanIndex({ args, raw, error, ctx }) {
+  function routePhasePlanIndex({ args, raw, error, ctx, workstreamContext }) {
     const { incomplete } = parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
-    phase.cmdPhasePlanIndex(ctx, args[1], raw, incomplete);
+    phase.cmdPhasePlanIndex(ctx, args[1], raw, incomplete, Boolean(workstreamContext?.run));
   }
 
   function routeTodos({ args, raw, error, ctx }) {

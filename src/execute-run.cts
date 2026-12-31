@@ -75,7 +75,8 @@ const WAVE_RE = /^[1-9][0-9]*$/;
 const git = (cwd: string, args: string[]) => execGit(args, { cwd, env: { GIT_TERMINAL_PROMPT: '0' } });
 
 function planId(plan: string): Result<string> {
-  return PLAN_ID_RE.test(plan) ? good(plan) : fail(ERROR_REASON.INVALID_ARGUMENT, `not a plan id: "${plan.slice(0, 80)}"`);
+  return PLAN_ID_RE.test(plan) ? good(plan) : fail(ERROR_REASON.INVALID_ARGUMENT,
+    `not a plan id: "${plan.slice(0, 80)}". Rename the plan file: a letter or a digit first, then letters, digits, ".", "_" and "-".`);
 }
 
 /** One configured value by its dotted key, of the layers that `config-get` reads. */
@@ -526,15 +527,15 @@ function planIsolation(ctx: ProjectContext, id: string, plan: string, caller = '
   if (!run.ok) return run;
   const decide = (use: boolean, reason: string | null, message: string): Result<Judgement> =>
     answer(false, reason, message, { use_worktrees: use });
-  const configured = setting(ctx, 'workflow.use_worktrees');
-  // `caller` is the value of the execute-phase read, which the installer stamps to false for a host without
-  // worktree isolation; the configuration does not hold that.
-  if (configured === false || configured === 'false' || caller === 'false') return decide(false, 'use-worktrees-off', '');
-  // A plan that the index does not give is not dispatched at all.
+  // A plan that the index does not give is not dispatched at all, with or without a worktree.
   const indexed = indexedPlan(ctx, run.value, plan);
   if (!('entry' in indexed)) {
     return answer(true, indexed.reason, `[worktree] Plan ${plan}: ${indexed.message}`, { use_worktrees: false });
   }
+  const configured = setting(ctx, 'workflow.use_worktrees');
+  // `caller` is the value of the execute-phase read, which the installer stamps to false for a host without
+  // worktree isolation; the configuration does not hold that.
+  if (configured === false || configured === 'false' || caller === 'false') return decide(false, 'use-worktrees-off', '');
   const submodules = submodulePaths(ctx);
   if (!submodules.ok) return decide(false, 'gitmodules-unreadable', `[worktree] Plan ${plan}: ${submodules.message}`);
   if (submodules.value.length === 0) return decide(true, null, '');

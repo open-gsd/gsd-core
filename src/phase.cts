@@ -1109,12 +1109,12 @@ function resolvePlanExecutorRuntime(ctx: ProjectContext, phase: string | null, p
 /** The keys of one row of `--incomplete`; a key that the index does not have stays absent. */
 const INCOMPLETE_PLAN_KEYS = ['id', 'wave', 'ready', 'blocked_by', 'unresolved_dependencies', 'gap_closure'];
 
-function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean, incomplete = false): void {
+function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean, incomplete = false, dispatch = false): void {
   requireProjectContext(ctx, 'cmdPhasePlanIndex');
   if (!phase) {
     error('phase required for phase-plan-index');
   }
-  const index = readPlanIndex(ctx, phase);
+  const index = readPlanIndex(ctx, phase, { dispatch });
   if (!incomplete) {
     output(index, raw);
     return;
@@ -1131,7 +1131,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean, inc
 }
 
 /** The plan index of one phase as data: what `phase-plan-index` prints, and what the probes of a run read (#7879). */
-function readPlanIndex(ctx: ProjectContext, phase: string): Record<string, unknown> {
+function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } = {}): Record<string, unknown> {
   requireProjectContext(ctx, 'readPlanIndex');
   const { phaseDir, normalized, ambiguousMatches } = locatePlanIndexPhaseDir(ctx, phase);
 
@@ -1169,8 +1169,6 @@ function readPlanIndex(ctx: ProjectContext, phase: string): Record<string, unkno
   // root/nested filenames are ever counted or scheduled by this command.
   const phaseScan = scanPhasePlans(phaseDir);
   const planFiles = scheduledPlanFiles(phaseScan);
-  const refusedName = planScanMod.planNameRefusal(planFiles);
-  if (refusedName !== null) error(refusedName, ERROR_REASON.INVALID_ARGUMENT);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
   // supersession — compare against allPlanFiles (every plan-shaped file the
@@ -1201,6 +1199,9 @@ function readPlanIndex(ctx: ProjectContext, phase: string): Record<string, unkno
   // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
   const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
   const unsummarizedPlanFiles = new Set(incompletePlans);
+  // #7879: a run hands each open plan out for dispatch, so their names are checked. Each other reader takes them as given.
+  const refusedName = dispatch ? planScanMod.planNameRefusal(planFiles.filter((file) => unsummarizedPlanFiles.has(file))) : null;
+  if (refusedName !== null) error(refusedName, ERROR_REASON.INVALID_ARGUMENT);
   // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
   const completion = phaseScan.scope !== SCOPE.COMPLETE
     ? undefined
