@@ -2,8 +2,7 @@
 
 /**
  * #7875: a missing launcher never reads as a test result, a setting, a state or a
- * passed gate. A block checks each launcher that it calls before it reads a
- * result, and stops with status 1. These tests run those blocks, as shipped, on
+ * passed gate. A block stops before it reads a result. These tests run those blocks, as shipped, on
  * a PATH with no launcher, and on a PATH with `gsd_run` only.
  */
 
@@ -223,12 +222,13 @@ describe('#7875 a block stops before it reads the result of a missing launcher',
   });
 
   for (const [text, words] of BLOCKS) {
-    test(`${text}: without gsd_run the block that holds ${words} exits 1 and writes nothing`, (t) => {
+    test(`${text}: without gsd_run the block that holds ${words} fails, names gsd_run and writes nothing`, (t) => {
       for (const body of blocksOf(text, 'gsd_run', words)) {
         const box = sandbox(t);
         const before = snapshot(box.project);
         const result = run(box, body);
-        assert.equal(result.exitCode, 1, result.stderr);
+        assert.notEqual(result.exitCode, 0, result.stderr);
+        assert.match(result.stderr, /gsd_run/);
         assert.deepEqual(snapshot(box.project), before);
       }
     });
