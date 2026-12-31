@@ -99,9 +99,14 @@ function recordDispatch(
   id: string,
   plan: string,
   { clock = Date }: { clock?: Clock } = {},
-): Result<{ plan: string } & Dispatch> {
+): Result<{ plan: string; unit: string; summary_file: string | null; file_part: string } & Dispatch> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
+  const run = runOf(ctx, id);
+  if (!run.ok) return run;
+  const unit = planUnit(run.value, plan);
+  if (!unit.ok) return unit;
+  const names = namesOfPlan(run.value, plan);
   const head = git(ctx.worktreeRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
   // A detached HEAD prints "HEAD" and an unborn one fails: both are stored as the ref that resolves to them.
   const branch = head.exitCode === 0 ? head.stdout.trim() : 'HEAD';
@@ -110,7 +115,7 @@ function recordDispatch(
     ...state,
     dispatches: { ...(state['dispatches'] as Record<string, Dispatch> | undefined), [plan]: entry },
   }), { clock });
-  return written.ok ? good({ plan, ...entry }) : written;
+  return written.ok ? good({ plan, ...entry, unit: unit.value.planId, summary_file: names.summary, file_part: names.file }) : written;
 }
 
 interface WaveAnswer { wave: string; failures: string[]; head_before_merge: string | null; install_failed: boolean; failure_count: number }
@@ -238,13 +243,30 @@ function summaryOf(phaseDir: string, plan: string): string | null {
   return summary === undefined ? null : path.join(phaseDir, summary);
 }
 
-/** The unit that the commit scope of a plan is asked for: `<phase>-<plan>`. */
-function planUnit(run: RunOfPlan, plan: string): { kind: 'plan'; planId: string } {
-  // A nested plan is `plans/PLAN-01-…`: its commits carry `<phase>-01`.
-  const nested = /^plans\/PLAN-(\d+)/i.exec(plan);
-  if (nested) return { kind: 'plan', planId: `${run.padded}-${nested[1].padStart(2, '0')}` };
-  const canonical = extractCanonicalPlanId(plan);
-  return { kind: 'plan', planId: canonical.includes('-') ? canonical : `${run.padded}-${canonical}` };
+/** The plan file that the index gives the id `plan` for. */
+const fileOfPlan = (plan: string): string => (plan.startsWith('plans/') ? plan : `${plan}-PLAN.md`);
+const namesOfPlan = (run: RunOfPlan, plan: string) => planScan.planNames(run.padded, fileOfPlan(plan));
+
+/** The unit that the commit scope of a plan is asked for. A plan without one is refused: it is not "no commits". */
+function planUnit(run: RunOfPlan, plan: string): Result<{ kind: 'plan'; planId: string }> {
+  const { unit } = namesOfPlan(run, plan);
+  return unit === null
+    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(fileOfPlan(plan), run.padded))
+    : good({ kind: 'plan', planId: unit });
+}
+
+/** The unit without the zeros that a name can carry, to compare two plans. */
+const sameUnit = (unit: string): string => unit.replace(/(^|-)0+(?=\d)/g, '$1').toUpperCase();
+
+/** What a message about the commits of `plan` adds when another plan of the phase has the same unit. */
+function sharedUnit(run: RunOfPlan, plan: string, unit: string): string {
+  if (run.phaseDir === '') return '';
+  const others = planScan.scheduledPlanFiles(planScan.scanPhasePlans(run.phaseDir))
+    .map((file) => planScan.planNames(run.padded, file))
+    .filter((names) => names.id !== plan && names.unit !== null && sameUnit(names.unit) === sameUnit(unit))
+    .map((names) => names.id);
+  return others.length === 0 ? '' : `Plan ${others.join(', ')} has the same commit unit ${unit}, so these commits can be its work. `
+    + 'Check which plan made them before you choose, and give one of the plans another number.';
 }
 
 const dispatchOf = (run: RunOfPlan, plan: string): Dispatch | undefined =>
@@ -266,13 +288,15 @@ function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<J
   const indexed = indexedPlan(ctx, run.value, plan);
   if (!('entry' in indexed)) return unknown(indexed.reason, indexed.message);
 
+  const unit = planUnit(run.value, plan);
+  if (!unit.ok) return unit;
   const summary = summaryOf(run.value.phaseDir, plan);
   if (summary !== null) {
     facts.summary_exists = true;
     // Whole seconds: not every file system keeps a smaller part of the file time.
     facts.summary_is_new = Math.floor(fs.statSync(summary).mtimeMs / 1000) >= Math.floor(Date.parse(dispatch.at) / 1000);
   }
-  const scope = resolveEvaluationScope(ctx, planUnit(run.value, plan), {
+  const scope = resolveEvaluationScope(ctx, unit.value, {
     ref: dispatch.branch, commitsOnly: true, committedSince: '1 hour ago',
   });
   if (scope.status === 'unresolvable') {
@@ -287,7 +311,8 @@ function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<J
   let state = 'open';
   if (facts.summary_exists && !recorded && facts.summary_is_new) state = 'blocked';
   else if (recorded && facts.commits_found) state = 'complete';
-  return good(judgement('pass', false, { state, reason: null, message: '', ...facts }));
+  const message = facts.commits_found ? sharedUnit(run.value, plan, unit.value.planId) : '';
+  return good(judgement('pass', false, { state, reason: null, message, ...facts }));
 }
 
 /** The newest commit of a branch: its sha and its committer time in milliseconds, or null. */
@@ -316,7 +341,9 @@ function planProgress(
   }
   // Across every branch for a harness worktree only (#6117): its executor commits on its own branch until the wave
   // merges. Any other plan is read on the branch of its dispatch. A scope that cannot be read is no progress.
-  const scope = resolveEvaluationScope(ctx, planUnit(run.value, plan), {
+  const unit = planUnit(run.value, plan);
+  if (!unit.ok) return unit;
+  const scope = resolveEvaluationScope(ctx, unit.value, {
     ...(harnessWorktree ? { allBranches: true } : { ref: dispatch.branch }), commitsOnly: true, committedSince: dispatch.at,
   });
   const read = scope.status !== 'unresolvable';
@@ -410,7 +437,9 @@ function safeResume(ctx: ProjectContext, id: string, plan: string): Result<Judge
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
-  const unit = planUnit(run.value, plan);
+  const found = planUnit(run.value, plan);
+  if (!found.ok) return found;
+  const unit = found.value;
   // Anchored on the commit subject (#4003, #4619, #4748), reachable from this branch only, and bounded to the
   // latest reachable tag, so a commit of an earlier milestone does not count.
   const scope = resolveEvaluationScope(ctx, unit, { commitsOnly: true, milestoneBound: true, maxCommits: 30 });
@@ -436,11 +465,13 @@ function safeResume(ctx: ProjectContext, id: string, plan: string): Result<Judge
       `SAFE-RESUME GATE: could not use the async-job manifests of plan ${plan}: ${manifests.join(', ')}. Resolve them first.`);
   }
   const commits = scope.commits.map((c) => `  ${c.sha.slice(0, 10)} ${c.subject}`).join('\n');
+  const shared = sharedUnit(run.value, plan, unit.planId);
   return answer(true, 'commits-without-summary',
     `SAFE-RESUME GATE: plan ${plan} has commits and its SUMMARY.md is missing:\n${commits}\n`
     + 'A new executor risks duplicate work. Choose one: close out manually (inspect the commits, write SUMMARY.md, update '
     + 'STATE and ROADMAP), re-execute from scratch (revert or supersede the partial commits first), or mark-and-skip '
-    + '(only with explicit confirmation).', { commits: scope.commits.map((c) => c.sha) });
+    + '(only with explicit confirmation).'
+    + ` The SUMMARY file of this plan is ${namesOfPlan(run.value, plan).summary} in the phase folder.${shared ? ` ${shared}` : ''}`, { commits: scope.commits.map((c) => c.sha) });
 }
 
 /** A branch that a worktree dispatch of an agent made. The path is no test: a user can work below .claude/worktrees. */
@@ -623,8 +654,7 @@ function executorPrompt(
   const loaded = runContext.readRun(ctx, id);
   if (!loaded.ok) return loaded;
   const dir = path.join(ctx.worktreeRoot, '.claude');
-  // The id of a nested plan has a `/`, which a file name cannot.
-  const stem = `${PROMPT_PREFIX}-${id}-${plan.replace('/', '_')}-`;
+  const stem = `${PROMPT_PREFIX}-${id}-${planScan.planNames('', fileOfPlan(plan)).file}-`;
   const tail = new RegExp(`^[A-Za-z0-9]{${PROMPT_TAIL_LENGTH}}$`);
   const own = (name: string): boolean => name.startsWith(stem) && tail.test(name.slice(stem.length));
   try {

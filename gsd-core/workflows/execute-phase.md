@@ -544,7 +544,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    ```bash
    gsd_run run dispatch --plan {plan_id} --run {run}
    ```
-   The answer has `plan`, `at` and `branch`. `at` is `DISPATCH_TS` and `branch` is `EXPECTED_BRANCH`. The completion and stall checks read them from the record.
+   The answer has `plan`, `at`, `branch`, `unit`, `summary_file` and `file_part`. `at` is `DISPATCH_TS` and `branch` is `EXPECTED_BRANCH`. The completion and stall checks read them from the record. `summary_file` is the SUMMARY file of the plan, relative to the phase folder: write it for `{summary_file}`.
 
    **Worktree mode** (`USE_WORKTREES` and `USE_WORKTREES_FOR_PLAN` not `false`):
 
@@ -573,7 +573,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    plans=$(gsd_run query phase-plan-index @run:phase --run {run} --pick plans) || exit 1
    set -- {wave_plan_ids}
    for plan_id; do
-     f="${WAVE_WORKTREE_MANIFEST:?}.${plan_id##*/}.deletions"
+     f="${WAVE_WORKTREE_MANIFEST:?}.${plan_id//\//+}.deletions"
      [ -e "$f" ] || jq -ec --arg id "$plan_id" '.[] | select(.id == $id) | .files_deleted // []' <<<"$plans" > "$f" || { rm -f -- "$f"; echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
    done
    ```
@@ -598,6 +598,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
        Do NOT update STATE.md or ROADMAP.md — the orchestrator owns those writes after all worktree agents in the wave complete.
        </objective>
        <workstream>GSD_WS="{GSD_WS}"</workstream>
+       <summary_file>{summary_file}</summary_file>
 
        <worktree_branch_check>
        ORCHESTRATOR build-time embed (NOT a sub-agent runtime step): before this dispatch, read `gsd-core/references/worktree-branch-check.md`, substitute `{EXPECTED_BASE}` with the base SHA captured above ({EXPECTED_BASE}), and replace this note with that fragment's `<worktree_branch_check>` block so the dispatched prompt carries the runnable guard verbatim — do not pass this instruction through in its place.
@@ -676,7 +677,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
    [ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
    PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
-   DECLARED="${WAVE_WORKTREE_MANIFEST:?}.${plan_id##*/}.deletions"
+   DECLARED="${WAVE_WORKTREE_MANIFEST:?}.${plan_id//\//+}.deletions"
    jq -e --argjson now "$(jq -c '.files_deleted // []' <<<"$plan_json")" '($now - .) == []' "$DECLARED" >/dev/null || { echo "FATAL: plan $plan_id: deletion list missing, or files_deleted grew; stop" >&2; exit 1; }
    PLAN_DELETIONS=$(jq -r 'join(" ")' "$DECLARED")
    gsd_run query worktree.record-agent --manifest "$WAVE_WORKTREE_MANIFEST" --agent-id '{agent_id}' --path '{worktree_path}' --branch '{branch}' --base '{expected_base}' --files "$PLAN_FILES" --deletions "$PLAN_DELETIONS"

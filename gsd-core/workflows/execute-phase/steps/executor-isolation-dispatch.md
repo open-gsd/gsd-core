@@ -217,7 +217,7 @@ Run the loop below once per runnable plan in the wave, **one plan at a time** (`
 
 Set `WAVE_WORKTREE_MANIFEST` and `EXPECTED_BASE` to the values step 3 of `execute-phase.md` captured. The create block takes the plan's declared paths from the plan index by id.
 
-**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path. Replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}` with this plan's values. Also replace `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{random}` (new letters and digits on each call), `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`, for the prompt template only). `GSD_WS` is `--ws <name>` or empty. Replace each one wherever a bash block or the prompt template uses it. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step. `$WAVE_WORKTREE_MANIFEST` was initialized above.
+**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path. Replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{summary_file}` (from `run dispatch`), `{phase_name}` with this plan's values. Also replace `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{random}` (new letters and digits on each call), `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`, for the prompt template only). `GSD_WS` is `--ws <name>` or empty. Replace each one wherever a bash block or the prompt template uses it. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step. `$WAVE_WORKTREE_MANIFEST` was initialized above.
 
 Then, once per wave and before its first worktree, record every plan's declared deletions. An executor can edit a later plan. The create block reads each list back. `{wave_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
@@ -225,7 +225,7 @@ Then, once per wave and before its first worktree, record every plan's declared 
 plans=$(gsd_run query phase-plan-index "{phase_number}" --run {run} --pick plans) || exit 1
 set -- {wave_plan_ids}
 for plan_id; do
-  f="${WAVE_WORKTREE_MANIFEST:?}.${plan_id##*/}.deletions"
+  f="${WAVE_WORKTREE_MANIFEST:?}.${plan_id//\//+}.deletions"
   [ -e "$f" ] || jq -ec --arg id "$plan_id" '.[] | select(.id == $id) | .files_deleted // []' <<<"$plans" > "$f" || { rm -f -- "$f"; echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
 done
 ```
@@ -292,6 +292,7 @@ Commit each task atomically. Create SUMMARY.md. If SUMMARY.md exists, Read it fi
 Do NOT update STATE.md or ROADMAP.md — the orchestrator owns those writes after all worktree agents in the wave complete.
 </objective>
 <workstream>GSD_WS="{GSD_WS}"</workstream>
+<summary_file>{summary_file}</summary_file>
 
 <execution_context>
 You are the gsd-executor agent running in a git worktree GSD created for you.
@@ -390,7 +391,7 @@ plans=$(gsd_run query phase-plan-index "{phase_number}" --run {run} --pick plans
 plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
 [ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
 PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
-DECLARED="${WAVE_WORKTREE_MANIFEST:?}.${plan_id##*/}.deletions"
+DECLARED="${WAVE_WORKTREE_MANIFEST:?}.${plan_id//\//+}.deletions"
 jq -e --argjson now "$(jq -c '.files_deleted // []' <<<"$plan_json")" '($now - .) == []' "$DECLARED" >/dev/null || { echo "FATAL: plan $plan_id: deletion list missing, or files_deleted grew; stop" >&2; exit 1; }
 PLAN_DELETIONS=$(jq -r 'join(" ")' "$DECLARED")
 CREATE_JSON=$(gsd_run query worktree.create \
@@ -459,7 +460,7 @@ gsd_run query worktree.worker-record \
   --path "$WT_PATH" \
   --pid "$WORKER_PID" \
   --plan "{plan_number}" \
-  --summary-path "@run:phase_dir/{plan_padded}-SUMMARY.md" \
+  --summary-path "@run:phase_dir/{summary_file}" \
   --log-file "$WORKER_LOG" --run {run} || {
     echo "FATAL: worker launch not recorded for plan {plan_number} — either a running record already exists for this worktree (a resumed session dispatched it: reconcile that worker per completion-reconciliation.md, never spawn a second one) or the record write failed (surface the error output)." >&2
     exit 1

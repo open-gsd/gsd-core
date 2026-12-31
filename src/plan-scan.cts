@@ -11,7 +11,10 @@ import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from
 import { join } from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { countMatchedSummaries, findUnsummarizedPlans } = coreUtils;
+const { countMatchedSummaries, findUnsummarizedPlans, extractCanonicalPlanId } = coreUtils;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import planDocumentMod = require('./plan-document.cjs');
+const { planIdFromFile } = planDocumentMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter } = frontmatterMod;
@@ -292,18 +295,73 @@ const PLAN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The id that a run takes: `PLAN_ID_RE`, or the path of a plan of the nested `plans/` layout. */
 const isRunPlanId = (id: string): boolean => PLAN_ID_RE.test(id.replace(/^plans\//, ''));
 
+interface PlanNames {
+  id: string;
+  unit: string | null;
+  summary: string | null;
+  file: string;
+}
+
 /**
- * #7879: a workflow puts the id and the file name of a plan into shell commands. Why a plan file with another name
- * is refused, or null. A nested `plans/` entry is read by its file name. A bare `PLAN.md` has no id at all.
+ * #7879: the names of one plan of the phase `phase`, from its file as the scan lists it. Every place that needs one of
+ * them takes it from here:
+ * - `id`: as the plan index gives it.
+ * - `unit`: the commit scope `<phase>-<NN>`, or null when the file name holds no plan number.
+ * - `summary`: the SUMMARY file, relative to the phase folder, that the index pairs with the plan.
+ * - `file`: a file name part that differs for each id, so `/` becomes `+`, which no id holds.
  */
-function planNameRefusal(files: readonly string[], phase: string): string | null {
-  if (files.includes('PLAN.md')) {
-    return `The plan file "PLAN.md" has no plan id, so a run cannot name the plan. Rename it to "${printableName(phase)}-01-PLAN.md", and its SUMMARY with it.`;
+function planNames(phase: string, planFile: string): PlanNames {
+  const id = planIdFromFile(planFile);
+  const nested = planFile.startsWith('plans/');
+  const folder = nested ? 'plans/' : '';
+  const base = planFile.slice(folder.length).replace(/\.md$/i, '');
+  const canonical = extractCanonicalPlanId(planFile.slice(folder.length));
+  let unit: string | null = null;
+  if (nested) {
+    const number = /(?:^|-)PLAN-(\d+(?:[A-Z](?=$|[-.]))?(?:\.\d+)*)/i.exec(base)?.[1];
+    if (number !== undefined) unit = `${phase}-${number.padStart(2, '0')}`;
+  } else if (/\d/.test(canonical)) {
+    if (canonical.includes('-')) unit = canonical;
+    else if (/^\d/.test(canonical)) unit = `${phase}-${canonical}`;
   }
-  const odd = files.filter(isCanonicalPlanFile).find((file) => !PLAN_ID_RE.test(file.replace(/^plans\//, '')));
-  return odd === undefined ? null
-    : `The plan file "${printableName(odd)}" has a name that a plan id cannot take. Rename it: a letter or a digit first, `
+  // The nested scan takes only `SUMMARY-<NN>` names; a flat plan keeps the name of its `<phase>-<NN>` pair.
+  const swapped = base.replace(/PLAN/i, 'SUMMARY') + '.md';
+  let summary: string | null = null;
+  if (!nested) summary = `${canonical}-SUMMARY.md`;
+  else if (isNestedSummaryFile(swapped)) summary = folder + swapped;
+  return { id, unit, summary, file: id.replace(/\//g, '+') };
+}
+
+/** The number of a commit unit, without the phase and leading zeros. */
+const unitNumber = (unit: string | null): number => Number.parseInt(unit?.slice(unit.lastIndexOf('-') + 1) ?? '', 10) || 0;
+
+/**
+ * #7879: a workflow puts the id and the file name of a plan into shell commands. Why one of the open plans `files` is
+ * refused, or null. A nested `plans/` entry is read by its file name. A bare `PLAN.md` has no id at all; the name it
+ * is told to take has a number that no plan file of `all` holds.
+ */
+function planNameRefusal(files: readonly string[], phase: string, all: readonly string[] = files): string | null {
+  if (files.includes('PLAN.md')) {
+    const next = Math.max(0, ...all.map((file) => unitNumber(planNames(phase, file).unit))) + 1;
+    return `The plan file "PLAN.md" has no plan id, so a run cannot name the plan. Rename it to "${printableName(phase)}-${String(next).padStart(2, '0')}-PLAN.md", and its SUMMARY with it.`;
+  }
+  const canonical = files.filter(isCanonicalPlanFile);
+  const odd = canonical.find((file) => !PLAN_ID_RE.test(file.replace(/^plans\//, '')));
+  if (odd !== undefined) {
+    return `The plan file "${printableName(odd)}" has a name that a plan id cannot take. Rename it: a letter or a digit first, `
       + 'then letters, digits, ".", "_" and "-".';
+  }
+  const unnumbered = canonical.find((file) => {
+    const names = planNames(phase, file);
+    return names.unit === null || names.summary === null;
+  });
+  return unnumbered === undefined ? null : noPlanNumber(unnumbered, phase);
+}
+
+/** Why a plan file without a plan number is not run: its commits and its SUMMARY cannot be found. */
+function noPlanNumber(planFile: string, phase: string): string {
+  return `The plan file "${printableName(planFile)}" has no plan number, so its commits and its SUMMARY cannot be found. `
+    + `Rename it to "${printableName(phase)}-<NN>-PLAN.md", with a number that no other plan of the phase has.`;
 }
 
 /**
@@ -364,6 +422,8 @@ export = Object.assign(scanPhasePlans, {
   printableName,
   unlistablePlansAdvice,
   scheduledPlanFiles,
+  planNames,
+  noPlanNumber,
   planNameRefusal,
   isRunPlanId,
   scanPhasePlans,
