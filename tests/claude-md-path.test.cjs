@@ -412,6 +412,37 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
     assertImportsResolve(output);
   });
 
+  test('#7037: an output through a link from outside the project imports from where the file lands', () => {
+    writeConfig({ claude_md_assembly: { mode: 'link' } });
+    const linkParent = createTempProject();
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'sub'));
+      const link = path.join(linkParent, 'into');
+      fs.symlinkSync(path.join(fs.realpathSync.native(tmpDir), 'sub'), link, 'junction');
+      const output = path.join(link, 'CLAUDE.md');
+      generate(['--output', output]);
+      assert.deepStrictEqual(importLines(output), ['@../.planning/PROJECT.md', '@../.planning/codebase/STACK.md']);
+      assertImportsResolve(output);
+    } finally {
+      cleanup(linkParent);
+    }
+  });
+
+  // Windows resolves `..` in a path before it follows the link, so there the file lands outside the project.
+  test('#7037: an output that leaves the project as written but lands inside imports from there', { skip: process.platform === 'win32' }, () => {
+    writeConfig({ claude_md_assembly: { mode: 'link' } });
+    const real = fs.realpathSync.native(tmpDir);
+    fs.mkdirSync(path.join(tmpDir, 'a', 'b', 'c'), { recursive: true });
+    fs.symlinkSync(path.join(real, 'a', 'b', 'c'), path.join(tmpDir, 'link'));
+    // The second path also crosses a directory that does not exist yet.
+    for (const [name, ...start] of [['x', 'link'], ['y', 'new', '..', 'link']]) {
+      generateWithExec(['--output', [real, ...start, '..', '..', name, 'CLAUDE.md'].join(path.sep)]);
+      const landed = path.join(tmpDir, 'a', name, 'CLAUDE.md');
+      assert.deepStrictEqual(importLines(landed), ['@../../.planning/PROJECT.md', '@../../.planning/codebase/STACK.md']);
+      assertImportsResolve(landed);
+    }
+  });
+
   test('#7037: an import that climbs through a directory with a space escapes the space', () => {
     const parent = createTempProject();
     try {

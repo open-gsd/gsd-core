@@ -1349,35 +1349,39 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   // #7037: Claude Code resolves an `@` import from the real directory of the file
   // that holds it, so link mode writes the path from there, and a `.claude` that
   // is a symbolic link takes the path from its target. The output lies inside the
-  // project when one of its directory's ancestors, as written with `..` resolved,
-  // has the project's real path, so a symlinked spelling of the root still counts;
-  // an output with no such ancestor keeps the project-root-relative path.
+  // project when its directory, as written with `..` resolved or by its real path,
+  // has an ancestor with the project's real path. So a symlinked spelling of the root
+  // counts, and so does a link from outside that leads into the project. Any other
+  // output keeps the project-root-relative path.
   const realpathOrNull = (p: string): string | null => {
     try { return fs.realpathSync.native(p); } catch { return null; }
   };
-  // outputPath is absolute here and is written as given, so a `..` after a link
+  // outputPath is absolute here and is written as given, so on POSIX a `..` after a link
   // climbs from the link's target; path.resolve would climb from the link itself.
   const outputDir = path.dirname(outputPath);
   const realRoot = realpathOrNull(cwd);
-  let insideProject = false;
-  for (let dir = path.resolve(outputDir); realRoot !== null && !insideProject; dir = path.dirname(dir)) {
-    if (realpathOrNull(dir) === realRoot) insideProject = true;
-    else if (path.dirname(dir) === dir) break;
-  }
-  // The content is built before platformEnsureDir creates missing directories, so
-  // the real directory is the nearest existing ancestor's real path plus the rest.
-  function realDirOf(dir: string): string | null {
-    const missing: string[] = [];
+  function isInsideProject(dir: string): boolean {
     for (let current = dir; ; current = path.dirname(current)) {
-      const real = realpathOrNull(current);
-      if (real !== null) return path.join(real, ...missing.reverse());
-      if (path.dirname(current) === current) return null;
-      missing.push(path.basename(current));
+      if (realpathOrNull(current) === realRoot) return true;
+      if (path.dirname(current) === current) return false;
     }
   }
-  const realOutputDir = insideProject ? realDirOf(outputDir) : null;
+  // The content is built before platformEnsureDir creates missing directories, so a
+  // missing directory counts as a plain one in the real path of its parent.
+  function realDirOf(dir: string): string | null {
+    const real = realpathOrNull(dir);
+    if (real !== null) return real;
+    const parent = path.dirname(dir);
+    const realParent = parent === dir ? null : realDirOf(parent);
+    if (realParent === null) return null;
+    const spelled = path.join(realParent, path.basename(dir));
+    return realpathOrNull(spelled) ?? spelled;
+  }
+  const realOutputDir = realDirOf(outputDir);
+  const insideProject = realRoot !== null && realOutputDir !== null
+    && (isInsideProject(path.resolve(outputDir)) || isInsideProject(realOutputDir));
   function linkImportPath(linkPath: string): string {
-    if (realRoot === null || realOutputDir === null) return linkPath;
+    if (!insideProject) return linkPath;
     // A path that climbs out of a linked directory names real directories, and Claude
     // Code reads an unescaped space as the end of the import.
     return path.relative(realOutputDir, path.join(realRoot, linkPath)).split(path.sep).join('/').replace(/ /g, '\\ ');
