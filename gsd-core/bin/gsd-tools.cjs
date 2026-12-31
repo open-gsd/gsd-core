@@ -1312,7 +1312,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     output(ctx, raw, ctx.worktreeRoot);
   }
 
-  function routeCommit({ args, cwd, raw, error, ctx }) {
+  function routeCommit({ args, cwd, raw, error, ctx, workstreamContext }) {
     const spec = specFor('commit');
           const parsed = parseNamedArgsOrExit(args, spec, error);
           // #4208: `--files` and `--files-removed` are two path lists, each
@@ -1334,7 +1334,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // unquoted (multi word msg) invocations from different shells
           const head = firstListFlag !== -1 ? args.slice(0, firstListFlag) : args;
           const message = positionalWords(head, spec).join(' ') || undefined;
-          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed']);
+          // #7888: `--run` commits the records of a run in the project folder, also from a shell in a sub-repo.
+          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed'],
+            Boolean(workstreamContext?.runId));
   }
 
   function routeCheckCommit({ args, raw, error, ctx }) {

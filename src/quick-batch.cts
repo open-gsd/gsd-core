@@ -55,7 +55,7 @@ import {
 } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import io = require('./io.cjs');
-const { printableArg } = io;
+const { printableArg, formatDiagnosticToken } = io;
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1293,19 +1293,20 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
   return null;
 }
 
-/** The checkouts of the repository that have `commit` as their HEAD. */
+/** The checkouts of the repository that have `commit` as their HEAD, those whose folder is gone (`prunable`) left out. */
 function checkoutsAt(repo: ReturnType<typeof commitRepositories>[number], commit: string): string[] {
   const listed = repo.git(['worktree', 'list', '--porcelain']);
   if (listed.exitCode !== 0) return [];
   return listed.stdout.split(/\r?\n\r?\n/).flatMap((entry) => {
     const lines = entry.split(/\r?\n/);
     const folder = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
-    return folder !== undefined && lines.includes(`HEAD ${commit}`) ? [path.resolve(folder)] : [];
+    const gone = lines.some((line) => line === 'prunable' || line.startsWith('prunable '));
+    return folder !== undefined && !gone && lines.includes(`HEAD ${commit}`) ? [path.resolve(folder)] : [];
   });
 }
 
-/** A folder name in a message: in quotes, so that it reads as one name, and escaped. */
-const shownFolder = (dir: string): string => `"${printableArg(dir)}"`;
+/** A folder name in a message: in quotes, so that it reads as one name, and escaped, a quote in the name too. */
+const shownFolder = (dir: string): string => formatDiagnosticToken(dir);
 
 /**
  * Why git cannot say whether `current` descends from `expected`; `lost` when a record of the present HEAD helps.

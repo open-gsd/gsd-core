@@ -2079,7 +2079,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     // A worktree whose folder is gone is no place to resume from.
     const gone = path.join(project.root, 'api-gone');
     gitIn(project, ['worktree', 'add', '-q', '--detach', gone], api);
-    fs.rmSync(gone, { recursive: true, force: true });
+    cleanup(gone);
     const both = refusal(api);
     assert.ok(both.includes(`Resume from ${quoted(api)} or ${quoted(path.join(project.root, 'copy'))}.`), both);
   });

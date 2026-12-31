@@ -34,13 +34,11 @@ STATE.md at `state_path`). `{artifact_files}` is one word for each file, each in
 `@run:quick_dir/{quick_id}-{slug}/<file name>` for a file of an item, and `@run:state_path` for STATE.md.
 `quick-batch item` gives the `slug`. The verb stages them, and it commits nothing when `commit_docs` is false:
 
-The commit is in the project folder, also from a shell in a sub-repo. With no git there, nothing fails.
-
 ```bash
-p=$(gsd_run run get planning_root --run {run} --raw) || exit; p=${p%/.planning*}
-git -C "$p" rev-parse --git-dir >/dev/null 2>&1 || { echo "No git in $p: the records of this batch stay uncommitted."; exit 0; }
-gsd_run query commit "docs(quick-batch-{batch_id}): {item_count} item(s)" --run {run} --project-dir "$p" --files {artifact_files}
+gsd_run query commit "docs(quick-batch-{batch_id}): {item_count} item(s)" --run {run} --files {artifact_files}
 ```
+
+With `reason` `skipped_no_git_in_project_folder`, tell the user that the records of this batch stay uncommitted.
 
 **Record the HEAD the final commit left behind (#6203).** That commit is the
 batch's own, so a later `/gsd:quick-batch --resume` must expect it:

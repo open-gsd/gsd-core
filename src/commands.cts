@@ -21,6 +21,7 @@ import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, i
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { isSubRepoShell } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -2161,8 +2162,12 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   );
 }
 
-function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[]): void {
+function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
   requireProjectContext(ctx, 'cmdCommit');
+  // #7888: the records of a run are in the project folder, so a run commits them there from a shell in a configured
+  // sub-repo. `--project-dir` wins over this.
+  const toProject = ofRun && ctx.provenance.source !== 'explicit' && isSubRepoShell(ctx);
+  if (toProject) ctx = resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot });
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config
   // resolve against projectRoot.
   const cwd = ctx.worktreeRoot;
@@ -2198,6 +2203,12 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       reason: COMMIT_DOCS_SKIP_REASON[commitDocsPolicy.source as Exclude<CommitDocsSource, 'default'>],
     };
     output(result, raw, 'skipped');
+    return;
+  }
+
+  // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change.
+  if (toProject && ctx.provenance.reason === 'not_git_repo') {
+    output({ committed: false, skipped: true, hash: null, reason: 'skipped_no_git_in_project_folder' }, raw, 'skipped');
     return;
   }
 

@@ -44,6 +44,7 @@ import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, resolveProjectContext, type ProjectContext } from './project-context.cjs';
+import { withGitConfig } from './read-only-git-env.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -414,17 +415,54 @@ function gitSubcommand(args: readonly string[]): string {
 }
 
 /**
- * git settings that hold over a `planning.sub_repos` workspace's own `.git/config`: a read-only command starts no
- * fsmonitor command, and no `gpg.program` for `log.showSignature` on a signed commit. Applied to every git call of the
- * sub_repos path, root included; the single-repo path keeps its exact argv.
- * These options do not cover a fetch of a missing object (`localObjectsOnly` does) or the merge commands of the
- * repository's own config (`commitFiles` does, with `ownMergeCommands`).
+ * git settings that hold over a `planning.sub_repos` workspace's own `.git/config`, on every git call of the
+ * sub_repos path, root included:
+ * - `core.fsmonitor`, `log.showSignature`, `gpg.program`: a read-only command starts no program for them.
+ * - `merge.renormalize`: a merge that is made again runs no content filter.
+ * Covered in another way: a fetch of a missing object by `localObjectsOnly`; a merge driver of the sub-repo's own
+ * config by `driverOverrideEnv`, because each has its own name; the settings that change a list of names by
+ * `LISTING_SETTINGS`, on each path.
  * Bounded by construction: at most MAX_SUB_REPOS + 1 repos, each a fixed number of calls, each
  * bounded by the runner's timeout.
  */
 const SUB_REPO_GIT_HARDENING: readonly string[] = [
-  '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'gpg.program=false',
+  '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'gpg.program=false', '-c', 'merge.renormalize=false',
 ];
+
+/**
+ * git's defaults for the settings of a user that change the names that `log`, `show` and `diff` list, in every
+ * repository: `diff.relative` (strips the folder's prefix), `diff.renames` and the rename limits, the merge rename
+ * settings (a merge that is made again), `log.showRoot` (no names for the first commit) and `log.diffMerges` (`-m`
+ * makes a merge again with `remerge`). `core.quotepath` keeps a name as it is.
+ */
+const LISTING_SETTINGS: readonly string[] = [
+  'core.quotepath=off', 'diff.relative=false', 'diff.renames=true', 'diff.renameLimit=7000', 'merge.renames=true',
+  'merge.renameLimit=7000', 'merge.directoryRenames=conflict', 'log.showRoot=true', 'log.diffMerges=separate',
+].flatMap((setting) => ['-c', setting]);
+
+/**
+ * The same for two settings that an option overrides: a `diff.orderFile` that is not there stops git, and
+ * `diff.ignoreSubmodules` or a `submodule.<name>.ignore` leaves a changed submodule out.
+ */
+const LISTING_OPTIONS: readonly string[] = ['-O/dev/null', '--ignore-submodules=none'];
+
+/**
+ * The environment in which git's own merge stands in for the merge driver of each name of `names`, after the config
+ * entries that `given` already has. In the environment a name may hold `=` or a line break. A driver that fails, as
+ * `git merge-file` does on a binary file, is a conflict that keeps our side, which is what git does for such a file.
+ */
+export function driverOverrideEnv(
+  names: readonly string[], given: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  let added: Record<string, string> = {};
+  for (const name of names) {
+    // `union` and `binary` are git's own drivers under these names.
+    const union = name === 'union' ? ' --union' : '';
+    const merge = name === 'binary' ? 'exit 1' : `git merge-file${union} --marker-size=%L %A %O %B || exit 1`;
+    added = { ...added, ...withGitConfig({ ...given, ...added }, `merge.${name}.driver`, merge) };
+  }
+  return added;
+}
 
 /**
  * A lookup never fetches a missing object (#7888). `GIT_NO_LAZY_FETCH` says so to git. A git that does not know it
@@ -433,7 +471,7 @@ const SUB_REPO_GIT_HARDENING: readonly string[] = [
  */
 function localObjectsOnly(runner: GitRunner): GitRunner {
   // `LC_ALL`: git's words for a missing object are read below.
-  return (args, opts) => runner(args, { ...opts, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' } });
+  return (args, opts) => runner(args, { ...opts, env: { ...opts?.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' } });
 }
 
 /** What git prints when it needs an object that a partial clone does not hold and it cannot fetch it. */
@@ -461,8 +499,7 @@ const NOT_IN_CLONE = ':a needed object is not in this clone';
  * land before its record, so the parser read the first field as something other than a sha and dropped the commit
  * silently, and a `git show --name-only` listed the `gpg:` text as file names. The flag is also stated on the sub_repos
  * path, where `SUB_REPO_GIT_HARDENING` already sets the config. The name-listing calls likewise state
- * `-c diff.relative=false`: a user's `diff.relative=true` strips the working directory's prefix from the listed
- * paths, which the repo-root join then reports as missing (a config, not an option, so every git version accepts it).
+ * `LISTING_SETTINGS` and `LISTING_OPTIONS`.
  */
 const NO_SHOW_SIGNATURE = '--no-show-signature';
 
@@ -691,6 +728,17 @@ function workingCheckout(ctx: ProjectContext): { dir: string; leading: readonly 
   return { dir: projectRoot, leading: [] };
 }
 
+/** Whether the repository of the shell is that of a configured sub-repo. A list that cannot be read names none. */
+export function isSubRepoShell(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'isSubRepoShell');
+  try {
+    return workingCheckout(ctx).leading === SUB_REPO_GIT_HARDENING;
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return false;
+    throw error;
+  }
+}
+
 /** The repository of the checkout in which the user works. */
 export function checkoutRepository(ctx: ProjectContext): CommitRepository {
   requireProjectContext(ctx, 'checkoutRepository');
@@ -829,7 +877,10 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
     if (stat.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${stat.reason}`);
     if (stat.kind === 'none' || !stat.value.isDirectory()) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-directory`);
     const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
-    subRepoGits.add(git);
+    subRepoMergeGits.set(git, () => {
+      const env = driverOverrideEnv(ownDriverNames(git));
+      return makeGit(dir, (args, opts) => runner(args, { ...opts, env }), SUB_REPO_GIT_HARDENING);
+    });
     let top: string;
     try {
       top = topLevelOf(dir, runner, SUB_REPO_GIT_HARDENING);
@@ -1130,22 +1181,23 @@ function supportsRemergeDiff(git: Git): boolean {
   return supported;
 }
 
-/** The git functions of the configured sub-repos. */
-const subRepoGits = new WeakSet<Git>();
+/** For the git function of a configured sub-repo: the git function that makes a merge again. */
+const subRepoMergeGits = new WeakMap<Git, () => Git>();
 
 /**
- * The merge commands that the repository's own config names (local or worktree scope, includes too): a merge driver,
- * or a content filter. The `-c` entries of `SUB_REPO_GIT_HARDENING` cannot name them all, because each has its own name.
+ * The names of the merge drivers that the repository's own config defines (local or worktree scope, includes too), the
+ * empty name too. `merge.default` and `merge.<name>.recursive` only select a driver by its name: a selected driver of
+ * this list is overridden like one that an attribute names, and any other is git's own or the user's.
  */
-function ownMergeCommands(git: Git): { driver: boolean; filter: boolean } {
+function ownDriverNames(git: Git): string[] {
   const fields = git(['config', '--includes', '--list', '--show-scope', '--name-only', '-z']).split('\0');
-  const found = { driver: false, filter: false };
+  const names = new Set<string>();
   for (let i = 0; i + 1 < fields.length; i += 2) {
     if (fields[i] !== 'local' && fields[i] !== 'worktree') continue;
-    found.driver ||= /^merge\.[\s\S]+\.driver$/.test(fields[i + 1]);
-    found.filter ||= /^filter\.[\s\S]+\.(?:clean|smudge|process)$/.test(fields[i + 1]);
+    const name = /^merge\.([\s\S]*)\.driver$/.exec(fields[i + 1])?.[1];
+    if (name !== undefined) names.add(name);
   }
-  return found;
+  return [...names];
 }
 
 /**
@@ -1160,24 +1212,21 @@ function ownMergeCommands(git: Git): { driver: boolean; filter: boolean } {
 function commitFiles(git: Git, sha: string, parents: number): string[] {
   if (parents > 1) {
     if (parents !== 2 || !supportsRemergeDiff(git)) return [];
-    const own = subRepoGits.has(git) ? ownMergeCommands(git) : { driver: false, filter: false };
-    // `--remerge-diff` makes the merge again. `--cc` makes none and lists the files that differ from both parents.
-    const listing = own.driver ? '--cc' : '--remerge-diff';
-    // A merge runs content filters only with `merge.renormalize`.
-    const settings = own.filter ? ['-c', 'merge.renormalize=false'] : [];
-    return splitNul(listNames((renames) => git(
-      [...settings, '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, ...renames, listing, '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    // `--remerge-diff` makes the merge again.
+    const merging = subRepoMergeGits.get(git)?.() ?? git;
+    return splitNul(listNames((renames) => merging(
+      [...LISTING_SETTINGS, 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
     )));
   }
   const out = listNames((renames) => git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, ...renames, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    [...LISTING_SETTINGS, 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
   ));
   return splitNul(out);
 }
 
 function rangeFiles(git: Git, base: string, tip: string): string[] {
   const out = listNames((renames) => git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'diff', ...renames, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    [...LISTING_SETTINGS, 'diff', ...LISTING_OPTIONS, ...renames, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
   ));
   return splitNul(out);
 }
@@ -1259,7 +1308,7 @@ function forkedAtOrBeforePhaseStart(git: Git, p1: string, p2: string, rangeBase:
 function phaseSideFiles(git: Git, tip: string, p2: string, rangeBase: string, mergeSha: string): Set<string> {
   const files = new Set<string>();
   const out = listNames((renames) => git([
-    '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'log', NO_SHOW_SIGNATURE, ...renames, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
+    ...LISTING_SETTINGS, 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
     ...(rangeBase === EMPTY_TREE ? [] : [`^${rangeBase}`]), '--', '.', ...SCOPE_EXCLUSION_PATHSPECS,
   ]));
   let own = false;
@@ -1337,7 +1386,8 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * anchor is the empty tree — `<empty>..<ref>` then includes the root commit's own files.
  */
 function phaseRangeBase(git: Git, phaseDir: string, ref: string): string | null {
-  const first = listNames((renames) => git(['log', NO_SHOW_SIGNATURE, ...renames, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir))
+  const first = listNames((renames) => git(
+    [...LISTING_SETTINGS, 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir))
     .split('\n').filter(Boolean).pop();
   if (!first) return null;
   return gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${first}^`]) ?? EMPTY_TREE;

@@ -518,8 +518,9 @@ describe('the phase scope is the same with and without the listing settings of t
         return { status: scope.status, changedFiles: scope.changedFiles, outsideUnion: scope.outsideUnion };
       };
       const before = answer();
-      const prefix = single ? '' : 'app/';
-      assert.ok(before.outsideUnion.includes(`${prefix}src/b.txt`), JSON.stringify(before));
+      // The phase start is read in the repository that holds the phase folder, so only a single repository has one.
+      assert.ok((single ? before.outsideUnion : before.changedFiles).length > 0, JSON.stringify(before));
+      if (single) assert.ok(before.outsideUnion.includes('src/b.txt'), JSON.stringify(before));
 
       const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
       for (const [key, value] of USER) repo.git('config', key, value ?? `printf x > '${marker}'`);
