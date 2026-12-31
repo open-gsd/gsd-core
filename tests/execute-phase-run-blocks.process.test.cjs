@@ -82,7 +82,8 @@ describe('#7879: the text of every shell block of execute-phase', () => {
     const MADE = new Set(['run', 'phase_number', 'phase_num', 'plan_id', 'plan_number', 'plan_padded', 'plan_file',
       'wave_number', 'use_worktrees', 'tdd_mode']);
     const pasted = commandLines().flatMap(({ file, text }) => (text.match(/"(?:\\.|[^"\\])*"|'[^']*'/g) ?? [])
-      .flatMap((quoted) => [...quoted.matchAll(/(?<!\$)\{([A-Za-z_][\w.-]*)\}/g)].map((m) => m[1]))
+      // `${name}` is a shell variable and `^{commit}` is git syntax.
+      .flatMap((quoted) => [...quoted.matchAll(/(?<![$^])\{([A-Za-z_][\w.-]*)\}/g)].map((m) => m[1]))
       .filter((name) => !MADE.has(name))
       .map((name) => `${file}: {${name}}`));
     assert.deepEqual([...new Set(pasted)].sort(), []);
