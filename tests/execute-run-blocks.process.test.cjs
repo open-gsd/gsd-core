@@ -16,7 +16,7 @@ const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.c
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
-const { ok, project, start } = require('./helpers/execute-run.cjs');
+const { ok, project, commit, start, record } = require('./helpers/execute-run.cjs');
 
 const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
 const STEPS = path.join(WORKFLOWS, 'execute-phase', 'steps');
@@ -36,48 +36,95 @@ const step = (name) => path.join(STEPS, `${name}.md`);
 const HOST = path.join(WORKFLOWS, 'execute-phase.md');
 const calls = (file) => fences(file).flatMap((fence) => commandsOf(fence).map(({ words }) => words.join(' ')));
 
-/** Every `# gsd-handoff:begin NAME` snippet of a file: `{ name, body }`. */
+/** Every `# gsd-handoff:begin NAME` snippet of a file: `{ name, body }`. Markers can nest. */
 function snippets(file) {
   const out = [];
-  let open = null;
+  const open = [];
   for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
     const marker = /^# gsd-handoff:(begin|end) (\S+)$/.exec(line.trim());
-    if (marker?.[1] === 'begin') open = { name: marker[2], lines: [] };
-    else if (marker) { out.push({ name: open.name, body: open.lines.join('\n') }); open = null; } else if (open) open.lines.push(line.trim());
+    if (marker?.[1] === 'begin') open.push({ name: marker[2], lines: [] });
+    else if (marker) {
+      const done = open.pop();
+      assert.equal(done?.name, marker[2], `unbalanced snippet marker in ${file}`);
+      out.push({ name: done.name, body: done.lines.join('\n') });
+    } else for (const snippet of open) snippet.lines.push(line.trim());
   }
-  assert.equal(open, null, `unterminated snippet in ${file}`);
+  assert.equal(open.length, 0, `unterminated snippet in ${file}`);
   return out;
 }
 
-const waveSnippets = () => [HOST, step('post-merge-gate')].flatMap(snippets).filter((s) => /\brun wave\b/.test(s.body));
+const waveSnippets = () => snippets(HOST).filter((s) => /\brun wave\b/.test(s.body));
+const readsOnly = (s) => !s.body.includes('--failure') && !s.body.includes('--mark-merge');
+
+/** The one bash fence of post-merge-gate.md that sets the given exit variable, as it ships. */
+function gateFence(exitVar) {
+  const found = fences(step('post-merge-gate')).filter((f) => f.body.includes(`${exitVar}=`));
+  assert.equal(found.length, 1, `one fence sets ${exitVar}`);
+  return found[0].body;
+}
 
 describe('#6520: the record, mark and read blocks of the wave state', { skip: skipUnless('bash', 'node') }, () => {
-  test('each is one plain gsd_run call', () => {
+  test('the mark and read blocks of execute-phase are each one plain gsd_run call', () => {
     const found = waveSnippets();
-    assert.ok(found.some((s) => s.body.includes('--failure')), 'a record block');
     assert.ok(found.some((s) => s.body.includes('--mark-merge')), 'a mark block');
-    assert.ok(found.some((s) => !s.body.includes('--failure') && !s.body.includes('--mark-merge')), 'a read block');
+    assert.ok(found.some(readsOnly), 'a read block');
     for (const { name, body } of found) {
       assert.match(body, /^gsd_run run wave --run \{run\} [^\n]*$/, name);
       assert.doesNotMatch(body, /\$|`|&&|\|\||;|\|/, name);
     }
   });
 
-  test('run one after another, each in a new shell, they count every failure', (t) => {
+  // post-merge-gate.md keeps its shell until #7881, so its blocks are judged by what they leave behind.
+  test('the gate blocks, each in a new shell, leave the state in the record and no handoff file', (t) => {
     const p = project(t);
+    fs.writeFileSync(path.join(p.dir, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));
+    fs.writeFileSync(path.join(p.dir, 'package-lock.json'), 'v1');
+    commit(p.dir, 'chore: manifest');
     const run = start(p.dir, '01').run;
-    const shell = (body) => {
-      const filled = body.replaceAll('{run}', run).replace(/\{(N|wave|wave_number)\}/g, '1');
-      const res = runHook('-c', [`gsd_run() { node "$TOOLS" "$@"; }\n${filled}`], {
-        interpreter: 'bash', cwd: p.dir, env: isolatedEnv({ home: p.dir, override: { TOOLS: TOOLS_PATH } }),
+    const configure = (build, testCommand) => fs.writeFileSync(path.join(p.planning, 'config.json'),
+      JSON.stringify({ workflow: { build_command: `exit ${build}`, test_command: `exit ${testCommand}` } }));
+    const STUBS = [
+      'gsd_run() { node "$TOOLS" "$@"; }',
+      'gsd_exec() { case "$1" in run-with-timeout) shift 3; case "$3" in "npm ci") return "${FAKE_PM_EXIT:-0}";; esac; "$@";; *) gsd_run "$@";; esac; }',
+    ].join('\n');
+    const handoffFiles = () => [path.join(p.dir, '.git', 'gsd-handoff'), path.join(p.planning, 'tmp', 'gsd-handoff')]
+      .filter((dir) => fs.existsSync(dir))
+      .flatMap((dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()));
+    const shell = (body, env = {}) => {
+      const filled = body.replaceAll('{run}', run).replace(/(?<!\$)\{(N|wave|wave_number)\}/g, '1');
+      const res = runHook('-c', [`${STUBS}\n${filled}`], {
+        interpreter: 'bash', cwd: p.dir, env: isolatedEnv({ home: p.dir, override: { TOOLS: TOOLS_PATH, GSD_WS: '', ...env } }),
       });
       assertSeamExit(assert, res, 0, filled);
+      assert.deepEqual(handoffFiles(), [], 'no file is left below gsd-handoff');
       return res.stdout;
     };
-    const records = waveSnippets().filter((s) => s.body.includes('--failure'));
-    for (const record of records) shell(record.body);
-    const read = waveSnippets().find((s) => !s.body.includes('--failure') && !s.body.includes('--mark-merge'));
-    assert.equal(JSON.parse(shell(read.body)).failure_count, records.length);
+    const wave = () => record(p.planning, run).state.waves['1'];
+    const [mark] = waveSnippets().filter((s) => s.body.includes('--mark-merge'));
+
+    configure(0, 0);
+    shell(mark.body);
+    fs.writeFileSync(path.join(p.dir, 'package-lock.json'), 'v2');
+    commit(p.dir, 'chore: lockfile');
+    shell(gateFence('BUILD_EXIT'), { FAKE_PM_EXIT: '3' });
+    assert.match(shell(gateFence('TEST_EXIT')), /test gate skipped/);
+    assert.deepEqual(wave().failures, ['install']);
+    assert.equal(Boolean(wave().install_failed), true);
+    assert.equal(wave().head_before_merge ?? null, null);
+
+    // The retry has nothing to install, so it clears the mark and the tests run.
+    configure(0, 1);
+    shell(gateFence('BUILD_EXIT'));
+    shell(gateFence('TEST_EXIT'));
+    assert.equal(Boolean(wave().install_failed), false);
+    assert.deepEqual(wave().failures, ['install', 'test']);
+
+    configure(1, 0);
+    shell(gateFence('BUILD_EXIT'));
+    assert.deepEqual(wave().failures, ['install', 'test', 'build']);
+
+    const answer = JSON.parse(shell(waveSnippets().find(readsOnly).body));
+    assert.equal(answer.failure_count ?? answer, 3);
   });
 });
 

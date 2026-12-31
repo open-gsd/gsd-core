@@ -111,8 +111,8 @@ function gateEnv(dir, extraEnv) {
 // Runs one fenced block in its own bash process, as the orchestrator does, and reports its exit variable.
 function runBlock(dir, name, body, exitVar, extraEnv) {
   const scriptPath = path.join(dir, `.${name}.sh`);
-  // As the orchestrator does: a block that names the run or a fact of the wave gets it filled in.
-  const text = /\{(?:run|head_before_merge|failures)\}/.test(body) ? waveRun(dir).fill(body) : body;
+  // As the orchestrator does: a block that names the run gets the run and the wave number filled in.
+  const text = body.includes('{run}') ? waveRun(dir).fill(body) : body;
   fs.writeFileSync(scriptPath, `${text}\nprintf '\\nGATE-RESULT ${exitVar}=%s\\n' "$${exitVar}"\n`);
   const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, env: gateEnv(dir, extraEnv) }), name);
   assert.equal(r.exitCode, 0, `${name} exited ${r.exitCode}\n${r.summary}`);

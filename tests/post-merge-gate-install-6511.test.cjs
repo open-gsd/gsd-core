@@ -1,6 +1,6 @@
 // allow-test-rule: source-text-is-the-product #6511
-// The post-merge gate's workflow .md is the deployed contract the orchestrator runs; the test extracts the gate's own
-// dependency-reconcile block and executes it.
+// The post-merge gate's workflow .md is the deployed contract the orchestrator runs; the test lifts the gate's two bash
+// blocks and executes each as it ships.
 
 'use strict';
 
@@ -23,7 +23,7 @@ const path = require('node:path');
 const { runGit, runHook } = require('./helpers/process-seam.cjs');
 const fc = require('fast-check');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { waveRun } = require('./helpers/execute-run.cjs');
+const { waveRun, record } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GATE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'post-merge-gate.md');
@@ -38,13 +38,17 @@ const FROZEN = {
   bun: 'bun install --frozen-lockfile',
 };
 
-function extractBlock(name = 'dependency-reconcile', file = GATE) {
-  const text = fs.readFileSync(file, 'utf-8');
-  const begin = text.indexOf(`# gsd-handoff:begin ${name}`);
-  const endMarker = `# gsd-handoff:end ${name}`;
-  const end = text.indexOf(endMarker);
-  assert.ok(begin !== -1 && end > begin, `the workflow must carry a ${name} block`);
-  return text.slice(begin, end + endMarker.length);
+const STEP_A = '**Step A — Build gate:**';
+const STEP_B = '**Step B — Test gate:**';
+
+/** The whole bash block that follows a step heading of the gate. */
+function gateBlock(heading) {
+  const text = fs.readFileSync(GATE, 'utf-8');
+  const at = text.indexOf(heading);
+  const open = text.indexOf('```bash', at);
+  const close = text.indexOf('\n```', open + '```bash'.length);
+  assert.ok(at !== -1 && open > at && close > open, `no bash block after ${heading}`);
+  return text.slice(open + '```bash'.length, close);
 }
 
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull };
@@ -119,7 +123,7 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     const script = [
       GSD_RUN,
       `gsd_exec() { case "$1" in run-with-timeout) shift 3; printf '%s\\n' "$3" >> ${JSON.stringify(calls)}; return "\${FAKE_PM_EXIT:-0}";; esac; }`,
-      waveRun(dir).fill(extractBlock()),
+      waveRun(dir).fill(gateBlock(STEP_A)),
       'echo "reconcile-done"',
     ].join('\n');
     const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...GIT_ENV, ...env } });
@@ -127,7 +131,8 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     return result.stdout;
   };
   const installs = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf-8').split(/\r?\n/).filter(Boolean) : []);
-  const wasFlagged = () => waveRun(dir).wave().failures.includes('install');
+  const stored = () => record(path.join(dir, '.planning'), waveRun(dir).run).state?.waves?.['1'] ?? {};
+  const wasFlagged = () => Boolean(stored().install_failed);
   const tally = () => waveRun(dir).wave().failure_count;
 
   test('[happy] a lockfile changed across the merge runs the frozen install and says so', () => {
@@ -175,6 +180,26 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     assert.equal(tally(), 1);
   });
 
+  test('[independence] a later successful run clears the flag a failed one left', () => {
+    recordPreMergeHead();
+    commitChange('package-lock.json');
+    run({ FAKE_PM_EXIT: '3' });
+    assert.equal(wasFlagged(), true);
+    run();
+    assert.equal(wasFlagged(), false);
+    assert.equal(tally(), 1, 'the earlier failure stays counted');
+    assert.match(runTestGate(0), /test gate passed/);
+  });
+
+  test('[independence] the pre-merge head is consumed: a second gate run installs nothing', () => {
+    recordPreMergeHead();
+    commitChange('package-lock.json');
+    run();
+    assert.deepEqual(installs(), ['npm ci']);
+    run();
+    assert.deepEqual(installs(), ['npm ci']);
+  });
+
   test('[independence] the declared manager decides the install command', () => {
     for (const manager of ['pnpm', 'yarn', 'bun']) {
       fs.writeFileSync(calls, '');
@@ -188,15 +213,15 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     }
   });
 
-  // The test gate's run-and-report region, with the runner's exit code supplied: a failed install skips the run
-  // without borrowing an exit code, so a runner that exits 125 is still reported as the failure it is.
+  // The test gate, with the runner's exit code configured: a failed install skips the run without borrowing an exit
+  // code, so a runner that exits 125 is still reported as the failure it is.
   const runTestGate = (runnerExit) => {
+    const { fill } = waveRun(dir);
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { test_command: `exit ${runnerExit}` } }));
     const script = [
       GSD_RUN,
       'gsd_exec() { case "$1" in run-with-timeout) shift 3; "$@";; esac; }',
-      'TEST_GATE_TIMEOUT=600',
-      `TEST_CMD='exit ${runnerExit}'`,
-      waveRun(dir).fill(extractBlock('test-gate-run')),
+      fill(gateBlock(STEP_B)),
     ].join('\n');
     const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
     assert.equal(result.exitCode, 0, result.stderr);
@@ -208,6 +233,15 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     assert.match(out, /test gate skipped/);
     assert.doesNotMatch(out, /test gate failed/);
     assert.equal(tally(), 1, 'only the install failure of the reconcile block');
+  });
+
+  // At ecded80a68 the handoff file got one line here: the install gate wrote it, and both later gates were skipped.
+  test('[boundary] an install failure followed by the test gate counts once', () => {
+    recordPreMergeHead();
+    commitChange('package-lock.json');
+    run({ FAKE_PM_EXIT: '3' });
+    assert.match(runTestGate(1), /test gate skipped/);
+    assert.equal(tally(), 1);
   });
 
   test('[boundary] a runner exiting 125 is a test failure, tallied once, not a skip', () => {

@@ -90,8 +90,8 @@ const waves = new Map();
 
 /**
  * Wave 1 of a run in `dir`, for the gate blocks that keep their shell (#7881) and take from the record what the
- * handoff files held. One run per directory. `fill` substitutes the placeholders the way the orchestrator does:
- * `{run}`, the wave number, and the fields `{head_before_merge}` and `{failures}` of the wave.
+ * handoff files held. One run per directory. `fill` substitutes the two values the orchestrator copies:
+ * `{run}` and the wave number.
  */
 function waveRun(dir) {
   if (waves.has(dir)) return waves.get(dir);
@@ -105,11 +105,7 @@ function waveRun(dir) {
   ]) if (!fs.existsSync(file)) fs.writeFileSync(file, content);
   const { run } = start(dir, '01');
   const wave = (...args) => ok(dir, ['run', 'wave', '--run', run, '--wave', '1', ...args]);
-  const fill = (body) => {
-    const facts = wave();
-    return body.replaceAll('{run}', run).replace(/\{(?:N|wave|wave_number)\}/g, '1')
-      .replaceAll('{head_before_merge}', facts.head_before_merge ?? '').replaceAll('{failures}', facts.failures.join(' '));
-  };
+  const fill = (body) => body.replaceAll('{run}', run).replace(/(?<!\$)\{(?:N|wave|wave_number)\}/g, '1');
   const handle = { run, wave, fill };
   waves.set(dir, handle);
   return handle;
