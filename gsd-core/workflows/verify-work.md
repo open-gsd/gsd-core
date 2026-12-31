@@ -678,14 +678,15 @@ GSD_RUN_{random}
 `{run}` is `run` of the answer. `{workstream_args}` is `derived.workstream_args`.
 
 ```bash
-gsd_run query init.execute-phase "{phase}" {workstream_args}
+GSD_WS="{workstream_args}"
+gsd_run query init.execute-phase "{phase}" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If the output starts with `@file:`, read that file. The step takes `phase_dir`, `phase_number`, `verifier_model`,
 `phase_req_ids`, `requirements_path`, `section_manifest` and `response_language` from this answer.
 
 Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped,
-stop and present its reason; the run stays. Otherwise re-check `verification.status` afterwards: the regenerated
+stop and present its reason. The run stays. Otherwise re-check `verification.status` afterwards: the regenerated
 report is the only authority for the transition, before the completion predicate below:
 
 ```bash

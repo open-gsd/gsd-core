@@ -71,9 +71,9 @@ misspelled hint never blocks dispatch. A call that fails stops the block.
 Routing applies to the `Agent()`-based dispatch (harness-worktree and sequential
 modes). The `orchestrator-worktree` isolation backend spawns executors via a
 separate process path that has no `subagent_type` and is not routed in this
-release (#1689 v1). When `ISOLATION` is `orchestrator-worktree` and the printed
-`EXECUTOR_TYPE` is not `gsd-executor`, tell the user that the plan uses the
-default executor, so that a set hint is never silently ignored.
+release (#1689 v1). The case is an `ISOLATION` of `orchestrator-worktree` with a
+printed `EXECUTOR_TYPE` that is not `gsd-executor`. Then tell the user that the plan
+uses the default executor, so that a set hint is never silently ignored.
 
 ## Checkpoint gate rule (#3370)
 

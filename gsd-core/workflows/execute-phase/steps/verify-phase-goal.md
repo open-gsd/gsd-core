@@ -13,7 +13,7 @@ per-caller branch; what stays in `execute-phase.md` is only its own bookkeeping 
 table in `aggregate_results`, the roadmap/state writes after a `passed` verdict).
 
 **Inputs — one bundle for both callers.** The `init.execute-phase` bundle of the caller (execute-phase loaded it in
-`initialize`; verify-work loads it before including this file). From it: `phase_dir`, `phase_number`,
+`initialize`, and verify-work loads it before it includes this file). From it: `phase_dir`, `phase_number`,
 `verifier_model`, `phase_req_ids`, `requirements_path`, `context_window`, `section_manifest`, `response_language`.
 `CONTEXT_WINDOW` in the dispatch below is `context_window` of that bundle. In each block, write the run id of the
 caller for `{run}`, and the fields of the bundle for `{phase_dir}` and `{phase_number}`.
@@ -127,7 +127,7 @@ Skill(skill="gsd-${ref.skill}", args="${PHASE_NUMBER}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 **Report the review, and record what happened to each finding.** Read and execute `gsd-core/workflows/execute-phase/steps/code-review-disposition.md`.
-It parses REVIEW.md's frontmatter, states the per-severity counts, and writes
+It parses REVIEW.md's frontmatter and states the per-severity counts. It writes
 `<NN>-REVIEW-DISPOSITION.md` — one row per finding, defaulting to `open` — so a triaged finding is
 distinguishable downstream from a forgotten one. It needs only `phase_dir` and `phase_number`, and is
 advisory throughout: it never blocks.
@@ -149,7 +149,7 @@ registry and takes the phase values from the run. Validate `{hook.capId}` before
 
 ```bash
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
-GATE_RESULT=$(gsd_exec check hook-gate --point execute:post --cap {hook.capId} --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_exec check hook-gate --point execute:post --cap '{hook.capId}' --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 `${hook_check_query}` is deliberately left unquoted: it is a multi-word query (verb plus flags) that must split into words, which the first line arranges also for zsh. It is safe only because it is charset-validated first per `loop-hook-dispatch.md` § `gate`.
@@ -250,7 +250,7 @@ gsd_run query verification.status {phase_dir} --run {run}
 The answer gives `status` (`STATUS`), `route` (`ROUTE`), `next_action` (`NEXT_ACTION`) and `next_command`
 (`NEXT_COMMAND`).
 
-A non-zero exit here is the write-time hard error (#5118): the report is rejected in the run that
+A non-zero exit here is the write-time hard error (#5118). The report is rejected in the run that
 produced it, because it carries a status outside passed | gaps_found | human_needed. Present the error verbatim and
 stop — never read it as "no status". Fix the frontmatter of the report before you continue.
 
@@ -261,7 +261,7 @@ corrected (#7233):
 gsd_run query commit "docs(phase-{phase_number}): record VALIDATION.md after gaps found" --run {run} --files {phase_dir}/*-VALIDATION.md
 ```
 
-A `reason` of the answer other than `committed`, `nothing_to_commit` or `skipped*`, or a failed call, is a warning:
+A warning is a `reason` other than `committed`, `nothing_to_commit` or `skipped*`. A failed call is also a warning:
 tell the user that VALIDATION.md was not committed.
 
 Never silently proceed past a stale gate: if `STATUS` is still `stale` after the verifier ran,

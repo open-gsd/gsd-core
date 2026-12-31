@@ -15,7 +15,7 @@ Orchestrator coordinates, not executes. Each subagent loads the full execute-pla
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** Before dispatching a role on a built-in-only runtime (kimi-code), resolve it via `gsd_run query resolve-dispatch-type --requested <role> --raw --run {run}`; named-dispatch runtimes get the role back unchanged. The persona rides `${AGENT_SKILLS_<ROLE>}` regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** Before dispatching a role on a built-in-only runtime (kimi-code), resolve it via `gsd_run query resolve-dispatch-type --requested <role> --raw --run {run}`. Named-dispatch runtimes get the role back unchanged. The persona rides `${AGENT_SKILLS_<ROLE>}` regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <runtime_compatibility>
 **Subagent spawning is runtime-specific:**
@@ -95,7 +95,7 @@ GSD_RUN_{random}
 Then load all context in one call:
 
 ```bash
-gsd_run query init.execute-phase --run {run}
+gsd_run query init.execute-phase @run:phase --run {run}
 ```
 
 If the output starts with `@file:`, read that file.
@@ -106,7 +106,13 @@ Load the executor skills. Write the printed text as `${AGENT_SKILLS}` in each ex
 gsd_run query agent-skills gsd-executor --run {run}
 ```
 
-Parse the init JSON for: `executor_model`, `verifier_model`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name` as `BRANCH_NAME`, `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids` as `PHASE_REQ_IDS`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`, `advisor_notice` (print verbatim if set). The same answer holds these values:
+Parse from the init JSON: `executor_model`, `verifier_model`, `commit_docs`, `parallelization`, `branching_strategy`.
+Parse also: `branch_name` as `BRANCH_NAME`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`.
+Parse also: `phase_found`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`.
+Parse also: `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids` as `PHASE_REQ_IDS`.
+Parse also: `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`.
+Parse also: `advisor_notice` (print verbatim if set).
+ The same answer holds these values:
 
 - `runtime` is `RUNTIME`, and `use_worktrees` is `USE_WORKTREES`.
 - `stall_detect_interval_minutes` is `EXECUTOR_STALL_INTERVAL_MINUTES`.
@@ -121,9 +127,9 @@ Shell variables do not survive between blocks: write these values into each bloc
 
 **Threat-ID gate (#4683):** if `threat_id_duplicate_count` is non-zero, read and execute `execute-phase/steps/threat-id-gate.md` BEFORE any dispatch — it is a hard stop (the full duplicate list is in `threat_id_duplicates`).
 
-`section_manifest` (#2932) gates the three `steps/*.md` reads below: read a step file only when its `id` is in `section_manifest.included` (equivalently, its path is in `section_manifest.read`); skip it — without reading — when its `id` is in `section_manifest.excluded`. When `section_manifest` is `null` (degraded: manifest artifact missing/unreadable), read all three unconditionally — the safe superset.
+`section_manifest` (#2932) gates the three `steps/*.md` reads below. Read a step file only when its `id` is in `section_manifest.included` (equivalently, its path is in `section_manifest.read`). Skip it — without reading — when its `id` is in `section_manifest.excluded`. When `section_manifest` is `null` (degraded: manifest artifact missing/unreadable), read all three unconditionally — the safe superset.
 
-**Model resolution:** If `executor_model` is `"inherit"` or empty, omit the `model=` parameter from all `Agent()` calls so they inherit the orchestrator model; do NOT pass `model="inherit"`. Otherwise pass `executor_model` as `model=` exactly as resolved, normally an alias such as `"sonnet"`; never rewrite it into a full model ID.
+**Model resolution:** If `executor_model` is `"inherit"` or empty, omit the `model=` parameter from all `Agent()` calls so they inherit the orchestrator model. Do NOT pass `model="inherit"`. Otherwise pass `executor_model` as `model=` exactly as resolved, normally an alias such as `"sonnet"`. Never rewrite it into a full model ID.
 
 @~/.claude/gsd-core/references/execute-phase-response-language.md
 
@@ -132,6 +138,9 @@ The run record holds the wave failures and the merge head of each wave (#4915). 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop. `derived.workstream_args` of the start answer holds that value.
 
 ```bash
+RUNTIME='{runtime}'
+USE_WORKTREES='{use_worktrees}'
+SUBMODULE_PATHS='{submodule_paths}'   # one path on each line
 # Resolve ISOLATION + apply its guards: read and execute the "Resolve ISOLATION"
 # section of execute-phase/steps/executor-isolation-dispatch.md. It sets
 # ISOLATION (harness-worktree|orchestrator-worktree|none), forces none when
@@ -343,6 +352,7 @@ are done. Blocked-and-incomplete must never be reported as finished.
 ANALYZE=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$ANALYZE" == @file:* ]]; then ANALYZE=$(cat "${ANALYZE#@file:}"); fi
 PHASE_MARKED=$(echo "$ANALYZE"|jq -r --arg p "$PHASE_NUMBER" 'def n:sub("^0+(?=[0-9])";"");.phases[]|select(((.number//.phase_number|tostring|n))==($p|n))|.roadmap_complete'|head -1)
+PLAN_INDEX=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ALL_SUMMARIZED=$(gsd_run query verification all-summarized "${PHASE_DIR}" ${GAPS_ONLY:+--filter-active} ${WAVE_FILTER:+--filter-active} --plan-index "$PLAN_INDEX" --phase-marked "${PHASE_MARKED:-false}" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification all-summarized failed — see the error above" >&2; exit 1; }
 DECISION=$(echo "$ALL_SUMMARIZED"|jq -r .decision)
 VERIFY_STATUS=$(echo "$ALL_SUMMARIZED"|jq -r '.status // empty')
@@ -401,7 +411,7 @@ Report:
 | 2 | 01-03 | ... |
 ```
 
-**execute:pre (#5848):** read and execute `execute-phase/steps/pre-execute-gate-hooks.md`; a gate block HALTS here.
+**execute:pre (#5848):** read and execute `execute-phase/steps/pre-execute-gate-hooks.md`. A gate block HALTS here.
 
 **Update STATE.md for phase start — only now that at least one plan will be dispatched (#5843).** A run that dispatches nothing must leave STATE.md Current Position, Status and Last activity unchanged.
 ```bash
@@ -428,7 +438,7 @@ cwd inside an agent worktree (or a subdirectory of one). Every subsequent
 orchestrator-side git call would then target the wrong tree — this is how a wrong-base
 merge nearly shipped ~1000 files. Resolve the *worktree root* (so a subdirectory cwd
 cannot skew the check) and refuse if it is an agent worktree. The discriminator is the
-per-agent branch namespace `agent-`/`worktree-agent-`/`worktree-wf_`, NOT the path: the
+per-agent branch namespace, NOT the path. That namespace is `agent-`/`worktree-agent-`/`worktree-wf_`. The
 orchestrator may itself be legitimately invoked from a feature worktree under
 `.claude/worktrees/`, so a path-substring refusal would break legitimate runs. Do NOT
 pin to `git worktree list`'s first entry — that is the main worktree, the wrong target
@@ -560,7 +570,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    Pass paths only — executors read files themselves.
 
-   **Substitute `{plan_id}` in the prompt below with this plan's `id` field** from the `phase-plan-index` JSON loaded in step 1 (the same field referred to elsewhere in this workflow as `plan.id`) — unmodified and un-truncated, never a paraphrase. The guard hooks compare this value verbatim against the sentinel the per-plan gate wrote (`per-plan-worktree-gate.md`'s `plan_id`).
+   **Substitute `{plan_id}` in the prompt below with this plan's `id` field** from the `phase-plan-index` JSON loaded in step 1. This workflow calls the same field `plan.id` elsewhere. Use it unmodified and un-truncated, never a paraphrase. The guard hooks compare this value verbatim against the sentinel the per-plan gate wrote (`per-plan-worktree-gate.md`'s `plan_id`).
 
    **Record this plan's isolation immediately before its dispatch (#5516).** Restore the dispatched plan's **stored decision** from step 2.5 (every value **Part 2** of `gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md` lists, `_RENEW_HELD` included) and run that Part 2, so the single-slot sentinel names the plan being dispatched. Do not run it for any other plan, and do not batch it ahead of the dispatches.
 
@@ -771,8 +781,9 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    **Configurable stall surveillance (#3212):** Every `${EXECUTOR_STALL_INTERVAL_MINUTES}`
    minutes while waiting, inspect `git log "${EXPECTED_BRANCH}" --since="${DISPATCH_TS}"`
-   for activity. If no completion signal, no SUMMARY.md, and no expected-branch
-   commits (`harness-worktree` plan: plan commits on any branch, #6117) appear for `${EXECUTOR_STALL_THRESHOLD_MINUTES}` minutes, pause and
+   for activity. Look for a completion signal, SUMMARY.md and expected-branch
+   commits (`harness-worktree` plan: plan commits on any branch, #6117).
+   If none appears for `${EXECUTOR_STALL_THRESHOLD_MINUTES}` minutes, pause and
    ask for one recovery path: `continue waiting`, `kill and retry`, or
    `kill and switch to inline execution`.
 
@@ -827,10 +838,11 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    fi
    if [ -n "$PRIMARY_WT" ] && [ "$(pwd -P 2>/dev/null)" != "$(cd "$PRIMARY_WT" 2>/dev/null && pwd -P)" ]; then echo "⚠ Orchestrator CWD drifted to $(pwd) — pinning to $PRIMARY_WT before worktree cleanup (#3174)"; cd "$PRIMARY_WT" || { echo "FATAL: cannot cd to primary worktree $PRIMARY_WT" >&2; exit 1; }; fi
    ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+   EXPECTED_BRANCH='{branch}'   # `branch` of the dispatch record
    [ -z "${EXPECTED_BRANCH:-}" ] || [ "$ORCH_BRANCH" = "$EXPECTED_BRANCH" ] || { echo "FATAL: orchestrator on '$ORCH_BRANCH' but expected '$EXPECTED_BRANCH' before worktree cleanup — refusing to merge (#3174-class drift)" >&2; exit 1; }
 
    # gsd-handoff:begin wave-merge-head
-   gsd_run run wave --run {run} --wave {N} --mark-merge
+   gsd_run run wave --run {run} --wave {N} --mark-merge || exit
    # gsd-handoff:end wave-merge-head
 
    # Fail closed: SDK refusal (safety guard #3174/#3384) must surface — do not swallow exit 1.
@@ -1177,8 +1189,8 @@ Gap closure cycle: `/gsd:plan-phase {X} --gaps ${GSD_WS}` reads VERIFICATION.md 
 
 <!-- gsd:section id="gap-closure-artifacts" when="state:gap-closure-phase" -->
 The `gap-closure-artifacts` section is evaluated inside the shared verification step
-(`verify_phase_goal` above) — between its code-review gate and its regression gate, where it ran
-before #5118 — gated on this id exactly as every section here is gated.
+(`verify_phase_goal` above). It runs between the code-review gate and the regression gate, where
+it ran before #5118. This id gates it, exactly as every section here is gated.
 <!-- /gsd:section -->
 
 <!-- gsd:section id="regression-gate" when="state:has-prior-phases" -->
@@ -1258,9 +1270,9 @@ The verb moves each such todo to the completed folder and commits the move. `clo
 
 <step name="delegate_post_completion_to_transition">
 **#1526 — Delegate post-completion to the transition workflow** (parity: the auto-chain
-path must run the SAME post-processing as a normal transition). `phase.complete`
-(`update_roadmap` above) and verification (`verify_phase_goal`) already ran, so invoke
-transition in **post-completion mode**: SKIP its `verify_completion` and
+path must run the SAME post-processing as a normal transition).
+`phase.complete` (`update_roadmap` above) and verification (`verify_phase_goal`) already ran.
+So invoke transition in **post-completion mode**: SKIP its `verify_completion` and
 `update_roadmap_and_state` (re-running `phase.complete` would double-write state) and
 BEGIN at `evolve_project`, running the full set through `offer_next_phase`.
 
@@ -1281,16 +1293,16 @@ gsd_run run end --run {run}
 Orchestrator: ~10-15% context for 200k windows, can use more for 1M+ windows.
 Subagents: fresh context each (200k-1M by model). No polling (Agent blocks).
 
-With 1M+ models consider: code and dependency outputs for executors; small phases (≤3 plans, no dependencies) inline; fewer /clear.
+With 1M+ models, consider these: code and dependency outputs for executors, small phases (≤3 plans, no dependencies) inline, and fewer /clear.
 </context_efficiency>
 
 <failure_handling>
 - **Quota / rate-limit (any runtime — #3095):** Agent return body contains a sentinel like `usage limit`, `rate limit`, `429`, `too many requests`, `RESOURCE_EXHAUSTED`, `usage_limit_reached`. Route via `gsd_run query agent.classify-failure` → `class: "quota-exceeded"`. Do not offer retry-now; the right action is wait-for-reset and resume.
-- **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined` → Claude Code bug, not GSD. Spot-check (SUMMARY not `blocked`, commits present) → if pass, treat as success
-- **Agent fails mid-plan:** Missing SUMMARY.md → report, ask user how to proceed
-- **Dependency chain breaks:** Wave 1 fails → Wave 2 dependents likely fail → user chooses attempt or skip
-- **All agents in wave fail:** Systemic issue → stop, report for investigation
-- **Checkpoint unresolvable:** "Skip this plan?" or "Abort phase execution?" → record partial progress in STATE.md
+- **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined` → Claude Code bug, not GSD. Spot-check (SUMMARY not `blocked`, commits present). If it passes, treat as success.
+- **Agent fails mid-plan:** For a missing SUMMARY.md, report and ask the user how to proceed.
+- **Dependency chain breaks:** If Wave 1 fails, its Wave 2 dependents likely fail. The user chooses to attempt or skip.
+- **All agents in wave fail:** This is a systemic issue. Stop and report for investigation.
+- **Checkpoint unresolvable:** Ask "Skip this plan?" or "Abort phase execution?". Record partial progress in STATE.md.
 </failure_handling>
 
 <resumption>

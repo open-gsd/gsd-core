@@ -221,7 +221,7 @@ Run the loop below once per runnable plan in the wave, **one plan at a time** (`
 
 Set `WAVE_WORKTREE_MANIFEST` and `EXPECTED_BASE` to the values step 3 of `execute-phase.md` captured. The create block takes the plan's declared paths from the plan index by id.
 
-**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path: replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}`, `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty; the prompt template only) wherever a bash block or the prompt template uses them with this plan's values. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step; `$WAVE_WORKTREE_MANIFEST` was initialized above.
+**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path: replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}`, `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty; the prompt template only) wherever a bash block or the prompt template uses them with this plan's values. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step; `$WAVE_WORKTREE_MANIFEST` was initialized above.
 
 Then, once per wave and before its first worktree, record every plan's declared deletions; an executor can edit a later plan. The create block reads each list back. `{wave_plan_ids}`: each id single-quoted and matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
@@ -239,9 +239,9 @@ First build the executor prompt. It is the **same prompt text the harness path's
 
 #3637: the process-spawned child has NO host subagent machinery — nothing loads the `gsd-executor` agent definition or the execute-plan workflow unless THIS prompt carries them. A short objective-only prompt forces the child to reconstruct its role from the repository (skill discovery, inference) and leaves it unaware of the gitignored-planning skip semantics, which is how executors ended up force-staging gitignored `SUMMARY.md` files to satisfy an unconditional commit criterion. Build-time embeds below are therefore MANDATORY, and the empty-prompt and placeholder checks after the read fail closed: if any embed source cannot be read, do NOT spawn a generic process and hope — halt the wave (the fail-closed check after `dispatch-isolation` handles the worktree teardown).
 
-The prompt text below is written to the prompt file with your file-writing tool, never through the shell, so every
-substituted or inlined text (the `${AGENT_SKILLS}` value, the role definition, the execute-plan, summary and
-checkpoints files) reaches the prompt unchanged whatever quote characters it holds. Never escape or strip the
+Write the prompt text below to the prompt file with your file-writing tool, never through the shell. Then every
+substituted or inlined text reaches the prompt unchanged, whatever quote characters it holds. That is true of the
+`${AGENT_SKILLS}` value, the role definition and the execute-plan, summary and checkpoints files. Never escape or strip the
 apostrophes of a persona (#5531).
 
 Do these build-time embeds before the spawn, in this order:
@@ -249,18 +249,18 @@ Do these build-time embeds before the spawn, in this order:
 1. Inline each file listed in `<execution_context>` verbatim, in order. An unreadable source file is a halt condition
    (#3637), never a skip: a child without these texts is not a gsd-executor.
 2. Substitute this plan's `{plan_number}`, `{phase_number}`, `{phase_name}`, `{phase_dir}`, `{plan_file}`, `{plan_id}`,
-   `{plan_padded}`, `{project_rel}` and `{GSD_WS}` (the same values that the harness path puts into its `Agent()`
-   prompt). `{project_rel}` is the repo-relative path `${project_path#"${project_root}"/}` of the scope (flat root,
+   `{plan_padded}`, `{project_rel}` and `{GSD_WS}` placeholders. Use the values that the harness path puts into its
+   `Agent()` prompt. `{project_rel}` is the repo-relative path `${project_path#"${project_root}"/}` of the scope (flat root,
    `GSD_PROJECT` or workstream) with `init.resume --pick project_path`, so `${PROJECT_ROOT}/` never doubles an absolute
    path. `{plan_id}` is the `id` of this plan in the `phase-plan-index` JSON: the guard hooks compare it verbatim with
    the record of the per-plan gate.
 3. Inline the role definition of gsd-executor: read `agents/gsd-executor.md` (resolved against the install root as the
    harness runtime resolves subagent types) and inline it verbatim at the provenance marker below. The agent-skills
-   query alone is not sufficient: its block is the skills include list when the project configures skills for the
-   executor, and only an unconfigured non-Claude project gets the full agent file from it (#2454). The child has no host
+   query alone is not sufficient. Its block is the skills include list when the project configures skills for the
+   executor. Only an unconfigured non-Claude project gets the full agent file from it (#2454). The child has no host
    subagent machinery, so the role definition must ride the prompt (#3637).
 
-Resolve TDD-applicability for this plan; the block prints `TDD_APPLICABLE`. When `values.tdd` of the run is true, add `--run {run}` to the `phase.tdd-applicable` call of this block, so that the verb sees `--tdd`.
+Resolve TDD-applicability for this plan. The block prints `TDD_APPLICABLE`. When `values.tdd` of the run is true, add `--run {run}` to the `phase.tdd-applicable` call of this block. Then the verb sees `--tdd`.
 
 ```bash
 # Resolve TDD-applicability for THIS plan (#4266/#4272) — fail closed on
@@ -294,7 +294,7 @@ The printed path is `PROMPT_FILE`. The verb makes the empty file under `.claude`
 root of every host. It removes a leftover file of this plan and prompt files that are older than one day. A failed
 call halts the wave.
 
-Write the template below to the `PROMPT_FILE` path, with your file-writing tool and never through the shell, every build-time embed and placeholder substituted. Resolve the conditional embed line of the template from the `TDD_APPLICABLE` line: replace the whole line, its trailing `#` comment included, with `- tdd.md` when the verdict is `true` and with nothing otherwise, and never guess it. `mktemp` created that file empty, so a file tool that refuses to overwrite a file it has not read must read it first:
+Write the template below to the `PROMPT_FILE` path, with your file-writing tool and never through the shell. Substitute every build-time embed and placeholder. The TDD block printed a verdict for the conditional embed line of the template. For that line, replace the whole line, its trailing `#` comment included, with `- tdd.md` when the verdict is `true` and with nothing otherwise. Never guess the verdict. `mktemp` created that file empty, so a file tool that refuses to overwrite a file it has not read must read it first:
 
 ```text
 <objective>
@@ -374,12 +374,15 @@ EXECUTOR_PROMPT=${EXECUTOR_PROMPT%x}
 ```
 
 The verb reads the one prompt file of this plan, checks it, removes it and prints the text. It gives no text, and the
-block halts, when there is no file or more than one, when the file holds a NUL byte or is empty, when the
-required-reading contract or the skip semantics are missing (#3637), or when a placeholder of the template is left.
+block halts, in these cases:
+- there is no file, or more than one
+- the file holds a NUL byte or is empty
+- the required-reading contract or the skip semantics are missing (#3637)
+- a placeholder of the template is left
 These checks run before the worktree is made, so a halt leaves nothing to remove.
 
-The prompt reaches the shell only as the value of this assignment, so apostrophes, `$(...)`, backticks and quotes in
-the template or in an inlined file are never parsed or run; do not escape them. The sentinel `x` keeps the trailing
+The prompt reaches the shell only as the value of this assignment. The shell never parses or runs the apostrophes,
+`$(...)`, backticks or quotes of the template or of an inlined file. Do not escape them. The sentinel `x` keeps the trailing
 newlines that `$(...)` would drop.
 
 Run the blocks in one shell, each as its own command: `$ORCH_ROOT`, `$EXPECTED_BASE` and `$WAVE_WORKTREE_MANIFEST`

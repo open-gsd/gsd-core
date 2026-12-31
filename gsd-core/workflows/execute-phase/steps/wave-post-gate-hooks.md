@@ -24,7 +24,7 @@ capability registry and takes the phase values from the run. Validate `{hook.cap
 
 ```bash
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
-GATE_RESULT=$(gsd_exec check hook-gate --point execute:wave:post --cap {hook.capId} --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_exec check hook-gate --point execute:wave:post --cap '{hook.capId}' --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 **A gate block that prints `is not defined here` stops wave completion, also with `onError: skip`.**

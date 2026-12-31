@@ -145,13 +145,13 @@ fi # #5822 post_merge_gate
 
 **If the block printed the `○` skip line:** report the build gate as skipped, not passed. `BUILD_EXIT` is 0, no dependency install ran and nothing was built → proceed to Test gate, which reads both keys again and decides for itself.
 
-**If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the run record and skipped the build and test gates. Present the install output as its own failure — a lockfile or registry problem, not a code failure — and offer "Fix now" or "Continue" (same as step 5.8); do not present build or test output.
+**If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the run record and skipped the build and test gates. Present the install output as its own failure. It is a lockfile or registry problem, not a code failure. Offer "Fix now" or "Continue" (same as step 5.8). Do not present build or test output.
 
 **If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result. Nor is it a pass when the block printed `skipping build gate` or `skipping the Xcode build gate`.)
 
 **If `BUILD_EXIT` is 124 (timeout):** Log warning, treat as non-blocking, continue to Test gate.
 
-**If `BUILD_EXIT` is non-zero (build failure):** The block above has already recorded the failure in the run record (same semantics as test failures; step 5.8 reads it). Present failure output and offer "Fix now" or "Continue" options (same as step 5.8).
+**If `BUILD_EXIT` is non-zero (build failure):** The block above has already recorded the failure in the run record (same semantics as test failures, and step 5.8 reads it). Present failure output and offer "Fix now" or "Continue" options (same as step 5.8).
 
 **Step B — Test gate:**
 
@@ -245,7 +245,7 @@ fi
 fi # #5822 post_merge_gate
 ```
 
-**If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and no failure was recorded → continue to orchestrator tracking update.
+**If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and no failure was recorded. Continue to orchestrator tracking update.
 
 **If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update. (The dependency-install skip line is not a pass either.)
 

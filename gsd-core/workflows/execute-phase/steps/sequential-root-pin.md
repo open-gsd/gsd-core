@@ -33,7 +33,7 @@ once with `AskUserQuestion` (when `TEXT_MODE` is active, a plain-text numbered l
 the number), naming the branch and `git.allow_default_branch_commits`:
 
 1. **Allow commits on this branch for this project** — run
-   `gsd_run query config-set git.allow_default_branch_commits true --run {run}` (the same rule for `{run}`), then re-run this check; it now passes.
+   `gsd_run query config-set git.allow_default_branch_commits true --run {run}` (the same rule for `{run}`), then re-run this check. It now passes.
 2. **Create a branch** — the user creates or switches to a branch, then this check is re-run on it.
 3. **Stop** — end the run without dispatching.
 

@@ -37,8 +37,8 @@ Which of them count for this run:
 
 **No plan that counts is left:** if other plans are incomplete, first name their ids in one line. Then:
 
-- with `--wave N`, when an incomplete plan is left (with `--gaps-only`, a gap plan), this file ends the run:
-  read `execute-phase/steps/partial-wave.md` for its wording and its commands, and print
+- with `--wave N`, when an incomplete plan is left, this file ends the run. With `--gaps-only`, only a gap plan
+  counts. Then read `execute-phase/steps/partial-wave.md` for its wording and its commands. Print
   the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`, next commands included, but
   do not run that file's index read: the list above already answers it. Do not verify, leave the phase open, and exit.
 - otherwise, go on to `aggregate_results` and verification as usual. Do not read `partial-wave.md` then,

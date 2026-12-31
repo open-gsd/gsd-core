@@ -60,8 +60,8 @@ only when `idle_minutes` is `${EXECUTOR_STALL_THRESHOLD_MINUTES}` or more and no
 then and only when no completion signal arrived. A `reason` that is not null means a scope that could not be read. It
 never counts as progress, and it never stops or steers the executor.
 
-The match is by commit subject and committer date. A rebase or cherry-pick of an old plan commit, or a
-concurrent run of the same phase and plan in another worktree, can read as progress. That errs toward waiting, which
+The match is by commit subject and committer date. A rebase or cherry-pick of an old plan commit can read as progress.
+So can a concurrent run of the same phase and plan in another worktree. That errs toward waiting, which
 is the safe side of the pause.
 
 ## If a stalled executor ran in an isolated worktree
