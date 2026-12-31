@@ -23,7 +23,7 @@ Each line shows the value in effect; an empty value means the key is not set (st
 
 Otherwise — before gathering new context, surface what you already know. This is read-only and side-effect-free; if MemPalace is unreachable, note "memory unavailable" and continue — recall never blocks discussion.
 
-1. **Resolve the wing.** Use `mempalace.wing` if set; otherwise derive it from the `project_code` printed above (fall back to the name of the project folder; in a linked worktree, the folder in the main checkout).
+1. **Resolve the wing.** Use `mempalace.wing` if set; otherwise derive it from the `project_code` printed above (fall back to the name of the project folder). In a linked worktree, use the folder in the main checkout.
 2. **Wake up (cheap, ~600–900 tokens).**
    - In an interactive run, call `mempalace_search` after a wake-up read of the wing.
    - In a headless or cron run (no MCP server), run `mempalace wake-up` as the block below shows.
