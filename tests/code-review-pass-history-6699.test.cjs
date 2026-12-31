@@ -1727,7 +1727,7 @@ describe('#6699 the workflows and agents use the history', () => {
   });
 
   test('round 3 M1: spawn_reviewer stops over a pass that was not archived and never swallows the failure', () => {
-    assert.ok(reviewer.includes('gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }'));
+    assert.ok(reviewer.includes('gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }'));
     assert.equal(reviewer.includes('review.archive-pass --phase-dir "$PHASE_DIR" >/dev/null || :'), false);
     assert.ok(reviewer.indexOf('review.archive-pass') < reviewer.indexOf('Agent(subagent_type="gsd-code-reviewer"'), 'the stop precedes the spawn');
     // The shipped line, run for real against a failing verb: it prints the error and exits 1.
