@@ -121,8 +121,8 @@ What is disclosed depends on how the lane is reached:
   key. GSD does not show or store a user name and password. If GSD finds no value,
   the text says that the host is unresolved. A global install does not show a host
   of one folder, because each project sets the host. In each case, the text also
-  lists each host that the manifest can give when no value is set: the default of
-  the key, a host that the default of a shorter name holds, and `defaultHost`.
+  lists each host that the manifest can give when no value is set. These are the
+  default of the key, a host in the default of a shorter name, and `defaultHost`.
   Each one has its request URL. The text does not say which one a run uses, and a
   run can use none of them. The text also shows the full URL of the
   request. A request path must start with one `/`, which no `/` or `\` can
