@@ -179,15 +179,15 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
 
   test('routing resolves the executor from the plan on disk, passes no hint or effort, and lets the refusal warning reach stderr', { skip: SKIP }, () => {
     fs.writeFileSync(log, '');
-    const r = runBash(routeLines(), { stdout: '', rc: 0 }, {
-      preamble: ['PHASE_NUMBER=02; plan_id=02-01-api', ...recordingStub(log)],
-    });
+    // #7879: the orchestrator writes the values into the line; {run} is written by it too.
+    const filled = routeLines().map((l) => l.replaceAll('{phase_number}', '02').replaceAll('{plan_id}', '02-01-api').replaceAll('{run}', 'run-1'));
+    const r = runBash(filled, { stdout: '', rc: 0 }, { preamble: recordingStub(log) });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stderr.includes('STUB-REFUSAL-WARNING'), `resolve-agent stderr must stay visible: ${r.stderr}`);
     const argv = calls(log);
     const resolve = argv.filter((a) => a[1] === 'resolve-agent');
     assert.equal(resolve.length, 1, 'one resolve-agent call');
-    assert.deepEqual(resolve[0], ['query', 'resolve-agent', '--phase', '02', '--plan', '02-01-api', '--raw']);
+    assert.deepEqual(resolve[0], ['query', 'resolve-agent', '--phase', '02', '--plan', '02-01-api', '--raw', '--run', 'run-1']);
     assert.ok(!resolve[0].includes('--name'), 'no hint is carried in from plan_json');
     for (const a of argv) assert.ok(!a.some((x) => /effort/i.test(x)), `no effort is passed: ${a.join(' ')}`);
     assert.deepEqual(argv.map((a) => a[1]), ['resolve-agent', 'resolve-model'], 'the model follows the routed executor');
