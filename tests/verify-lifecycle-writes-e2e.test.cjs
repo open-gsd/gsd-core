@@ -768,7 +768,7 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
   }
 
   test('gaps_found with a changed VALIDATION.md → one commit holding only that file', posixOnly, (t) => {
-    const { projectDir, phaseDir, head } = seeded(t, 'gaps_found');
+    const { projectDir, head } = seeded(t, 'gaps_found');
 
     const res = runValidationCommit(projectDir);
 
@@ -808,7 +808,7 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
     const optedOut = seeded(t, 'gaps_found');
     fs.writeFileSync(path.join(optedOut.projectDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
 
-    for (const { projectDir, phaseDir, head } of [unchanged, optedOut]) {
+    for (const { projectDir, head } of [unchanged, optedOut]) {
       const res = runValidationCommit(projectDir);
 
       assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
@@ -817,7 +817,7 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
   });
 
   test('a refused commit is reported and does not block', posixOnly, (t) => {
-    const { projectDir, phaseDir, head } = seeded(t, 'gaps_found');
+    const { projectDir, head } = seeded(t, 'gaps_found');
     const hooksDir = path.join(projectDir, '.git', 'refusing-hooks');
     fs.mkdirSync(hooksDir);
     fs.writeFileSync(path.join(hooksDir, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
