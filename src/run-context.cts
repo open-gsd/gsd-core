@@ -794,18 +794,23 @@ function updateRecord(loaded: LoadedRun, change: (record: RunRecord) => Result<R
 // ─── Derived values ──────────────────────────────────────────────────────────
 
 /** resolvePhase reads the workstream of the environment, so it is set for the one call. */
-function phaseDirectory(ctx: ProjectContext, ws: string | null, phase: string): string | null {
+function resolveOfRun(ctx: ProjectContext, ws: string | null, phase: string): ReturnType<typeof resolvePhase> {
   const before = process.env['GSD_WORKSTREAM'];
   if (ws === null) delete process.env['GSD_WORKSTREAM'];
   else process.env['GSD_WORKSTREAM'] = ws;
   try {
-    const resolution = resolvePhase(ctx, phase);
-    const directory = resolution.status === 'directory' ? (resolution.phase as { directory?: string } | null)?.directory : undefined;
-    return directory === undefined ? null : path.resolve(ctx.projectRoot, directory);
+    return resolvePhase(ctx, phase);
   } finally {
     if (before === undefined) delete process.env['GSD_WORKSTREAM'];
     else process.env['GSD_WORKSTREAM'] = before;
   }
+}
+
+/** The folder of the phase, or null. */
+function phaseDirectory(ctx: ProjectContext, ws: string | null, phase: string): string | null {
+  const resolution = resolveOfRun(ctx, ws, phase);
+  const directory = resolution.status === 'directory' ? (resolution.phase as { directory?: string } | null)?.directory : undefined;
+  return directory === undefined ? null : path.resolve(ctx.projectRoot, directory);
 }
 
 function phaseOf(record: RunRecord): string {
@@ -879,12 +884,18 @@ function projectCodeOf(ctx: ProjectContext, ws: string | null): string | null {
   return phaseDirectoryOptions(ctx, undefined, '', ws).projectCode;
 }
 
-/** The phase of the run, zero-padded. A custom id stays whole. */
+/**
+ * The phase of the run, zero-padded as `init` pads it: from the number of its folder, so `3a` of the folder `03A-x`
+ * is `03A` (#7878). Without a folder, from the typed value. A custom id stays whole.
+ */
 function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
   const phase = phaseOf(record);
   if (phase === '') return '';
   const body = stripConfiguredProjectCodePrefix(phase, projectCodeOf(ctx, record.workstream));
-  return isCustomPhaseId(body) ? body : normalizePhaseName(body);
+  if (isCustomPhaseId(body)) return body;
+  const resolution = resolveOfRun(ctx, record.workstream, phase);
+  const number = resolution.status === 'directory' ? (resolution.phase as { phase_number?: string } | null)?.phase_number : undefined;
+  return normalizePhaseName(number ?? body);
 }
 
 function resumeLine(ctx: ProjectContext, record: RunRecord, added?: ReadonlySet<string>): string {
