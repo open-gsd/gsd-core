@@ -461,7 +461,7 @@ function phaseSection(ctx: ProjectContext, phaseNum: string): PhaseSection | nul
 
   const ranges = currentMilestoneRawRanges(raw, ctx, convention);
   const inRange = [ranges?.primary, ranges?.details].some((range) => !!range && raw.slice(range.start, range.end).includes(section));
-  const currentVersion = ranges ? listMilestoneHeadings(raw.slice(ranges.primary.start).split('\n', 1)[0])[0]?.version : undefined;
+  const currentVersion = ranges ? listMilestoneHeadings(splitLines(raw.slice(ranges.primary.start))[0])[0]?.version : undefined;
   const isCurrent = (version: string): boolean => currentVersion === undefined ? inRange : sameMilestoneVersion(version, currentVersion);
   const belongsTo = (versions: string[], current: boolean): PhaseSection => ({ number, bracket, versions: current ? [] : versions, current });
 
@@ -474,7 +474,7 @@ function phaseSection(ctx: ProjectContext, phaseNum: string): PhaseSection | nul
   const listed = listingMilestones(raw, names);
   if (listed.length > 0) return belongsTo(listed, listed.some(isCurrent));
   // A roadmap without any milestone section or list has only current sections, as `roadmap analyze` reads it.
-  const located = listMilestoneHeadings(raw).length > 0 || /<summary[^>]*>[^<]*v\d+\.\d+/i.test(raw);
+  const located = listMilestoneHeadings(raw).length > 0 || /<summary[^>]{0,200}>[^<]{0,200}v\d+\.\d+/i.test(raw);
   return belongsTo([], inRange || !located);
 }
 
