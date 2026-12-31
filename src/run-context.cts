@@ -965,11 +965,21 @@ function newRunFolder(ctx: ProjectContext, grammar: Grammar, ws: string | null, 
 /** The file that `quick-batch merge-manifest` writes beside the record of a run. It goes when the record goes. */
 const mergeFileOf = (record: string): string => record.replace(/\.json$/, '-merge.json');
 
+/** Remove the merge file of a record. The path of one that cannot be removed, such as a folder, else null. */
+function removeMergeFile(record: string): string | null {
+  try {
+    platformRemoveSync(mergeFileOf(record), { force: true });
+    return null;
+  } catch {
+    return mergeFileOf(record);
+  }
+}
+
 function removeOldRuns(folder: RunsFolder, now: number): void {
   for (const { record, file } of usableRuns([folder])) {
     if (now - Date.parse(record.changed) <= RETENTION_MS) continue;
+    removeMergeFile(file);
     try {
-      platformRemoveSync(mergeFileOf(file), { force: true });
       platformRemoveSync(file, {});
     } catch { /* another process removed it */ }
   }
@@ -1124,16 +1134,16 @@ function listRuns(ctx: ProjectContext): Result<Record<string, unknown>[]> {
   })));
 }
 
-function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: true }> {
+function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: true; left?: string }> {
   const loaded = readRun(ctx, id);
   if (!loaded.ok) return loaded;
+  const left = removeMergeFile(loaded.value.file);
   try {
-    platformRemoveSync(mergeFileOf(loaded.value.file), { force: true });
     platformRemoveSync(loaded.value.file, {});
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(loaded.value.file, messageOf(error));
   }
-  return good({ run: id, ended: true });
+  return good({ run: id, ended: true, ...(left === null ? {} : { left }) });
 }
 
 function resumeCommand(ctx: ProjectContext, id: string): Result<string> {

@@ -292,9 +292,10 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
     if (made !== undefined) {
       // A second call resumes the batch, so a HEAD that does not continue the batch is refused (REQ-QB-12).
       const again = resume(made, presentHead() ?? '') as Failed & { ok: boolean; value?: { manifest: LoadedManifest } };
-      const neverWritten = !again.ok && again.code === 'batch_not_found' && current.steps['batch_written'] === undefined;
-      if (!neverWritten) {
-        if (again.ok && current.steps['batch_written'] === undefined) current.tryStore('batch_written', 'yes');
+      const unrecorded = current.steps['batch_written'] === undefined;
+      const neverWritten = !again.ok && again.code === 'batch_not_found' && unrecorded;
+      // A batch that is there and not recorded as written goes on below: it is compared with the tasks of this run.
+      if (!neverWritten && !(again.ok && unrecorded)) {
         emit(again.ok && again.value ? { ok: true, value: { batch_id: made, batchId: made, manifest: again.value.manifest } } : again);
         return;
       }

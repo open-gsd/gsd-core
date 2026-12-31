@@ -605,10 +605,14 @@ function batchManifestPath(ctx: ProjectContext, batchId: string): string {
   return path.join(planningDir(ctx), 'quick-batches', batchId, 'BATCH.json');
 }
 
-/** The first folder on the way from the planning folder of the project down to `folder` that is a link, or null. */
+/**
+ * The first folder below the planning folder of the project, on the way down to `folder`, that is a link, or null. The
+ * planning folder itself can be a link. The start is spelled as `batchManifestPath` spells `folder`:
+ * `ctx.planningRoot` is the real path, which differs from it under such a link.
+ */
 function linkBelowPlanning(ctx: ProjectContext, folder: string): string | null {
-  let at = ctx.planningRoot;
-  for (const part of path.relative(ctx.planningRoot, folder).split(path.sep)) {
+  let at = planningRoot(ctx);
+  for (const part of path.relative(at, folder).split(path.sep)) {
     at = path.join(at, part);
     try {
       if (fs.lstatSync(at).isSymbolicLink()) return at;

@@ -2162,7 +2162,7 @@ In a workflow with a description (`add-backlog`, `add-phase` and `insert-phase`)
 
 A phase folder name must not hold a quote, a backtick, `$`, a backslash or a control character. `scaffold phase-dir`, `phase.add` and `phase.insert` refuse such a phase id or `project_code` and make no folder. `init phase-op` and `init plan-phase` refuse it before they name a new folder in `expected_phase_dir`. A run refuses an existing folder with such a name.
 
-The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
+The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days. `run end` and `run start` also remove the file that `quick-batch merge-manifest` writes beside the record. When `run end` cannot remove that file, it removes the record, and `left` names the file.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
 
@@ -2292,7 +2292,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `check dispatch-gate [--phase <key>] [--single-agent] [--host-only] [--commit-paths <path>...]` | With `--host-only` the verdict says only if the host can dispatch: no record and no base check. One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
 | `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
 | `git commit-changes <message>` | Commits all changes. `.planning/` stays out when `commit_docs` is false. |
-| `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out a file that git cannot add (an ignored file, or a file behind a link). Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
+| `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out an untracked file that git cannot add (an ignored file, or a file behind a link). A tracked file that changed is committed. Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
 
 A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found` or `usage`. Without `--run`, `resume`, `update` and `complete`
 report a missing batch as `usage`.
