@@ -1412,7 +1412,9 @@ function describeItem(
   requireProjectContext(ctx, 'describeItem');
   const item = manifest.items.find((it) => it.quick_id === quickId);
   if (!item) return { ok: false, reason: `batch ${manifest.batch_id} has no item ${quickId}` };
-  const slug = generateSlugInternal(item.description) ?? '';
+  // The blank counts towards the length limit, as in the folder names that batches on disk already have (they were
+  // made with `generate-slug " <description>"`, so that a description starting with `-` was not read as a flag).
+  const slug = generateSlugInternal(` ${item.description}`) ?? '';
   return {
     ok: true,
     value: {
