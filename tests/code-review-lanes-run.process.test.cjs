@@ -34,6 +34,26 @@ describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
     assert.ok(!res.stdout.includes('<external_reviewer_evidence>'), res.stdout);
   });
 
+  test('a lane gets the names of the top folder, not those of the folder of the shell', (t) => {
+    const { root } = h.project(t, { sources: [], summary: null });
+    fs.mkdirSync(path.join(root, 'app'));
+    h.git(root, 'mv', '.planning', 'app/.planning');
+    h.write(root, 'app/src/new.js', 'x\n');
+    h.write(root, 'app/.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', '    - src/new.js', '---', ''].join('\n'));
+    h.commit(root, 'feat(02-01): work');
+    h.write(root, 'app/app/src/new.js', 'other\n');
+    const env = stubLane(root);
+    // The stand-in keeps the prompt that it was given.
+    fs.writeFileSync(path.join(root, 'stub', 'codex'), '#!/bin/sh\ncat >"$0.prompt"\necho "## Review"\necho ok\n', { mode: 0o755 });
+    const app = path.join(root, 'app');
+    const { run } = h.start(app, '2 --codex');
+    h.verb(app, 'review.scope', run);
+    h.ok(app, ['review-lane', 'dispatch-step', '--run', run], { env });
+    const prompt = h.read(root, 'stub/codex.prompt');
+    assert.ok(prompt.includes('app/src/new.js'), prompt);
+    assert.ok(!prompt.includes('app/app/src/new.js'), prompt);
+  });
+
   test('the evidence of a lane is printed as one element (row 15)', (t) => {
     const { root } = h.project(t);
     const env = stubLane(root);

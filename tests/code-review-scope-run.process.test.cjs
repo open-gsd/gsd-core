@@ -357,10 +357,10 @@ describe('#7878: review.scope, the names it cannot keep or that lead outside', (
     assert.ok(relative.startsWith('../'), relative);
     h.write(root, `${phase}/02-02-SUMMARY.md`, ['---', 'key-files:', '  created:', `    - ${absolute}`, `    - ${relative}`, '---', ''].join('\n'));
     const scope = scopeOf(root, '2');
-    for (const name of [absolute, relative]) {
-      assert.ok(scope.files.includes(name), name);
-      assert.ok(scope.messages.includes(`File outside the repository is in the scope: ${name}`), messagesOf(scope));
-    }
+    // Two spellings of one outside file give one entry, stored with its full path.
+    assert.ok(scope.files.includes(absolute), scope.files.join());
+    assert.ok(!scope.files.includes(relative), scope.files.join());
+    assert.ok(scope.messages.includes(`File outside the repository is in the scope: ${absolute}`), messagesOf(scope));
     assert.ok(!messagesOf(scope).includes('in the scope: src/a.js'), messagesOf(scope));
   });
 
@@ -406,10 +406,52 @@ describe('#7878: review.scope, the folder of a name', () => {
     h.write(root, 'app/.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', '    - app/src/new.js', '---', ''].join('\n'));
     h.commit(root, 'feat(02-01): work');
     const app = path.join(root, 'app');
-    assert.deepEqual(scopeOf(app, '2 --files app/src/new.js').files, ['app/src/new.js']);
+    // Not the top folder: the answer gives full paths, so the agent opens the file that was tested.
+    const full = fs.realpathSync.native(path.join(app, 'src', 'new.js')).replace(/\\/g, '/');
+    assert.deepEqual(scopeOf(app, '2 --files app/src/new.js').files, [full]);
     const listed = scopeOf(app, '2');
-    assert.deepEqual(listed.files, ['app/src/new.js'], messagesOf(listed));
+    assert.deepEqual(listed.files, [full], messagesOf(listed));
+    assert.ok(listed.files_note.includes('relative to '), listed.files_note);
     assert.ok(!messagesOf(listed).includes('deleted files'), messagesOf(listed));
+  });
+
+  test('the run record holds names of the top folder, so a file of the same name elsewhere is not taken', (t) => {
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    fs.writeFileSync(path.join(outside, 'secret.js'), 'x');
+    const { root } = h.project(t, { sources: [], summary: null });
+    fs.mkdirSync(path.join(root, 'app'));
+    h.git(root, 'mv', '.planning', 'app/.planning');
+    h.write(root, 'app/src/new.js', 'x\n');
+    h.write(root, 'app/.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', '    - src/new.js', '---', ''].join('\n'));
+    h.commit(root, 'feat(02-01): work');
+    fs.mkdirSync(path.join(root, 'app', 'app', 'src'), { recursive: true });
+    fs.symlinkSync(path.join(outside, 'secret.js'), path.join(root, 'app', 'app', 'src', 'new.js'));
+    const app = path.join(root, 'app');
+    const run = h.start(app, '2').run;
+    const scope = h.verb(app, 'review.scope', run);
+    assert.deepEqual(scope.files, [fs.realpathSync.native(path.join(app, 'src', 'new.js'))], messagesOf(scope));
+    const stored = h.ok(app, ['run', 'get', '--run', run]).json.scope.files;
+    assert.deepEqual(stored, ['app/src/new.js']);
+  });
+
+  // planning.sub_repos: the shell stands in a repository of its own below the workspace.
+  test('with planning.sub_repos a name of the workspace root is found from the sub-repo and from the root', (t) => {
+    const { root } = h.project(t, { sources: [], summary: null, config: { planning: { sub_repos: ['backend'] } } });
+    h.write(root, '.gitignore', 'backend/\n');
+    h.write(root, '.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', '    - backend/src/a.js', '---', ''].join('\n'));
+    h.commit(root, 'docs(02-01): summary');
+    const backend = path.join(root, 'backend');
+    h.write(backend, 'src/a.js', 'x\n');
+    h.git(backend, 'init', '-q');
+    h.commit(backend, 'feat(02-01): work');
+    for (const [cwd, name] of [[backend, 'src/a.js'], [root, 'backend/src/a.js']]) {
+      for (const text of ['2', '2 --files backend/src/a.js']) {
+        const scope = scopeOf(cwd, text);
+        assert.ok(scope.files.includes(name), `${cwd} ${text}: ${scope.files.join()}\n${messagesOf(scope)}`);
+      }
+    }
   });
 
   test('a Git Bash drive name is stored in the form of the system (#5519)', () => {

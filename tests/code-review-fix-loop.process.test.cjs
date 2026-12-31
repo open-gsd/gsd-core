@@ -362,3 +362,146 @@ describe('#7878: the step that the run record keeps', () => {
     assert.ok(answer.message.includes('Warning: the finding ids were not checked ('), answer.message);
   });
 });
+
+describe('#7878: a fix that was started is finished', () => {
+  const said = (f) => h.verb(f.root, 'review.fix-finish', f.run).messages.join('\n');
+  const newReview = (f, status) => {
+    h.verb(f.root, 'review.start', f.run);
+    f.reviewer(status);
+  };
+
+  test('a clean new review after a resume leaves the finish owed, with and without --auto', (t) => {
+    for (const text of ['2 --fix', '2 --fix --auto']) {
+      const f = fixture(t, { text });
+      f.fixStart();
+      h.write(f.root, f.paths.fix, fixReport(2).replace('status: partial', 'status: all_fixed'));
+      newReview(f, 'clean');
+      assert.equal(f.fixStart().action, 'ended', text);
+      assert.ok(said(f).includes('Code Review Fix Complete'), text);
+      assert.equal(f.fixStart().action, 'done', `${text}: nothing is owed after the finish`);
+    }
+  });
+
+  test('a new review after a fixer that did not finish never reports success', (t) => {
+    for (const [text, status] of [['2 --fix', 'clean'], ['2 --fix --auto', 'clean'], ['2 --fix --auto', 'issues_found']]) {
+      const f = fixture(t, { text });
+      f.fixStart();
+      newReview(f, status);
+      const messages = said(f);
+      assert.ok(!messages.includes('All issues resolved'), `${text} ${status}: ${messages}`);
+      assert.ok(/did not finish|No fix report/.test(messages), `${text} ${status}: ${messages}`);
+    }
+  });
+
+  test('review.start says that a finish is owed, so a failed reviewer does not end the run without it', (t) => {
+    const f = fixture(t);
+    assert.equal(h.verb(f.root, 'review.start', f.run).finish_owed, false);
+    f.fixStart();
+    assert.equal(h.verb(f.root, 'review.start', f.run).finish_owed, true);
+  });
+
+  test('a resume does not run a fixer that has returned', (t) => {
+    const once = fixture(t, { text: '2 --fix' });
+    once.fixStart();
+    once.fixer();
+    assert.equal(once.fixStart().action, 'ended');
+
+    const auto = fixture(t);
+    auto.fixStart();
+    auto.fixer();
+    assert.deepEqual(step(auto.fixStart()), ['review', 2]);
+  });
+
+  test('a resume does not run a reviewer that has returned, and the earlier review is kept', (t) => {
+    const f = fixture(t);
+    f.fixStart();
+    f.fixer();
+    f.loop('fix');
+    f.reviewer('issues_found', { body: ['### CR-09: new'] });
+    assert.deepEqual(step(f.fixStart()), ['fix', 2]);
+    assert.ok(h.exists(f.root, `${f.phase}/02-REVIEW.iter2.md`));
+
+    const clean = fixture(t);
+    clean.fixStart();
+    clean.fixer();
+    clean.loop('fix');
+    clean.reviewer('clean');
+    assert.equal(clean.fixStart().action, 'ended');
+  });
+
+  test('while the earlier report is not moved aside, only review.fix-start goes on', (t) => {
+    const f = fixture(t);
+    const previous = path.join(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`);
+    h.write(f.root, f.paths.fix, 'EARLIER-RUN\n');
+    fs.mkdirSync(previous);
+    const refused = (name) => {
+      const result = h.cli(f.root, ['query', name, '--run', f.run]);
+      assert.notEqual(result.exitCode, 0, result.text);
+      assert.ok(!`${result.text}${result.stderr}`.includes('    at '), result.stderr);
+      return `${result.text}${result.stderr}`;
+    };
+    refused('review.fix-start');
+    for (const name of ['review.fix-loop', 'review.fix-finish']) assert.ok(refused(name).includes('no fix was attempted'), name);
+    assert.equal(h.read(f.root, f.paths.fix), 'EARLIER-RUN\n');
+
+    const later = fixture(t);
+    later.fixStart();
+    later.fixer();
+    fs.mkdirSync(path.join(later.root, `${later.phase}/02-REVIEW-FIX.previous.md`));
+    for (const name of ['review.fix-loop', 'review.fix-finish']) {
+      const result = h.cli(later.root, ['query', name, '--run', later.run]);
+      assert.notEqual(result.exitCode, 0, name);
+      assert.ok(`${result.text}${result.stderr}`.includes('is a folder'), result.stderr);
+      assert.ok(!`${result.text}${result.stderr}`.includes('    at '), result.stderr);
+    }
+  });
+
+  // The pure decisions in a model of the run record and the two files, in any order of calls and interruptions.
+  test('a resume runs no finished agent, and each started fix ends with one finish (property)', () => {
+    const { nextFixStep, resumeMove, owedAfterReview } = require('../gsd-core/bin/lib/review-run.cjs');
+    const ops = fc.constantFrom('start', 'agent', 'after-fix', 'after-review', 'new-review', 'finish');
+    fc.assert(fc.property(fc.boolean(), fc.array(ops, { maxLength: 24 }), (auto, sequence) => {
+      const w = { loop: null, owed: null, report: false, review: 1, backup: null };
+      const facts = () => ({ auto, report: w.report, reviewChanged: w.backup !== w.review, inScope: 2, status: 'issues_found' });
+      const advance = (after) => {
+        const next = nextFixStep(w.loop, { after, report: w.report, inScope: 2, status: 'issues_found' });
+        if (next.waiting !== w.loop.waiting && next.waiting === 'review') w.backup = w.review;
+        if (next.waiting !== w.loop.waiting && next.waiting === 'fix') w.report = false;
+        w.loop = { iteration: next.iteration, waiting: next.waiting };
+      };
+      const start = () => {
+        if (w.loop === null) {
+          Object.assign(w, { report: false, loop: { iteration: 1, waiting: 'fix' }, owed: { stopped: null } });
+          return 'fix';
+        }
+        const move = resumeMove(w.loop, facts());
+        if (move === 'ended') return 'ended';
+        if (move !== 'repeat') advance(move === 'after-fix' ? 'fix' : 'review');
+        const action = w.loop.waiting === 'done' ? 'ended' : w.loop.waiting;
+        if (action === 'fix') assert.equal(w.report, false, 'the fixer has returned');
+        if (action === 'review') assert.equal(w.review, w.backup, 'the reviewer has returned');
+        return action;
+      };
+      const agent = () => {
+        if (w.loop?.waiting === 'fix') w.report = true;
+        if (w.loop?.waiting === 'review') w.review += 1;
+      };
+      for (const op of sequence) {
+        const owed = w.owed !== null;
+        if (op === 'start') start();
+        if (op === 'agent') agent();
+        if (op === 'after-fix' && w.loop) advance('fix');
+        if (op === 'after-review' && w.loop) advance('review');
+        if (op === 'new-review') Object.assign(w, { owed: owedAfterReview(w.owed, w.loop, facts()), loop: null, review: w.review + 1 });
+        if (op === 'finish') w.owed = null;
+        else if (owed) assert.notEqual(w.owed, null, `${op} dropped the owed finish`);
+      }
+      // A resumed run goes on until the loop has ended: a few steps, then its one finish.
+      for (let steps = 0; w.owed !== null; steps += 1) {
+        assert.ok(steps < 12, 'the loop does not end');
+        if (start() === 'ended') w.owed = null;
+        else agent();
+      }
+    }));
+  });
+});

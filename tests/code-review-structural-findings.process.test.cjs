@@ -200,7 +200,7 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     assert.match(all, /warning/i);
   });
 
-  test('in a linked worktree without its own .planning, fallow runs there; the main binary is the fallback', (t) => {
+  test('in a linked worktree without its own .planning, fallow runs there, with the binary of the main checkout', (t) => {
     const { root } = h.project(t, { config: FALLOW_ON });
     h.write(root, '.gitignore', '.planning/\nnode_modules/\n');
     h.git(root, 'rm', '-r', '-q', '--cached', '.planning');
@@ -216,13 +216,11 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     };
     stub(root, 'main');
     stub(linked, 'linked');
-    for (const [name, ran] of [['linked', 'linked'], ['fallback', 'main']]) {
-      if (name === 'fallback') cleanup(path.join(linked, 'node_modules'));
-      const { res, elements } = findings(linked);
-      assert.equal(res.exitCode, 0, res.stderr);
-      assert.equal(elements, 1, `${name}: ${res.stderr}`);
-      assert.equal(h.read(linked, 'ran.txt').trim(), ran, name);
-      assert.equal(h.exists(root, 'ran.txt'), false, `${name}: fallow ran in the main checkout`);
-    }
+    // A reviewed branch can commit a program, so the worktree never supplies it.
+    const { res, elements } = findings(linked);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(elements, 1, res.stderr);
+    assert.equal(h.read(linked, 'ran.txt').trim(), 'main');
+    assert.equal(h.exists(root, 'ran.txt'), false, 'fallow ran in the main checkout');
   });
 });
