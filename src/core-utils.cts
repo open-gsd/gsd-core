@@ -464,7 +464,8 @@ function extractCanonicalPlanId(filename: string, folder: string | null): string
 function milestonePlanId(parts: readonly string[], folder: string): string | null {
   const token = phaseIdModule.extractPhaseToken(path.basename(folder));
   const phase = phaseIdModule.stripProjectCodePrefix(token).split('-');
-  if (phase.length < 2 || !phase.every((segment) => /^\d+[A-Z]?(?:\.\d+)*$/i.test(segment))) return null;
+  const segmentRe = new RegExp(`^${phaseIdModule.PHASE_NUMBER_TOKEN_SOURCE}$`, 'i');
+  if (phase.length < 2 || !phase.every((segment) => segmentRe.test(segment))) return null;
   const at = parts.findIndex((part) => /^\d/.test(part));
   const plain = (segment: string): string => segment.replace(/^0+(?=\d)/, '').toUpperCase();
   const number = parts[at + phase.length];
