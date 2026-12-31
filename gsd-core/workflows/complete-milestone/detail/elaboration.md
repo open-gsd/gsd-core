@@ -287,15 +287,11 @@ for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
     q=$p
     while :; do
       if [ -L "$q" ] || { [ -e "$q" ] && { [ "$q" = "$p" ] || [ ! -d "$q" ]; }; }; then
-        # git replaces a folder that holds only folders: no file, link or repository.
-        files=$q
-        if [ -d "$q" ] && [ ! -L "$q" ] && [ ! -e "$q/.git" ]; then
-          files=$(git -C "$q" ls-files -c -o) || stop "git cannot list the files in $(printf %q "$q")."
-        fi
-        # icase knows ASCII letters only, so a path without a tracked match stops too.
+        # icase knows ASCII letters only, so a path without a tracked match stops too. An empty
+        # folder stops too: run no git command inside a folder that the project supplies.
         others=$(git ls-files -o -- ":($match)$q") || stop "git cannot list the files that it does not track."
         tracked=$(git ls-files -- ":($match)$q") || stop "git cannot list the files that it tracks."
-        if [ -n "$files" ] && { [ -n "$others" ] || [ -z "$tracked" ]; }; then
+        if [ -n "$others" ] || [ -z "$tracked" ]; then
           stop "git does not track what is at $(printf %q "$q"), and $(printf %q "$ref") has $(printf %q "$p"). Move such files away or commit them, then start again."
         fi
       fi

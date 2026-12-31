@@ -396,20 +396,41 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         });
       }
 
-      // git replaces a folder that holds only folders. The control holds one ignored file.
-      for (const [name, file, exitCode] of [['only empty folders', null, 0], ['an ignored file', 'my.note', 1]]) {
-        test(`${shell}: ${mode} merge: a folder with ${name} where the branch has a file`, (t) => {
+      // An empty folder stops too: the block does not look into a folder to tell what it holds.
+      for (const [name, file] of [['only empty folders', null], ['an ignored file', 'my.note']]) {
+        test(`${shell}: ${mode} merge: a folder with ${name} where the branch has a file stops`, (t) => {
           const { git, dir, branch } = repository(t);
           branch('p1', '.planning/x', 'from p1\n');
           git('checkout', 'work');
           fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.planning/\n');
           fs.mkdirSync(path.join(dir, '.planning', 'x', 'empty'), { recursive: true });
           if (file) fs.writeFileSync(path.join(dir, '.planning', 'x', file), 'of the user\n');
+          const before = git('rev-parse', 'main');
           const result = merge(shell, dir, marker, onMain);
-          assert.equal(result.exitCode, exitCode, result.stderr);
+          assert.equal(result.exitCode, 1, result.stderr);
+          assert.match(result.stderr, /git does not track what is at \.planning\/x, and p1 has/);
+          assert.equal(git('rev-parse', 'main'), before);
+          assert.equal(fs.statSync(path.join(dir, '.planning', 'x', 'empty')).isDirectory(), true);
           if (file) assert.equal(fs.readFileSync(path.join(dir, '.planning', 'x', file), 'utf8'), 'of the user\n');
         });
       }
+
+      test(`${shell}: ${mode} merge: a folder with the shape of a repository runs no command of its config`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', '.planning/x', 'from p1\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.planning/\n');
+        const folder = path.join(dir, '.planning', 'x');
+        for (const sub of ['objects', 'refs']) fs.mkdirSync(path.join(folder, sub), { recursive: true });
+        const ran = path.join(dir, '.git', 'ran');
+        const command = path.join(dir, '.git', 'command.sh');
+        fs.writeFileSync(command, `#!/bin/sh\necho ran > '${ran.replace(/\\/g, '/')}'\n`, { mode: 0o755 });
+        fs.writeFileSync(path.join(folder, 'HEAD'), 'ref: refs/heads/main\n');
+        fs.writeFileSync(path.join(folder, 'config'), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = ${command.replace(/\\/g, '/')}\n`);
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.equal(fs.existsSync(ran), false);
+      });
 
       test(`${shell}: ${mode} merge: an untracked state.md beside the tracked STATE.md does not stop`, (t) => {
         const { git, dir, branch } = repository(t);
