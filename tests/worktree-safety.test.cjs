@@ -8384,7 +8384,8 @@ describe('Submodule worktree-isolation gate intersects planned paths (#2772)', (
     });
 
     assert.equal(decision, 'false');
-    assert.match(stdout, /\[worktree\] Plan plan-002: planned paths intersect submodule paths/);
+    // The verb names the plan by the id of its PLAN file, which runGate writes as 01-01.
+    assert.match(stdout, /\[worktree\] Plan 01-01: planned paths intersect submodule paths/);
     assert.match(stdout, /vendor\/foo\/bar\.ts/);
   });
 
@@ -8397,7 +8398,7 @@ describe('Submodule worktree-isolation gate intersects planned paths (#2772)', (
     });
 
     assert.equal(decision, 'false');
-    assert.match(stdout, /\[worktree\] Plan plan-003: planned paths intersect submodule paths/);
+    assert.match(stdout, /\[worktree\] Plan 01-01: planned paths intersect submodule paths/);
   });
 
   test('missing files_modified in a submodule project falls back to DISABLE with a logged reason', () => {
@@ -8409,7 +8410,7 @@ describe('Submodule worktree-isolation gate intersects planned paths (#2772)', (
     });
 
     assert.equal(decision, 'false');
-    assert.match(stdout, /\[worktree\] Plan plan-004: files_modified missing\/unparseable/);
+    assert.match(stdout, /\[worktree\] Plan 01-01: files_modified and files_deleted both missing\/unparseable/);
     assert.match(stdout, /safety fallback/);
   });
 
