@@ -495,7 +495,7 @@ describe('quick-batch workflow: the batch records the HEAD it leaves behind (#62
     ['completion.md', 'the final docs commit'],
   ]) {
     test(`${file} records the head after ${moves}`, () => {
-      assert.ok(callsOf(file).some((words) => has(words, 'quick-batch', 'update', '--head-revision')), file);
+      assert.ok(callsOf(file).some((words) => has(words, 'quick-batch', 'update', '--record-head')), file);
     });
   }
 
