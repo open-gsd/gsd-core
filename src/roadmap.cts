@@ -475,10 +475,12 @@ type RangeList = { version: string; first: string; last: string };
  *   opener = a dash or "--" with a space before it, an opening bracket, a colon or a comma
  *   item   = number [ ("-" | "to" | "through") number ], with number = digits [ "." digits ]
  *
- * An item is valid when its number ends there and no word or number follows it, apart from a separator. A range as the
- * first item after `Phases` is valid whatever follows. A pair makes a range when it runs upward; a second number with a
- * leading zero needs a first number with one (`Phase 1-01` is an id). Else the first number is tried alone. The list ends
- * before an item that is not valid. The first list with a valid item outside brackets counts, else the first inside them.
+ * A number ends only at a space, the end of the text, a bracket, a comma, a ".", a ";", a ":" or a dash; a "/", "%",
+ * "+", "*" or "=" does not end it, even after a space (`1/4`, `1 %`). An item is valid when its number ends there and no
+ * word or number follows it, apart from a separator. A range as the first item after `Phases` is valid whatever follows.
+ * A pair makes a range when it runs upward; a second number with a leading zero needs a first number with one
+ * (`Phase 1-01` is an id). Else the first number is tried alone. The list ends before an item that is not valid. The
+ * first list with a valid item outside brackets counts, else the first inside them.
  */
 function phaseList(text: string): Array<[string, string]> {
   const tokens = [...text.matchAll(/\d+(?:\.\d+)?|\p{L}+|--|\S/gu)]
@@ -490,10 +492,14 @@ function phaseList(text: string): Array<[string, string]> {
   const isSeparator = (at: number): boolean => [',', '&', 'and'].includes(word(at));
 
   const isAlnum = (at: number): boolean => /^[\p{L}\p{N}]/u.test(word(at));
-  // The number before `at` ends there: no letter or digit is glued to it, directly or over a dash or a ".".
-  const ends = (at: number): boolean => at >= tokens.length || tokens[at].spaced
-    || !(isAlnum(at) || ((isDash(at) || word(at) === '.') && isAlnum(at + 1) && !tokens[at + 1].spaced));
-  const isValid = (end: number): boolean => isSeparator(end) || (ends(end) && !isAlnum(end));
+  // The number before `at` ends there. A dash or "." with a letter or digit glued behind it goes on with the number.
+  const ends = (at: number): boolean => {
+    if (at >= tokens.length) return true;
+    if (tokens[at].spaced) return !['/', '%', '+', '*', '='].includes(word(at));
+    if (['(', ')', '[', ']', ',', ';', ':'].includes(word(at))) return true;
+    return (isDash(at) || word(at) === '.') && !(isAlnum(at + 1) && !tokens[at + 1].spaced);
+  };
+  const isValid = (end: number): boolean => ends(end) && (isSeparator(end) || !isAlnum(end));
 
   // How deep each token stands in brackets. A bracket that never closes, or never opens, is none.
   const depth = new Array<number>(tokens.length + 1).fill(0);

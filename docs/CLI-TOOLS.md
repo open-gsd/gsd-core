@@ -2179,7 +2179,7 @@ The verb answers three questions in this order:
 2. **Which folders?** Only a folder that belongs to this phase counts.
    - A regular file never counts.
    - A live folder that matches the number counts. A folder whose own id is the id of another section belongs to that section.
-   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them; 4.1 is listed only by a list that reaches it, such as `Phases 1-4.1`. `Phase 5` in such a list lists phase 5. A version line holds at most one list, directly after a dash with a space before it, an opening bracket, a colon or a comma; a list outside brackets goes before one inside them. A single number that a word follows, and a phase that other text mentions, are not listed; a range as the first item after `Phases` counts whatever follows it.
+   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them; 4.1 is listed only by a list that reaches it, such as `Phases 1-4.1`. `Phase 5` in such a list lists phase 5. A version line holds at most one list, directly after a dash with a space before it, an opening bracket, a colon or a comma; a list outside brackets goes before one inside them. A single number that a word follows, and a phase that other text mentions, are not listed; a range as the first item after `Phases` counts whatever follows it. A number with another character on it, such as `1/4` or `1%`, is not a phase.
    - When the current milestone names no phase, it lists each open entry (`- [ ]`) that no milestone heading or bullet holds.
    - For a section of another milestone, the archive of its version counts. Without a known version, all archives count, the dated and the workstream archives included.
    - For a section of the current milestone, only the archive of exactly the current version counts. A roadmap without a milestone section or list has only current sections.
@@ -2188,7 +2188,7 @@ The verb answers three questions in this order:
 
 The exit status is `69` when an answer is not possible, and `message` names what to repair: ROADMAP.md is missing or cannot be read, a folder cannot be listed or read, a matching name is a link, or two live folders have the same number. `--force` does not open this answer.
 
-Limit: a shipped phase with an open box in a plain list that nobody rewrote looks like a restarted number when the current milestone names no phase, so its archive does not count.
+Limit: a shipped phase with an open box in a plain list that nobody rewrote looks like a restarted number when the current milestone names no phase in a form that is read, so its archive does not count. Write the list as `Phases 5-6` after a dash, a colon or a bracket.
 
 ---
 
