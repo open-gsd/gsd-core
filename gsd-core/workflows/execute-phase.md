@@ -274,7 +274,7 @@ Write these answers inline before continuing. If a blocking anti-pattern cannot 
 </step>
 
 <step name="check_interactive_mode">
-When `values.interactive` is true, switch to interactive execution mode: plans run sequentially **inline** (no subagent spawning, ignoring wave grouping), reading `execute-plan.md` directly rather than dispatching `gsd-executor`. **Once per plan** (not per task), present a 4-option menu (execute / review-first / skip / stop) before starting that plan's tasks. Once executing, tasks run one at a time with a brief pause after each — the agent stops mid-plan only if the user types something, without re-showing the menu. After the last plan, or on a stop, read `execute-phase/steps/inline-run-end.md`. Full flow (presentation format, review-first sub-branch): `gsd-core/workflows/execute-phase/detail/elaboration.md` § 1.
+When `values.interactive` is true, switch to interactive execution mode: plans run sequentially **inline** (no subagent spawning, ignoring wave grouping), reading `execute-plan.md` directly rather than dispatching `gsd-executor`. **Once per plan** (not per task), present a 4-option menu (execute / review-first / skip / stop) before starting that plan's tasks. Once executing, tasks run one at a time with a brief pause after each. The agent stops mid-plan only if the user types something, without re-showing the menu. After the last plan, or on a stop, read `execute-phase/steps/inline-run-end.md`. Full flow (presentation format, review-first sub-branch): `gsd-core/workflows/execute-phase/detail/elaboration.md` § 1.
 
 **Skip to handle_branching step** (interactive plans execute inline after grouping).
 </step>
@@ -1019,7 +1019,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    For each SUMMARY.md:
    - Verify first 2 files from `key-files.created` exist on disk
-   - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw --run {run}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
+   - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw --run {run}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164). A commit that lives only on another branch does not satisfy the check. Exit `69` means the scope could not be resolved. It fails the spot-check, and never means "no commits yet"
    - Check for `## Self-Check: FAILED` marker
 
    If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?"
@@ -1298,7 +1298,7 @@ With 1M+ models, consider these: code and dependency outputs for executors, smal
 
 <failure_handling>
 - **Quota / rate-limit (any runtime — #3095):** Agent return body contains a sentinel like `usage limit`, `rate limit`, `429`, `too many requests`, `RESOURCE_EXHAUSTED`, `usage_limit_reached`. Route via `gsd_run query agent.classify-failure` → `class: "quota-exceeded"`. Do not offer retry-now; the right action is wait-for-reset and resume.
-- **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined` → Claude Code bug, not GSD. Spot-check (SUMMARY not `blocked`, commits present). If it passes, treat as success.
+- **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined`. This is a Claude Code bug, not GSD. Spot-check (SUMMARY not `blocked`, commits present). If it passes, treat as success.
 - **Agent fails mid-plan:** For a missing SUMMARY.md, report and ask the user how to proceed.
 - **Dependency chain breaks:** If Wave 1 fails, its Wave 2 dependents likely fail. The user chooses to attempt or skip.
 - **All agents in wave fail:** This is a systemic issue. Stop and report for investigation.
@@ -1306,7 +1306,7 @@ With 1M+ models, consider these: code and dependency outputs for executors, smal
 </failure_handling>
 
 <resumption>
-Re-run `/gsd:execute-phase {phase}` → discover_plans finds completed SUMMARYs → skips them → resumes from first incomplete plan → continues wave execution. A stopped run keeps its record. `gsd_run run resume-command --run {run}` prints the command that continues it with its flags.
+Re-run `/gsd:execute-phase {phase}`. discover_plans finds completed SUMMARYs and skips them. It resumes from the first incomplete plan and continues wave execution. A stopped run keeps its record. `gsd_run run resume-command --run {run}` prints the command that continues it with its flags.
 
 A run that ends or finds nothing to do takes `gsd_run run end --run {run}` as its last call. That includes each `exit-*` arm of `discover_and_group_plans` and a phase that the user declines to run.
 
