@@ -394,6 +394,7 @@ describe('check phase-not-started (#7877)', () => {
     ['v1.1 Next — Phases 05-06 (in progress)', ['5', '6'], ['4']],
     ['v1.1 Next — Phase 5 — 3 plans', ['5'], ['3', '4']],
     ['v1.1 Next — Phase 5 - 2026-02-01', ['5'], ['6']],
+    ['v1.1 Next — Phase 5 — 8 plans', ['5'], ['6', '8']],
   ]) {
     test(`rule: the phase list of \`${line}\``, () => {
       const ids = [...listed, ...unlisted];
