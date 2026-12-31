@@ -1013,6 +1013,18 @@ function sliceMilestoneWindow(content: string, version: string): string | null {
   return content.slice(selected.index, computeMilestoneSectionEnd(content, selected[0], selected.index));
 }
 
+/** `content` without the milestone sections that name a version other than `version`. */
+function withoutOtherMilestones(content: string, version: string): string {
+  let kept = '';
+  let at = 0;
+  for (const section of milestoneSections(content)) {
+    if (section.version === null || sameMilestoneVersion(section.version, version)) continue;
+    kept += content.slice(at, section.start);
+    at = Math.max(at, section.end);
+  }
+  return kept + content.slice(at);
+}
+
 interface MilestoneSection {
   start: number;
   end: number;
@@ -3711,6 +3723,7 @@ export = {
   extractPhaseFieldMultiline,
   phaseRequirementIds,
   findRoadmapPhaseSection,
+  withoutOtherMilestones,
   hasPhaseEntries,
   isPhaseEntryHeading,
   // #4304: exported so `phase.cts`'s milestone-marker

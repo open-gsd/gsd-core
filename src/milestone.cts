@@ -710,22 +710,24 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   const tokenByDir = new Map<string, string>();
   const directoryContext = phaseDirectoryOptions(ctx);
   let window = '';
+  let outsideWindow = '';
   if (gates.length > 0) {
     const roadmapPath = planningPaths(ctx).roadmap;
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     window = milestoneWindow(ctx, roadmap, version);
+    outsideWindow = roadmapParserMod.withoutOtherMilestones(roadmap, version);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(ctx))) {
       const found = phaseLocatorMod.findPhaseInternal(ctx, id, undefined, directoryContext);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
   }
-  // The ids ship.md passes: the `Requirements` field of the phase section. The closed version's window is read first:
-  // STATE.md may name a later milestone that reuses the number. A section outside the window comes from `init`'s lookup.
+  // The ids ship.md passes: the `Requirements` field of the phase section. The closed version's window is read first,
+  // then the text outside every other version's milestone: a later milestone may reuse the number.
   const reqIdsByDir = new Map<string, string>();
   for (const dir of gates.length > 0 ? phaseDirs : []) {
     const phase = tokenByDir.get(dir) ?? extractPhaseToken(dir);
     const section = roadmapParserMod.findRoadmapPhaseSection(window, phase)
-      ?? phaseLocatorMod.resolvePhase(ctx, phase, { context: directoryContext }).roadmap?.section;
+      ?? roadmapParserMod.findRoadmapPhaseSection(outsideWindow, phase);
     reqIdsByDir.set(dir, roadmapParserMod.phaseRequirementIds(section) ?? '');
   }
   const deadline = now() + SHIP_GATE_RUN_BUDGET_MS;

@@ -266,6 +266,21 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(seen, ['REQ-9']);
   });
 
+  // v1.0 lists the phase only as a bullet: it has no ids, and a later milestone's section of that number is not its own.
+  test('G21h a phase with no section of its own gets no ids from a later milestone', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '## v1.0 First', '', '- [ ] **Phase 1: Foundation**', '',
+      '## v2.0 Second', '', '### Phase 1: Foundation', '**Goal:** b', '**Requirements:** NEW-1', '',
+    ].join('\n'));
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    const seen = [];
+    verdictOf(['01-foundation'], stubDeps((opts) => { seen.push(opts.env.GSD_GATE_PHASE_REQ_IDS); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; }));
+    assert.deepEqual(seen, ['']);
+  });
+
   test('G21e requirement ids that read as a flag make the gate unevaluable', (t) => {
     writeRoadmap('### Phase 1: Foundation\n**Goal:** a\n**Requirements:** --x\n');
     withHome(t, home);
