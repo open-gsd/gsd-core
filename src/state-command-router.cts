@@ -48,7 +48,7 @@ interface StateModule {
   cmdStateRecordSession(ctx: unknown, opts: Record<string, string | null | undefined>, raw: boolean): void;
   cmdStateSessionResume(ctx: unknown, opts: Record<string, string | boolean | null | undefined>, raw: boolean): void;
   cmdStateSessions(ctx: unknown, opts: Record<string, string | null | undefined>, raw: boolean): void;
-  cmdStateBeginPhase(ctx: unknown, phase: string | null | undefined, name: string | null | undefined, plans: number | null, raw: boolean): void;
+  cmdStateBeginPhase(ctx: unknown, phase: string | null | undefined, name: string | null | undefined, plans: number | null, raw: boolean, opts?: { fromRun?: boolean }): void;
   cmdSignalWaiting(ctx: unknown, type: string | null | undefined, question: string | null | undefined, options: string | null | undefined, phase: string | null | undefined, raw: boolean): void;
   cmdSignalResume(ctx: unknown, raw: boolean): void;
   cmdStatePlannedPhase(ctx: unknown, phase: string | null | undefined, name: string | null | undefined, plans: number | null, raw: boolean): void;
@@ -70,11 +70,13 @@ interface RouteStateCommandOptions {
   error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
+  /** #7879: `run` is set when the call took `--run`. */
+  workstreamContext?: { run?: unknown } | null;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateCommandOptions): void {
+function routeStateCommand({ state, args, cwd, raw, error, ctx, workstreamContext }: RouteStateCommandOptions): void {
   const parsePlans = (plans: string | null | undefined): number | null => {
     if (plans == null) return null;
     // A digit string above Number.MAX_SAFE_INTEGER would be stored as a different number.
@@ -236,7 +238,8 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'begin-phase': () => {
         const { flags: a, phase } = readWithPhase('state.begin-phase');
-        state.cmdStateBeginPhase(ctx, phase, strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
+        state.cmdStateBeginPhase(ctx, phase, strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw,
+          { fromRun: workstreamContext?.run !== undefined });
       },
       'signal-waiting': () => {
         const { flags: a, phase } = readWithPhase('state.signal-waiting');

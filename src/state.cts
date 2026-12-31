@@ -9031,7 +9031,7 @@ function statePhaseAssertions(fields: string[], op: StatePhaseOperation['op']): 
  * and synchronizes frontmatter via writeStateMd.
  * Fixes: #1102 (plan counts), #1103 (status/last_activity), #1104 (body text).
  */
-function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | null | undefined, phaseName: string | null | undefined, planCount: number | null | undefined, raw: boolean): void {
+function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | null | undefined, phaseName: string | null | undefined, planCount: number | null | undefined, raw: boolean, { fromRun = false }: { fromRun?: boolean } = {}): void {
   requireProjectContext(ctx, 'cmdStateBeginPhase');
   // #4138: `--phase` is this verb's one required argument, and an invocation
   // that names no phase must fail closed BEFORE any read-modify-write runs —
@@ -9062,11 +9062,12 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     return;
   }
 
-  // #6258: without --name and --plans the verb finds both, and refuses a phase that neither a directory nor
+  // #6258: a call of a run without --name and --plans finds both, and refuses a phase that neither a directory nor
   // ROADMAP.md has. Without a ROADMAP.md there is nothing to compare with, and the phase is taken as given (#3573).
+  // A call without --run takes the values of the caller as they are (#7461).
   let named = name;
   let plans = planCount ?? null;
-  if (name === null && planCount == null) {
+  if (fromRun && name === null && planCount == null) {
     const directory = phaseLocatorMod.findPhaseInternal(ctx, phase);
     if (directory !== null) {
       named = roadmapPhaseName(ctx, phase) ?? directory.phase_slug;
