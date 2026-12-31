@@ -35,18 +35,22 @@ describe('#4700 / #6266 — headless mine: daemon only when running, bounded ret
     assert.ok(from !== -1, `${rel}: the #6266 daemon-route comment must be present`);
     const to = lines.findIndex((l, i) => i > from && /^\s*fi\s*$/.test(l));
     assert.ok(to !== -1, `${rel}: the daemon guard must be closed by fi`);
-    return lines.slice(from, to + 1).map((l) => l.replace(/^ {3}/, '')).join('\n').replaceAll('<wing>', 'w');
+    return lines.slice(from, to + 1).map((l) => l.replace(/^ {3}/, '')).join('\n');
   }
 
   // `mempalace` is a stub that logs every call: `daemon status` answers DAEMON_RC, and `mine` exits MINE_RC
   // (1 = a held lock) for its first MINE_FAILS calls. `sleep` logs its delay so the backoff is visible.
-  function runCapture(rel, { daemonRc, mineFails, mineRc = 1 }) {
+  // `gsd_run` is a stub for the two settings that give the wing. WING_LOG holds the fourth argument of the
+  // last mine call (#7976).
+  function runCapture(rel, { daemonRc, mineFails, mineRc = 1, wing = 'w' }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6266-'));
     const log = path.join(dir, 'calls.log');
+    const wingLog = path.join(dir, 'wing.log');
     const script = [
       'STAGE=/stage',
+      'gsd_run() { case "$*" in *"config-get mempalace.wing "*) printf %s "$WING_VALUE";; esac; }',
       'sleep() { printf "sleep %s\\n" "$1" >> "$CALL_LOG"; }',
-      'mempalace() { printf "%s\\n" "$*" >> "$CALL_LOG"; case "$1" in',
+      'mempalace() { printf "%s\\n" "$*" >> "$CALL_LOG"; [ "$1" != mine ] || printf %s "$4" > "$WING_LOG"; case "$1" in',
       '  daemon) return "$DAEMON_RC";;',
       '  mine) if [ "$(grep -c "^mine " "$CALL_LOG")" -gt "$MINE_FAILS" ]; then return 0; else return "$MINE_RC"; fi;;',
       'esac; }',
@@ -55,10 +59,14 @@ describe('#4700 / #6266 — headless mine: daemon only when running, bounded ret
     try {
       const res = runHook('-c', [script], {
         interpreter: 'bash',
-        env: { ...process.env, CALL_LOG: log, DAEMON_RC: String(daemonRc), MINE_FAILS: String(mineFails), MINE_RC: String(mineRc) },
+        env: {
+          ...process.env, GSD_WS: '', CALL_LOG: log, WING_LOG: wingLog, WING_VALUE: wing,
+          DAEMON_RC: String(daemonRc), MINE_FAILS: String(mineFails), MINE_RC: String(mineRc),
+        },
       });
       const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
-      return { res, calls, mines: calls.filter((c) => c.startsWith('mine ')), sleeps: calls.filter((c) => c.startsWith('sleep ')) };
+      const minedWing = fs.existsSync(wingLog) ? fs.readFileSync(wingLog, 'utf8') : null;
+      return { res, calls, minedWing, mines:calls.filter((c) => c.startsWith('mine ')), sleeps: calls.filter((c) => c.startsWith('sleep ')) };
     } finally {
       cleanup(dir);
     }
@@ -70,6 +78,14 @@ describe('#4700 / #6266 — headless mine: daemon only when running, bounded ret
       assertSeamExit(assert, res, 0, 'the snippet must run to completion');
       assert.deepEqual(calls, ['daemon status', 'mine /stage --wing w --daemon --background']);
       assert.equal(mines.length, 1);
+    });
+
+    test(`${rel}: the wing from the settings arrives as one argument`, () => {
+      for (const daemonRc of [0, 1]) {
+        const { res, minedWing } = runCapture(rel, { daemonRc, mineFails: 0, wing: "a b;c 'd' $(e)" });
+        assertSeamExit(assert, res, 0, 'the snippet must run to completion');
+        assert.equal(minedWing, "a b;c 'd' $(e)");
+      }
     });
 
     test(`${rel}: with no daemon running a plain mine runs and the daemon is never started`, () => {

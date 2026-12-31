@@ -159,12 +159,20 @@ describe('#7976: a command refuses the folder of the phase that it selects', () 
 });
 
 describe('#7976: a command that lists folder names refuses such a name', () => {
-  for (const command of [['phases', 'list'], ['init', 'progress'], ['audit-uat'], ['audit-open']]) {
+  for (const command of [['phases', 'list'], ['init', 'progress'], ['audit-uat']]) {
     test(command.join(' '), (t) => {
       const dir = project(t, { folders: ['phases/01-alpha', `phases/02-${BAD}`] });
       assertRefused(runGsdTools(command, dir), `02-${BAD}`, 'Rename the folder.');
     });
   }
+
+  // audit-open escapes the names that it prints, and the blocks after it quote each value.
+  test('audit-open runs to its end and lists the open item of such a folder', (t) => {
+    const dir = project(t, { folders: ['phases/01-alpha', `phases/02-${BAD}`] });
+    fs.writeFileSync(path.join(dir, '.planning', 'phases', `02-${BAD}`, '02-VERIFICATION.md'), '---\nstatus: gaps_found\n---\n');
+    const audit = JSON.parse(assertRan(runGsdTools(['audit-open', '--json'], dir)));
+    assert.deepEqual(audit.items.verification_gaps, [{ phase: '02', file: '02-VERIFICATION.md', status: 'gaps_found' }]);
+  });
 
   test('phases list --include-archived refuses an archived folder', (t) => {
     const dir = project(t, { folders: ['phases/02-beta', `milestones/v1.0-phases/01-${BAD}`], phases: [2] });
