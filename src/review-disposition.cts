@@ -13,6 +13,7 @@ import path from 'node:path';
 import { execTool, platformWriteSync, resolveGsdToolsPath } from './shell-command-projection.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { checkPhaseDirPath } from './review-scope.cjs';
 
 type Severity = 'critical' | 'warning' | 'info';
 type Disposition = 'open' | 'fixed' | 'skipped' | 'deferred';
@@ -601,6 +602,19 @@ function commitLedger(cwd: string, ledger: string, padded: string): void {
   if (committed.exitCode !== 0) process.stderr.write('⚠ The disposition record was not committed; the step goes on without the commit\n');
 }
 
+/**
+ * The folder to read and write, or why there is none. A folder that exists is a phase folder of this project, and no
+ * review file in it is a link, so that nothing is read or written outside it.
+ */
+function containedDir(typed: string, padded: string, projectRoot: string): { dir: string } | { refused: string } {
+  if (!fs.existsSync(typed)) return { dir: typed };
+  const checked = checkPhaseDirPath(typed, projectRoot);
+  if (!checked.ok) return { refused: checked.detail };
+  const linked = fs.readdirSync(checked.path, { withFileTypes: true })
+    .find((entry) => entry.isSymbolicLink() && entry.name.startsWith(`${padded}-REVIEW`));
+  return linked === undefined ? { dir: checked.path } : { refused: `${linked.name} is a symbolic link` };
+}
+
 /** The whole step. Returns what goes to standard output: the report lines first, then the lines about the ledger. */
 function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNumber: string): string {
   const lines: string[] = [];
@@ -612,7 +626,13 @@ function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNu
     say(`Code review disposition skipped (unusable phase number or directory: '${phaseNumber}')`);
     return printed();
   }
-  const dir = path.resolve(cwd, phaseDir);
+  const contained = containedDir(path.resolve(cwd, phaseDir), padded, projectRoot);
+  if ('refused' in contained) {
+    say(`Code review reporting skipped (${contained.refused})`);
+    say(`Code review disposition skipped (${contained.refused})`);
+    return printed();
+  }
+  const { dir } = contained;
   const review = path.join(dir, `${padded}-REVIEW.md`);
   const ledger = path.join(dir, `${padded}-REVIEW-DISPOSITION.md`);
   const counts = reviewCounts(review);
