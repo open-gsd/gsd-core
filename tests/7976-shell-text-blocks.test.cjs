@@ -923,7 +923,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
 
       // Two failed reads give two empty texts. They must not count as the same hash.
       test(`${shell}: ${mode} merge: a failed read of the two hashes removes no file`, (t) => {
-        const { dir, git, branch } = repository(t);
+        const { dir, git } = repository(t);
         fs.mkdirSync(path.join(dir, '.planning'));
         fs.writeFileSync(path.join(dir, '.planning', 'new.md'), 'of the milestone\n');
         git('add', '.planning/new.md');
