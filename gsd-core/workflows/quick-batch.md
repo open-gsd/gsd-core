@@ -113,6 +113,14 @@ Display banner:
 
 **Step 2: Resume or create**
 
+First, make sure that this host can dispatch at all, before an agent runs. This call writes no record, and Step 6 decides how the executors run.
+
+```bash
+gsd_run check dispatch-gate --host-only --single-agent --run {run}
+```
+
+**If `block` is true:** show each line of `messages` and `reason`, and stop.
+
 If `values.resume` is not null: read and execute `gsd-core/workflows/quick-batch/steps/resume-mode.md`.
 It loads the batch via `quick-batch resume` and refuses an unknown batch id or a diverged base revision.
 It gives `batch_id` and the manifest for the steps below. Task-list

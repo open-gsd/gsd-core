@@ -87,6 +87,8 @@ export interface DispatchGateInput {
   singleAgent: boolean;
   /** Files that a commit before the dispatch would take. */
   commitPaths: string[];
+  /** Ask only whether this host can dispatch at all, before any agent runs: no record and no base check (#7888). */
+  hostOnly?: boolean;
 }
 
 /** Every read and write of the gate. A function that throws is unreadable evidence, and the gate blocks. */
@@ -140,7 +142,7 @@ export function decideDispatchGate(input: DispatchGateInput, deps: DispatchGateD
   });
   /** Record the decision, then answer it. A decision the guards cannot read does not pass (#7876). */
   const recorded = (verdict: () => DispatchGateVerdict, renewHeld: number | null = null): DispatchGateVerdict => {
-    const failure = deps.record(isolation, renewHeld);
+    const failure = input.hostOnly ? null : deps.record(isolation, renewHeld);
     return failure === null
       ? verdict()
       : blocked('record_not_written', `The isolation record .gsd/dispatch-isolation-sentinel.json was not written (${failure}).`);
@@ -190,6 +192,9 @@ export function decideDispatchGate(input: DispatchGateInput, deps: DispatchGateD
       }
     }
 
+    const dispatched = (): DispatchGateVerdict => ({ isolation, use_worktrees: true, harness_flag: harnessFlag, block: false, reason: null, messages });
+    if (input.hostOnly) return dispatched();
+
     // Advice to set worktree.baseRef to "head" is left out when it already is.
     const advised = (message: string | null, fallback: string): string =>
       message && !(message.includes('worktree.baseRef') && deps.baseRefIsHead()) ? message : fallback;
@@ -208,7 +213,7 @@ export function decideDispatchGate(input: DispatchGateInput, deps: DispatchGateD
       return recorded(() => sequential('commit-before-dispatch'));
     }
 
-    return recorded(() => ({ isolation, use_worktrees: true, harness_flag: harnessFlag, block: false, reason: null, messages }));
+    return recorded(dispatched);
   } catch (error) {
     return blocked('isolation_unreadable', `The dispatch gate could not read its input: ${(error as Error).message}`);
   }

@@ -72,6 +72,14 @@ GSD_TASK_{random}
 
 **Step 2: Initialize**
 
+First, make sure that this host can dispatch at all, before an agent runs. This call writes no record, and Step 5.55 decides how the executor runs.
+
+```bash
+gsd_run check dispatch-gate --host-only --single-agent --run {run}
+```
+
+**If `block` is true:** show each line of `messages` and `reason`, run the last call of Step 8 and stop.
+
 ```bash
 gsd_run query init.quick --run {run}
 ```

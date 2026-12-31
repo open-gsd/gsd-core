@@ -3037,9 +3037,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /**
-   * #7888 `check dispatch-gate [--phase <id>] [--single-agent] [--commit-paths <file>...]`: one verdict for a dispatch,
-   * decided by src/dispatch-isolation.cts and recorded through the same query the guards' record comes from. An answer
-   * it cannot read blocks.
+   * #7888 `check dispatch-gate [--phase <id>] [--single-agent] [--host-only] [--commit-paths <file>...]`: one verdict for
+   * a dispatch, decided by src/dispatch-isolation.cts and recorded through the same query the guards' record comes from.
+   * An answer it cannot read blocks. `--host-only` writes no record.
    */
   function routeDispatchGate({ args, cwd, raw, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('check.dispatch-gate'), error);
@@ -3058,7 +3058,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     };
     const baseCheck = (mode) => require('./lib/worktree-base-ref.cjs').evaluateWorktreeBaseDegradeForCwd(cwd, mode);
     output(dispatchIsolationOwner().decideDispatchGate(
-      { singleAgent: parsed['single-agent'] === true, commitPaths: parsed['commit-paths'] || [] },
+      { singleAgent: parsed['single-agent'] === true, hostOnly: parsed['host-only'] === true, commitPaths: parsed['commit-paths'] || [] },
       {
         configError: () => configReadError(ctx),
         optedOut: () => projectWorktreesOptedOut(ctx) || config().use_worktrees === 'false',
@@ -3066,6 +3066,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         // Asked first and by itself: the resolution below answers `none` when this throws.
         runtime: () => require('./lib/runtime-slash.cjs').resolveRuntime(cwd),
         resolve: () => {
+          // The query records what it resolves, so a host-only question reads the resolver alone.
+          if (parsed['host-only'] === true) {
+            return { isolation: resolveDispatchIsolationDecision({ parsed: {}, cwd }).isolation, held: false, decidedAt: null };
+          }
           const { isolation, held, decidedAt } = query({}).json;
           return { isolation, held, decidedAt };
         },

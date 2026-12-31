@@ -334,7 +334,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'quick-tasks-migrate': { ...RUN, positionals: 1 },
   // #7888: the text comes from the run.
   'quick-tasks-log': { ...RUN, positionals: 1 },
-  'check.dispatch-gate': noWord({ ...RUN, valueFlags: ['phase'], booleanFlags: ['single-agent'], listFlags: ['commit-paths'] }),
+  'check.dispatch-gate': noWord({ ...RUN, valueFlags: ['phase'], booleanFlags: ['single-agent', 'host-only'], listFlags: ['commit-paths'] }),
   // #7888: a branch name, or a commit message, is the one word after the verb.
   'git.work-branch': { ...RUN, positionals: 3, interleavedPositionals: true },
   'git.commit-changes': { ...RUN, positionals: 3, interleavedPositionals: true },
