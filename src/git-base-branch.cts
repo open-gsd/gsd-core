@@ -723,13 +723,24 @@ function isRegularFile(file: string): boolean {
 }
 
 /**
+ * The folder on the typed path of `full` that is `root`: `root` itself, or else the highest folder above the file that
+ * leads to it, for a name that spells `root` another way. Null when the path does not pass `root`.
+ */
+function typedRoot(root: string, full: string): string | null {
+  if (tryWithinRootLexical(full, root) !== null) return root;
+  const above: string[] = [];
+  for (let at = path.dirname(full); at !== path.dirname(at); at = path.dirname(at)) above.unshift(at);
+  return above.find((folder) => fs.existsSync(folder) && fs.realpathSync.native(folder) === root) ?? null;
+}
+
+/**
  * True when a part of the typed path of `full` below `root` is a link, the file itself included, wherever it leads and
- * also when it leads nowhere. False for a path that is not below `root`.
+ * also when it leads nowhere. False for a path that does not pass `root`.
  */
 function linkOnPath(root: string, full: string): boolean {
-  if (tryWithinRootLexical(full, root) === null) return false;
-  let at = root;
-  for (const part of path.relative(root, full).split(path.sep)) {
+  let at = typedRoot(root, full);
+  if (at === null) return false;
+  for (const part of path.relative(at, full).split(path.sep)) {
     at = path.join(at, part);
     try {
       if (fs.lstatSync(at).isSymbolicLink()) return true;
