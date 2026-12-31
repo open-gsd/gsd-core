@@ -117,7 +117,8 @@ const BLOCKS = [
   [workflow('ui-phase.md'), 'UI_ENABLED=$(gsd_run'],
   [workflow('undo.md'), 'COMMITS=$(gsd_run query select-revert-commits'],
   [workflow('verify-work/steps/automated-ui-verification.md'), 'LIVE_DOM_UAT=$(gsd_run'],
-  [step('verify-phase-goal.md'), 'VERIFIER_HOOKS_JSON=$(gsd_run'],
+  // #7879: the capability-rules block stands alone and is advisory (#5984); the read before it stops the step.
+  [step('verify-phase-goal.md'), 'TDD_MODE=$(gsd_run'],
   [reference('checkpoints.md'), 'HUMAN_VERIFY_MODE=$(gsd_run'],
   [reference('compact-content-gate.md'), 'COMPACT_CONTENT=$(gsd_run'],
   [reference('execute-phase-between-wave-reset.md'), '_BETWEEN_DEGRADE=$(gsd_run'],
