@@ -498,6 +498,17 @@ describe('release tags: a listed folder must be a repository of its own (#8113)'
     assert.deepEqual(exec.calls, []);
   });
 
+  test('a .git entry that cannot be read is not_a_git_repo and gets no git call', { skip: process.platform === 'win32' }, (t) => {
+    const { root } = makeProject(t, ['sub'], { init: false });
+    initRepo(root);
+    fs.symlinkSync('.git', path.join(folders.makePlainFolder(root, 'sub'), '.git'));
+    const exec = countingGit(realExecGit);
+    const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'sub', tag: 'v2' }], { execGit: exec });
+    assert.equal(res.repos.sub.reason, 'not_a_git_repo');
+    assert.match(res.repos.sub.error, /cannot be read \(ELOOP\)/);
+    assert.deepEqual(exec.calls, []);
+  });
+
   test('a linked worktree (a .git file) is tagged', (t) => {
     const { root } = makeProject(t, ['wt'], { init: false });
     const main = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-reltags-main-')));

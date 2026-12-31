@@ -723,6 +723,24 @@ describe('#8113 a listed folder must be a repository of its own', () => {
     });
   }
 
+  // A link to itself makes stat fail with ELOOP, for root too.
+  test('a .git entry that cannot be read is never covered by the root source', { skip: process.platform === 'win32' }, () => {
+    const ws = makeWorkspace(['api'], { rootIsRepo: true, subRepos: ['sub', 'api'] });
+    write(ws.root, '.gitignore', 'api/\nsub/*\n!sub/a.txt\n');
+    ws.rootRepo.git('add', '.gitignore');
+    ws.rootRepo.gitAt({}, 'commit', '-m', 'docs(01): scaffold');
+    const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
+    const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
+    const dir = folders.makePlainFolder(ws.root, 'sub');
+    fs.symlinkSync('.git', path.join(dir, '.git'));
+    const git = recordingGit();
+    const scope = planScope(ws, { commitsOnly: true, execGit: git.run });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'sub-repo-unreadable:sub:ELOOP');
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, green, git.run), null);
+    assert.equal(git.ranIn(dir), false);
+  });
+
   test('commitIsAncestor is null for a listed folder that is missing', () => {
     const ws = makeWorkspace(['api'], { subRepos: ['ghost', 'api'] });
     const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);

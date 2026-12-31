@@ -725,16 +725,26 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
   });
 
   // A link to itself makes stat fail with ELOOP, for root too.
-  test('probeOwnRepository asks git about a .git entry that cannot be read', { skip: process.platform === 'win32' }, (t) => {
+  for (const [verb, call] of VERBS) {
+    test(`${verb}: a .git entry that cannot be read is reported as such`, { skip: process.platform === 'win32' }, (t) => {
+      const { root } = makeProject(t, ['sub']);
+      fs.symlinkSync('.git', path.join(folders.makePlainFolder(root, 'sub'), '.git'));
+      const before = parentState(root);
+      const res = call(root, 'sub');
+      assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+      assert.match(res.error, /The `\.git` entry of sub-repo "sub" cannot be read \(ELOOP\)/);
+      assert.doesNotMatch(res.error, /git init/);
+      assert.deepStrictEqual(parentState(root), before);
+    });
+  }
+
+  test('probeOwnRepository does not ask git about a .git entry that cannot be read', { skip: process.platform === 'win32' }, (t) => {
     const { probeOwnRepository } = require('../gsd-core/bin/lib/project-context.cjs');
     const dir = createTempDir('gsd-8113-probe-loop-');
     t.after(() => cleanup(dir));
     fs.symlinkSync('.git', path.join(dir, '.git'));
-    const refused = { exitCode: 128, stdout: '', stderr: 'fatal', signal: null, error: null, timedOut: false };
-    let calls = 0;
-    const runner = () => { calls += 1; return refused; };
-    assert.deepStrictEqual(probeOwnRepository(dir, runner), { kind: 'no-answer', result: refused });
-    assert.strictEqual(calls, 1);
+    const runner = () => assert.fail('git was started');
+    assert.deepStrictEqual(probeOwnRepository(dir, runner), { kind: 'unreadable', reason: 'ELOOP' });
   });
 });
 
