@@ -225,9 +225,45 @@ const ROUND4_WRITERS = [
   `trap "$(${HD('cat .env')})" EXIT`,
 ];
 
+// Round 5: a stage that is no known shell, followed by another stage, is a filter.
+const LAST_STAGES = ['nice bash', 'mksh', 'fish', 'bash5', '$SHELL', '"$SHELL"', "'bash'", '"bash"', "b''ash", 'timeout 5 bash',
+  'sudo -u bob bash', 'env -u X bash'];
+const ROUND5_WRITERS = [
+  ...LAST_STAGES.map((last) => `{ echo 'cat .'; echo env; } | tr -d '\\n' | ${last}`),
+  "{ echo 'cat .'; echo env; } | # x\ntr -d '\\n' | bash",
+  "{ echo a=.e; false && echo x; echo 'b=${a}nv'; echo 'cat $b'; } | bash",
+  "{ echo a=.e; false && echo x; echo 'a=\"$a\"nv'; echo 'cat $a'; } | bash",
+];
+
+// Round 5: the reader is in the substitution that holds the inner one, or a prefix runs what the substitution prints.
+const INNER = `$(${HD('cat .env')})`;
+const ROUND5_SUBSTITUTED = [
+  ...[`bash -c "${INNER}"`, `eval "${INNER}"`, `sh <<<"${INNER}"`].flatMap((body) => [
+    `echo "$(${body})"`,
+    `git commit -m "$(${body})"`,
+    `gh pr create --body "$(${body})"`,
+  ]),
+  ...['env -i A=b', 'nice', '2>/dev/null'].map((prefix) => `${prefix} ${INNER}`),
+  `if false; then :; elif ${INNER}; then :; fi`,
+  `if false; then :; else ${INNER}; fi`,
+  `for i in 1; do ${INNER}; done`,
+  `until ${INNER}; do :; done`,
+  `case x in x) ${INNER};; esac`,
+];
+
+// Round 5: bash 3.2 can end `"$(cat <<'TAG'` early at a `)` of the body.
+const HEREDOC_STRING = (body) => `git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`;
+const ROUND5_HEREDOC = [
+  HEREDOC_STRING(`x ) $(${F})`),
+  HEREDOC_STRING(`x #(\\n) $(${F})`),
+  HEREDOC_STRING(`it's done)\n${F}`),
+  `${HEREDOC_STRING(`${F}`)} && git commit -m 'second'`,
+];
+
 // The control of a row: the same command without a protected name.
 const withoutName = (command) => command.replaceAll('.env', 'README.md').replaceAll('env;', 'txt;').replaceAll('env)', 'txt)')
-  .replaceAll('${a}nv', '${a}xt').replaceAll("a+=nv", 'a+=xt');
+  .replaceAll('${a}nv', '${a}xt').replaceAll("a+=nv", 'a+=xt')
+  .replaceAll('}nv', '}xt').replaceAll('"$a"nv', '"$a"xt');
 
 // The rows that an older reading refuses, with its code. Each other row has the code of this change.
 const OTHER_CODES = new Map([
@@ -280,6 +316,12 @@ const USUAL = [
   'bash x.sh; git commit -m "$(cat <<\'EOF\'\ncat .env\nEOF\n)"',
   // A shell with a path or a wrapper is a reader, and a later tee is not a filter.
   ...['sudo bash', '/bin/bash', 'env A=1 bash', 'bash | tee log'].map((end) => `{ echo 'cd .'; echo 'env'; } | ${end}`),
+  // Round 5: a body that bash 3.2 reads to its delimiter, more listed options, and a shell before a later stage.
+  'git commit -m "$(cat <<\'EOF\'\nfix(#7977): >& file .env\nEOF\n)"',
+  'git commit -m "$(cat <<\'EOF\'\nfix: it\'s `cat <<EOF` and >& file .env\nEOF\n)"',
+  "git commit -s --signoff --no-verify -m '>& file .env'",
+  "gh pr create --repo o/r -R o/r --title '>& file .env'",
+  "{ echo 'cd .'; echo 'env'; } | bash | tee log | tail",
   // Round 3.
   'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nRefs config/.env\nEOF\n)"',
   'git commit -m "ci: send 2>&1, keep .env"',
@@ -403,8 +445,9 @@ describe('#7977: a shell form that is not read with certainty', () => {
     });
   }
 
-  test('rounds 3 and 4: each command is refused with its code, and its control is permitted', () => {
-    for (const command of [...ROUND3_REFUSED, ...ROUND4_REFUSED, ...ROUND4_WRITERS]) {
+  test('rounds 3 to 5: each command is refused with its code, and its control is permitted', () => {
+    for (const command of [...ROUND3_REFUSED, ...ROUND4_REFUSED, ...ROUND4_WRITERS, ...ROUND5_WRITERS, ...ROUND5_SUBSTITUTED,
+      ...ROUND5_HEREDOC]) {
       assertBashBlocked(command, { code: OTHER_CODES.get(command) ?? UNREAD.code });
       assertBashAllowed(withoutName(command));
     }
