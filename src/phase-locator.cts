@@ -34,7 +34,7 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { error, ERROR_REASON, refuseShellUnsafeText, shellUnsafeMessage } = ioMod;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#7976)
 import cliExit = require('./cli-exit.cjs');
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';

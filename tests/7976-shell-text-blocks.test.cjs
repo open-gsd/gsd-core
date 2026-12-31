@@ -838,7 +838,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
 
       // The merge leaves a new .planning/ file on disk, and the start branch tracks the same file.
       test(`${shell}: ${mode} merge: without commit_docs a new .planning/ file does not block the way back`, (t) => {
-        const { git, dir, branch } = repository(t);
+        const { git, dir } = repository(t);
         fs.mkdirSync(path.join(dir, '.planning'));
         fs.writeFileSync(path.join(dir, '.planning', 'new.md'), 'of the milestone\n');
         git('add', '.planning/new.md');
@@ -984,7 +984,7 @@ describe('#7976: the name of the project folder', () => {
   });
 
   test('is the folder of the main checkout in a linked worktree', (t) => {
-    const { home, dir, git } = project(t);
+    const { home, git } = project(t);
     const linked = path.join(home, 'linked');
     git('worktree', 'add', linked, '-b', 'other');
     assert.equal(folderName(linked), 'my project');
