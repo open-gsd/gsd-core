@@ -305,7 +305,10 @@ const ROUND8_SUBSTITUTED = [`A=$(echo a b) ${INNER}`,
   `echo '=$('; A=")" ${INNER}`,
   `echo '=$(' && A=")" ${INNER}`,
   `grep '=\${' f; A=} ${INNER}`,
-  `awk '/=\${/'; B='}' ${INNER}`];
+  `awk '/=\${/'; B='}' ${INNER}`,
+  // Round 10: a second assignment follows.
+  ...[';', ' &&'].flatMap((sep) => [['=\${', '}', '$(true)'], ['=$(', ')', '$(true)'], ['=\${', '}', '\${x}']]
+    .map(([opener, closer, value]) => `echo '${opener}'${sep} A="${closer}" B=${value} ${INNER}`))];
 
 // Round 8: the price of that rule.
 const ROUND8_PRICE = ['env A=$B make', 'env make A=$B', 'env echo a=$b'].map((text) => `{ echo 'cd .'; echo '${text}'; } | bash`);
