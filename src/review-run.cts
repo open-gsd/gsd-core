@@ -38,7 +38,6 @@ import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 const { scanPhasePlans } = planScan;
-import { extractPhaseToken, normalizePhaseName } from './phase-id.cjs';
 import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { type ProjectContext } from './project-context.cjs';
@@ -192,15 +191,11 @@ function linkedPhaseFolder(ctx: ProjectContext, phase: string): string | undefin
   const phases = path.join(planningWorkspace.planningDir(ctx), 'phases');
   // A link to a file is no phase folder. A dangling one is named: it can have been one.
   const links = (entries: fs.Dirent[]): string[] => entries.filter((e) => e.isSymbolicLink() && !isFile(path.join(phases, e.name))).map((e) => e.name);
-  const [name] = phaseLocator.lookupPhaseInDir(phases, phaseLocator.resolvePhaseDirectoryLookup(ctx, phase), { candidates: links }).matches;
+  // With the context of `resolvePhase`: without it, the custom id AUTH-1 is looked up as 01.
+  const directoryContext = phaseLocator.phaseDirectoryOptions(ctx);
+  const query = phaseLocator.resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
+  const [name] = phaseLocator.lookupPhaseInDir(phases, query, { directoryContext, candidates: links }).matches;
   return name === undefined ? undefined : path.join(phases, name);
-}
-
-/** As `phase_file_prefix` of a real folder: the number of the typed phase, in the letter case of the folder. */
-function linkedFilePrefix(ctx: ProjectContext, phase: string, folder: string): string {
-  const { normalized, convention } = phaseLocator.resolvePhaseDirectoryLookup(ctx, phase);
-  const number = normalizePhaseName(extractPhaseToken(path.basename(folder), convention));
-  return number.toLowerCase() === normalized.toLowerCase() ? number : normalized;
 }
 
 function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
@@ -215,7 +210,7 @@ function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
   const found = linked ?? listed;
   if (found === '') error(`Phase ${phase} not found. Run ${command('progress')} to see available phases.`, ERROR_REASON.INVALID_ARGUMENT);
   const dir = toPosix(path.resolve(ctx.projectRoot, found));
-  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_file_prefix'))) : linkedFilePrefix(ctx, phase, linked);
+  const padded = String(must(runContext.runValue(ctx, id, 'phase_file_prefix')));
   return {
     ctx,
     id,
@@ -269,6 +264,15 @@ function enter(run: RunRef, needs: Needs): Run {
 const loadRun = (ctx: ProjectContext, id: string, verb: string, needs: Needs = {}): Run => enter(runOf(ctx, id, verb), needs);
 
 /**
+ * Removes the saved lane evidence of a run: that of the report that the folder gives now, and that of the report that
+ * the run recorded when it saved. The record needs no file name, so a folder that is now a link loses nothing.
+ */
+function clearEvidence(run: RunRef, opts: { keepAuto?: boolean } = {}): void {
+  const saved = run.state['evidence'];
+  for (const report of new Set([run.artifact('REVIEW'), ...(typeof saved === 'string' ? [saved] : [])])) clearLaneEvidence(report, opts);
+}
+
+/**
  * The entry of a verb whose failure ends the review or the fix. The lane evidence goes with each failure, whichever
  * step of the entry or of the verb failed (#5019), so no step clears it itself.
  */
@@ -277,7 +281,7 @@ function endingVerb(ctx: ProjectContext, id: string, verb: string, needs: Needs,
   try {
     body(enter(ref, needs));
   } catch (failure) {
-    clearLaneEvidence(ref.artifact('REVIEW'));
+    clearEvidence(ref);
     throw failure;
   }
 }
@@ -482,7 +486,7 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   const run = loadRun(ctx, id, 'review scope');
   const messages: string[] = [];
   const review = run.artifact('REVIEW');
-  if (run.fix) clearLaneEvidence(review);
+  if (run.fix) clearEvidence(run);
   const since = git(run, ['log', '--format=%H', '-1', '--', review]).stdout.trim();
   const override = run.files !== '';
   let files = override ? overrideFiles(run, messages) : [];
@@ -589,12 +593,16 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
   });
 }
 
-/** `lane-evidence-clear --run`: the evidence of the review of this run. A phase that is not found has none. */
+/** `lane-evidence-clear --run`: the evidence of the review of this run, also when its phase is not found. */
 function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean): void {
   const record = codeReviewRecord(ctx, id, 'lane-evidence-clear');
-  if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '' && linkedPhaseFolder(ctx, String(record.values['phase'] ?? '')) === undefined) return;
+  if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '' && linkedPhaseFolder(ctx, String(record.values['phase'] ?? '')) === undefined) {
+    const saved = record.state?.['evidence'];
+    if (typeof saved === 'string') clearLaneEvidence(saved, { keepAuto });
+    return;
+  }
   // No check of the phase folder: the evidence is in the temporary folder, and its removal follows no link.
-  clearLaneEvidence(runOf(ctx, id, 'lane-evidence-clear').artifact('REVIEW'), { keepAuto });
+  clearEvidence(runOf(ctx, id, 'lane-evidence-clear'), { keepAuto });
 }
 
 // ─── review.structural-findings ──────────────────────────────────────────────
@@ -731,7 +739,10 @@ function laneReport(inputs: LaneInputs, dispatched: LaneResults): void {
   ].join('\n');
   // `once` evidence goes at review.accept with its folder, `auto` evidence stays for the re-reviews (#5019).
   try {
-    persistLaneEvidence(run.artifact('REVIEW'), inputs.runDir.slice(-6), run.auto ? 'auto' : 'once', block);
+    const report = run.artifact('REVIEW');
+    // First the record, so that no evidence is saved that the run cannot find again.
+    storeState(run, 'evidence', report);
+    persistLaneEvidence(report, inputs.runDir.slice(-6), run.auto ? 'auto' : 'once', block);
   } catch {
     warn('lane evidence not saved (see the error above) — the review goes on; a later --auto re-review will not see it.');
   }
@@ -814,7 +825,7 @@ function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
       }
       messages.push(...reviewSummary(run, text, depth));
     }
-    clearLaneEvidence(review, { keepAuto: run.auto && valid });
+    clearEvidence(run, { keepAuto: run.auto && valid });
     output({ messages }, raw);
   });
 }
@@ -911,7 +922,7 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
       const open = history.computeOpenFindings(run.dir, { scope: fixScope(run) });
       if (!open.ok) stopFix(run, `review history unreadable; not exiting clean. ${open.error}`);
       else if (open.findings.length === 0) {
-        clearLaneEvidence(review);
+        clearEvidence(run);
         const message = `No issues to fix in Phase ${run.phase} REVIEW.md (status: ${status}).`;
         output({ action: 'done', iteration: 1, message, messages: [message] }, raw);
         return;
@@ -1152,7 +1163,7 @@ function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolea
     if (isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
     const messages = agentFailed ? [] : commitFixReport(run, commitDocs);
     if (run.auto && !agentFailed) messages.push(...cleanBackups(run, commitDocs));
-    clearLaneEvidence(run.artifact('REVIEW'));
+    clearEvidence(run);
     messages.push(...(agentFailed ? failedFixSummary(run) : fixSummary(run)));
     output({ messages }, raw);
   });
