@@ -148,7 +148,8 @@ describe('run context: the dispatcher (#7877)', () => {
     const folders = () => fs.readdirSync(path.join(root, '.planning', 'phases'));
     const config = path.join(root, '.planning', 'config.json');
     const before = [roadmap(), folders()];
-    for (const character of ['`', "'", '"', '$', '\\', '\t', '\x7f']) {
+    // The older rule for paths refuses the last three, and its message names the setting too.
+    for (const character of ['`', "'", '"', '$', '\t', '\x7f', '\\', '/', '/../']) {
       fs.writeFileSync(config, JSON.stringify({ project_code: `A${character}B` }));
       for (const args of [['scaffold', 'phase-dir', '--phase', '5', '--name', 'x'], ['query', 'phase.add', 'new'],
         ['query', 'phase.insert', '5', 'new']]) {
@@ -185,6 +186,42 @@ describe('run context: the dispatcher (#7877)', () => {
       const result = runNode(['--require', shim, TOOLS_PATH, ...args], { cwd: root, env: environment({}) });
       assert.deepEqual([result.exitCode, result.stderr], [0, ''], args.join(' '));
     }
+  });
+
+  test('run start and run list refuse the global --run, and write no record', () => {
+    const runs = () => (fs.existsSync(path.join(root, '.planning', 'runs')) ? fs.readdirSync(path.join(root, '.planning', 'runs')) : []);
+    const id = 'edit-phase-0123456789abcdef';
+    for (const args of [['run', 'start', 'edit-phase', '--run', id, '--', '5'], ['run', 'list', '--run', id]]) {
+      const error = refused(root, args, 'invalid_argument');
+      assert.match(error.message, /text of the arguments/, args.join(' '));
+    }
+    assert.deepEqual(runs(), []);
+  });
+
+  test('each init verb that names a new phase folder refuses an unsafe name', () => {
+    const config = path.join(root, '.planning', 'config.json');
+    for (const verb of ['phase-op', 'plan-phase']) {
+      fs.writeFileSync(config, JSON.stringify({ project_code: 'A$B' }));
+      const error = refused(root, ['init', verb, '5'], 'usage');
+      assert.ok(error.message.includes('project_code'), `${verb}: ${error.message}`);
+      fs.writeFileSync(config, JSON.stringify({ project_code: 'A B' }));
+      assert.match(ok(root, ['init', verb, '5']).expected_phase_dir, /\/phases\/A B-05-root-phase$/, verb);
+    }
+    // A folder that exists resolves as before.
+    fs.mkdirSync(path.join(root, '.planning', 'phases', '05-root-phase'), { recursive: true });
+    fs.writeFileSync(config, JSON.stringify({ project_code: 'A$B' }));
+    for (const verb of ['phase-op', 'plan-phase']) {
+      assert.match(ok(root, ['init', verb, '5']).phase_dir, /05-root-phase$/, verb);
+    }
+  });
+
+  test('a folder in the place of the ignore file is named, and kept', () => {
+    const ignore = path.join(root, '.planning', 'runs', '.gitignore');
+    fs.mkdirSync(path.join(ignore, 'inside'), { recursive: true });
+    const error = refused(root, ['run', 'start', 'edit-phase', '--', '5'], 'run_unusable');
+    assert.ok(error.message.includes(ignore), error.message);
+    assert.doesNotMatch(error.message, /EISDIR/);
+    assert.ok(fs.existsSync(path.join(ignore, 'inside')));
   });
 
   test('writers of one record at one time leave one of their values', async () => {

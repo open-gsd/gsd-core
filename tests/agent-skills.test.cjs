@@ -2148,6 +2148,17 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     }
   });
 
+  test('the parity check reads each command: a neighbour or a comment does not lend its --run', () => {
+    const start = "gsd_run run start add-phase --stdin <<'E'\n{arguments}\nE";
+    const reported = (call) => unforwardedCalls(`\`\`\`bash\n${start}\n\`\`\`\n\n\`\`\`bash\n${call}\n\`\`\`\n`, /\bgsd_run query /).length;
+    assert.strictEqual(reported('gsd_run query init.phase-op 0 --run {run}'), 0);
+    assert.strictEqual(reported('X=$(gsd_run query init.phase-op 0 --run {run}) || exit'), 0);
+    assert.strictEqual(reported('gsd_run query init.phase-op 0; gsd_run query init.phase-op 1 --run {run}'), 1);
+    assert.strictEqual(reported('gsd_run query init.phase-op 0 --run {run} && gsd_run query init.phase-op 1'), 1);
+    assert.strictEqual(reported('gsd_run query init.phase-op 0 # --run {run}'), 1);
+    assert.strictEqual(reported('X=$(gsd_run query init.phase-op 0) && echo --run {run}'), 1);
+  });
+
   test('every workflow parses --ws with the byte-identical canonical line (no divergent copies)', () => {
     const variants = new Map();
     for (const file of corpus) {

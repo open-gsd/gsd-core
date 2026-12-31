@@ -9,8 +9,11 @@ const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const fc = require('fast-check');
 
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { lookupRoadmapPhase } = require('../gsd-core/bin/lib/roadmap.cjs');
 const { phaseStartStatus, evaluatePhaseNotStarted } = require('../gsd-core/bin/lib/gate-phase-not-started.cjs');
 const { DISK_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
 
@@ -118,6 +121,76 @@ describe('check phase-not-started (#7877)', () => {
       }
     });
   }
+
+  // One case for each answer of the phase locator, with a plan in the folder and without one.
+  const LOOKUPS = [
+    // [locator status, config, folders, typed phase, answer: 'folder', 'unreadable' or 'absent', cause]
+    ['directory', {}, ['02-b'], '2', 'folder'],
+    ['directory', { project_code: 'CK' }, ['02-b'], 'CK-02', 'folder'],
+    ['directory', { project_code: 'CK' }, ['02-b'], 'ck-02', 'folder'],
+    ['directory', { phase_naming: 'custom' }, ['AUTH-1-auth'], 'AUTH-1', 'folder'],
+    ['foreign_prefix', {}, ['02-b'], 'CK-02', 'unreadable', /project code/],
+    ['foreign_prefix', {}, ['02-b'], 'CK-2', 'unreadable', /project code/],
+    ['foreign_prefix', {}, ['02-b'], 'XX-2', 'unreadable', /project code/],
+    ['foreign_prefix', { project_code: 'CK' }, ['02-b'], 'ZZ-02', 'unreadable', /project code/],
+    ['absent, with a prefix', {}, ['02-b'], 'ck-02', 'unreadable', /project code/],
+    ['ambiguous', {}, ['03-c', '03-d'], '3', 'unreadable', /more than one folder/],
+    ['ambiguous, with a roadmap row', {}, ['02-a', '02-b'], '2', 'unreadable', /more than one folder/],
+    ['absent', {}, ['02-b'], '99', 'absent'],
+    ['absent, with a prefix', {}, ['02-b'], 'AUTH-9', 'absent'],
+  ];
+
+  for (const [status, config, folders, phase, answer, cause] of LOOKUPS) {
+    test(`locator answer ${status}: ${phase} with ${JSON.stringify(config)}`, () => {
+      fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 2: B\n\n**Goal:** g\n');
+      fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+      for (const planned of [true, false]) {
+        const phasesDir = path.join(root, '.planning', 'phases');
+        cleanup(phasesDir);
+        for (const folder of folders) {
+          fs.mkdirSync(path.join(phasesDir, folder), { recursive: true });
+          const token = /^(?:AUTH-)?\d+/.exec(folder)[0];
+          if (planned) fs.writeFileSync(path.join(phasesDir, folder, `${token}-01-PLAN.md`), '# x\n');
+        }
+        for (const force of [false, true]) {
+          const label = `planned ${planned}, force ${force}`;
+          const result = runGsdTools(['check', 'phase-not-started', phase, ...(force ? ['--force'] : [])], root);
+          assert.equal(result.exitCode ?? 0, answer === 'unreadable' ? 69 : 0, `${label}: ${result.output}`);
+          if (answer === 'unreadable') {
+            const got = JSON.parse(result.output);
+            // --force does not open this answer.
+            assert.equal(got.block, true, label);
+            assert.match(got.message, cause, label);
+          } else {
+            const got = JSON.parse(result.output);
+            const started = answer === 'folder' && planned;
+            assert.deepEqual([got.status, got.block], [started ? 'in_progress' : 'not_started', started && !force], label);
+          }
+        }
+      }
+    });
+  }
+
+  test('property: no spelling that roadmap get-phase finds passes a phase with a plan', () => {
+    const ctx = resolveProjectContext(root);
+    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 2: B\n\n**Goal:** g\n');
+    setDisk('02-b', 'planned');
+    let found = 0;
+    fc.assert(fc.property(
+      fc.constantFrom({}, { project_code: 'CK' }, { phase_naming: 'custom' }),
+      fc.constantFrom('', 'CK-', 'ck-', 'Ck-', 'XX-', 'AUTH-', 'M1-', 'PROJ.01-', 'Phase '),
+      fc.constantFrom('', '0', '00'),
+      fc.constantFrom('', '-b', '.0', 'A'),
+      (config, prefix, zeros, tail) => {
+        fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        const phase = `${prefix}${zeros}2${tail}`;
+        if (lookupRoadmapPhase(ctx, phase).found !== true) return;
+        found += 1;
+        assert.equal(evaluatePhaseNotStarted({ ctx, args: [phase] }).block, true, `${phase} ${JSON.stringify(config)}`);
+      },
+    ), { seed: 7877, numRuns: 200 });
+    assert.ok(found > 0);
+  });
 
   test('with a project code, each letter case finds the phase', () => {
     fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
