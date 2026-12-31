@@ -328,6 +328,16 @@ describe('#7976: init refuses a setting that goes into a branch name or a path',
     });
   }
 
+  // A folder name cannot carry a tab, so the check before a write refuses it too.
+  for (const command of [['init', 'execute-phase', '1'], ['init', 'quick', 'do a thing'], ['init', 'quick-batch']]) {
+    test(`${command.slice(0, 2).join(' ')}: a tab in project_code`, (t) => {
+      const dir = project(t, { folders, config: { project_code: 'a\tb' } });
+      const before = snapshot(dir);
+      assertRefused(runGsdTools(command, dir), 'project_code', 'control character');
+      assert.deepEqual(snapshot(dir), before);
+    });
+  }
+
   test('init execute-phase refuses a branch name that takes such a milestone version', (t) => {
     const dir = project(t, { folders, config: { git: { branching_strategy: 'milestone' } } });
     writeRoadmap(dir, [1], 'v1.0`x');
@@ -344,6 +354,7 @@ describe('#7976: config-set refuses such a value and does not change the file', 
     ['git.milestone_branch_template', 'a"b'],
     ['git.quick_branch_template', 'a\\b'],
     ['project_code', "a'b"],
+    ['project_code', 'a\tb'],
   ]) {
     test(`${key} = ${value}`, (t) => {
       const dir = project(t);

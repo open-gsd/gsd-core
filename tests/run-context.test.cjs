@@ -461,6 +461,23 @@ describe('run context: derived values (#7877)', () => {
     }
   });
 
+  test('a folder name with a line break and ESC is shown escaped on one line (#7976)', () => {
+    const escaped = (result, reason) => {
+      assert.equal(reasonOf(result), reason);
+      assert.ok(!result.message.includes('\n') && !result.message.includes('\u001b'), JSON.stringify(result.message));
+      assert.ok(result.message.includes('\\n') && result.message.includes('\\u001b'), result.message);
+    };
+    phaseFolder(root, '05-name-5');
+    const run = begin('edit-phase', '5');
+    writeRecord(root, run.run, { ...readRecord(root, run.run), phase_folder: '05-x\n\u001b[31m' });
+    escaped(runValue(ctx, run.run, 'phase_dir'), 'phase_moved');
+    // A Windows folder name cannot hold these characters.
+    if (process.platform !== 'win32') {
+      fs.renameSync(path.join(root, '.planning', 'phases', '05-name-5'), path.join(root, '.planning', 'phases', '05-a\n\u001b[31m'));
+      escaped(startRun(ctx, { workflow: 'edit-phase', text: '5', clock }), 'unsafe_phase_folder');
+    }
+  });
+
   test('paths of a workstream run', () => {
     fs.mkdirSync(path.join(root, '.planning', 'workstreams', 'alpha'), { recursive: true });
     phaseFolder(root, '05-name-5', path.join('.planning', 'workstreams', 'alpha'));
