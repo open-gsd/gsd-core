@@ -15,7 +15,7 @@ Orchestrator coordinates, not executes. Each subagent loads the full execute-pla
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** Before dispatching a role on a built-in-only runtime (kimi-code), resolve it via `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`; named-dispatch runtimes get the role back unchanged. The persona rides `${AGENT_SKILLS_<ROLE>}` regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** Before dispatching a role on a built-in-only runtime (kimi-code), resolve it via `gsd_run query resolve-dispatch-type --requested <role> --raw --run {run}`; named-dispatch runtimes get the role back unchanged. The persona rides `${AGENT_SKILLS_<ROLE>}` regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <runtime_compatibility>
 **Subagent spawning is runtime-specific:**
@@ -42,6 +42,7 @@ via filesystem and git state.
 
 <required_reading>
 Read STATE.md before any operation to load project context.
+@~/.claude/gsd-core/references/run-context.md
 @~/.claude/gsd-core/references/agent-contracts.md
 @~/.claude/gsd-core/references/context-budget.md
 @~/.claude/gsd-core/references/gates.md
@@ -70,39 +71,53 @@ Always use the exact name from this list — do not fall back to 'general-purpos
 **Compact Content Gate.** Read and follow `gsd-core/references/compact-content-gate.md` now — it states the `workflow.compact_content` check and the resolution rule this spine defers to. When it directs a Read, read `gsd-core/workflows/execute-phase/detail/elaboration.md` in full before continuing past this point; its content elaborates on two steps below (check_interactive_mode, cross_ai_delegation).
 
 <step name="parse_args" priority="first">
-Parse `$ARGUMENTS` before loading any context:
+The command passes the typed text in its `<arguments>` block. Do not parse it here: `run start` reads and checks it. The `values` of its answer hold the result.
 
-- First positional token → `PHASE_ARG`
-- Optional `--wave N` → `WAVE_FILTER`
-- Optional `--gaps-only` → `GAPS_ONLY=true`
-- Optional `--cross-ai` → `CROSS_AI_FORCE=true` (force all plans through cross-AI execution)
-- Optional `--no-cross-ai` → `CROSS_AI_DISABLED=true` (disable cross-AI for this run, overrides config and frontmatter)
-- Optional `--force-mvp-gate "<reason>"` → `FORCE_MVP_GATE_REASON` (required value; see `execute-phase/steps/verify-phase-goal.md`)
+- `phase` is the phase.
+- `wave` limits this call to one wave. When it is `null`, execute all incomplete waves of the phase.
+- `gaps_only`, `interactive` and `tdd` are the flags of the same names.
+- `cross_ai` forces all plans through cross-AI execution. `no_cross_ai` disables it for this run, also against config and frontmatter.
+- `force_mvp_gate` is the reason that the user gave (see `execute-phase/steps/verify-phase-goal.md`).
+- `auto` and `no_transition` belong to this start only.
 
-If `--wave` is absent, preserve the current behavior of executing all incomplete waves in the phase.
+An unknown flag stops the start with the usage line. `--mvp` is not a flag of this workflow.
 </step>
 
 <step name="initialize" priority="first">
-Load all context in one call:
+Start the run as `run-context.md` says, with the workflow name `execute-phase`:
 
-```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-WAVE_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--wave[[:space:]]+([^[:space:]-][^[:space:]]*) ]]; then WAVE_PARAM="--wave ${BASH_REMATCH[2]}"; fi
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
-PHASE_ARG=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
-case "$PHASE_ARG" in \"*\"|\'*\') PHASE_ARG=${PHASE_ARG#?}; PHASE_ARG=${PHASE_ARG%?} ;; esac
-[[ -z "$PHASE_ARG" || "$PHASE_ARG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$PHASE_ARG" >&2; exit 1; }
-INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" $WAVE_PARAM) || exit
-if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+```text
+gsd_run run start execute-phase --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
 ```
 
-Parse JSON for: `executor_model`, `verifier_model`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name` as `BRANCH_NAME`, `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids` as `PHASE_REQ_IDS`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`, `advisor_notice` (print verbatim if set). Shell variables do not survive between blocks: write these values into each block that reads them.
+Then load all context in one call:
+
+```bash
+gsd_run query init.execute-phase --run {run}
+```
+
+If the output starts with `@file:`, read that file.
+
+Load the executor skills. Write the printed text as `${AGENT_SKILLS}` in each executor prompt:
+
+```bash
+gsd_run query agent-skills gsd-executor --run {run}
+```
+
+Parse the init JSON for: `executor_model`, `verifier_model`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name` as `BRANCH_NAME`, `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids` as `PHASE_REQ_IDS`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`, `advisor_notice` (print verbatim if set). The same answer holds these values:
+
+- `runtime` is `RUNTIME`, and `use_worktrees` is `USE_WORKTREES`.
+- `stall_detect_interval_minutes` is `EXECUTOR_STALL_INTERVAL_MINUTES`.
+- `stall_threshold_minutes` is `EXECUTOR_STALL_THRESHOLD_MINUTES`.
+- `submodule_paths` is `SUBMODULE_PATHS`, the submodule paths of `.gitmodules`.
+- `context_window` is `CONTEXT_WINDOW`. It is 200000 when the config does not set it.
+- `tdd_mode` is `TDD_MODE`. It is true also when this run has `--tdd`.
+- `execute_post_hooks` holds the active hooks of `execute:post`. A `contribution` hook with `into: code-reviewer` (#4790) is not dispatched from this list. The review workflows read it and hand it to `gsd-code-reviewer` one time for each prompt.
+- `blocking_anti_pattern_files` holds the files of the next check.
+
+Shell variables do not survive between blocks: write these values into each block that reads them.
 
 **Threat-ID gate (#4683):** if `threat_id_duplicate_count` is non-zero, read and execute `execute-phase/steps/threat-id-gate.md` BEFORE any dispatch — it is a hard stop (the full duplicate list is in `threat_id_duplicates`).
 
@@ -112,27 +127,11 @@ Parse JSON for: `executor_model`, `verifier_model`, `commit_docs`, `parallelizat
 
 @~/.claude/gsd-core/references/execute-phase-response-language.md
 
-Reset the wave-failure tally (#4915). Fenced `bash` blocks are separate shells, so the post-merge gate's cumulative count reaches step 5.8 through a handoff file; a previous run's tally must not leak in:
+The run record holds the wave failures and the merge head of each wave (#4915). A new run starts empty.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop. `derived.workstream_args` of the start answer holds that value.
 
 ```bash
-# gsd-handoff:begin wave-failure-reset
-_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
-: > "$_GSD_HANDOFF/wave-failures"
-: > "$_GSD_HANDOFF/pre-merge-head"
-# gsd-handoff:end wave-failure-reset
-```
-
-Read runtime/worktree config and fail closed before any executor dispatch:
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
-
-```bash
-: "${GSD_WS?}"
-RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-EXECUTOR_STALL_INTERVAL_MINUTES=$(gsd_run query config-get executor.stall_detect_interval_minutes --default 5 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-EXECUTOR_STALL_THRESHOLD_MINUTES=$(gsd_run query config-get executor.stall_threshold_minutes --default 10 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-
 # Resolve ISOLATION + apply its guards: read and execute the "Resolve ISOLATION"
 # section of execute-phase/steps/executor-isolation-dispatch.md. It sets
 # ISOLATION (harness-worktree|orchestrator-worktree|none), forces none when
@@ -142,30 +141,13 @@ EXECUTOR_STALL_THRESHOLD_MINUTES=$(gsd_run query config-get executor.stall_thres
 
 `ISOLATION` — not `RUNTIME` — is the ONLY fan-out branch point; **never add a `RUNTIME = "codex"` test here.** Set `ISOLATION` to the value the isolation gate resolved. Per-host dispatch detail lives in `execute-phase/steps/executor-isolation-dispatch.md` (read from step 3).
 
-If the project uses git submodules, worktree isolation is unsafe **only when a plan touches a submodule path**. Compute submodule paths once and intersect them per-plan with the plan's declared `files_modified` frontmatter.
-
-```bash
-# Parse submodule paths from .gitmodules once (empty if no .gitmodules).
-# SUBMODULE_PATHS is a newline-separated list of repo-relative paths.
-if [ -f .gitmodules ]; then
-  SUBMODULE_PATHS=$(git config --file .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null | awk '{print $2}')
-else
-  SUBMODULE_PATHS=""
-fi
-```
-
-`SUBMODULE_PATHS` is exported to the `execute_waves` step, where the per-plan decision happens (see "Per-plan worktree decision" sub-step inside `execute_waves`), because different plans in the same wave can touch different files.
+If the project uses git submodules, worktree isolation is unsafe **only when a plan touches a submodule path**. The `execute_waves` step decides this for each plan (see "Per-plan worktree decision" there), because plans in one wave can touch different files.
 
 With `USE_WORKTREES=false`, executors run sequentially on the main working tree and the per-plan decision below has no effect.
 
 `USE_WORKTREES` and `ISOLATION` are also reset for the run when `worktree base-check` detects the orchestrator HEAD has diverged from the worktree fork base (#683) — read and follow `execute-phase/steps/worktree-base-check.md` for the degrade semantics and the `worktree.baseRef:"head"` escape hatch (#3659).
 
-Read context window size for adaptive prompt enrichment:
-
-```bash
-: "${GSD_WS?}"
-CONTEXT_WINDOW=$(gsd_run query config-get context_window --default 200000 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-```
+`CONTEXT_WINDOW` sets how much the prompts carry.
 
 When `CONTEXT_WINDOW >= 500000` (1M-class models), subagent prompts include richer context:
 - Executor agents receive prior wave SUMMARY.md files and the phase CONTEXT.md/RESEARCH.md
@@ -190,9 +172,16 @@ Under Copilot, force sequential inline execution regardless of the `parallelizat
 (see `<runtime_compatibility>`): set `COPILOT_SEQUENTIAL=true` and skip
 `execute_waves` for `check_interactive_mode`'s inline path per plan, then `execute-phase/steps/inline-run-end.md`.
 
-**REQUIRED — Sync chain flag with intent.** If user invoked manually (no `--auto`), clear the ephemeral chain flag from any previous interrupted `--auto` chain. This does NOT touch `workflow.auto_advance` (the user's persistent settings preference). You MUST execute this bash block before any config reads.
+A start without `--auto` leaves no auto chain: the init call clears `workflow._auto_chain_active` from an interrupted `--auto` chain (#4772). It does not change `workflow.auto_advance`, the persistent setting of the user.
 
-The same block then resolves `MVP_MODE` once via the centralized `phase.mvp-mode` query verb (precedence chain: CLI flag → ROADMAP `**Mode:** mvp` → `workflow.mvp_mode` config → false):
+Resolve `MVP_MODE` one time. The order is the ROADMAP `**Mode:** mvp` line, then `workflow.mvp_mode`, then false:
+
+```bash
+MVP_MODE=$(gsd_run query phase.mvp-mode @run:phase --pick active --run {run}) || exit
+```
+
+Render the hooks of `execute:post` and the TDD verdict. These two calls read the workstream from the typed text:
+
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -200,41 +189,31 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-# REQUIRED: prevents stale auto-chain from previous --auto runs
-if [[ ! "$GSD_ARGS" =~ --auto ]]; then
-  gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }} || exit
-fi
-MVP_FLAG_ARG=""
-if [[ "$GSD_ARGS" =~ (^|[[:space:]])--mvp([[:space:]]|$) ]]; then MVP_FLAG_ARG="--cli-flag"; fi
-MVP_MODE=$(gsd_run query phase.mvp-mode "${PHASE_NUMBER}" $MVP_FLAG_ARG --pick active ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
+```
+
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 TDD_MODE=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --active-cap tdd) || exit
 ```
 
-A `contribution` hook at this point with `into: code-reviewer` (#4790) is not dispatched from this envelope: the review workflows read it and hand it to `gsd-code-reviewer` once per prompt.
+`--tdd` of this run is not in these two answers. `TDD_MODE` is true also when `tdd_mode` of the init JSON is true. With `--tdd`, use `execute_post_hooks` of the init JSON as the hooks of `execute:post`.
 
 <step name="safe_resume_gate">
-Before trusting `STATE.md` or dispatching any executor, derive `CURRENT_PLAN_ID`
-from the active incomplete plan in `INIT`, then search recent history:
+Before you trust `STATE.md` or dispatch an executor, run this gate for each incomplete plan:
+
 ```bash
-: "${GSD_WS?}"
-SUMMARY_PATH="{phase_dir}/{plan_padded}-SUMMARY.md"
-# #5164: the plan's commits come from the evaluation-scope resolver (ADR-5057 §4): anchored
-# on the commit SUBJECT, zero-pad tolerant (#4003) and tolerant of a decimal / N-segment /
-# letter-suffixed phase number (#4619, #4748), reachable from THIS branch only, bounded to
-# the latest reachable tag (milestone marker). One `<sha> <subject>` line per commit, newest first.
-PHASE_NUMBER="{phase_number}"
-PLAN_COMMITS=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --commits-only --milestone-bound --max-commits 30 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && PLAN_SCOPE_RC=0 || PLAN_SCOPE_RC=$?
-# Exit 69 (UNAVAILABLE) = "could not look": empty is then NOT "no commits". Fail closed (#5170).
-if [ "$PLAN_SCOPE_RC" -ne 0 ]; then echo "SAFE-RESUME GATE: could not resolve the plan's commits (evaluation-scope exit ${PLAN_SCOPE_RC}); not dispatching an executor on an unknown resume state." >&2; exit 1; fi
-PLAN_COMMITS=$(printf '%s' "$PLAN_COMMITS" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{process.stdout.write(JSON.parse(s).commits.map(c=>c.sha.slice(0,10)+' '+c.subject).join('\n'))}catch{}})")
+gsd_run check safe-resume --plan {plan_id} --run {run}
 ```
-If production commits exist and `SUMMARY.md is missing` (no `.planning/async-jobs/*.json` manifest matches it: a match is a legal `external_job_waiting` deferral - reconcile per `docs/reference/planning-artifacts.md`, never re-dispatch), stop before spawning a
-new executor; continuing risks duplicate work and stale `STATE.md`/ROADMAP progress.
-Offer these recovery options:
-- `close out manually` — inspect commits, write SUMMARY.md, then update STATE/ROADMAP.
-- `re-execute from scratch` — revert or supersede partial commits before dispatch.
-- `mark-and-skip` — record the anomaly and move on only with explicit confirmation.
+
+The answer has `block`, `reason`, `message` and `commits`. The gate blocks when production commits exist and `SUMMARY.md is missing`, because a new executor would do the work again. A matching `.planning/async-jobs/*.json` manifest is a legal `external_job_waiting` deferral. Reconcile it per `docs/reference/planning-artifacts.md` and never dispatch that plan again.
+
+If `block` is true, show `message`, which holds the recovery options, and stop. If the call fails, stop.
 </step>
 
 **TDD gate.** Task-scoped enforcement runs inside plan execution (immediately before each implementation step), where the task's values are known. Set `TASK_FILE`, `PLAN_ID` and `TASK_ID` there (task file path, plan number, task id). #4011: the gate keys on `TDD_MODE` ALONE, never on `MVP_MODE`. Keep the same predicate and RED-commit contract:
@@ -268,13 +247,9 @@ Pure doc-only / config-only / test-only tasks return `is_behavior_adding=false` 
 <step name="check_blocking_antipatterns" priority="first">
 **MANDATORY — Check for blocking anti-patterns before any other work.**
 
-Look for a `.continue-here.md` in the current phase directory:
+`blocking_anti_pattern_files` of the init JSON lists the `.continue-here.md` files of the phase directory that have a `blocking` row.
 
-```bash
-ls ${phase_dir}/.continue-here*.md 2>/dev/null || true
-```
-
-If `.continue-here.md` exists, parse its "Critical Anti-Patterns" table for rows with `severity` = `blocking`.
+If the list names a `.continue-here.md`, parse its "Critical Anti-Patterns" table for rows with `severity` = `blocking`.
 
 **If one or more `blocking` anti-patterns are found:**
 
@@ -290,7 +265,7 @@ Write these answers inline before continuing. If a blocking anti-pattern cannot 
 </step>
 
 <step name="check_interactive_mode">
-**Parse `--interactive` flag from $ARGUMENTS.** If present, switch to interactive execution mode: plans run sequentially **inline** (no subagent spawning, ignoring wave grouping), reading `execute-plan.md` directly rather than dispatching `gsd-executor`. **Once per plan** (not per task), present a 4-option menu (execute / review-first / skip / stop) before starting that plan's tasks. Once executing, tasks run one at a time with a brief pause after each — the agent stops mid-plan only if the user types something, without re-showing the menu. After the last plan, or on a stop, read `execute-phase/steps/inline-run-end.md`. Full flow (presentation format, review-first sub-branch): `gsd-core/workflows/execute-phase/detail/elaboration.md` § 1.
+When `values.interactive` is true, switch to interactive execution mode: plans run sequentially **inline** (no subagent spawning, ignoring wave grouping), reading `execute-plan.md` directly rather than dispatching `gsd-executor`. **Once per plan** (not per task), present a 4-option menu (execute / review-first / skip / stop) before starting that plan's tasks. Once executing, tasks run one at a time with a brief pause after each — the agent stops mid-plan only if the user types something, without re-showing the menu. After the last plan, or on a stop, read `execute-phase/steps/inline-run-end.md`. Full flow (presentation format, review-first sub-branch): `gsd-core/workflows/execute-phase/detail/elaboration.md` § 1.
 
 **Skip to handle_branching step** (interactive plans execute inline after grouping).
 </step>
@@ -342,11 +317,12 @@ Report: "Found {plan_count} plans in {phase_dir} ({incomplete_count} incomplete)
 Load plan inventory with wave grouping in one call:
 
 ```bash
-: "${GSD_WS?}"
-PLAN_INDEX=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query phase-plan-index @run:phase --run {run}
 ```
 
 Parse JSON for: `phase`, `plans[]`, `waves`, `incomplete`, `runnable`, `ready_plans`, `has_checkpoints` — full per-plan fields and the #4628 readiness rules: read and follow `execute-phase/steps/ready-wave-gate.md`.
+
+`WAVE_FILTER` is `values.wave` and `GAPS_ONLY` is `values.gaps_only` of the start answer.
 
 **Filtering:** Skip plans where `has_summary: true`. Additionally skip any plan whose `blocked_by` array is non-empty (#2830) — it depends, directly or transitively, on a plan that halted at a designed stop rather than completing — and report it by name: "Skipping {plan.id}: blocked by halted {blocked_by.join(', ')}". Never silently drop a blocked plan from the report; it must appear by name with its reason, not merely vanish from the executable list. Additionally skip any incomplete plan with `ready: false` (#4628 — see `execute-phase/steps/ready-wave-gate.md`; never dispatch a not-ready plan). If `--gaps-only`: also skip plans whose `gap_closure` is not `true` — but first confirm every plan object carries a `gap_closure` key. If any lacks it, the index cannot answer the filter (an older gsd-tools): STOP and report "--gaps-only cannot read gap_closure from phase-plan-index — refusing to report an empty selection" rather than filtering. A key the index never emitted must not surface as "No matching incomplete plans" (#4924). If `WAVE_FILTER` is set: also skip plans whose `wave` does not equal `WAVE_FILTER`.
 
@@ -429,14 +405,9 @@ Report:
 
 **Update STATE.md for phase start — only now that at least one plan will be dispatched (#5843).** A run that dispatches nothing must leave STATE.md Current Position, Status and Last activity unchanged.
 ```bash
-: "${GSD_WS?}"
-PHASE_NUMBER="{phase_number}"
-PHASE_NAME=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name) || exit
-PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick plan_count) || exit
-[[ "$PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE_NUMBER} not found" >&2; exit 1; }
-gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
+gsd_run query state.begin-phase --phase @run:phase --run {run}
 ```
-This records the active phase and plan counts in STATE.md.
+The verb finds the phase name and the plan count, and it fails when the phase is not found. It records the active phase and plan counts in STATE.md.
 </step>
 
 <step name="cross_ai_delegation">
@@ -464,68 +435,12 @@ pin to `git worktree list`'s first entry — that is the main worktree, the wron
 when the orchestrator legitimately runs from a feature worktree.
 
 ```bash
-# gsd:guard=orchestrator-cwd-drift
-[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || {
-  echo "FATAL: execute_waves entry is not inside a git worktree (#48)." >&2; exit 1; }
-ORCHESTRATOR_WT=$(gsd_run query project-context --raw) || exit
-[ -n "$ORCHESTRATOR_WT" ] || {
-  echo "FATAL: execute_waves entry resolved no worktree root (#48)." >&2; exit 1; }
-ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-if printf '%s' "$ORCH_BRANCH" | grep -Eq '^((worktree-)?agent-|worktree-wf_)'; then
-  echo "FATAL: orchestrator cwd is inside an agent worktree (branch '$ORCH_BRANCH', root '$ORCHESTRATOR_WT') — refusing to execute waves (#48). A prior isolation=\"worktree\" dispatch drifted the cwd; re-run from the orchestrator's own worktree." >&2
-  # #1856 handoff: the refusal above is correct, but on its own it is a dead end —
-  # this worktree may hold committed fixes AND uncommitted work, and "re-run from
-  # the orchestrator's worktree" silently means abandoning them. Report exactly
-  # what is stranded and how to integrate it. Every command here is DIAGNOSTIC:
-  # each is `|| true`-guarded so a failure degrades to the plain refusal above
-  # rather than crashing before the message prints.
-  _WT_BASE=""
-  for _ref in "$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)" \
-              origin/next origin/main next main; do
-    [ -n "$_ref" ] || continue
-    if git rev-parse --verify --quiet "$_ref" >/dev/null 2>&1; then _WT_BASE="$_ref"; break; fi
-  done
-  _WT_AHEAD=""
-  [ -n "$_WT_BASE" ] && _WT_AHEAD=$(git rev-list --count "$_WT_BASE..HEAD" 2>/dev/null || true)
-  # Count BEFORE truncating, so a long list reports its true size rather than
-  # under-reporting what is stranded — which is the whole point of this report.
-  _WT_DIRTY_ALL=$(git status --porcelain 2>/dev/null || true)
-  _WT_DIRTY_N=0
-  [ -n "$_WT_DIRTY_ALL" ] && _WT_DIRTY_N=$(printf '%s\n' "$_WT_DIRTY_ALL" | wc -l | tr -d ' ')
-  _WT_HAS_COMMITS=0
-  [ -n "$_WT_AHEAD" ] && [ "$_WT_AHEAD" -gt 0 ] 2>/dev/null && _WT_HAS_COMMITS=1
-
-  echo "" >&2
-  echo "── Handoff: what is in this worktree (#1856) ──" >&2
-  if [ "$_WT_HAS_COMMITS" -eq 1 ]; then
-    echo "  $_WT_AHEAD commit(s) on '$ORCH_BRANCH' not on '$_WT_BASE':" >&2
-    git log --oneline --no-decorate "$_WT_BASE..HEAD" 2>/dev/null | head -20 | sed 's/^/    /' >&2 || true
-    [ "$_WT_AHEAD" -gt 20 ] 2>/dev/null && echo "    … and $((_WT_AHEAD - 20)) more" >&2
-    echo "  These live ONLY on this branch. Switching away without integrating loses them." >&2
-  fi
-  if [ -n "$_WT_DIRTY_ALL" ]; then
-    echo "  $_WT_DIRTY_N uncommitted change(s) still in this worktree:" >&2
-    printf '%s\n' "$_WT_DIRTY_ALL" | head -20 | sed 's/^/    /' >&2
-    [ "$_WT_DIRTY_N" -gt 20 ] 2>/dev/null && echo "    … and $((_WT_DIRTY_N - 20)) more" >&2
-  fi
-  if [ "$_WT_HAS_COMMITS" -eq 1 ] || [ -n "$_WT_DIRTY_ALL" ]; then
-    echo "" >&2
-    echo "  To integrate before continuing:" >&2
-    [ -n "$_WT_DIRTY_ALL" ] && echo "    1. git add -A && git commit -m 'chore(recover): recover worktree state'   # from THIS worktree" >&2
-    echo "    2. cd <orchestrator worktree>   # a checkout whose branch is NOT agent-*/worktree-agent-*" >&2
-    echo "    3. git merge --no-ff $ORCH_BRANCH        # or: git cherry-pick <sha>...  for selected commits" >&2
-    echo "    4. re-run the phase from there" >&2
-    echo "  Verify with: git log --oneline ${_WT_BASE:-HEAD}..$ORCH_BRANCH" >&2
-  fi
-  exit 1
-fi
-# Pin to the worktree root; each later orchestrator-side block re-pins the same way
-# (see the #3174 cleanup guard). Treat $ORCHESTRATOR_WT as the canonical root for the
-# rest of the phase — prefer `git -C "$ORCHESTRATOR_WT"` for cross-step git calls,
-# since a bare `cd` does not persist across separate tool invocations.
-export ORCHESTRATOR_WT
-cd "$ORCHESTRATOR_WT" || { echo "FATAL: cannot cd to orchestrator worktree '$ORCHESTRATOR_WT' (#48)." >&2; exit 1; }
+gsd_run check orchestrator-root --run {run}
 ```
+
+The answer has `block`, `reason`, `message` and `root`. If `block` is true, show `message` and stop. The message reports the commits and the changes that would be stranded (#1856). If the call fails, stop.
+
+`root` is `ORCHESTRATOR_WT`, the canonical root for the rest of the phase. A `cd` does not stay between tool calls, so use `git -C {root}` for git calls of later steps.
 
 **Stream-idle-timeout prevention — checkpoint heartbeats (#2410):**
 
@@ -653,11 +568,11 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    **TDD-applicability resolution (#4266/#4272).** Run `gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md`.
 
-   Before each dispatch, in either mode:
+   Before each dispatch, in either mode, store the dispatch in the run record:
    ```bash
-   DISPATCH_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-   EXPECTED_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+   gsd_run run dispatch --plan {plan_id} --run {run}
    ```
+   The answer has `plan`, `at` and `branch`. `at` is `DISPATCH_TS` and `branch` is `EXPECTED_BRANCH`. The completion and stall checks read them from the record.
 
    **Worktree mode** (`USE_WORKTREES` and `USE_WORKTREES_FOR_PLAN` not `false`):
 
@@ -867,8 +782,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
 5. **Post-wave hook validation (parallel mode only):** Executor commits run hooks by default (#2924). This is only for `workflow.worktree_skip_hooks=true`:
    ```bash
-   : "${GSD_WS?}"
-   SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+   SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --default false --raw --run {run}) || exit
    if [ "$SKIP_HOOKS" = "true" ]; then
      # Named stash, so a failed hook strands nothing. #3542: `refs/stash` is shared across worktrees: run this ONLY in the main checkout, after all wave worktrees are merged and removed. Executors never run `git stash`.
      STASHED=false
@@ -915,7 +829,9 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD)
    [ -z "${EXPECTED_BRANCH:-}" ] || [ "$ORCH_BRANCH" = "$EXPECTED_BRANCH" ] || { echo "FATAL: orchestrator on '$ORCH_BRANCH' but expected '$EXPECTED_BRANCH' before worktree cleanup — refusing to merge (#3174-class drift)" >&2; exit 1; }
 
-   git rev-parse HEAD > "$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head" 2>/dev/null
+   # gsd-handoff:begin wave-merge-head
+   gsd_run run wave --run {run} --wave {N} --mark-merge
+   # gsd-handoff:end wave-merge-head
 
    # Fail closed: SDK refusal (safety guard #3174/#3384) must surface — do not swallow exit 1.
    gsd_run query worktree.cleanup-wave --manifest "$WAVE_WORKTREE_MANIFEST" || exit 1
@@ -1047,11 +963,11 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    ```bash
    # gsd-handoff:begin wave-failure-read
-   _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
-   WAVE_FAILURE_COUNT=$(wc -l < "$_GSD_HANDOFF/wave-failures" 2>/dev/null | tr -d ' ' || true); WAVE_FAILURE_COUNT=${WAVE_FAILURE_COUNT:-0}
-   echo "WAVE_FAILURE_COUNT=${WAVE_FAILURE_COUNT}"
+   gsd_run run wave --run {run} --wave {N}
    # gsd-handoff:end wave-failure-read
    ```
+
+   `WAVE_FAILURE_COUNT` is `failure_count` of the answer. It counts the failures of all waves of this run.
 
    ```
    ## ⚠ Post-Merge Test Failure (cumulative failures: ${WAVE_FAILURE_COUNT})
@@ -1091,7 +1007,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    For each SUMMARY.md:
    - Verify first 2 files from `key-files.created` exist on disk
-   - Check `: "${GSD_WS?}"; gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw ${GSD_WS:+--ws=${GSD_WS##* }}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
+   - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw --run {run}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
    - Check for `## Self-Check: FAILED` marker
 
    If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?"
@@ -1113,13 +1029,11 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    **Step 7.0 — classify before branching (#3095):**
    Make a file with `mktemp "${TMPDIR:-/tmp}/gsd-reply-XXXXXX"` and write the agent's reply to it with the Write tool (never into shell code). Set `AGENT_REPLY_FILE` to its path.
    ```bash
+   AGENT_REPLY_FILE='{reply-file}'
    AGENT_RETURN_BODY=$(cat -- "$AGENT_REPLY_FILE"); rm -f -- "$AGENT_REPLY_FILE"
-   CLASS_JSON=$(gsd_run query agent.classify-failure -- "$AGENT_RETURN_BODY") || exit
-   CLASS=$(echo "$CLASS_JSON" | jq -r '.class')
-   SENTINEL=$(echo "$CLASS_JSON" | jq -r '.sentinel // empty')
-   RETRY_AFTER=$(echo "$CLASS_JSON" | jq -r '.retryAfterSeconds // empty')
-   if [ -n "$RETRY_AFTER" ]; then RETRY_HINT="  Provider hinted retry-after: ${RETRY_AFTER}s"; else RETRY_HINT=""; fi
+   gsd_run query agent.classify-failure -- "$AGENT_RETURN_BODY"
    ```
+   `class`, `sentinel` and `retryAfterSeconds` of the answer are `CLASS`, `SENTINEL` and the retry hint. When `retryAfterSeconds` is set, `RETRY_HINT` is `Provider hinted retry-after: {retryAfterSeconds}s`, else it is empty.
    One classifier branch handles sentinels across Claude/Copilot/Codex/Antigravity. Reference: `docs/research/provider-rate-limit-signals.md`.
    **Abnormal ends reconcile first (#4217):** an abnormal session end (`turn_aborted`-class) routes through the step-4 artifact reconciliation BEFORE classifying the failure — artifacts decide.
    **Step 7.1 — `class == "quota-exceeded"`:** follow the quota-recovery fragment below.
@@ -1140,8 +1054,7 @@ Plans with `autonomous: false` require user interaction.
 **Auto-mode checkpoint handling:**
 Read the auto-advance setting (chain flag OR user preference — same boolean as `check.auto-mode`):
 ```bash
-: "${GSD_WS?}"
-AUTO_MODE=$(gsd_run query check auto-mode --pick active ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+AUTO_MODE=$(gsd_run query check auto-mode --pick active --run {run}) || exit
 ```
 
 When executor returns a checkpoint AND `AUTO_MODE` is `true`:
@@ -1277,8 +1190,7 @@ above), which gates it on this id exactly as every section here is gated (#5118)
 **Mark phase complete and update all tracking files:**
 
 ```bash
-: "${GSD_WS?}"
-COMPLETION=$(gsd_run query phase.complete "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query phase.complete @run:phase --run {run}
 ```
 
 The CLI handles:
@@ -1300,9 +1212,10 @@ Extract from result: `next_phase`, `next_phase_name`, `is_last_phase`, `warnings
 These items are tracked and will appear in `/gsd:progress` and `/gsd:audit-uat`.
 ```
 
+Write `requirements_path` of the init JSON for `{init.requirements_path}`:
+
 ```bash
-: "${GSD_WS?}"
-gsd_run query commit "docs(phase-{X}): complete phase execution" ${GSD_WS:+--ws=${GSD_WS##* }} --files "{roadmap_path}" "{state_path}" "{requirements_path}" {phase_dir}/*-VERIFICATION.md
+gsd_run query commit "docs(phase-{phase_number}): complete phase execution" --run {run} --files @run:roadmap_path @run:state_path "{init.requirements_path}" {phase_dir}/*-VERIFICATION.md
 ```
 </step>
 
@@ -1316,8 +1229,7 @@ learnings artifact (the sole producer is otherwise the user-invoked
 
 **Check config gate:**
 ```bash
-: "${GSD_WS?}"
-GL_ENABLED=$(gsd_run query config-get features.global_learnings --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+GL_ENABLED=$(gsd_run query config-get features.global_learnings --default false --raw --run {run}) || exit
 ```
 
 **If `GL_ENABLED` is not `true`:** Skip this step entirely (feature disabled by default).
@@ -1338,35 +1250,10 @@ Copy failure must NOT block phase completion.
 **Auto-close todos whose `resolves_phase` matches this phase (#2433)**, after `update_roadmap`.
 
 ```bash
-: "${GSD_WS?}"
-shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
-PENDING_DIR=".planning/todos/pending"
-COMPLETED_DIR=".planning/todos/completed"
-mkdir -p "$COMPLETED_DIR"
-PHASE_NUM="${PHASE_NUMBER}"
-#2576
-normalize_phase_num() {
-  printf '%s' "${1//\"/}" | sed 's/^0*\([0-9]\)/\1/'
-}
-PHASE_NUM_NORM=$(normalize_phase_num "$PHASE_NUM")
-CLOSED=()
-for TODO_FILE in "$PENDING_DIR"/*.md; do
-  [ -f "$TODO_FILE" ] || continue
-  RP=$(awk '/^---/{c++;next} c==1 && /^resolves_phase:/{print $2;exit} c==2{exit}' "$TODO_FILE" 2>/dev/null || true)
-  RP_NORM=$(normalize_phase_num "$RP")
-  [ -n "$RP_NORM" ] && [ "$RP_NORM" = "$PHASE_NUM_NORM" ] || continue
-  mv "$TODO_FILE" "$COMPLETED_DIR/"
-  CLOSED+=("$(basename "$TODO_FILE")")
-done
-if [ ${#CLOSED[@]} -gt 0 ]; then
-  ADDED=(); REMOVED=()
-  for f in "${CLOSED[@]}"; do ADDED+=("$COMPLETED_DIR/$f"); REMOVED+=("$PENDING_DIR/$f"); done
-  echo "◆ Closed ${#CLOSED[@]} todo(s) for Phase ${PHASE_NUMBER}:"; printf '  ✓ %s\n' "${CLOSED[@]}"
-  gsd_run query commit "docs(phase-${PHASE_NUMBER}): close ${#CLOSED[@]} resolved todo(s)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${ADDED[@]}" "{state_path}" --files-removed "${REMOVED[@]}"
-fi
+gsd_run query todos close-phase --phase @run:phase --run {run}
 ```
 
-No matches: skip silently, never blocks.
+The verb moves each such todo to the completed folder and commits the move. `closed` of the answer lists the file names. When the list is not empty, report each name. A failed commit prints a warning and leaves the move in the working tree. No matches: skip silently, never blocks.
 </step>
 
 <step name="delegate_post_completion_to_transition">
@@ -1378,6 +1265,14 @@ transition in **post-completion mode**: SKIP its `verify_completion` and
 BEGIN at `evolve_project`, running the full set through `offer_next_phase`.
 
 @~/.claude/gsd-core/workflows/transition.md
+
+When `values.no_transition` is true, run the set up to and including the post-processing, but stop before `offer_next_phase`. Then report `PHASE COMPLETE`, so the caller that started this run continues.
+
+End the run after the last step:
+
+```bash
+gsd_run run end --run {run}
+```
 </step>
 
 </process>
@@ -1399,7 +1294,9 @@ With 1M+ models consider: code and dependency outputs for executors; small phase
 </failure_handling>
 
 <resumption>
-Re-run `/gsd:execute-phase {phase}` → discover_plans finds completed SUMMARYs → skips them → resumes from first incomplete plan → continues wave execution.
+Re-run `/gsd:execute-phase {phase}` → discover_plans finds completed SUMMARYs → skips them → resumes from first incomplete plan → continues wave execution. A stopped run keeps its record. `gsd_run run resume-command --run {run}` prints the command that continues it with its flags.
+
+A run that ends or finds nothing to do takes `gsd_run run end --run {run}` as its last call. That includes each `exit-*` arm of `discover_and_group_plans` and a phase that the user declines to run.
 
 STATE.md tracks: last completed plan, current wave, pending checkpoints.
 </resumption>
