@@ -4318,6 +4318,19 @@ describe('pr-subrepo', () => {
       );
     });
 
+    test('pr-subrepo quotes an apostrophe of the branch name in the retry command (#7976)', () => {
+      fs.writeFileSync(path.join(subDir, 'feature.js'), 'module.exports = 42;\n');
+      gitOrThrow(['remote', 'set-url', 'origin', path.join(rootDir, 'no-such.git')], { cwd: subDir });
+
+      const res = runGsdTools(
+        ['query', 'pr-subrepo', 'fix(backend): add feature', '--repo', 'backend', '--branch', "it's"],
+        rootDir
+      );
+      assert.ok(!res.success);
+      const retry = "git -C 'backend' push --set-upstream origin 'refs/heads/it'\\''s'";
+      assert.ok(res.error.includes(retry), res.error);
+    });
+
     test('pr-subrepo stages files explicitly — result.files lists every changed file', () => {
       fs.writeFileSync(path.join(subDir, 'a.js'), '1\n');
       fs.writeFileSync(path.join(subDir, 'b.js'), '2\n');

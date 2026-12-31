@@ -282,7 +282,53 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       }
     });
 
-    for (const [mode, marker] of [['squash', 'git merge --squash'], ['history', 'git merge --no-ff']]) {
+    for (const [mode, marker] of [['squash', 'merge_or_stop "$branch" --squash'], ['history', 'merge_or_stop "$branch" --no-ff']]) {
+      const env = { BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2', COMMIT_DOCS: 'false' };
+
+      test(`${shell}: ${mode} merge: without commit_docs a conflict only in .planning/ goes on and is not committed`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', '.planning/STATE.md', 'from p1\n');
+        git('checkout', 'p1');
+        fs.writeFileSync(path.join(dir, 'p1.txt'), 'from p1\n');
+        git('add', 'p1.txt');
+        git('commit', '-m', 'p1.txt');
+        branch('main', '.planning/STATE.md', 'from main\n');
+        git('checkout', 'work');
+        const result = merge(shell, dir, marker, { ...env, PHASE_BRANCHES: 'p1' });
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(git('show', 'main:p1.txt'), 'from p1');
+        assert.equal(git('show', 'main:.planning/STATE.md'), 'from main');
+      });
+
+      test(`${shell}: ${mode} merge: without commit_docs a conflict in a source file stops before a commit`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'src/file.txt', 'from p1\n');
+        branch('main', 'src/file.txt', 'from main\n');
+        git('checkout', 'work');
+        const before = git('rev-parse', 'main');
+        const result = merge(shell, dir, marker, { ...env, PHASE_BRANCHES: 'p1' });
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /resolve the conflict and commit it/);
+        assert.equal(git('rev-parse', 'main'), before);
+      });
+
+      test(`${shell}: ${mode} merge: without commit_docs a .planning/ file in the way stops and is kept`, (t) => {
+        const { git, dir, branch } = repository(t);
+        for (const name of ['p1', 'p2']) {
+          branch(name, '.planning/notes.md', `from ${name}\n`);
+          git('checkout', name);
+          fs.writeFileSync(path.join(dir, `${name}.txt`), `from ${name}\n`);
+          git('add', `${name}.txt`);
+          git('commit', '-m', name);
+        }
+        git('checkout', 'work');
+        const result = merge(shell, dir, marker, env);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /the merge of p2 failed/);
+        assert.equal(git('show', 'main:p1.txt'), 'from p1');
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'notes.md'), 'utf8'), 'from p1\n');
+      });
+
       test(`${shell}: ${mode} merge: a base that names a folder stops the block and keeps the change`, (t) => {
         const { dir, git } = repository(t);
         fs.writeFileSync(path.join(dir, 'src', 'file.txt'), 'changed\n');
