@@ -378,8 +378,15 @@ cygpath() {
     assert.deepEqual(r.outside, [escape], 'a ".." path that leaves the repository is not inside it');
   }));
 
-  test('an empty repository root (the root query failed) accepts nothing', withTmp(async (dir) => {
+  test('a failed root query stops the block with its status and accepts nothing (#7876)', withTmp(async (dir) => {
     const r = await runTier1(dir, ['/etc/hosts', 'src/a.js'], 'gsd_run() { return 128; }');
+    assert.equal(r.status, 128);
+    assert.deepEqual(r.kept, []);
+    assert.deepEqual(r.outside, [], 'the block stops before it judges any entry');
+  }));
+
+  test('an empty repository root accepts nothing', withTmp(async (dir) => {
+    const r = await runTier1(dir, ['/etc/hosts', 'src/a.js'], 'gsd_run() { return 0; }');
     assert.deepEqual(r.kept, []);
     assert.deepEqual(r.outside, ['/etc/hosts', 'src/a.js']);
     assert.notEqual(r.status, 0, 'nothing resolved, so the override fails closed');

@@ -289,6 +289,35 @@ describe('bug #3381: verify-work forwards workstream context', () => {
   });
 }
 
+// ── #7876 — the user-story guard keeps its hint for a phase outside the roadmap ──
+describe('verify-work MVP user-story guard, run as shipped (#7876)', () => {
+  const { runHook } = require('./helpers/process-seam.cjs');
+  const { createTempDir, cleanup } = require('./helpers.cjs');
+  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+  const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work', 'steps', 'mvp-uat-framing.md'), 'utf-8'));
+  const open = lines.indexOf('```bash');
+  const fence = lines.slice(open + 1, lines.indexOf('```', open + 1)).join('\n').replace('$ARGUMENTS', '9');
+  const slash = (p) => p.replace(/\\/g, '/');
+  const cli = `"${slash(process.execPath)}" "${slash(path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'))}"`;
+
+  test('a phase that is not in ROADMAP.md reaches the /gsd:mvp-phase hint', (t) => {
+    const dir = createTempDir('gsd-7876-mvp-');
+    t.after(() => cleanup(dir));
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: A\n**Goal:** x\n');
+    const r = runHook('-c', [`gsd_run() { ${cli} "$@"; }\nphase_number=9\n${fence}\necho PAST`], { interpreter: 'bash', cwd: dir });
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.match(r.stdout, /Run \/gsd:mvp-phase 9 to set a user-story goal/);
+    assert.doesNotMatch(r.stdout, /PAST/);
+  });
+
+  test('a failed roadmap query stops with its status and prints no hint', () => {
+    const r = runHook('-c', [`gsd_run() { return 7; }\nphase_number=9\n${fence}\necho PAST`], { interpreter: 'bash' });
+    assert.equal(r.exitCode, 7, r.stderr);
+    assert.equal(r.stdout, '');
+  });
+});
+
 // ── #4682 — the stale stop routes to the verifier, not to itself ─────────────
 // A stale report means covered source files changed after the verifier ran;
 // the only remedy is re-running the verifier. /gsd-verify-work never rewrites
