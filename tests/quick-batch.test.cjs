@@ -2175,12 +2175,15 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   }
 
   // git up to 2.54, and git 2.56 (setup.c, READ_GITFILE_ERR_NOT_A_REPO): one state, two messages. The call runs in
-  // this process, and the message of the installed git is replaced by each of the two.
+  // this process, and the message of the installed git is replaced by each of the two, or by a German one for a call
+  // that does not ask for English. GSD_TEST_CLI_MODE=process runs the CLI in a child, which the mock cannot reach.
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process `execGit` mock cannot reach';
   for (const [version, says] of [
     ['2.54', 'fatal: not a git repository: /gone/nowhere'],
     ['2.56', 'fatal: gitfile does not point to a valid repository: /gone/nowhere'],
   ]) {
-    test(`a project folder whose .git file points nowhere is refused, not taken as one without git (git ${version})`, (t) => {
+    test(`a project folder whose .git file points nowhere is refused, not taken as one without git (git ${version})`, { skip: spawnsTheCli }, (t) => {
       const project = makeProject(t, { config: { planning: { sub_repos: ['api'] } } });
       const api = subRepo(project, 'api');
       const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
@@ -2193,7 +2196,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
         // Git's two messages for a `.git` file that leads nowhere; not the one for a folder with no `.git` at all.
         if (answer.exitCode === 0 || !/not a git repository: |does not point to a valid repository/.test(answer.stderr)) return answer;
         replaced += 1;
-        return { ...answer, stderr: says };
+        return { ...answer, stderr: opts?.env?.LC_ALL === 'C' ? says : 'Schwerwiegend: Kein Git-Repository: /gone/nowhere' };
       });
       const result = runGsdTools(['query', 'commit', 'docs: records', '--run', run, '--files', file], api,
         { ...identity, ...homeSandboxEnv(project.home), GSD_HOME: '', GSD_WORKSTREAM: '', GSD_PROJECT: '' });
@@ -2205,9 +2208,24 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
-  test('only git saying that there is no repository is read as one', () => {
-    assert.equal(shellProjection.saysNoRepository('fatal: detected dubious ownership in repository at /x'), false);
-    assert.equal(shellProjection.saysNoRepository(undefined), false);
+  test('only the start of git\'s first fatal line says that there is no repository', () => {
+    const { saysNoRepository } = shellProjection;
+    // A folder name that holds the words of a message does not count.
+    for (const folder of [
+      'not a git repo x', 'not a git repository x', 'gitfile does not point to a valid repository x',
+      'x\nfatal: not a git repository',
+    ]) {
+      assert.equal(saysNoRepository(`fatal: detected dubious ownership in repository at '/srv/${folder}'`), false,
+        JSON.stringify(folder));
+    }
+    for (const says of [
+      'fatal: not a git repository (or any of the parent directories): .git',
+      'fatal: gitfile does not point to a valid repository: /srv/x/nowhere',
+    ]) {
+      assert.equal(saysNoRepository(says), true, says);
+      assert.equal(saysNoRepository(`warning: unable to access '/srv/x': Permission denied\n${says}\n`), true, says);
+    }
+    assert.equal(saysNoRepository(undefined), false);
   });
 
   test('a commit from a linked worktree of the project, or without --run from a sub-repo, is still refused', (t) => {
