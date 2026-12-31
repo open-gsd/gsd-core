@@ -47,7 +47,7 @@ The secret-read guard also limits the work that a command can cause (#7979):
 - So are tens of thousands of `cat` commands in a group that a pipe sends to `bash`.
 - Wrappers between many shell keywords, such as `! env ! env`, are a fourth example.
 - Such a command can be `command-too-complex` at a much smaller size than the length limit.
-- The guard reads the writes of `echo`, `printf`, `cat` and `tee` in order, but not for all shell forms. Issue #7977 has the other forms.
+- The guard reads the writes of `echo`, `printf`, `cat` and `tee` in order, but not for all shell forms.
 
 The guard does not follow these forms:
 
