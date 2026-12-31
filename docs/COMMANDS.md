@@ -664,6 +664,8 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 /gsd-phase --edit 5 --force         # Edit phase 5 even if in-progress or completed
 ```
 
+**Refused arguments (#7877).** Add, insert, edit and remove stop before they change anything when an argument is not valid. Examples are an unknown flag such as `--froce`, a second word after a phase number, and a missing description. `--ws <name>` can stand in each position. The message holds the usage line.
+
 ---
 
 ### `/gsd-mvp-phase`
@@ -691,6 +693,8 @@ Guided MVP planning for a phase — prompts for a user story, runs SPIDR splitti
 /gsd-mvp-phase 2.1                  # MVP planning for a decimal phase
 /gsd-mvp-phase 3 --force            # Convert phase 3 even if in-progress
 ```
+
+The command refuses a phase that has plans or is complete, unless you give `--force` (#6914). It also refuses an unknown flag and a second word after the phase number (#7877).
 
 ---
 
@@ -1266,7 +1270,7 @@ a git repo — "unknown" is reported as unknown, not as fresh.
 
 **Cross-scope install shadowing (`W028`).** When a runtime is installed at both `global` and `local` scope and the host's trigger-resolution rules make one scope's `/gsd-*` surface unreachable — the Claude Code case: personal skill always beats project command — health adds a WARNING-severity advisory naming the shadowed triggers, the winning scope, and the losing scope. It never changes health's pass/fail status and is never auto-fixable (there is no single correct scope to remove), so `--repair` never touches it. Identical to the same advisory GSD Core prints at install time. See [Interpret install-shadow warnings](how-to/interpret-install-shadow-warnings.md).
 
-**Context warnings inactive on a plugin-only Claude Code install (`W032`).** The gsd-core Claude Code plugin registers the context monitor hook (`gsd-context-monitor.js`) but not the statusline that feeds it: the monitor reads `/tmp/claude-ctx-{session_id}.json`, and `gsd-statusline.js` is the only writer, so on a plugin-only install the 35% and 25% remaining warnings never fire. `W032` fires when Claude Code's settings (the global config dir, then the project's `.claude/settings.json` and `settings.local.json`, later scopes overriding earlier ones; managed settings are not read) enable the `gsd-core` plugin — or the plugin is auto-discovered under `<config dir>/skills/` — and the effective `statusLine` command does not contain `gsd-statusline`. An npm install wires the statusline and reports nothing; a statusline of another tool still reports because it does not write the bridge, and so does a wrapper script that calls `gsd-statusline` under a name that does not contain it. The same gap covers the opt-in hooks (`hooks.workflow_guard`, `hooks.community`, `graphify.auto_update`), which only the npm installer registers. Fix: run the npm installer with `npx @opengsd/gsd-core@latest --global`; add `--force-statusline` to replace a statusLine that is already set (a `--local` install skips the statusLine without it). A warning, so it makes the health status `degraded`; other runtimes are not checked.
+**Context warnings inactive on a plugin-only Claude Code install (`W032`).** The gsd-core Claude Code plugin registers the context monitor hook (`gsd-context-monitor.js`) but not the statusline that feeds it: the monitor reads `claude-ctx-{session_id}.json`, and `gsd-statusline.js` is the only writer, so on a plugin-only install the 35% and 25% remaining warnings never fire. `W032` fires when Claude Code's settings (the global config dir, then the project's `.claude/settings.json` and `settings.local.json`, later scopes overriding earlier ones; managed settings are not read) enable the `gsd-core` plugin — or the plugin is auto-discovered under `<config dir>/skills/` — and the effective `statusLine` command does not contain `gsd-statusline`. An npm install wires the statusline and reports nothing; a statusline of another tool still reports because it does not write the bridge, and so does a wrapper script that calls `gsd-statusline` under a name that does not contain it. The same gap covers the opt-in hooks (`hooks.workflow_guard`, `hooks.community`, `graphify.auto_update`), which only the npm installer registers. Fix: run the npm installer with `npx @opengsd/gsd-core@latest --global`; add `--force-statusline` to replace a statusLine that is already set (a `--local` install skips the statusLine without it). A warning, so it makes the health status `degraded`; other runtimes are not checked.
 
 **Project skills that defeat the scoped discovery read (`W033`).** Agents discover your project skills by reading each skill's frontmatter and opening the whole `SKILL.md` only when its `description` fits the task (`gsd-core/references/project-skills-discovery.md`). Two kinds of skill escape that bound, and health adds one WARNING per skill and cause: a `SKILL.md` with no non-empty string frontmatter `description` (discovery reads it in full on every agent spawn), and a `SKILL.md` of more than 500 lines (the limit the [Agent Skills specification](https://agentskills.io/specification) gives for a main `SKILL.md`, loaded in full whenever the skill is relevant). It checks `.claude/skills/` and `.agents/skills/` under the project, names the path in each finding, skips GSD's own `gsd-*` directories, and counts a line as a newline-terminated segment, so LF, CRLF and a missing final newline agree. The fix is to add a `description` that says what the skill does and when to use it, or to move detail into the skill's `references/` directory. The 500-line limit is fixed, not a config key. Not auto-fixable. The check reads `SKILL.md` only when it is a regular file of at most 256 KiB, opens at most 200 skill directories per root (sorted, after the name filter; the directory listing itself is not capped), and skips a directory whose name has characters outside letters, digits, `.`, `_` and `-`; an unreadable root or file gives no finding. Skill roots of other runtimes (`.cursor/skills`, `.github/skills`, `.codex/skills`) and global roots are not checked.
 
@@ -2215,6 +2219,8 @@ Capture ideas, tasks, notes, and seeds to their appropriate destination. Default
 /gsd-capture --list-seeds                          # Audit all captured seeds
 /gsd-capture --list-seeds dormant                  # Filter seeds by status
 ```
+
+`--backlog` without a description stops with an error and creates nothing (#7705).
 
 ---
 

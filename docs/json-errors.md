@@ -276,6 +276,14 @@ text (unstable).
 | `sdk_fail_fast` | SDK fail-fast policy triggered |
 | `wrong_launcher` | `gsd_run` or `gsd-tools` got a verb that only `gsd_exec` runs. Nothing runs. Also when a `gsd_run` call names a place that `gsd_run` does not write. Also when a `gsd_run capability remove` call would change a settings file of the runtime. A handler can refuse a later write, and then an earlier write of the same call stays. The exit code is 2 for a verb or a named place. The message shows the call to use. When it cannot show that call exactly, for example with a line break in an argument, it names the launcher only. |
 
+When a `sdk_unknown_command` error is for a verb that this version does not have, `message` ends with one more line. The line starts with a line break.
+
+```text
+gsd-core <version> does not have "<verb>". If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest
+```
+
+The line omits the version when the tools cannot read it. A call that has a known verb and bad arguments does not get the line.
+
 ### Usage / flag errors
 
 | Code | When emitted |

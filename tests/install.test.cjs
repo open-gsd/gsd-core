@@ -7224,8 +7224,8 @@ describe('sync-skills.md — required behavioral specs', () => {
     content = content || readWorkflow();
     const step2 = content.slice(content.indexOf('## Step 2:'), content.indexOf('## Step 3:'));
     assert.ok(
-      /SRC_SKILLS_ROOT\s*=\s*\$\(gsd_run query skills-root[^)]*\)\s*\n\s*if\s*\[\s*\$\?\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$SRC_SKILLS_ROOT"\s*\]/.test(step2),
-      'Step 2 must check exit status ($?) and non-empty (-z) immediately after resolving SRC_SKILLS_ROOT'
+      /SRC_SKILLS_ROOT\s*=\s*\$\(gsd_run query skills-root[^)]*\)\s*\n\s*RC=\$\?\s*\n\s*if\s*\[\s*"\$RC"\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$SRC_SKILLS_ROOT"\s*\]/.test(step2),
+      'Step 2 must check exit status (RC=$?) and non-empty (-z) immediately after resolving SRC_SKILLS_ROOT'
     );
     assert.match(
       step2,
@@ -7238,7 +7238,7 @@ describe('sync-skills.md — required behavioral specs', () => {
     content = content || readWorkflow();
     const step2 = content.slice(content.indexOf('## Step 2:'), content.indexOf('## Step 3:'));
     assert.ok(
-      /for DEST_RUNTIME in "\$\{TO_RUNTIMES\[@\]\}"; do[\s\S]*?gsd_run query skills-root "\$DEST_RUNTIME"[^)]*\)[\s\S]*?if\s*\[\s*\$\?\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$RESOLVED_DEST_ROOT"\s*\][\s\S]*?exit 1[\s\S]*?done/.test(step2),
+      /for DEST_RUNTIME in "\$\{TO_RUNTIMES\[@\]\}"; do[\s\S]*?gsd_run query skills-root "\$DEST_RUNTIME"[^)]*\)\s*\n\s*RC=\$\?\s*\n\s*if\s*\[\s*"\$RC"\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$RESOLVED_DEST_ROOT"\s*\][\s\S]*?exit 1[\s\S]*?done/.test(step2),
       'Step 2 must check exit status and non-empty for each resolved destination root inside the TO_RUNTIMES loop, and exit 1 on failure'
     );
   });
@@ -7461,7 +7461,7 @@ const INSTALL = path.join(__dirname, '..', 'bin', 'install.js');
 
 // The shipped, unstamped read of workflow.use_worktrees, with the workstream it forwards (#6053).
 const UNSTAMPED_WORKTREES_READ =
-  'config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true"';
+  'config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit';
 
 /**
  * Run a real install into a temp config dir and return the emitted
@@ -7653,8 +7653,8 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
         `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
         // The emitted blocks guard it: this run names no workstream.
         "GSD_WS=''",
-        'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")',
-        'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw 2>/dev/null || echo "cursor")',
+        'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit',
+        'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw) || exit',
         resolveBlock,
         flagBlock,
         'printf "ISOLATION=%s\\nHARNESS_FLAG=%s\\n" "$ISOLATION" "$HARNESS_FLAG"',

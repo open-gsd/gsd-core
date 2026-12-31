@@ -863,7 +863,7 @@ phase of the same epic.
 - REQ-CTX-08: All hooks MUST fail silently and never block tool execution
 
 **Architecture:** Two-part bridge system:
-1. Statusline writes metrics to `/tmp/claude-ctx-{session}.json`
+1. Statusline writes metrics to `claude-ctx-{session}.json` in the context folder (see `docs/context-monitor.md`)
 2. Context monitor reads metrics and injects `additionalContext` warnings
 
 ---
@@ -1601,7 +1601,7 @@ The reason each review records the model that produced it (#2295) is in [Cross-A
 - REQ-PRBRANCH-04: System MUST NOT delete a `.planning/` path the target branch already tracks
 - REQ-PRBRANCH-05: Verification MUST assert against the active filter mode's contract, not an unconditional zero
 
-**Filter modes.** `planning.pr_strict` selects what "filtered" means. The default mode treats `.planning/` as two populations: structural state that belongs in review (`STATE.md`, `ROADMAP.md`, `MILESTONES.md`, `PROJECT.md`, `REQUIREMENTS.md`, `milestones/**`) and transient per-phase artifacts that do not (`phases/`, `quick/`, `research/`, `threads/`, `todos/`, `debug/`, `seeds/`, `codebase/`, `ui-reviews/`). Strict mode collapses that distinction: nothing under `.planning/` reaches the PR branch, and a commit is carried over only when it touches at least one file outside `.planning/`.
+**Filter modes.** `planning.pr_strict` selects what "filtered" means. The default mode treats `.planning/` as two populations: structural state that belongs in review (`STATE.md`, `ROADMAP.md`, `MILESTONES.md`, `PROJECT.md`, `REQUIREMENTS.md`, `milestones/**`) and transient per-phase artifacts that do not (`phases/`, `quick/`, `research/`, `threads/`, `todos/`, `debug/`, `seeds/`, `codebase/`, `ui-reviews/`, `tmp/`). Strict mode collapses that distinction. Nothing under `.planning/` reaches the PR branch. A commit is carried over only when it touches at least one file outside `.planning/`.
 
 Both modes filter by forcing the excluded paths back to whatever the target branch already tracks, in the index and the working tree. Strict mode leaves planning committed, so worktrees and revert paths keep working. See [Why PR-branch filtering has a strict mode](explanation/pr-branch-filtering-design.md) and [Publish PRs without planning artifacts](how-to/publish-prs-without-planning-artifacts.md).
 
@@ -4334,8 +4334,9 @@ Detector A existed specifically because the old `--pick` behavior made a
 Once `--pick` exits non-zero on absence, that premise is false and the
 shape the detector forbade becomes the *correct* idiom — so Detector A was
 retired rather than kept. Detector B (the unrelated `cat`/`ls`-over-a-glob
-nullglob hazard) is untouched. See
-[Resolve unreachable-guard findings, Shape A](how-to/resolve-unreachable-guard-findings.md#shape-a---pick-with-an--echo-fallback-resolved-upstream-3884).
+nullglob hazard) is untouched. Since #7876 a
+shipped block stops on a failed call and has no such fallback. See
+[Resolve unreachable-guard findings, Shape A](how-to/resolve-unreachable-guard-findings.md#shape-a---pick-with-an--echo-fallback-a-finding-of-another-check-7876).
 
 **Known limits:**
 - A value token beginning with `--` still cannot be passed to a declared

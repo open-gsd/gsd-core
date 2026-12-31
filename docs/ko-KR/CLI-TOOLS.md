@@ -315,7 +315,7 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
-**대용량 페이로드 처리:** 출력이 ~50KB를 초과하면 CLI가 임시 파일에 쓰고 `@file:/tmp/gsd-init-XXXXX.json`을 반환합니다. 워크플로우는 `@file:` 접두사를 확인하고 디스크에서 읽습니다:
+**대용량 페이로드 처리:** 출력이 ~50KB를 초과하면 CLI가 임시 파일에 쓰고 `@file:<temporary directory>/<folder>/gsd-XXXXX.json`을 반환합니다. `<temporary directory>`는 시스템 임시 디렉터리입니다. `<folder>`는 `gsd-<uid>`가 개인 폴더이면 `gsd-<uid>`, 그다음 `gsd`, 그다음 새 `gsd-<uid>`입니다. 개인 폴더는 현재 사용자의 실제 폴더이며 다른 사용자가 쓸 수 없는 폴더입니다. 워크플로우는 `@file:` 접두사를 확인하고 디스크에서 읽습니다:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")

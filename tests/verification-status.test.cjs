@@ -5861,8 +5861,8 @@ describe('#5118 G: workflows surface verification-status errors instead of readi
     }
   });
 
-  // Review E: a flag set by `|| VERIFY_ERROR=1` inside a per-phase / per-item
-  // loop must be reset in the SAME fence before the read, or one phase's
+  // Review E: a flag set by `|| VERIFY_ERROR=1` (alone or closing a `|| { echo …; }` handler) inside a
+  // per-phase / per-item loop must be reset in the SAME fence before the read, or one phase's
   // refusal leaks into every later iteration's routing.
   test('V48b: every `|| VERIFY_ERROR=1` read is preceded in its own fence by a `VERIFY_ERROR=""` reset (review E)', () => {
     let seen = 0;
@@ -5872,7 +5872,7 @@ describe('#5118 G: workflows surface verification-status errors instead of readi
         if (block.closeLineIdx === -1) continue;
         const body = lines.slice(block.openLineIdx + 1, block.closeLineIdx);
         body.forEach((line, i) => {
-          if (!/\|\|\s*VERIFY_ERROR=1\b/.test(line)) return;
+          if (!/\|\|\s*(?:\{[^}]*;\s*)?VERIFY_ERROR=1\b/.test(line)) return;
           seen += 1;
           const resetBefore = body.slice(0, i).some((l) => /^\s*VERIFY_ERROR=""/.test(l));
           assert.ok(resetBefore, `${rel}: the flag is not reset before this read: ${line.trim()}`);

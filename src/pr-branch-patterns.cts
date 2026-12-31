@@ -25,7 +25,7 @@
  * Mirrored verbatim into `gsd-core/workflows/pr-branch.md`'s
  * `TRANSIENT_DIRS="..."` assignment.
  */
-export const TRANSIENT_DIRS_SRC = 'phases quick research threads todos debug seeds codebase ui-reviews';
+export const TRANSIENT_DIRS_SRC = 'phases quick research threads todos debug seeds codebase ui-reviews tmp';
 
 /**
  * Structural planning files — repository planning state, preserved in

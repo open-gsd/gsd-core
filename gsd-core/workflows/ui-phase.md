@@ -31,10 +31,10 @@ _GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:spac
 PHASE=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
 case "$PHASE" in \"*\"|\'*\') PHASE=${PHASE#?}; PHASE=${PHASE%?} ;; esac
 [[ -z "$PHASE" || "$PHASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$PHASE" >&2; exit 1; }
-INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands)
+INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_UI=$(gsd_run query agent-skills gsd-ui-researcher ${GSD_WS:+--ws=${GSD_WS##* }})
-AGENT_SKILLS_UI_CHECKER=$(gsd_run query agent-skills gsd-ui-checker ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_UI=$(gsd_run query agent-skills gsd-ui-researcher ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+AGENT_SKILLS_UI_CHECKER=$(gsd_run query agent-skills gsd-ui-checker ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Parse JSON for: `phase_dir` as `PHASE_DIR`, `phase_number`, `phase_name`, `phase_slug`, `padded_phase` as `PADDED_PHASE`, `has_context`, `has_research`, `commit_docs`, `response_language`. Write these values into each block that reads them.
@@ -54,16 +54,15 @@ Resolve UI agent models:
 
 ```bash
 : "${GSD_WS?}"
-UI_RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ui-researcher --raw ${GSD_WS:+--ws=${GSD_WS##* }})
-UI_CHECKER_MODEL=$(gsd_run query resolve-model gsd-ui-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+UI_RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ui-researcher --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+UI_CHECKER_MODEL=$(gsd_run query resolve-model gsd-ui-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Check the settings:
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-UI_ENABLED=$(gsd_run query config-get workflow.ui_phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+UI_ENABLED=$(gsd_run query config-get workflow.ui_phase --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `UI_ENABLED` is `false`:**
@@ -80,7 +79,7 @@ If `PHASE` is empty, detect the next unplanned phase, set `PHASE` to it and run 
 
 ```bash
 : "${GSD_WS?}"
-PHASE_INFO=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+PHASE_INFO=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 ```
 
 **If `found` is false:** Error with available phases.

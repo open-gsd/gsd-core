@@ -104,11 +104,11 @@ Your RESEARCH.md is consumed by `gsd-planner`:
 
 ## Research Plan via Code Seam
 
-The agent decides **what** to research (the questions). The seam decides **which provider** to use and manages caching.
+You decide the questions. The seam picks the provider and caches.
 
-### Step A — Build a research-plan input file
+### Step A — Build the input file
 
-Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
+Write `<output_dir>/research-plan-<phase>.json`. `<output_dir>`: your absolute RESEARCH.md folder, else `mktemp -d` (remove it). In the shell lines, keep the single quotes and write each `'` of the path as `'\''`.
 
 ```json
 {
@@ -121,12 +121,15 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 }
 ```
 
-`config` comes from the init context (availability flags). `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
+`config` holds the init availability flags. `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` for a specific URL.
 
 ### Step B — Obtain the fetch plan
 
 ```bash
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-plan --input /tmp/research-plan-input.json
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query research-plan --input '<output_dir>/research-plan-<phase>.json'
+_rc=$?
+rm -f '<output_dir>/research-plan-<phase>.json'
+(exit $_rc)
 ```
 
 Returns `{ "items": [ { "question": "...", "key": "<sha256>", "cache": { "hit": true/false, "stale": false }, "fetch": { "provider": "context7", "query": "..." } } ] }`.
@@ -142,11 +145,11 @@ For each item where `fetch` is present, invoke the MCP tool matching `fetch.prov
 | provider id | MCP tool / built-in |
 |-------------|---------------------|
 | `context7` | `mcp__context7__resolve-library-id` then `mcp__context7__query-docs` |
-| `ref` | `mcp__ref__*` (use the appropriate ref MCP tool for the query) |
-| `jina` | `mcp__jina__*` (use the appropriate jina MCP tool for the query) |
+| `ref` | the `mcp__ref__*` tool that fits the query |
+| `jina` | the `mcp__jina__*` tool that fits the query |
 | `exa` | `mcp__exa__web_search_exa` with `fetch.query` |
 | `tavily` | `mcp__tavily__search` with `fetch.query` |
-| `perplexity` | `mcp__perplexity__*` (use the appropriate perplexity MCP tool for the query) |
+| `perplexity` | the `mcp__perplexity__*` tool that fits the query |
 | `brave` | `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
 | `serply` | `mcp__serply__google_search` with `fetch.query` |
 | `keenable` | `mcp__keenable__search_web_pages` with `fetch.query` |
@@ -181,7 +184,7 @@ After digesting a source, persist it so future runs can reuse it:
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id>
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> --verified
 ```
@@ -569,7 +572,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}

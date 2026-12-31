@@ -2332,6 +2332,12 @@ function scanArchiveSpans(content: string, active: Array<{ start: number; end: n
   return { spans, inActive, ambiguous };
 }
 
+/** The text of the `<summary>` of the `<details>` block that `head` starts, without tags; null without one. */
+function detailsSummaryText(head: string): string | null {
+  const summary = /^<details\b/i.test(head) ? /<summary[^>]*>([\s\S]{0,1000}?)<\/summary>/i.exec(head) : null;
+  return summary ? summary[1].replace(/<[^>]{0,200}>/g, '') : null;
+}
+
 /**
  * #5679: the milestone version that owns `offset`. An offset inside a `<details>`
  * archive (or a plain closed-milestone section) belongs to that block's
@@ -2347,9 +2353,7 @@ function milestoneVersionAtOffset(content: string, offset: number): string | nul
     .sort((a, b) => b.start - a.start);
   for (const span of containing) {
     const head = content.slice(span.start, span.start + 1200);
-    // Only a <details> span owns its <summary>; a plain closed-milestone section must not borrow a later block's.
-    const summary = /^<details\b/i.test(head) ? /<summary[^>]*>([\s\S]{0,1000}?)<\/summary>/i.exec(head) : null;
-    const text = summary ? summary[1].replace(/<[^>]{0,200}>/g, '') : head.split('\n', 1)[0];
+    const text = detailsSummaryText(head) ?? head.split('\n', 1)[0];
     const version = text.match(VERSION_TOKEN)?.[0];
     if (version) return version;
   }
@@ -3716,6 +3720,10 @@ export = {
   progressWriteRange,
   // #5679: the owning milestone version of a ROADMAP offset, archive-aware.
   milestoneVersionAtOffset,
+  // #7877: the reader of a block's summary and of a version, for the per-line walk in `roadmap.cts`.
+  detailsSummaryText,
+  hasNameableContent,
+  VERSION_TOKEN,
   // #5679: same-length copy with fenced blocks, code spans and HTML comments blanked.
   blankCodeAndComments,
   // #5726: fences and HTML comments blanked (same length, newlines kept).

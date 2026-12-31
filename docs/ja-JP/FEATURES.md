@@ -682,7 +682,7 @@
 - REQ-CTX-08: すべてのフックはサイレントに失敗し、ツール実行をブロックしてはならない
 
 **アーキテクチャ:** 2部構成のブリッジシステム:
-1. ステータスラインがメトリクスを `/tmp/claude-ctx-{session}.json` に書き込み
+1. ステータスラインがメトリクスを `<context folder>/claude-ctx-{session}.json` に書き込み
 2. コンテキストモニターがメトリクスを読み取り、`additionalContext` 警告を注入
 
 ---
