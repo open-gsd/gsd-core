@@ -234,7 +234,7 @@ The check accepts a double-quoted variable only in an allowed position. This is 
 
 ## Amendment (2026-11-18): the milestone engine backstop (#5482)
 
-A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable. When they cannot be read or no phase directory exists, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
+A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable. It skips the `security` and `broken-windows` gates, which `ship.md` enforces. When they cannot be read or no phase directory exists, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
 
 ### A capability that fails to load does not refuse the close
 
