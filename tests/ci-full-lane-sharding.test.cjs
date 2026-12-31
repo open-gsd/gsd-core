@@ -220,9 +220,9 @@ test('the full test lane is sharded and complete (#2952)', async (t) => {
 });
 
 // #4070: the aux suites (integration/security/install/slow) are pinned to
-// shard 1 only, but the LPT unit-test packer that balances shards 1/2/3 had
+// shard 1 only, but the LPT unit-test packer that balances the shards had
 // no visibility into that fixed cost — it balanced the unit-test slice as if
-// all three shards carried equal fixed cost, structurally overloading shard
+// all shards carried equal fixed cost, structurally overloading shard
 // 1. RUN_TESTS_SHARD_RESERVE tells scripts/run-tests.cjs's selectShard to
 // give shard 1 a virtual head start in weight equal to the aux suites'
 // measured cost, so the packer routes fewer unit-test files to it. See
@@ -270,6 +270,11 @@ test('shard 1\'s aux-suite cost is reserved out of the unit-test packer (#4070)'
   // refreshed table plus the fourth shard is what restores the headroom:
   // predicted pole 965.7s against the 32-minute cap, versus shard 3/3's
   // observed 30m58s = 96.8% of it (#7299).
+  //
+  // #8081: five shards, and 69 stays. From three CI runs (52912353178,
+  // 52915503921, 52909941234), a model with the real packer gives a slowest
+  // shard of 1,099 / 1,344 / 1,177 s with 69 and 1,119 / 1,321 / 1,176 s with
+  // 50. 80 and 90 are slower.
   const EXPECTED_RESERVE = '1:69';
 
   await t.test('the unit-test step reserves shard 1\'s aux-suite cost for the full-scope lane', () => {

@@ -1633,9 +1633,9 @@ describe('selectShard weight-aware partition (#2472)', () => {
 //
 // `test.yml`'s `scope: full` lane tacks four unsharded aux suites
 // (integration/security/install/slow) onto shard 1 only, outside this
-// packer's model entirely — it balances the UNIT-TEST slice as if all three
+// packer's model entirely — it balances the UNIT-TEST slice as if all
 // shards carried equal fixed cost, when shard 1 actually carries a fixed
-// aux-suite overhead the other two do not. `initialWeights` lets a caller
+// aux-suite overhead the others do not. `initialWeights` lets a caller
 // give one (or more) bins a virtual head start before LPT places any real
 // file, so the algorithm converges on equalizing FINAL total cost (reserve +
 // assigned files) instead of raw assigned-file weight alone — the same
@@ -3490,7 +3490,13 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // #7876: orphaned-hooks.test.cjs was priced 20ms and runs ~189s (push run
   // 52885527003). As a free file it landed on the fullest shard, and shard 2/4
   // of run 52892275479 was cancelled at the cap with no failing test.
+  //
+  // #8081: cli-declared-inputs.test.cjs and
+  // gsd-secret-read-guard-git-config.test.cjs had no price and counted as an
+  // average file. Measured, they run about 200 s and 245 s.
   const EXPECTED_ISOLATED_UNIT_FILES = [
+    'cli-declared-inputs.test.cjs',
+    'gsd-secret-read-guard-git-config.test.cjs',
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
     'hooks-crash-policy.test.cjs',
