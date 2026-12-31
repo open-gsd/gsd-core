@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runGit, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isShellUnsafeText } = require('../gsd-core/bin/lib/io.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -61,6 +61,7 @@ const GSD_RUN = [
   '    *"--pick graph_path"*) printf %s "$GRAPH_VALUE"; return "${GRAPH_EXIT:-0}" ;;',
   '    *"config-get mempalace.wing "*) printf %s "$WING_VALUE"; return "${CONFIG_EXIT:-0}" ;;',
   '    *"config-get project_code "*) printf %s "$CODE_VALUE"; return "${CODE_EXIT:-0}" ;;',
+  '    *"--pick project_folder_name"*) printf %s "$FOLDER_VALUE"; return "${FOLDER_EXIT:-0}" ;;',
   '    *"git.base-branch"*) printf %s "$BASE_VALUE"; return "${BASE_EXIT:-0}" ;;',
   '    *"planning.inspect"*) printf %s "$PLANNING_VALUE" ;;',
   '    *"phase.next-decimal"*) printf 999.1 ;;',
@@ -89,7 +90,7 @@ function run(t, shell, script, env = {}, folder = 'project') {
   const r = runHook(args[0], [...args.slice(1), `${STAND_INS}\n${script}`], {
     interpreter: shell,
     cwd,
-    env: { ...process.env, GSD_WS: '', CALL_LOG: log, GRAPH_VALUE: '', WING_VALUE: '', CODE_VALUE: '', ...env },
+    env: { ...process.env, GSD_WS: '', CALL_LOG: log, GRAPH_VALUE: '', WING_VALUE: '', CODE_VALUE: '', FOLDER_VALUE: '', ...env },
   });
   assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
   return { ...r, log: fs.readFileSync(log, 'utf8') };
@@ -163,6 +164,7 @@ const WING_SITES = [
   ['agents/gsd-mempalace-curator.md', 'mempalace sync'],
   ['agents/gsd-mempalace-curator.compact.md', 'mempalace sync'],
   ['gsd-core/references/debugger-semantic-recall.md', 'mempalace search'],
+  ['gsd-core/references/debugger-semantic-recall.md', 'mempalace mine'],
 ];
 
 /** The wing of each `mempalace` call that takes `--wing`. */
@@ -190,13 +192,14 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
     }
 
     for (const [file, marker] of WING_SITES) {
-      test(`${shell}: ${file}: without a wing, project_code and then the folder name`, (t) => {
+      test(`${shell}: ${file} (${marker}): without a wing, project_code and then the name of the project folder`, (t) => {
         const [block] = blocks(file, marker);
         for (const unset of ['', 'null']) {
           const code = wings(calls(t, shell, block, { WING_VALUE: unset, CODE_VALUE: 'CODE' }));
           assert.deepEqual([...new Set(code)], ['CODE']);
-          const folder = wings(calls(t, shell, block, { WING_VALUE: unset, CODE_VALUE: unset }, "my 'folder"));
-          assert.deepEqual([...new Set(folder)], ["my 'folder"]);
+          // The shell is in a folder below the project. GSD names the project folder.
+          const env = { WING_VALUE: unset, CODE_VALUE: unset, FOLDER_VALUE: "my 'folder" };
+          assert.deepEqual([...new Set(wings(calls(t, shell, block, env, 'src')))], ["my 'folder"]);
         }
       });
     }
@@ -224,6 +227,22 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(result.exitCode, 3, result.stderr);
         assert.equal(result.log, '');
       });
+    }
+
+    // `mempalace sync --apply` removes drawers, so no block uses a wing that nothing named.
+    for (const [file, marker] of WING_SITES) {
+      for (const [name, env] of [
+        ['no project folder', { FOLDER_VALUE: '' }],
+        ['a null answer', { FOLDER_VALUE: 'null' }],
+        ['a failed read of the folder name', { FOLDER_VALUE: 'project', FOLDER_EXIT: '1' }],
+      ]) {
+        test(`${shell}: ${file} (${marker}): ${name} stops the block`, (t) => {
+          const [block] = blocks(file, marker);
+          const result = run(t, shell, block, env);
+          assert.notEqual(result.exitCode, 0);
+          assert.equal(result.log, '');
+        });
+      }
     }
 
     for (const [file, marker] of WING_SITES) {
@@ -917,4 +936,57 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       });
     }
   }
+});
+
+// No command owns the order of the wing, so each document carries the lines. They must stay the same.
+describe('#7976: one order of the MemPalace wing in each block', () => {
+  test('the wing lines of the blocks are equal', () => {
+    const lines = WING_SITES.map(([file, marker]) => {
+      const [block] = blocks(file, marker);
+      return splitLines(block).map((line) => line.trim())
+        .filter((line) => /^(WING=|case "\$WING")/.test(line))
+        .map((line) => line.replaceAll('exit 1', 'exit'));
+    });
+    assert.equal(lines[0].length, 4);
+    for (const [index, found] of lines.entries()) assert.deepEqual(found, lines[0], WING_SITES[index][0]);
+  });
+});
+
+describe('#7976: the name of the project folder', () => {
+  const folderName = (cwd) => {
+    const result = runGsdTools(['query', 'init.resume', '--pick', 'project_folder_name'], cwd);
+    assert.equal(result.success, true, result.error);
+    return result.output.trim();
+  };
+
+  /** A git project in a folder with a known name, with a planning folder and `src/`. */
+  function project(t) {
+    const home = createTempDir('gsd-7976-wing-');
+    t.after(() => cleanup(home));
+    const dir = path.join(home, 'my project');
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{}');
+    const git = (...args) => gitOrThrow(args, { cwd: dir, env: GIT_ENV });
+    git('init', '-b', 'main');
+    git('config', 'user.email', 't@example.test');
+    git('config', 'user.name', 't');
+    git('config', 'commit.gpgsign', 'false');
+    git('add', '-A');
+    git('commit', '-m', 'initial');
+    return { home, dir, git };
+  }
+
+  test('is the same from a folder below the project', (t) => {
+    const { dir } = project(t);
+    assert.equal(folderName(dir), 'my project');
+    assert.equal(folderName(path.join(dir, 'src')), 'my project');
+  });
+
+  test('is the folder of the main checkout in a linked worktree', (t) => {
+    const { home, dir, git } = project(t);
+    const linked = path.join(home, 'linked');
+    git('worktree', 'add', linked, '-b', 'other');
+    assert.equal(folderName(linked), 'my project');
+  });
 });
