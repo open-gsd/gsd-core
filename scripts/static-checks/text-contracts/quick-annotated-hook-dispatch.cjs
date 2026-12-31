@@ -155,6 +155,12 @@ module.exports = {
       return true;
     }, 'annotated command steps and query gates must get the quick arguments in place of --phase, skills, agents and agent-verdict gates the quick context, and a gate stop its stop report');
 
+    // A run that skips annotated hooks also skips blocking gates, so each annotated render tells the user.
+    ctx.doc(QUICK).satisfies((text) => {
+      const silent = calls(text).filter((c) => c.annotated && !squash(dispatchText(text, c)).includes('If the answer holds `skipped`, tell the user'));
+      return silent.length === 0 || `silent: ${silent.map((c) => c.point).join(', ')}`;
+    }, 'each annotated render must tell the user when its answer holds `skipped`');
+
     ctx.doc(QUICK).satisfies((text) => {
       const at = text.indexOf(`${STOP} A failing`);
       if (at === -1) return 'no stop report';

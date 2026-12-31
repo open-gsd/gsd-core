@@ -248,6 +248,13 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   ['theResumedRunSaysNothing', {
     [QUICK]: replaceOnce('If the answer holds `note`, show it to the user', 'Continue'),
   }, /must say that a resumed run does not evaluate annotated hooks and gates again \(Step 4 shows no note\)/],
+  ...Object.entries({ 'plan:pre': ANNOTATED_PLAN_PRE_LINE, 'execute:post': ANNOTATED_EXECUTE_POST_LINE }).map(([point, callRe]) => [`theSkippedAnswerIsSilentAt ${point}`, {
+    [QUICK]: (text) => {
+      const at = text.indexOf('If the answer holds `skipped`, tell the user', text.search(callRe));
+      assert.ok(at !== -1);
+      return text.slice(0, at) + text.slice(at).replace('If the answer holds `skipped`, tell the user', 'Continue');
+    },
+  }, new RegExp(`each annotated render must tell the user when its answer holds \`skipped\` \\(silent: ${point}\\)`)]),
   ...['execute', 'record'].map((stage) => [`theResumeRoute ${stage} WithoutStep4`, {
     [QUICK]: withLine(new RegExp(`^- \`${stage}\` [^\\n]*$`, 'm'), (l) => l.replace('Steps 2.5, 3 and 4', 'Steps 2.5 and 3')),
   }, new RegExp(`must run Step 4, which shows the note \\(skips Step 4: ${stage}\\)`)]),

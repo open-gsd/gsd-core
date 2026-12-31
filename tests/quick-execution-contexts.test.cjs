@@ -963,6 +963,37 @@ describe('#7888 the two quick hook verbs take the quick task from the run (ADR-6
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).description, 'Fix the login page');
   });
 
+  test('a stored annotated_hooks=false does not skip for a run that is no resume and has no plan', (t) => {
+    const quick = inRun(t, 'demo task');
+    ok(quick.project, ['run', 'set', '--run', quick.run, '--key', 'annotated_hooks', '--value', 'false']);
+    const envelope = quick.render('plan:pre');
+    assert.equal(envelope.skipped, undefined);
+    assert.equal(envelope.quickContext.quick_id, quick.init.quick_id);
+    assert.equal(quick.taskJson().written, true);
+    // With a plan the stored facts cannot tell this run from a continued one, so the answer says that it skips.
+    fs.writeFileSync(path.join(quick.init.task_dir, `${quick.init.quick_id}-PLAN.md`), '# Plan\n');
+    assert.equal(quick.render('execute:post').skipped, 'resumed-run');
+  });
+
+  // A directory and, where the platform makes file links, a link: neither is a task file.
+  for (const [kind, make] of [
+    ['a directory', (file) => fs.mkdirSync(file)],
+    ['a link to a file', (file) => {
+      fs.writeFileSync(`${file}.target`, 'kept');
+      fs.symlinkSync(`${file}.target`, file);
+    }],
+    ['a link to nothing', (file) => fs.symlinkSync(`${file}.missing`, file)],
+  ]) {
+    const skip = kind !== 'a directory' && process.platform === 'win32' && 'file links need a privilege on Windows';
+    test(`${kind} at the task file path is refused under --run`, { skip }, (t) => {
+      const quick = inRun(t, 'demo task');
+      make(quick.taskFile);
+      assert.equal(quick.reason(['quick-tasks-task-json']), 'quick_task_file_exists');
+      assert.equal(fs.existsSync(`${quick.taskFile}.missing`), false);
+      if (kind === 'a link to a file') assert.equal(fs.readFileSync(`${quick.taskFile}.target`, 'utf8'), 'kept');
+    });
+  }
+
   test('a run that skips annotated hooks writes nothing, and says so when the task scheduled them', (t) => {
     const quick = inRun(t, 'resume demo-task');
     assert.deepEqual(quick.taskJson(), { written: false, task_file: null, scheduled: 0, skipped: 'resumed-run' });
