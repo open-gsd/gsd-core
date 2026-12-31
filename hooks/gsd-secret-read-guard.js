@@ -8140,7 +8140,9 @@ function reconstructedProcsubs(inner, reading, ctx) {
   const bySeg = new Map();
   const segTokens = new Map();
   const heredocsBySeg = new Map();
+  const sepAfter = new Map();
   for (const t of tokens) {
+    if (t.kind === 'sep') sepAfter.set(t.seg, t.text);
     if (t.kind === 'heredoc') {
       if (!heredocsBySeg.has(t.seg)) heredocsBySeg.set(t.seg, []);
       heredocsBySeg.get(t.seg).push(...heredocTexts(t));
@@ -8162,10 +8164,7 @@ function reconstructedProcsubs(inner, reading, ctx) {
   // Beside those, what a segment's `cat` or `tee` prints from its heredocs and here-strings (#6182:
   // `bash <(cat <<EOF …)`, `source <(cat <<< '…')`), its redirect targets dropped from its words.
   const added = { written: new Set(scripts), scripts, again: [] };
-  // What each segment writes, in the order of the segments: the last text of its reading is its whole output.
-  const outputs = [];
-  let echoed = false;
-  let printed = false;
+  const writers = [];
   for (const [seg, toks] of segTokens) {
     const first = firstReadings.get(seg) || [];
     const feeds = { heredocs: heredocsBySeg.get(seg) || [], hereStrings: hereStringTargets(toks) };
@@ -8174,15 +8173,14 @@ function reconstructedProcsubs(inner, reading, ctx) {
     const readAbove = cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length;
     const second = readAbove ? [] : gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]);
     addPrinted(second, first, added);
-    const output = second.length ? second : first;
-    if (output.length) outputs.push(output.slice(-1));
-    if (first.length) echoed = true;
-    else if (second.length) printed = true;
+    const piped = pipedOn(seg, sepAfter, segTokens.get(seg + 1), heredocsBySeg.get(seg + 1));
+    writers.push({ cmdWords, feeds, segTokens: toks, piped });
   }
   for (const text of added.again) scripts.push(text);
-  // The scripts above keep what `echo` and `printf` write apart from what `cat` and `tee` print, so where both kinds
-  // write, one more script holds all of it in the order of the segments.
-  if (echoed && printed) scripts.push(joinTexts(gatherTexts(outputs)));
+  // The scripts above hold each write apart, and those of `cat` and `tee` after those of `echo` and `printf`; one more
+  // holds all of them as the reader gets them.
+  const whole = writtenInOrder(writers);
+  if (whole !== null) scripts.push(whole);
   return scripts;
 }
 
@@ -10404,7 +10402,55 @@ function stageScripts(stages, ctx) {
     addPrinted(gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]), first, { written, scripts, again });
   }
   for (const text of again) scripts.push(text);
+  // The stages come nearest first, so the written order is the reverse.
+  const whole = writtenInOrder([...stages].reverse());
+  if (whole !== null) scripts.push(whole);
   return scripts;
+}
+
+// The bytes that `writers`, one segment or stage each and in written order, give to their reader, or null where fewer
+// than two of them write. A writer whose output goes into the next command of a pipe (`piped`) or to another place
+// writes none of it. The characters are charged before the string is made.
+function writtenInOrder(writers) {
+  const parts = [];
+  let size = 0;
+  helperSteps += writers.length;
+  for (const { cmdWords, feeds, segTokens = [], piped = false } of writers) {
+    if (piped || stdoutGoes(segTokens) === 'away') continue;
+    const text = writerBytes(cmdWords, feeds);
+    if (!text) continue;
+    parts.push(text);
+    size += text.length;
+  }
+  if (parts.length < 2) return null;
+  chargeReader(size);
+  return parts.join('');
+}
+
+// What an `echo`, `printf`, `cat` or `tee` writes, byte for byte, or null. `echo` and a here-string end with a line
+// break, `printf` only where its format has one. Of a command's redirects of its stdin the last one counts, and the
+// last text of an unquoted here-document is its delivered body (heredocTexts).
+function writerBytes(cmdWords, feeds) {
+  const [cmd] = commandReadings(cmdWords);
+  if (cmd === undefined) return null;
+  if (cmd.base === 'cat' || cmd.base === 'tee') {
+    if (cmd.base === 'cat' && catReadsFilesOnly(cmd.operands)) return null;
+    if (feeds.hereStrings.length > 0) return `${feeds.hereStrings[feeds.hereStrings.length - 1]}\n`;
+    return feeds.heredocs.length > 0 ? feeds.heredocs[feeds.heredocs.length - 1] : null;
+  }
+  if (cmd.base !== 'echo' && cmd.base !== 'printf') return null;
+  const texts = writtenBy(cmd);
+  if (texts === null) return null;
+  const text = texts[0].replaceAll('\0', ' ');
+  return cmd.base === 'echo' && !hasEchoNoNewline(cmd.operands) ? `${text}\n` : text;
+}
+
+// Whether what segment `seg` writes goes into the next command and not on to the reader of the whole list: a pipe
+// follows it, and the command after the pipe is not one that passes its stdin on.
+function pipedOn(seg, sepAfter, nextTokens = [], nextBodies = []) {
+  const sep = sepAfter.get(seg);
+  if (sep !== '|' && sep !== '|&') return false;
+  return nextBodies.length > 0 || hereStringTargets(nextTokens).length > 0 || !passesStdinOn(commandWords(nextTokens));
 }
 
 // Adds what a `cat` or `tee` prints for one segment or stage, whose first reading gave `first`. A text not written
@@ -10461,7 +10507,8 @@ function pipeStages(s, bySeg, sepAfter, ctx, throughFilters = false) {
     }
     const cmdWords = inner ? pastReserved(commandWords(seg)) : commandWords(seg);
     const moved = fdMoved(seg, (bodies && bodies.get(segIdx)) || []);
-    const stage = { words, cmdWords, feeds: { heredocs, hereStrings: hereStringTargets(seg), moved }, filtered };
+    const piped = pipedOn(segIdx, sepAfter, bySeg.get(segIdx + 1), bodies && bodies.get(segIdx + 1));
+    const stage = { words, cmdWords, segTokens: seg, piped, feeds: { heredocs, hereStrings: hereStringTargets(seg), moved }, filtered };
     stages.push(stage);
     return stage;
   };
