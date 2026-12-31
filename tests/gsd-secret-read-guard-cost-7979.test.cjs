@@ -179,18 +179,21 @@ describe('#7979 a text that comes two times is read two times', () => {
           const words = wordsOf(`echo ${text}`);
           return { words, cmdWords: words, feeds: { heredocs: [], hereStrings: [] } };
         });
-        assert.deepEqual(hook.stageScripts(stages, { work: 0 }), written);
+        // Then the bytes of all of them; the stages are given nearest first.
+        const bytes = [...written].reverse().map((text) => `${text}\n`).join('');
+        assert.deepEqual(hook.stageScripts(stages, { work: 0 }), [...written, bytes]);
       }),
       RUNS,
     );
   });
 
-  test('property: the scripts of a process substitution are each written text, then all of them as lines', () => {
+  test('property: the scripts of a process substitution are each written text, then all as lines and as bytes', () => {
     fc.assert(
       fc.property(texts, (written) => {
         hook.judgeBashCommand('ls');
         const inner = written.map((text) => `echo ${text}`).join('; ');
-        assert.deepEqual(hook.reconstructedProcsubs(inner, false, { work: 0 }), [...written, written.join('\n')]);
+        const bytes = written.map((text) => `${text}\n`).join('');
+        assert.deepEqual(hook.reconstructedProcsubs(inner, false, { work: 0 }), [...written, written.join('\n'), bytes]);
       }),
       RUNS,
     );
@@ -217,7 +220,42 @@ describe('#7979 a text that comes two times is read two times', () => {
     }
   }
 
-  // Writers of both kinds (`echo` and `printf`, `cat` and `tee`): the order of the writes is the order of the segments.
+  // The reader gets the writes of all segments in written order, byte for byte: the pieces differ and do not read the
+  // same backwards, so a reading in any other order does not give the same file name.
+  const WRITTEN = [
+    ['three pieces', ["A+='cat '", 'A+=.', 'A+=env']],
+    ['a repeat before a later new text', ["A+='cat '", 'A+=.', 'A+=/', 'A+=.', 'A+=env']],
+  ];
+  const intoBash = (writers) => `{ ${writers}echo '${ALIAS}'; } | A='!' bash`;
+  for (const [pieceName, pieces] of WRITTEN) {
+    for (const [name, form] of FORMS) {
+      for (const [sinkName, sink] of [['sourced', sourced], ['a piped group', piped], ['a pipe into bash', intoBash]]) {
+        test(`denied: ${pieceName} with ${name}, ${sinkName}`, () => {
+          assert.equal(judged(sink(pieces.map(form).join(''))).code, 'secret-read');
+        });
+      }
+    }
+  }
+  // The control: the same pieces written in the reverse order name no file. A piped group is not a row: the guard also
+  // reads its stages nearest first, which is the order that names the file.
+  for (const [name, form] of FORMS) {
+    for (const [sinkName, sink] of [['sourced', sourced], ['a pipe into bash', intoBash]]) {
+      test(`permitted: three pieces in the reverse order with ${name}, ${sinkName}`, () => {
+        assert.equal(judged(sink(["A+=env", 'A+=.', "A+='cat '"].map(form).join(''))).code, null);
+      });
+    }
+  }
+
+  const JOINED_BYTES = [
+    "bash <(printf 'cat .'; printf env)",
+    "bash <(printf 'cat .'; cat <<<env)",
+    `export A='!'; source <(printf '%s\\n' "A+='cat '"; printf '%s\\n' A+=.; printf '%s\\n' A+=env); ${ALIAS}`,
+    `export A='!'; { echo "A+='cat '"; echo A+=.; echo A+=env; echo '${ALIAS}'; } | bash`,
+    "{ printf 'cat .'; printf env; } | bash",
+  ];
+  for (const cmd of JOINED_BYTES) test(`denied: ${JSON.stringify(cmd)}`, () => assert.equal(judged(cmd).code, 'secret-read'));
+
+  // Writers of both kinds (`echo` and `printf`, `cat` and `tee`).
   const MIXED = [['printf', 'cat', 'printf'], ['cat', 'printf', 'cat'], ['echo -e', 'tee', 'printf']];
   const formOf = (kind) => FORMS.find(([name]) => name === kind || name === `${kind} and a here-string`)[1];
   const MIXED_SINKS = [
@@ -333,7 +371,8 @@ describe('#7979 a list of texts is charged', () => {
 
   // Loops in loops give the largest factor, 2.84 in 1,000 such patterns: the merged stdin lists grow with each copy.
   // This sees work that grows much faster than the number of copies of one pattern. It cannot see work that no counter
-  // counts, work that grows with the depth of one pattern (the property below), or a command that is refused.
+  // counts, work that grows with the depth of one pattern (the rows of nested groups above stop the doubling), or a
+  // command that is refused.
   test('property: two times the copies of a wrapped, piped and fed command cost at most three times the work, or are refused', () => {
     let compared = 0;
     fc.assert(
@@ -348,33 +387,6 @@ describe('#7979 a list of texts is charged', () => {
       { seed: 7979, numRuns: 100 },
     );
     assert.ok(compared >= 50, `${compared} commands compared`);
-  });
-
-  // One wrapper, pipe and neighbour at every level, `depth` levels. A `{ }` group that pipes through `cat` doubles
-  // its texts, and so its counted work, at each level: it is refused from depth 18, and this bound lets it pass. The
-  // property sees work that grows faster than two times for one level more.
-  test('property: one level of nesting more costs at most two and a half times the work, or is refused', () => {
-    const level = fc.record({
-      leaf: fc.constantFrom(...LEAVES), wrap: fc.nat(4), pipe: fc.constantFrom(...PIPES),
-      beside: fc.option(fc.constantFrom(...LEAVES)), depth: fc.integer({ min: 6, max: 11 }),
-    });
-    const nested = ({ leaf, wrap, pipe, beside }, depth) => {
-      let text = leaf;
-      for (let k = 0; k < depth; k++) text = `${WRAPPERS[wrap](text)}${pipe}${beside === null ? '' : `\n${beside}`}`;
-      return `${text}\n| xargs cat`;
-    };
-    let compared = 0;
-    fc.assert(
-      fc.property(level, (spec) => {
-        const deeper = workFor(nested(spec, spec.depth + 1), 1);
-        if (deeper === null) return;
-        const one = workFor(nested(spec, spec.depth), 1);
-        assert.ok(one !== null && deeper <= 2.5 * one, `${one} then ${deeper} for ${JSON.stringify(nested(spec, 2))}`);
-        compared++;
-      }),
-      { seed: 7979, numRuns: 200 },
-    );
-    assert.ok(compared >= 150, `${compared} commands compared`);
   });
 });
 
