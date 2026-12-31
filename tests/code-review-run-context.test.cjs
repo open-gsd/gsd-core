@@ -121,3 +121,16 @@ describe('#7878: the containment of a --files entry', () => {
     for (const entry of ['/etc/hosts', 'src/a.js']) assert.equal(inside(entry, '', path.posix), false, entry);
   });
 });
+
+// Each of these verbs stops without `--run`, so the check of the shipped calls must know it.
+describe('#7878: the declared need of a verb of a run', () => {
+  test('each verb that stops without --run declares that it needs it', () => {
+    const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+    for (const verb of [
+      'review.scope', 'review.start', 'review.structural-findings', 'review.accept', 'review.fix-start', 'review.fix-loop', 'review.fix-finish',
+      'skills-sync', 'run.get', 'run.set', 'run.resume-command', 'run.end',
+    ]) {
+      assert.ok((CLI_SURFACE[verb].needs ?? []).some((group) => group.length === 1 && group[0] === 'run'), verb);
+    }
+  });
+});
