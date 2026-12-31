@@ -22,7 +22,7 @@ const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
 import cliExit = require('./cli-exit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC, samePhaseReference } = phaseIdMod;
+const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC, samePhaseReference, comparePhaseNum } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#6956)
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
 const { milestoneToken } = phaseIdDisplayMod;
@@ -466,44 +466,45 @@ function phaseEntries(content: string, convention: string | null): PhaseEntry[] 
   return [...lines, ...rows];
 }
 
-type RangeList = { version: string; first: number; last: number };
+type RangeList = { version: string; first: string; last: string };
 
 /**
  * The one phase list of a version line, without its markup; empty without one. The grammar:
  *
- *   list   = opener ("Phase" | "Phases") item { ("," | "&" | "and") item }
+ *   list   = opener ("Phase" | "Phases") item { ("," | "&" | "and") [ "Phase" | "Phases" ] item }
  *   opener = a dash or "--" with a space before it, an opening bracket, a colon or a comma
- *   item   = number [ ("-" | "to" | "through") number ]
+ *   item   = number [ ("-" | "to" | "through") number ], with number = digits [ "." digits ]
  *
- * An item is valid when a further item, a bracket, a dash with a space before it, ".", ";", "," or the end of the line
- * follows it. The list ends before an item that is not valid; the first list with a valid item counts.
+ * An item is valid when a separator, a bracket, a dash with a space before it, ".", ";" or the end of the line follows
+ * it. The list ends before an item that is not valid; the first list with a valid item counts. A second number with a
+ * leading zero makes no range (`Phase 1-01` is an id).
  */
-function phaseList(text: string): Array<[number, number]> {
-  const tokens = [...text.matchAll(/\d+|\p{L}+|--|\S/gu)]
+function phaseList(text: string): Array<[string, string]> {
+  const tokens = [...text.matchAll(/\d+(?:\.\d+)?|\p{L}+|--|\S/gu)]
     .map((match) => ({ word: match[0].toLowerCase(), spaced: /\s/.test(text.charAt(match.index - 1)) }));
   const word = (at: number): string => tokens[at]?.word ?? '';
-  const isNumber = (at: number): boolean => /^\d+$/.test(word(at));
+  const isNumber = (at: number): boolean => /^\d/.test(word(at));
   const isDash = (at: number): boolean => ['-', '–', '—', '--'].includes(word(at));
+  const isKeyword = (at: number): boolean => word(at) === 'phase' || word(at) === 'phases';
+  const isSeparator = (at: number): boolean => [',', '&', 'and'].includes(word(at));
 
   for (let opener = 0; opener < tokens.length; opener += 1) {
     const opens = ['(', '[', ':', ','].includes(word(opener)) || (isDash(opener) && tokens[opener].spaced);
-    const keyword = word(opener + 1);
-    if (!opens || (keyword !== 'phase' && keyword !== 'phases') || !tokens[opener + 2]?.spaced) continue;
-    const ranges: Array<[number, number]> = [];
+    if (!opens || !isKeyword(opener + 1) || !tokens[opener + 2]?.spaced) continue;
+    const ranges: Array<[string, string]> = [];
     let at = opener + 2;
     while (isNumber(at)) {
       const joined = ['-', '–', '—', 'to', 'through'].includes(word(at + 1)) && isNumber(at + 2);
-      // `Phase 1-01` is an id of a milestone-prefixed roadmap, not a range.
-      if (joined && keyword === 'phase') break;
+      if (joined && /^0\d/.test(word(at + 2))) break;
       const end = at + (joined ? 3 : 1);
-      const more = [',', '&', 'and'].includes(word(end)) && isNumber(end + 1);
-      const decimal = word(end) === '.' && isNumber(end + 1) && !tokens[end + 1].spaced;
-      const closes = end >= tokens.length || ['(', '[', ')', ']', ';', ','].includes(word(end))
-        || (word(end) === '.' && !decimal) || (isDash(end) && tokens[end].spaced);
-      if (!more && !closes) break;
-      ranges.push([Number(word(at)), Number(word(joined ? at + 2 : at))]);
-      if (!more) break;
-      at = end + 1;
+      // A "." that a digit follows without a space is not a full stop.
+      const fullStop = word(end) === '.' && !(isNumber(end + 1) && !tokens[end + 1].spaced);
+      const valid = end >= tokens.length || isSeparator(end) || ['(', '[', ')', ']', ';'].includes(word(end))
+        || fullStop || (isDash(end) && tokens[end].spaced);
+      if (!valid) break;
+      ranges.push([word(at), word(joined ? at + 2 : at)]);
+      if (!isSeparator(end)) break;
+      at = end + (isKeyword(end + 1) ? 2 : 1);
     }
     if (ranges.length > 0) return ranges;
   }
@@ -521,10 +522,9 @@ function rangeLists(content: string): RangeList[] {
   });
 }
 
-/** A range lists each whole phase from its first to its last number, and the decimal phases between them. */
+/** A range holds each numbered phase from its first to its last number, in the order of phases. */
 function rangeHolds({ first, last }: RangeList, number: string): boolean {
-  const [, whole, decimal] = number.match(/^(\d+)((?:\.\d+)*)$/) ?? [];
-  return whole !== undefined && Number(whole) >= first && (Number(whole) < last || (Number(whole) === last && !decimal));
+  return /^\d+(?:\.\d+)*$/.test(number) && comparePhaseNum(number, first) >= 0 && comparePhaseNum(number, last) <= 0;
 }
 
 /**
