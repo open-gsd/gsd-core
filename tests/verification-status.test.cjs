@@ -3283,7 +3283,7 @@ describe('#2868: verification status CLI drives the execute-phase stranded-phase
   );
   test('status is read through the canonical query, not a raw frontmatter grep', () => {
     const content = fs.readFileSync(QUICK_VERIFICATION, 'utf-8');
-    const queryIdx = content.indexOf('gsd_run query verification.status "{task_dir}"');
+    const queryIdx = content.indexOf('gsd_run query verification.status "@run:task_dir"');
 
     assert.ok(queryIdx !== -1, 'quick-verification.md must read status via the verification.status query');
     assert.ok(

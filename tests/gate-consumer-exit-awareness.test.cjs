@@ -414,7 +414,7 @@ describe('quick plan-checker-loop verify-command-paths call', () => {
     const fences = require('../scripts/lib/shipped-markdown.cjs').shellFences(require('node:fs').readFileSync(file, 'utf8'))
       .filter((fence) => fence.body.includes('verify-command-paths'));
     assert.deepEqual(fences.map((fence) => fence.body.trim()), [
-      'gsd_run check verify-command-paths --dir "{task_dir}" --raw --run {run}',
+      'gsd_run check verify-command-paths --dir "@run:task_dir" --raw --run {run}',
     ]);
   });
 });
