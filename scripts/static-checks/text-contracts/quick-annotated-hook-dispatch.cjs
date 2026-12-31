@@ -14,7 +14,7 @@
 //  - The annotated `execute:post` call sits between Step 6's summary check and Step 6.25, under no flag, and dispatches
 //    nothing after a failed executor or merge-back. A stop reports, then ends the run (D2, D3).
 //  - Step 8 commits `<quick_id>-TASK.json` and `DESCRIPTION.md` with the other task artifacts (D3).
-//  - The `gaps_found` re-run is Step 6 again, and the reference states the quick contract (D2, D3).
+//  - The `gaps_found` re-run runs the gate and Step 6 again, and the reference states the quick contract (D2, D3).
 
 const CALL_RE = /loop render-hooks\s+([a-z:]+)[^\n]*/g;
 const ANNOTATED_RE = /--context[ =]quick(?=\s|$)/;
@@ -204,8 +204,8 @@ module.exports = {
 
     ctx.doc(VERIFICATION).satisfies((text) => {
       const s = squash(text);
-      return (s.includes('run Step 6 again under the same isolation') && s.includes('the annotated `execute:post` dispatch')) || 'no re-run definition';
-    }, 'the gaps_found re-run must be Step 6 again under the same isolation, with the annotated execute:post dispatch');
+      return (/run Step 5\.55, Step 5\.6 [^:]*and Step 6 again/.test(s) && s.includes('the annotated `execute:post` dispatch')) || 'no re-run definition';
+    }, 'the gaps_found re-run must run the gate, the plan commit and Step 6 again, with the annotated execute:post dispatch');
 
     ctx.doc(REFERENCE).satisfies((text) => {
       const at = text.indexOf('## Quick tasks');

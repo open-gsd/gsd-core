@@ -980,3 +980,5 @@ Recorded as a dated section, since ADRs here are append-only. It refines D2 and 
 A run record is not trusted input. A stored skip counts only for a run with a typed `resume`, or with a plan in its task folder. Without both, the verbs treat the run as one that skips nothing. These facts do not tell a continued run from a run whose planner wrote the plan since. Thus an answer that skips holds `skipped`, and `/gsd-quick` shows it to the user. `quick-tasks-task-json --run` accepts an existing task file only when it is a regular file.
 
 The one signal stays the `resume` key in the result of `init.quick`. The result has the key for `resume <slug>`, and for a continued run that has a plan. A continued run with no plan is not a resumed task: its result has no `resume` key, and its hooks and gates run. The commands without `--run` work as D3 describes them.
+
+The `gaps_found` re-run of D2 runs the dispatch gate (Step 5.55) and the plan commit (Step 5.6) before Step 6. Thus its isolation and its base are those of the re-run, and they can differ from those of the first run.
