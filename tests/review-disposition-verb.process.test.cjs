@@ -306,9 +306,12 @@ describe('#7879 review disposition reads and writes only in a phase folder of th
     fs.writeFileSync(path.join(phaseDir, '01-REVIEW.md'), FIRST);
     const tools = (...args) => runNode([TOOLS_PATH, ...args], { cwd: side.dir, env: clockEnv(side.dir, at) });
     const { run } = JSON.parse(tools('run', 'start', 'execute-phase', '--', 'AUTH-1').stdout);
-    const res = tools('review', 'disposition', '--phase-dir', '@run:phase_dir', '--phase-number', '@run:phase_file_prefix', '--run', run);
+    const res = tools('review', 'disposition', '--phase-dir', '@run:phase_dir', '--phase-number', '@run:phase_file_prefix',
+      '--phase', '@run:phase_padded', '--run', run);
     assert.equal(res.exitCode, 0, res.stderr);
     assert.ok(fs.existsSync(path.join(phaseDir, '01-REVIEW-DISPOSITION.md')), res.stdout);
+    // The command for the person names the phase: `01` can be another phase.
+    assert.match(res.stdout, /code-review AUTH-1 --fix/);
   });
 
   test('a phase number with control characters is printed escaped', (t) => {
