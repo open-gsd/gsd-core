@@ -190,15 +190,13 @@ Determine the target directory by querying `init.phase-op` for the phase number 
 : "${GSD_WS?}"
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-expected_phase_dir=$(echo "$INIT" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).expected_phase_dir)")
+phase_dir=$(printf '%s' "$INIT" | node -e "const p=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(p.phase_dir||p.expected_phase_dir||'')")
+[ -n "$phase_dir" ] || { echo "ERROR: phase {NN} has no folder and no folder name. Add it to ROADMAP.md, or make its number unique." >&2; exit 1; }
+mkdir -p "$phase_dir"
+printf '%s\n' "$phase_dir"
 ```
 
-If the directory does not exist, create it:
-```bash
-mkdir -p "${expected_phase_dir}"
-```
-
-Set `phase_dir="${expected_phase_dir}"`. Set `PHASE` to the imported plan’s phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Preserve the normalized `GSD_WS` from the phase lookup for validation and commit.
+Set `phase_dir` to the path that the block prints (the folder of the phase, or else `expected_phase_dir`). Set `PHASE` to the imported plan’s phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Preserve the normalized `GSD_WS` from the phase lookup for validation and commit.
 
 Write the PLAN.md file to the target directory.
 
