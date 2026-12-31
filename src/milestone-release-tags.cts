@@ -181,7 +181,7 @@ function readSubRepos(ctx: ProjectContext): Set<string> {
   const written = readSubRepoNames(ctx, { tolerant: true });
   const loaded: unknown = loadConfig(ctx, { persist: false })['sub_repos'];
   const out = new Set<string>();
-  for (const item of [...written, ...(Array.isArray(loaded) ? loaded : [])]) {
+  for (const item of [...written, ...(Array.isArray(loaded) ? (loaded as unknown[]) : [])]) {
     if (typeof item !== 'string') continue;
     const n = normalizeRepoPath(item);
     if (n !== null) out.add(n);
