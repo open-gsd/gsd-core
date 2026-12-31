@@ -52,21 +52,27 @@ The secret-read guard also limits the work that a command can cause (#7979):
 
 The secret-read guard refuses some shell forms that it does not read with certainty (#7977). The code is `shell-form-unread`.
 
-The guard refuses these forms when the command also names a protected file:
+The guard refuses these forms when the command also names a protected file. A name with quotes or backslashes in it counts:
 
 - A function substitution between single quotes in arithmetic.
-- `>&` or `<&` before a word that is not a number or `-`. This includes a variable and a file name.
-- A `$'…'` word, or an `env -S` string, whose escapes make a carriage return or a heredoc.
+- `>&` or `<&` before a word that is not a number or `-`, and `&>|`. This includes a variable and a file name. `>& /dev/null` as the last part of its command is not this form.
+- A `$'…'` word whose escapes make a carriage return or a heredoc.
+- A string that `env -S` or `env --split-string` splits, with such escapes.
 - A heredoc in a substitution inside `${…}`.
 - A `<<` operator that a continued line splits.
 - A backquote in the delimiter of a heredoc.
 
-The guard also refuses a command that gives a shell the text of two or more writers. The writers are `echo`, `printf`, `cat` and `tee`:
+A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. A version number can follow the name of a shell. When a command has no command reader, the guard does not find these forms in text that no shell runs. This text is a comment, a quoted string, or the body of a heredoc. A substitution between double quotes, or in a heredoc without a quoted delimiter, is not such text.
 
-- The command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `eval`, or `source` with a process substitution or `/dev/stdin`.
-- The literal texts of two writers, in their written order, make a protected name. A part of a variable also counts.
+The guard also refuses a command that gives a command reader the text of two or more writers. The writers are `echo`, `printf`, `cat` and `tee`:
+
+- The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
+- A text that ends its line joins nothing after it. Examples are `echo` without `-n` and a here-string.
+- A writer between two others that certainly writes to the reader keeps them apart.
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
+
+When a command reader gets a substitution, a here-string or heredoc in it does not end a line. A whole protected name in such a text is also refused. A here-string in a substitution whose whole text is a protected name is refused, with or without a command reader.
 
 To continue, write the command in the plain form. Use one command for each step, with plain words, redirects and quotes.
 
