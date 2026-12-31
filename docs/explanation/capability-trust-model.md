@@ -59,12 +59,15 @@ contains.
 
 GSD's response: auto-update is **off by default** for third-party capabilities.
 When it is enabled, a change to the *executable set* (the set of hooks, MCP
-servers, command modules, or reviewer lanes the capability declares) triggers a
-re-consent prompt before the update applies. Updating a non-executable
-capability (documentation, agents, skills) does not require re-consent. In a
-project, an executable capability also asks in two other cases. This machine has
-no consent record of the installed bundle, or did not accept the source of the
-update. For a local source, GSD compares the absolute path.
+servers, command modules, reviewer lanes, gate commands, or task content
+resolvers the capability declares) triggers a re-consent prompt before the
+update applies. Updating a non-executable capability (documentation, agents,
+skills) does not require re-consent. In a project, an executable capability also
+asks in these cases. This machine has no consent record of the installed bundle,
+or did not accept the source of the update. A reviewer host differs from the
+consent record, or the record has no reviewer host. For a local source, GSD
+compares the absolute path. An update of a project to a version without an
+executable surface asks nothing, so it can also remove a blocking gate command.
 
 VS Code also has no signature check on VSIX packages. GSD requires an
 `integrity` SHA-512 pin in the ledger, verified before extraction.

@@ -1400,14 +1400,14 @@ function recordConsentReasons(
   return reasons;
 }
 
-/** `sourceId` is the identity of the source that the user accepted, or undefined when there is none. */
 /**
- * Record a project-scope user consent for `id` AFTER its ledger commit (#1459). The consent is bound
- * to the RECOMPUTED full-bundle content hash of the INSTALLED bundle (capDir) — the security binding
- * (CB-1/CB-2) — plus `integrity` + `disclosureSignature` (kept for the disclosure/re-consent UX). The
- * loader recomputes `bundleContentHash(capDir)` at load and re-activates exactly this bundle on THIS
- * machine; a forged/cloned project ledger without this record (or whose on-disk bundle differs from
- * the consented content) stays inactive.
+ * Record a project-scope user consent for `id` AFTER its ledger commit (#1459). The consent is bound to the
+ * RECOMPUTED full-bundle content hash of the INSTALLED bundle (capDir), which is the security binding
+ * (CB-1/CB-2). The record also holds `integrity` and `disclosureSignature` (for the re-consent UX), the resolved
+ * reviewer host (#7971), and `sourceId`: the identity of the source that the user accepted, or undefined when
+ * there is none (#7875). The loader recomputes `bundleContentHash(capDir)` at load and re-activates exactly this
+ * bundle on THIS machine; a forged or cloned project ledger without this record, or with other bundle content,
+ * stays inactive.
  *
  * The content hash MUST be computed from the bundle as it now lives on disk (capDir(runtimeDir, id)),
  * NOT the staged dir — the loader hashes the installed capDir, so the two must agree.

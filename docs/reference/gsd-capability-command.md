@@ -88,10 +88,13 @@ This applies to third-party capabilities. The executable set is hooks, command m
 A project update also requires `--yes` in these cases, with the same set:
 
 - This machine has no consent record for the installed bundle.
+- You did not accept the source of the update on this machine.
 - A reviewer host differs from the consent record.
 - The consent record has no reviewer host.
 
-In a project, a version with executable parts also needs `--yes` in two more cases. The first case is that this machine has no consent record of the installed bundle. The second case is that you did not accept the source of the update on this machine. A record without a source asks once. The question names the source. For a local source, GSD compares the absolute path, not the text that you gave.
+A record without a source asks once. The question names the source. For a local source, GSD compares the absolute path, not the text that you gave.
+
+One exception applies. A project update to a version without an executable surface asks nothing.
 
 `--all` iterates every ledger entry in the scope and reports a per-capability outcome (`upgraded` / `not_installed` / `aborted` / `blocked`). Update availability is source-dependent:
 
