@@ -218,6 +218,15 @@ describe('#7879: sequential dispatch', () => {
     git(p.dir, ['checkout', '-q', '--detach']);
     assert.equal(ask(p).block, false);
   });
+
+  // quick.md and execute-plan.md hand the step to a caller that has no run.
+  test('without --run the check answers, bare and for the workstream of --ws', (t) => {
+    const p = project(t);
+    git(p.dir, ['checkout', '-q', '-B', 'main']);
+    write(path.join(p.planning, 'workstreams', 'a', 'config.json'), JSON.stringify({ git: { allow_default_branch_commits: true } }));
+    assert.equal(ok(p.dir, ['check', 'sequential-dispatch']).block, true);
+    assert.equal(ok(p.dir, ['check', 'sequential-dispatch', '--ws', 'a']).block, false);
+  });
 });
 
 describe('#7879: submodule paths of a plan', () => {

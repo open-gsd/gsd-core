@@ -26,6 +26,12 @@ export function evaluateExecuteRunGate({
 }): GateResult {
   const read = readGateArgs(verb, args);
   if ('failure' in read) return read;
+  // `sequential-dispatch` reads no run: quick.md and execute-plan.md ask it too, and `--ws` names the workstream there.
+  if (verb === 'sequential-dispatch') {
+    const asked = executeRun.sequentialDispatch(ctx);
+    if (!asked.ok) return gateUsageFailure(asked.reason, asked.message);
+    return gateVerdict(asked.value.outcome as Exclude<typeof asked.value.outcome, 'unreadable'>, asked.value.block, asked.value.payload);
+  }
   if (!runId) return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `check ${verb} requires --run <id>`);
   const flag = (name: string): string => {
     const value = read.flags[name];
@@ -44,7 +50,6 @@ export function evaluateExecuteRunGate({
     'plan-isolation': () => executeRun.planIsolation(ctx, runId, flag('plan'), flag('use-worktrees')),
     'plan-progress': () => executeRun.planProgress(ctx, runId, flag('plan')),
     'safe-resume': () => executeRun.safeResume(ctx, runId, flag('plan')),
-    'sequential-dispatch': () => executeRun.sequentialDispatch(ctx),
   };
   const judge = gates[verb];
   if (judge === undefined) return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `no run gate is named ${verb}`);
