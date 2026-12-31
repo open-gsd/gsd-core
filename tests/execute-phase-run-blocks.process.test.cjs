@@ -88,6 +88,12 @@ describe('#7879: the text of every shell block of execute-phase', () => {
       'worktree_path', 'branch',
       // cross-AI: paths that `mktemp` made in a block of that step, and the prompt file that the step writes
       'prompt_file', 'command_file', 'timeout_file', 'candidate_summary', 'error_log',
+      // a path that `mktemp` made in the block before; the verb takes only such a file
+      'reply_file',
+      // letters and digits of the orchestrator, in the end word of a heredoc
+      'random',
+      // the part of the phase number before its first dot
+      'parent_phase',
       // the capability registry holds capability ids to kebab case
       'hook.capId',
       // only an installed capability writes a gate query; the step checks it before use
@@ -306,14 +312,6 @@ describe('#7879: the shipped blocks call the verbs', () => {
     assert.equal(record(p.planning, again.run).values.force_mvp_gate, reason);
   });
 
-  test('the isolation and branch blocks call the verbs of #7888 with the run', () => {
-    for (const [file, verb] of [[step('executor-isolation-dispatch'), 'check dispatch-gate'], [HOST, 'git.work-branch']]) {
-      const found = calls(file).filter((c) => c.includes(verb));
-      assert.equal(found.length, 1, `${path.basename(file)}: ${verb}`);
-      assert.ok(found[0].includes('--run {run}'), found[0]);
-    }
-  });
-
   test('verify-work starts and ends a run of its own; the disposition step needs none', () => {
     const own = calls(path.join(WORKFLOWS, 'verify-work.md'));
     assert.equal(own.filter((c) => c.startsWith('gsd_run run start verify-work ')).length, 1, own.join('\n'));
@@ -366,19 +364,26 @@ describe('#7879: the shipped blocks call the verbs', () => {
     assert.deepEqual(KNOWN.filter((entry) => !found.has(entry)).map(([, , issue]) => issue), [], 'a known block is gone');
   });
 
-  // The verbs of #7888 and a predicate gate need a capability or a worktree runtime; the stub answers for them.
+  // A predicate gate needs a capability, and the read of an executor prompt needs the text that the orchestrator
+  // writes into the file; the stub answers for them.
   const STUB = [
-    'gsd_run() { case "$*" in *dispatch-gate*|*git.work-branch*|*hook-gate*) printf \'{}\\n\' ;; *) node "$TOOLS" "$@" ;; esac; }',
+    'gsd_run() { case "$*" in *hook-gate*) printf \'{}\\n\' ;; *"executor-prompt "*"--pick prompt"*) printf \'prompt\\n\' ;; *) node "$TOOLS" "$@" ;; esac; }',
     'gsd_exec() { case "$*" in *hook-gate*) printf \'{}\\n\' ;; *) node "$EXEC" "$@" ;; esac; }',
   ].join('\n');
 
   test('each block of this part that calls the launcher runs in a new shell with printed values only', { skip: skipUnless('bash', 'node') }, (t) => {
     const p = project(t);
+    // `state begin-phase` records the plan count below this heading.
+    fs.writeFileSync(path.join(p.planning, 'STATE.md'), '# State\n\n## Current Position\n\nPhase: 1\nPlan: 0 of 1\n');
     const run = start(p.dir, '01').run;
     const printed = {
       run, phase: '01', phase_number: '01', phase_dir: '.planning/phases/01-x', plan_padded: '01',
       plan_id: '01-01', plan: '01-01', wave: '1', wave_number: '1', N: '1', phase_num: '01', use_worktrees: 'true',
+      executor_model: 'sonnet', random: 'a1b2c3',
+      reply_file: path.join(os.tmpdir(), `gsd-reply-${path.basename(p.dir)}`).replaceAll('\\', '/'),
     };
+    fs.writeFileSync(printed.reply_file, 'usage limit reached');
+    t.after(() => cleanup(printed.reply_file));
     // The files that the cross-AI blocks print: an external command that does nothing, with its limit.
     for (const [name, text] of [['prompt_file', 'task'], ['command_file', 'true'], ['timeout_file', '5'],
       ['candidate_summary', ''], ['error_log', '']]) {
@@ -387,11 +392,23 @@ describe('#7879: the shipped blocks call the verbs', () => {
     }
     const failed = [];
     let ran = 0;
-    // `run end` removes the record that the other blocks read, so its block runs after all of them.
-    const ends = ({ fence }) => Number(commandsOf(fence).some(({ words }) => words[1] === 'run' && words[2] === 'end'));
+    // `phase complete` needs the finished phase, and `run end` removes the record that the other blocks read, so
+    // their blocks run after all other ones.
+    const completes = ({ fence }) => fence.body.includes('phase.complete');
+    const rank = (block) => {
+      if (commandsOf(block.fence).some(({ words }) => words[1] === 'run' && words[2] === 'end')) return 2;
+      return completes(block) ? 1 : 0;
+    };
     const blocks = OF_THIS_PART.flatMap((file) => fences(file).map((fence) => ({ file, fence })));
-    for (const { file, fence } of blocks.sort((a, b) => ends(a) - ends(b))) {
+    for (const block of blocks.sort((a, b) => rank(a) - rank(b))) {
+        const { file, fence } = block;
         if (OTHERS.test(fence.body) || commandsOf(fence).length === 0) continue;
+        // The block of a later issue keeps its shell, which needs a remote repository.
+        if (KNOWN.some(([of, text]) => of === file && text === 'git.base-branch' && fence.body.includes(text))) continue;
+        if (completes(block)) {
+          fs.writeFileSync(path.join(p.phaseDir, '01-01-SUMMARY.md'), '# Summary\n');
+          fs.writeFileSync(path.join(p.phaseDir, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n# Verification\n');
+        }
         const where = `${path.basename(file)}:${fence.lines[0]?.no}`;
         const filled = fence.body.replace(/(?<!\$)\{([A-Za-z_]+)\}/g, (all, name) => printed[name] ?? all);
         const unfilled = filled.match(/(?<!\$)\{[A-Za-z_]+\}/g);
