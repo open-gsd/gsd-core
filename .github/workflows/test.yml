@@ -283,7 +283,7 @@ jobs:
     needs: [changes, preflight]
     if: needs.changes.outputs.product_changed == 'true'
     runs-on: ${{ matrix.os }}
-    # #2952: the `scope: full` lane is sharded six ways (see the matrix
+    # #2952: the `scope: full` lane is sharded seven ways (see the matrix
     # below), so the budget covers ONE shard, not the whole unit suite.
     #
     # tests/ci-test-job-timeout-budget.test.cjs holds the cap to a headroom
@@ -307,10 +307,10 @@ jobs:
     # actually ran 2.6-23.1s, and their phantom weight misplaced the
     # genuinely heavy files onto one shard.
     #
-    # #8081: six shards (from four). Shards were cancelled at the cap with no
+    # #8081: seven shards (from four). Shards were cancelled at the cap with no
     # failing test (runs 52892275479 and 52909134613, and on #8080 and #8084).
-    # Five shards were measured and were not enough: the slowest took 1,249 to
-    # 1,319 s, too near the cap for a 1.66x-slower runner. The cap stays 32.
+    # Five and six shards were measured and were not enough for a 1.66x-slower
+    # runner (the records are in the budget test). The cap stays 32.
     # tests/ci-test-job-timeout-budget.test.cjs holds every lane here to a
     # headroom factor over its own measured cost.
     timeout-minutes: 32
@@ -369,7 +369,7 @@ jobs:
           # OS/runtime lanes run scoped tests from scripts/ci-test-scope.cjs;
           # Ubuntu/Node 24 runs the broader default suite.
           #
-          # #2952: the `scope: full` lane is SHARDED six ways (#8081; #7299 had
+          # #2952: the `scope: full` lane is SHARDED seven ways (#8081; #7299 had
           # re-sharded it from three to four after shard 3/3 ran at 96.8% of the 32-minute cap on
           # push run 50606904472, and one post-merge push run was cancelled AT
           # the cap on a ~1.66x-slower runner — the same "slow runner clears the
@@ -393,27 +393,31 @@ jobs:
           - os: ubuntu-latest
             node-version: 24
             scope: full
-            shard: 1/6
+            shard: 1/7
           - os: ubuntu-latest
             node-version: 24
             scope: full
-            shard: 2/6
+            shard: 2/7
           - os: ubuntu-latest
             node-version: 24
             scope: full
-            shard: 3/6
+            shard: 3/7
           - os: ubuntu-latest
             node-version: 24
             scope: full
-            shard: 4/6
+            shard: 4/7
           - os: ubuntu-latest
             node-version: 24
             scope: full
-            shard: 5/6
+            shard: 5/7
           - os: ubuntu-latest
             node-version: 24
             scope: full
-            shard: 6/6
+            shard: 6/7
+          - os: ubuntu-latest
+            node-version: 24
+            scope: full
+            shard: 7/7
 
     steps:
       # Windows lane on checkout v5.0.1 (drops includeIf; no auth flake, uses Node 24 natively).
@@ -1025,7 +1029,7 @@ jobs:
       # A lost dump only lowers the percentage, and the floors can still pass.
       - name: Check that the coverage of every shard arrived
         env:
-          EXPECTED_SHARDS: 6
+          EXPECTED_SHARDS: 7
         run: |
           found=$(find coverage/tmp -name 'shard-*.json' -type f | wc -l)
           if [ "$found" -ne "$EXPECTED_SHARDS" ]; then
@@ -1268,7 +1272,8 @@ jobs:
 
   # #2724 (ADR-2719 §5): publishes the differential attribution check's baseline
   # artifact after `next` advances, keyed on the merge sha. PR lanes restore it
-  # (see the `test` and `test-conformance` jobs' "Restore emitted-baseline cache" steps),
+  # (see the "Restore emitted-baseline cache" steps of the `test`, `test-extra-suites`
+  # and `test-conformance` jobs),
   # keyed on `pull_request.base.sha`, the pin and floor of the base the gate measures
   # from (#5797: a merge ref newer than the pin makes the gate build in-job instead).
   # Not required by `required-tests`: a miss here degrades PR

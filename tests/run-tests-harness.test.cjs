@@ -1631,11 +1631,11 @@ describe('selectShard weight-aware partition (#2472)', () => {
 
 // ─── #4070: reserved-weight shard partition ─────────────────────────────────
 //
-// `test.yml`'s `scope: full` lane tacks four unsharded aux suites
-// (integration/security/install/slow) onto shard 1 only, outside this
-// packer's model entirely — it balances the UNIT-TEST slice as if all
-// shards carried equal fixed cost, when shard 1 actually carries a fixed
-// aux-suite overhead the others do not. `initialWeights` lets a caller
+// Until #8081 `test.yml` ran four other suites (integration/security/install/
+// slow) on shard 1 only, outside this packer's model: it balanced the
+// UNIT-TEST slice as if all shards carried equal fixed cost. Those suites now
+// have a job of their own, and no workflow sets a reserve. The option stays for
+// a caller with such a fixed cost. `initialWeights` lets a caller
 // give one (or more) bins a virtual head start before LPT places any real
 // file, so the algorithm converges on equalizing FINAL total cost (reserve +
 // assigned files) instead of raw assigned-file weight alone — the same

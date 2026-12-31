@@ -79,15 +79,20 @@ const LANE_COSTS = [
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
     measuredMinutes: 21,
-    // Sharded six ways as of #8081 (four as of #7299, three as of #2952), so
+    // Sharded seven ways as of #8081 (four as of #7299, three as of #2952), so
     // this is ONE shard's cost, not the whole unit suite. Five shards were
     // measured at 1,249 to 1,319 s (runs 52925253807, 52925295566, 52925306900).
     // Six shards, with the extra suites on shard 1, were measured twice: the
     // slowest shard took 1,267 / 1,323 / 1,341 s (runs 52997703670, 52997707918,
     // 52997711829) and 1,184 / 1,359 / 1,353 s (runs 53005675663, 53005689067,
-    // 53005702209). The extra suites now have a job of their own, and six shards
-    // without them are not measured yet. Before sharding the same lane cost
-    // 15m20s and blew a 15-minute cap (#2952).
+    // 53005702209). These two records are the history of the two misses.
+    //
+    // Seven shards, with the extra suites in a job of their own and a new timing
+    // table: NOT MEASURED YET. After three measured runs, record here the run ids
+    // and the slowest shard of each, and compare their median with the limit of
+    // 1,156 s (the 32-minute cap over a 1.66x-slower runner).
+    //
+    // Before sharding the same lane cost 15m20s and blew a 15-minute cap (#2952).
     //
     // #7299 re-measured the long pole under the three-way shape: shard 3/3 ran
     // 30m58s — 96.8% of this cap — on push run 50606904472, and the post-merge
@@ -111,8 +116,8 @@ const LANE_COSTS = [
     job: 'test-extra-suites',
     measuredMinutes: 8,
     // #8081: the integration, security, install and slow suites. This figure is
-    // not a run of the job: it is the time of the four steps on shard 1 (267 to
-    // 433 s in six runs) plus the setup of that job (26 to 39 s). The cap is the
+    // not a run of the job: it is the time of the four steps on shard 1 (273 to
+    // 433 s in six runs) plus the setup of that job (27 to 40 s). The cap is the
     // cap of the shards.
     evidence: 'runs 52997711829 and 53005689067, shard 1: steps and setup of the four suites',
   },
