@@ -154,6 +154,9 @@ describe('check phase-not-started (#7877)', () => {
   });
   const ONE = `# Roadmap\n\n## Milestone v1.0: now\n\n${section('1', 'A')}`;
   const CLOSED = `# Roadmap\n\n### ✅ v1.0 MVP\n\n${section('1', 'A')}`;
+  const collapsed = (summary) => `# Roadmap\n\n## v1.1 New (In Progress)\n\n<details>\n<summary>${summary}</summary>\n\n${section('1', 'A')}\n</details>\n`;
+  const listedBy = (bullets, id) => `# Roadmap\n\n## Milestones\n\n${bullets}\n## Phase Details\n\n${section(id)}`;
+  const PROSE = `# Roadmap\n\nBuilt on v1.0.\n\n${section('1', 'A')}`;
 
   /** A phase folder below `.planning`, with a file for each name of `files`. */
   function folder(rel, files = ['PLAN']) {
@@ -177,7 +180,8 @@ describe('check phase-not-started (#7877)', () => {
     fs.mkdirSync(at('phases'), { recursive: true });
     fs.writeFileSync(at('ROADMAP.md'), roadmap);
     fs.writeFileSync(at('config.json'), JSON.stringify(config));
-    fs.writeFileSync(at('STATE.md'), `---\nmilestone: ${milestone}\n---\n# State\n`);
+    // An empty `milestone` leaves the key out of STATE.md.
+    fs.writeFileSync(at('STATE.md'), `---\n${milestone ? `milestone: ${milestone}\n` : ''}---\n# State\n`);
     for (const [rel, files] of folders) folder(rel, files);
   }
 
@@ -259,6 +263,26 @@ describe('check phase-not-started (#7877)', () => {
       { roadmap: NO_MILESTONE, milestone: 'v1.0', folders: [[archived('v1.0', '01-a')]] }, '1'],
     ['a shipped heading of the version that STATE names', 'blocked',
       { roadmap: CLOSED, milestone: 'v1.0', folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['a `<summary>` with markup names its version', 'blocked',
+      { roadmap: collapsed('<strong>v1.0 Old</strong>'), milestone: 'v1.1', folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['a `<summary>` over two lines names its version', 'blocked',
+      { roadmap: collapsed('\n<strong>v1.0 Old</strong>\n'), milestone: 'v1.1', folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['a version bullet that mentions a phase does not list it', 'blocked', {
+      roadmap: listedBy('- ✅ v1.0 MVP - Phases 1-4\n- 🚧 **v1.1 Security** (in progress, starts after Phase 4)\n', '4'),
+      milestone: 'v1.1', folders: [[archived('v1.0', '04-a')]],
+    }, '4'],
+    ['a current milestone that mentions a phase names none', 'not_started',
+      { ...restarted({ current: '(in progress, continues after Phase 4)' }), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['a list in the brackets after the name', 'not_started',
+      { roadmap: listedBy('- ✅ v1.0 MVP (Phases 1-4) - SHIPPED 2026-01-01\n', '1'), folders: [[archived('v2.0', '01-a')]] }, '1'],
+    ['a line indented below a version bullet belongs to that version', 'not_started', {
+      roadmap: listedBy('- ✅ v1.0 MVP - Phases 1-4\n- 🚧 v3.0 Now\n  - [x] **Phase 2: B**\n', '2'),
+      folders: [[archived('v1.0', '02-a')]],
+    }],
+    ['without a milestone in STATE and without a version, no archive counts', 'not_started',
+      { roadmap: NO_MILESTONE, milestone: '', folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['without a milestone in STATE, a version in the text is the current one', 'blocked',
+      { roadmap: PROSE, milestone: '', folders: [[archived('v1.0', '01-a')]] }, '1'],
   ];
   for (const [name, answer, layout, phase = '2'] of RULE) {
     test(`rule: ${name}`, () => {
