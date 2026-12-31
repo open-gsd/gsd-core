@@ -171,7 +171,7 @@ describe('#7878: review.fix-start', () => {
     h.write(blocked.root, blocked.paths.fix, fixReport(2));
     fs.mkdirSync(path.join(blocked.root, `${blocked.phase}/02-REVIEW-FIX.previous.md`));
     const text = refused(blocked);
-    assert.ok(text.includes('cannot move the earlier REVIEW-FIX.md aside; no fix was attempted'), text);
+    assert.ok(text.includes('02-REVIEW-FIX.previous.md is a folder. Remove it and run again.'), text);
     assert.equal(h.read(blocked.root, blocked.paths.fix), fixReport(2));
   });
 

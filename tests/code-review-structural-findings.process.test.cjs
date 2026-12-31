@@ -303,6 +303,7 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     program(path.join(two, 'tools'), 'two');
     const PATH = withFirst(cleanPath(t), path.join(two, 'tools'));
     assertRefused(one, PATH);
+    assertRefused(two, PATH);
     const outside = temp(t);
     program(outside, 'outside');
     assertRuns(one, withFirst(PATH, outside), 'outside');
@@ -341,19 +342,66 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     assertRuns(root, withFirst(PATH, tools, links, outside), 'outside');
   });
 
-  test('when git cannot list the checkouts, only a program outside the project runs, and that is said', (t) => {
+  /** A repository of its own with one commit. */
+  const repository = (dir) => {
+    h.write(dir, 'src/x.js', 'x\n');
+    h.git(dir, 'init', '-q');
+    h.commit(dir, 'feat: x');
+    return dir;
+  };
+
+  test('a linked worktree of a sub-repo never supplies the program, from it or from its main checkout', (t) => {
+    const { root } = h.project(t, { config: { ...FALLOW_ON, planning: { sub_repos: ['backend'] } } });
+    h.write(root, '.gitignore', 'backend/\nwt/\nnode_modules/\n');
+    h.commit(root, 'chore: ignore');
+    const backend = repository(path.join(root, 'backend'));
+    const wt = path.join(root, 'wt');
+    h.git(backend, 'worktree', 'add', '-q', wt, '-b', 'wt');
+    program(path.join(wt, 'tools'), 'wt');
+    const PATH = withFirst(cleanPath(t), path.join(wt, 'tools'));
+    for (const shellDir of [wt, backend]) assertRefused(shellDir, PATH);
+    program(bin(root), 'workspace');
+    for (const shellDir of [wt, backend]) assertRuns(shellDir, PATH, 'workspace');
+  });
+
+  // The `.git` file of a worktree stays when the worktree moves or git forgets it.
+  test('a moved, a pruned and a relative linked worktree, and one of another repository, are refused', (t) => {
     const { root } = h.project(t, { config: FALLOW_ON });
     const PATH = cleanPath(t);
-    const git = h.shell('command -v git', root).stdout.trim();
-    const fake = temp(t);
-    h.write(fake, 'git', `#!/bin/sh\nfor word in "$@"; do [ "$word" = worktree ] && exit 1; done\nexec '${git}' "$@"\n`);
-    fs.chmodSync(path.join(fake, 'git'), 0o755);
-    program(bin(root), 'project');
-    const said = assertRefused(root, withFirst(PATH, fake));
-    assert.ok(said.includes('git could not list the checkouts'), said);
-    const outside = temp(t);
-    program(outside, 'outside');
-    const ran = assertRuns(root, withFirst(PATH, fake, outside), 'outside');
-    assert.ok(ran.includes('git could not list the checkouts'), ran);
+    const parent = temp(t);
+    const add = (of, name) => {
+      h.git(of, 'worktree', 'add', '-q', path.join(parent, name), '-b', name);
+      return path.join(parent, name);
+    };
+    const moved = path.join(parent, 'moved-to');
+    fs.renameSync(add(root, 'moved'), moved);
+    const gone = path.join(parent, 'pruned-to');
+    fs.renameSync(add(root, 'pruned'), gone);
+    h.git(root, 'worktree', 'prune');
+    const relative = add(root, 'relative');
+    const gitdir = /^gitdir: (.*)$/m.exec(h.read(relative, '.git'))[1].trim();
+    h.write(relative, '.git', `gitdir: ${path.relative(fs.realpathSync.native(relative), gitdir)}\n`);
+    const other = add(repository(temp(t)), 'foreign');
+    const broken = temp(t);
+    h.write(broken, '.git', 'not a pointer\n');
+    for (const at of [moved, gone, relative, other, broken]) {
+      const tools = path.join(at, 'tools');
+      program(tools, path.basename(at));
+      const said = assertRefused(root, withFirst(PATH, tools));
+      assert.ok(said.includes('linked worktree'), `${at}: ${said}`);
+    }
+  });
+
+  test('a program of a submodule or of a checkout with a separate git dir runs', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const PATH = cleanPath(t);
+    const source = repository(temp(t));
+    h.git(root, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'module');
+    const separate = temp(t);
+    h.git(separate, 'init', '-q', `--separate-git-dir=${path.join(temp(t), 'git')}`);
+    for (const at of [path.join(root, 'module'), separate]) {
+      program(path.join(at, 'tools'), path.basename(at));
+      assertRuns(root, withFirst(PATH, path.join(at, 'tools')), path.basename(at));
+    }
   });
 });
