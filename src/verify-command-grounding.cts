@@ -1238,7 +1238,7 @@ function harvestPriorVerifyCommands(options: HarvestOptions): HarvestResult {
     const seen = new Map<string, number>();
     const found: HarvestedCommand[] = [];
     for (const { plan: file, units } of read.plans) {
-      const completed = countMatchedSummaries([file], runSummaries) > 0;
+      const completed = countMatchedSummaries([file], runSummaries, phaseDirPath) > 0;
       const extracted = commandsIn(units);
       if (!extracted.complete) readErrors.push(`${candidate.dir}: ${overLimit(file)}`);
       for (const cmd of extracted.commands) {

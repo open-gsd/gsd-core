@@ -908,8 +908,9 @@ function computeDependsOnRewrites(
     // (instead of its full slugged id) silently stops resolving after the
     // rename.
     registerDependencyAlias(
-      extractCanonicalPlanId(rename.oldName),
-      extractCanonicalPlanId(rename.newName),
+      extractCanonicalPlanId(rename.oldName, oldDirPath),
+      // The new names belong to the phase of the target.
+      extractCanonicalPlanId(rename.newName, targetToken),
     );
   }
 

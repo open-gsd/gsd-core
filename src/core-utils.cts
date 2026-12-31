@@ -428,8 +428,10 @@ function timeAgo(date: Date): string {
  * Private to the core cluster — exported so core.cjs:searchPhaseInDir can
  * import it from this leaf without circular dependency, but NOT re-exported
  * from core.cjs's public `export =` block.
+ *
+ * `folder` is the path or the name of the folder that holds the file, or null for a caller that has none.
  */
-function extractCanonicalPlanId(filename: string): string {
+function extractCanonicalPlanId(filename: string, folder: string | null): string {
   const base = filename.replace(/-PLAN\.md$/i, '').replace(/-SUMMARY\.md$/i, '').replace(/\.md$/i, '');
   const parts = base.split('-').filter(Boolean);
   // #2043: a phase/plan token component is either a zero-padded number (≥2 digits)
@@ -444,17 +446,31 @@ function extractCanonicalPlanId(filename: string): string {
     `^(?:${phaseIdModule.PHASE_CONTINUATION_SEGMENT_SOURCE}[A-Z]?|\\d[A-Z])(?:\\.\\d+)*$`,
     'i',
   );
+  const inMilestone = folder ? milestonePlanId(parts, folder) : null;
+  if (inMilestone !== null) return inMilestone;
   const phaseIdx = parts.findIndex(p => tokenRe.test(p));
   if (phaseIdx >= 0 && phaseIdx + 1 < parts.length && planTokenRe.test(parts[phaseIdx + 1])) {
-    // #7879: a plan of a phase inside a milestone has a third segment, its plan number (`02-01-02`). Without it the id
-    // is the phase, so one `02-01-SUMMARY.md` finished every plan of the phase. The name alone does not tell this
-    // number from a slug word of digits, so it is read as the number when nothing follows it or when it starts with
-    // 0: `03-01-24-hour-cache` stays the plan 03-01.
-    const third = parts[phaseIdx + 2];
-    const milestonePlan = third !== undefined && planTokenRe.test(third) && (third.startsWith('0') || phaseIdx + 3 === parts.length);
-    return parts.slice(phaseIdx, phaseIdx + (milestonePlan ? 3 : 2)).join('-');
+    return `${parts[phaseIdx]}-${parts[phaseIdx + 1]}`;
   }
   return base;
+}
+
+/**
+ * #7879: the id of a plan of a phase inside a milestone (`02-01`), whose plan number is a third segment (`02-01-02`),
+ * or null for any other file. Read as the first two segments, its id is the phase, so one `02-01-SUMMARY.md` finished
+ * every plan of the phase. The name alone does not tell the plan number from a slug word of digits
+ * (`03-01-24-hour-cache` is the plan 03-01), so the folder of the file says which phase the name starts with.
+ */
+function milestonePlanId(parts: readonly string[], folder: string): string | null {
+  const token = phaseIdModule.extractPhaseToken(path.basename(folder));
+  const phase = phaseIdModule.stripProjectCodePrefix(token).split('-');
+  if (phase.length < 2 || !phase.every((segment) => /^\d+[A-Z]?(?:\.\d+)*$/i.test(segment))) return null;
+  const at = parts.findIndex((part) => /^\d/.test(part));
+  const plain = (segment: string): string => segment.replace(/^0+(?=\d)/, '').toUpperCase();
+  const number = parts[at + phase.length];
+  if (at < 0 || number === undefined || !/^\d{1,2}[A-Z]?(?:\.\d+)*$/i.test(number)) return null;
+  if (!phase.every((segment, i) => plain(segment) === plain(parts[at + i]))) return null;
+  return parts.slice(at, at + phase.length + 1).join('-');
 }
 
 /**
@@ -478,11 +494,11 @@ function extractCanonicalPlanId(filename: string): string {
  * The swap is applied to the basename only so a lowercase `plans/` dir prefix
  * isn't corrupted to `SUMMARYs/…`.
  */
-function countMatchedSummaries(planFiles: string[], summaryFiles: string[]): number {
+function countMatchedSummaries(planFiles: string[], summaryFiles: string[], folder: string | null): number {
   const summarySet = new Set(summaryFiles);
   let matched = 0;
   for (const plan of planFiles) {
-    if (summaryCandidates(plan).some((c) => summarySet.has(c))) matched++;
+    if (summaryCandidates(plan, folder).some((c) => summarySet.has(c))) matched++;
   }
   return matched;
 }
@@ -495,7 +511,7 @@ function countMatchedSummaries(planFiles: string[], summaryFiles: string[]): num
  * count and the list would let a plan be counted as matched while still
  * appearing in the unsummarized set, or vice versa).
  */
-function summaryCandidates(plan: string): string[] {
+function summaryCandidates(plan: string, folder: string | null): string[] {
   const slashIdx = plan.lastIndexOf('/');
   const dir = slashIdx >= 0 ? plan.slice(0, slashIdx + 1) : '';
   const base = (dir ? plan.slice(dir.length) : plan).replace(/\.md$/i, '');
@@ -534,7 +550,7 @@ function summaryCandidates(plan: string): string[] {
   // stem hit the set counted as matched, with no cardinality check against
   // how many plans shared that stem).
   const planStem = base.replace(/-PLAN$/i, '');
-  const canonicalId = extractCanonicalPlanId(base + '.md');
+  const canonicalId = extractCanonicalPlanId(base + '.md', folder);
   if (canonicalId !== planStem) candidates.push(dir + canonicalId + '-SUMMARY.md');
   return candidates;
 }
@@ -550,9 +566,9 @@ function summaryCandidates(plan: string): string[] {
  * `status: superseded` plans), so a deliberately-retired plan never appears
  * here and never blocks completion.
  */
-function findUnsummarizedPlans(planFiles: string[], summaryFiles: string[]): string[] {
+function findUnsummarizedPlans(planFiles: string[], summaryFiles: string[], folder: string | null): string[] {
   const summarySet = new Set(summaryFiles);
-  return planFiles.filter((plan) => !summaryCandidates(plan).some((c) => summarySet.has(c)));
+  return planFiles.filter((plan) => !summaryCandidates(plan, folder).some((c) => summarySet.has(c)));
 }
 
 /**
@@ -565,10 +581,10 @@ function findUnsummarizedPlans(planFiles: string[], summaryFiles: string[]): str
  * the nested or extended naming forms `summaryCandidates` already handles —
  * a divergence that produced false "orphan summary" warnings.
  */
-function findOrphanSummaries(planFiles: string[], summaryFiles: string[]): string[] {
+function findOrphanSummaries(planFiles: string[], summaryFiles: string[], folder: string | null): string[] {
   const claimed = new Set<string>();
   for (const plan of planFiles) {
-    for (const candidate of summaryCandidates(plan)) claimed.add(candidate);
+    for (const candidate of summaryCandidates(plan, folder)) claimed.add(candidate);
   }
   return summaryFiles.filter((s) => !claimed.has(s));
 }
@@ -579,8 +595,8 @@ function findOrphanSummaries(planFiles: string[], summaryFiles: string[]): strin
  * tick a row only for a summary that does — never by id prefix, which let a
  * leftover `47-1` summary survive because a live `47-10` plan starts with `47-1`.
  */
-function summaryPairsWithAnyPlan(planFiles: string[], summaryFile: string): boolean {
-  return planFiles.some((plan) => countMatchedSummaries([plan], [summaryFile]) > 0);
+function summaryPairsWithAnyPlan(planFiles: string[], summaryFile: string, folder: string | null): boolean {
+  return planFiles.some((plan) => countMatchedSummaries([plan], [summaryFile], folder) > 0);
 }
 
 /**

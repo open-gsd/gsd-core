@@ -1735,7 +1735,7 @@ function dropPlanRows(text: string, stems: ReadonlySet<string>): { text: string;
 function planFileStems(phaseDir: string): Set<string> {
   // `allPlanFiles` is every plan file the scan owner sees; a nested `plans/` entry keeps its basename. The id is the
   // canonical one the counts pair summaries by, so `01-01-setup-PLAN.md` is plan `01-01`.
-  return new Set(scanPhasePlans(phaseDir).allPlanFiles.map((file: string) => coreUtils.extractCanonicalPlanId(path.basename(file)).toLowerCase()));
+  return new Set(scanPhasePlans(phaseDir).allPlanFiles.map((file: string) => coreUtils.extractCanonicalPlanId(path.basename(file), phaseDir).toLowerCase()));
 }
 
 /**
@@ -1777,7 +1777,7 @@ function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): 
     const namedAnywhere = new Set(listedPlanRowStems(visible, prefix));
     const canonicalStem = new RegExp(`^${escapeRegex(prefix as string)}-${PHASE_NUMBER_TOKEN_SOURCE}$`, 'i');
     const filesWithoutRow = scanPhasePlans(phaseDir).planFiles
-      .map((file: string) => coreUtils.extractCanonicalPlanId(path.basename(file)).toLowerCase())
+      .map((file: string) => coreUtils.extractCanonicalPlanId(path.basename(file), phaseDir).toLowerCase())
       .filter((stem: string) => canonicalStem.test(stem) && !namedAnywhere.has(stem))
       .sort();
     if (filesWithoutRow.length > 0) {
@@ -2362,7 +2362,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       .filter(({ summaryFile, planId }) => planId !== ''
         // #7392: a blocked SUMMARY is counted nowhere above, so it ticks no row either.
         && planCompletion.completionSummaries.includes(summaryFile)
-        && coreUtils.summaryPairsWithAnyPlan(phaseInfo!.plans, summaryFile));
+        && coreUtils.summaryPairsWithAnyPlan(phaseInfo!.plans, summaryFile, phaseInfo!.directory));
     // #5483: a plan's row is ticked only in THIS phase's own scopes (its detail
     // section, then the rows under its checklist bullet, as `phase complete` does).
     // A scope that was located but holds no row ticks nothing, so a sibling phase's

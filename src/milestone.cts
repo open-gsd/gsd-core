@@ -461,10 +461,10 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
     const summaryPath = path.join(phaseDir, f);
     return !isSummaryFileBlocked(summaryPath) && !isSummaryFileHalted(summaryPath);
   });
-  const isFinished = (planFile: string): boolean => countMatchedSummaries([planFile], finishedSummaries) > 0;
+  const isFinished = (planFile: string): boolean => countMatchedSummaries([planFile], finishedSummaries, phaseDir) > 0;
   // The executor writes its SUMMARY before it asks; without one, the asking plan holds nothing.
   const askingPlanStopped =
-    countMatchedSummaries([currentRelative], phaseScan.summaryFiles) > 0 && !isFinished(currentRelative);
+    countMatchedSummaries([currentRelative], phaseScan.summaryFiles, phaseDir) > 0 && !isFinished(currentRelative);
 
   const parseFrontmatterReqIds = (content: string, sourcePath?: string): string[] => {
     const fm = extractFrontmatter(content, sourcePath);

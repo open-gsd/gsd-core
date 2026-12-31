@@ -724,7 +724,8 @@ function searchPhaseInDir(
     // its actual summary filename. Shared builder (also used by phase.cts's
     // cmdPhasePlanIndex) so the two can never disagree about which summary
     // belongs to which plan.
-    const summaryFileByPlanId = buildSummaryFileIndex(summaries, extractCanonicalPlanId);
+    const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseDir);
+    const summaryFileByPlanId = buildSummaryFileIndex(summaries, canonicalIdOf);
 
     // #2830: this primitive previously never parsed depends_on at all — see
     // src/plan-dependency-graph.cts's file header. Build the same
@@ -735,7 +736,7 @@ function searchPhaseInDir(
     const planIds = plans.map(p => p.replace('-PLAN.md', '').replace('PLAN.md', ''));
     const planIdByLower = new Map(planIds.map(id => [id.toLowerCase(), id]));
     const canonicalToPlanId = new Map(
-      plans.map((p, i) => [extractCanonicalPlanId(p).toLowerCase(), planIds[i]]),
+      plans.map((p, i) => [canonicalIdOf(p).toLowerCase(), planIds[i]]),
     );
 
     // #4628: raw depends_on per plan, so readiness can fail closed on a
@@ -744,10 +745,10 @@ function searchPhaseInDir(
     const rawDeps = plans.map((p) => parsePlanDependsOn(phaseDir, p));
     // #4628: completion evidence excludes status:blocked summaries (#3345) —
     // a failure record is not completion, matching cmdPhasePlanIndex's count.
-    const completionEvidence = buildSummaryFileIndex(countableSummaries, extractCanonicalPlanId);
+    const completionEvidence = buildSummaryFileIndex(countableSummaries, canonicalIdOf);
     const haltNodes = plans.map((p, i) => {
       const planId = planIds[i];
-      const canonical = extractCanonicalPlanId(p);
+      const canonical = canonicalIdOf(p);
       const summaryFile = summaryFileByPlanId.get(planId) ?? summaryFileByPlanId.get(canonical);
       const halted = summaryFile !== undefined && isSummaryFileHalted(path.join(phaseDir, summaryFile));
       const resolvedDependsOn = rawDeps[i]
