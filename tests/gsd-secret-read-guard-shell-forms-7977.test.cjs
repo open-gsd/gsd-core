@@ -279,6 +279,15 @@ const ROUND6_SUBSTITUTED = ['2>&1', '</dev/null', '2>x', 'nice -n 5', 'env -u X'
 );
 const ROUND6_WRITERS = ["{ echo a=.e; false && echo x; echo 'export b=${a}nv'; echo 'cat $b'; } | bash"];
 
+// Round 7: a variable gets a value from another variable, and a text uses it, wherever the assignment stands.
+const COPY = 'b=${a}nv';
+const COPIES = [`A=1 ${COPY}`, `if :; then ${COPY}; fi`, `while ${COPY}; do break; done`, `! ${COPY}`, `time ${COPY}`, `eval ${COPY}`,
+  `export -- ${COPY}`, `export A ${COPY}`, `command export ${COPY}`, `export "${COPY}"`, `2>x ${COPY}`, 'b[0]=${a}nv',
+  `case x in x) ${COPY};; esac`, `c=1 ${COPY}; cat $b`, `if ${COPY}; then cat $b; fi`, `export c=1 ${COPY}`, `declare -x ${COPY}`,
+  'b=""${a}nv', 'b=x${a}nv; cat ${b#x}'];
+const ROUND7_WRITERS = COPIES.map((text) => `{ echo a=.e; false && echo x; echo '${text}'; echo 'cat $b'; } | bash`);
+const ROUND7_SUBSTITUTED = [`A=$(true) ${INNER}`, `A=\${x} ${INNER}`];
+
 // The control of a row: the same command without a protected name.
 const withoutName = (command) => command.replaceAll('.env', 'README.md').replaceAll('env;', 'txt;').replaceAll('env)', 'txt)')
   .replaceAll('${a}nv', '${a}xt').replaceAll("a+=nv", 'a+=xt')
@@ -346,6 +355,8 @@ const USUAL = [
   `cat > a.md <<'EOF'\n${'The token `$(` opens a substitution in .env files.\n'.repeat(9)}EOF`,
   `bash x.sh # ${"'$(' ".repeat(9)}`,
   "{ echo 'cd .'; echo 'env A=$B make'; } | bash",
+  // Round 7: the variable that gets the value is not used.
+  ...['make A=$B', 'X=$(date)', 'echo a=$b'].map((text) => `{ echo 'cd .'; echo '${text}'; } | bash`),
   // Round 3.
   'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nRefs config/.env\nEOF\n)"',
   'git commit -m "ci: send 2>&1, keep .env"',
@@ -469,9 +480,10 @@ describe('#7977: a shell form that is not read with certainty', () => {
     });
   }
 
-  test('rounds 3 to 6: each command is refused with its code, and its control is permitted', () => {
+  test('rounds 3 to 7: each command is refused with its code, and its control is permitted', () => {
     for (const command of [...ROUND3_REFUSED, ...ROUND4_REFUSED, ...ROUND4_WRITERS, ...ROUND5_WRITERS, ...ROUND5_SUBSTITUTED,
-      ...ROUND5_HEREDOC, ...ROUND6_REFUSED, ...ROUND6_SUBSTITUTED, ...ROUND6_WRITERS]) {
+      ...ROUND5_HEREDOC, ...ROUND6_REFUSED, ...ROUND6_SUBSTITUTED, ...ROUND6_WRITERS,
+      ...ROUND7_WRITERS, ...ROUND7_SUBSTITUTED]) {
       assertBashBlocked(command, { code: OTHER_CODES.get(command) ?? UNREAD.code });
       assertBashAllowed(withoutName(command));
     }
@@ -507,8 +519,9 @@ describe('#7977: a shell form that is not read with certainty', () => {
         const { scan, reader, helper } = hookApi.workSpent();
         return scan + reader + helper;
       };
-      const one = work(500);
-      const two = work(1000);
+      // At these sizes the constant part of a bound on the work has no part in the ratio.
+      const one = work(1000);
+      const two = work(2000);
       assert.ok(two <= 2.2 * one + 100, `${two} at twice the size of ${one}`);
     }
   });
