@@ -77,9 +77,12 @@ function project(t, { sources = ['src/a.js', 'src/b.js'], summary = sources, con
   return { root, phase };
 }
 
-/** One call of the built CLI with `--json-errors`. */
-function cli(root, args, { input, env = {}, home } = {}) {
-  const result = runNode([TOOLS_PATH, '--json-errors', ...args], { cwd: root, env: envOf(root, env, home), input });
+const EXEC_PATH = path.join(path.dirname(TOOLS_PATH), 'gsd-exec.cjs');
+
+/** One call of the built CLI with `--json-errors`. `exec` calls it as `gsd_exec`, for a verb of that launcher. */
+function cli(root, args, { input, env = {}, home, exec = false } = {}) {
+  const entry = exec ? EXEC_PATH : TOOLS_PATH;
+  const result = runNode([entry, '--json-errors', ...args], { cwd: root, env: envOf(root, env, home), input });
   requireExited(result, args.join(' '));
   const failed = result.exitCode !== 0;
   const text = (failed ? result.stderr.trim().split('\n').pop() : result.stdout).trim();

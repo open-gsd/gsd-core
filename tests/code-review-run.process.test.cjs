@@ -155,7 +155,7 @@ function contribute(t, root, env, { id, inline = RULE, into = 'code-reviewer', p
     engines: { gsd: '>=1.13.0' }, runtimeCompat: { supported: ['*'], unsupported: [] }, skills: [], agents: [], hooks: [],
     config: {}, steps: [], gates: [], contributions: [{ point, into, fragment: { inline }, produces: [], consumes: [] }],
   }));
-  h.ok(root, ['capability', 'install', source, '--scope', 'project', '--yes', '--raw'], { env });
+  h.ok(root, ['capability', 'install', source, '--scope', 'project', '--yes', '--raw'], { env, exec: true });
 }
 
 describe('#7878: init.code-review --run gives the values of the reviewer and fixer prompts', () => {

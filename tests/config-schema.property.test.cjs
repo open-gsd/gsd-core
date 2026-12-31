@@ -1146,9 +1146,11 @@ describe('feat-3210: workflow and config contracts', () => {
       path.join(ROOT, 'gsd-core', 'workflows', 'code-review', 'steps', 'structural-pre-pass.md'),
       'utf8',
     );
+    // #7878: the verb of this call writes FALLOW.json. That the shipped block leaves the file is asked by running
+    // it: code-review-structural-findings.process.test.cjs (row 2) and structural-pre-pass-fence.process.test.cjs.
     assert.ok(
-      stepFile.includes('FALLOW.json'),
-      'structural-pre-pass.md step file must reference the FALLOW.json output artifact',
+      stepFile.includes('gsd_exec query review.structural-findings --run {run}'),
+      'structural-pre-pass.md step file must call the verb that writes FALLOW.json',
     );
   });
 

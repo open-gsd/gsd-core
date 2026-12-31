@@ -18,9 +18,10 @@ const startBlock = (args) => h.block('code-review.md', ['run start code-review']
 describe('code-review workflow: a failed parse of the arguments stops the start block in a real shell (#6237)', () => {
   test('#6237: arguments that cannot be parsed refuse with a visible error and start no run', { skip: h.BASH_SKIP }, (t) => {
     const { root } = h.project(t);
-    const result = h.shell(`${startBlock('2 --depth')}\necho REACHED`, root);
+    // The block is one call, so its own exit and error are what the workflow sees: `run start` gives no run id.
+    const result = h.shell(startBlock('2 --depth'), root);
     assert.notStrictEqual(result.exitCode, 0, result.stdout);
-    assert.ok(!result.stdout.includes('REACHED'), 'nothing after the start may run');
+    assert.strictEqual(result.stdout, '');
     assert.match(result.stderr, /--depth/);
     assert.strictEqual(h.exists(root, '.planning/runs'), false);
   });

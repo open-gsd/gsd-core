@@ -22,6 +22,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const runCli = require('./helpers/code-review-run-cli.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   buildFreshManifest,
@@ -712,7 +713,7 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
     ];
     if (flagAtoms.length === 0) continue;
 
-    test(`${workflow}.md forwards [${flagAtoms.join(', ')}] to its gsd_run query init.${workflow} invocation`, () => {
+    test(`${workflow}.md forwards [${flagAtoms.join(', ')}] to its gsd_run query init.${workflow} invocation`, (t) => {
       const workflowMdPath = path.join(ROOT, 'gsd-core', 'workflows', `${workflow}.md`);
       const content = fs.readFileSync(workflowMdPath, 'utf8');
 
@@ -726,6 +727,26 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
       const initLineRe = new RegExp(`^.*gsd_run query init\\.${workflow}\\b.*$`, 'mg');
       const initLineMatches = [...content.matchAll(initLineRe)];
       assert.ok(initLineMatches.length > 0, `${workflow}.md must contain a "gsd_run query init.${workflow}" invocation line`);
+
+      // #7878: with `--run` the verb reads the flags from the run record, so no line can carry them. The forwarding
+      // is then what the verb answers for a run that was started with the flag and for one that was not.
+      if (initLineMatches.every((match) => match[0].includes(' --run '))) {
+        const sectionsFor = (t2, args) => {
+          const { root } = runCli.project(t2);
+          const { run } = runCli.start(root, args, workflow);
+          return runCli.verb(root, `init.${workflow}`, run).section_manifest.included;
+        };
+        for (const atomFlag of flagAtoms) {
+          const gated = sections.filter((s) => s.when === `flag:${atomFlag}`).map((s) => s.id);
+          const without = sectionsFor(t, '2');
+          const withFlag = sectionsFor(t, `2 ${atomFlag}`);
+          for (const id of gated) {
+            assert.ok(withFlag.includes(id), `${workflow}: a run started with ${atomFlag} must include ${id}: ${withFlag}`);
+            assert.ok(!without.includes(id), `${workflow}: a run without ${atomFlag} must not include ${id}: ${without}`);
+          }
+        }
+        return;
+      }
 
       for (const atomFlag of flagAtoms) {
         const forwardedByAnyInvocation = initLineMatches.some((match) => {

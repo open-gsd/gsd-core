@@ -380,7 +380,8 @@ describe('#7878: the report files of a whole --auto run', () => {
     h.write(f.root, f.paths.fix, fixReport(0));
     const answer = f.loop('fix');
     assert.equal(answer.action, 'done');
-    assert.ok(answer.message.includes('No findings in fix scope'), answer.message);
+    // "No findings in fix scope" is the line of the first pass; a later pass names its iteration.
+    assert.ok(answer.message.includes('✓ No in-scope findings remain after iteration 2 (scope: critical_warning).'), answer.message);
   });
 });
 
