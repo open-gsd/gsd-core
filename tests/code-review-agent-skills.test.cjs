@@ -40,30 +40,33 @@ describe('agent_skills injection — review-family workflows (#991)', () => {
     test(`${file} queries + injects agent_skills for every ${agentType} spawn`, () => {
       const content = fs.readFileSync(path.join(WORKFLOWS_DIR, file), 'utf8');
 
-      // 1. Must query the project-configured skills for this agent type, using
-      //    the same `gsd_run query agent-skills <type>` idiom as the ~20
-      //    sibling workflows (plan-phase, execute-phase, secure-phase, ...).
+      // 1. Must get the project-configured skills for this agent type. The code
+      //    review workflows may take them from `init.code-review --run` (#7878),
+      //    whose value is checked in code-review-run.process.test.cjs; the
+      //    others use `gsd_run query agent-skills <type>`.
       const assignRe = new RegExp(
         '([A-Z][A-Z0-9_]*)=\\$\\(\\s*gsd_run query agent-skills ' + escapeRe(agentType) + '(?:\\s+\\$\\{GSD_WS:\\+--ws=\\$\\{GSD_WS##\\* \\}\\})?\\s*\\)',
       );
       const m = content.match(assignRe);
+      const field = `agent_skills_${agentType.replace('gsd-code-', '')}`;
+      const fromInit = file.startsWith('code-review') && content.includes('init.code-review');
       assert.ok(
-        m,
-        `${file}: missing \`VAR=$(gsd_run query agent-skills ${agentType})\` — configured agent_skills are never queried (#991)`,
+        m || fromInit,
+        `${file}: configured agent_skills for ${agentType} are never queried (#991)`,
       );
-      const varName = m[1];
 
-      // 2. The queried block must be interpolated into the spawn prompt for
-      //    EVERY spawn of this agent type. code-review-fix.md spawns the fixer
-      //    twice (initial + auto-iteration re-spawn); both must inject, or a
-      //    spawn runs under-equipped.
-      const interpolations = content.split('${' + varName + '}').length - 1;
+      // 2. The block must be interpolated into the spawn prompt for EVERY spawn
+      //    of this agent type. code-review-fix.md spawns the fixer twice
+      //    (initial + auto-iteration re-spawn); both must inject, or a spawn runs
+      //    under-equipped.
+      const names = m ? ['${' + m[1] + '}'] : [`{${field}}`, '${' + field.toUpperCase() + '}'];
+      const interpolations = names.reduce((sum, name) => sum + content.split(name).length - 1, 0);
       const spawnCount = (
         content.match(new RegExp('subagent_type=["\']' + escapeRe(agentType) + '["\']', 'g')) || []
       ).length;
       assert.ok(
         interpolations >= Math.max(1, spawnCount),
-        `${file}: \${${varName}} is interpolated ${interpolations}x but ${agentType} is spawned ${spawnCount}x — every spawn must inject the skills block (#991)`,
+        `${file}: ${names.join(' or ')} is interpolated ${interpolations}x but ${agentType} is spawned ${spawnCount}x — every spawn must inject the skills block (#991)`,
       );
     });
   }

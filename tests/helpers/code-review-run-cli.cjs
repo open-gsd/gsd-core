@@ -28,8 +28,8 @@ const GIT_ENV = {
   GIT_CONFIG_NOSYSTEM: '1',
 };
 
-const envOf = (cwd, override = {}) => isolatedEnv({
-  home: cwd,
+const envOf = (cwd, override = {}, home = cwd) => isolatedEnv({
+  home,
   override: { TOOLS: TOOLS_PATH, GSD_WORKSTREAM: '', GSD_PROJECT: '', ...GIT_ENV, ...override },
 });
 
@@ -81,8 +81,8 @@ function project(t, { sources = ['src/a.js', 'src/b.js'], summary = sources, con
 }
 
 /** One call of the built CLI with `--json-errors`. */
-function cli(root, args, { input, env = {} } = {}) {
-  const result = runNode([TOOLS_PATH, '--json-errors', ...args], { cwd: root, env: envOf(root, env), input });
+function cli(root, args, { input, env = {}, home } = {}) {
+  const result = runNode([TOOLS_PATH, '--json-errors', ...args], { cwd: root, env: envOf(root, env, home), input });
   requireExited(result, args.join(' '));
   const failed = result.exitCode !== 0;
   const text = (failed ? result.stderr.trim().split('\n').pop() : result.stdout).trim();

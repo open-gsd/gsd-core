@@ -48,6 +48,37 @@ describe('#7878: review.scope', () => {
     assert.ok(result.text.includes('not falling back to phase scope'), result.text);
   });
 
+  // #6152: the shapes of an entry of the list.
+  test('an absolute path, blanks around the commas and a path with a space are accepted (row 8)', (t) => {
+    const { root } = h.project(t, { sources: ['src/a.js', 'my dir/b.js'] });
+    const absolute = `${root.replace(/\\/g, '/')}/src/a.js`;
+    assert.deepEqual(scopeOf(root, `2 --files="${absolute}"`).files, [absolute]);
+    assert.deepEqual(scopeOf(root, '2 --files=" src/a.js , my dir/b.js "').files, ['my dir/b.js', 'src/a.js']);
+  });
+
+  test('a list entry shaped like a node option is a path, and a list with no file is an error (row 8)', (t) => {
+    const { root } = h.project(t);
+    h.write(root, 'planted.js', "require('node:fs').writeFileSync('pwned', 'ran');\n");
+    for (const list of ['--require=./planted.js', ',', 'src/nope.js']) {
+      const run = h.start(root, `2 --files="${list}"`).run;
+      const result = h.cli(root, ['query', 'review.scope', '--run', run]);
+      assert.equal(result.exitCode, 1, `${list}: ${result.text}`);
+      assert.ok(result.text.includes('not falling back to phase scope'), `${list}: ${result.text}`);
+    }
+    assert.ok(!h.exists(root, 'pwned'));
+  });
+
+  test('a missing file below a directory link that leads outside is outside, not missing (row 8)', (t) => {
+    if (process.platform === 'win32') return platformSkip(t, 'a directory link needs a privilege on Windows');
+    const { root } = h.project(t);
+    const outside = createTempDir('gsd-7878-outside-dir-');
+    t.after(() => cleanup(outside));
+    fs.symlinkSync(outside, path.join(root, 'link-dir'), 'dir');
+    const messages = messagesOf(scopeOf(root, '2 --files src/a.js,link-dir/missing.js'));
+    assert.ok(messages.includes('Error: File path outside repository, skipping: link-dir/missing.js'), messages);
+    assert.ok(!messages.includes('File not found, skipping: link-dir'), messages);
+  });
+
   test('the SUMMARY list, the files that git adds to it, and git alone (row 9)', (t) => {
     const both = h.project(t, { summary: ['src/a.js'] });
     const fromBoth = scopeOf(both.root, '2');
@@ -248,7 +279,7 @@ describe('#7878: review.scope, the names of a SUMMARY', () => {
       summaryText(['key-files:', '  created:', '    - ~/notes/kept.js', '    - ~/notes/gone.js'], [shaOf(root)]));
     h.commit(root, 'docs(02-01): summary');
     const run = h.start(root, '2').run;
-    const scope = h.ok(root, ['query', 'review.scope', '--run', run], { env: { HOME: home, USERPROFILE: home } }).json;
+    const scope = h.ok(root, ['query', 'review.scope', '--run', run], { home }).json;
     const slashed = scope.files.map((file) => file.replace(/\\/g, '/'));
     assert.ok(slashed.includes(`${home.replace(/\\/g, '/')}/notes/kept.js`), slashed.join());
     assert.ok(!slashed.some((file) => file.startsWith('~') || file.endsWith('gone.js')), slashed.join());
