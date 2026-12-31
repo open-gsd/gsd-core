@@ -500,7 +500,7 @@ export function phaseStartCommit(
     const normalizedPhaseDir = phaseDir.replace(/\\/g, '/');
     const pathspec = `${normalizedPhaseDir}/*-PLAN.md`;
     const r = git(
-      ['log', '--format=%H', '--diff-filter=A', '-1', '--', pathspec],
+      ['log', '--no-show-signature', '--format=%H', '--diff-filter=A', '-1', '--', pathspec],
       { cwd, timeout: 15_000 }
     );
     if (r.exitCode !== 0 || !r.stdout) return null;
@@ -765,7 +765,7 @@ export function commitPlanFiles(
     }
   }
   if (cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
-  const touched = stepGit(cwd, ['log', '-1', '--format=%H', '--', plan]);
+  const touched = stepGit(cwd, ['log', '--no-show-signature', '-1', '--format=%H', '--', plan]);
   if (touched.exitCode !== 0 || touched.stdout.trim() === '') {
     return failed('plan_commit_failed', `no commit holds the plan ${printableArg(plan)}`, touched.stderr);
   }
