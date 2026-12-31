@@ -37,6 +37,13 @@ function ok(cwd, args, options) {
   return result.json ?? result.text;
 }
 
+/** The text of a success, for a verb that prints a plain value: `5` is not read as a number. */
+function printed(cwd, args) {
+  const result = cli(cwd, args);
+  assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.text}`);
+  return result.text;
+}
+
 function refused(cwd, args, reason, options) {
   const result = cli(cwd, args, options);
   assert.notEqual(result.exitCode, 0, `${args.join(' ')}: ${result.text}`);
@@ -58,7 +65,7 @@ describe('run context: the dispatcher (#7877)', () => {
 
   test('each verb of the family', () => {
     const run = startText('mvp-phase', '5 --force').run;
-    assert.equal(ok(root, ['run', 'get', '--run', run, 'phase']), '5');
+    assert.equal(printed(root, ['run', 'get', '--run', run, 'phase']), '5');
     assert.deepEqual(ok(root, ['run', 'get', '--run', run]).values, { phase: '5', force: true, text: false });
     ok(root, ['run', 'set', '--run', run, '--key', 'user_story', '--stdin'], { input: 'As a user, I want x\n' });
     assert.equal(ok(root, ['run', 'get', '--run', run, 'user_story']), 'As a user, I want x');
@@ -115,7 +122,7 @@ describe('run context: the dispatcher (#7877)', () => {
       const linked = path.join(holder, 'wt');
       assert.equal(runGit(['worktree', 'add', linked, '-b', 'side'], { cwd: repo }).exitCode, 0);
       const run = ok(repo, ['run', 'start', 'edit-phase', '--', '5']).run;
-      assert.equal(ok(linked, ['run', 'get', '--run', run, 'phase']), '5');
+      assert.equal(printed(linked, ['run', 'get', '--run', run, 'phase']), '5');
       const planning = ok(linked, ['run', 'get', '--run', run, 'planning_root']);
       assert.ok(planning.endsWith('/wt/.planning'), planning);
     } finally {
@@ -133,6 +140,50 @@ describe('run context: the dispatcher (#7877)', () => {
       assert.deepEqual(fs.readdirSync(bare), []);
     } finally {
       cleanup(bare);
+    }
+  });
+
+  test('a folder name that is unsafe in a command is refused, and nothing is written', () => {
+    const roadmap = () => fs.readFileSync(path.join(root, '.planning', 'ROADMAP.md'), 'utf8');
+    const folders = () => fs.readdirSync(path.join(root, '.planning', 'phases'));
+    const config = path.join(root, '.planning', 'config.json');
+    const before = [roadmap(), folders()];
+    for (const character of ['`', "'", '"', '$', '\\', '\t', '\x7f']) {
+      fs.writeFileSync(config, JSON.stringify({ project_code: `A${character}B` }));
+      for (const args of [['scaffold', 'phase-dir', '--phase', '5', '--name', 'x'], ['query', 'phase.add', 'new'],
+        ['query', 'phase.insert', '5', 'new']]) {
+        const result = cli(root, args);
+        assert.notEqual(result.exitCode, 0, `${JSON.stringify(character)} ${args.join(' ')}`);
+        assert.ok(result.json.message.includes('project_code'), result.text);
+        assert.deepEqual([roadmap(), folders()], before, args.join(' '));
+      }
+    }
+    for (const code of ['A B', 'A.b']) {
+      fs.writeFileSync(config, JSON.stringify({ project_code: code }));
+      ok(root, ['query', 'phase.add', `with ${code}`]);
+      assert.ok(folders().some((name) => name.startsWith(`${code}-`)), folders().join(' '));
+    }
+  });
+
+  test('a custom phase id that is unsafe in a command is refused', () => {
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+    refused(root, ['query', 'phase.add', 'new', '--id', 'A"B'], 'usage');
+  });
+
+  test('a closed pipe on standard output ends without an error', () => {
+    const shim = path.join(root, 'closed-pipe.cjs');
+    fs.writeFileSync(shim, [
+      "const fs = require('node:fs');",
+      'const real = fs.writeSync;',
+      'fs.writeSync = (fd, ...rest) => {',
+      "  if (fd === 1) throw Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' });",
+      '  return real(fd, ...rest);',
+      '};',
+      '',
+    ].join('\n'));
+    for (const args of [['run', 'list'], ['run', 'list', '--pick', 'runs']]) {
+      const result = runNode(['--require', shim, TOOLS_PATH, ...args], { cwd: root, env: environment({}) });
+      assert.deepEqual([result.exitCode, result.stderr], [0, ''], args.join(' '));
     }
   });
 

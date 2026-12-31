@@ -6,12 +6,19 @@
 /** The single-token call-site expansion: `--ws=<name>` or nothing. */
 const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
 
+/** `--run {run}`: the run that the workflow started holds the workstream (#7877, ADR-7874 D3). */
+const RUN_FLAG_RE = /(?<!\S)--run \{run\}(?=\s|`|$)/;
+
+/** True when a fence of `fences` starts a run. */
+const startsRun = (fences) => fences.some((fence) => fence.lines.some((line) => /^\s*gsd_run run start /.test(line.text)));
+
 /**
  * The calls of `fences` (`[{ lines: [{ text, no }] }]`) that match `callRe`; comment lines are skipped.
  * With `perCall`, each `gsd_run` of a line is its own call; without it, a line is one call.
  */
 function gsdRunCalls(fences, callRe, { perCall = false } = {}) {
   const out = [];
+  const started = startsRun(fences);
   for (const fence of fences) {
     fence.lines.forEach((line, idx) => {
       if (/^\s*#/.test(line.text)) return;
@@ -28,6 +35,7 @@ function gsdRunCalls(fences, callRe, { perCall = false } = {}) {
           expected,
           viaFile,
           flagged: text.includes(expected),
+          run: started && RUN_FLAG_RE.test(text),
           assigned: fence.lines.some(sets),
           assignedBefore: fence.lines.slice(0, idx).some(sets),
         });
@@ -37,10 +45,14 @@ function gsdRunCalls(fences, callRe, { perCall = false } = {}) {
   return out;
 }
 
-/** Every call matching `callRe` that lacks the flag, or whose fence never assigns the variable. */
+/**
+ * Every call matching `callRe` that reaches no workstream: it has no `--run {run}` of a started run, and it lacks the
+ * flag, or its fence never assigns the variable.
+ */
 function unforwardedCalls(fences, callRe) {
   const bad = [];
   for (const call of gsdRunCalls(fences, callRe)) {
+    if (call.run) continue;
     if (!call.flagged) {
       bad.push(`line ${call.no}: call does not carry ${call.expected}: ${call.text.trim()}`);
     } else if (!call.assigned) {
@@ -50,4 +62,4 @@ function unforwardedCalls(fences, callRe) {
   return bad;
 }
 
-module.exports = { FLAG_EXPANSION, gsdRunCalls, unforwardedCalls };
+module.exports = { FLAG_EXPANSION, gsdRunCalls, startsRun, unforwardedCalls };

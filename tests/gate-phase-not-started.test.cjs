@@ -103,7 +103,31 @@ describe('check phase-not-started (#7877)', () => {
     }
   });
 
-  test('row 4: a phase that the roadmap does not hold is not started', () => {
+  // Phase 1 is shipped (its details are collapsed) and phase 30 is planned: the report lists neither.
+  for (const [milestone, id, folder] of [['shipped', '1', '01-old'], ['planned', '30', '30-later']]) {
+    test(`a phase of a ${milestone} milestone gets the status of its folder`, () => {
+      fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), ['# Roadmap', '',
+        '<details>', '<summary>v1.0 (shipped)</summary>', '', '### Phase 1: Old', '', '</details>', '',
+        '## Milestone v2.0: now', '', '### Phase 8: Name 8', '', '**Goal:** g', ''].join('\n'));
+      fs.writeFileSync(path.join(root, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
+      for (const disk of ['planned', 'partial', 'complete']) {
+        setDisk(folder, disk);
+        const got = gate(id);
+        assert.deepEqual([got.disk_status, got.status, got.block], [disk, EXPECTED[disk], true], disk);
+        assert.equal(gate(id, '--force').block, false, disk);
+      }
+    });
+  }
+
+  test('with a project code, each letter case finds the phase', () => {
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
+    setDisk('CK-08-eight', 'no_directory');
+    fs.mkdirSync(path.join(root, '.planning', 'phases', 'CK-08-eight'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.planning', 'phases', 'CK-08-eight', '08-01-PLAN.md'), '# x\n');
+    for (const phase of ['CK-08', 'ck-08', '8']) assert.equal(gate(phase).block, true, phase);
+  });
+
+  test('row 4: a phase without a folder is not started', () => {
     setDisk('08-eight', 'planned');
     const got = gate('99');
     assert.equal(got.status, 'not_started');
@@ -111,9 +135,10 @@ describe('check phase-not-started (#7877)', () => {
     assert.equal(got.disk_status, 'no_directory');
   });
 
-  test('without a roadmap the phase is not started', () => {
+  test('without a roadmap the answer is unreadable, exit status 69', () => {
     fs.unlinkSync(path.join(root, '.planning', 'ROADMAP.md'));
-    assert.equal(gate('8').status, 'not_started');
+    const result = runGsdTools(['check', 'phase-not-started', '8'], root);
+    assert.equal(result.exitCode, 69, result.output);
   });
 
   test('a roadmap that cannot be read is unreadable, exit status 69', () => {

@@ -361,6 +361,7 @@ tests/revision-remediation-binding.test.cjs	baseline (#6551)
 tests/roadmap-upgrade-bracket.test.cjs	baseline (#6551)
 tests/roadmap-upgrade.test.cjs	baseline (#6551)
 tests/roadmap.test.cjs	baseline (#6551)
+tests/run-context.test.cjs	#7877: run records are files; folder names, path separators and linked worktrees differ on Windows
 tests/run-tests-accounting.test.cjs	baseline (#6551)
 tests/run-tests-harness.test.cjs	baseline (#6551)
 tests/run-tests-temp-root.test.cjs	baseline (#6551)

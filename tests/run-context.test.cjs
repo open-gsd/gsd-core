@@ -158,7 +158,7 @@ describe('run context: the argument grammar (#7877)', () => {
   });
 
   test('property: text without a declared flag comes back with single spaces', () => {
-    const word = fc.stringOf(fc.constantFrom('a', 'Z', '7', '.', '$', '(', ')', '`', 'ü', ';', '|'), { minLength: 1, maxLength: 8 });
+    const word = fc.string({ unit: fc.constantFrom('a', 'Z', '7', '.', '$', '(', ')', '`', 'ü', ';', '|'), minLength: 1, maxLength: 8 });
     const space = fc.constantFrom(' ', '  ', '\n', '\t', ' \n ');
     fc.assert(fc.property(fc.array(fc.tuple(word, space), { minLength: 1, maxLength: 12 }), (pairs) => {
       const text = pairs.map(([w, s]) => w + s).join('');
@@ -474,5 +474,95 @@ describe('run context: derived values (#7877)', () => {
     const run = begin('add-phase', 'x');
     assert.equal(run.derived.phase_dir, '');
     assert.equal(run.derived.phase_padded, '');
+  });
+});
+
+describe('run context: after the first reviews (#7877)', () => {
+  let root;
+  let ctx;
+  let clock;
+  const start = (workflow, text) => startRun(ctx, { workflow, text, clock });
+  const config = (content) => fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(content));
+
+  beforeEach(() => {
+    root = createTempProject('gsd-run-review-');
+    writeRoadmap(root, ['5', '1', 'AUTH-1', 'DB-1']);
+    ctx = resolveProjectContext(root);
+    clock = makeFakeClock(START);
+  });
+  afterEach(() => cleanup(root));
+
+  test('a record is read only from a file with exactly its name', () => {
+    const first = value(start('edit-phase', '5'));
+    const renamed = first.run.toUpperCase();
+    fs.renameSync(recordPath(root, first.run), recordPath(root, renamed));
+    const again = start('edit-phase', `5 --run ${first.run}`);
+    assert.ok(!again.ok || (again.value.resumed === false && again.value.run !== first.run), JSON.stringify(again));
+  });
+
+  test('an ignore file with other content is written again', () => {
+    fs.mkdirSync(runsDir(root), { recursive: true });
+    const ignore = path.join(runsDir(root), '.gitignore');
+    fs.writeFileSync(ignore, '!*\n');
+    value(start('edit-phase', '5'));
+    assert.equal(fs.readFileSync(ignore, 'utf8'), '*\n');
+  });
+
+  test('a linked ignore file is replaced, and its target stays as it is', { skip: process.platform === 'win32' }, () => {
+    fs.mkdirSync(runsDir(root), { recursive: true });
+    const ignore = path.join(runsDir(root), '.gitignore');
+    const target = path.join(root, 'target.txt');
+    fs.writeFileSync(target, 'orig\n');
+    fs.symlinkSync(target, ignore);
+    value(start('edit-phase', '5'));
+    assert.equal(fs.readFileSync(target, 'utf8'), 'orig\n');
+    assert.equal(fs.lstatSync(ignore).isFile(), true);
+    assert.equal(fs.readFileSync(ignore, 'utf8'), '*\n');
+  });
+
+  test('a custom phase id stays whole in phase_padded', () => {
+    config({ phase_naming: 'custom', project_code: 'CK' });
+    for (const [typed, padded] of [['AUTH-1', 'AUTH-1'], ['1', '01'], ['CK-05', '05'], ['ck-5', '05']]) {
+      assert.equal(value(start('mvp-phase', typed)).derived.phase_padded, padded, typed);
+    }
+  });
+
+  test('custom phases with the same number are different phases', () => {
+    config({ phase_naming: 'custom' });
+    const first = value(start('edit-phase', 'AUTH-1'));
+    for (const other of ['DB-1', '1']) {
+      assert.equal(reasonOf(start('edit-phase', `${other} --run ${first.run}`)), 'resume_conflict', other);
+    }
+    const lost = start('edit-phase', 'DB-1 --run edit-phase-0123456789abcdef');
+    assert.equal(value(lost).resumed, false);
+  });
+
+  test('the spellings of one phase continue one run', () => {
+    config({ project_code: 'CK' });
+    const first = value(start('edit-phase', 'CK-05'));
+    for (const typed of ['ck-5', '05', '5', '005']) {
+      assert.equal(value(start('edit-phase', `${typed} --run ${first.run}`)).resumed, true, typed);
+    }
+  });
+
+  test('the resume command of a workstream run continues it in that workstream', () => {
+    const planning = path.join(root, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(planning, { recursive: true });
+    fs.copyFileSync(path.join(root, '.planning', 'ROADMAP.md'), path.join(planning, 'ROADMAP.md'));
+    const first = value(start('edit-phase', '5 --ws alpha'));
+    const command = first.derived.resume_command;
+    assert.ok(command.includes(' --ws alpha '), command);
+    const typed = command.slice(command.indexOf('--edit ') + '--edit '.length);
+    const again = value(start('edit-phase', typed));
+    assert.deepEqual([again.run, again.resumed, again.workstream], [first.run, true, 'alpha']);
+  });
+
+  test('--run in a description is text when no run id follows it', () => {
+    for (const workflow of ['add-backlog', 'add-phase', 'insert-phase']) {
+      for (const description of ['Add a --run option to the CLI', 'say --run', 'x --run=x y']) {
+        const got = parsed(workflow, workflow === 'insert-phase' ? `5 ${description}` : description);
+        assert.equal(got.values.description, description, `${workflow}: ${description}`);
+      }
+    }
   });
 });

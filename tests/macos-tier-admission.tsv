@@ -326,6 +326,7 @@ tests/roadmap-mode-field.test.cjs	baseline (#6551)
 tests/roadmap-parser.test.cjs	baseline (#6551)
 tests/roadmap-phase-fallback.test.cjs	baseline (#6551)
 tests/roadmap-upgrade-bracket.test.cjs	baseline (#6551)
+tests/run-context.test.cjs	#7877: run records are matched by exact file name, and the default macOS file system ignores letter case
 tests/run-tests-accounting.test.cjs	baseline (#6551)
 tests/run-tests-harness.test.cjs	baseline (#6551)
 tests/run-tests-temp-root.test.cjs	baseline (#6551)

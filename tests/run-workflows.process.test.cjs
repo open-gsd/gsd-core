@@ -221,9 +221,14 @@ describe('#7877: add-phase', () => {
 
   test('a --ws without a name, two names, or no description is refused before a record exists', (t) => {
     const p = project(t);
-    for (const typed of ['', '--ws foo', '""', 'new thing --ws', 'new thing --ws= x', 'new thing --ws -x', '--ws foo --ws bar x']) {
+    for (const [typed, reason] of [
+      ['', /<description> is missing/], ['--ws foo', /<description> is missing/], ['""', /<description> is missing/],
+      ['new thing --ws', /--ws needs a value/], ['new thing --ws= x', /--ws needs a value/],
+      ['new thing --ws -x', /invalid workstream name/], ['--ws foo --ws bar x', /--ws is given more than one time/],
+    ]) {
       const res = launch(startFence('add-phase', typed), p.dir);
       assert.notEqual(res.exitCode, 0, typed);
+      assert.match(res.stderr, reason, typed);
     }
     assert.deepEqual([...records(p.planning), ...records(p.foo)], []);
   });
@@ -327,7 +332,7 @@ describe('#7877: insert-phase', () => {
       const p = project(t);
       for (const [typed, ws, after, description] of [
         ['--insert 5 some description', null, '5', 'some description'],
-        ['--insert 5 "some description"', null, '5', '"some description"'],
+        ['--insert 5 "some description"', null, '5', 'some description'],
         ['--ws foo "5" Fix it', 'foo', '5', 'Fix it'],
         ["--insert --ws foo '5' Fix it", 'foo', '5', 'Fix it'],
         ['--insert 5 Fix it --ws foo', 'foo', '5', 'Fix it'],
@@ -342,14 +347,21 @@ describe('#7877: insert-phase', () => {
 
   test('a missing after-phase or description, a flag as after-phase, or an unknown after-phase stops', (t) => {
     const p = project(t);
-    for (const typed of ['--insert', '', '--insert 2', '--insert --sibling', '--insert 2    ', '--insert -x 2 Fix it', '--insert --froce 2 Fix']) {
+    for (const [typed, reason] of [
+      ['--insert', /<after-phase> is missing/], ['', /<after-phase> is missing/], ['--insert --sibling', /<after-phase> is missing/],
+      ['--insert 2', /<description> is missing/], ['--insert 2    ', /<description> is missing/],
+      ['--insert -x 2 Fix it', /not a phase: "-x"/], ['--insert --froce 2 Fix', /unknown flag --froce/],
+    ]) {
       const res = launch(startFence('insert-phase', typed), p.dir);
       assert.notEqual(res.exitCode, 0, typed);
+      assert.match(res.stderr, reason, typed);
     }
     assert.deepEqual(records(p.planning), []);
     const run = start('insert-phase', '--insert 99 Fix it', p.dir);
     const before = scopes(p);
-    assert.notEqual(launch(block('insert-phase', 'phase.insert', { run: run.run }), p.dir).exitCode, 0);
+    const unknown = launch(block('insert-phase', 'phase.insert', { run: run.run }), p.dir);
+    assert.notEqual(unknown.exitCode, 0);
+    assert.match(unknown.stderr, /Phase 99 not found/);
     assert.deepEqual(scopes(p), before);
   });
 
@@ -449,6 +461,38 @@ describe('#7877: remove-phase', () => {
     assert.ok(committedFiles(p.dir).includes('.planning/unrelated.md'));
   });
 
+  test('two folders answer to one number after the removal: the commit names the removed phase', (t) => {
+    const p = project(t);
+    // foo holds 02-b, 03-c and 03-d: after the removal of 2, two folders answer to phase 2.
+    cleanup(path.join(p.foo, 'phases', '01-a'));
+    fs.mkdirSync(path.join(p.foo, 'phases', '03-d'));
+    fs.writeFileSync(path.join(p.foo, 'phases', '03-d', '.gitkeep'), '');
+    ok('git init -q && git add -A && git commit -qm base', p.dir);
+    removePhase(p.dir, '--ws foo 2', { name: 'b' });
+    const files = committedFiles(p.dir);
+    assert.ok(files.length > 0 && files.every((f) => f.startsWith('.planning/workstreams/foo/')), files.join(' '));
+    assert.equal(ok('git log -1 --format=%s', p.dir), 'chore: remove phase 2 (b)');
+  });
+
+  test('a changed file of another workstream stays out of the --ws foo commit', (t) => {
+    const p = project(t);
+    const bar = path.join(p.planning, 'workstreams', 'bar');
+    seed(bar);
+    ok('git init -q && git add -A && git commit -qm base', p.dir);
+    fs.appendFileSync(path.join(bar, 'STATE.md'), 'x\n');
+    removePhase(p.dir, '--ws foo 3');
+    const files = committedFiles(p.dir);
+    assert.ok(files.length > 0 && files.every((f) => f.startsWith('.planning/workstreams/foo/')), files.join(' '));
+    assert.match(ok('git status --porcelain', p.dir), /workstreams\/bar\/STATE\.md/);
+  });
+
+  test('a phase with the title "--json output" is removed, and the commit holds that title', (t) => {
+    const p = project(t);
+    ok('git init -q && git add -A && git commit -qm base', p.dir);
+    removePhase(p.dir, '3', { name: '--json output' });
+    assert.equal(ok('git log -1 --format=%s', p.dir), 'chore: remove phase 3 (--json output)');
+  });
+
   for (const [interpreter, skip] of SHELLS) {
     test(`the name of the removed phase reaches the commit message as text (${interpreter})`, { skip }, (t) => {
       const p = project(t);
@@ -466,10 +510,16 @@ describe('#7877: remove-phase', () => {
         assert.equal(start('remove-phase', typed, p.dir, { interpreter }).values.phase, phase, typed);
       }
       const before = records(p.planning);
-      for (const typed of ['', '--ws foo', '3 --ws', '3 --ws=', '#5', '5,', '5: do it', '5$(touch pwned)', '5`touch pwned`',
-        '5;touch pwned', '../3', '--force 3']) {
+      for (const [typed, reason] of [
+        ['', '<phase> is missing'], ['--ws foo', '<phase> is missing'], ['3 --ws', '--ws needs a value'],
+        ['3 --ws=', '--ws needs a value'], ['#5', 'not a phase: "#5"'], ['5,', 'not a phase: "5,"'],
+        ['5: do it', 'not a phase: "5:"'], ['5$(touch pwned)', 'not a phase: "5$(touch"'],
+        ['5`touch pwned`', 'not a phase: "5`touch"'], ['5;touch pwned', 'not a phase: "5;touch"'],
+        ['../3', 'not a phase: "../3"'], ['--force 3', 'unknown flag --force'],
+      ]) {
         const res = launch(startFence('remove-phase', typed), p.dir, { interpreter });
         assert.notEqual(res.exitCode, 0, typed);
+        assert.ok(res.stderr.includes(reason), `${typed}: ${res.stderr}`);
       }
       assert.deepEqual(records(p.planning), before);
       assert.ok(!fs.existsSync(path.join(p.dir, 'pwned')));
