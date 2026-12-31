@@ -94,7 +94,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-ui-review` | [COMMANDS.md#gsd-ui-review](../COMMANDS.md#gsd-ui-review) | Reference | n/a | — |
 | `/gsd-ultraplan-phase` | [COMMANDS.md#gsd-ultraplan-phase](../COMMANDS.md#gsd-ultraplan-phase) | Reference | n/a | — |
 | `/gsd-undo` | [COMMANDS.md#gsd-undo](../COMMANDS.md#gsd-undo) | Reference | 3/3 | — |
-| `/gsd-update` | [COMMANDS.md#gsd-update](../COMMANDS.md#gsd-update) | Reference | 5/5 | — |
+| `/gsd-update` | [COMMANDS.md#gsd-update](../COMMANDS.md#gsd-update) | Reference | 9/9 | — |
 | `/gsd-validate-phase` | [COMMANDS.md#gsd-validate-phase](../COMMANDS.md#gsd-validate-phase) | Reference | n/a | — |
 | `/gsd-verify-work` | [COMMANDS.md#gsd-verify-work](../COMMANDS.md#gsd-verify-work) | Reference | 1/1 | — |
 | `/gsd-workspace` | [COMMANDS.md#gsd-workspace](../COMMANDS.md#gsd-workspace) | Reference | 3/3 | — |

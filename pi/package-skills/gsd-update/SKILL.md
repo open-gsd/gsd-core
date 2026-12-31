@@ -31,7 +31,7 @@ This command routes to the update workflow, which handles:
 </execution_context>
 
 <flags>
-- **`--sync`**: Synchronize managed GSD skills across runtime roots so multi-runtime users stay aligned after an update. Runs the `sync-skills` workflow (`--from`, `--to`, `--dry-run`, and `--apply` flags are supported).
+- **`--sync`**: Check the managed GSD skills of one runtime with the `sync-skills` workflow (`--from`, `--to`, `--dry-run` and `--apply`). `--to` must name the same runtime as `--from`. A sync between runtimes is refused (#3025), so use the installer for a different runtime.
 - **`--reapply`**: Reapply local modifications after a GSD update. Uses a three-way comparison (pristine baseline, user-modified backup, and newly installed version) to merge user customizations back. Runs the `reapply-patches` workflow.
   - **`--interactive[=exceptions|all]`** (with `--reapply` only): Display each user edit next to the stock text with a recommended disposition. Wait for a keep, retire, or rewrite decision per edit. `all` shows every edit. `exceptions` (bare `--interactive`) shows only edits that upstream adopted, partly adopted, reworded around, or orphaned, and keeps the rest. Without this flag, `--reapply` behaves as before.
 - **`--next`** (alias **`--rc`**): Target the `@next` release-candidate dist-tag instead of `@latest` to install or refresh a release candidate (for example, `1.4.0-rc.1`). Scope and runtime detection, changelog preview, custom-file backup, and cache clearing still apply. Omitting this flag continues to target `@latest`.
