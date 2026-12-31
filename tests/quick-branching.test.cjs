@@ -160,4 +160,33 @@ describe('quick workflow: branching support', () => {
     assert.equal(current(project), 'quick/01-prev-task');
     assert.equal(gitIn(project, ['branch', '--list', 'quick/unverified']), '');
   });
+
+  // #7888: git.base_branch is read as the name of a branch only.
+  for (const [kind, configured] of [
+    ['an option', (marker) => `--upload-pack=touch ${marker}`],
+    ['a refspec', () => 'trunk:refs/heads/other'],
+  ]) {
+    test(`row 30: a base branch that is ${kind} is refused, and git changes nothing`, (t) => {
+      const project = branchFixture(t);
+      const marker = path.join(project.home, 'ran').split(path.sep).join('/');
+      writeConfig(project, { git: { base_branch: configured(marker) } });
+      const before = gitIn(project, ['for-each-ref', '--format=%(refname) %(objectname)']);
+      refused(project, 'quick/refused', 'base_branch_unverified');
+      assert.equal(fs.existsSync(marker), false);
+      assert.equal(gitIn(project, ['for-each-ref', '--format=%(refname) %(objectname)']), before);
+      assert.equal(current(project), 'quick/01-prev-task');
+    });
+  }
+
+  test('row 30: the fetch of a plain base branch updates origin/<base>, and the new branch starts there', (t) => {
+    const project = branchFixture(t);
+    const other = path.join(project.home, 'other');
+    gitIn(project, ['clone', '-q', path.join(project.home, 'origin.git'), other]);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'newer'], other);
+    gitIn(project, ['push', '-q', 'origin', 'trunk'], other);
+    const tip = gitIn(project, ['rev-parse', 'HEAD'], other);
+    ok(project, 'quick/newer');
+    assert.equal(head(project, 'origin/trunk'), tip);
+    assert.equal(head(project), tip);
+  });
 });
