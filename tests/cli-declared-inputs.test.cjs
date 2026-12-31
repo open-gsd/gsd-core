@@ -15,6 +15,7 @@ const { runNode, runGit, requireExited } = require('./helpers/process-seam.cjs')
 const { entryFor } = require('./helpers/launcher-entry.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { start } = require('./helpers/execute-run.cjs');
 const { buildManifest: manifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 
 const surface = () => require('../gsd-core/bin/lib/cli-surface.cjs');
@@ -188,7 +189,9 @@ describe('#6053 needs (rows 21-23)', () => {
     const flags = [];
     let words = [];
     for (const member of picks) {
-      const values = VALUES[`${entry.verb}:${member}`];
+      // A run that no record holds is refused before the other inputs, so each call gets a run of its own:
+      // `run end` removes its record.
+      const values = member === 'run' && picks.project ? [start(picks.project, '01').run] : VALUES[`${entry.verb}:${member}`];
       const positional = /^<([1-9])>$/.exec(member);
       if (positional) {
         const given = values ?? Array(Number(positional[1])).fill('1');
@@ -221,7 +224,7 @@ describe('#6053 needs (rows 21-23)', () => {
     writeInputs(project);
     const wrong = [];
     const run = (entry, picks) => {
-      const args = callWith(entry, picks);
+      const args = callWith(entry, Object.assign([...picks], { project: project.dir }));
       const r = cli(project, args);
       return { r, said: `${args.join(' ')}: exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(0, 160)}` };
     };
