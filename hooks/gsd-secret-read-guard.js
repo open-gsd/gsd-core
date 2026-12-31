@@ -14693,6 +14693,8 @@ const KEEPS_TEXT_RE = /(?:^|[;&|\n])[ \t]*(?:git (?:commit|tag)|gh (?:pr|issue) 
 const RENAMES_RE = /\([ \t]*\)[ \t\n]*\{|\b(?:alias|function)\b/;
 // How far before a substitution its command is looked for.
 const BEFORE_SPAN = 256;
+// Each substitution is searched and read to its end, so this bounds how many times a character is read.
+const MAX_SPAN_DEPTH = 8;
 
 // A command that runs the text it is given, looked for in the command without quotes and backslashes.
 const COMMAND_READER_RE = new RegExp(String.raw`(?:^|[^\w.-])(?:${SHELL_NAME}|eval)(?![\w.-])|\$\{?SHELL\b|(?:^|[^\w.-])(?:source|\.)[ \t]+(?:<\(|\/dev\/)`);
@@ -14710,14 +14712,18 @@ function readSubstitutions(command) {
   let end = 0;
   const spans = [];
   let backquote = false;
+  const open = []; // the ends of the substitutions around the next one
   for (const found of command.matchAll(/\$\(|`/g)) {
     const from = found.index + found[0].length;
     if (found[0] === '`') {
       backquote = !backquote;
       if (!backquote) continue;
     }
+    while (open.length > 0 && open[open.length - 1] <= found.index) open.pop();
+    if (open.length >= MAX_SPAN_DEPTH) throw SCAN_BUDGET_SPENT;
     const close = found[0] === '`' ? command.indexOf('`', from) : findParenClose(command, from);
     const to = close < 0 ? command.length : close;
+    open.push(to);
     // Each body is charged as it is found, so the search for the next end stops with the budget.
     chargeReader(to - from);
     spans.push([from, to]);

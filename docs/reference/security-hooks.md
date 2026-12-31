@@ -96,7 +96,7 @@ The guard also refuses a command that gives a command reader the text of two or 
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
 
-In a substitution, a text of a here-string or heredoc is also judged alone. It is refused when the whole text is a protected name. When the output of the substitution is run, it is refused when it reads a protected file as a script. The output is run when the substitution starts a command. It is also run when the line has a command reader, unless `git commit`, `git tag` or `gh` holds the substitution.
+In a substitution, a text of a here-string or heredoc is also judged alone. It is refused when the whole text is a protected name. When the output of the substitution is run, it is refused when it reads a protected file as a script. The output is run when the substitution starts a command. It is also run when the line has a command reader, unless `git commit`, `git tag` or `gh` holds the substitution. The guard reads at most 8 substitutions inside one another. A command with more is refused with `command-too-complex`. A `$(` without its `)` counts as one of these.
 
 To continue, write the command in the plain form. Use one command for each step, with plain words, redirects and quotes.
 
