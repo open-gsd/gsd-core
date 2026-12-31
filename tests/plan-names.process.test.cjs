@@ -86,8 +86,21 @@ const PHASES = [
     ['05-02-PLAN.md', 'CK-05-02', '05-02-SUMMARY.md'],
     ['plans/PLAN-03-n.md', 'CK-05-03', 'plans/SUMMARY-03-n.md'],
   ]],
+  // ADR-612 bracket convention: `PRJ.02` of the folder is the milestone, `05` the phase, however the phase is typed.
+  // The fourth value is the resolved phase.
+  ...['5', 'PRJ.02-05'].map((typed) => ['PRJ.02-05-login', typed,
+    [['05-01-PLAN.md', '05-01', '05-01-SUMMARY.md'], ['05-02-PLAN.md', '05-02', '05-02-SUMMARY.md']], '05']),
 ];
 
+/** Makes `p` a project of the bracket convention. */
+function useBrackets(p) {
+  fs.writeFileSync(path.join(p.planning, 'config.json'), JSON.stringify({ project_code: 'PRJ', phase_id_convention: 'bracket' }));
+  fs.writeFileSync(path.join(p.planning, 'ROADMAP.md'), '# Roadmap\n\n## Milestone v2.0: x\n\n### Phase [PRJ.02] 05: login\n**Goal:** g\n');
+  fs.writeFileSync(path.join(p.planning, 'STATE.md'), '---\nmilestone: v2.0\n---\n# State\n');
+}
+
+/** A resolved phase, as `planPhaseAt` of the locator gives it for a folder. */
+const at = (dir, number) => ({ dir, number });
 const idOf = (file) => (file.startsWith('plans/') ? file : file.replace(/-PLAN\.md$/, ''));
 const summaryOfFile = (file) => file.replace('PLAN', 'SUMMARY');
 
@@ -115,20 +128,23 @@ const indexed = (p, typed, extra = []) => ok(p.dir, ['phase-plan-index', typed, 
 const finish = (p, files) => writeFiles(p.phaseDir, files.map(summaryOfFile), '# Summary\n');
 
 describe('#7879: the names of a plan', () => {
-  for (const [folder, typed, plans] of PHASES) {
+  for (const [folder, typed, plans, resolved = typed] of PHASES) {
     const files = plans.map(([file]) => file);
     const label = `phase ${typed} in ${folder} with ${files[0]}`;
 
     test(`${label}: id, unit, SUMMARY file and file name part`, () => {
       for (const [file, unit, summary] of plans) {
         const id = idOf(file);
-        assert.deepStrictEqual(planNames(folder, typed, file, files), { id, unit, summary, file: id.replace('/', '+') }, file);
+        assert.deepStrictEqual(planNames(at(folder, resolved), file, files), { id, unit, summary, file: id.replace('/', '+') }, file);
       }
     });
 
     test(`${label}: the run takes the plans, dispatches that unit, and each SUMMARY counts for its plan alone`, (t) => {
-      const p = started(t, files, folder, typed);
+      const made = phase(t, files, folder, resolved);
+      if (resolved !== typed) useBrackets(made);
+      const p = { ...made, run: start(made.dir, typed).run };
       assert.strictEqual(indexed(p, typed, ['--run', p.run]).length, files.length);
+      ok(p.dir, ['init', 'execute-phase', typed, '--run', p.run]);
       const [[file, unit, summary]] = plans;
       assert.strictEqual(ok(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', idOf(file)]).unit, unit);
       fs.writeFileSync(path.join(p.phaseDir, summary), '# Summary\n');
@@ -139,14 +155,14 @@ describe('#7879: the names of a plan', () => {
   test('a name without a plan number at its place has no unit', () => {
     const refused = ['setup-PLAN.md', 'PLAN.md', 'my-setup-PLAN.md', '05-setup-PLAN.md', 'setup-v2-PLAN.md', 'foo-1-PLAN.md',
       'PLAN-01-a.md-PLAN.md', '05-2fa-PLAN.md'];
-    for (const file of refused) assert.strictEqual(planNames('05-x', '5', file, [file]).unit, null, file);
-    assert.strictEqual(planNames('02-01-x', '2-01', '02-01-PLAN.md', ['02-01-PLAN.md']).unit, null);
+    for (const file of refused) assert.strictEqual(planNames(at('05-x', '5'), file, [file]).unit, null, file);
+    assert.strictEqual(planNames(at('02-01-x', '2-01'), '02-01-PLAN.md', ['02-01-PLAN.md']).unit, null);
   });
 
   test('a name that starts with the plan number alone is taken', () => {
     for (const [folder, typed, file, unit] of [['05-x', '5', '01-PLAN.md', '05-01'], ['05-x', '5', '01-slug-PLAN.md', '05-01'],
       ['05-x', '5', '05-PLAN.md', '05-05'], ['02-01-x', '2-01', '01-PLAN.md', '02-01-01']]) {
-      assert.strictEqual(planNames(folder, typed, file, [file]).unit, unit, file);
+      assert.strictEqual(planNames(at(folder, typed), file, [file]).unit, unit, file);
     }
   });
 
@@ -154,7 +170,7 @@ describe('#7879: the names of a plan', () => {
     const word = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._-]{0,8}$/);
     const planFile = fc.tuple(fc.boolean(), word).map(([nested, name]) => (nested ? `plans/PLAN-1-${name}.md` : `PLAN-1-${name}.md-PLAN.md`));
     fc.assert(fc.property(planFile, planFile, (a, b) => {
-      const [first, second] = [planNames('05-x', '5', a, [a, b]), planNames('05-x', '5', b, [a, b])];
+      const [first, second] = [planNames(at('05-x', '5'), a, [a, b]), planNames(at('05-x', '5'), b, [a, b])];
       assert.strictEqual(first.file === second.file, first.id === second.id);
     }));
   });
@@ -168,16 +184,20 @@ describe('#7879: a plan set that a run takes', () => {
     ['AUTH-01-x', 'AUTH-01', ['AUTH-01-']], ['PRJ-03-x', 'PRJ-03', ['PRJ-03-', '03-']], ['CK-05-x', 'CK-05', ['CK-05-', '05-']],
     ['05-10-tests', '5', ['05-', '5-']], ['03-24-hour-cache', '3', ['03-']], ['05-2-1-migration', '5', ['05-']],
     ['02-01-10-tests', '2-01', ['02-01-']], ['05-80-20-cleanup', '5', ['05-']], ['05-24-7-support', '5', ['05-']],
+    ['PRJ.02-05-login', '05', ['05-', '5-']],
   ];
-  const planSet = fc.constantFrom(...FOLDERS).chain((folder) => fc.tuple(fc.constant(folder), fc.uniqueArray(
-    fc.tuple(fc.constantFrom('flat', 'nested', 'named'), fc.constantFrom('', ...folder[2]),
+  /** [folder, the live plan files, the plan files with `status: superseded`] */
+  const planSet = fc.constantFrom(...FOLDERS).chain((folder) => {
+    const planFile = fc.tuple(fc.constantFrom('flat', 'nested', 'named'), fc.constantFrom('', ...folder[2]),
       fc.constantFrom('1', '01', '02', '100', '1A', '1.1'), fc.constantFrom('', '-a', '-setup', '-plan', '-2024', '_b', '.b'))
       .map(([layout, prefix, number, slug]) => {
         if (layout === 'flat') return `${prefix}${number}${slug}-PLAN.md`;
         return layout === 'nested' ? `plans/PLAN-${number}${slug}.md` : `plans/myplan-PLAN-${number}.md`;
-      }),
-    { minLength: 1, maxLength: 4, selector: (file) => file.toLowerCase() },
-  )));
+      });
+    return fc.uniqueArray(fc.tuple(planFile, fc.boolean()), { minLength: 1, maxLength: 4, selector: ([file]) => file.toLowerCase() })
+      .map((entries) => [folder, entries.filter(([, retired], i) => i === 0 || !retired).map(([file]) => file),
+        entries.filter(([, retired], i) => i > 0 && retired).map(([file]) => file)]);
+  });
   const matches = (unit, commitUnit) => new RegExp(planSubjectPattern(unit)).test(`feat(${commitUnit}): work`);
   const open = (dir) => {
     const scan = scanPhasePlans(dir);
@@ -189,17 +209,20 @@ describe('#7879: a plan set that a run takes', () => {
     t.after(() => cleanup(root));
     let made = 0;
     let taken = 0;
-    const write = (folder, files) => {
+    let runs = 0;
+    const write = (folder, files, retired) => {
       const dir = path.join(root, String(++made), folder);
       fs.mkdirSync(dir, { recursive: true });
       writeFiles(dir, files);
+      writeFiles(dir, retired, '---\nstatus: superseded\n---\n# Plan\n');
       return dir;
     };
-    fc.assert(fc.property(planSet, planSet, ([[folder, typed], files], [[otherFolder, otherTyped], otherFiles]) => {
-      const dir = write(folder, files);
-      if (planNameRefusal(dir, typed) !== null) return;
+    fc.assert(fc.property(planSet, planSet, ([[folder, typed], files, retired], [[otherFolder, otherTyped], otherFiles]) => {
+      const dir = write(folder, files, retired);
+      runs += 1;
+      if (planNameRefusal(at(dir, typed)) !== null) return;
       taken += 1;
-      const names = files.map((file) => planNames(dir, typed, file, files));
+      const names = files.map((file) => planNames(at(dir, typed), file, files));
       for (const [i, one] of names.entries()) {
         const summary = path.join(dir, one.summary);
         fs.writeFileSync(summary, '# Summary\n');
@@ -213,12 +236,13 @@ describe('#7879: a plan set that a run takes', () => {
         }
         if (typed.replace(/^0/, '') === otherTyped.replace(/^0/, '')) continue;
         for (const file of otherFiles) {
-          const { unit } = planNames(otherFolder, otherTyped, file, otherFiles);
+          const { unit } = planNames(at(otherFolder, otherTyped), file, otherFiles);
           if (unit !== null) assert.ok(!matches(one.unit, unit), `${one.unit} of ${folder} matches ${unit} of ${otherFolder}`);
         }
       }
     }));
-    assert.ok(taken > 0, 'no generated set was taken');
+    // Without accepted sets the property would hold nothing.
+    assert.ok(taken * 4 >= runs, `only ${taken} of ${runs} generated sets were taken`);
   });
 });
 
@@ -250,15 +274,28 @@ describe('#7879: two open plans with one commit unit or one SUMMARY', () => {
       assert.notStrictEqual(result.exitCode, 0, result.stdout);
       assert.match(result.stderr, /Rename the open plan "05-01-PLAN\.md"/, args.join(' '));
       assert.match(result.stderr, /05-01-a-PLAN\.md/, args.join(' '));
+      // The commits under the shared unit can be the work of the open plan.
+      assert.match(result.stderr, /write its SUMMARY under the new name, or do the work again/, args.join(' '));
     }
+  });
+
+  test('a superseded plan does not count: its number and its SUMMARY name stay free for the plan that replaces it', (t) => {
+    const p = started(t, ['07-01-PLAN.md'], '07-x');
+    writeFiles(p.phaseDir, ['07-01-old-PLAN.md'], '---\nstatus: superseded\n---\n# Plan\n');
+    assert.strictEqual(indexed(p, '7', ['--run', p.run]).length, 1);
+    const sent = ok(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', '07-01']);
+    assert.deepStrictEqual([sent.unit, sent.summary_file], ['07-01', '07-01-SUMMARY.md']);
   });
 
   test('a finished plan with the unit of an open one is named, with its hidden characters escaped', (t) => {
     const finished = '05-01-\u202e-PLAN.md';
     const open = '05-01-b';
-    const p = started(t, [`${open}-PLAN.md`, finished]);
-    finish(p, [finished]);
+    const p = started(t, [`${open}-PLAN.md`]);
     ok(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', open]);
+    writeFiles(p.phaseDir, [finished]);
+    finish(p, [finished]);
+    const refused = cli(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', open]);
+    assert.ok(refused.stderr.includes('05-01-\\u202e') && !refused.stderr.includes('\u202e'), refused.stderr);
     commit(p.dir, 'feat(05-01): work');
     for (const verb of ['safe-resume', 'plan-completion']) {
       const answer = ok(p.dir, ['check', verb, '--run', p.run, '--plan', open]);
@@ -329,6 +366,10 @@ describe('#7879: the number that a rename message proposes', () => {
     ['05-x', ['setup-PLAN.md'], ['05-02-PLAN.md'], '05-03-PLAN.md'],
     ['02-01-x', ['PLAN.md'], ['02-01-01-PLAN.md'], '02-01-02-PLAN.md'],
     ['02-01-x', ['setup-PLAN.md'], ['02-01-04-PLAN.md'], '02-01-05-PLAN.md'],
+    // The proposed number is one that no plan file has, also at the limit of the numbers that are counted on from.
+    ['05-x', ['05-9998-PLAN.md', 'PLAN.md'], [], '05-9999-PLAN.md'],
+    ['05-x', ['05-9999-PLAN.md', 'PLAN.md'], [], '05-10000-PLAN.md'],
+    ['05-x', ['05-9999-PLAN.md', '05-10000-PLAN.md', 'PLAN.md'], [], '05-10001-PLAN.md'],
     // A number too long to be a plan number is not counted.
     ['05-x', ['05-99999999999999999999999-PLAN.md', 'PLAN.md'], [], '05-01-PLAN.md'],
   ];
@@ -367,7 +408,7 @@ describe('#7879: the cost of the name check', () => {
       writeFiles(dir, Array.from({ length: count }, (_, i) => `05-${i + 1}-PLAN.md`));
       const candidates = t.mock.method(coreUtils, 'summaryCandidates');
       const pairings = t.mock.method(coreUtils, 'findUnsummarizedPlans');
-      assert.strictEqual(planNameRefusal(dir, '5'), null);
+      assert.strictEqual(planNameRefusal(at(dir, '5')), null);
       assert.strictEqual(candidates.mock.callCount(), count);
       assert.ok(pairings.mock.callCount() <= 2, `${pairings.mock.callCount()} pairing calls`);
     });
@@ -387,10 +428,28 @@ describe('#7879: the commit unit of a recorded worker', () => {
     assert.ok(JSON.stringify(status).includes('"unit":"05-01"'), JSON.stringify(status));
   });
 
-  test('worker-record refuses a unit that nobody filled in', (t) => {
-    const p = phase(t, ['05-01-PLAN.md']);
-    assert.notStrictEqual(record(p, '{unit}').exitCode, 0);
-  });
+  for (const unit of ['{unit}', 'null', 'undefined', '', '--all-branches', '.*']) {
+    test(`worker-record refuses the unit "${unit}" and writes no record`, (t) => {
+      const p = phase(t, ['05-01-PLAN.md']);
+      assert.notStrictEqual(record(p, unit).exitCode, 0);
+      assert.ok(!fs.existsSync(`${path.join(p.dir, 'wt')}.worker.json`));
+    });
+  }
+
+  // The record is a file beside the worktree, so what it says is checked again when it is read.
+  for (const unit of ['--all-branches', ['a'], '.*', '{unit}', 'null', '']) {
+    test(`worker-status reads a record with the unit ${JSON.stringify(unit)} as unreadable`, (t) => {
+      const p = phase(t, ['05-01-PLAN.md']);
+      const worktree = path.join(p.dir, 'wt');
+      fs.writeFileSync(`${worktree}.worker.json`, JSON.stringify({ agentId: 'wt', pid: process.pid, plan: '01', unit,
+        worktreePath: worktree, summaryPath: path.join(p.phaseDir, '05-01-SUMMARY.md'), logFile: '', startedAt: '2026-01-01T00:00:00Z',
+        state: 'running', exitCode: null, note: '', completedAt: null }));
+      for (const where of [['--path', worktree], ['--root', p.dir]]) {
+        const [worker] = ok(p.dir, ['worktree.worker-status', ...where]).workers;
+        assert.deepStrictEqual([worker.state, worker.needsReconciliation, worker.unit], ['unreadable', true, undefined], where[0]);
+      }
+    });
+  }
 
   test('evaluation-scope refuses a unit that is no unit, and never answers with no commits', (t) => {
     const p = started(t, ['05-01-PLAN.md']);
@@ -418,7 +477,7 @@ describe('#7879: the file name part in the shell blocks', () => {
       const script = path.join(p.dir, 'name.sh');
       fs.writeFileSync(script, ['WAVE_WORKTREE_MANIFEST=m', `plan_id='${plan}'`, line, `printf %s "$${name}"`].join('\n'));
       const result = runHook(script, [], { interpreter: 'bash', cwd: p.dir });
-      assert.strictEqual(result.stdout, `m.${planNames('05-x', '5', plan, [plan]).file}.deletions`, line);
+      assert.strictEqual(result.stdout, `m.${planNames(at('05-x', '5'), plan, [plan]).file}.deletions`, line);
     }
   });
 });
