@@ -77,12 +77,16 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       const argv = splitLines(fs.readFileSync(out, 'utf8'));
       ghBase = argv[argv.indexOf('--base') + 1];
     }
-    // The folder of each `git -C <folder>` call, with `/` separators.
-    const gitFolders = (fs.existsSync(trace) ? splitLines(fs.readFileSync(trace, 'utf8')).filter(Boolean) : [])
+    // The folder (with `/` separators) and the subcommand of each `git -C <folder>` call.
+    const gitCalls = (fs.existsSync(trace) ? splitLines(fs.readFileSync(trace, 'utf8')).filter(Boolean) : [])
       .map((line) => JSON.parse(line))
       .filter((event) => event.event === 'start' && event.argv.includes('-C'))
-      .map((event) => event.argv[event.argv.indexOf('-C') + 1].replaceAll('\\', '/'));
-    return { prBase: base, ghBase, gitFolders, stderr: res.stderr };
+      .map((event) => {
+        let at = event.argv.indexOf('-C') + 2;
+        while (event.argv[at] === '-c') at += 2;
+        return { folder: event.argv[event.argv.indexOf('-C') + 1].replaceAll('\\', '/'), subcommand: event.argv[at] };
+      });
+    return { prBase: base, ghBase, gitCalls, stderr: res.stderr };
   } finally {
     cleanup(dir);
     cleanup(traceDir);
@@ -115,9 +119,11 @@ describe('#5972: gh receives the bare base branch, derived once from the target'
     ];
     for (const [repoRel, prepare] of kinds) {
       const r = run({ target: 'main', repoRel, prepare, control: true });
-      const callsIn = (name) => r.gitFolders.filter((folder) => folder.endsWith(`/${name}`));
+      const callsIn = (name) => r.gitCalls.filter((call) => call.folder.endsWith(`/${name}`)).map((call) => call.subcommand);
       assert.ok(callsIn('sub').length > 0, `${repoRel}: the record holds the calls in the repository of its own`);
-      assert.deepEqual(callsIn(repoRel), [], repoRel);
+      // With a `.git` folder that holds HEAD, the check itself asks git. No other call reaches a refused folder.
+      const permitted = repoRel === 'parent/invalid' ? ['rev-parse'] : [];
+      assert.deepEqual(callsIn(repoRel).filter((subcommand) => !permitted.includes(subcommand)), [], repoRel);
       assert.match(r.stderr, new RegExp(`Refusing .*${repoRel}`));
       assert.equal(r.ghBase, 'main', repoRel);
     }

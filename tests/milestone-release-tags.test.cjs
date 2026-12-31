@@ -499,15 +499,16 @@ describe('release tags: a listed folder must be a repository of its own (#8113)'
   });
 
   // The config loader replaces the written list by the detected one when a child folder is a repository.
-  test('a written plain folder beside a child repository is not_a_git_repo, and config.json is not rewritten', (t) => {
+  test('a written plain folder beside a child repository is repo_not_configured, and config.json is not rewritten', (t) => {
     const { root } = makeProject(t, ['plain'], { init: false });
     initRepo(root);
     folders.makePlainFolder(root, 'plain');
     initRepo(path.join(root, 'api'));
     const configPath = path.join(root, '.planning', 'config.json');
     const before = fs.readFileSync(configPath);
-    const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'plain', tag: 'v2' }]);
-    assert.equal(res.repos.plain.reason, 'not_a_git_repo');
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'plain', tag: 'v2' }]);
+    assert.equal(res.repos.plain.reason, 'repo_not_configured');
+    assert.equal(tagExists(root, 'v2'), false);
     assert.deepEqual(fs.readFileSync(configPath), before);
   });
 
