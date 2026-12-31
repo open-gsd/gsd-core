@@ -296,17 +296,19 @@ describe('#7879 review disposition reads and writes only in a phase folder of th
     skipped(runVerb(side, at), side);
   });
 
-  test('a custom phase id names the review file and the record', (t) => {
+  // The file names of a custom id carry the `padded_phase` of init (#7878): `01` for AUTH-1.
+  test('the values of a run name the review and the record of a custom phase id', (t) => {
     const side = copy(t);
     fs.writeFileSync(path.join(side.dir, '.planning', 'config.json'), '{"commit_docs":false,"phase_naming":"custom"}');
+    fs.writeFileSync(path.join(side.dir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase AUTH-1: x\n**Goal:** g\n');
     const phaseDir = path.join(side.dir, '.planning', 'phases', 'AUTH-1-x');
     fs.mkdirSync(phaseDir);
-    fs.writeFileSync(path.join(phaseDir, 'AUTH-1-REVIEW.md'), FIRST);
-    const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', phaseDir, '--phase-number', 'AUTH-1'], {
-      cwd: side.dir, env: clockEnv(side.dir, at),
-    });
+    fs.writeFileSync(path.join(phaseDir, '01-REVIEW.md'), FIRST);
+    const tools = (...args) => runNode([TOOLS_PATH, ...args], { cwd: side.dir, env: clockEnv(side.dir, at) });
+    const { run } = JSON.parse(tools('run', 'start', 'execute-phase', '--', 'AUTH-1').stdout);
+    const res = tools('review', 'disposition', '--phase-dir', '@run:phase_dir', '--phase-number', '@run:phase_file_prefix', '--run', run);
     assert.equal(res.exitCode, 0, res.stderr);
-    assert.ok(fs.existsSync(path.join(phaseDir, 'AUTH-1-REVIEW-DISPOSITION.md')), res.stdout);
+    assert.ok(fs.existsSync(path.join(phaseDir, '01-REVIEW-DISPOSITION.md')), res.stdout);
   });
 
   test('a phase number with control characters is printed escaped', (t) => {
