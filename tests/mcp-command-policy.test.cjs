@@ -106,8 +106,8 @@ describe('each string setting is classified as run or not run', () => {
   ];
 
   /**
-   * Not run as a command, but a workflow or an agent puts the value into a shell line. Issue #7976 corrects these
-   * lines.
+   * Not run as a command, but a workflow or an agent puts the value into a shell line. Since #7976 GSD refuses a
+   * value that is not safe there, or the line reads the value into a shell variable.
    */
   const IN_A_SHELL_LINE = words(`
     git.base_branch git.milestone_branch_template git.phase_branch_template git.quick_branch_template
