@@ -490,7 +490,7 @@
       },
       "required": [],
       "needs": [],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1627,7 +1627,7 @@
           "<1>"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1647,7 +1647,7 @@
           "plan"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -1661,7 +1661,7 @@
           "<1>"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -3385,7 +3385,7 @@
           "quick-id"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -3428,7 +3428,7 @@
           "eligible"
         ]
       ],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "interleavedPositionals": true
     },
     {
@@ -3636,7 +3636,7 @@
           "run"
         ]
       ],
-      "workstreamScoped": false
+      "workstreamScoped": true
     },
     {
       "verb": "quick-tasks-migrate",

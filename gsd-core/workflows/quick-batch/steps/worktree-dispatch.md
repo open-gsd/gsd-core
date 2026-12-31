@@ -1,6 +1,6 @@
 **Step 6: Worktree create + executor dispatch**
 
-From the caller: `run`, `item_count`, `batch_id`, `capacity`, `quick_batches_dir`. The manifest also comes from the caller.
+From the caller: `run`, `item_count`, `batch_id`, `capacity`, `quick_batches_dir`, `RUNTIME`. The manifest also comes from the caller.
 
 This is the batch's MUTATING wave — worktree create/executor dispatch/merge
 are the operations `isolation == "none"` caps to concurrency 1 (row 6),
@@ -45,7 +45,7 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
 
    **Crash-window guard (mirrors `planner-wave.md`'s PLAN.md-existence
    check one layer earlier — #3677):** `quick-batch resume`'s `eligible` is
-   purely status/dependency-derived; it does NOT know an item already
+   purely status/dependency-derived. It does NOT know an item already
    finished executing. The coordinator can crash after this step returns and before
    Step 7 merges (the executor committed and wrote `SUMMARY.md`). Such a crash leaves
    `BATCH.json` at `pending` with no STATE.md row yet (that row is written

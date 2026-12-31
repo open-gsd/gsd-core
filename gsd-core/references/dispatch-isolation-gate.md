@@ -227,6 +227,6 @@ Wave fan-out sites (`execute-phase`) implement both models — see
 ## Base divergence
 
 Any site that ends up with `ISOLATION != none` must also run the `worktree.base-check`
-auto-degrade before dispatch (#683, #1369, #1941), or the agent's `worktree_branch_check` guard
+auto-degrade before dispatch (#683, #1369, #1941). If not, the agent's `worktree_branch_check` guard
 halts on a stale fork base. `check dispatch-gate` does this for `quick.md` and quick-batch, and
 `execute-phase` does it too.
