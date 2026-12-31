@@ -101,7 +101,8 @@ describe('#7879: the text of every shell block of execute-phase', () => {
   });
 });
 
-describe('#6520: the record, mark and read blocks of the wave state', { skip: skipUnless('bash', 'node') }, () => {
+// Covered: the wave state lives in the run record. Not covered: the one-call form of the compound gate blocks (#7881).
+describe('#6520: the record, mark and read blocks of the wave state',{ skip: skipUnless('bash', 'node') }, () => {
   test('the mark and read blocks of execute-phase are each one plain gsd_run call', () => {
     const found = waveSnippets();
     assert.ok(found.some((s) => s.body.includes('--mark-merge')), 'a mark block');
