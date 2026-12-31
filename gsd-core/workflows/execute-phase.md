@@ -200,10 +200,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # REQUIRED: prevents stale auto-chain from previous --auto runs
 if [[ ! "$GSD_ARGS" =~ --auto ]]; then
-  gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }} || true
+  gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 fi
 MVP_FLAG_ARG=""
 if [[ "$GSD_ARGS" =~ (^|[[:space:]])--mvp([[:space:]]|$) ]]; then MVP_FLAG_ARG="--cli-flag"; fi
@@ -225,7 +224,7 @@ SUMMARY_PATH="{phase_dir}/{plan_padded}-SUMMARY.md"
 # letter-suffixed phase number (#4619, #4748), reachable from THIS branch only, bounded to
 # the latest reachable tag (milestone marker). One `<sha> <subject>` line per commit, newest first.
 PHASE_NUMBER="{phase_number}"
-PLAN_COMMITS=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --commits-only --milestone-bound --max-commits 30 --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && PLAN_SCOPE_RC=0 || PLAN_SCOPE_RC=$?
+PLAN_COMMITS=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --commits-only --milestone-bound --max-commits 30 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && PLAN_SCOPE_RC=0 || PLAN_SCOPE_RC=$?
 # Exit 69 (UNAVAILABLE) = "could not look": empty is then NOT "no commits". Fail closed (#5170).
 if [ "$PLAN_SCOPE_RC" -ne 0 ]; then echo "SAFE-RESUME GATE: could not resolve the plan's commits (evaluation-scope exit ${PLAN_SCOPE_RC}); not dispatching an executor on an unknown resume state." >&2; exit 1; fi
 PLAN_COMMITS=$(printf '%s' "$PLAN_COMMITS" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{process.stdout.write(JSON.parse(s).commits.map(c=>c.sha.slice(0,10)+' '+c.subject).join('\n'))}catch{}})")
@@ -242,7 +241,7 @@ Offer these recovery options:
 ```bash
 : "${GSD_WS?}"
 if [ "$TDD_MODE" = "true" ]; then
-  IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding)
+  IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding) || exit
   if [ "$IS_BEHAVIOR_ADDING" = "true" ]; then
     # #5164: the same resolver, scope and milestone bound as safe_resume_gate — anchored,
     # zero-pad tolerant (#4003, #4619, #4748), this branch only. A padded literal grep
@@ -252,14 +251,13 @@ if [ "$TDD_MODE" = "true" ]; then
     # has a nested twin (#5181). Not widened to ordinary source. Trade-offs, the Rust gap:
     # references/tdd.md § Create first test file.
 
-    RED_COMMIT=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-${PLAN_ID}" --commits-only --milestone-bound --max-commits 1 --raw ${GSD_WS:+--ws=${GSD_WS##* }} --pathspec ":(icase)*.test.*" --pathspec ":(icase)*.spec.*" --pathspec ":(icase)tests/" --pathspec ":(icase)*/tests/*" --pathspec ":(icase)__tests__/" --pathspec ":(icase)*/__tests__/*" --pathspec ":(icase)*_test.go" --pathspec ":(icase)test_*.py" --pathspec ":(glob,icase)**/test_*.py" --pathspec ":(icase)*_test.py" --pathspec ":(icase)*_test.exs" --pathspec ":(icase)*_spec.rb" --pathspec ":(icase)*_test.rb" 2>/dev/null) && RED_SCOPE_RC=0 || RED_SCOPE_RC=$?
+    RED_COMMIT=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-${PLAN_ID}" --commits-only --milestone-bound --max-commits 1 --raw ${GSD_WS:+--ws=${GSD_WS##* }} --pathspec ":(icase)*.test.*" --pathspec ":(icase)*.spec.*" --pathspec ":(icase)tests/" --pathspec ":(icase)*/tests/*" --pathspec ":(icase)__tests__/" --pathspec ":(icase)*/__tests__/*" --pathspec ":(icase)*_test.go" --pathspec ":(icase)test_*.py" --pathspec ":(glob,icase)**/test_*.py" --pathspec ":(icase)*_test.py" --pathspec ":(icase)*_test.exs" --pathspec ":(icase)*_spec.rb" --pathspec ":(icase)*_test.rb") && RED_SCOPE_RC=0 || RED_SCOPE_RC=$?
     # Exit 69 (UNAVAILABLE) = the scope could not be resolved: that is not "missing RED commit" (#5170).
     if [ "$RED_SCOPE_RC" -ne 0 ]; then echo "TDD GATE UNAVAILABLE: could not resolve the plan's commits for ${PLAN_ID}/${TASK_ID} (evaluation-scope exit ${RED_SCOPE_RC})"; exit 1; fi
     RED_COMMIT=$(printf '%s' "$RED_COMMIT" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const c=JSON.parse(s).commits;process.stdout.write(c.length?c[0].sha.slice(0,10)+' '+c[0].subject:'')}catch{}})")
     if [ -z "$RED_COMMIT" ]; then
-      gsd_run query state.update last_gate_trip "${PLAN_ID}/${TASK_ID}" ${GSD_WS:+--ws=${GSD_WS##* }} || true
       echo "TDD GATE TRIPPED: missing RED commit for ${PLAN_ID}/${TASK_ID}"
-      exit 1
+      gsd_run query state.update last_gate_trip "${PLAN_ID}/${TASK_ID}" ${GSD_WS:+--ws=${GSD_WS##* }}; exit 1
     fi
   fi
 fi
@@ -308,9 +306,7 @@ Fork the new phase branch off `origin/HEAD` (the project's default branch), not 
 
 ```bash
 : "${GSD_WS?}"
-DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null \
-  || git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' \
-  || echo main)
+DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 
 if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
   git switch "$BRANCH_NAME" || { echo "ERROR: Could not switch to existing branch '$BRANCH_NAME'." >&2; exit 1; }
@@ -435,10 +431,12 @@ Report:
 ```bash
 : "${GSD_WS?}"
 PHASE_NUMBER="{phase_number}"
-PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name)
+ROADMAP_PHASE=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}") || exit
+if [[ "$ROADMAP_PHASE" == @file:* ]]; then ROADMAP_PHASE=$(cat "${ROADMAP_PHASE#@file:}"); fi
+PHASE_NAME=$(printf '%s' "$ROADMAP_PHASE" | jq -r '.phase_name // empty') || exit
 PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick plan_count) || exit
 [[ "$PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE_NUMBER} not found" >&2; exit 1; }
-[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name)
+[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name) || exit
 gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
 ```
 This records the active phase and plan counts in STATE.md.
@@ -470,8 +468,11 @@ when the orchestrator legitimately runs from a feature worktree.
 
 ```bash
 # gsd:guard=orchestrator-cwd-drift
-[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] && ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null) && [ -n "$ORCHESTRATOR_WT" ] || {
+[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || {
   echo "FATAL: execute_waves entry is not inside a git worktree (#48)." >&2; exit 1; }
+ORCHESTRATOR_WT=$(gsd_run query project-context --raw) || exit
+[ -n "$ORCHESTRATOR_WT" ] || {
+  echo "FATAL: execute_waves entry resolved no worktree root (#48)." >&2; exit 1; }
 ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 if printf '%s' "$ORCH_BRANCH" | grep -Eq '^((worktree-)?agent-|worktree-wf_)'; then
   echo "FATAL: orchestrator cwd is inside an agent worktree (branch '$ORCH_BRANCH', root '$ORCHESTRATOR_WT') — refusing to execute waves (#48). A prior isolation=\"worktree\" dispatch drifted the cwd; re-run from the orchestrator's own worktree." >&2
@@ -789,7 +790,8 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    ```bash
    : "${GSD_WS?}"
    plan_id='{plan_id}'  # the id shape above
-   plan_json=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans | jq -c --arg id "$plan_id" '.[] | select(.id == $id)')
+   plans=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || exit
+   plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
    [ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
    PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
    DECLARED="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
@@ -1330,7 +1332,7 @@ GL_ENABLED=$(gsd_run query config-get features.global_learnings --default false 
    failure must NOT block phase completion — report the failure and continue.
 2. Copy the phase artifact to the global store:
 ```bash
-gsd_run query learnings.copy 2>/dev/null || echo "⚠ Learnings copy failed — continuing"
+gsd_run query learnings.copy || echo "⚠ Learnings copy failed — continuing" >&2
 ```
 Copy failure must NOT block phase completion.
 </step>
@@ -1362,8 +1364,8 @@ done
 if [ ${#CLOSED[@]} -gt 0 ]; then
   ADDED=(); REMOVED=()
   for f in "${CLOSED[@]}"; do ADDED+=("$COMPLETED_DIR/$f"); REMOVED+=("$PENDING_DIR/$f"); done
-  gsd_run query commit "docs(phase-${PHASE_NUMBER}): close ${#CLOSED[@]} resolved todo(s)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${ADDED[@]}" "{state_path}" --files-removed "${REMOVED[@]}" || true
   echo "◆ Closed ${#CLOSED[@]} todo(s) for Phase ${PHASE_NUMBER}:"; printf '  ✓ %s\n' "${CLOSED[@]}"
+  gsd_run query commit "docs(phase-${PHASE_NUMBER}): close ${#CLOSED[@]} resolved todo(s)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${ADDED[@]}" "{state_path}" --files-removed "${REMOVED[@]}"
 fi
 ```
 

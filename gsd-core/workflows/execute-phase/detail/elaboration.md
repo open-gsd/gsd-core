@@ -109,8 +109,9 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    ERROR_LOG=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-errors.XXXXXX")
    echo "CANDIDATE_SUMMARY=$CANDIDATE_SUMMARY ERROR_LOG=$ERROR_LOG"
    TASK_PROMPT=$(cat "$TASK_PROMPT_FILE")
-   echo "$TASK_PROMPT" | gsd_exec run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG"
-   EXIT_CODE=$?
+   EXIT_CODE=0
+   echo "$TASK_PROMPT" | gsd_exec run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG" || EXIT_CODE=$?
+   [ "$EXIT_CODE" -eq 0 ] || { echo "cross-AI command exit ${EXIT_CODE}; the step goes on to the evaluation" >&2; cat "$ERROR_LOG" >&2; }
    ```
    The printed paths name the two files the next step reads.
 

@@ -26,14 +26,14 @@ fi
 # gsd-handoff:end regression-files-read
 # Resolve test command: configured command > Makefile > language sniff
 : "${GSD_WS?}"
-REG_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+REG_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ -z "$REG_TEST_CMD" ]; then
   if [ -f "Makefile" ] && grep -q "^test:" Makefile; then
     REG_TEST_CMD="make test"
   elif [ -f "Justfile" ] || [ -f "justfile" ]; then
     REG_TEST_CMD="just test"
   elif [ -f "package.json" ]; then
-    REG_TEST_CMD=$(gsd_run query resolve-package-manager test --cwd . 2>/dev/null || echo "npm test")
+    REG_TEST_CMD=$(gsd_run query resolve-package-manager test --cwd .) || exit
     [ -n "$REG_TEST_CMD" ] || REG_TEST_CMD="npm test"
   elif [ -f "Cargo.toml" ]; then
     REG_TEST_CMD="cargo test"
@@ -54,8 +54,8 @@ if [ -z "$REG_TEST_CMD" ]; then
 fi
 # #1857: normalize to a one-shot form (defeat vitest/jest watch mode) and bound
 # with a timeout so a watch-mode runner cannot hang the gate indefinitely.
-REG_TEST_CMD=$(gsd_run query normalize-test-command "$REG_TEST_CMD" --cwd . 2>/dev/null || echo "$REG_TEST_CMD")
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "600")
+REG_TEST_CMD=$(gsd_run query normalize-test-command "$REG_TEST_CMD" --cwd .) || exit
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 gsd_exec run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$REG_TEST_CMD" 2>&1
 REG_TEST_EXIT=$?
 if [ "$REG_TEST_EXIT" -eq 124 ]; then

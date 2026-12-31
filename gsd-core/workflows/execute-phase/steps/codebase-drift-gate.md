@@ -15,9 +15,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # skip JSON below. Exit 69 (UNAVAILABLE, #5170) is the verb saying "could not look": its payload is
 # already on stdout and is kept as the verdict; the fallback is applied only when the verb printed
 # nothing, so the two JSON documents are never concatenated.
-DRIFT=$(gsd_run verify codebase-drift ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && DRIFT_EXIT=0 || DRIFT_EXIT=$?
+DRIFT=$(gsd_run verify codebase-drift ${GSD_WS:+--ws=${GSD_WS##* }}) && DRIFT_EXIT=0 || DRIFT_EXIT=$?
 if [ -z "$DRIFT" ]; then DRIFT='{"skipped":true,"reason":"sdk-failed"}'; fi
-if [ "$DRIFT_EXIT" -ne 0 ]; then echo "Warning: codebase-drift check could not look (exit ${DRIFT_EXIT})" >&2; fi
+if [ "$DRIFT_EXIT" -ne 0 ]; then echo "Warning: codebase-drift check could not look (exit ${DRIFT_EXIT}); the phase goes on without it" >&2; fi
 ```
 
 Parse JSON for: `skipped`, `reason`, `action_required`, `directive`,

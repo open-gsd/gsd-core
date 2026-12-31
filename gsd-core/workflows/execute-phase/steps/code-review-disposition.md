@@ -1197,6 +1197,6 @@ COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS
 # `-f` FOLLOWS a symlink, so this could hand the commit helper a link the script above just
 # refused to write through -- the guard and its consumer disagreeing about the same path.
 if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISPOSITION_FILE}" ]; then
-  gsd_run query commit "docs(${PADDED}): record code review disposition" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${DISPOSITION_FILE}" || true
+  gsd_run query commit "docs(${PADDED}): record code review disposition" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${DISPOSITION_FILE}" || echo "⚠ The disposition record was not committed; the step goes on without the commit" >&2
 fi
 ```

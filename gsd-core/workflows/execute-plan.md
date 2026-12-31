@@ -80,7 +80,7 @@ PLAN_ID=$(printf '%s' "${PLAN_PATH##*/}" | sed 's/-PLAN\.md$//' | awk -F- -v p="
 PHASE=${PLAN_ID%-*}
 PLAN=${PLAN_ID##*-}
 # prints mode, then gates.execute_next_plan
-gsd_run query config-get mode --raw --default interactive ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get mode --raw --default interactive ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 gsd_run query config-get gates.execute_next_plan --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
@@ -103,7 +103,6 @@ PLAN_START_EPOCH=$(date +%s)
 <step name="parse_segments">
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 TASK_COUNT=$(grep -cE '^\s*<task[[:space:]>]' "{phase_dir}/{phase}-{plan}-PLAN.md" 2>/dev/null || echo "0")
 INLINE_THRESHOLD=$(gsd_run query config-get workflow.inline_plan_threshold --default 2 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
@@ -145,7 +144,7 @@ If `INLINE_THRESHOLD > 0` AND `TASK_COUNT <= INLINE_THRESHOLD`: Use Pattern C (i
   ```bash
   : "${GSD_WS?}"
   ISOLATION=none
-  gsd_run query dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation none >/dev/null 2>&1 || true
+  gsd_run query dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} --force-isolation none >/dev/null
   ```
 
   Segment dispatches therefore carry no `{harnessFlag}` and DO carry a `<sequential_execution>` block (`You are running as a SEQUENTIAL executor agent on the main working tree (set SEQUENTIAL=true in your Step 0 commit guard, #4799).`) so the segment executor's commit guard does not apply the per-agent branch allow-list in a linked phase worktree.
@@ -154,7 +153,7 @@ If `INLINE_THRESHOLD > 0` AND `TASK_COUNT <= INLINE_THRESHOLD`: Use Pattern C (i
 
 > **Runtime-aware dispatch (#2508):** resolve the role first with `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`; see @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
-**Pattern A:** init_agent_tracking → capture `EXPECTED_BASE=$(git rev-parse HEAD)` → **before spawning, run the #2649 pre-dispatch worktree base-check** (mirrors execute-phase #683/#1369 and quick #1941): if `ISOLATION = "harness-worktree"`, run `gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade` (#3659/#4588: `--mode` names the creator; `"head"` suppresses the check — honored by GSD worktrees and, measured, by Claude Code); if it returns `true`, print its `--pick message` to stderr, emit the `⚠ [#2649] Worktree fork base diverged from orchestrator HEAD — auto-degrading to sequential mode for this plan to avoid a base-mismatch halt.` warning, and treat `ISOLATION` as `"none"` for this dispatch (spawn without `{harnessFlag}`), **then re-record the degrade before spawning** — run `: "${GSD_WS?}"; gsd_run query dispatch-isolation --raw --force-isolation none ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true`. That re-record is mandatory: the resolve step already persisted its decision to the run-scoped sentinel (since #4222 the resolver re-derives this base-check degrade for that record, so a diverged base already reads `none` there; the re-record still carries the shell's final value), and the shipped `PreToolUse` isolation guard (#3045) reads that sentinel at the instant of the `Agent()` call — a stale `harness-worktree` against a dispatch that correctly omits `{harnessFlag}` is denied with `exit 2`, so the plan does not run at all. See `Re-record after every degrade` in `gsd-core/references/dispatch-isolation-gate.md`. With `worktree.baseRef` unset, Claude Code's `isolation="worktree"` forks from `origin/HEAD`, not live local HEAD. Setting `"head"` is what changes that, and the harness is measured to honor it (#4588) — except where a `WorktreeCreate` hook creates the worktree, which the base-check detects and reports separately (#4881). → sequential-dispatch check (#6594) when `ISOLATION` is `none`: `execute-phase/steps/sequential-root-pin.md`; on `PROTECTED_SEQUENTIAL_DISPATCH` do not spawn → print `Spawning executor agent (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)` → spawn Agent(subagent_type="gsd-executor", model=executor_model) with prompt: execute plan at [path], `<workstream>GSD_WS="{GSD_WS}"</workstream>`, autonomous, all tasks + SUMMARY + commit, follow deviation/auth rules, honor checkpoint gate semantics (#3370) — gate="blocking" (the default) is auto-approvable in auto-mode per the executor's own checkpoint protocol, gate="blocking-human" always surfaces to a human; add no instruction overriding that protocol — report: plan name, tasks, SUMMARY path, commit hash → track agent_id → wait → update tracking → report. **Include `{harnessFlag}` only when `ISOLATION = "harness-worktree"` and the #2649 base-check did not degrade** — never hardcode `isolation="worktree"`, which is Claude Code's own literal and wrong on any other harness-worktree host. **When dispatching with `{harnessFlag}`, embed the `<worktree_branch_check>` block from `gsd-core/references/worktree-branch-check.md` into the prompt, substituting `{EXPECTED_BASE}` with the captured base SHA.** That guard is **verify-only and fail-closed** (#48) and stays active as a backstop whether or not the base-check degraded: it asserts a per-agent `agent-*` / `worktree-agent-*` branch and the exact base, forbids `git update-ref` self-recovery (#2924), and on any mismatch prints `FATAL:` and `exit 42` so the orchestrator can recover — the sub-agent never rewrites a worktree it did not create. Base drift affects all platforms.
+**Pattern A:** init_agent_tracking → capture `EXPECTED_BASE=$(git rev-parse HEAD)` → **before spawning, run the #2649 pre-dispatch worktree base-check** (mirrors execute-phase #683/#1369 and quick #1941): if `ISOLATION = "harness-worktree"`, run `gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade` (#3659/#4588: `--mode` names the creator; `"head"` suppresses the check — honored by GSD worktrees and, measured, by Claude Code); if it returns `true`, print its `--pick message` to stderr, emit the `⚠ [#2649] Worktree fork base diverged from orchestrator HEAD — auto-degrading to sequential mode for this plan to avoid a base-mismatch halt.` warning, and treat `ISOLATION` as `"none"` for this dispatch (spawn without `{harnessFlag}`), **then re-record the degrade before spawning** — run `: "${GSD_WS?}"; gsd_run query dispatch-isolation --raw --force-isolation none ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null`. That re-record is mandatory: the resolve step already persisted its decision to the run-scoped sentinel (since #4222 the resolver re-derives this base-check degrade for that record, so a diverged base already reads `none` there; the re-record still carries the shell's final value), and the shipped `PreToolUse` isolation guard (#3045) reads that sentinel at the instant of the `Agent()` call — a stale `harness-worktree` against a dispatch that correctly omits `{harnessFlag}` is denied with `exit 2`, so the plan does not run at all. See `Re-record after every degrade` in `gsd-core/references/dispatch-isolation-gate.md`. With `worktree.baseRef` unset, Claude Code's `isolation="worktree"` forks from `origin/HEAD`, not live local HEAD. Setting `"head"` is what changes that, and the harness is measured to honor it (#4588) — except where a `WorktreeCreate` hook creates the worktree, which the base-check detects and reports separately (#4881). → sequential-dispatch check (#6594) when `ISOLATION` is `none`: `execute-phase/steps/sequential-root-pin.md`; on `PROTECTED_SEQUENTIAL_DISPATCH` do not spawn → print `Spawning executor agent (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)` → spawn Agent(subagent_type="gsd-executor", model=executor_model) with prompt: execute plan at [path], `<workstream>GSD_WS="{GSD_WS}"</workstream>`, autonomous, all tasks + SUMMARY + commit, follow deviation/auth rules, honor checkpoint gate semantics (#3370) — gate="blocking" (the default) is auto-approvable in auto-mode per the executor's own checkpoint protocol, gate="blocking-human" always surfaces to a human; add no instruction overriding that protocol — report: plan name, tasks, SUMMARY path, commit hash → track agent_id → wait → update tracking → report. **Include `{harnessFlag}` only when `ISOLATION = "harness-worktree"` and the #2649 base-check did not degrade** — never hardcode `isolation="worktree"`, which is Claude Code's own literal and wrong on any other harness-worktree host. **When dispatching with `{harnessFlag}`, embed the `<worktree_branch_check>` block from `gsd-core/references/worktree-branch-check.md` into the prompt, substituting `{EXPECTED_BASE}` with the captured base SHA.** That guard is **verify-only and fail-closed** (#48) and stays active as a backstop whether or not the base-check degraded: it asserts a per-agent `agent-*` / `worktree-agent-*` branch and the exact base, forbids `git update-ref` self-recovery (#2924), and on any mismatch prints `FATAL:` and `exit 42` so the orchestrator can recover — the sub-agent never rewrites a worktree it did not create. Base drift affects all platforms.
 
 <!-- #2517 model-omit-on-inherit -->
 
@@ -465,10 +464,10 @@ IS_WORKTREE=$([ -f .git ] && echo "true" || echo "false")
 # Skip in parallel mode — orchestrator handles STATE.md centrally
 if [ "$IS_WORKTREE" != "true" ]; then
   # Advance plan counter (handles last-plan edge case)
-  gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 
   # Recalculate progress bar from disk state
-  gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 
   # Record execution metrics
   gsd_run query state.record-metric ${GSD_WS:+--ws=${GSD_WS##* }} \
@@ -591,7 +590,8 @@ If .planning/codebase/ doesn't exist: skip.
 # in its `status`/`reason`, when the phase has no recorded task commits.
 # Exit 69 (UNAVAILABLE) is "could not look", not "no files changed": say so rather than print nothing.
 : "${GSD_WS?}"
-SCOPE_JSON=$(gsd_run check evaluation-scope --phase-dir "{phase_dir}" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && SCOPE_RC=0 || SCOPE_RC=$?
+SCOPE_JSON=$(gsd_run check evaluation-scope --phase-dir "{phase_dir}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && SCOPE_RC=0 || SCOPE_RC=$?
+[ "$SCOPE_RC" -eq 0 ] || [ "$SCOPE_RC" -eq 69 ] || exit "$SCOPE_RC"
 if [ "$SCOPE_RC" -ne 0 ]; then echo "Warning: evaluation scope unavailable (exit ${SCOPE_RC}); no changed-file list, so the map update below is skipped, not 'nothing changed'." >&2; else printf '%s' "$SCOPE_JSON" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{process.stdout.write(JSON.parse(s).changedFiles.join('\n'))}catch{}})" || true; fi
 ```
 
