@@ -121,11 +121,11 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
       }),
       set: () => ofRun('set', (id, flags) => {
         const key = flags['key'];
-        if (typeof key !== 'string' || key === '') return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run set needs --key <key>');
+        if (typeof key !== 'string' || key === '') return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run set requires --key <key>');
         const given = typeof flags['value'] === 'string' ? flags['value'] : null;
         if (given !== null && flags['stdin'] === true) return invalid(ERROR_REASON.FLAG_CONFLICT, 'run set takes --value or --stdin, not both');
         const value = given ?? (flags['stdin'] === true ? stdinText() : null);
-        if (value === null) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run set needs --value <v> or --stdin from a pipe');
+        if (value === null) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run set requires --value <v> or --stdin from a pipe');
         return emit(runContext.setRunValue(context, id, key, value), (written) => output(written, raw));
       }),
       'resume-command': () => ofRun('resume-command', (id, flags) => emit(
