@@ -215,7 +215,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── resolve / config ──────────────────────────────────────────────────────
   // #6213: `--fallback-agent` resolves a hinted agent with no model_overrides entry and no catalog tier as that agent.
   // A flag without a value (last token, flag-shaped next token, or an empty value) is `Missing value`, never ignored.
-  'resolve-model': { ...RUN, positionals: 1, freePositionals: true, valueFlags: ['fallback-agent'], nonEmptyFlags: ['fallback-agent'] },
+  // #7879: `--plan` (with `--phase`) takes the agent type from the plan, so a caller pastes no agent name.
+  'resolve-model': { ...RUN, positionals: 1, freePositionals: true, valueFlags: ['fallback-agent', 'phase', 'plan'], nonEmptyFlags: ['fallback-agent', 'phase', 'plan'] },
   // The phase-type positional may sit before or after --granularity, so words past the boundary are free.
   'resolve-granularity': { ...RUN, positionals: 1, freePositionals: true, valueFlags: ['granularity'] },
   // Positional agent type may interleave with the hand-parsed flags. A flag without a next token (or with a

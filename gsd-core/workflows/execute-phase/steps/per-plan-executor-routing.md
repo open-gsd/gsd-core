@@ -15,12 +15,12 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
   `gsd-executor`.
 - The resolved `EXECUTOR_TYPE` is used as `subagent_type` in BOTH worktree and
   sequential dispatch (sequential reuses the worktree-mode `Agent()` template).
-- Routing and the record use the same resolution from the plan on disk (#6213): this block calls
-  `resolve-agent --phase --plan`, and the `per-plan-worktree-gate.md` Part 2 `dispatch-isolation`
-  call derives the recorded `executor_type` through that same function. Neither reads a value
-  carried from the other, so it does not matter which tool call this block ran in.
+- Routing and the record use the same resolution from the plan on disk (#6213): the blocks call
+  `resolve-agent` and `resolve-model` with `--phase --plan`, and the `per-plan-worktree-gate.md`
+  Part 2 `dispatch-isolation` call derives the recorded `executor_type` through that same function.
+  None reads a value carried from another, so each block can run in its own tool call.
 - `EXECUTOR_MODEL` resolves by the hinted name, falling back to `gsd-executor`'s model when the
-  hint has no `model_overrides` entry and no catalog tier. The block prints both values and the model source; the
+  hint has no `model_overrides` entry and no catalog tier. The blocks print the values and the model source; the
   orchestrator uses the printed `EXECUTOR_TYPE` for `subagent_type="{EXECUTOR_TYPE}"` and, for THIS
   plan's dispatch, the printed `EXECUTOR_MODEL` as `{executor_model}` in the `Agent()` template,
   omitting `model=` when it is empty or `inherit` (the existing execute-phase rule). That omit
@@ -37,27 +37,27 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
 
 ## Resolution
 
-In the block below, write this plan's `id` from the `phase-plan-index` JSON for `{plan_id}`, the phase number for `{phase_number}` and the run id for `{run}`.
+In the blocks below, write this plan's `id` from the `phase-plan-index` JSON for `{plan_id}`, the phase number for `{phase_number}` and the run id for `{run}`. The two blocks print the three values that the `Agent()` template takes.
 
 ```bash
 # One resolution from the plan on disk: the routing toggle (workflow.agent_hint_routing, default
 # on), the plan's own agent_hint and the installed-agent check, the same one the dispatch-isolation
 # record uses. stderr stays visible: a refused GSD-role hint prints its warning there (stdout is the name only).
 EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase {phase_number} --plan {plan_id} --raw --run {run}) || exit
+printf 'EXECUTOR_TYPE=%s\n' "$EXECUTOR_TYPE"
+```
 
+```bash
 # #6213: the model follows the routed executor (hinted name first, gsd-executor's tier when the
-# hint has no model_overrides entry and no catalog tier). A failed resolve is NOT "omit model=":
-# it prints EXECUTOR_MODEL_SOURCE=init and the orchestrator keeps init's {executor_model}.
-EXECUTOR_MODEL_SOURCE=init
-if EXECUTOR_MODEL=$(gsd_run query resolve-model "$EXECUTOR_TYPE" --fallback-agent gsd-executor --raw --run {run}); then
-  EXECUTOR_MODEL_SOURCE=resolved
+# hint has no model_overrides entry and no catalog tier). The verb reads the executor from the plan,
+# so no agent name is pasted. A failed resolve is NOT "omit model=": it prints
+# EXECUTOR_MODEL_SOURCE=init and the orchestrator keeps init's {executor_model}.
+if EXECUTOR_MODEL=$(gsd_run query resolve-model --phase {phase_number} --plan {plan_id} --fallback-agent gsd-executor --raw --run {run}); then
+  printf 'EXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=resolved\n' "$EXECUTOR_MODEL"
 else
   echo "⚠ resolve-model failed; the dispatch goes on with init's executor model" >&2
-  EXECUTOR_MODEL=""
+  printf 'EXECUTOR_MODEL=\nEXECUTOR_MODEL_SOURCE=init\n'
 fi
-
-# The orchestrator reads these three lines and substitutes them into the Agent() template.
-printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECUTOR_TYPE" "$EXECUTOR_MODEL" "$EXECUTOR_MODEL_SOURCE"
 ```
 
 `gsd_run query resolve-agent` consults the **active runtime's agent directory**

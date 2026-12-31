@@ -177,13 +177,14 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
   after(() => { cleanup(dir); });
 
   const ROUTE = 'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md';
-  const routeLines = () => span(ROUTE, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE=");
+  // #7879: one block for each call. The orchestrator writes the values into the lines, {run} among them.
+  const filled = (lines) => lines.map((l) => l.replaceAll('{phase_number}', '02').replaceAll('{plan_id}', '02-01-api').replaceAll('{run}', 'run-1'));
+  const typeLines = () => filled(span(ROUTE, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE="));
+  const modelLines = () => filled(span(ROUTE, 'if EXECUTOR_MODEL=$(gsd_run query resolve-model', 'fi'));
 
   test('routing resolves the executor from the plan on disk, passes no hint or effort, and lets the refusal warning reach stderr', { skip: SKIP }, () => {
     fs.writeFileSync(log, '');
-    // #7879: the orchestrator writes the values into the line; {run} is written by it too.
-    const filled = routeLines().map((l) => l.replaceAll('{phase_number}', '02').replaceAll('{plan_id}', '02-01-api').replaceAll('{run}', 'run-1'));
-    const r = runBash(filled, { stdout: '', rc: 0 }, { preamble: recordingStub(log) });
+    const r = runBash([...typeLines(), ...modelLines()], { stdout: '', rc: 0 }, { preamble: recordingStub(log) });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stderr.includes('STUB-REFUSAL-WARNING'), `resolve-agent stderr must stay visible: ${r.stderr}`);
     const argv = calls(log);
@@ -193,17 +194,14 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
     assert.ok(!resolve[0].includes('--name'), 'no hint is carried in from plan_json');
     for (const a of argv) assert.ok(!a.some((x) => /effort/i.test(x)), `no effort is passed: ${a.join(' ')}`);
     assert.deepEqual(argv.map((a) => a[1]), ['resolve-agent', 'resolve-model'], 'the model follows the routed executor');
-    assert.equal(argv[1][2], 'acme-x');
+    assert.deepEqual(argv[1], ['query', 'resolve-model', '--phase', '02', '--plan', '02-01-api', '--fallback-agent', 'gsd-executor', '--raw', '--run', 'run-1']);
   });
 
   // Behavioural: the documented resolution lines run under bash with `gsd_run` stubbed per verb.
-  const ROUTING = 'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md';
-  const lines = () => span(ROUTING, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE=");
-  const stubbed = (modelOk) => runBash(lines(), { stdout: '', rc: modelOk ? 0 : 1 }, {
+  const stubbed = (modelOk) => runBash([...typeLines(), ...modelLines()], { stdout: '', rc: modelOk ? 0 : 1 }, {
     preamble: [
-      'PHASE_NUMBER=02; plan_id=02-01-api',
       // resolve-agent prints the routed type; resolve-model prints a model or fails per STUB_RC.
-      'gsd_run() { case "$2" in resolve-agent) printf acme-x;; resolve-model) [ "$STUB_RC" = 0 ] || return 1; printf "%s" "$3:model-a";; *) return 2;; esac; }',
+      'gsd_run() { case "$2" in resolve-agent) echo acme-x;; resolve-model) [ "$STUB_RC" = 0 ] || return 1; printf model-a;; *) return 2;; esac; }',
     ],
   });
   const parse = (out) => Object.fromEntries(splitLines(out.trim()).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
@@ -211,7 +209,7 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
   test('a successful model resolve prints the routed type, its model and EXECUTOR_MODEL_SOURCE=resolved', { skip: SKIP }, () => {
     const r = stubbed(true);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(parse(r.stdout), { EXECUTOR_TYPE: 'acme-x', EXECUTOR_MODEL: 'acme-x:model-a', EXECUTOR_MODEL_SOURCE: 'resolved' });
+    assert.deepEqual(parse(r.stdout), { EXECUTOR_TYPE: 'acme-x', EXECUTOR_MODEL: 'model-a', EXECUTOR_MODEL_SOURCE: 'resolved' });
   });
 
   test('a failed model resolve prints an empty EXECUTOR_MODEL and EXECUTOR_MODEL_SOURCE=init, still under set -e', { skip: SKIP }, () => {

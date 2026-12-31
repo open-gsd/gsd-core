@@ -4071,7 +4071,9 @@
       "aliases": [],
       "positionals": 1,
       "flags": {
-        "fallback-agent": "value"
+        "fallback-agent": "value",
+        "phase": "value",
+        "plan": "value"
       },
       "required": [],
       "needs": [
@@ -4082,7 +4084,9 @@
       "workstreamScoped": true,
       "freePositionals": true,
       "nonEmpty": [
-        "fallback-agent"
+        "fallback-agent",
+        "phase",
+        "plan"
       ]
     },
     {

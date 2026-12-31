@@ -167,7 +167,9 @@ describe('#6213 resolve-model --fallback-agent', () => {
     fs.writeFileSync(path.join(phase, '02-01-PLAN.md'), `---\nagent_hint: ${HINTED}\n---\n\n# Plan\n`);
     fs.mkdirSync(path.join(root, '.claude', 'agents'), { recursive: true });
     fs.writeFileSync(path.join(root, '.claude', 'agents', `${HINTED}.md`), `---\nname: ${HINTED}\ndescription: d\n---\n`);
-    assert.strictEqual(resolveModel('--phase', '02', '--plan', '02-01', '--raw'), 'haiku');
+    const env = { ...homeSandboxEnv(root), GSD_AGENTS_DIR: path.join(root, '.claude', 'agents') };
+    const found = runGsdTools(['resolve-model', '--phase', '02', '--plan', '02-01', '--raw'], root, env);
+    assert.strictEqual(found.output, 'haiku', found.error);
     const both = runGsdTools(['resolve-model', HINTED, '--plan', '02-01'], root, homeSandboxEnv(root));
     assert.strictEqual(both.success, false, 'an agent type and --plan are not given together');
     const lone = runGsdTools(['resolve-model', HINTED, '--phase', '02'], root, homeSandboxEnv(root));

@@ -785,7 +785,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // The agent type is the one free word, whichever side of --fallback-agent it sits on (#6213).
     const positionals = positionalWords(args, spec);
     if (positionals.length > 1) error('resolve-model takes one agent type', ERROR_REASON.USAGE);
-    commands.cmdResolveModel(ctx, positionals[0], raw, parsed['fallback-agent'] ?? undefined);
+    let agentType = positionals[0];
+    // #7879: with --plan the agent type is the executor that resolve-agent gives for that plan.
+    if (parsed.plan) {
+      if (agentType !== undefined) error('resolve-model takes an agent type or --plan, not both', ERROR_REASON.USAGE);
+      agentType = deriveRecordedExecutor(ctx, parsed.phase || null, parsed.plan).resolved;
+    } else if (parsed.phase) {
+      error('resolve-model --phase needs --plan', ERROR_REASON.USAGE);
+    }
+    commands.cmdResolveModel(ctx, agentType, raw, parsed['fallback-agent'] ?? undefined);
   }
 
   function routeResolveGranularity({ args, cwd, raw, ctx }) {
