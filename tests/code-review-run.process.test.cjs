@@ -4,8 +4,41 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+
+/** A GSD_HOME whose global overlay capability declares the reviewer lane `--acme`. */
+function overlayHome(t) {
+  const home = createTempDir('gsd-7878-home-');
+  t.after(() => cleanup(home));
+  h.write(home, '.gsd/capabilities/acme-review/capability.json', JSON.stringify({
+    id: 'acme-review', role: 'reviewer', version: '1.0.0', title: 'Acme', description: 'fixture', tier: 'full',
+    requires: [], engines: { gsd: '>=1.7.0' },
+    reviewer: {
+      slug: 'acme', flags: ['--acme'], transport: 'spawn', probe: { kind: 'command-exists', binary: 'acme' },
+      invoke: { binary: 'acme', args: ['review', '-p', '-'], promptChannel: 'stdin', outputChannel: 'stdout', effortChannel: 'none', modelArg: null },
+      timeoutFloorMs: 900000, timeoutConfigKey: 'review.timeouts.acme', emptyOutput: 'stub-with-stderr', reviewsSection: 'Acme',
+      evidenceClass: 'source-grounded', requiresBinaries: [], promptBudgetKey: null, modelConfigKey: 'review.models.acme', handler: null,
+    },
+    config: {
+      'review.models.acme': { type: 'string', default: '', description: 'fixture' },
+      'review.timeouts.acme': { type: 'number', default: -1, description: 'fixture' },
+    },
+  }));
+  return home;
+}
+
+/** An environment in which every load of the capability registry, and so of the lane roster, throws. */
+function noRoster(t) {
+  const dir = createTempDir('gsd-7878-preload-');
+  t.after(() => cleanup(dir));
+  const loader = path.join(h.ROOT, 'gsd-core', 'bin', 'lib', 'capability-loader.cjs');
+  h.write(dir, 'preload.cjs', `require(${JSON.stringify(loader)}).loadRegistry = () => { throw new Error('injected'); };\n`);
+  return { NODE_OPTIONS: `--require=${JSON.stringify(path.join(dir, 'preload.cjs'))}` };
+}
 
 describe('#7878: run start code-review', () => {
   test('the flags that were typed are set in a new process, for the run and for the init verb (rows 1 and 2)', (t) => {
@@ -36,6 +69,36 @@ describe('#7878: run start code-review', () => {
     const refusal = h.startRefused(root, '2 --fxi');
     assert.equal(refusal.reason, 'unknown_flag');
     for (const flag of ['--fxi', '--codex', '--antigravity']) assert.ok(refusal.message.includes(flag), refusal.message);
+  });
+
+  test('a lane of a global overlay capability is stored and named like the others (row 6)', (t) => {
+    const { root } = h.project(t);
+    const env = { GSD_HOME: overlayHome(t) };
+    const started = h.ok(root, ['run', 'start', 'code-review', '--stdin'], { input: '2 --acme --codex\n', env }).json;
+    const got = h.ok(root, ['run', 'get', '--run', started.run], { env }).json.values;
+    assert.deepEqual(got.reviewers.split(',').sort(), ['acme', 'codex']);
+    const refusal = h.cli(root, ['run', 'start', 'code-review', '--stdin'], { input: '2 --fxi\n', env });
+    assert.notEqual(refusal.exitCode, 0, refusal.text);
+    assert.ok(refusal.json.message.includes('--acme'), refusal.text);
+    assert.equal(h.startRefused(root, '2 --acme').reason, 'unknown_flag', 'without the overlay the flag is unknown');
+  });
+
+  test('a roster that cannot be read says nothing without an unknown flag and is named with one (row 6)', (t) => {
+    const { root } = h.project(t);
+    const env = noRoster(t);
+    const quiet = h.ok(root, ['run', 'start', 'code-review', '--stdin'], { input: '2\n', env });
+    assert.doesNotMatch(quiet.stderr, /roster/i);
+    const refused = h.cli(root, ['run', 'start', 'code-review', '--stdin'], { input: '2 --fxi\n', env });
+    assert.notEqual(refused.exitCode, 0, refused.text);
+    assert.equal(refused.json.reason, 'unknown_flag', refused.text);
+    assert.match(refused.json.message, /roster/i);
+  });
+
+  test('both workflows keep the message for an unknown phase (row 7)', () => {
+    for (const workflow of ['code-review.md', 'code-review-fix.md']) {
+      const text = fs.readFileSync(path.join(h.WORKFLOWS, workflow), 'utf-8');
+      assert.match(text, /^Error: Phase \S+ not found\. Run \/gsd:progress to see available phases\.$/m, workflow);
+    }
   });
 
   test('no phase and two phases are refused; 2.1 and 3A are taken; an unknown phase is not found (row 7)', (t) => {

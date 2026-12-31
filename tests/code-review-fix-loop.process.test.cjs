@@ -7,9 +7,10 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const h = require('./helpers/code-review-run-cli.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const FIX = 'code-review-fix.md';
 const PASSES = 3;
@@ -73,6 +74,34 @@ describe('#7878: the shipped blocks of the loop', () => {
       assert.ok(last.message.includes('⚠ Reached maximum iterations (3). Remaining issues documented in REVIEW-FIX.md.'), last.message);
     });
   }
+});
+
+describe('#7878: the pure step of the loop', () => {
+  // `waiting` is null before the first call, then 'review' or 'fix' (the agent that the loop waits for), then 'done'.
+  test('for any calls the count stays in 1 to 3, a wrong step repeats and done is final (row 22)', () => {
+    const { nextFixStep } = require('../gsd-core/bin/lib/review-run.cjs');
+    const input = fc.record({
+      after: fc.constantFrom(null, 'review', 'fix'),
+      report: fc.boolean(),
+      inScope: fc.constantFrom(null, 0, 1, 7),
+      status: fc.constantFrom('clean', 'issues_found', 'unknown'),
+    });
+    fc.assert(fc.property(fc.array(input, { minLength: 1, maxLength: 12 }), (inputs) => {
+      let state = { iteration: 1, waiting: null };
+      for (const given of inputs) {
+        const before = Object.freeze({ ...state });
+        const next = nextFixStep(before, Object.freeze(given));
+        assert.equal(next.action, next.waiting, 'the action is the step that the loop waits for');
+        assert.ok(['review', 'fix', 'done'].includes(next.action), next.action);
+        assert.ok(next.iteration >= before.iteration && next.iteration <= PASSES, JSON.stringify(next));
+        assert.equal(next.iteration > before.iteration, next.action === 'review' && before.waiting !== 'review', JSON.stringify([before, given, next]));
+        const stale = before.waiting === 'done' || (before.waiting !== null && given.after !== before.waiting);
+        if (stale) assert.deepEqual([next.iteration, next.waiting], [before.iteration, before.waiting]);
+        else assert.notEqual(next.waiting, before.waiting, 'a matching call moves the loop');
+        state = { iteration: next.iteration, waiting: next.waiting };
+      }
+    }));
+  });
 });
 
 describe('#7878: review.fix-loop', () => {
@@ -173,16 +202,24 @@ describe('#7878: review.fix-loop', () => {
     }), { numRuns: 6 });
   });
 
-  test('a backup name that is a folder stops the loop and clears the carried file (row 23)', (t) => {
+  test('a backup name that is a folder stops the loop and clears the carried file and the evidence (row 23)', (t) => {
     const f = fixture(t);
+    const tmp = createTempDir('gsd-7878-tmp-');
+    t.after(() => cleanup(tmp));
+    const env = { TMPDIR: tmp };
+    const states = () => fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-'));
     f.fixStart();
     f.fixer();
     f.loop();
     f.reviewer();
+    fs.mkdirSync(path.join(tmp, 'gsd-review-lanes-AbC123'));
+    h.ok(f.root, ['lane-evidence-persist', f.paths.review, 'AbC123', 'auto'], { input: 'evidence\n', env });
+    assert.equal(states().length, 1, 'the fixture has evidence to clear');
     fs.mkdirSync(path.join(f.root, `${f.phase}/02-REVIEW-FIX.iter2.md`), { recursive: true });
-    const result = h.cli(f.root, ['query', 'review.fix-loop', '--run', f.run, '--after', 'review']);
+    const result = h.cli(f.root, ['query', 'review.fix-loop', '--run', f.run, '--after', 'review'], { env });
     assert.ok(`${result.stdout}${result.stderr}`.includes('cannot move REVIEW-FIX.md aside'), result.text);
     assert.equal(h.exists(f.root, `${f.phase}/02-REVIEW-CARRIED.md`), false);
+    assert.deepEqual(states(), []);
   });
 
   test('the files of the re-review are those of the first review, whatever their names (row 24)', (t) => {

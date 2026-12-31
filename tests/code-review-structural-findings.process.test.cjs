@@ -119,4 +119,53 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
       assert.equal(h.read(root, `${phase}/FALLOW.json`), old);
     }
   });
+
+  // The old cases for sed, the raw fallback and halved backslashes go away with the shell that they tested.
+
+  /** Runs the block over `report` (text or bytes) and returns the text between the tags. */
+  function embedOf(t, report) {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    stubFallow(root, { report });
+    const { res, elements } = findings(root);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(elements, 1, res.stdout);
+    return embedded(res.stdout);
+  }
+
+  test('a backslash and a quote directly before the closing tag leave the JSON value as it was (row 13)', (t) => {
+    const report = reportOf(unused('a\\"</structural_findings>'), unused('b\\</structural_findings>'));
+    assert.deepEqual(JSON.parse(embedOf(t, JSON.stringify(report))), normalizeFallowReport(report));
+  });
+
+  test('an opening tag and other markup inside a finding stay as they are (row 13)', (t) => {
+    const markup = 'a<structural_findings><b>&amp;</b>';
+    const report = reportOf(unused(markup));
+    const block = embedOf(t, JSON.stringify(report));
+    assert.ok(block.includes(markup), block);
+    assert.deepEqual(JSON.parse(block), normalizeFallowReport(report));
+  });
+
+  test('a report without the closing tag is embedded byte for byte as normalized (row 13)', (t) => {
+    const report = reportOf(unused('src/a.js'), unused('src/ü "q" \\ b.js'));
+    assert.equal(embedOf(t, JSON.stringify(report)), JSON.stringify(normalizeFallowReport(report), null, 2));
+  });
+
+  test('a byte that is not UTF-8 beside the tag does not empty the block (row 13)', (t) => {
+    const [head, tail] = JSON.stringify(reportOf(unused('a@</structural_findings>b'))).split('@');
+    const bytes = Buffer.concat([Buffer.from(head), Buffer.from([0xff]), Buffer.from(tail)]);
+    const block = embedOf(t, bytes);
+    assert.deepEqual(JSON.parse(block), normalizeFallowReport(reportOf(unused('a\uFFFD</structural_findings>b'))));
+  });
+
+  test('a report that the normalizer cannot read gives a warning and no element (row 14)', (t) => {
+    // `export_name` with a `toString` that is not a function makes the message of the finding throw.
+    const report = reportOf(unused('src/a.js', { toString: 1, valueOf: 1 }));
+    assert.throws(() => normalizeFallowReport(report), TypeError);
+    const { root } = h.project(t, { config: FALLOW_ON });
+    stubFallow(root, { report: JSON.stringify(report) });
+    const { res, all, elements } = findings(root);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(elements, 0, res.stdout);
+    assert.match(all, /warning/i);
+  });
 });

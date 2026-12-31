@@ -42,6 +42,30 @@ describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
     assert.ok(res.stdout.includes('UNVERIFIED'), res.stdout);
   });
 
+  // coderabbit takes no prompt, so its lane fails in every host before anything is run.
+  test('one of two lanes fails: it warns, and the evidence of the other is printed (row 15)', (t) => {
+    const { root } = h.project(t);
+    const env = stubLane(root);
+    const { run } = h.start(root, '2 --codex --coderabbit');
+    h.verb(root, 'review.scope', run);
+    const res = h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    assert.ok(res.stderr.includes("Warning: external reviewer lane 'coderabbit' failed (prompt_channel_unsupported"), res.stderr);
+    assert.ok(res.stdout.includes('<external_reviewer_evidence>') && res.stdout.includes('- codex: '), res.stdout);
+    assert.ok(!res.stdout.includes('- coderabbit: '), res.stdout);
+  });
+
+  test('a lane path with a control character is rejected with the warning of today (row 15)', (t) => {
+    const { root } = h.project(t);
+    const tmp = createTempDir('gsd-7878-\u0001-');
+    t.after(() => cleanup(tmp));
+    const env = { ...stubLane(root), TMPDIR: tmp };
+    const { run } = h.start(root, '2 --codex');
+    h.verb(root, 'review.scope', run);
+    const res = h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    assert.ok(res.stderr.includes('external reviewer dispatch rejected (invalid_provenance)'), res.stderr);
+    assert.ok(!res.stdout.includes('<external_reviewer_evidence>'), res.stdout);
+  });
+
   test('the documented form without a run gives the same result shape (row 33)', (t) => {
     const { root } = h.project(t);
     const env = stubLane(root);

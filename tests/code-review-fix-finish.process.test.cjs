@@ -10,6 +10,7 @@ const path = require('node:path');
 const h = require('./helpers/code-review-run-cli.cjs');
 
 const OLD_COMMIT = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'commit-fix-report.sh'), 'utf-8');
+const OLD_CLEANUP = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'cleanup-iteration-backups.sh'), 'utf-8');
 const DOCS = { commit_docs: true };
 
 const review = (status) => ['---', 'phase: 02-b', `status: ${status}`, 'depth: standard', 'files_reviewed: 1', 'files_reviewed_list:', '  - src/a.js', '---', ''].join('\n');
@@ -75,6 +76,44 @@ describe('#7878: review.fix-finish', () => {
       assert.equal(h.lastSubject(newSide.root), h.lastSubject(oldSide.root), name);
       assert.deepEqual(h.filesOfHead(newSide.root), h.filesOfHead(oldSide.root), name);
     }
+  });
+
+  test('the old cleanup of iteration backups and the verb leave the same folder and commits (row 18)', { skip: h.BASH_SKIP }, (t) => {
+    for (const [auto, status] of [[false, 'clean'], [true, 'clean'], [true, 'issues_found']]) {
+      const text = auto ? '2 --fix --auto' : '2 --fix';
+      const [oldSide, newSide] = [fixture(t, { text }), fixture(t, { text })];
+      for (const side of [oldSide, newSide]) {
+        h.write(side.root, side.paths.review, review(status));
+        h.write(side.root, `${side.phase}/02-REVIEW.iter2.md`, 'committed backup\n');
+        h.commit(side.root, 'docs(02): add code review report');
+        h.write(side.root, `${side.phase}/02-REVIEW-FIX.iter3.md`, 'untracked backup\n');
+        h.write(side.root, side.paths.fix, report());
+      }
+      const env = {
+        GSD_WS: '', AUTO_MODE: String(auto), COMMIT_DOCS: 'true', PADDED_PHASE: '02',
+        FIX_REPORT_PATH: path.join(oldSide.root, oldSide.paths.fix), REVIEW_PATH: path.join(oldSide.root, oldSide.paths.review),
+      };
+      for (const source of [OLD_COMMIT, OLD_CLEANUP]) {
+        const res = h.shell(source, oldSide.root, { env });
+        assert.equal(res.exitCode, 0, res.stderr);
+      }
+      newSide.call('review.fix-finish');
+      const stateOf = ({ root }) => ({
+        log: h.git(root, 'log', '--format=%s', '--name-status'),
+        status: h.git(root, 'status', '--porcelain', '-uall').split('\n').filter((line) => !line.includes('.planning/runs/')),
+        files: fs.readdirSync(path.join(root, oldSide.phase)).sort(),
+      });
+      assert.deepEqual(stateOf(newSide), stateOf(oldSide), `auto ${auto}, ${status}`);
+    }
+  });
+
+  test('a review that failed still ends the run: the run end block removes the record (row 30)', { skip: h.BASH_SKIP }, (t) => {
+    const f = fixture(t);
+    assert.ok(said(f.call('review.accept')).includes('REVIEW.md not found'), 'the review failed');
+    assert.equal(h.exists(f.root, `.planning/runs/${f.run}.json`), true);
+    const res = h.shell(h.block('code-review.md', ['run end'], { run: f.run }), f.root);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(h.exists(f.root, `.planning/runs/${f.run}.json`), false);
   });
 
   test('which files each kind of report commits, with and without --auto (row 25)', (t) => {

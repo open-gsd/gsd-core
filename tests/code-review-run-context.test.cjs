@@ -4,7 +4,7 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const { parseArguments } = require('../gsd-core/bin/lib/run-context.cjs');
 const { parseCodeReviewFlags } = require('../gsd-core/bin/lib/code-review-flags.cjs');
