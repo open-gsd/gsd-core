@@ -30,7 +30,7 @@ export function evaluateExecuteRunGate({
   if (verb === 'sequential-dispatch') {
     const asked = executeRun.sequentialDispatch(ctx);
     if (!asked.ok) return gateUsageFailure(asked.reason, asked.message);
-    return gateVerdict(asked.value.outcome as Exclude<typeof asked.value.outcome, 'unreadable'>, asked.value.block, asked.value.payload);
+    return gateVerdict(asked.value.outcome, asked.value.block, asked.value.payload);
   }
   if (!runId) return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `check ${verb} requires --run <id>`);
   const flag = (name: string): string => {
@@ -56,7 +56,5 @@ export function evaluateExecuteRunGate({
   const judged = judge();
   if (!judged.ok) return gateUsageFailure(judged.reason, judged.message);
   const { outcome, block, payload } = judged.value;
-  // The step reads the prompt with `--pick prompt`, which leaves the message out of standard output.
-  if (verb === 'executor-prompt' && block) process.stderr.write(`${String(payload['message'])}\n`);
   return outcome === 'unreadable' ? gateUnreadable(block, payload) : gateVerdict(outcome, block, payload);
 }

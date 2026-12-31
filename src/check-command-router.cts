@@ -156,7 +156,12 @@ function cmdPhaseNotStarted(ctx: ProjectContext, args: string[], raw: boolean, r
 }
 
 function cmdExecuteRunGate(ctx: ProjectContext, args: string[], raw: boolean, verb: string, runId: string | undefined): void {
-  emitGateResult(evaluateExecuteRunGate({ ctx, verb, args: args.slice(2), runId }), raw);
+  const result = evaluateExecuteRunGate({ ctx, verb, args: args.slice(2), runId });
+  // The step reads the prompt with `--pick prompt`, which leaves the message out of standard output.
+  if (verb === 'executor-prompt' && !isGateUsageFailure(result) && result.block) {
+    process.stderr.write(`${String(result.payload['message'])}\n`);
+  }
+  emitGateResult(result, raw);
 }
 
 interface RouteCheckCommandOptions {

@@ -116,6 +116,7 @@ module.exports = {
   "tests/eslint-no-verification-status-literal.test.cjs",
   "tests/execute-mvp-tdd-gate.test.cjs",
   "tests/execute-phase-cross-block-state.test.cjs",
+  "tests/execute-phase-run-blocks.process.test.cjs",
   "tests/execute-plan-update-codebase-map-diff-base.test.cjs",
   "tests/executed-plan.test.cjs",
   "tests/execution-target-containment.test.cjs",

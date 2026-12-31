@@ -9,6 +9,10 @@ resolution and its fail-closed guard.
 
 In each block, write the run id for `{run}`.
 
+```bash
+RUNTIME=$(gsd_run query config-get runtime --default claude --raw --run {run}) || exit
+```
+
 The resolution rule is shared with every other dispatch site — see
 @~/.claude/gsd-core/references/dispatch-isolation-gate.md, the canonical statement of the
 `ISOLATION`-not-`RUNTIME` contract (#2652). This fragment keeps the wave-specific
@@ -217,7 +221,7 @@ Run the loop below once per runnable plan in the wave, **one plan at a time** (`
 
 Set `WAVE_WORKTREE_MANIFEST` and `EXPECTED_BASE` to the values step 3 of `execute-phase.md` captured. The create block takes the plan's declared paths from the plan index by id.
 
-**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path. Replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}` with this plan's values. Also replace `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`, for the prompt template only). `GSD_WS` is `--ws <name>` or empty. Replace each one wherever a bash block or the prompt template uses it. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step. `$WAVE_WORKTREE_MANIFEST` was initialized above.
+**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path. Replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}` with this plan's values. Also replace `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{random}` (new letters and digits on each call), `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`, for the prompt template only). `GSD_WS` is `--ws <name>` or empty. Replace each one wherever a bash block or the prompt template uses it. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step. `$WAVE_WORKTREE_MANIFEST` was initialized above.
 
 Then, once per wave and before its first worktree, record every plan's declared deletions; an executor can edit a later plan. The create block reads each list back. `{wave_plan_ids}`: each id single-quoted and matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 

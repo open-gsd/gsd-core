@@ -256,7 +256,7 @@ describe('#7879: a plan that the index does not give', () => {
       if (submodule) write(path.join(p.dir, '.gitmodules'), '[submodule "f"]\n\tpath = vendor/foo\n\turl = ./f\n');
       const ask = () => gate(p, ['plan-isolation', '--run', p.run, '--plan', '01-09']);
       assert.deepEqual([ask().block, ask().reason, ask().use_worktrees], [true, 'plan-not-indexed', false]);
-      fs.rmSync(p.phaseDir, { recursive: true });
+      cleanup(p.phaseDir);
       assert.deepEqual([ask().block, ask().reason], [true, 'plan-index-error']);
     });
   }

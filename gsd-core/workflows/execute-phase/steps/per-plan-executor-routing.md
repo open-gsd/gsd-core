@@ -15,18 +15,18 @@ default `gsd-executor`. `plan_id` (the current plan's id, same scope step 2.5 us
   `gsd-executor`.
 - The resolved `EXECUTOR_TYPE` is used as `subagent_type` in BOTH worktree and
   sequential dispatch (sequential reuses the worktree-mode `Agent()` template).
-- Routing and the record use the same resolution from the plan on disk (#6213): the blocks call
-  `resolve-agent` and `resolve-model` with `--phase --plan`, and the `per-plan-worktree-gate.md`
-  Part 2 `dispatch-isolation` call derives the recorded `executor_type` through that same function.
-  None reads a value carried from another, so each block can run in its own tool call.
+- Routing and the record use the same resolution from the plan on disk (#6213). The blocks call
+  `resolve-agent` and `resolve-model` with `--phase --plan`. The `per-plan-worktree-gate.md`
+  Part 2 `dispatch-isolation` call gets the recorded `executor_type` from that same function.
+  No call reads a value from another call, so each block can run in its own tool call.
 - `EXECUTOR_MODEL` resolves by the hinted name, falling back to `gsd-executor`'s model when the
-  hint has no `model_overrides` entry and no catalog tier. The blocks print the values and the model source; the
-  orchestrator uses the printed `EXECUTOR_TYPE` for `subagent_type="{EXECUTOR_TYPE}"` and, for THIS
-  plan's dispatch, the printed `EXECUTOR_MODEL` as `{executor_model}` in the `Agent()` template,
-  omitting `model=` when it is empty or `inherit` (the existing execute-phase rule). That omit
-  rule applies only when `EXECUTOR_MODEL_SOURCE=resolved`. When the printed source is `init` the
-  resolve failed: the orchestrator uses init's `{executor_model}` unchanged and ignores the empty
-  `EXECUTOR_MODEL`.
+  hint has no `model_overrides` entry and no catalog tier. The blocks print the values and the model
+  source. The orchestrator uses the printed `EXECUTOR_TYPE` for `subagent_type="{EXECUTOR_TYPE}"`.
+  For THIS plan's dispatch, it uses the printed `EXECUTOR_MODEL` as `{executor_model}` in the
+  `Agent()` template. It omits `model=` when that value is empty or `inherit` (the existing
+  execute-phase rule). That omit rule applies only when `EXECUTOR_MODEL_SOURCE=resolved`. When the
+  printed source is `init`, the resolve failed. The orchestrator then uses init's `{executor_model}`
+  and ignores the empty `EXECUTOR_MODEL`.
 - A hint naming a GSD non-executor role (for example `gsd-verifier`) is refused:
   `resolve-agent` prints a warning and `EXECUTOR_TYPE` stays `gsd-executor`.
 - Effort comes from the hinted agent's own frontmatter; no `effort=` is passed.
@@ -52,12 +52,14 @@ printf 'EXECUTOR_TYPE=%s\n' "$EXECUTOR_TYPE"
 # hint has no model_overrides entry and no catalog tier). The verb reads the executor from the plan,
 # so no agent name is pasted. A failed resolve is NOT "omit model=": it prints
 # EXECUTOR_MODEL_SOURCE=init and the orchestrator keeps init's {executor_model}.
+EXECUTOR_MODEL_SOURCE=init
 if EXECUTOR_MODEL=$(gsd_run query resolve-model --phase {phase_number} --plan {plan_id} --fallback-agent gsd-executor --raw --run {run}); then
-  printf 'EXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=resolved\n' "$EXECUTOR_MODEL"
+  EXECUTOR_MODEL_SOURCE=resolved
 else
   echo "⚠ resolve-model failed; the dispatch goes on with init's executor model" >&2
-  printf 'EXECUTOR_MODEL=\nEXECUTOR_MODEL_SOURCE=init\n'
+  EXECUTOR_MODEL=""
 fi
+printf 'EXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECUTOR_MODEL" "$EXECUTOR_MODEL_SOURCE"
 ```
 
 `gsd_run query resolve-agent` consults the **active runtime's agent directory**

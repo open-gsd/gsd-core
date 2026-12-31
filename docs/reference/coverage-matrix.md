@@ -140,7 +140,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `check.phase-not-started` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
 | `check.plan-completion` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
 | `check.plan-isolation` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 2/2 | — |
-| `check.plan-progress` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `check.plan-progress` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 2/2 | — |
 | `check.predicate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 4/4 | — |
 | `check.prior-verifications` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | n/a | — |
 | `check.prohibition-enforcement` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
@@ -310,7 +310,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `resolve-dispatch-type` | [CLI-TOOLS.md#dispatch](../CLI-TOOLS.md#dispatch) | Reference | 2/2 | — |
 | `resolve-execution` | [CLI-TOOLS.md#execution-settings](../CLI-TOOLS.md#execution-settings) | Reference | 5/5 | — |
 | `resolve-granularity` | [CLI-TOOLS.md#resolve-granularity-phase-type---granularity-coarsestandardfine](../CLI-TOOLS.md#resolve-granularity-phase-type---granularity-coarsestandardfine) | Reference | 1/1 | — |
-| `resolve-model` | [CLI-TOOLS.md#model-resolution](../CLI-TOOLS.md#model-resolution) | Reference | 1/1 | — |
+| `resolve-model` | [CLI-TOOLS.md#model-resolution](../CLI-TOOLS.md#model-resolution) | Reference | 3/3 | — |
 | `resolve-package-manager` | [CLI-TOOLS.md#resolve-package-manager-script](../CLI-TOOLS.md#resolve-package-manager-script) | Reference | n/a | — |
 | `restore-custom-files` | [CLI-TOOLS.md#update-backup-and-restore](../CLI-TOOLS.md#update-backup-and-restore) | Reference | 2/2 | — |
 | `review-lane.availability` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |

@@ -180,7 +180,7 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
   // #7879: one block for each call. The orchestrator writes the values into the lines, {run} among them.
   const filled = (lines) => lines.map((l) => l.replaceAll('{phase_number}', '02').replaceAll('{plan_id}', '02-01-api').replaceAll('{run}', 'run-1'));
   const typeLines = () => filled(span(ROUTE, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE="));
-  const modelLines = () => filled(span(ROUTE, 'if EXECUTOR_MODEL=$(gsd_run query resolve-model', 'fi'));
+  const modelLines = () => filled(span(ROUTE, 'EXECUTOR_MODEL_SOURCE=init', "printf 'EXECUTOR_MODEL="));
 
   test('routing resolves the executor from the plan on disk, passes no hint or effort, and lets the refusal warning reach stderr', { skip: SKIP }, () => {
     fs.writeFileSync(log, '');
