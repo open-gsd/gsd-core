@@ -155,6 +155,10 @@ function cmdPhaseNotStarted(ctx: ProjectContext, args: string[], raw: boolean, r
   emitGateResult(phaseNotStarted.evaluatePhaseNotStarted({ ctx: ctx, args: args.slice(2), runValues }), raw);
 }
 
+function cmdExecuteRunGate(ctx: ProjectContext, args: string[], raw: boolean, verb: string, runId: string | undefined): void {
+  emitGateResult(evaluateExecuteRunGate({ ctx, verb, args: args.slice(2), runId }), raw);
+}
+
 interface RouteCheckCommandOptions {
   /** The id of the run that `--run` names (#7879). */
   runId?: string;
@@ -274,7 +278,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues, runId
     case 'prior-verifications':
     case 'safe-resume':
     case 'sequential-dispatch':
-      emitGateResult(evaluateExecuteRunGate({ ctx, verb: subcommand, args: args.slice(2), runId }), raw);
+      cmdExecuteRunGate(ctx, args, raw, subcommand, runId);
       return;
     default:
       error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, executor-prompt, gap-analysis-plan-post, hook-gate, orchestrator-root, phase-not-started, plan-completion, plan-isolation, plan-progress, predicate, prior-verifications, prohibition-enforcement, safe-resume, sequential-dispatch, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
