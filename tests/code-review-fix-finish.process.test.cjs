@@ -160,3 +160,69 @@ describe('#7878: review.fix-finish', () => {
     assert.match(inFoo, /code-review 2 .*--ws foo|code-review 2 --ws foo/);
   });
 });
+
+describe('#7878: the summaries of review.accept and review.fix-finish', () => {
+  const findings = (key, count) => ['---', 'phase: 02-b', 'status: issues_found', 'depth: standard', 'files_reviewed: 1', 'findings:',
+    `  ${key}: ${count}`, '  warning: 2', '  info: 1', `  total: ${count + 3}`, '---', '', `### ${key === 'blocker' ? 'BL' : 'CR'}-01: The first problem`, '',
+    'text', ''].join('\n');
+
+  test('critical and blocker counts are the Critical count, and the first headings are shown (row 16)', (t) => {
+    for (const [key, count, id] of [['critical', 5, 'CR-01'], ['blocker', 8, 'BL-01']]) {
+      for (const eol of ['\n', '\r\n']) {
+        const f = fixture(t);
+        h.write(f.root, f.paths.review, findings(key, count).replaceAll('\n', eol));
+        const answer = said(f.call('review.accept'));
+        assert.match(answer, new RegExp(`Critical:\\s*${count}\\b`), answer);
+        assert.match(answer, /Warning:\s*2\b/, answer);
+        assert.ok(answer.includes(`### ${id}: The first problem`), answer);
+      }
+    }
+  });
+
+  test('a fix report with CRLF line ends is valid and committed (row 18)', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.commit(f.root, 'docs(02): add code review report');
+    h.write(f.root, f.paths.fix, report().replaceAll('\n', '\r\n'));
+    assert.ok(said(f.call('review.fix-finish')).includes('REVIEW-FIX.md created at '));
+    assert.equal(h.lastSubject(f.root), 'docs(02): add code review fix report');
+    assert.deepEqual(h.filesOfHead(f.root), [f.paths.fix]);
+  });
+
+  test('without a fix report the earlier one is put back, or the newest saved one is named (row 18)', (t) => {
+    const earlier = fixture(t, { text: '2 --fix' });
+    h.write(earlier.root, earlier.paths.review, review('issues_found'));
+    h.write(earlier.root, `${earlier.phase}/02-REVIEW-FIX.previous.md`, report());
+    const restored = said(earlier.call('review.fix-finish'));
+    assert.ok(restored.includes('No fix report generated') && restored.includes('is from an earlier run'), restored);
+    assert.ok(restored.includes('code-review 2 --fix'), restored);
+    assert.equal(h.read(earlier.root, earlier.paths.fix), report());
+    assert.equal(h.exists(earlier.root, `${earlier.phase}/02-REVIEW-FIX.previous.md`), false);
+
+    const saved = fixture(t, { text: '2 --fix' });
+    h.write(saved.root, saved.paths.review, review('issues_found'));
+    h.write(saved.root, `${saved.phase}/02-REVIEW-FIX.iter2.md`, report());
+    const named = said(saved.call('review.fix-finish'));
+    assert.match(named, /Latest saved report \(may be from an earlier run\): [^\n]*02-REVIEW-FIX\.iter2\.md/);
+    assert.equal(h.exists(saved.root, saved.paths.fix), false);
+  });
+
+  test('a tracked fix report that the --auto loop removed is committed as removed, and not without --auto (row 25)', (t) => {
+    for (const [auto, text] of [[true, '2 --fix --auto'], [false, '2 --fix']]) {
+      const f = fixture(t, { text });
+      h.write(f.root, f.paths.review, review('issues_found'));
+      h.write(f.root, f.paths.fix, report());
+      h.commit(f.root, 'docs(02): add code review fix report');
+      fs.unlinkSync(path.join(f.root, f.paths.fix));
+      const before = h.lastSubject(f.root);
+      f.call('review.fix-finish');
+      if (!auto) {
+        assert.equal(h.lastSubject(f.root), before);
+        continue;
+      }
+      assert.equal(h.lastSubject(f.root), 'docs(02): update code review report');
+      assert.ok(h.filesOfHead(f.root).includes(f.paths.fix));
+      assert.equal(h.git(f.root, 'ls-files', '--', f.paths.fix).trim(), '');
+    }
+  });
+});
