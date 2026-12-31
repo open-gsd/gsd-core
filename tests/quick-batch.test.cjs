@@ -3279,6 +3279,12 @@ describe('quick-batch merge-manifest: the file beside the run record (#7888)', (
     return { run, file };
   };
 
+  /** `run start` reads the clock of its process, so a record is made old by the time that it holds. */
+  const age = (record) => {
+    const changed = new Date(Date.now() - RETENTION_MS - 60_000).toISOString();
+    fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, 'utf8')), changed }));
+  };
+
   test('only its owner reads it', (t) => {
     const project = makeProject(t);
     const { file } = merge(project);
@@ -3299,8 +3305,8 @@ describe('quick-batch merge-manifest: the file beside the run record (#7888)', (
     const { file } = merge(project);
     const other = path.join(path.dirname(file), 'mine-merge.json');
     fs.writeFileSync(other, '{}\n');
-    const later = { env: { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.now() + RETENTION_MS + 60_000) } };
-    assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { ...later, input: '- one\n- two' }).exitCode, 0);
+    age(file.replace(/-merge\.json$/, '.json'));
+    assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { input: '- one\n- two' }).exitCode, 0);
     assert.deepEqual([fs.existsSync(file), fs.existsSync(other)], [false, true]);
   });
 
@@ -3323,8 +3329,8 @@ describe('quick-batch merge-manifest: the file beside the run record (#7888)', (
   test('the retention removes such a record as well', (t) => {
     const project = makeProject(t);
     const { record } = folderAtMergeFile(project);
-    const later = { env: { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.now() + RETENTION_MS + 60_000) } };
-    assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { ...later, input: '- one\n- two' }).exitCode, 0);
+    age(record);
+    assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { input: '- one\n- two' }).exitCode, 0);
     assert.equal(fs.existsSync(record), false);
   });
 });

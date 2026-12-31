@@ -469,7 +469,8 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
 
   test('plan_in_commit: a plan that git ignores is left out of the commit', (t) => {
     const project = gateFixture(t);
-    fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/\n');
+    // A rule for the whole planning folder turns commit_docs off, so this one names a folder below it.
+    fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/quick/\n');
     writeFile(project, PLAN);
     writeFile(project, '.planning/quick/261021-abc-CONTEXT.md');
     notHeld(project, ['--also', '.planning/quick/261021-abc-CONTEXT.md']);
@@ -609,13 +610,16 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
 
   test('the commit of every change reads the planning folder by its name, not as a pattern', (t) => {
     const project = gateFixture(t);
+    // The call is made in this process, which has no git identity of its own.
+    gitIn(project, ['config', 'user.name', 't']);
+    gitIn(project, ['config', 'user.email', 't@example.test']);
     writeFile(project, 'work.txt');
     const out = commitAllChanges(resolveProjectContext(project.root), 'feat: work', { commitDocs: false, planningPath: '*' });
     assert.equal(out.ok && out.value.committed, true, JSON.stringify(out));
   });
 
   // A tracked plan is committed although an ignore rule matches it, as in the release for a file pattern.
-  for (const [rule, ignores] of [['folder', '.planning/\n'], ['file pattern', '*-PLAN.md\n']]) {
+  for (const [rule, ignores] of [['folder', '.planning/quick/\n'], ['file pattern', '*-PLAN.md\n']]) {
     for (const state of ['unchanged', 'changed', 'staged']) {
       test(`a tracked plan that an ignored ${rule} matches, ${state}: HEAD holds it after the call`, (t) => {
         const project = gateFixture(t);
@@ -645,6 +649,14 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
       assert.equal(headOf(project), head);
     });
   }
+
+  test('an ignored planning folder turns commit_docs off: a changed tracked plan is not committed', (t) => {
+    const project = gateFixture(t);
+    commitPlanFile(project);
+    fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/\n');
+    fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
+    notHeld(project);
+  });
 
   test('any other failure of git add stays a refusal', (t) => {
     const project = gateFixture(t);
