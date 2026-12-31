@@ -358,7 +358,7 @@ function positiveNumberEnv(raw, fallback) {
 // call site in main() (win32 arithmetic derivation, backstop citations, and
 // the count-floor-vs-weight-ceiling explanation for the conformance pool).
 function defaultMaxFilesPerChunk(platform) {
-  return platform === 'win32' ? 20 : 60;
+  return platform === 'win32' ? 20 : 39;
 }
 
 // Per-chunk UNMEASURED-file-count budget default, by platform. See the
@@ -1785,8 +1785,8 @@ async function main() {
     // LPT weight units (same units fileWeightOf() already produces — no ms
     // conversion needed) BEFORE any file is placed, so the packer routes
     // fewer files to a shard that test.yml already knows carries a fixed
-    // extra cost outside this script's model (the aux suites pinned to shard
-    // 1 only). Every shard job of a run must build the IDENTICAL
+    // extra cost outside this script's model (no workflow sets it since
+    // #8081). Every shard job of a run must build the IDENTICAL
     // initialWeights array — the partition is recomputed independently in
     // each shard's own process, so a value that differed between them would
     // silently desync which files land where (the same hazard the `sig`
@@ -1996,6 +1996,12 @@ async function main() {
   // Lowered from 90 to 60 after #1575 — macOS Node 22 shard 2/3 chunk 2 (~80 files
   // including state.test.cjs, perf-*, worktree-cleanup) exceeded 600s with 90.
   //
+  // 2026-12-31 (#8081): from 60 to 39. The cap is a number of weight units, and
+  // one unit is the mean of the Linux table. The new table has a mean of 10,243ms
+  // (6,433ms before), so 60 units cost 615s, over the backstop when a runner is
+  // slow. 39 units cost 399s, under CHUNK_WORKING_BUDGET_MS.
+  // tests/run-tests-harness.test.cjs holds the cap to the committed table.
+  //
   // 2026-09-14: on `next` @ca8d9d4459 a Windows conformance chunk (shard 2/3,
   // chunk 4/6, 29 files) was KILLED at 600018ms against the 600000ms backstop.
   // The same shard/chunk position on PR #4726 (green, larger pool) measured
@@ -2018,6 +2024,9 @@ async function main() {
   // 2026-12-31 (#7877): the Linux table has a higher mean, so one weight unit
   // costs 19203ms on win32: 21 units cost 403271ms, over the working budget,
   // and 20 cost 384068ms -> 20.
+  //
+  // 2026-12-31 (#8081): with the new Linux table one weight unit costs 18259ms
+  // on win32, so 20 units cost 365188ms. The cap stays 20.
   //
   // This cap is a WEIGHT floor here, not a count floor — an earlier version
   // of this comment claimed the opposite, misreading a single PACKED chunk's
