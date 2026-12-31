@@ -482,6 +482,12 @@ if [[ "$INIT_REORG" == @file:* ]]; then INIT_REORG=$(cat "${INIT_REORG#@file:}")
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 REQUIREMENTS_PATH=$(_gsd_field "$INIT_REORG" requirements_path)
 git rm "$REQUIREMENTS_PATH"
+# Commit the removal here: the merge in handle_branches stops on a staged change.
+if [ -n "$REQUIREMENTS_PATH" ]; then
+  gsd_run query commit "chore: remove REQUIREMENTS.md for v[X.Y] milestone" --files-removed "$REQUIREMENTS_PATH" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+  # commit_docs false: the command makes no commit, and the removal stays staged. git commits that one file.
+  git -c diff.relative=false diff --cached --quiet -- "$REQUIREMENTS_PATH" || git commit -m "chore: remove REQUIREMENTS.md for v[X.Y] milestone" -- "$REQUIREMENTS_PATH" || exit
+fi
 ```
 
 </step>
@@ -568,6 +574,22 @@ See: .planning/PROJECT.md (updated [today])
 - Clear resolved blockers
 - Keep open blockers for next milestone
 
+**Commit these STATE.md changes now.** A changed STATE.md can stop the checkout in `handle_branches`.
+
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+INIT_REORG=$(gsd_run query init.complete-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+if [[ "$INIT_REORG" == @file:* ]]; then INIT_REORG=$(cat "${INIT_REORG#@file:}"); fi
+_gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
+STATE_PATH=$(_gsd_field "$INIT_REORG" state_path)
+gsd_run query commit "docs: update state for v[X.Y]" --files "$STATE_PATH" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+```
+
 </step>
 
 <step name="handle_branches">
@@ -599,11 +621,7 @@ Recompute `PER_REPO_TAGGING` and `git_create_tag` from the latest `init.complete
 
 <step name="git_commit_milestone">
 
-Commit the REQUIREMENTS.md deletion (archive files and ROADMAP.md were already committed in the safety commit in `reorganize_roadmap_and_delete_originals`).
-
-```bash
-git commit -m "chore: remove REQUIREMENTS.md for v[X.Y] milestone"
-```
+The `reorganize_roadmap_and_delete_originals` step committed the REQUIREMENTS.md removal. Make no commit here.
 
 Confirm: "Committed: chore: remove REQUIREMENTS.md for v[X.Y] milestone"
 

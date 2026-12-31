@@ -240,11 +240,15 @@ A gate carrying neither — including an `agentVerdict` check, which has no runn
 Push the current branch to remote:
 
 ```bash
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: there is no current branch to push." >&2; exit 1; }
 git push origin "refs/heads/${CURRENT_BRANCH}" 2>&1
 ```
 
 If push fails (e.g., no upstream): set upstream:
 ```bash
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: there is no current branch to push." >&2; exit 1; }
 git push --set-upstream origin "refs/heads/${CURRENT_BRANCH}" 2>&1
 ```
 
@@ -557,6 +561,8 @@ branch; that is accepted.
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs(${padded_phase}): ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}" --files "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: there is no current branch to push." >&2; exit 1; }
 git push origin "refs/heads/${CURRENT_BRANCH}" 2>&1 || printf '⚠ track_shipping: ship-note push failed — it is local-only; rerun: git push origin %q\n' "refs/heads/${CURRENT_BRANCH}"
 ```
 </step>

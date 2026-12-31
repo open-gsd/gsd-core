@@ -270,8 +270,10 @@ MERGE_STYLE="${MERGE_STYLE:-}"   # write squash or history here, from the answer
 case "$MERGE_STYLE" in squash|history) ;; *) echo "ERROR: MERGE_STYLE must be squash or history" >&2; exit 1 ;; esac
 CURRENT_BRANCH=$(git branch --show-current)
 stop() { printf 'ERROR: %s You started on %q.\n' "$1" "$CURRENT_BRANCH" >&2; exit 1; }
-# A staged file of the user would go into the merge commit.
-git diff --cached --quiet || stop "there are staged changes. Commit or unstage them, then start again."
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: HEAD is detached. Check out a branch, then start again." >&2; exit 1; }
+# A staged file of the user would go into the merge commit. Here and below, the setting
+# diff.relative must not hide a file outside this folder.
+git -c diff.relative=false diff --cached --quiet || stop "there are staged changes. Commit or unstage them, then start again."
 [ -n "${BASE_BRANCH}" ] || stop "there is no base branch."
 case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
 [ -n "$BRANCHES" ] || stop "there is no branch to merge."
@@ -280,8 +282,9 @@ case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRAN
 match=literal
 [ ! -e "$(git rev-parse --git-dir)/head" ] || match=icase,literal
 for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
-  git rev-parse -q --verify "$ref^{commit}" >/dev/null \
-    || stop "there is no local commit $(printf %q "$ref"). Create the local branch first with 'git checkout $(printf %q "$ref")', then start again."
+  # Only a local branch: a checkout of another name detaches HEAD, and a tag can have the same name.
+  git rev-parse -q --verify "refs/heads/$ref^{commit}" >/dev/null \
+    || stop "there is no local branch $(printf %q "$ref"). Create it, or set git.base_branch to the name of a local branch. Then start again."
   [ "$COMMIT_DOCS" = "false" ] || continue
   # git can replace an ignored file without a message. Compare each .planning/ path of
   # $ref, and each parent of it that is not a folder here, with the untracked files.
@@ -299,7 +302,7 @@ for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
       fi
       case "$q" in */*) q=${q%/*} ;; *) break ;; esac
     done
-  done < <(git ls-tree -r -z --name-only "$ref" -- .planning/)
+  done < <(git ls-tree -r -z --name-only "refs/heads/$ref" -- .planning/)
 done
 git checkout "${BASE_BRANCH}" -- || exit 1
 
@@ -308,7 +311,7 @@ git checkout "${BASE_BRANCH}" -- || exit 1
 check_conflicts() { # <branch>
   local p name only=1 how="Resolve it and commit it." next="run this block again"
   name=$(printf %q "$1")
-  if git diff --quiet --diff-filter=U; then
+  if git -c diff.relative=false diff --quiet --diff-filter=U; then
     [ "$MERGE_STYLE" = "history" ] || next="run this block for this branch and the ones after it"
     stop "git did not merge $name. Move the files that git names out of the way, or read the git text above. Then $next."
   fi
@@ -329,6 +332,9 @@ check_conflicts() { # <branch>
   stop "the merge of $name stopped on a conflict. $how Then $next."
 }
 
+# The new .planning/ files that a merge leaves on disk.
+left=()
+
 # commit_docs false: each .planning/ file that this merge changed leaves the index.
 # A file that HEAD has gets its text of HEAD again. A new file stays on disk.
 restore_planning() { # <branch>
@@ -337,6 +343,8 @@ restore_planning() { # <branch>
     git --literal-pathspecs reset -q HEAD -- "$p" || stop "cannot take $(printf %q "$p") out of the merge of $(printf %q "$1")."
     if git cat-file -e "HEAD:./$p" 2>/dev/null; then
       git --literal-pathspecs checkout -q HEAD -- "$p" || stop "cannot restore $(printf %q "$p") after the merge of $(printf %q "$1")."
+    else
+      left+=("$p")
     fi
   done < <(git --no-optional-locks diff --cached --no-renames -z --name-only --relative -- .planning/)
   # Nothing of .planning/ stays staged, also when the list above could not be read.
@@ -346,14 +354,15 @@ restore_planning() { # <branch>
 merge_one() { # <branch>
   local message="feat: $1 for v[X.Y]"
   if [ "$MERGE_STYLE" = "squash" ]; then
-    git merge --squash "$1" || check_conflicts "$1"
+    # --ff: the setting merge.ff must not decide.
+    git merge --ff --squash "refs/heads/$1" || check_conflicts "$1"
   else
     message="Merge branch '$1' for v[X.Y]"
-    git merge --no-ff --no-commit "$1" || check_conflicts "$1"
+    git merge --no-ff --no-commit "refs/heads/$1" || check_conflicts "$1"
   fi
   [ "$COMMIT_DOCS" != "false" ] || restore_planning "$1"
   # A commit with nothing in it is not a failure. A merge that is still open is one.
-  if ! { git commit -m "$message" || git diff --cached --quiet; } || git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  if ! { git commit -m "$message" || git -c diff.relative=false diff --cached --quiet; } || git rev-parse -q --verify MERGE_HEAD >/dev/null; then
     stop "the commit for $(printf %q "$1") failed. Correct it and commit, then continue with the next branch."
   fi
 }
@@ -363,6 +372,15 @@ merge_one() { # <branch>
 # one iteration there.
 for branch in $(printf '%s' "$BRANCHES"); do
   merge_one "$branch"
+done
+
+# A file that is left on disk blocks the checkout when the start branch tracks it. Remove it only
+# when the start branch has the same text, which the checkout writes again.
+for p in "${left[@]}"; do
+  [ -f "$p" ] || continue
+  if [ "$(git rev-parse -q --verify "refs/heads/$CURRENT_BRANCH:./$p")" = "$(git hash-object -- "$p")" ]; then
+    rm -f -- "$p"
+  fi
 done
 
 git checkout "$CURRENT_BRANCH" -- \

@@ -355,8 +355,10 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const args = shell === 'bash' ? ['--noprofile', '--norc', '-c'] : ['-f', '-c'];
         const gsdRun = 'gsd_run() { "$GSD_NODE" "$GSD_TOOLS" "$@"; }';
         const env = { ...GIT_ENV, GSD_NODE: process.execPath, GSD_TOOLS: path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs') };
-        // The blocks of the workflow that name the requirements file, in document order.
-        for (const block of blocks('gsd-core/workflows/complete-milestone.md', 'REQUIREMENTS_PATH')) {
+        // The block that removes the requirements file, then the block that commits STATE.md.
+        const [remove] = blocks('gsd-core/workflows/complete-milestone.md', 'git rm "$REQUIREMENTS_PATH"');
+        const [state] = blocks('gsd-core/workflows/complete-milestone.md', 'docs: update state for');
+        for (const block of [remove, state]) {
           const r = runHook(args[0], [...args.slice(1), `${gsdRun}\n${block}`], { interpreter: shell, cwd: dir, env });
           assert.equal(r.outcome, OUTCOME.EXITED, r.summary);
           assert.equal(r.exitCode, 0, r.stderr);
