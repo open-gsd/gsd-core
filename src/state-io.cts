@@ -175,20 +175,19 @@ function resolveRoot(root: string): string {
 }
 
 /**
- * #7948: whether `file` names STATE.md: by that exact name, or as the STATE.md entry of its folder in another letter
- * case, which only a disk that ignores case has.
+ * #7948: whether `file` names STATE.md: by that exact name, or as another name of the STATE.md entry of its folder.
+ * The disk decides which names those are: another letter case, `STATE.md.` or `STATE.md::$DATA` on Windows, or a
+ * hard link. An inode of 0 names no file, on a volume that has no inodes.
  */
 function namesStateMd(file: string): boolean {
   const name = nodePath.basename(file);
   if (name === 'STATE.md') return true;
-  // Folded as `namesConfig` of the MCP command policy folds a name: `\u017ftate.md` is STATE.md on APFS.
-  if (name.toUpperCase().toLowerCase() !== 'state.md') return false;
   try {
     // By the real folder, so a path through many folder links does not miss the entries.
     const folder = realPathOnDisk(nodePath.dirname(file));
     const [given, exact] = [name, 'STATE.md']
       .map((entry) => fs.lstatSync(nodePath.join(folder, entry), { bigint: true }));
-    return given.dev === exact.dev && given.ino === exact.ino;
+    return given.ino !== 0n && given.dev === exact.dev && given.ino === exact.ino;
   } catch {
     return false;
   }
@@ -274,9 +273,9 @@ export function createStateIO(
         const target = confine(path);
         // Case-sensitive, like the rest of the STATE.md write path: the engine
         // only ever names it path.join(planningDir, 'STATE.md'), and both the
-        // drift lint and the test-time guard match that name exactly. On a
-        // case-insensitive filesystem `state.md` is STATE.md when that file is there
-        // (#7948); it has no lock when it creates the file.
+        // drift lint and the test-time guard match that name exactly. Another name of
+        // that entry is STATE.md too, when the file is there (#7948): `state.md` on a
+        // case-insensitive filesystem has no lock only when it creates the file.
         const stateNamed = namesStateMd(path);
         if (!stateNamed && nodePath.basename(target) !== 'STATE.md') {
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first write
