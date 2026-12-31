@@ -29,7 +29,12 @@ const {
   resolveActiveWorkstream,
   applyResolvedWorkstreamEnv,
   _resetControllingTtyCacheForTests,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
 } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+const crypto = require('node:crypto');
+const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const ioModule = require('../gsd-core/bin/lib/io.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -66,6 +71,8 @@ describe('every exported function that takes the project root rejects a value th
     setActiveWorkstream: (root) => setActiveWorkstream(root, 'alpha'),
     clearActiveWorkstream: (root) => clearActiveWorkstream(root),
     resolveActiveWorkstream: (root) => resolveActiveWorkstream(root, [], {}),
+    sessionPointerProblem: (root) => sessionPointerProblem(root),
+    assertSessionPointerWritable: (root) => assertSessionPointerWritable(root),
   };
   const namesTheFunction = (name) => (err) =>
     err instanceof TypeError && err.message.startsWith(`${name}: a ProjectContext is required`);
@@ -1564,5 +1571,191 @@ describe('regressions: resolveActiveWorkstream rejects the reserved name none (#
   test('a non-reserved name and an unset workstream are unaffected', () => {
     assert.equal(resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'alpha'], {}).ws, 'alpha');
     assert.equal(resolveActiveWorkstream(resolveProjectContext(base), [], {}).ws, null);
+  });
+
+  test('a reserved name throws when the project has no workstreams folder', (t) => {
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-ws-bare-'));
+    t.after(() => cleanup(bare));
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(bare), ['--ws', 'none'], {}), RESERVED);
+  });
+});
+
+// ── session token and session key sources (#7975) ────────────────────────────
+
+/** Replace `process.stdin.isTTY` for one test and clear the memoized probe. */
+function useStdinTty(t, isTTY) {
+  const original = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  Object.defineProperty(process.stdin, 'isTTY', { value: isTTY, configurable: true, writable: true });
+  _resetControllingTtyCacheForTests();
+  t.after(() => {
+    if (original) Object.defineProperty(process.stdin, 'isTTY', original);
+    else delete process.stdin.isTTY;
+    _resetControllingTtyCacheForTests();
+  });
+}
+
+describe('session token and session key sources (#7975)', () => {
+  let saved;
+  beforeEach(() => {
+    saved = saveSessionEnv();
+    clearSessionEnv();
+  });
+  afterEach(() => restoreSessionEnv(saved));
+
+  const keyFor = (value) => {
+    process.env.GSD_SESSION_KEY = value;
+    return getWorkstreamSessionKey();
+  };
+
+  test('a run of other characters becomes one underscore', () => {
+    assert.equal(keyFor('a%%b'), 'gsd-session-key-a_b');
+  });
+
+  test('every underscore at both ends is removed', () => {
+    assert.equal(keyFor('__a__'), 'gsd-session-key-a');
+  });
+
+  for (const [length, kept] of [[159, 159], [160, 160], [161, 160]]) {
+    test(`a value of ${length} characters gives a token of ${kept}`, () => {
+      assert.equal(keyFor('x'.repeat(length)), `gsd-session-key-${'x'.repeat(kept)}`);
+    });
+  }
+
+  // process.env holds strings only. A plain object in its place reaches the other value types.
+  // The real one is back before afterEach restores the session keys in it.
+  const keyWithEnv = (env) => {
+    const original = process.env;
+    process.env = env;
+    try {
+      return getWorkstreamSessionKey();
+    } finally {
+      process.env = original;
+    }
+  };
+
+  test('a number value is formatted', () => {
+    assert.equal(keyWithEnv({ GSD_SESSION_KEY: 42 }), 'gsd-session-key-42');
+  });
+
+  test('a null value is an absent value', () => {
+    assert.equal(keyWithEnv({ GSD_SESSION_KEY: null, CODEX_THREAD_ID: 't1' }), 'codex-thread-id-t1');
+  });
+
+  test('only a leading dev_ is removed from a TTY value', () => {
+    process.env.TTY = 'a_dev_b';
+    assert.equal(getWorkstreamSessionKey(), 'tty-a_dev_b');
+  });
+
+  test('a terminal gives the key of its TTY path, without the leading /dev/', (t) => {
+    useStdinTty(t, true);
+    t.mock.method(shellProjection, 'probeTty', () => '/dev/pts/7');
+    assert.equal(getWorkstreamSessionKey(), 'tty-pts_7');
+  });
+
+  test('a /dev/ inside the TTY path stays', (t) => {
+    useStdinTty(t, true);
+    t.mock.method(shellProjection, 'probeTty', () => '/x/dev/y');
+    assert.equal(getWorkstreamSessionKey(), 'tty-x_dev_y');
+  });
+
+  test('a TTY path with no usable character gives no key', (t) => {
+    useStdinTty(t, true);
+    t.mock.method(shellProjection, 'probeTty', () => '/dev/');
+    assert.equal(getWorkstreamSessionKey(), null);
+  });
+
+  test('with no terminal on stdin the TTY is not asked', (t) => {
+    useStdinTty(t, false);
+    const probe = t.mock.method(shellProjection, 'probeTty', () => '/dev/pts/7');
+    assert.equal(getWorkstreamSessionKey(), null);
+    assert.equal(probe.mock.callCount(), 0);
+  });
+
+  test('a freshly loaded module probes the terminal on first use', (t) => {
+    useStdinTty(t, true);
+    t.mock.method(shellProjection, 'probeTty', () => '/dev/pts/9');
+    const modulePath = require.resolve('../gsd-core/bin/lib/active-workstream-store.cjs');
+    const loaded = require.cache[modulePath];
+    delete require.cache[modulePath];
+    t.after(() => { require.cache[modulePath] = loaded; });
+    assert.equal(require(modulePath).getWorkstreamSessionKey(), 'tty-pts_9');
+  });
+});
+
+// ── the session pointer and its folder (#7975) ───────────────────────────────
+
+describe('session pointer in the temporary directory (#7975)', () => {
+  const TMP_KEYS = ['TMPDIR', 'TEMP', 'TMP'];
+  let project;
+  let tmp;
+  let savedSession;
+  let savedTmp;
+
+  beforeEach(() => {
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-unit-ptr-project-'));
+    makePlanningDir(project);
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-unit-ptr-tmp-')); // mkdtemp: mode 0700
+    savedTmp = TMP_KEYS.map((key) => [key, process.env[key]]);
+    for (const key of TMP_KEYS) process.env[key] = tmp;
+    savedSession = saveSessionEnv();
+    clearSessionEnv();
+  });
+  afterEach(() => {
+    restoreSessionEnv(savedSession);
+    for (const [key, value] of savedTmp) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    cleanup(tmp);
+    cleanup(project);
+  });
+
+  const context = () => resolveProjectContext(project);
+  const adapterFor = (key) => createSessionScopedPointerAdapter(context(), key);
+  const baseDir = () => path.join(tmp, 'gsd-workstream-sessions');
+  const projectDir = () => {
+    const planning = fs.realpathSync.native(path.join(context().projectRoot, '.planning'));
+    return path.join(baseDir(), crypto.createHash('sha1').update(planning).digest('hex').slice(0, 16));
+  };
+  const stubError = (t) => t.mock.method(ioModule, 'error', (message) => { throw new Error(message); });
+
+  test('a write puts one line in <tmp>/gsd-workstream-sessions/<project id>/<session key>', () => {
+    adapterFor('k1').write('alpha');
+    assert.deepEqual(fs.readdirSync(tmp), ['gsd-workstream-sessions']);
+    assert.deepEqual(fs.readdirSync(baseDir()), [path.basename(projectDir())]);
+    assert.equal(fs.readFileSync(path.join(projectDir(), 'k1'), 'utf8'), 'alpha\n');
+  });
+
+  test('a read and a clear with no folder make nothing', () => {
+    const adapter = adapterFor('k1');
+    assert.equal(adapter.read(), null);
+    adapter.clear();
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+
+  test('a clear keeps the folder while another session has a pointer, then removes it', () => {
+    adapterFor('k1').write('alpha');
+    adapterFor('k2').write('beta');
+    adapterFor('k1').clear();
+    assert.equal(adapterFor('k1').read(), null);
+    assert.equal(adapterFor('k2').read(), 'beta');
+    adapterFor('k2').clear();
+    assert.equal(fs.existsSync(projectDir()), false);
+  });
+
+  test('with no session key there is no pointer problem', (t) => {
+    useStdinTty(t, false);
+    const error = stubError(t);
+    assert.equal(sessionPointerProblem(context()), null);
+    assertSessionPointerWritable(context());
+    assert.equal(error.mock.callCount(), 0);
+  });
+
+  test('a pointer that can be written has no problem', (t) => {
+    process.env.GSD_SESSION_KEY = 'k1';
+    const error = stubError(t);
+    assert.equal(sessionPointerProblem(context()), null);
+    assertSessionPointerWritable(context());
+    assert.equal(error.mock.callCount(), 0);
   });
 });

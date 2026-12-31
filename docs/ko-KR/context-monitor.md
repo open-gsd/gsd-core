@@ -8,10 +8,12 @@
 
 ## 동작 방식
 
-1. statusline 훅이 컨텍스트 메트릭을 `/tmp/claude-ctx-{session_id}.json`에 기록한다
+1. statusline 훅이 컨텍스트 메트릭을 `<context folder>/claude-ctx-{session_id}.json`에 기록한다
 2. 각 도구 사용 후 context monitor가 해당 메트릭을 읽는다
 3. 남은 컨텍스트가 임계값 아래로 떨어지면 `additionalContext`로 경고를 주입한다
 4. 에이전트는 대화에서 경고를 받고 그에 맞게 대응할 수 있다
+
+`<context folder>`(컨텍스트 폴더)는 현재 사용자만 접근할 수 있으면 시스템 임시 디렉터리 자체입니다(예: macOS의 기본 디렉터리). Windows에서는 항상 임시 디렉터리입니다. 그 밖의 경우(예: Linux의 `/tmp`)에는 임시 디렉터리 안의 개인 폴더 `gsd` 또는 `gsd-<uid>`입니다. 개인 폴더는 현재 사용자의 실제 폴더이며 다른 사용자가 쓸 수 없는 폴더입니다.
 
 ## 임계값
 
@@ -34,7 +36,7 @@
 Statusline Hook (gsd-statusline.js)
     | 기록
     v
-/tmp/claude-ctx-{session_id}.json
+<context folder>/claude-ctx-{session_id}.json
     ^ 읽기
     |
 Context Monitor (gsd-context-monitor.js, PostToolUse)
