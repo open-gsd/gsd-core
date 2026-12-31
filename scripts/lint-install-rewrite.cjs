@@ -74,8 +74,8 @@ const STAMP_PROBE = 'windsurf';
 /**
  * #6053: the installer rewrites these reads per runtime by their exact form, so a
  * form it does not recognize leaves every runtime with Claude's answer. A claude
- * tree holds the forms as shipped. A read without a fallback shows the stored
- * value and is left as it is.
+ * tree holds the forms as shipped. A read of `workflow.use_worktrees` without
+ * `--default` and without `||` shows the stored value and is left as it is.
  */
 function settingReadFindings(files, base) {
   const { _stampNonClaudeRuntimeDefaults: stamp } = lib('runtime-artifact-conversion.cjs');
