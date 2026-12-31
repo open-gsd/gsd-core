@@ -333,6 +333,10 @@ function runPreflight(
       fail('git_timeout', { error: 'git rev-parse timed out' });
       continue;
     }
+    if (own.kind === 'unreadable') {
+      fail('not_a_git_repo', { error: `the .git entry cannot be read (${own.reason})` });
+      continue;
+    }
     if (own.kind !== 'own') {
       fail('not_a_git_repo', { error: 'directory is not the root of a git work tree' });
       continue;

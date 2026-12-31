@@ -883,25 +883,37 @@ export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: Git
 /** The answer of `probeOwnRepository`. */
 export type OwnRepositoryAnswer =
   | { readonly kind: 'own'; readonly topLevel: string }
-  /** `dir` has no `.git` entry of its own (`hasOwnGitEntry`); git was not started. */
+  /** `dir` has no `.git` entry of its own (`readOwnGitEntry`); git was not started. */
   | { readonly kind: 'no-entry' }
+  /** The `.git` entry cannot be read (`reason` is the error code); git was not started. */
+  | { readonly kind: 'unreadable'; readonly reason: string }
   | { readonly kind: 'other-top-level'; readonly topLevel: string }
   /** git could not read the repository (non-zero exit, time-out, spawn failure); `result` is the runner's own. */
   | { readonly kind: 'no-answer'; readonly result: SpawnResultOutput };
 
+/** What a directory holds as its own `.git` entry (the three answers of `gate-evidence`). */
+export type OwnGitEntry =
+  | { readonly kind: 'found' }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unreadable'; readonly reason: string };
+
 /**
- * A `.git` file (a submodule or linked worktree), or a `.git` folder (or a link to one) that holds a
- * `HEAD` entry. git passes over a `.git` folder without one. Only a missing path (ENOENT, ENOTDIR)
- * means no entry: an entry that cannot be read counts, so that git answers for it.
+ * `found` is a `.git` file (a submodule or linked worktree), or a `.git` folder (or a link to one)
+ * that holds a `HEAD` entry. git passes over a `.git` folder without one, so that is `none`, as is a
+ * missing path (ENOENT, ENOTDIR). Any other error is `unreadable`: git can pass over such an entry
+ * and answer from a parent, so no caller may ask it.
+ *
+ * `gate-evidence` cannot be imported here: it imports this module.
  */
-export function hasOwnGitEntry(dir: string): boolean {
+export function readOwnGitEntry(dir: string): OwnGitEntry {
   const dotGit = path.join(dir, '.git');
   try {
     if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
-    return true;
+    return { kind: 'found' };
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    return code !== 'ENOENT' && code !== 'ENOTDIR';
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'none' };
+    return { kind: 'unreadable', reason: code ?? message };
   }
 }
 
@@ -911,7 +923,9 @@ export function hasOwnGitEntry(dir: string): boolean {
  * (`safe.bareRepository=explicit`), and the top level that git reports must be `dir` itself.
  */
 export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: Omit<GitProbeOptions, 'queries'>): OwnRepositoryAnswer {
-  if (!hasOwnGitEntry(dir)) return { kind: 'no-entry' };
+  const entry = readOwnGitEntry(dir);
+  if (entry.kind === 'none') return { kind: 'no-entry' };
+  if (entry.kind === 'unreadable') return entry;
   const result = probeGitTopLevel(dir, runner, { ...opts, leading: [...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? [])] });
   if (result.exitCode !== 0) return { kind: 'no-answer', result };
   // `.native` (in `sameRealPath`) expands Windows 8.3 short names the way git's long-form path does.

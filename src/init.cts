@@ -4149,7 +4149,8 @@ function detectChildRepos(ctx: ProjectContext): { name: string; path: string; ha
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith('.')) continue;
     const fullPath = path.join(dir, entry.name);
-    // #8113: list only repositories of their own. One that git cannot read stays listed, unchecked.
+    // #8113: list only repositories of their own. One that git cannot read, or with a `.git` entry that
+    // cannot be read (`unreadable`), stays listed, unchecked.
     const own = probeOwnRepository(fullPath, execGit, { timeout: 5000 });
     if (own.kind === 'no-entry' || own.kind === 'other-top-level') continue;
     let hasUncommitted = false;

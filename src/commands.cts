@@ -3032,6 +3032,7 @@ function groupFilesBySubrepo(files: string[], subRepos: string[]): GroupFilesByS
 function requireOwnRepository(repo: string, dir: string): void {
   const own = probeOwnRepository(dir, execGit);
   if (own.kind === 'own') return;
+  if (own.kind === 'unreadable') error(`The \`.git\` entry of sub-repo "${repo}" cannot be read (${own.reason}).`);
   if (own.kind === 'no-answer' && isSpawnTimeout(own.result)) error(`git rev-parse timed out in sub-repo "${repo}"`);
   if (own.kind === 'no-answer') {
     error(`git could not read the repository of sub-repo "${repo}".${own.result.stderr ? ` git: ${own.result.stderr}` : ''}`);
