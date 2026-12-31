@@ -298,8 +298,6 @@ tests/prune-orphaned-worktrees.test.cjs	baseline (#6551)
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch-modes.process.test.cjs	#7888: joins the tier: its --file case makes a real link that points outside .planning
 tests/quick-batch.test.cjs	baseline (#6551)
-tests/quick-branching.test.cjs	baseline (#6551)
-tests/quick-commit-boundary.test.cjs	baseline (#6551)
 tests/quick-execution-contexts.test.cjs	#6533: joins the tier: it compares realpath-resolved task and project paths, the /var to /private/var aliasing only a real macOS lane proves
 tests/quick-research.test.cjs	baseline (#6551)
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real macOS signal for the resume lookup's real-directory filter

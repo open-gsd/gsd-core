@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { readFileNormalized, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
-const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
+const { markdownCommands } = require('./helpers/gsd-run-calls.cjs');
 const { makeProject, writeConfig, gitIn } = require('./helpers/quick-run-cli.cjs');
 
 const QUICK_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick.md');
@@ -74,7 +74,8 @@ describe('quick workflow: branching support', () => {
     const branching = at(/^\*\*Step 2\.5:\s*Handle quick-task branching\*\*\s*$/);
     const next = at(/^\*\*Step 3:\s/);
     assert.ok(branching !== -1 && next > branching, `${branching} ${next}`);
-    const callsIn = (from, to) => commandsOf({ lines: lines.slice(from, to).map((text, i) => ({ text, no: from + i + 1 })) });
+    const calls = markdownCommands(lines.join('\n'));
+    const callsIn = (from, to) => calls.filter(({ no }) => no > from && no <= to);
     const commits = ({ words }) => words.some((word) => word === 'commit' || word === '--commit-paths' || word.startsWith('git.commit'));
     assert.ok(callsIn(branching, next).some(({ words }) => words.includes('git.work-branch')));
     assert.deepEqual(callsIn(0, next).filter(commits), []);

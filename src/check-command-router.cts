@@ -161,6 +161,8 @@ interface RouteCheckCommandOptions {
   raw: boolean;
   /** The environment the gates' flags are read from; the process environment when absent. */
   env?: NodeJS.ProcessEnv;
+  /** Runs `check dispatch-gate`; only the launcher that holds the verb passes it. */
+  dispatchGate?: () => void;
   /** The resolved ProjectContext (ADR-4908): every gate takes it. A gate that gets none throws a TypeError. */
   ctx: ProjectContext;
 }
@@ -175,7 +177,7 @@ const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
  */
 const QUICK_FLAG_VERB = 'evaluation-scope';
 
-function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: RouteCheckCommandOptions): void {
+function routeCheckCommand({ args, raw, env = process.env, ctx, runValues, dispatchGate }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
   // directly runnable as `gsd_run check ui.plan-gate` — the dot is normalized to
@@ -188,6 +190,11 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: Rou
     error(`check ${JSON.stringify(subcommand)} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
   }
   switch (subcommand) {
+    // #7888: the launcher holds this verb; it runs here so the quick-flag refusal above covers it too.
+    case 'dispatch-gate':
+      if (dispatchGate) dispatchGate();
+      else error('check dispatch-gate is not a verb of this launcher', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      break;
     case 'phase-not-started':
       cmdPhaseNotStarted(ctx, args, raw, runValues);
       return;

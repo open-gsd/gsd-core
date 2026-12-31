@@ -23,7 +23,7 @@ const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, homeSandboxEnv, cleanup, readFileNormalized } = require('./helpers.cjs');
-const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
+const { markdownCommands } = require('./helpers/gsd-run-calls.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { runGit } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -46,7 +46,7 @@ const clockAt = (ageMs) => ({ now: () => WRITTEN_AT + ageMs });
 const quickLines = splitLines(readFileNormalized(path.join(REPO, QUICK_MD)));
 
 // #7888: the `gsd_run check dispatch-gate` call writes the record, so its argv is the one lifted.
-const gateCalls = commandsOf({ lines: quickLines.map((text, i) => ({ text, no: i + 1 })) })
+const gateCalls = markdownCommands(quickLines.join('\n'))
   .filter(({ words }) => words[1] === 'check' && words[2] === 'dispatch-gate');
 
 // The executor prompt template: `prompt="` opens it, and `Execute quick task {quick_id}.` is its

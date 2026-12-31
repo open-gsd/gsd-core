@@ -43,6 +43,8 @@ import { requirePlanningArtifactPath, resolveProjectContext, requireProjectConte
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: CJS module without typed exports
 import planningWorkspace = require('./planning-workspace.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: CJS interop import, as in the sibling modules
+import quickResume = require('./quick-resume.cjs');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -857,8 +859,13 @@ interface QuickRunInput {
 const RESUMED_RUN = 'resumed-run';
 const NOT_EVALUATED_NOTE = 'NOTE: this task scheduled annotated capability hooks. The resumed run does not evaluate its annotated hooks and gates again, not even a gate that stopped the task.';
 
-/** Whether the run skips annotated hooks, as `init.quick` stored it (ADR-6178 D2); throws for another or an unready run. */
-function runSkipsHooks(run: QuickRunInput): boolean {
+/**
+ * Whether the run skips annotated hooks (ADR-6178 D2); throws for another or an unready run. The record is not trusted:
+ * the stored `annotated_hooks=false` counts only with a typed `resume`, or a plan in the task folder, which a continued
+ * run had at its `init.quick`. These facts do not tell a continued run from one whose planner wrote the plan since, so
+ * the answer says `skipped` and the workflow shows it.
+ */
+function runSkipsHooks(ctx: ProjectContext, run: QuickRunInput): boolean {
   if (run.workflow !== 'quick') {
     throw quickRefusal(ERROR_REASON.USAGE, `the run is a ${run.workflow} run, not a quick run`);
   }
@@ -866,7 +873,13 @@ function runSkipsHooks(run: QuickRunInput): boolean {
   if (hooks === undefined) {
     throw quickRefusal(ERROR_REASON.USAGE, 'the run has no annotated_hooks yet; run init.quick with this run first');
   }
-  return hooks === 'false';
+  if (hooks !== 'false') return false;
+  if (run.values['resume']) return true;
+  const name = run.steps['task_dir_name'] ?? '';
+  const quickId = quickIdOfRun(run);
+  if (!QUICK_ID_RE.test(quickId) || path.basename(name) !== name) return false;
+  const taskDir = path.join(planningWorkspace.planningDir(ctx), 'quick', name);
+  return quickResume.taskResumeFacts(ctx, taskDir, name, quickId, name.slice(quickId.length + 1)).has_plan;
 }
 
 /** The quick id of the run's task folder; `validateQuickArgs` refuses a folder without one. */
@@ -920,7 +933,7 @@ function cmdQuickTasksTaskJson(
   let taskDir: ReturnType<typeof findQuickTaskDir>;
   try {
     if (run) {
-      if (runSkipsHooks(run)) {
+      if (runSkipsHooks(ctx, run)) {
         coreOutput(skippedTaskJson(ctx, run), raw);
         return;
       }
@@ -947,9 +960,17 @@ function cmdQuickTasksTaskJson(
   }
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
-  if (fs.existsSync(taskFile)) {
+  let existing: fs.Stats | null;
+  try {
+    // lstat: a link is what stands at the path, whatever it points to.
+    existing = readUnlessAbsent<fs.Stats | null>(taskFile, null, () => fs.lstatSync(taskFile));
+  } catch (err: unknown) {
+    quickError('quick-tasks-task-json', err);
+    return;
+  }
+  if (existing) {
     // A run that goes on after it wrote the file calls again, so under --run this is no failure.
-    if (run) {
+    if (run && existing.isFile()) {
       coreOutput({ written: false, task_file: toPosixPath(taskFile), scheduled }, raw);
       return;
     }
@@ -1033,7 +1054,7 @@ function cmdLoopRenderHooks(
     }
     try {
       if (run) {
-        skipped = runSkipsHooks(run);
+        skipped = runSkipsHooks(ctx, run);
         if (!skipped) {
           quickId = quickIdOfRun(run);
           quickModes = run.modes;
