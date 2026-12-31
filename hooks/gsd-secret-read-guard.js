@@ -12278,14 +12278,24 @@ function fillAlone(text, variant, spans, level) {
 // quoted text and expansions between. Nothing before the name is read: the first fill follows the quotes and knows an
 // argument from an assignment, and a script in quotes gets a first fill of its own when the guard reads that script.
 // The walk back stays within WORD_HEAD characters. `known` keeps, for each place it passed in one fill, where the value
-// of the assignment starts, or -1, so that the spans of one long word do not each walk it again. The read forward
-// from that start is made for each span.
+// of the assignment starts, -1 where none does, or `-2 - at` where the walk, or a search for a pair, stopped at the
+// limit: a span before this one reaches further, and goes on from `at`. So the spans of one long word do not each walk it again. The read forward
+// from the start of the value is made for each span.
 function inAssignedWord(text, i, known) {
   const limit = Math.max(0, i - WORD_HEAD);
   const passed = [];
   let from = -1;
-  for (let at = i; at > limit && !' \t\n;&|<>('.includes(text[at - 1]); at = pieceStart(text, at, limit)) {
+  // The first place from which a search for a pair ran into the limit.
+  const cut = { at: -1 };
+  let at = i;
+  while (at > limit && !' \t\n;&|<>('.includes(text[at - 1])) {
     const answer = known.get(at);
+    if (answer !== undefined && answer < -1) {
+      // Kept again below, so that a later jump goes straight on.
+      passed.push(at);
+      at = -2 - answer;
+      continue;
+    }
     if (answer !== undefined) {
       from = answer;
       break;
@@ -12295,9 +12305,15 @@ function inAssignedWord(text, i, known) {
       from = at;
       break;
     }
+    at = pieceStart(text, at, limit, cut);
   }
   chargeReader(passed.length);
-  for (const at of passed) known.set(at, from);
+  // Past the place where the walk was cut, another limit can read the word another way, so nothing is kept there.
+  const resume = limit === 0 ? -1 : cut.at >= 0 ? cut.at : from < 0 && at <= limit ? at : -1;
+  for (const place of passed) {
+    if (resume < 0) known.set(place, from);
+    else if (place > resume) known.set(place, -2 - resume);
+  }
   return from >= 0 && oneWord(text, from, i);
 }
 
@@ -12328,13 +12344,15 @@ function oneWord(text, from, to) {
 }
 
 // Where the piece of a word that ends at `at` starts: quoted text and a `$(…)`, `$((…))`, `$[…]` or `${…}` are one
-// piece, any other character is one. -1 where a `)` closes no expansion, so that no word goes on before it.
-function pieceStart(text, at, limit) {
+// piece, any other character is one. -1 where a `)` closes no expansion, so that no word goes on before it. A search
+// that runs into `limit` notes its `at` in `cut`.
+function pieceStart(text, at, limit, cut) {
   const ch = text[at - 1];
   if (ch === '"' || ch === "'" || ch === '`') {
     let p = at - 2;
     while (p >= limit && text[p] !== ch && text[p] !== '\n') p--;
     chargeReader(at - p);
+    if (p < limit && cut.at < 0) cut.at = at;
     return p >= limit && text[p] === ch ? p : at - 1;
   }
   if (ch !== ')' && ch !== ']' && ch !== '}') return at - 1;
@@ -12346,6 +12364,7 @@ function pieceStart(text, at, limit) {
     else if (text[p] === open && --depth === 0) break;
   }
   chargeReader(at - p);
+  if (p < limit && cut.at < 0) cut.at = at;
   if (p >= limit && text[p - 1] === '$') return p - 1;
   return ch === ')' ? -1 : at - 1;
 }
