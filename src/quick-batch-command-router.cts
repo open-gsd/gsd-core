@@ -49,7 +49,7 @@ import { realClock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 
-const { output, ERROR_REASON } = io;
+const { output, ERROR_REASON, printableArg } = io;
 const { VERIFIER_STATUSES } = verificationMod;
 const { makeInvalidArgs } = commandRoutingHub;
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
@@ -115,7 +115,7 @@ interface RouteQuickBatchCommandOptions {
   /** Test seam: replaces the default read of the process's standard input. */
   _readStdin?: () => string;
   /** Test seam: replaces the git lookup of the commit id that a revision flag names. */
-  _commitId?: (cwd: string, revision: string) => string | null;
+  _commitId?: (context: unknown, revision: string) => string | null;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
 }
@@ -138,7 +138,8 @@ function parseJsonArg<T>(raw: string | undefined, label: string): { ok: true; va
   }
   const parsed = safeJsonParse(raw, { maxLength: 1048576, label });
   if (!parsed.ok) {
-    return { ok: false, reason: `${label} is not valid JSON: ${parsed.error ?? 'unknown parse error'}` };
+    // The parser quotes the text, which can be the content of a file.
+    return { ok: false, reason: `${label} is not valid JSON: ${printableArg(parsed.error ?? 'unknown parse error')}` };
   }
   return { ok: true, value: parsed.value as T };
 }
@@ -193,7 +194,7 @@ function mergeManifest(
 }
 
 function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, _commitId, ctx, run }: RouteQuickBatchCommandOptions): void {
-  const resolveRevision = _commitId ?? quickBatch.commitId;
+  const resolveRevision = _commitId ?? (quickBatch.commitId as (context: unknown, revision: string) => string | null);
   const refuseRevision = (flag: string, revision: string) =>
     makeInvalidArgs(flag, `${flag}: git knows no commit "${quickBatch.shownValue(revision)}"`, ERROR_REASON.USAGE);
   const qb: QuickBatchModule = _quickBatch ?? (quickBatch as unknown as QuickBatchModule);
@@ -231,9 +232,9 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
     }));
   }
 
-  /** The HEAD of the checkout, or undefined when git cannot say. */
+  /** The HEAD of the project folder, where resume looks commits up, or undefined when git cannot say. */
   function presentHead(): string | undefined {
-    const head = execGit(['rev-parse', 'HEAD'], { cwd });
+    const head = execGit(['rev-parse', 'HEAD'], { cwd: (ctx as { projectRoot?: string } | undefined)?.projectRoot ?? cwd });
     return head.exitCode === 0 && head.stdout.trim() !== '' ? head.stdout.trim() : undefined;
   }
 
@@ -335,7 +336,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         }
         // #7888: the batch records a commit id, never a name that can move. '' is read as no revision.
         const baseName = given(flags['base-revision']);
-        const baseRevision = baseName ? resolveRevision(cwd, baseName) : undefined;
+        const baseRevision = baseName ? resolveRevision(ctx, baseName) : undefined;
         if (baseRevision === null) return refuseRevision('--base-revision', baseName as string);
         const optionsRaw = given(flags['options']);
         let batchOptions: Record<string, unknown> | undefined;
@@ -373,7 +374,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         }
         if (recordHead && !headRevision) return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
         if (headRaw) {
-          const id = resolveRevision(cwd, headRaw);
+          const id = resolveRevision(ctx, headRaw);
           if (id === null) return refuseRevision('--head-revision', headRaw);
           headRevision = id;
         }

@@ -50,7 +50,7 @@ import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { execGit, posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
-import { commitIsAncestor, isSafeRefArgument } from './gate-evaluation-scope.cjs';
+import { commitIsAncestor, commitRepositories, isSafeRefArgument } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import io = require('./io.cjs');
 const { printableArg } = io;
@@ -383,7 +383,7 @@ function allocateQuickIds(ctx: ProjectContext, count: number, options: { clock?:
     }, clock);
     return { ok: true, value: ids };
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: thrownText(err) };
   }
 }
 
@@ -429,21 +429,21 @@ function readPlanningFile(ctx: ProjectContext, filePath: string, flag: string): 
   try {
     safePath = requireSafePath(typed, root, `quick-batch ${flag}`, PathAcceptance.AbsoluteInsideRoot);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: thrownText(err) };
   }
   let stat: fs.Stats;
   try {
     stat = fs.statSync(safePath);
   } catch (err) {
-    return { ok: false, reason: `unable to stat ${flag} path: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `unable to stat ${flag} path: ${thrownText(err)}` };
   }
   if (!stat.isFile()) {
-    return { ok: false, reason: `${flag} path is not a regular file: ${filePath}` };
+    return { ok: false, reason: `${flag} path is not a regular file: ${printableArg(filePath)}` };
   }
   try {
     return { ok: true, value: { path: safePath, content: fs.readFileSync(safePath, 'utf-8') } };
   } catch (err) {
-    return { ok: false, reason: `unable to read ${flag} path: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `unable to read ${flag} path: ${thrownText(err)}` };
   }
 }
 
@@ -480,10 +480,10 @@ function validateDag(items: QuickBatchItemInput[]): Result<number[][]> {
     for (const ref of deps) {
       const idx = resolveDependencyIndex(ref, items);
       if (idx === null) {
-        return { ok: false, reason: `item ${i} (${items[i].description}) declares an unknown dependency reference: ${JSON.stringify(ref)}` };
+        return { ok: false, reason: `item ${i} (${shownValue(String(items[i].description))}) declares an unknown dependency reference: "${shownValue(String(ref))}"` };
       }
       if (idx === i) {
-        return { ok: false, reason: `item ${i} (${items[i].description}) declares a dependency on itself` };
+        return { ok: false, reason: `item ${i} (${shownValue(String(items[i].description))}) declares a dependency on itself` };
       }
       adj[i].push(idx);
     }
@@ -545,7 +545,7 @@ function computeWaves(items: WaveInputItem[]): Result<string[][]> {
   for (const it of items) {
     for (const dep of it.dependsOn) {
       if (!byId.has(dep)) {
-        return { ok: false, reason: `item ${it.quickId} depends on unknown item ${dep}` };
+        return { ok: false, reason: `item ${it.quickId} depends on unknown item ${shownValue(String(dep))}` };
       }
     }
   }
@@ -689,7 +689,7 @@ function createBatch(
       return { ok: true, value: { batchId, manifestPath, manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: thrownText(err) };
   }
 }
 
@@ -764,12 +764,13 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
   if (obj.base_revision !== null && obj.base_revision !== undefined && typeof obj.base_revision !== 'string') {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid base_revision field` };
   }
-  const baseRevisionValue = typeof obj.base_revision === 'string' ? obj.base_revision : null;
+  // #7888: an empty text is no revision. A release recorded `$(git rev-parse HEAD)`, which is empty outside a repository.
+  const baseRevisionValue = typeof obj.base_revision === 'string' && obj.base_revision !== '' ? obj.base_revision : null;
   // #6203: optional; a manifest written before the field existed has none.
   if (obj.head_revision !== null && obj.head_revision !== undefined && typeof obj.head_revision !== 'string') {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid head_revision field` };
   }
-  const headRevisionValue = typeof obj.head_revision === 'string' ? obj.head_revision : null;
+  const headRevisionValue = typeof obj.head_revision === 'string' && obj.head_revision !== '' ? obj.head_revision : null;
   if (!Array.isArray(obj.items) || obj.items.length === 0) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has no items` };
   }
@@ -796,7 +797,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     // existence check (unlike `worktree`) — they must stay readable
     // after a legitimate post-merge worktree removal.
     if (typeof it.worktree === 'string' && it.worktree !== '' && !fs.existsSync(it.worktree)) {
-      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${it.worktree}` };
+      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${printableArg(it.worktree)}` };
     }
     // #6531: a schema-1 item keeps today's shape (unknown fields are dropped, as
     // a v1.21.0 loader drops them); a schema-2 item carries its recovery records.
@@ -827,7 +828,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
   for (const it of items) {
     for (const dep of it.depends_on) {
       if (!seenIds.has(dep)) {
-        return { ok: false, reason: `item ${it.quick_id} depends on ${dep}, which is not present in this batch` };
+        return { ok: false, reason: `item ${it.quick_id} depends on ${shownValue(String(dep))}, which is not present in this batch` };
       }
     }
   }
@@ -963,7 +964,7 @@ function serializeManifest(manifest: QuickBatchManifest): Result<string> {
 function loadBatchHere(ctx: ProjectContext, batchId: string): { ok: true; value: QuickBatchManifest } | BatchFailure {
   requireProjectContext(ctx, 'loadBatch');
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
-    return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
+    return { ok: false, reason: `invalid batch id: ${shownValue(String(batchId))}` };
   }
   const manifestPath = batchManifestPath(ctx, batchId);
   let raw: string;
@@ -976,12 +977,12 @@ function loadBatchHere(ctx: ProjectContext, batchId: string): { ok: true; value:
       ...(e.code === 'ENOENT' ? { code: 'batch_not_found' as const } : {}),
       reason: e.code === 'ENOENT'
         ? `no BATCH.json found for batch ${batchId}`
-        : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
+        : `unable to read BATCH.json for batch ${batchId}: ${thrownText(e)}`,
     };
   }
   const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH });
   if (!parsed.ok) {
-    return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${parsed.error ?? 'unknown parse error'}` };
+    return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${printableArg(parsed.error ?? 'unknown parse error')}` };
   }
   return validateBatchSchema(parsed.value, batchId);
 }
@@ -1048,7 +1049,7 @@ function completeQuickItem(
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       const item = manifest.items.find((it) => it.quick_id === quickId);
-      if (!item) return { ok: false, reason: `batch ${batchId} has no item ${quickId}` };
+      if (!item) return { ok: false, reason: `batch ${batchId} has no item ${shownValue(String(quickId))}` };
 
       // #6531: the manifest write is prepared (upgraded and size-checked) before
       // the STATE row is appended, so a refused write leaves both files as they were.
@@ -1099,7 +1100,8 @@ function completeQuickItem(
       });
       // Assigned inside the transform, which TypeScript's narrowing does not follow.
       const refusal = refused as { ok: false; reason: string } | null;
-      if (refusal) return refusal;
+      // The reason of the table writer quotes the column names of STATE.md.
+      if (refusal) return { ok: false, reason: printableArg(refusal.reason) };
 
       if (manifestText !== null) {
         platformWriteSync(batchManifestPath(ctx, batchId), manifestText);
@@ -1108,7 +1110,7 @@ function completeQuickItem(
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: thrownText(err) };
   }
 }
 
@@ -1247,7 +1249,7 @@ function updateBatchItems(
       return { ok: true, value: { manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: thrownText(err) };
   }
 }
 
@@ -1268,25 +1270,54 @@ function shownValue(value: string): string {
   return printableArg(value.length > SHOWN_LIMIT ? `${value.slice(0, SHOWN_LIMIT)}...` : value);
 }
 
-/** The commit id that `revision` names in the checkout at `cwd`, or null when git gives none. */
-function commitId(cwd: string, revision: string): string | null {
-  if (!isSafeRefArgument(revision)) return null;
-  const found = execGit(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`], { cwd });
-  return found.exitCode === 0 && found.stdout.trim() !== '' ? found.stdout.trim() : null;
+/** The text of a thrown error, which can quote a path or the content of a file. A path is not cut. */
+function thrownText(err: unknown): string {
+  return printableArg(err instanceof Error ? err.message : String(err));
 }
 
-/** Why git cannot say whether `current` descends from `expected`; `lost` when the recorded commit is not there. */
+/**
+ * The commit id that `revision` names in the project, or null when git gives none. A name is read in the project folder;
+ * a full commit id can also be a commit of a `planning.sub_repos` folder, as resume reads it (`commitIsAncestor`).
+ */
+function commitId(ctx: ProjectContext, revision: string): string | null {
+  requireProjectContext(ctx, 'commitId');
+  if (!isSafeRefArgument(revision)) return null;
+  const [own, ...subRepos] = commitRepositories(ctx);
+  for (const repo of COMMIT_ID_RE.test(revision) ? [own, ...subRepos] : [own]) {
+    const found = execGit([...repo.leading, 'rev-parse', '--verify', '--quiet', `${revision}^{commit}`], { cwd: repo.dir });
+    // `rev-parse --verify` also answers `^<id>` for `^<name>`, which is no commit id.
+    if (found.exitCode === 0 && COMMIT_ID_RE.test(found.stdout.trim())) return found.stdout.trim();
+  }
+  return null;
+}
+
+/** Why git cannot say whether `current` descends from `expected`; `lost` when a record of the present HEAD helps. */
 function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean } {
+  const repos = commitRepositories(ctx);
+  const holders: Array<typeof repos> = [];
   for (const revision of [expected, current]) {
     if (!isSafeRefArgument(revision)) return { text: `"${shownValue(revision)}" is not a revision`, lost: false };
-    const found = execGit(['cat-file', '-e', `${revision}^{commit}`], { cwd: ctx.projectRoot });
-    if (found.exitCode === 127) return { text: 'git is not available', lost: false };
-    if (found.error || found.signal) break;
-    if (found.exitCode !== 0) {
+    const holding: typeof repos = [];
+    for (const repo of repos) {
+      const found = execGit([...repo.leading, 'cat-file', '-e', `${revision}^{commit}`], { cwd: repo.dir });
+      if (found.exitCode === 127) return { text: 'git is not available', lost: false };
+      if (found.error || found.signal) return { text: 'git did not answer', lost: false };
+      if (found.exitCode === 0) holding.push(repo);
+    }
+    if (holding.length === 0) {
       return { text: `git has no commit ${shownValue(revision)} in this repository`, lost: revision === expected };
     }
+    holders.push(holding);
   }
-  return { text: 'git did not answer', lost: false };
+  return holders[0].some((repo) => holders[1].includes(repo))
+    ? { text: 'git did not answer', lost: false }
+    : { text: 'no repository of the project holds both commits', lost: true };
+}
+
+/** Whether git says that the project folder has no commit: no repository, or a repository before its first one. */
+function hasNoCommit(ctx: ProjectContext): boolean {
+  const found = execGit(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: ctx.projectRoot });
+  return !found.error && !found.signal && (found.exitCode === 1 || found.exitCode === 128);
 }
 
 /**
@@ -1303,13 +1334,17 @@ function headRefusal(
   if (current === undefined || manifest.base_revision === null || expected === null) return null;
   const full = COMMIT_ID_RE.test(expected);
   if (full && current === expected) return null;
+  // The release recorded the text `HEAD` in a repository without a commit; while there is none, nothing has changed.
+  if (expected === 'HEAD' && !COMMIT_ID_RE.test(manifest.base_revision) && (current === '' || current === 'HEAD') && hasNoCommit(ctx)) {
+    return null;
+  }
   const ancestor = full && current !== '' ? commitIsAncestor(ctx, expected, current) : null;
   if (ancestor === true) return null;
   const workstream = process.env.GSD_WORKSTREAM?.trim();
-  const scope = workstream ? ` --ws ${workstream}` : '';
+  const scope = workstream ? ` --ws ${printableArg(workstream)}` : '';
   const recorded = `created against ${shownValue(manifest.base_revision)}, `
     + (manifest.head_revision !== null ? `last recorded batch head is ${shownValue(manifest.head_revision)}, ` : '');
-  const head = current === '' ? null : commitId(ctx.projectRoot, current);
+  const head = current === '' ? null : commitId(ctx, current);
   // The command takes the commit id of the present HEAD, so it is printed only when git gives one.
   const wayOut = head === null ? null
     : 'If the present history holds the work of this batch (after a rebase), record the current head with '
@@ -1429,7 +1464,7 @@ function resumeBatch(
     return { ok: true, value: { eligible, transitions, manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: thrownText(err) };
   }
 }
 
@@ -1446,7 +1481,7 @@ const toPosix = (p: string): string => p.split(path.sep).join('/');
 function findBatchScope(ctx: ProjectContext, batchId: string): { ok: true; value: string | null } | BatchFailure {
   requireProjectContext(ctx, 'findBatchScope');
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
-    return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
+    return { ok: false, reason: `invalid batch id: ${shownValue(String(batchId))}` };
   }
   const folderIn = (ws: string | null): string => path.join(planningDir(ctx, ws), 'quick-batches', batchId);
   const holds = (ws: string | null): boolean => fs.existsSync(path.join(folderIn(ws), 'BATCH.json'));
@@ -1466,7 +1501,7 @@ function findBatchScope(ctx: ProjectContext, batchId: string): { ok: true; value
     ok: false,
     code: 'batch_scope_conflict',
     places,
-    reason: `batch ${batchId} is not in ${own === null ? 'the planning root' : `workstream ${own}`}; it is in ${places.join(' and ')}. Run it in the scope that holds it.`,
+    reason: `batch ${batchId} is not in ${own === null ? 'the planning root' : `workstream ${shownValue(own)}`}; it is in ${places.map((place) => printableArg(place)).join(' and ')}. Run it in the scope that holds it.`,
   };
 }
 

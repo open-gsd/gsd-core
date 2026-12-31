@@ -588,6 +588,21 @@ function containedSubRepoDir(ctx: ProjectContext, name: string): string {
   return contained;
 }
 
+/**
+ * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder
+ * with the git options for it. A list of sub-repos that cannot be read leaves the project folder alone (#7888).
+ */
+export function commitRepositories(ctx: ProjectContext): Array<{ dir: string; leading: readonly string[] }> {
+  requireProjectContext(ctx, 'commitRepositories');
+  const own = { dir: ctx.projectRoot, leading: [] as readonly string[] };
+  try {
+    return [own, ...readSubRepoNames(ctx).map((name) => ({ dir: containedSubRepoDir(ctx, name), leading: SUB_REPO_GIT_HARDENING }))];
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return [own];
+    throw error;
+  }
+}
+
 interface RepoSource {
   /** '' for the workspace root; otherwise the sub-repo name, which prefixes its paths. */
   prefix: string;
