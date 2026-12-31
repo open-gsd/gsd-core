@@ -135,6 +135,11 @@ const USUAL = [
   'ls -la .env* >/dev/null 2>&1 && echo yes',
   'make build >build.log 2>&1 &\nwait; ls .env',
   'set -o pipefail; npm run build 2>&1 | tee out; test -f .env',
+  "ssh host 'sh -c '\\''make 2>&1'\\''' && ls .env",
+  'x="$(sh -c "make 2>&1")"; ls .env',
+  'eval "$(bash -c "npm test 2>&1")"; ls .env',
+  "grep -v '^$' notes.txt; cat >> .env <<EOF\nA=1\nEOF",
+  "# don't print the values\nprintf $'a\\n'; ls .env",
 ];
 
 describe('#7977: a shell form that is not read with certainty', () => {
