@@ -198,6 +198,12 @@ describe('#7877: add-phase', () => {
       assert.equal(run.values.description, 'new thing', typed);
       assert.equal(run.derived.workstream_args, ' --ws foo', typed);
     }
+    for (const [typed, desc] of [['--ws foo say "hi"', 'say "hi"'], ["--ws foo Support the users'", "Support the users'"],
+      ['--ws foo Widen to 12"', 'Widen to 12"'], ["--ws foo 'twas broken", "'twas broken"],
+      ['"Support the users\'" --ws foo', "Support the users'"]]) {
+      const run = start('add-phase', typed, p.dir);
+      assert.deepEqual([run.workstream, run.values.description], ['foo', desc], typed);
+    }
   });
 
   test('--ws foo adds to foo only, the note too; without --ws the root changes and foo does not', (t) => {
