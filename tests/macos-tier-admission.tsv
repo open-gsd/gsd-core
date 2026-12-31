@@ -132,7 +132,7 @@ tests/gate-decision-coverage-verify-stderr.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify.unit.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
 tests/gate-execute-run.process.test.cjs	#7879: starts the built CLI, git or a shell, one process for each call
-tests/gate-gap-analysis-plan-post.unit.test.cjsbaseline (#6551)
+tests/gate-gap-analysis-plan-post.unit.test.cjs	baseline (#6551)
 tests/gate-phase-not-started.test.cjs	#7877: makes real folder links, one of which leads nowhere, and asserts how the gate lists and refuses them on macOS
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence-containment.test.cjs	baseline (#6551)
