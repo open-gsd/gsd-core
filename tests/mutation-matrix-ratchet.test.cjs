@@ -232,8 +232,8 @@ const RATCHET_BASELINE = {
                                    // #7457 (PR #7466) set from a prediction; job 161229441276
                                    // measured 54.18% before the direct section-operation tests.
   'planning-document':       74,  // #4998: CI run 39736529871 (#5234): measured 75.14%; floor(75.14)-1
-  'dispatch-isolation':      86,  // #4904: net-new module; re-derived after parseRenewHeldMs moved in:
-                                   // CI run 40947108766 (PR #5126): measured 87.18%; floor(87.18)-1.
+  'dispatch-isolation':      97,  // #7888 (PR #8151): CI run 53044751211, job 164252782002
+                                   // measured 98.32%; floor(98.32)-1. Supersedes the 86 of #4904.
 };
 
 describe('mutation-matrix ratchet: floor equality enforcement', () => {
