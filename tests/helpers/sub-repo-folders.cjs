@@ -18,6 +18,11 @@ function configure(dir) {
   }
 }
 
+/** Commit the index of `dir`. The `-c` settings keep the machine and repository configuration out. */
+function commit(dir, message) {
+  gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], { cwd: dir });
+}
+
 function modify(dir) {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'two\n');
 }
@@ -25,7 +30,7 @@ function modify(dir) {
 function commitFile(dir) {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
   gitOrThrow(['add', 'a.txt'], { cwd: dir });
-  gitOrThrow(['commit', '-q', '-m', 'first'], { cwd: dir });
+  commit(dir, 'first');
 }
 
 /** A repository of its own at `dir` (a `.git` folder), on branch `main`. */
@@ -44,7 +49,7 @@ function makePlainFolder(rootDir, name) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
   gitOrThrow(['add', `${name}/a.txt`], { cwd: rootDir });
-  gitOrThrow(['commit', '-q', '-m', `add ${name}`], { cwd: rootDir });
+  commit(rootDir, `add ${name}`);
   modify(dir);
   return dir;
 }
@@ -64,7 +69,7 @@ function makeLooseRepositoryFolder(dir) {
 function makeSubmodule(rootDir, name, sourceDir) {
   makeRepo(sourceDir);
   gitOrThrow(['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', sourceDir, name], { cwd: rootDir });
-  gitOrThrow(['commit', '-q', '-m', `add ${name}`], { cwd: rootDir });
+  commit(rootDir, `add ${name}`);
   const dir = path.join(rootDir, name);
   configure(dir);
   modify(dir);
