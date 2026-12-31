@@ -373,11 +373,12 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
       h.git(of, 'worktree', 'add', '-q', path.join(parent, name), '-b', name);
       return path.join(parent, name);
     };
-    const moved = path.join(parent, 'moved-to');
-    fs.renameSync(add(root, 'moved'), moved);
     const gone = path.join(parent, 'pruned-to');
     fs.renameSync(add(root, 'pruned'), gone);
     h.git(root, 'worktree', 'prune');
+    // After the prune, which would forget this one too.
+    const moved = path.join(parent, 'moved-to');
+    fs.renameSync(add(root, 'moved'), moved);
     const relative = add(root, 'relative');
     const gitdir = /^gitdir: (.*)$/m.exec(h.read(relative, '.git'))[1].trim();
     h.write(relative, '.git', `gitdir: ${path.relative(fs.realpathSync.native(relative), gitdir)}\n`);
