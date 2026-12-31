@@ -28,6 +28,8 @@ const { resolveConfigValue } = valueResolver;
 import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: io.cts is CommonJS
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: cli-exit.cts is an `export =` module
+import cliExit = require('./cli-exit.cjs');
 
 /** A call of `base-check` or `set-baseref` that is refused: the CLI answers it as a usage error (exit 2). */
 export class BaseRefUsageError extends Error {}
@@ -380,16 +382,8 @@ export function cmdWorktreeBaseCheck(
   // the CLI's --pick capture intercepts writeSync, and command substitution
   // is a pipe — via process.stdout.write a `$(gsd-tools … --pick x)` capture
   // received the full JSON instead of the picked field, so the workflow
-  // auto-degrade guards never matched (#3659 review). Short-count loop per
-  // io.cjs writeAllSync's rationale (a non-blocking pipe can accept partial
-  // writes).
-  const write = deps?.write ?? ((s: string) => {
-    const buf = Buffer.from(s, 'utf8');
-    let offset = 0;
-    while (offset < buf.length) {
-      offset += fs.writeSync(1, buf, offset, buf.length - offset);
-    }
-  });
+  // auto-degrade guards never matched (#3659 review).
+  const write = deps?.write ?? ((s: string) => { cliExit.writeAllSync(1, s); });
   write(JSON.stringify(result, null, 2) + '\n');
   return result;
 }
@@ -460,16 +454,8 @@ export function cmdWorktreeSetBaseRef(
   // the CLI's --pick capture intercepts writeSync, and command substitution
   // is a pipe — via process.stdout.write a `$(gsd-tools … --pick x)` capture
   // received the full JSON instead of the picked field, so the workflow
-  // auto-degrade guards never matched (#3659 review). Short-count loop per
-  // io.cjs writeAllSync's rationale (a non-blocking pipe can accept partial
-  // writes).
-  const write = deps?.write ?? ((s: string) => {
-    const buf = Buffer.from(s, 'utf8');
-    let offset = 0;
-    while (offset < buf.length) {
-      offset += fs.writeSync(1, buf, offset, buf.length - offset);
-    }
-  });
+  // auto-degrade guards never matched (#3659 review).
+  const write = deps?.write ?? ((s: string) => { cliExit.writeAllSync(1, s); });
   write(JSON.stringify(output, null, 2) + '\n');
   return output;
 }
