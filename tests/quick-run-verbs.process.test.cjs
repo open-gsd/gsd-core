@@ -530,6 +530,19 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     for (const mark of marks) assert.ok(!error.message.includes(mark), JSON.stringify(error.message));
   });
 
+  test('each refusal of quick-batch shows the control characters of an argument escaped', (t) => {
+    const marks = '\u009b\u202e';
+    const project = makeProject(t);
+    for (const args of [
+      ['quick-batch', `no-such-verb${marks}`],
+      ['quick-batch', 'item', '--batch', 'b', '--quick-id', marks],
+      ['quick-batch', 'resume', `--no-such-flag${marks}`],
+    ]) {
+      const { error } = refused(project, args);
+      for (const mark of marks) assert.ok(!error.message.includes(mark), JSON.stringify(error.message));
+    }
+  });
+
   test('a template that gives a branch name is used', (t) => {
     const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{num}-{slug}' } } });
     const init = ok(project, initOfRun(project, 'Fix it'));

@@ -36,6 +36,7 @@ const {
   completeQuickItem,
   hasQuickTaskRow,
   updateBatchItems,
+  describeItem,
 } = require('../gsd-core/bin/lib/quick-batch.cjs');
 
 const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
@@ -1803,11 +1804,115 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   });
 
-  test('a batch without a base revision skips the check', () => {
+  test('a batch without a base revision and without a head skips the check', () => {
     withBatch(undefined, (dir, id) => {
-      record(dir, id, 'bbbb222');
       assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'zzzz999' }).ok, true);
     });
+  });
+
+  // ADR-1239, amendment of 2026-11-24: HEAD is `head_revision ?? base_revision` or descends from it.
+  test('a recorded head counts alone when the batch has no base revision', (t) => {
+    const h = history(t);
+    const doc = JSON.parse(fs.readFileSync(h.manifestPath, 'utf-8'));
+    fs.writeFileSync(h.manifestPath, JSON.stringify({ ...doc, base_revision: null, head_revision: h.recorded }, null, 2));
+    assert.equal(h.resume(h.child).ok, true);
+    const refused = h.resume(h.sibling);
+    assert.equal(refused.ok, false);
+    assert.match(refused.reason, /base revision diverged/);
+    assert.ok(refused.reason.includes(`head ${h.recorded} and no base revision`), refused.reason);
+    assert.doesNotMatch(refused.reason, /created against/);
+  });
+
+  test('a repository that git cannot read is not read as one without a commit', (t) => {
+    const project = makeProject(t);
+    const ctx = stubProjectContext(project.root);
+    const created = createBatch(ctx, TWO_ITEMS, {});
+    assert.equal(created.ok, true, created.ok ? '' : created.reason);
+    const id = created.value.batchId;
+    const file = path.join(project.planning, 'quick-batches', id, 'BATCH.json');
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf-8')), base_revision: 'HEAD' }, null, 2));
+    // A `.git` that leads nowhere: git exits 128, as it does where there is no repository.
+    fs.writeFileSync(path.join(project.root, '.git'), 'gitdir: no-such-folder\n');
+    const r = resumeBatch(ctx, id, { currentBaseRevision: '' });
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /git did not answer/);
+  });
+
+  // The main checkout holds `.planning`, which git ignores, and the user works in a linked worktree.
+  for (const [label, where] of [['beside the main checkout', null], ['inside the main checkout', '.wt']]) {
+    test(`in a linked worktree ${label} without its own .planning, HEAD and names are read in the worktree`, (t) => {
+      const project = makeProject(t);
+      const main = project.root;
+      gitIn(project, ['init', '-q', '-b', 'main']);
+      gitIn(project, ['config', 'commit.gpgsign', 'false']);
+      fs.writeFileSync(path.join(main, '.gitignore'), '.planning\n.wt\n');
+      gitIn(project, ['add', '-A']);
+      gitIn(project, ['commit', '-q', '-m', 'seed']);
+      const other = makeProject(t, { planning: false });
+      const tree = path.join(where === null ? other.root : path.join(main, where), 'tree');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'work', tree]);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'work'], tree);
+      const head = () => gitIn(project, ['rev-parse', 'HEAD'], tree);
+      const at = head();
+      fs.writeFileSync(path.join(project.planning, 'tasks.md'), '- one\n- two\n');
+      const qb = (...args) => runGsdTools(['quick-batch', ...args], tree);
+      const made = qb('create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--raw');
+      assert.ok(made.success, made.error);
+      const { batchId, manifest } = JSON.parse(made.output);
+      assert.equal(manifest.base_revision, at);
+      // The released workflow passed the HEAD of the folder of its shell.
+      assert.ok(qb('resume', '--batch', batchId, '--current-base-revision', at).success);
+      assert.ok(qb('resume', '--batch', batchId, '--current-base-revision', 'HEAD').success);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'more'], tree);
+      const recorded = qb('update', '--batch', batchId, '--record-head', '--raw');
+      assert.ok(recorded.success, recorded.error);
+      const file = path.join(project.planning, 'quick-batches', batchId, 'BATCH.json');
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf-8')).head_revision, head());
+      // A switch of the worktree is seen.
+      gitIn(project, ['reset', '-q', '--hard', 'main'], tree);
+      const refused = qb('resume', '--batch', batchId, '--current-base-revision', 'HEAD');
+      assert.equal(refused.success, false);
+      assert.match(String(refused.error), /base revision diverged/);
+    });
+  }
+
+  // The remote of the sub-repo writes a file when git contacts it.
+  test('a lookup never fetches a missing object of a partial clone', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const origin = path.join(project.root, 'origin');
+    const sub = path.join(project.root, 'api');
+    const marker = path.join(project.root, 'contacted');
+    for (const dir of [origin, sub]) {
+      fs.mkdirSync(dir);
+      gitIn(project, ['init', '-q', '-b', 'main'], dir);
+      gitIn(project, ['config', 'commit.gpgsign', 'false'], dir);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], dir);
+    }
+    for (const [key, value] of [
+      ['core.repositoryformatversion', '1'],
+      ['extensions.partialClone', 'origin'],
+      ['remote.origin.url', origin],
+      ['remote.origin.promisor', 'true'],
+      ['remote.origin.uploadpack', `touch '${marker.split(path.sep).join('/')}'; git-upload-pack`],
+    ]) gitIn(project, ['config', key, value], sub);
+    const ctx = stubProjectContext(project.root);
+    const root = gitIn(project, ['rev-parse', 'HEAD']);
+    const unknown = '0123456789'.repeat(4);
+    const created = createBatch(ctx, TWO_ITEMS, { baseRevision: root });
+    assert.equal(created.ok, true, created.ok ? '' : created.reason);
+    const id = created.value.batchId;
+
+    const update = runGsdTools(['quick-batch', 'update', '--batch', id, '--head-revision', unknown], project.root);
+    assert.equal(update.success, false);
+    assert.match(String(update.error), /git knows no commit/);
+    const current = runGsdTools(['quick-batch', 'resume', '--batch', id, '--current-base-revision', unknown], project.root);
+    assert.equal(current.success, false);
+    assert.match(String(current.error), /cannot be checked: git has no commit/);
+    record(project.root, id, unknown);
+    const recorded = resumeBatch(ctx, id, { currentBaseRevision: root });
+    assert.equal(recorded.ok, false);
+    assert.match(recorded.reason, /cannot be checked: git has no commit/);
+    assert.equal(fs.existsSync(marker), false);
   });
 
   const rewrite = (file, fields) => {
@@ -2523,6 +2628,7 @@ describe('quick-batch messages show a given value printable and short', () => {
     ['a batch id of resume', ({ ctx }) => resumeBatch(ctx, `a${marks}`, {})],
     ['a batch id of load', ({ ctx }) => loadBatch(ctx, `a${marks}`)],
     ['a quick id of complete', ({ ctx, batchId }) => completeQuickItem(ctx, batchId, `a${marks}`, {})],
+    ['a quick id of an item description', ({ ctx, batchId }) => describeItem(ctx, loadBatch(ctx, batchId).value, `a${marks}`)],
     ['the worktree of an item', ({ ctx, batchId, file }) => {
       rewriteFirst(file, { worktree: `/no/such${marks}` });
       return loadBatch(ctx, batchId);
