@@ -795,6 +795,74 @@ describe('phase add --ws workstream-scoped allocation vs sibling git worktrees (
   });
 });
 
+describe('import names the target folder of the phase (#7877)', () => {
+  let root;
+  const importWorkflow = path.join(__dirname, '..', 'gsd-core/workflows/import.md');
+  const tools = path.join(__dirname, '..', 'gsd-core/bin/gsd-tools.cjs');
+  beforeEach(() => {
+    root = fs.realpathSync(createFixture());
+    const roadmap = '# Roadmap\n\n### Phase 3: Three\n\n**Goal:** g\n\n### Phase 4: Four\n\n**Goal:** g\n';
+    for (const scope of [[], ['workstreams', 'alpha']]) {
+      fs.mkdirSync(absPlanningPath(root, ...scope, 'phases'), { recursive: true });
+      fs.writeFileSync(absPlanningPath(root, ...scope, 'ROADMAP.md'), roadmap);
+    }
+  });
+  afterEach(() => cleanup(root));
+
+  /** Runs every shipped bash block of the step that names the folder, in one shell, and prints `phase_dir`. */
+  function runBlocks(phase, workstream = '') {
+    const step = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_convert">')[1].split('</step>')[0];
+    const blocks = step.split('```bash').slice(1).map((part) => part.split('```')[0]);
+    const script = path.join(root, 'import-target.sh');
+    fs.writeFileSync(script, [
+      'gsd_run() { node "$GSD_TEST_TOOLS" "$@"; }',
+      ...blocks,
+      'printf "PHASE_DIR=%s\\n" "$phase_dir"',
+    ].join('\n').replaceAll('{NN}', phase));
+    const result = runHook(script, [], {
+      interpreter: 'bash',
+      cwd: root,
+      env: { ...process.env, GSD_TEST_TOOLS: tools, GSD_WS: workstream },
+      timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    });
+    assert.equal(result.outcome, OUTCOME.EXITED, result.stderr);
+    return result;
+  }
+  const folderOf = (result) => /^PHASE_DIR=(.*)$/m.exec(result.stdout)?.[1];
+  const posix = (value) => value.split(path.sep).join('/');
+  const phases = (...scope) => fs.readdirSync(absPlanningPath(root, ...scope, 'phases')).sort();
+
+  test('a phase with a folder takes that folder', () => {
+    seedPhase(root, '03-three', {});
+    const result = runBlocks('3');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(folderOf(result), posix(absPlanningPath(root, 'phases', '03-three')));
+    assert.deepEqual(phases(), ['03-three']);
+  });
+
+  test('a phase without a folder gets the folder that init names', () => {
+    const result = runBlocks('4');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(folderOf(result), posix(absPlanningPath(root, 'phases', '04-four')));
+    assert.deepEqual(phases(), ['04-four']);
+  });
+
+  test('the workstream of the call holds the folder', () => {
+    const result = runBlocks('4', '--ws alpha');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(folderOf(result), posix(absPlanningPath(root, 'workstreams', 'alpha', 'phases', '04-four')));
+    assert.deepEqual([phases(), phases('workstreams', 'alpha')], [[], ['04-four']]);
+  });
+
+  test('a phase that has no folder and no folder name stops, and makes nothing', () => {
+    const result = runBlocks('9');
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /no folder and no folder name/);
+    assert.equal(folderOf(result), undefined);
+    assert.deepEqual(phases(), []);
+  });
+});
+
 describe('planning threat-ID revision issues from fresh plans', () => {
   let root;
   const fragment = path.join(__dirname, '..', 'gsd-core/workflows/plan-phase/steps/threat-id-check.md');
