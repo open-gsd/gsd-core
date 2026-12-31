@@ -104,6 +104,18 @@ describe('#7888: git.commit-changes leaves .planning out when commit_docs is fal
     assert.equal(gitIn(project, ['show', '--name-only', '--format=', 'HEAD']), 'src.txt');
     assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), '');
   });
+
+  test('a .planning that is a link to a folder inside the checkout is not staged', (t) => {
+    const project = makeProject(t, { git: true, planning: false });
+    const inside = path.join(project.root, 'store');
+    fs.mkdirSync(inside);
+    fs.writeFileSync(path.join(inside, 'config.json'), JSON.stringify({ commit_docs: false }));
+    fs.symlinkSync(inside, project.planning, 'junction');
+    fs.writeFileSync(path.join(project.root, 'src.txt'), 's\n');
+    ok(project, ['query', 'git.commit-changes', 'fix: a thing']);
+    assert.equal(gitIn(project, ['show', '--name-only', '--format=', 'HEAD']), 'src.txt');
+    assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), '');
+  });
 });
 
 describe('#7888: quick-tasks-log', () => {

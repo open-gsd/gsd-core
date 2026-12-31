@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { STATE, makeProject, gitIn, ok, refused,startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
+const { STATE, makeProject, gitIn, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
 const runContext = require('../gsd-core/bin/lib/run-context.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -599,7 +599,8 @@ describe('#7888: quick-batch update takes its updates from a file in .planning',
     const { project, run, file } = batchWithFile(t, '.planning');
     fs.writeFileSync(file, '');
     const { error } = refused(project, ['quick-batch', 'update', '--run', run, '--updates-file', file], 'usage');
-    assert.ok(error.message.includes('--updates'), error.message);
+    assert.ok(error.message.includes('--updates-file is not valid JSON'), error.message);
+    assert.ok(error.message.includes('empty or invalid input'), error.message);
   });
 });
 

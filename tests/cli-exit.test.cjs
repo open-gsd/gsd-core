@@ -2320,7 +2320,7 @@ describe('#7888: writeAllSync and a slow or absent reader', () => {
       if (call > CAP + 10) throw spin;
       return 0;
     });
-    assert.throws(() => writeAllSync(FD, 'answer'), (err) => err !== spin);
+    assert.throws(() => writeAllSync(FD, 'answer'), (err) => err !== spin && err.code === 'EAGAIN');
     assert.equal(reader.calls.total, CAP + 1);
     assert.equal(reader.text(), '');
   });
