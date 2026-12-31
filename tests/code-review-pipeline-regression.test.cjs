@@ -2499,7 +2499,7 @@ function renderGateMessage(counts, phaseNumber) {
   const head = ok
     ? `Code review: ${counts.total} findings — ${counts.critical} critical, ${counts.warning} warning, ${counts.info} info.`
     : 'Code review found issues.';
-  return head + '\n' + `Consider running: /gsd:code-review ${phaseNumber} --fix` + '\n';
+  return head + '\n' + `Consider running: /gsd-code-review ${phaseNumber} --fix` + '\n';
 }
 
 describe('#3861 round 2 — the ledger write refuses a non-regular file', () => {
@@ -2915,7 +2915,7 @@ describe('#3861 round 1 — the counts mirror is asserted against the shipped sh
     const shipped = runShippedGateCounts({ reviewText: FIXTURES['a zero-finding review'] });
     assert.strictEqual(shipped.stdout,
       'Code review: 0 findings \u2014 0 critical, 0 warning, 0 info.\n'
-      + 'Consider running: /gsd:code-review 1 --fix\n',
+      + 'Consider running: /gsd-code-review 1 --fix\n',
       'all four counts are numeric, so the breakdown is reported rather than withheld');
   });
 
