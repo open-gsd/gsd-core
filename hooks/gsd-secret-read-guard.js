@@ -10466,7 +10466,7 @@ function writtenInOrder(writers) {
 // pieces is found. judgeBashCommand refuses such a command when it has a command reader and no other refusal.
 const unreadWriters = { join: false, substituted: false, shape: null, fed: [] };
 const WRITER_BASES = new Set(['echo', 'printf', 'cat', 'tee']);
-const JOIN_HEAD_RE = /(?:^|[=}])["']?([^\s"'=:;,|&<>()`$!{}@\\]+)/g;
+const JOIN_HEAD_RE = /(?:^|[=}]|\$\w+["'])["']?([^\s"'=:;,|&<>()`$!{}@\\]+)/g;
 const JOIN_TAIL_RE = /=["']?([^\s"'=:;,|&<>()`$!{}@\\]+)/g;
 
 // Whether a `<&N` of the segment (N not 0) may take another input than the one read for it: N has no redirect, more
@@ -10527,36 +10527,38 @@ function plainList(writers) {
   });
 }
 
-// A text that appends to a variable.
-const APPEND_RE = /\+=|\b([A-Za-z_]\w*)=["']?\$\{?\1(?!\w)/;
+// A text that appends to a variable, or gives one a value that begins with another.
+const APPEND_RE = /\+=|=["']?\$\{?[A-Za-z_]/;
 // A quoted string, also one that does not close, or an escaped character. One pass reads them.
 const QUOTED_OR_ESCAPED_RE = /'[^']*(?:'|$)|"[^"\\]*(?:\\[^][^"\\]*)*(?:"|\\?$)|\\[^]/g;
 const STAGE_END_RE = /(\|\||&&|;|\n|(?<!>)\|&?)/;
-// A stage of a pipe that is a shell, also by a path or after a wrapper.
-const SHELL_STAGE_RE = /^[ \t]*(?:(?:sudo|env|command|exec|nohup|time|xargs)[ \t]+|-[\w-]+[ \t]+|[A-Za-z_]\w*=[^ \t]*[ \t]+)*(?:[^ \t]*\/)?(?:(?:bash|sh|zsh|dash|ksh|source)(?![\w.-])|\.[ \t])/;
+// The names of the shells, each also with a version after it.
+const SHELL_NAME = String.raw`(?:bash|sh|zsh|dash|ksh|mksh|fish)\d*(?:\.\d+)*`;
+// A stage of a pipe that is a known shell, and one that is empty or only a comment.
+const SHELL_STAGE_RE = new RegExp(String.raw`^[ \t]*(?:(?:${SHELL_NAME}|source)(?![\w.-])|\.[ \t])`);
+const EMPTY_STAGE_RE = /^[ \t]*(?:#|$)/;
 // A group or a loop as a stage, whose end this pass does not find.
 const GROUP_STAGE_RE = /^[ \t]*(?:[{(]|(?:while|until|for|if)(?![\w.-]))/;
 // The command gives echo or printf another meaning, so no writer certainly prints.
 const REDEFINED_RE = /(?:^|[;&|\n({])[ \t]*(?:alias[ \t]+(?:echo|printf)=|function[ \t]+(?:echo|printf)(?![\w.-])|(?:echo|printf)[ \t]*\([ \t]*\))/;
 
-// Whether a pipe has a stage that is no shell before the shell that reads it, or in a substitution.
+// Whether a pipe has a stage that is no known shell with a further stage after it, or in a substitution. The first
+// known shell ends the search in its pipe.
 function filterBeforeReader(text) {
-  let piped = false;
-  let filtered = false;
-  let empty = true;
+  let [piped, other, shell, empty] = [false, false, false, true];
   for (const [k, part] of text.split(STAGE_END_RE).entries()) {
     if (k % 2 === 1) {
       if (part[0] === '|' && part !== '||') piped = true;
-      else if (!(part === '\n' && piped && empty)) [piped, filtered] = [false, false];
+      else if (!(part === '\n' && piped && empty)) [piped, other, shell] = [false, false, false];
       continue;
     }
-    empty = part.trim() === '';
-    if (!piped || empty) continue;
-    if (GROUP_STAGE_RE.test(part)) return true;
-    if (!SHELL_STAGE_RE.test(part)) {
-      if (part.includes(')')) return true;
-      filtered = true;
-    } else if (filtered) return true;
+    empty = EMPTY_STAGE_RE.test(part);
+    if (!piped || empty || shell) continue;
+    if (other) return true;
+    shell = SHELL_STAGE_RE.test(part);
+    if (shell) continue;
+    if (GROUP_STAGE_RE.test(part) || part.includes(')')) return true;
+    other = true;
   }
   return false;
 }
@@ -14509,8 +14511,9 @@ const PLAIN_WORD_RE = /^[A-Za-z0-9_./:=,@%+-]+$/;
 const DELIMITER_RE = /[ \t]*(?:'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)")(?![^ \t\n;&|<>])/y;
 // The options of a command with text. None starts a program or an editor.
 const GIT_TEXT_OPTIONS = { valued: new Set(['-m', '--message', '-am']), flags: new Set(['-a', '-q']) };
+const GIT_COMMIT_OPTIONS = { valued: GIT_TEXT_OPTIONS.valued, flags: new Set(['-a', '-q', '-s', '--signoff', '--no-verify']) };
 const GH_TEXT_OPTIONS = {
-  valued: new Set(['-t', '--title', '-b', '--body', '-B', '--base', '-H', '--head', '-l', '--label']),
+  valued: new Set(['-t', '--title', '-b', '--body', '-B', '--base', '-H', '--head', '-l', '--label', '-R', '--repo']),
   flags: new Set(['--draft']),
 };
 // The commands that take plain words only.
@@ -14535,7 +14538,10 @@ function isTextCommand({ args: [name, ...rest], heredoc, toFile }) {
   // zsh evaluates a subscript in an argument of printf.
   if (name === 'printf') return !rest.some((a) => a.includes('['));
   if (name === 'cat') return rest.length === 0 && heredoc && toFile;
-  if (name === 'git') return /^(?:commit|tag|notes)$/.test(rest[0]) && hasListedOptions(rest.slice(1), GIT_TEXT_OPTIONS);
+  if (name === 'git') {
+    return /^(?:commit|tag|notes)$/.test(rest[0])
+      && hasListedOptions(rest.slice(1), rest[0] === 'commit' ? GIT_COMMIT_OPTIONS : GIT_TEXT_OPTIONS);
+  }
   return name === 'gh' && /^(?:pr|issue)$/.test(rest[0]) && /^(?:create|edit|comment)$/.test(rest[1])
     && hasListedOptions(rest.slice(2), GH_TEXT_OPTIONS);
 }
@@ -14553,9 +14559,26 @@ function isListedLine(commands) {
   if (commands.some((c) => c.toFile) && names.some((name) => name === 'git' || name === 'gh')) return false;
   // After a command with text, no command that could run a file of that text.
   const first = commands.findIndex((c) => c.text);
+  // After the heredoc string, no other command with text.
+  const string = commands.findIndex((c) => c.substituted);
+  if (string >= 0 && commands.slice(string + 1).some((c) => c.text)) return false;
   if (first >= 0 && names.slice(first + 1).some((name) => name !== 'git' && name !== 'gh' && name !== 'echo')) return false;
   return commands.every((c) => (isTextCommand(c) || isWordCommand(c))
     && (!c.substituted || c.args[0] === 'gh' || (c.args[0] === 'git' && c.args[1] === 'commit')));
+}
+
+// bash 3.2 can end `"$(cat <<'TAG'` early at a `)` of the body, and run the rest. Only a body that passes one of two
+// rules, both tried in bash 3.2, is text: no `)` at all, or no quote, backslash, backquote or `$` and parentheses that
+// pair by a count that never goes below zero.
+function endsAtItsDelimiter(body) {
+  if (!body.includes(')')) return true;
+  if (/["'\\`$]/.test(body)) return false;
+  let depth = 0;
+  for (const [paren] of body.matchAll(/[()]/g)) {
+    depth += paren === '(' ? 1 : -1;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
 }
 
 // The end of the `"$(cat <<'TAG'` … `TAG` `)"` that starts at `at`, -1 where there is none, or null where it is not
@@ -14565,7 +14588,9 @@ function catStringEnd(command, at) {
   const tag = CAT_STRING_RE.exec(command)?.[1];
   if (tag === undefined) return -1;
   const end = command.indexOf(`\n${tag}\n`, CAT_STRING_RE.lastIndex - 1);
-  return end >= 0 && command.startsWith(')"', end + tag.length + 2) ? end + tag.length + 4 : null;
+  const found = end >= 0 && command.startsWith(')"', end + tag.length + 2)
+    && endsAtItsDelimiter(command.slice(CAT_STRING_RE.lastIndex, end + 1));
+  return found ? end + tag.length + 4 : null;
 }
 
 function readStrict(command) {
@@ -14662,7 +14687,7 @@ const UNREAD_FORMS = [
 ];
 
 // A substitution where a command starts, also after a prefix that runs it: what it prints is run.
-const COMMAND_POSITION_RE = /(?:^|[;&|\n({])[ \t]*(?:(?:env|command|exec|time|then|if|while|!|trap|-c|\$\{?(?:BASH|SHELL)\}?|[A-Za-z_]\w*=[^ \t\n]*)[ \t]+)*["']?(?:\$\(|`)$/;
+const COMMAND_POSITION_RE = /(?:^|[;&|\n({])[ \t]*(?:(?:env|command|exec|nice|time|then|if|elif|else|while|until|do|!|trap|-c|-i|\d?>\/dev\/null|case[ \t]+\S+[ \t]+in[ \t]+[^ \t\n();]+\)|\$\{?(?:BASH|SHELL)\}?|[A-Za-z_]\w*=[^ \t\n]*)[ \t]+)*["']?(?:\$\(|`)$/;
 // A command that only keeps the text it is given, and a command line that may give its name another meaning.
 const KEEPS_TEXT_RE = /(?:^|[;&|\n])[ \t]*(?:git (?:commit|tag)|gh (?:pr|issue) (?:create|edit|comment)) [^;&|\n]*$/;
 const RENAMES_RE = /\([ \t]*\)[ \t\n]*\{|\b(?:alias|function)\b/;
@@ -14670,9 +14695,10 @@ const RENAMES_RE = /\([ \t]*\)[ \t\n]*\{|\b(?:alias|function)\b/;
 const BEFORE_SPAN = 256;
 
 // A command that runs the text it is given, looked for in the command without quotes and backslashes.
-const COMMAND_READER_RE = /(?:^|[^\w.-])(?:(?:bash|sh|zsh|dash|ksh|mksh|fish)\d*(?:\.\d+)*|eval)(?![\w.-])|\$\{?SHELL\b|(?:^|[^\w.-])(?:source|\.)[ \t]+(?:<\(|\/dev\/)/;
+const COMMAND_READER_RE = new RegExp(String.raw`(?:^|[^\w.-])(?:${SHELL_NAME}|eval)(?![\w.-])|\$\{?SHELL\b|(?:^|[^\w.-])(?:source|\.)[ \t]+(?:<\(|\/dev\/)`);
 // A shell that the readings above do not know as the reader of a pipe: a version after its name, or `$SHELL`.
-const OTHER_SHELL_RE = /(\|&?[ \t]*)["']?(?:(?:bash|sh|zsh|dash|ksh)\d+(?:\.\d+)*|\$\{?SHELL\}?)["']?(?![\w.-])/g;
+// A shell name with a version, the only one that SHELL_NAME matches and a reading does not know.
+const OTHER_SHELL_RE = new RegExp(String.raw`(\|&?[ \t]*)["']?(?:(?=[a-z]+\d)${SHELL_NAME}|\$\{?SHELL\}?)["']?(?![\w.-])`, 'g');
 
 // What a substitution prints is what a command runs, or a word of it. The scans read its body as commands and not as
 // writers, so each body is read here as writers too, on what is left of the budget of the command. A literal text of a
@@ -14694,25 +14720,33 @@ function readSubstitutions(command) {
     const to = close < 0 ? command.length : close;
     // Each body is charged as it is found, so the search for the next end stops with the budget.
     chargeReader(to - from);
-    spans.push([from, to, from >= end]);
+    spans.push([from, to]);
     if (from >= end) {
       around += command.slice(end, from);
       end = to;
     }
   }
   around += command.slice(end);
-  const reader = COMMAND_READER_RE.test(around.replace(/["'\\]/g, ''));
+  const hasReader = (text) => COMMAND_READER_RE.test(text.replace(/["'\\]/g, ''));
+  const reader = hasReader(around);
   // The same length, with each quoted string covered, so a separator in quotes does not start a command.
   const bare = command.replace(QUOTED_OR_ESCAPED_RE, (quoted) => '_'.repeat(quoted.length));
   const renames = RENAMES_RE.test(bare);
-  let held = false;
-  for (const [from, to, top] of spans) {
+  const holders = []; // the substitutions around this one, the nearest last
+  for (const span of spans) {
+    const [from, to] = span;
+    while (holders.length > 0 && holders[holders.length - 1].to <= from) holders.pop();
+    const holder = holders[holders.length - 1];
+    // Read once for each substitution that holds another one; its length is charged above.
+    if (holder !== undefined) holder.reader ??= hasReader(command.slice(holder.from, holder.to));
     const position = COMMAND_POSITION_RE.test(command.slice(Math.max(0, from - BEFORE_SPAN), from));
-    // What the substitution gives is run where it starts a command, and else where the line has a reader, unless its
-    // own command keeps it. A substitution inside another is judged with that one too.
-    const own = position || (reader && (renames || !KEEPS_TEXT_RE.test(bare.slice(Math.max(0, from - BEFORE_SPAN), from))));
-    const runs = top ? own : held || position;
-    if (top) held = runs;
+    // What the substitution gives is run where it starts a command, and else where the line or the substitution around
+    // it has a reader, unless its own command keeps it. A substitution inside one that is run is run too.
+    const before = holder === undefined ? bare.slice(Math.max(0, from - BEFORE_SPAN), from)
+      : command.slice(Math.max(holder.from, from - BEFORE_SPAN), from).replace(QUOTED_OR_ESCAPED_RE, '_');
+    const read = holder === undefined ? reader : holder.reader;
+    const runs = position || holder?.runs === true || (read && (renames || !KEEPS_TEXT_RE.test(before)));
+    holders.push({ from, to, runs });
     unreadWriters.fed = [];
     reconstructedProcsubs(command.slice(from, to), undefined, newScanContext());
     for (const text of unreadWriters.fed) {

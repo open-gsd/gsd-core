@@ -66,10 +66,12 @@ The guard refuses these forms when the command also names a protected file. A na
 
 The guard leaves out the quoted strings and heredoc bodies of a command only when the whole command is in a short closed list. The guard can read plain words, plain strings, `;`, `&&`, `||`, newlines, redirects with a plain word, and a heredoc with a quoted delimiter. A plain string in double quotes has no `$`, backquote, backslash or `!`. The form `"$(cat <<'TAG' … TAG)"` is also a string of `git commit` and of `gh pr` or `gh issue` with `create`, `edit` or `comment`. A `|` is not permitted.
 
+bash 3.2 can end that form early at a `)` of the body. Thus the guard accepts it only when no command with text follows it. The body must also have no `)`. As an alternative, it must have no quote, backslash, backquote or `$`, and its parentheses must pair. So a message is refused when it has a form, a protected name, a `)` and one of those four characters.
+
 Each command must be one of these, by its plain name:
 
-- `git commit`, `tag` or `notes`, with no option but `-m`, `--message`, `-am`, `-a` or `-q`.
-- `gh pr` or `gh issue` with `create`, `edit` or `comment`, with no option but `--title`, `--body`, `--base`, `--head`, `--label`, `--draft` or their short forms.
+- `git commit`, `tag` or `notes`, with no option but `-m`, `--message`, `-am`, `-a` or `-q`. `git commit` also has `-s`, `--signoff` and `--no-verify`.
+- `gh pr` or `gh issue` with `create`, `edit` or `comment`, with no option but `--title`, `--body`, `--base`, `--head`, `--label`, `--repo`, `--draft` or their short forms.
 - `echo`, `printf` with no `[` in an argument, and `cat > FILE <<'TAG'` or `cat >> FILE <<'TAG'`.
 - With plain words only: `git add`, `status`, `diff`, `log`, `show`, `push`, `pull`, `fetch`, `checkout`, `switch` or `branch`. A long option of these must be `--`, `--all`, `--cached`, `--staged`, `--stat`, `--name-only`, `--oneline`, `--short`, `--porcelain`, `--set-upstream`, `--force-with-lease`, `--tags`, `--prune`, `--ff-only` or `--rebase`.
 - With plain words only: `npm`, `pnpm`, `yarn`, `npx`, `make`, `cargo`, `go`, `node`, `python3`, `tsc`, `eslint`, `pytest`, `ls`, `cd`, `mkdir`, `true` or `test`.
@@ -89,7 +91,7 @@ To continue, run the part with the protected name as a separate command, or use 
 The guard also refuses a command that gives a command reader the text of two or more writers. A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. The writers are `echo`, `printf`, `cat` and `tee`:
 
 - The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
-- A text that ends its line joins nothing after it. This is not true when a command that is not a shell stands in a pipe before the shell. It is also not true when such a command stands in a pipe in a substitution. An example is `| tr -d '\n' | bash`. No text can append to a variable. The text cannot end with a backslash.
+- A text that ends its line joins nothing after it. This is not true when a pipe stage that is not a known shell has a further stage. It is also not true when such a stage is in a substitution. A known shell is the plain name of a shell, or `source` or `.`. An example is `| tr -d '\n' | bash`. No text can append to a variable. The text cannot end with a backslash.
 - A writer between two others keeps them apart only in a plain list. A plain list has writers with `;` or newlines between them, and no inner group, `&&`, `||`, pipe, function, `exec`, `trap`, alias or output redirect. The command must not define `echo` or `printf` again.
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
