@@ -349,4 +349,16 @@ describe('#7878: the step that the run record keeps', () => {
       assert.ok(!said.includes('verify-work'), said);
     }
   });
+
+  test('a history that cannot be read for the id check of a re-review is a warning', (t) => {
+    const f = fixture(t);
+    f.fixStart();
+    f.fixer();
+    f.loop('fix');
+    f.reviewer('clean');
+    h.write(f.root, `${f.phase}/02-REVIEW.pass-1.md`, 'a\0b');
+    const answer = f.loop('review');
+    assert.equal(answer.action, 'done');
+    assert.ok(answer.message.includes('Warning: the finding ids were not checked ('), answer.message);
+  });
 });

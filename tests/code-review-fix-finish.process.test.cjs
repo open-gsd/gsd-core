@@ -59,6 +59,28 @@ describe('#7878: review.accept (row 16)', () => {
     off.call('review.accept');
     assert.equal(h.lastSubject(off.root), before);
   });
+
+  test('a history that cannot be read for the id check is a warning, and the review goes on', (t) => {
+    const f = fixture(t);
+    h.write(f.root, `${f.phase}/02-REVIEW.pass-1.md`, 'a\0b');
+    h.write(f.root, f.paths.review, review('issues_found'));
+    const answer = said(f.call('review.accept'));
+    assert.ok(answer.includes('Warning: the finding ids were not checked ('), answer);
+    assert.ok(answer.includes('Code Review Complete'), answer);
+  });
+
+  test('a commit of the backups that the commit_docs policy of the phase skips is said (#5506)', (t) => {
+    const f = fixture(t, { text: '2 --fix --auto', config: { commit_docs: true, phase_commit_docs: { 2: false } } });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.write(f.root, f.paths.fix, report());
+    const backup = `${f.phase}/02-REVIEW.iter2.md`;
+    h.write(f.root, backup, 'b\n');
+    const before = h.lastSubject(f.root);
+    const answer = said(f.call('review.fix-finish'));
+    assert.ok(answer.includes('Note: commit skipped by the commit_docs policy'), answer);
+    assert.equal(h.exists(f.root, backup), true);
+    assert.equal(h.lastSubject(f.root), before);
+  });
 });
 
 describe('#7878: review.fix-finish', () => {
