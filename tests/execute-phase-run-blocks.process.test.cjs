@@ -104,8 +104,10 @@ describe('#6520: the record, mark and read blocks of the wave state', { skip: sk
     assert.ok(found.some((s) => s.body.includes('--mark-merge')), 'a mark block');
     assert.ok(found.some(readsOnly), 'a read block');
     for (const { name, body } of found) {
-      assert.match(body, /^gsd_run run wave --run \{run\} [^\n]*$/, name);
-      assert.doesNotMatch(body, /\$|`|&&|\|\||;|\|/, name);
+      // `|| exit` hands the refusal of the verb to the shell: a refused mark stops before the cleanup (#3425).
+      const call = body.replace(/ \|\| exit$/, '');
+      assert.match(call, /^gsd_run run wave --run \{run\} [^\n]*$/, name);
+      assert.doesNotMatch(call, /\$|`|&&|\|\||;|\|/, name);
     }
   });
 
@@ -243,9 +245,11 @@ describe('#7879: the shipped blocks call the verbs', () => {
       for (const fence of fences(file)) {
         if (OTHERS.test(fence.body)) continue;
         const where = `${path.basename(file)}:${fence.lines[0]?.no}`;
-        const made = commandsOf(fence).length;
+        // `command -v gsd_run >/dev/null` asks for the launcher and calls nothing.
+        const made = commandsOf(fence).filter(({ words }) => words[1] !== '/dev/null').length;
         if (made > 1) bad.push(`${where}: ${made} GSD calls`);
-        const code = fence.body.replace(/<<'([^']+)'\n[\s\S]*?\n\1(?=\n|$)/g, '');
+        // A `${NAME:-default}` reads no unset value, and every shell sets PWD.
+        const code = fence.body.replace(/<<'([^']+)'\n[\s\S]*?\n\1(?=\n|$)/g, '').replace(/\$\{\w+:-[^}]*\}|\$\{?PWD\b\}?/g, '');
         for (const [, name] of code.matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
           if (!new RegExp(`(^|[\\s;(])(${name}=|for ${name} |read [^\\n]*\\b${name}\\b)`, 'm').test(code)) {
             bad.push(`${where}: $${name} is not set in the block`);
@@ -267,12 +271,14 @@ describe('#7879: the shipped blocks call the verbs', () => {
     const run = start(p.dir, '01').run;
     const printed = {
       run, phase: '01', phase_number: '01', phase_dir: '.planning/phases/01-x', plan_padded: '01',
-      plan_id: '01-01', plan: '01-01', wave: '1', wave_number: '1', N: '1',
+      plan_id: '01-01', plan: '01-01', wave: '1', wave_number: '1', N: '1', phase_num: '01', use_worktrees: 'true',
     };
     const failed = [];
     let ran = 0;
-    for (const file of OF_THIS_PART) {
-      for (const fence of fences(file)) {
+    // `run end` removes the record that the other blocks read, so its block runs after all of them.
+    const ends = ({ fence }) => Number(commandsOf(fence).some(({ words }) => words[1] === 'run' && words[2] === 'end'));
+    const blocks = OF_THIS_PART.flatMap((file) => fences(file).map((fence) => ({ file, fence })));
+    for (const { file, fence } of blocks.sort((a, b) => ends(a) - ends(b))) {
         if (OTHERS.test(fence.body) || commandsOf(fence).length === 0) continue;
         const where = `${path.basename(file)}:${fence.lines[0]?.no}`;
         const filled = fence.body.replace(/(?<!\$)\{([A-Za-z_]+)\}/g, (all, name) => printed[name] ?? all);
@@ -283,7 +289,6 @@ describe('#7879: the shipped blocks call the verbs', () => {
         });
         ran += 1;
         if (res.exitCode !== 0) failed.push(`${where}: exit ${res.exitCode}: ${res.stderr.trim().split('\n').pop()}`);
-      }
     }
     assert.deepEqual(failed, []);
     assert.ok(ran > 0, 'no block ran');
