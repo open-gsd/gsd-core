@@ -114,8 +114,8 @@ Display banner:
 **Step 2: Resume or create**
 
 If `values.resume` is not null: read and execute `gsd-core/workflows/quick-batch/steps/resume-mode.md`.
-It loads the batch via `quick-batch resume`, refuses closed on an unknown batch id or a diverged base revision,
-and gives `batch_id` and the manifest for the steps below. Task-list
+It loads the batch via `quick-batch resume` and refuses an unknown batch id or a diverged base revision.
+It gives `batch_id` and the manifest for the steps below. Task-list
 parsing and `quick-batch create` are skipped entirely.
 
 Otherwise: read and execute `gsd-core/workflows/quick-batch/steps/batch-init.md`.

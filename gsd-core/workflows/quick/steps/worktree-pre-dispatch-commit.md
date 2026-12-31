@@ -3,11 +3,10 @@
 From the caller: the values of Steps 2 and 5.55.
 
 When the gate of Step 5.55 gave `use_worktrees: true`, commit PLAN.md to the current branch **before**
-spawning the executor. Commit CONTEXT.md and RESEARCH.md too when the discussion/research phases produced them. This ensures the worktree inherits these artifacts at its branch
-HEAD so the executor can read them via a worktree-rooted path — avoiding the main-repo
-path priming that triggers CC #36182 path-resolution drift, and avoiding the locked
-decisions (CONTEXT.md) and research findings (RESEARCH.md) being stranded outside the
-worktree while only PLAN.md reaches it (#4996).
+spawning the executor. Commit CONTEXT.md and RESEARCH.md too when the discussion/research phases produced them. Then the worktree has these artifacts at its branch
+HEAD, and the executor reads them from a path in the worktree. A path of the main checkout
+would cause the path-resolution drift of CC #36182. Without the commit, only PLAN.md reaches
+the worktree, and the locked decisions and the research findings stay outside it (#4996).
 
 Skip this step entirely when `use_worktrees` is false (these artifacts
 are committed in Step 8 as usual). The gate of Step 5.55 already made the run sequential when this commit would move HEAD past the fork base (#6687).

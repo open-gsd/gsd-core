@@ -167,10 +167,10 @@ in wave 0 before any signal exists).
    The array holds `{quickId, dependsOn, plannedFiles}`
    objects, one per item planned this round. **If the update call fails**, look for an
    unknown dependency reference, or a cycle from a planner's `depends_on`.
-   The update did NOT persist — report the CLI's error, mark the
-   offending item(s) `failed` via a corrective `quick-batch update` with an
-   empty `dependsOn` for those items instead (never leave the batch
-   unrecoverable), and continue.
+   The update did NOT persist. Report the CLI's error. Then mark the
+   offending item(s) `failed` with a corrective `quick-batch update` that has an
+   empty `dependsOn` for those items, and continue. Never leave the batch
+   unrecoverable.
 
    Take the manifest from `manifest` of the update answer before the
    next loop iteration — wave numbers may have changed (row 22-23).

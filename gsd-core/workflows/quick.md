@@ -77,7 +77,10 @@ gsd_run query init.quick --run {run}
 ```
 
 Parse the JSON for these keys:
-- `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `reviewer_model`, `researcher_model`, `commit_docs`, `branch_name`, `quick_id`, `slug`, `description`, `date`, `timestamp`, `quick_dir`, `task_dir`, `quick_dir_rel`, `state_path`, `project_path`, `use_worktrees`, `runtime`, `submodule_paths`, `modes`, `roadmap_exists`, `planning_exists`, `response_language`, `legacy`, `resume`, `resume_stage`.
+- Models: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `reviewer_model`, `researcher_model`.
+- Task: `quick_id`, `slug`, `description`, `date`, `timestamp`, `branch_name`, `modes`, `legacy`, `resume`, `resume_stage`.
+- Paths: `quick_dir`, `task_dir`, `quick_dir_rel`, `state_path`, `project_path`, `submodule_paths`.
+- Project: `commit_docs`, `use_worktrees`, `runtime`, `roadmap_exists`, `planning_exists`, `response_language`.
 
 Load the agent skills, one call for each agent:
 
