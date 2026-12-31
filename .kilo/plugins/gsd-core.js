@@ -88,6 +88,7 @@ const COMMANDS = path.join(REPO_ROOT, "commands", "gsd");
 const AGENTS = path.join(REPO_ROOT, "agents");
 const SKILLS = path.join(REPO_ROOT, "skills");
 const GSD_CORE = path.join(REPO_ROOT, "gsd-core");
+const GSD_BIN = path.join(GSD_CORE, "bin");
 
 // True only when loaded from the package/source tree (Option 2), detected by the
 // presence of the SOURCE command layout (commands/gsd/). In an installed OpenCode
@@ -680,6 +681,33 @@ function prepareSkillsCache() {
   return SKILLS_CACHE;
 }
 
+function findPathKey(env) {
+  if (!env || typeof env !== "object") return null;
+  if (Object.prototype.hasOwnProperty.call(env, "PATH") && env.PATH !== undefined) {
+    return "PATH";
+  }
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === "path" && env[key] !== undefined) return key;
+  }
+  return null;
+}
+
+function applyShellEnv(env, fallbackEnv = process.env, binDir = GSD_BIN) {
+  if (!env || typeof env !== "object") return;
+  env.GSD_DIR = GSD_CORE;
+  if (!binDir || binDir.includes(path.delimiter)) return;
+  const ownKey = findPathKey(env);
+  const fbKey = ownKey ? null : findPathKey(fallbackEnv);
+  const key = ownKey || fbKey || "PATH";
+  const raw = ownKey ? env[ownKey] : fbKey ? fallbackEnv[fbKey] : "";
+  const parts = String(raw || "").split(path.delimiter).filter(Boolean);
+  const filtered =
+    process.platform === "win32"
+      ? parts.filter((p) => p.toLowerCase() !== binDir.toLowerCase())
+      : parts.filter((p) => p !== binDir);
+  env[key] = [binDir, ...filtered].join(path.delimiter);
+}
+
 // ===========================================================================
 // Plugin entry
 // ===========================================================================
@@ -738,9 +766,13 @@ const GsdCorePlugin = async ({ directory } = {}) => {
     },
 
     // ── shell.env ───────────────────────────────────────────────────────
-    "shell.env": async (_input, output) => {
+    "shell.env": async (input, output) => {
       output.env = output.env || {};
-      output.env.GSD_DIR = GSD_CORE;
+      const fallbackEnv =
+        input && input.env && typeof input.env === "object" && findPathKey(input.env)
+          ? input.env
+          : process.env;
+      applyShellEnv(output.env, fallbackEnv);
     },
 
     // ── tool.execute.before — PreToolUse hooks ─────────────────────────
