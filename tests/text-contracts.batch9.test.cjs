@@ -2242,16 +2242,13 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
       });
     }
 
-    // progress-mvp-display: the standard-display fallback wording (any line naming the mode with null, absent or not mvp, or
-    // naming standard and display) is read across the host and the steps.
-    const fallbackLine = (line) => { const l = line.toLowerCase(); return (l.includes('mode') && (l.includes('null') || l.includes('absent') || l.includes('not mvp'))) || (l.includes('standard') && l.includes('display')); };
-    const dropFallback = (text) => text.split('\n').map((line) => (fallbackLine(line) ? 'x' : line)).join('\n');
-    // The host has no such line: the one on the real files is in forensic-audit.md.
-    editFiles('the fallback wording gone from the host and every step fails progress-mvp-display',
-      [['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback]], 'progress-mvp-display', /standard-display fallback/);
-    editFiles('the fallback wording only in a step satisfies progress-mvp-display',
-      [['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback], [PROGRESS_STEP, append('not MVP mode: standard display')]],
-      'progress-mvp-display', null);
+    // progress-mvp-display: the fallback for every other mode is the "Otherwise skip" sentence of the mvp-display section.
+    const skipRule = 'Otherwise skip — do not read the file';
+    const dropSkipRule = within('<!-- gsd:section id="mvp-display" when="state:phase-mvp-mode" -->', '<!-- /gsd:section -->', eraseAll(skipRule));
+    editFiles('the skip rule gone from the mvp-display section fails progress-mvp-display',
+      [[PROGRESS, dropSkipRule]], 'progress-mvp-display', /standard-display fallback/);
+    editFiles('the skip rule only outside the mvp-display section fails progress-mvp-display',
+      [[PROGRESS, (text) => `${dropSkipRule(text)}\n${skipRule}.\n`]], 'progress-mvp-display', /standard-display fallback/);
 
     // extract-learnings: allowed-tools items may be quoted and the list may hold blank and comment lines.
     passes('a single-quoted allowed-tools item still counts', 'commands/gsd/extract-learnings.md', swap('  - Read\n', "  - 'Read'\n"), 'extract-learnings');
