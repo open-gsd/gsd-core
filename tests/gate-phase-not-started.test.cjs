@@ -138,6 +138,11 @@ describe('check phase-not-started (#7877)', () => {
   // Shared details below the lists of the milestones.
   const shared = (inCurrent) => '# Roadmap\n\n## Phases\n\n<details>\n<summary>✅ v1.0 MVP - SHIPPED</summary>\n\n'
     + `- [x] **Phase 2: B**\n\n</details>\n\n### 🚧 v3.0 Now\n\n- [ ] **Phase ${inCurrent}: H**\n\n## Phase Details\n\n${section('2')}`;
+  // Shared details below milestone bullets with ranges, as the roadmap template writes the bullets.
+  const ranged = (shipped = 'Phases 1-4', current = 'Phases 5-6') => '# Roadmap\n\n## Milestones\n\n'
+    + `- ✅ **v1.0 MVP** - ${shipped} (shipped 2026-01-01)\n- 🚧 **v3.0 Now** - ${current} (in progress)\n`
+    + '- 📋 **v4.0 Next** - Phases 7-10 (planned)\n\n## Phase Details\n\n'
+    + ['1', '2', '2.1', '5', '7'].map((id) => section(id)).join('\n');
   const NO_MILESTONE = `# Roadmap\n\n${section('1', 'A')}`;
   const BULLETS = `# Roadmap\n\n## Milestones\n\n- ✅ **v1.0 MVP** (shipped)\n- 🚧 **v3.0** (in progress)\n\n## Phases\n\n${section('1', 'A')}`;
   const archived = (version, folder) => `milestones/${version}-phases/${folder}`;
@@ -219,6 +224,15 @@ describe('check phase-not-started (#7877)', () => {
     ['an archive label that is a leading part of the version of the heading', 'blocked',
       { roadmap: PATCH, folders: [[archived('v1.0', '02-a')]] }],
     ['an archive label without the v', 'blocked', { roadmap: SHIPPED, folders: [[archived('1.0', '02-a')]] }],
+    ['the first phase of a shipped range', 'blocked', { roadmap: ranged(), folders: [[archived('v1.0', '01-a')]] }, '1'],
+    ['a decimal phase inside a shipped range', 'blocked', { roadmap: ranged(), folders: [[archived('v1.0', '02.1-a')]] }, '2.1'],
+    ['a number in a shipped and in the current range', 'not_started',
+      { roadmap: ranged('Phases 1-4', 'Phases 2-6'), folders: [[archived('v1.0', '02-a')]] }],
+    ['`Phase 1-01` is an id and no range', 'blocked',
+      { roadmap: ranged('Phase 1-01'), folders: [[archived('v2.0', '01-a')]] }, '1'],
+    ['a phase of a planned range without a folder', 'not_started', { roadmap: ranged() }, '7'],
+    ['a phase of a planned range, an archive of another version', 'not_started',
+      { roadmap: ranged(), folders: [[archived('v1.0', '07-old')]] }, '7'],
   ];
   for (const [name, answer, layout, phase = '2'] of RULE) {
     test(`rule: ${name}`, () => {
@@ -260,6 +274,15 @@ describe('check phase-not-started (#7877)', () => {
       answers('2', 'unreadable', /02-b/);
     });
   }
+
+  test('rule: the milestone-grouped roadmap of the template', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'roadmap.md'), 'utf8');
+    const roadmap = template.split('## Milestone-Grouped Roadmap')[1].split(/```markdown\r?\n/)[1].split(/\r?\n```/)[0];
+    scene({ roadmap, milestone: 'v1.1', folders: [['phases/05-a'], [archived('v1.0', '01-a')]] });
+    answers('5', 'blocked');
+    // get-phase does not look inside <details>, and a phase of a planned range has no folder.
+    for (const phase of ['1', '7', '10']) answers(phase, 'not_started');
+  });
 
   test('rule: a regular file never counts', () => {
     for (const planned of [true, false]) {
