@@ -29,7 +29,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 CHUNKED_PARALLEL_CFG=$(gsd_run query config-get planning.chunked_parallel --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get failed: chunked planning goes on serial." >&2; CHUNKED_PARALLEL_CFG=unknown; }
 DISPATCH_CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "dispatch-capacity failed: chunked planning goes on serial." >&2; DISPATCH_CAPACITY=unknown; }
 CHUNKED_PARALLEL=false
-if [[ "$CHUNKED_PARALLEL_CFG" == "true" ]] && [[ "${DISPATCH_CAPACITY:-1}" -gt 1 ]] 2>/dev/null; then
+if [[ "$CHUNKED_PARALLEL_CFG" == "true" ]] && [[ "$DISPATCH_CAPACITY" =~ ^[0-9]+$ ]] && [[ "$DISPATCH_CAPACITY" -gt 1 ]]; then
   CHUNKED_PARALLEL=true
 fi
 ```
