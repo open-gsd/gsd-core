@@ -607,6 +607,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── the verbs of a code-review run (#7878) ────────────────────────────────
   // Each reads its arguments from the record of the run (the global `--run`).
   'review.scope': { ...RUN, positionals: 2 },
+  'review.start': { ...RUN, positionals: 2 },
   // Runs fallow.
   'review.structural-findings': { ...EXEC, positionals: 2 },
   'review.accept': { ...RUN, positionals: 2 },
@@ -1346,7 +1347,8 @@ const NEEDS: Record<string, string[][]> = {
   'intel.extract-exports': [ONE],
   'intel.patch-meta': [ONE],
   'intel.query': [ONE],
-  'lane-evidence-clear': [ONE],
+  // #7878: a path, or the global --run that names the review of a run.
+  'lane-evidence-clear': [['<1>', 'run']],
   'lane-evidence-persist': [['<3>']],
   'lane-evidence-read': [ONE],
   'learnings.delete': [ONE],
@@ -1632,7 +1634,7 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
   'review-lane.plan', 'review-lane.sections', 'review.accept', 'review.check-ids', 'review.fix-finish',
   'review.fix-loop', 'review.fix-start', 'review.id-seed', 'review.open-findings', 'review.scope',
-  'review.structural-findings',
+  'review.start', 'review.structural-findings',
   'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
   'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate', 'scaffold', 'smart-entry',
   'stamp-codebase-map', 'state-snapshot', 'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution',

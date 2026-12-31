@@ -456,6 +456,35 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   output({ action, source, base, files, depth: depth.depth, messages }, raw);
 }
 
+// ─── review.start and lane-evidence-clear --run ──────────────────────────────
+
+/**
+ * Right before the first reviewer (#6699): REVIEW.md must not be a link, the last pass is archived, then the id seed
+ * is read. A failure clears the lane evidence, so no later run reads it, and no reviewer starts.
+ */
+function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
+  const run = loadRun(ctx, id);
+  const review = run.artifact('REVIEW');
+  const stop = (message: string): never => {
+    clearLaneEvidence(review);
+    return error(message, ERROR_REASON.UNKNOWN);
+  };
+  if (isLink(review)) stop(`${review} is a link. Remove the link and run again.`);
+  const checked = checkPhaseDirPath(run.dir, run.ctx.projectRoot);
+  if (!checked.ok) return stop(checked.detail);
+  const archived = history.archivePass(checked.path);
+  if (!archived.ok) stop(`${archived.error}\npass not archived; reviewer not spawned.`);
+  const seed = history.computeIdSeed(checked.path);
+  if ('ok' in seed) return stop(seed.error);
+  output({ id_seed: history.ID_PREFIXES.map((prefix) => `${prefix}=${seed[prefix]}`).join(' '), review_path: review }, raw);
+}
+
+/** `lane-evidence-clear --run`: the evidence of the review of this run. A phase that is not found has none. */
+function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean): void {
+  if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '') return;
+  clearLaneEvidence(loadRun(ctx, id).artifact('REVIEW'), { keepAuto });
+}
+
 // ─── review.structural-findings ──────────────────────────────────────────────
 
 const FALLOW_FAILURES: Record<number, string> = {
@@ -981,6 +1010,8 @@ export = {
   isInsideRepository,
   cmdInitCodeReviewRun,
   cmdReviewScope,
+  cmdReviewStart,
+  cmdClearRunEvidence,
   cmdReviewStructuralFindings,
   laneInputs,
   laneReport,

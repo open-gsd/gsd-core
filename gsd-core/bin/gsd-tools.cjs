@@ -1483,8 +1483,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     laneEvidence.cmdLaneEvidenceRead(args[1], error);
   }
 
-  function routeLaneEvidenceClear({ args, error }) {
+  function routeLaneEvidenceClear({ args, error, ctx, workstreamContext }) {
     const parsed = parseNamedArgsOrExit(args, specFor('lane-evidence-clear'), error);
+    // #7878: with --run and no path, the review of that run.
+    const id = workstreamContext?.run?.record.run;
+    if (id && (args[1] === undefined || args[1].startsWith('--'))) {
+      require('./lib/review-run.cjs').cmdClearRunEvidence(ctx, id, parsed['keep-auto'] === true);
+      return;
+    }
     laneEvidence.cmdLaneEvidenceClear(args[1], parsed['keep-auto'], error);
   }
 
@@ -1741,6 +1747,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // #7878: the verbs of a code-review run. Each takes the global `--run` and nothing of the phase.
     const ofRun = {
       scope: 'cmdReviewScope',
+      start: 'cmdReviewStart',
       'structural-findings': 'cmdReviewStructuralFindings',
       accept: 'cmdReviewAccept',
       'fix-start': 'cmdReviewFixStart',
