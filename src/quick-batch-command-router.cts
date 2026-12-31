@@ -413,7 +413,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
       resume: () => {
         const flags = read('resume');
         if (unreadableSubRepos()) return;
-        const batchId =given(flags['batch']) ?? fromRun('resume') ?? fromRun('batch_id');
+        const batchId = given(flags['batch']) ?? fromRun('resume') ?? fromRun('batch_id');
         if (!batchId) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch resume --batch <id> [--current-base-revision <sha>]', ERROR_REASON.USAGE);
         }
