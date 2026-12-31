@@ -899,9 +899,9 @@ describe('import names the target folder of the phase (#7877)', () => {
   }
 
   /** Runs the shipped commit block of `plan_finalize` for `phase`, with a `gsd_run` that prints what it commits. */
-  function runCommit(phase) {
+  function runCommit(phase, plan = `0${phase}-01`) {
     const finalize = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_finalize">')[1];
-    const block = finalize.split('```bash')[1].split('```')[0].replaceAll('{plan}', `0${phase}-01`).replaceAll('{basename FILEPATH}', 'a $(touch ran) plan.md');
+    const block = finalize.split('```bash')[1].split('```')[0].replaceAll('{plan}', plan).replaceAll('{basename FILEPATH}', 'a $(touch ran) plan.md');
     const script = path.join(root, 'import-commit.sh');
     fs.writeFileSync(script, [
       `gsd_run() { if [[ "$*" == 'query commit '* ]]; then printf 'COMMIT=%s\\n' "$@"; else node "$GSD_TEST_TOOLS" "$@"; fi; }`,
@@ -938,6 +938,14 @@ describe('import names the target folder of the phase (#7877)', () => {
     assert.ok(committed.stdout.includes(`COMMIT=${folder}/03-01-PLAN.md\n`), committed.stdout);
     assert.ok(committed.stdout.includes('COMMIT=docs(03-a b): import plan from a $(touch ran) plan.md\n'), committed.stdout);
     assert.ok(!fs.existsSync(path.join(root, 'ran')));
+  });
+
+  test('a plan id that is not a plan id is refused before the commit', () => {
+    seedPhase(root, '03-three', {});
+    const committed = runCommit('3', '../../STATE');
+    assert.notEqual(committed.exitCode, 0);
+    assert.match(committed.stderr, /does not name a plan/);
+    assert.doesNotMatch(committed.stdout, /COMMIT=/);
   });
 
   test('two folders for one number are named, and nothing is made', () => {
