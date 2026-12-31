@@ -1334,6 +1334,12 @@ const NEEDS: Record<string, string[][]> = {
   'check.verify-context-drift': [ONE],
   'check.verify-failure-directions': [ONE],
   'check.verify-schema-drift': [ONE],
+  // #7879: a verb of one run refuses without `--run`.
+  ...Object.fromEntries([
+    ...['executor-prompt', 'hook-gate', 'orchestrator-root', 'plan-completion', 'plan-isolation', 'plan-progress',
+      'prior-verifications', 'safe-resume', 'sequential-dispatch'].map((word) => `check.${word}`),
+    ...['dispatch', 'end', 'get', 'resume-command', 'set', 'test-files', 'wave'].map((word) => `run.${word}`),
+  ].map((verb) => [verb, each('run')])),
   'claude-orchestration.emit-workflow': each('waves', 'run-id'),
   'claude-orchestration.resolve-wave-dispatch': each('waves', 'run-id'),
   commit: [['<1>', 'amend']],

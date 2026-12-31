@@ -78,7 +78,7 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
   const ofRun = (verb: string, body: (id: string, flags: Record<string, unknown>) => unknown): unknown => {
     const flags = flagsOf(verb);
     const id = workstreamContext?.runId;
-    if (!id) return invalid(ERROR_REASON.MISSING_ARGUMENT, `run ${verb} needs --run <id>`);
+    if (!id) return invalid(ERROR_REASON.MISSING_ARGUMENT, `run ${verb} requires --run <id>`);
     if (workstreamContext?.source === 'cli') {
       const loaded = runContext.readRun(context, id);
       if (loaded.ok && loaded.value.record.workstream !== workstreamContext.ws) {
