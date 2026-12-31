@@ -43,7 +43,6 @@ The secret-read guard also limits the work that a command can cause (#7979):
 - It does this only when the command holds `{.}`, `{/.}` or `{=`.
 - Many commands that read many here-strings or here-documents are a third example.
 - Wrappers between many shell keywords, such as `! env ! env`, are a fourth example.
-- A command that gives more than 4,096 texts to one stdin is also `command-too-complex`.
 - Such a command can be `command-too-complex` at a much smaller size than the length limit.
 
 The guard does not follow these forms:
