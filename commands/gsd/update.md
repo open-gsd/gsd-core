@@ -1,7 +1,7 @@
 ---
 name: gsd:update
 description: Update GSD to the latest version and display the changelog.
-argument-hint: "[--sync | --reapply | --next | --rc] [--from <runtime>] [--to <runtime|all>] [--dry-run | --apply] [--interactive=exceptions|all]"
+argument-hint: "[--reapply | --next | --rc | --sync --from <runtime> --to <runtime> (--dry-run or --apply)] [--interactive=exceptions|all]"
 allowed-tools:
   - Read
   - Write

@@ -1925,7 +1925,7 @@ Update GSD with changelog preview, and optionally check skills or reapply local 
 
 | Flag | Description |
 |------|-------------|
-| `--sync --from <runtime> --to <runtime\|all>` | Check the managed skills of one runtime. `--to` must name the same runtime as `--from`. A sync between runtimes is refused, so use the installer for a different runtime. `--dry-run` (default) and `--apply` cannot be used together. An unknown flag is refused. |
+| `--sync --from <runtime> --to <runtime>` | Check the managed skills of one runtime. `--to` must name the same runtime as `--from`. A sync between runtimes is refused, so use the installer for a different runtime. `--dry-run` (default) and `--apply` cannot be used together. An unknown flag is refused. |
 | `--reapply` | Restore local modifications (patches) after updating |
 | `--interactive[=exceptions\|all]` | With `--reapply`: show each of your edits next to the stock text with a recommendation, and keep, retire, or rewrite it on your answer. `all` shows every edit. `exceptions` (the default for bare `--interactive`) shows only edits upstream adopted, partly adopted, reworded around, or orphaned, and keeps the rest. Any other value is rejected. See [Review reapplied patches hunk by hunk](how-to/review-reapplied-patches.md) |
 | `--next` / `--rc` | Target the `@next` RC dist-tag instead of `@latest` (installs or refreshes a release candidate, e.g. `1.4.0-rc.1`; see ADR #660) |

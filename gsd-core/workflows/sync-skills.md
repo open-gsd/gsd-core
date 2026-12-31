@@ -17,7 +17,7 @@ Check the managed `gsd-*` skills of one runtime. The command supports identity s
 | Flag | Required | Default | Description |
 |------|----------|---------|-------------|
 | `--from <runtime>` | Yes | *(none)* | Source runtime |
-| `--to <runtime\|all>` | Yes | *(none)* | Destination runtime or `all` supported runtimes. **Must equal `--from`** — cross-runtime sync is refused (#3025: skill content and layout are runtime-specific and produced by the installer's per-runtime converters). Use the installer for a different runtime. |
+| `--to <runtime>` | Yes | *(none)* | Destination runtime. **Must equal `--from`**, so the value `all` is refused too. Cross-runtime sync is refused (#3025: skill content and layout are runtime-specific and produced by the installer's per-runtime converters). Use the installer for a different runtime. |
 | `--dry-run` | No | *on by default* | Preview. It cannot be used together with `--apply`. |
 | `--apply` | No | *off* | Apply |
 
