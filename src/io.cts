@@ -8,6 +8,7 @@
  * callers import I/O primitives from io.cjs directly.
  */
 
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -351,7 +352,7 @@ function output(result: unknown, raw: boolean, rawValue?: unknown): void {
     // Write to tmpfile and output the path prefixed with @file: so callers can detect it.
     if (json.length > 50000) {
       reapStaleTempFiles();
-      const tmpPath = path.join(ensureGsdTempDir(), `gsd-${Date.now()}.json`);
+      const tmpPath = path.join(ensureGsdTempDir(), `gsd-${process.pid}-${randomUUID()}.json`);
       platformWriteSync(tmpPath, json);
       data = '@file:' + tmpPath;
     } else {

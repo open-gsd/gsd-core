@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs');
-const { captureFdSync, suppressFdAsync } = require('./helpers.cjs');
+const { captureFdSync, cleanup, suppressFdAsync } = require('./helpers.cjs');
 
 const io = require('../gsd-core/bin/lib/io.cjs');
 const {
@@ -145,6 +145,26 @@ describe('output()', () => {
     const result = runScript(script);
     assert.strictEqual(result.status, 0, `process exited non-zero: ${result.stderr}`);
     assert.strictEqual(result.stdout, 'null');
+  });
+
+  test('large results written in the same millisecond keep their own data', (t) => {
+    const now = Date.now();
+    const files = ['a', 'b'].map((value) => {
+      const result = runScript(`
+        const io = require(${JSON.stringify(ioPath)});
+        Date.now = () => ${now};
+        io.output('${value}'.repeat(60000), false);
+      `);
+      assert.strictEqual(result.status, 0, result.stderr);
+      assert.ok(result.stdout.startsWith('@file:'));
+      const file = result.stdout.slice('@file:'.length).trim();
+      t.after(() => cleanup(file));
+      return file;
+    });
+
+    assert.notStrictEqual(files[0], files[1]);
+    assert.strictEqual(JSON.parse(fs.readFileSync(files[0], 'utf8')), 'a'.repeat(60000));
+    assert.strictEqual(JSON.parse(fs.readFileSync(files[1], 'utf8')), 'b'.repeat(60000));
   });
 
   test('large payload (>50000 chars) spills to @file: tempfile', (t) => {
