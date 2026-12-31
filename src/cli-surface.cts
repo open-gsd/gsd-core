@@ -602,6 +602,16 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review.open-findings': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
   'review.archive-pass': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
 
+  // ─── the verbs of a code-review run (#7878) ────────────────────────────────
+  // Each reads its arguments from the record of the run (the global `--run`).
+  'review.scope': { ...RUN, positionals: 2 },
+  // Runs fallow.
+  'review.structural-findings': { ...EXEC, positionals: 2 },
+  'review.accept': { ...RUN, positionals: 2 },
+  'review.fix-start': { ...RUN, positionals: 2 },
+  'review.fix-loop': { ...RUN, positionals: 2, valueFlags: ['after'] },
+  'review.fix-finish': { ...RUN, positionals: 2 },
+
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.
   'state.session-resume': {
@@ -1618,7 +1628,9 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
   'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
-  'review-lane.plan', 'review-lane.sections', 'review.check-ids', 'review.id-seed', 'review.open-findings',
+  'review-lane.plan', 'review-lane.sections', 'review.accept', 'review.check-ids', 'review.fix-finish',
+  'review.fix-loop', 'review.fix-start', 'review.id-seed', 'review.open-findings', 'review.scope',
+  'review.structural-findings',
   'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
   'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate', 'scaffold', 'smart-entry',
   'stamp-codebase-map', 'state-snapshot', 'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution',

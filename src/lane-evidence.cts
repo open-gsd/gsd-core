@@ -32,7 +32,7 @@ const STATE_RE = /^([A-Za-z0-9]{6})\n(auto|once)\n/;
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
 const LANES = 'gsd-review-lanes-';
 
-const defaultTmp = (): string => process.env.TMPDIR || (process.platform === 'win32' ? os.tmpdir() : '/tmp');
+export const defaultTmp = (): string => process.env.TMPDIR || (process.platform === 'win32' ? os.tmpdir() : '/tmp');
 
 export function laneStatePath(reviewPath: string, tmpDir: string = defaultTmp()): string {
   const key = crypto.createHash('sha256').update(path.resolve(reviewPath)).digest('hex').slice(0, 16);

@@ -317,6 +317,8 @@ build/
 /gsd-core/bin/lib/review-scope.cjs
 # #6699: compiled from src/review-history.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/review-history.cjs
+# #7878: compiled from src/review-run.cts (ADR-457 build-at-publish).
+/gsd-core/bin/lib/review-run.cjs
 /gsd-core/bin/lib/phase-estimation.cjs
 /gsd-core/bin/lib/estimate-cli.cjs
 /gsd-core/bin/lib/roadmap-parser.cjs

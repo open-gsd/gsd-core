@@ -1728,13 +1728,31 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * #6699 — `review id-seed|check-ids|open-findings|archive-pass`: the review pass history a re-review and `--fix` read.
    * Each takes `--phase <N>` (or `--phase-dir <dir>`); only `archive-pass` writes, and only a new `.pass-<k>.md` copy.
    */
-  function routeReview({ args, raw, error, ctx }) {
+  function routeReview({ args, raw, error, ctx, workstreamContext }) {
     const sub = args[1];
-    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass') {
-      error('Usage: review <id-seed|check-ids|open-findings|archive-pass> --phase <N>', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
+    // #7878: the verbs of a code-review run. Each takes the global `--run` and nothing of the phase.
+    const ofRun = {
+      scope: 'cmdReviewScope',
+      'structural-findings': 'cmdReviewStructuralFindings',
+      accept: 'cmdReviewAccept',
+      'fix-start': 'cmdReviewFixStart',
+      'fix-loop': 'cmdReviewFixLoop',
+      'fix-finish': 'cmdReviewFixFinish',
+    };
+    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass' && !Object.hasOwn(ofRun, sub)) {
+      error(`Usage: review <id-seed|check-ids|open-findings|archive-pass> --phase <N> | review <${Object.keys(ofRun).join('|')}> --run <id>`, sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     const options = parseNamedArgsOrExit(args, specFor(`review.${sub}`), error);
+    if (Object.hasOwn(ofRun, sub)) {
+      const id = workstreamContext?.run?.record.run;
+      if (!id) error(`review ${sub} needs --run <id>`, ERROR_REASON.USAGE);
+      const run = require('./lib/review-run.cjs');
+      if (sub === 'structural-findings') run.cmdReviewStructuralFindings(ctx, id);
+      else if (sub === 'fix-loop') run.cmdReviewFixLoop(ctx, id, options.after ?? null, raw);
+      else run[ofRun[sub]](ctx, id, raw);
+      return;
+    }
     const lib = require('./lib/review-history.cjs');
     if (sub === 'id-seed') lib.cmdReviewIdSeed(ctx, options, raw);
     else if (sub === 'check-ids') lib.cmdReviewCheckIds(ctx, options, raw);
@@ -1842,7 +1860,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * Lanes run SEQUENTIALLY (the workflow loops and calls `invoke` once per lane) because the
    * original legs did — parallel invocation trips provider rate limits.
    */
-  async function routeReviewLane({ args, cwd, raw, error, ctx }) {
+  async function routeReviewLane({ args, cwd, raw, error, ctx, workstreamContext }) {
     const cp = require('node:child_process');
     const fsx = require('node:fs');
     const os = require('node:os');
@@ -1886,8 +1904,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // Each sub declares its own flags (`--explicit` is a value under dispatch-step and a boolean
     // under invoke), and the parse comes before any config, registry or lane work.
     const parsedFlags = parseNamedArgsOrExit(args, specFor(`review-lane.${sub}`), error);
-    const runDir = parsedFlags['run-dir'] || '.';
-    const repoRoot = parsedFlags['repo-root'] || cwd;
+    // #7878: `dispatch-step --run` takes its inputs from the run record; the documented flag form is unchanged.
+    let ofRun = null;
+    const runId = sub === 'dispatch-step' ? workstreamContext?.run?.record.run : undefined;
+    if (runId) {
+      ofRun = require('./lib/review-run.cjs').laneInputs(ctx, runId);
+      if (ofRun === null) return;
+    }
+    const runDir = ofRun ? ofRun.runDir : parsedFlags['run-dir'] || '.';
+    const repoRoot = ofRun ? ofRun.repoRoot : parsedFlags['repo-root'] || cwd;
 
     // Resolved config, read ONCE. Reading in-process (rather than shelling out to config-get per
     // key, as the legs did) is what removes the stringly `"null"` sentinel the bash had to test for.
@@ -2182,17 +2207,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // requested slugs, not the whole roster.
     if (sub === 'dispatch-step') {
       const { dispatchReviewerLanes } = require('./lib/reviewer-step-dispatch.cjs');
-      const explicitFlags = (parsedFlags.explicit || '').split(',').map((s) => s.trim()).filter(Boolean);
-      const depth = parsedFlags.depth || '';
-      const baseSha = parsedFlags['base-sha'] || '';
+      const explicitFlags = ((ofRun ? ofRun.explicit : parsedFlags.explicit) || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const depth = (ofRun ? ofRun.depth : parsedFlags.depth) || '';
+      const baseSha = (ofRun ? ofRun.baseSha : parsedFlags['base-sha']) || '';
       // #4209: this command IS the reusable capability/step-dispatch trait check — see
       // gsd-core/references/loop-hook-dispatch.md for what supportsReviewerLanes means and why
       // this is the one place it's resolved. Calls the SAME resolver `loop render-hooks` uses,
       // `resolveActiveHooksForPoint`, directly in-process — no subprocess, no JSON re-parse, and
       // no exposure to `io.cjs`'s `@file:` overflow protocol (which only applies to the
       // rendered-string envelope this path never touches).
-      const capId = parsedFlags['cap-id'] || '';
-      const point = parsedFlags.point || '';
+      const capId = (ofRun ? ofRun.capId : parsedFlags['cap-id']) || '';
+      const point = (ofRun ? ofRun.point : parsedFlags.point) || '';
       let trait = false;
       if (capId && point) {
         try {
@@ -2213,10 +2238,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // No piped stdin (interactive TTY): fail closed to empty paths instead of blocking
       // indefinitely on a TTY EOF the caller never sends.
       let stdinPaths = '';
-      if (!process.stdin.isTTY) {
+      if (!ofRun && !process.stdin.isTTY) {
         try { stdinPaths = fsx.readFileSync(0).toString('utf8'); } catch { stdinPaths = ''; }
       }
-      const paths = stdinPaths.split('\n').map((s) => s.trim()).filter(Boolean);
+      const paths = ofRun ? ofRun.paths : stdinPaths.split('\n').map((s) => s.trim()).filter(Boolean);
 
       // Reuse the exact effort-aware, per-lane plan `plan` builds above (DISP-03: "planned
       // through the existing `review-lane plan` interface") rather than the interpreter's
@@ -2261,6 +2286,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // gets from an absent `supportsReviewerLanes` trait.
       const rosterSlugs = explicitFlags.length > 0 ? [...laneBySlug.keys()] : [];
 
+      let dispatched = false;
       const dispatchResult = await dispatchReviewerLanes(
         {
           trait,
@@ -2277,8 +2303,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           plan: planFn,
           invoke: invokeFn,
         },
-      );
-      output(dispatchResult, raw);
+      ).then((result) => { dispatched = true; return result; })
+        // A run folder that no evidence will name does not stay behind.
+        .finally(() => { if (ofRun && !dispatched) require('./lib/review-run.cjs').dropLaneRun(ofRun); });
+      if (ofRun) require('./lib/review-run.cjs').laneReport(ctx, runId, ofRun, dispatchResult);
+      else output(dispatchResult, raw);
       return;
     }
 
