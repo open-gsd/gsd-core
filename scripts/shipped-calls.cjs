@@ -88,6 +88,8 @@ const RUN_SUPPLIES = Object.freeze({
   'quick-batch.merge-manifest': ['batch'],
   // Its one input is the run itself.
   'quick-tasks-log': ['run'],
+  // The run gives the quick id and the modes; `run` meets both of its groups.
+  'quick-tasks-task-json': ['run'],
 });
 
 let surface;
