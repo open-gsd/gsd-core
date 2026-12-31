@@ -296,6 +296,20 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(seen, ['REQ-9']);
   });
 
+  // A `Phase Details` heading below another milestone's level is that milestone's own.
+  test('G21j a deeper Phase Details inside a later milestone gives the close no ids', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '## v1.0 First', '', '- [ ] **Phase 1: Foundation**', '',
+      '## v2.0 Second', '', '### Phase Details', '', '#### Phase 1: Foundation', '**Goal:** b', '**Requirements:** NEW-1', '',
+    ].join('\n'));
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 0' });
+    const seen = [];
+    verdictOf(['01-foundation'], stubDeps((opts) => { seen.push(opts.env.GSD_GATE_PHASE_REQ_IDS); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; }));
+    assert.deepEqual(seen, ['']);
+  });
+
   test('G21e requirement ids that read as a flag make the gate unevaluable', (t) => {
     writeRoadmap('### Phase 1: Foundation\n**Goal:** a\n**Requirements:** --x\n');
     withHome(t, home);
