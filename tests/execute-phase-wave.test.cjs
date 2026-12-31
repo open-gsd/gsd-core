@@ -1516,29 +1516,17 @@ describe('#6102: the orchestrator marks shared requirements complete once the wa
 // ─── #6117 — the stall check sees a worktree executor's commits before the wave merges ──────────────────────
 //
 // An `isolation="worktree"` executor commits to its own unmerged agent branch, so the `${EXPECTED_BRANCH}` probe read
-// no progress from a working executor and the stall pause fired. The progress policy asks the evaluation-scope
-// resolver for the plan's commits across every local branch. The real fence runs here against a real git repository
-// with the variables the ORCHESTRATOR has (`PHASE_NUMBER`, `DISPATCH_TS`, and the `{plan_padded}` placeholder it
-// substitutes): an executor that has committed on an agent branch after dispatch is progress; one that has not, one
-// whose only commits predate dispatch, and a different plan's commits are not. Every date is fixed, so no assertion
-// depends on the clock.
+// no progress from a working executor and the stall pause fired. Since #7879 the policy asks `check plan-progress`,
+// which reads the plan's commits across every local branch. The verb runs here against a real git repository: an
+// executor that has committed on an agent branch after dispatch is progress; one that has not, one whose only commits
+// predate dispatch, and a different plan's commits are not. Every date of a commit and of the dispatch is fixed.
 {
 const { spawnSync: spawnStall } = require('node:child_process');
 const { createTempGitProject: stallProject, cleanup: stallCleanup, TOOLS_PATH: STALL_TOOLS } = require('./helpers.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS: STALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { splitLines: stallSplitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const executeRun = require('./helpers/execute-run.cjs');
 
 const POLICY = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'executor-progress-policy.md');
-const POLICY_HEADING = "## A `harness-worktree` executor's commits are not on the expected branch (#6117)";
-
-function probeFence() {
-  const text = fs.readFileSync(POLICY, 'utf8');
-  const heading = text.indexOf(POLICY_HEADING);
-  assert.ok(heading >= 0, 'the progress policy must carry the #6117 section');
-  const open = text.indexOf('```bash\n', heading);
-  assert.ok(open >= 0, 'the #6117 section must carry the probe fence');
-  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).join('\n');
-}
 
 function stallGit(proj, args, env = {}) {
   const r = spawnStall('git', args, { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS, env: { ...process.env, ...env } });
@@ -1559,19 +1547,18 @@ const AFTER = '2026-03-10T10:07:00Z';
 const LATER = '2026-03-10T10:09:30Z';
 const BEFORE = '2026-03-10T09:00:00Z';
 
-/** The fence as the orchestrator runs it: `{plan_padded}` substituted, the orchestrator's own variables set. */
-function spawnProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
-  const run = gsdRun ?? `gsd_run() { node '${STALL_TOOLS}' "$@"; }`;
-  // GSD_WS: the assignment the fence's guard asks for; no workstream here.
-  const script = [run, `GSD_WS='' DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
-  return spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
+/** A run of phase `phase` whose plan 08-01 was dispatched at DISPATCH on the branch `orchestrator`. */
+function dispatched(t, phase = '08') {
+  const { dir, planning } = executeRun.project(t, { phase: '08', plans: ['08-01'] });
+  stallGit(dir, ['checkout', '-q', '-b', 'orchestrator']);
+  const run = executeRun.start(dir, phase).run;
+  executeRun.ok(dir, ['run', 'dispatch', '--run', run, '--plan', '08-01']);
+  executeRun.setDispatchTime(planning, run, '08-01', DISPATCH);
+  const progress = () => executeRun.ok(dir, ['check', 'plan-progress', '--run', run, '--plan', '08-01']);
+  return { dir, progress };
 }
 
-function runProbe(proj, options) {
-  const r = spawnProbe(proj, options);
-  assert.equal(r.status, 0, `the probe must run clean: ${r.stderr}`);
-  return r.stdout.trim();
-}
+const tip = (proj, branch) => stallGit(proj, ['rev-parse', branch]).trim();
 
 describe('#6117: the stall probe counts a worktree executor\'s unmerged commits as progress', () => {
   function repo(t) {
@@ -1581,74 +1568,55 @@ describe('#6117: the stall probe counts a worktree executor\'s unmerged commits 
     return proj;
   }
 
-  test('a commit for the plan on an unmerged agent branch after dispatch is progress, at exactly its commit time', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'test(08-01): add failing tests', AFTER);
-    stallGit(proj, ['checkout', '-q', 'orchestrator']);
-    assert.equal(runProbe(proj), String(epoch(AFTER)));
-    assert.equal(stallGit(proj, ['log', 'orchestrator', `--since=${DISPATCH}`, '--grep=(08-01)', '-F', '--oneline']).trim(), '', 'the expected-branch probe alone reads nothing');
+  test('a commit for the plan on an unmerged agent branch after dispatch is progress', (t) => {
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'test(08-01): add failing tests', AFTER);
+    stallGit(dir, ['checkout', '-q', 'orchestrator']);
+    const answer = progress();
+    assert.equal(answer.last_plan_commit, tip(dir, 'worktree-agent-abc'));
+    assert.equal(answer.last_branch_commit, tip(dir, 'orchestrator'), 'the branch of the dispatch does not hold it');
   });
 
   test('the latest of several commits, on several agent branches, wins', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'test(08-01): first', AFTER);
-    commitOn(proj, 'worktree-agent-def', 'feat(08-01): second', LATER);
-    stallGit(proj, ['checkout', '-q', 'orchestrator']);
-    assert.equal(runProbe(proj), String(epoch(LATER)));
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'test(08-01): first', AFTER);
+    commitOn(dir, 'worktree-agent-def', 'feat(08-01): second', LATER);
+    stallGit(dir, ['checkout', '-q', 'orchestrator']);
+    assert.equal(progress().last_plan_commit, tip(dir, 'worktree-agent-def'));
   });
 
   test('no commit for the plan on any branch is no progress', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-02): a different plan', AFTER);
-    assert.equal(runProbe(proj), '');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-02): a different plan', AFTER);
+    assert.equal(progress().last_plan_commit, null);
   });
 
   test('commits that predate dispatch are no progress', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): earlier work', BEFORE);
-    assert.equal(runProbe(proj), '');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): earlier work', BEFORE);
+    assert.equal(progress().last_plan_commit, null);
   });
 
   test('a commit made after dispatch is progress and one made before it is not, across the dispatch instant', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): one second before', '2026-03-10T09:59:59Z');
-    assert.equal(runProbe(proj), '', 'one second before dispatch');
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): one second after', '2026-03-10T10:00:01Z');
-    assert.equal(runProbe(proj), String(epoch('2026-03-10T10:00:01Z')), 'one second after dispatch');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): one second before', '2026-03-10T09:59:59Z');
+    assert.equal(progress().last_plan_commit, null, 'one second before dispatch');
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): one second after', '2026-03-10T10:00:01Z');
+    assert.equal(progress().last_plan_commit, tip(dir, 'worktree-agent-abc'), 'one second after dispatch');
   });
 
   test('the plan token is matched as the whole plan: another phase and a longer plan number are not progress', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(18-01): another phase', AFTER);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-011): a longer plan number', AFTER);
-    assert.equal(runProbe(proj), '', 'only `(08-01)` itself counts');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(18-01): another phase', AFTER);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-011): a longer plan number', AFTER);
+    assert.equal(progress().last_plan_commit, null, 'only `(08-01)` itself counts');
   });
 
-  test('an unpadded phase number finds the padded subject', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): padded subject', AFTER);
-    assert.equal(runProbe(proj, { phase: '8' }), String(epoch(AFTER)), 'phase 8 finds the (08-01) subject');
+  test('a run started with an unpadded phase number finds the padded subject', (t) => {
+    const { dir, progress } = dispatched(t, '8');
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): padded subject', AFTER);
+    assert.equal(progress().last_plan_commit, tip(dir, 'worktree-agent-abc'), 'phase 8 finds the (08-01) subject');
   });
-
-  test('a scope the resolver reports unavailable, or answers unreadably, is no progress and no error exit', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): work', AFTER);
-    assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { return 69; }' }), '', 'the resolver reports unavailable');
-    assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { echo not-json; }' }), '', 'a non-JSON answer');
-    assert.equal(runProbe(proj, { dispatchTs: '$(touch injected)' }), '', 'an unsafe dispatch timestamp is refused by the resolver, not executed');
-    assert.equal(fs.existsSync(path.join(proj, 'injected')), false, 'nothing was executed');
-  });
-
-  // #7876: only the unavailable status (69) is an answer; every other failed call stops the probe.
-  for (const status of [1, 68, 70, 127]) {
-    test(`a resolver call that fails with status ${status} stops the probe with that status and its message`, (t) => {
-      const proj = repo(t);
-      const r = spawnProbe(proj, { gsdRun: `gsd_run() { echo "resolver failed" >&2; return ${status}; }` });
-      assert.equal(r.status, status, r.stderr);
-      assert.match(r.stderr, /resolver failed/);
-      assert.equal(r.stdout, '', 'nothing after the failed call runs');
-    });
-  }
 
   test('the resolver keeps the reachable-from-ref contract without --all-branches, and the flag is for plan and quick units only', (t) => {
     const proj = repo(t);
@@ -1673,12 +1641,12 @@ describe('#6117: the stall probe counts a worktree executor\'s unmerged commits 
     }
   });
 
-  test('the step names the probe and the policy keeps the sequential probe and the three-option pause', () => {
+  test('the step names the probe, the policy asks the run and the three-option pause stays', () => {
     const host = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
     assert.ok(host.includes('`harness-worktree` plan: plan commits on any branch, #6117'), 'step 4 names the worktree-isolation probe');
     assert.ok(host.includes('`continue waiting`, `kill and retry`, or'), 'the three-option pause is unchanged');
     const policy = fs.readFileSync(POLICY, 'utf8');
-    assert.ok(policy.includes('plans on `none` (sequential) keep the `${EXPECTED_BRANCH}` probe'), 'sequential and none isolation keep the expected-branch probe');
+    assert.ok(policy.includes('gsd_run check plan-progress --run {run} --plan {plan_id}'), 'one verb answers for every isolation');
   });
 });
 }
