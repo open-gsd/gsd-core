@@ -99,6 +99,38 @@ describe('#7878: the entry of the review verbs', () => {
     });
   }
 
+  test('a depth rule that is not valid ends review.accept, and the lane evidence goes', (t) => {
+    const f = fixture(t);
+    const tmp = createTempDir('gsd-7878-tmp-');
+    t.after(() => cleanup(tmp));
+    const env = { TMPDIR: tmp };
+    h.write(f.root, '.planning/config.json', JSON.stringify({ commit_docs: true, workflow: { code_review_depth_overrides: 'deep' } }));
+    h.ok(f.root, ['lane-evidence-persist', `${f.phase}/02-REVIEW.md`, 'abcdef', 'auto'], { env, input: 'evidence\n' });
+    const head = h.git(f.root, 'rev-parse', 'HEAD');
+    const result = h.cli(f.root, ['query', 'review.accept', '--run', f.run], { env });
+    assert.notEqual(result.exitCode, 0, result.text);
+    assert.match(result.stderr, /code_review_depth_overrides/);
+    assert.deepEqual(fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-')), []);
+    assert.equal(h.git(f.root, 'rev-parse', 'HEAD'), head);
+  });
+
+  for (const name of OF_A_RUN) {
+    test(`${name} refuses a linked phase folder, names the link and changes nothing outside`, (t) => {
+      const f = fixture(t);
+      const outside = createTempDir('gsd-7878-outside-');
+      t.after(() => cleanup(outside));
+      const folder = path.join(f.root, f.phase);
+      fs.cpSync(folder, outside, { recursive: true });
+      cleanup(folder);
+      fs.symlinkSync(outside, folder, 'junction');
+      const before = snapshot(outside);
+      const result = callVerb(f.root, name, f.run);
+      assert.notEqual(result.exitCode, 0, result.text);
+      assert.ok(result.stderr.includes('02-b is a link. Replace the link with a folder'), result.stderr);
+      assert.deepEqual(snapshot(outside), before);
+    });
+  }
+
   test('lane-evidence-clear --run removes the evidence also with a linked phases folder', (t) => {
     const f = fixture(t);
     const tmp = createTempDir('gsd-7878-tmp-');
