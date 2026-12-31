@@ -217,15 +217,31 @@ describe('#7979 a text that comes two times is read two times', () => {
     }
   }
 
-  // In a process substitution the scripts of `cat` and `tee` come after those of `echo` and `printf`, so there one
-  // form writes all three pieces. A pipe keeps the order of its stages, so there each piece has its own form.
+  // Writers of both kinds (`echo` and `printf`, `cat` and `tee`): the order of the writes is the order of the segments.
+  const MIXED = [['printf', 'cat', 'printf'], ['cat', 'printf', 'cat'], ['echo -e', 'tee', 'printf']];
+  const formOf = (kind) => FORMS.find(([name]) => name === kind || name === `${kind} and a here-string`)[1];
+  const MIXED_SINKS = [
+    ['sourced', sourced],
+    ['a sourced group with a pipe', (writers) => sourced(`{ ${writers}} | cat`)],
+    ['piped', piped],
+  ];
+  for (const kinds of MIXED) {
+    for (const [sinkName, sink] of MIXED_SINKS) {
+      const commandFor = (pieces) => sink(pieces.map((piece, k) => formOf(kinds[k])(piece)).join(''));
+      test(`denied: ${kinds.join(', ')}, ${sinkName}`, () => assert.equal(judged(commandFor(PIECES)).code, 'secret-read'));
+      test(`permitted: ${kinds.join(', ')} with harmless pieces, ${sinkName}`, () => {
+        assert.equal(judged(commandFor(['A+=x', 'B+=y', 'C=z'])).code, null);
+      });
+    }
+  }
+
   test('property: the three pieces with other commands between them are denied', () => {
     const form = fc.nat(FORMS.length - 1);
     const other = fc.array(fc.constantFrom('echo ls; ', 'cat <<<true; ', 'true; '), { maxLength: 2 });
     const spec = fc.record({ forms: fc.tuple(form, form, form), others: fc.tuple(other, other, other, other), isSourced: fc.boolean() });
     fc.assert(
       fc.property(spec, ({ forms, others, isSourced }) => {
-        const written = PIECES.map((piece, k) => FORMS[forms[isSourced ? 0 : k]][1](piece) + others[k + 1].join(''));
+        const written = PIECES.map((piece, k) => FORMS[forms[k]][1](piece) + others[k + 1].join(''));
         const command = (isSourced ? sourced : piped)(others[0].join('') + written.join(''));
         assert.equal(judged(command).code, 'secret-read', command);
       }),
