@@ -357,7 +357,8 @@ merge_one() { # <branch>
   # it only when its text is still the text that the merge left. The user can have changed it.
   for entry in "${left[@]}"; do
     p=${entry#* }
-    [ -f "$p" ] && git cat-file -e "refs/heads/$1:./$p" 2>/dev/null || continue
+    [ -f "$p" ] || continue
+    git cat-file -e "refs/heads/$1:./$p" 2>/dev/null || continue
     ! git --literal-pathspecs diff --quiet "HEAD...refs/heads/$1" -- "$p" || continue
     now=$(git hash-object -- "$p") || continue
     [ -z "${entry%% *}" ] || [ "${entry%% *}" != "$now" ] || rm -f -- "$p"
