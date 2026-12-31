@@ -204,14 +204,14 @@ describe('#7878: review.scope, the phase commits', () => {
 describe('#7878: review.scope, the names of a SUMMARY', () => {
   // #2666: every name is data. Hyphen keys, an em dash, parentheses, quotes, files of the root and files with no extension.
   const ROOT_FILES = ['.gitlab-ci.yml', 'AGENTS.md', 'Containerfile', 'Dockerfile', 'Justfile', 'Makefile', 'Procfile',
-    'docker/Dockerfile', 'package.json', 'renovate.json'];
+    'docker/Dockerfile', 'package.json', 'renovate.json', 'web/Makefile'];
   const SHELL_NAMES = ['src/$(touch pwned).js', 'src/`touch pwned2`.js', 'src/a;b.js', "src/it's.js"];
 
   for (const eol of ['\n', '\r\n']) {
     test(`each listed file is reviewed and nothing runs, with ${JSON.stringify(eol)} line ends (row 9, #2666)`, (t) => {
       const { root, phase } = h.project(t, { sources: ['src/a.js'], summary: null });
       const work = shaOf(root);
-      const listed = [...ROOT_FILES, ...SHELL_NAMES, 'src/dash.js', 'src/paren.js', 'src/quoted.js', 'src/modified.js'];
+      const listed = [...ROOT_FILES, ...SHELL_NAMES, 'src/dash.js', 'src/paren.js', 'src/both.js', 'src/quoted.js', 'src/modified.js'];
       for (const file of [...listed, 'docs/decided.js', 'docs/pattern.js']) h.write(root, file, 'x\n');
       const text = summaryText([
         'key-files:',
@@ -219,12 +219,14 @@ describe('#7878: review.scope, the names of a SUMMARY', () => {
         ...[...ROOT_FILES, ...SHELL_NAMES].map((file) => `    - ${file}`),
         '    - src/dash.js — the entry point',
         '    - src/paren.js (new file)',
+        '    - src/both.js (122 lines — 17 assertions)',
         '    - "src/quoted.js"',
         '    - src/gone.js',
         '  modified:',
         '    - src/modified.js',
         'key-decisions:',
         '  - docs/decided.js',
+        '  - topic/mode/date filters',
         'patterns-established:',
         '  - docs/pattern.js',
       ], [work]);
