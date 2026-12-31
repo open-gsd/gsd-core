@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createCanonicalTempDir, cleanup, runGsdTools, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
-const { CLI_SURFACE, MCP_COMMANDS, MCP_REFUSED_COMMANDS } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { CLI_SURFACE, GLOBAL_FLAGS, MCP_COMMANDS, MCP_REFUSED_COMMANDS } = require('../gsd-core/bin/lib/cli-surface.cjs');
 const { resolveMcpCommand } = require('../gsd-core/bin/lib/mcp-command-policy.cjs');
 const {
   COMMAND_CONFIG_KEYS, CONFIG_DEFAULTS, NON_COMMAND_CONFIG_KEYS, isCommandConfigKey,
@@ -305,6 +305,143 @@ describe('--run, which loads the record of a workflow run, is refused (#7877)', 
   }
 
   test('the same command without the flag resolves', () => { accepted(words); });
+
+  const id = 'add-phase-0123456789abcdef';
+  for (const tokens of [
+    [...words, '--default', `--run=${id}`],
+    [...words, '--default', '--run', id],
+    [...words, '--pick', `--run=${id}`],
+    [...words, '--ws', `--run=${id}`],
+    [...words, '--run', id, `--run=${id}`],
+    ['query', `--run=${id}`, ...words],
+    ['query', ...words, '--default', `--run=${id}`],
+    ['state.json', `--run=${id}`],
+    ['state.json', '--default', '--run', id],
+  ]) {
+    test(tokens.join(' '), () => {
+      assert.equal(refused(tokens).reason, '--run is not available from MCP.');
+    });
+  }
+});
+
+// The policy reads the tokens before main() does, and passes its own order of them on. So it must know each global
+// flag of main(), and none of its readers may take one as the value of another.
+describe('each global flag of main() is known to the policy', () => {
+  const allFlags = [...new Set([...GLOBAL_FLAGS.valueFlags, ...GLOBAL_FLAGS.booleanFlags, ...GLOBAL_FLAGS.eqFlags])];
+  const formsOf = (flag) => [
+    ...(GLOBAL_FLAGS.valueFlags.includes(flag) ? [[`--${flag}`, 'x']] : []),
+    ...(GLOBAL_FLAGS.booleanFlags.includes(flag) ? [[`--${flag}`]] : []),
+    ...(GLOBAL_FLAGS.eqFlags.includes(flag) ? [[`--${flag}=x`]] : []),
+  ];
+  const isGlobal = (token) => allFlags.some((flag) => token === `--${flag}` || token.startsWith(`--${flag}=`));
+  // main() reads these two before --run, and so does the policy: as their value, --run is a flag with no value.
+  const readBeforeRun = ['cwd', 'project-dir'];
+
+  for (const flag of allFlags) {
+    test(`--${flag}: the policy reads it, or refuses it by a reason of its own`, () => {
+      for (const form of formsOf(flag)) {
+        const result = call(['state', 'json', ...form]);
+        if (!result.ok) assert.doesNotMatch(result.reason, /A global flag is left/, form.join(' '));
+      }
+    });
+  }
+
+  for (const before of GLOBAL_FLAGS.valueFlags) {
+    test(`--${before} before each other flag takes none of them as its value`, () => {
+      for (const flag of allFlags) {
+        for (const form of formsOf(flag)) {
+          const tokens = ['state', 'json', `--${before}`, ...form];
+          const result = call(tokens);
+          if (!call(['state', 'json', ...form]).ok) assert.equal(result.ok, false, tokens.join(' '));
+          if (flag === 'run' && !readBeforeRun.includes(before)) {
+            assert.equal(result.reason, '--run is not available from MCP.', tokens.join(' '));
+          }
+          if (!result.ok) continue;
+          for (const [at, token] of result.args.entries()) {
+            if (!GLOBAL_FLAGS.valueFlags.some((name) => token === `--${name}`)) continue;
+            assert.equal(isGlobal(result.args[at + 1] ?? ''), false, `${tokens.join(' ')}: ${result.args.join(' ')}`);
+          }
+        }
+      }
+    });
+  }
+});
+
+describe('a workflow run is not read for an MCP call (#7877)', () => {
+  const RUN_REFUSAL = '--run is not available from MCP.';
+
+  /** A project with a run record for each description, and the two files that a replaced `@run:` would name. */
+  function makeRunProject(t) {
+    const dir = createCanonicalTempDir();
+    t.after(() => cleanup(dir));
+    t.after(scrubConfigLocationEnv());
+    sandboxHome(t, dir);
+    fs.mkdirSync(path.join(dir, '.planning'));
+    const config = path.join(dir, '.planning', 'config.json');
+    const notes = path.join(dir, '.planning', 'NOTES.md');
+    fs.writeFileSync(config, '{"workflow":{"research":true}}\n');
+    fs.writeFileSync(notes, '---\nstatus: open\n---\n# Notes\n');
+    const start = (description) => {
+      const started = runGsdTools(['run', 'start', 'add-phase', '--', description], dir);
+      assert.equal(started.success, true, started.error);
+      return JSON.parse(started.output).run;
+    };
+    const calls = [
+      { file: config, words: ['config-set', '@run:description', 'false'], id: start('workflow.research') },
+      {
+        file: notes,
+        words: ['frontmatter', 'set', '@run:description', '--field', 'status', '--value', 'done'],
+        id: start('.planning/NOTES.md'),
+      },
+    ];
+    return { dir, calls };
+  }
+
+  test('the MCP server refuses the flag in each place, and no file changes', (t) => {
+    const { handleMessage } = require('../gsd-core/bin/lib/mcp-server.cjs');
+    const { dir, calls } = makeRunProject(t);
+    for (const { file, words, id } of calls) {
+      const [family, ...args] = words;
+      const bytes = fs.readFileSync(file);
+      for (const request of [
+        { family: `--run=${id}`, args: words },
+        { family, args: [`--run=${id}`, ...args] },
+        { family, args: [...args, `--run=${id}`] },
+        { family, args: [...args, '--run', id] },
+        { family, args: [...args, '--default', `--run=${id}`] },
+        { family, args: [...args, '--pick', `--run=${id}`] },
+        { family, args: [...args, '--ws', `--run=${id}`] },
+      ]) {
+        const { result } = handleMessage(
+          { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gsd_invoke_command', arguments: request } },
+          { cwd: dir },
+        );
+        assert.equal(result.isError, true, JSON.stringify(request));
+        assert.equal(result.content[0].text, RUN_REFUSAL, JSON.stringify(request));
+        assert.deepEqual(fs.readFileSync(file), bytes, JSON.stringify(request));
+      }
+    }
+  });
+
+  // The second layer, with no policy before it: main() itself, started as the MCP server starts it.
+  test('main() refuses the flag for a call with the MCP mark, and reads the record without the mark', (t) => {
+    const { dir, calls } = makeRunProject(t);
+    for (const { file, words, id } of calls) {
+      const [family, ...args] = words;
+      const request = { family, args: [...args, `--run=${id}`], cwd: dir };
+      const bytes = fs.readFileSync(file);
+
+      const marked = dispatchGsdCommand({ ...request, env: { GSD_MCP_CALL: '1' } });
+      assert.equal(marked.ok, false, marked.stdout);
+      const failure = JSON.parse(marked.stderr);
+      assert.deepEqual([failure.reason, failure.message], ['usage', RUN_REFUSAL]);
+      assert.deepEqual(fs.readFileSync(file), bytes);
+
+      const unmarked = dispatchGsdCommand(request);
+      assert.equal(unmarked.ok, true, unmarked.stderr);
+      assert.notDeepEqual(fs.readFileSync(file), bytes, 'the record gave the argument its value');
+    }
+  });
 });
 
 describe('the project root of a call', () => {

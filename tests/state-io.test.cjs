@@ -606,13 +606,8 @@ test('filesystem stateIO: state.md through many folder links is refused like the
   fs.symlinkSync(dir, path.join(dir, 'a'), 'junction');
   const long = path.join(dir, ...new Array(100).fill('a'), 'state.md');
 
-  // Windows follows at most 63 reparse points in one path, so it cannot make the real path of this one, and
-  // confinement refuses it before the STATE.md checks.
-  const refusal = process.platform === 'win32'
-    ? (err) => err.message === `state path must be inside ${path.basename(dir)}/`
-    : REFUSAL;
   const io = createStateIO({ io: 'filesystem' }, { root: dir });
-  assert.throws(() => io.write(long, '# new\n'), refusal);
+  assert.throws(() => io.write(long, '# new\n'), REFUSAL);
   assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
 });
 

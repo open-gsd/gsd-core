@@ -983,7 +983,7 @@ test('with a git error in a linked worktree, the refusal of the main checkout na
   assert.strictEqual(res.isError, true, text);
   assert.match(text, /--project-dir must name the project root or a folder in it\./);
   assert.match(text, FOLDER_UNKNOWN_RE);
-  assert.ok(!text.includes(base) && !text.includes(repo), text);
+  assert.ok(!showsFolder(text, base) && !showsFolder(text, repo), text);
 });
 
 test('a refusal of a linked planning store shows no path of the machine (#7949)', (t) => {
@@ -992,7 +992,7 @@ test('a refusal of a linked planning store shows no path of the machine (#7949)'
     const res = call({ cwd: project, planningStore: base });
     assertStoreRefused(res);
     const text = res.content[0].text;
-    assert.ok(!text.includes(base) && !text.includes(fs.realpathSync(base)) && !text.includes(path.sep), text);
+    assert.ok(!showsFolder(text, base) && !text.includes(path.sep), text);
   }
 });
 
