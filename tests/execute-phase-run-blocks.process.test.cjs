@@ -17,7 +17,7 @@ const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.c
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
-const { ok, project, commit, start, record } = require('./helpers/execute-run.cjs');
+const { ok, project, commit, git, start, record } = require('./helpers/execute-run.cjs');
 const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
@@ -152,6 +152,35 @@ describe('#6520: the record, mark and read blocks of the wave state', { skip: sk
 
     const answer = JSON.parse(shell(waveSnippets().find(readsOnly).body));
     assert.equal(answer.failure_count ?? answer, 3);
+  });
+});
+
+describe('#7879: the parent artifacts of a gap closure phase', { skip: skipUnless('bash', 'node') }, () => {
+  test('the two shipped blocks, each in a new shell, commit the UAT file of phase 4 and not of phase 14', (t) => {
+    const p = project(t, { phase: '04', plans: ['04-01'] });
+    const uat = (folder, name) => {
+      const dir = path.join(p.planning, 'phases', folder);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), 'status: diagnosed\n');
+      return path.join(dir, name);
+    };
+    const four = uat('04-x', '04-UAT.md');
+    const fourteen = uat('14-x', '14-UAT.md');
+    commit(p.dir, 'chore: uat');
+    for (const file of [four, fourteen]) fs.writeFileSync(file, 'status: resolved\n');
+    const run = start(p.dir, '04').run;
+    const blocks = fences(step('gap-closure-artifacts')).map((f) => f.body).filter((body) => body.includes('find-phase'));
+    assert.equal(blocks.length, 2, 'the search block and the commit block');
+    for (const block of blocks) {
+      const filled = block.replaceAll('{run}', run).replaceAll('{parent_phase}', '4').replaceAll('{phase_number}', '04.1')
+        .replaceAll('{debug_files}', '');
+      const res = runHook('-c', [`gsd_run() { node "$TOOLS" "$@"; }\n${filled}`], {
+        interpreter: 'bash', cwd: p.dir, env: isolatedEnv({ home: p.dir, override: { TOOLS: TOOLS_PATH } }),
+      });
+      assertSeamExit(assert, res, 0, filled);
+    }
+    const committed = splitLines(String(git(p.dir, ['show', '--name-only', '--format=', 'HEAD']).stdout)).filter(Boolean);
+    assert.deepEqual(committed, ['.planning/phases/04-x/04-UAT.md']);
   });
 });
 
