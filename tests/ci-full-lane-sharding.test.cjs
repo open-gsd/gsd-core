@@ -154,15 +154,15 @@ test('the full test lane is sharded and complete (#2952)', async (t) => {
     }
   });
 
-  await t.test('the scoped Windows shards are passed through to run-tests.cjs', () => {
+  await t.test('a scoped row that declares a shard passes it to run-tests.cjs', () => {
     const scopedStep = workflow.jobs.test.steps.find(
       (s) => s.name === 'Run scoped tests',
     );
     assert.ok(scopedStep, 'no "Run scoped tests" step in the test job');
     assert.match(
       scopedStep.run, /matrix\.shard/,
-      'the "Run scoped tests" step does not reference matrix.shard, so the '
-      + 'windows lane\'s three shards would each run the entire selected file '
+      'the "Run scoped tests" step does not reference matrix.shard, so each '
+      + 'shard of a sharded scoped lane would run the entire selected file '
       + 'list — N times the cost, no speedup.',
     );
   });
