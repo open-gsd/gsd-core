@@ -39,7 +39,7 @@ module.exports = {
       .has(/recompute the `## Summary` counts/i, 'the Summary counts must be recomputed from the merged list')
       .has(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/i, 'nothing to append must mean no write or commit')
       .has(/passed: 0/, 'an absent file must still create the template with passed: 0')
-      .has('test({phase_num}): persist human verification items as UAT', 'an absent file must commit with the original message')
+      .has('test({phase_number}): persist human verification items as UAT', 'an absent file must commit with the original message')
       .satisfies((text) => !hasMvLine(text), 'the old file must never be renamed aside')
       .has(/do not rename/i, 'the step must say not to rename the old file');
   },

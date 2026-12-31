@@ -1,14 +1,11 @@
 'use strict';
 
 // execute-phase's close_phase_todos step stages the pending/ deletion alongside the completed/ destination (#2415)
-// and, since #4208, names each moved todo instead of passing the two directories to --files: destinations ride the
-// ADDED array under --files and the source-side deletions the REMOVED array under --files-removed (a --files entry
-// alone cannot record a deletion, #2014). The step moves with plain `mv`, not `git mv`, so untracked todos and
-// non-git .planning dirs still work. cleanup.md routes its moved-away archive directories through --files-removed,
-// not --files, while the destinations and STATE.md stay under --files. Was tests/close-phase-todos-stage-deletion.test.cjs.
-
-// The `gsd_run query commit ... --files <list>` capture of a step body.
-const filesListOf = (stepBody) => /gsd_run\s{1,20}query\s{1,20}commit\b[^\n]{0,2000}--files\s{1,20}([^\n]{1,2000})/.exec(stepBody);
+// and, since #4208, names each moved todo instead of passing the two directories to --files (a --files entry alone
+// cannot record a deletion, #2014). Since #7879 the verb `todos close-phase` does the move and the commit. It does not
+// use `git mv`, so untracked todos and non-git .planning dirs still work. cleanup.md routes its moved-away archive
+// directories through --files-removed, not --files, while the destinations and STATE.md stay under --files. Was
+// tests/close-phase-todos-stage-deletion.test.cjs.
 
 // The step body with bash comment lines removed, so a rationale comment naming `git mv` does not count.
 const withoutComments = (stepBody) => stepBody.replace(/^[ \t]{0,200}#[^\n]{0,2000}$/gm, '');
@@ -53,20 +50,16 @@ module.exports = {
   id: 'close-phase-todos-stage-deletion',
   issue: '#2415',
   check(ctx) {
-    const step = ctx.doc('gsd-core/workflows/execute-phase.md').step('close_phase_todos');
-    step
-      .satisfies((body) => {
-        const match = filesListOf(body);
-        if (!match) return 'no gsd_run query commit ... --files invocation';
-        const list = match[1];
-        if (!/"\$\{ADDED\[@\]\}"/.test(list)) return 'commit --files does not carry the ADDED array';
-        if (!/--files-removed\s{1,20}"\$\{REMOVED\[@\]\}"/.test(list)) return 'no --files-removed "${REMOVED[@]}"';
-        return /\{state_path\}/.test(list) || 'no {state_path} placeholder';
-      }, 'close_phase_todos must stage the completed/ destinations (ADDED under --files), the pending/ deletions (REMOVED under --files-removed) and the {state_path} STATE.md placeholder')
-      .has(/ADDED\+=\("\$COMPLETED_DIR\/\$f"\)/, 'ADDED must be built from $COMPLETED_DIR, the destination of the move')
-      .has(/REMOVED\+=\("\$PENDING_DIR\/\$f"\)/, 'REMOVED must be built from $PENDING_DIR, the source whose deletion #2415 requires')
-      .satisfies((body) => /\bmv\s{1,20}"\$TODO_FILE"\s{1,20}"\$COMPLETED_DIR\/"/.test(withoutComments(body)) || 'no plain mv of $TODO_FILE', 'close_phase_todos must use plain shell mv to move the file')
+    // Since #7879 the step calls one verb. tests/execute-run-gates.process.test.cjs ("todos of this phase move to
+    // completed, others stay") holds the move. No verb test holds the committed deletion, so this contract holds the
+    // two file lists of the verb's commit.
+    ctx.doc('gsd-core/workflows/execute-phase.md').step('close_phase_todos')
+      .has('gsd_run query todos close-phase', 'close_phase_todos must close the todos through todos close-phase')
       .satisfies((body) => !hasGitMv(withoutComments(body)) || 'a git mv command', 'close_phase_todos must NOT use git mv as the move command: it fails on untracked todos and on non-git .planning dirs');
+
+    ctx.doc('src/commands.cts')
+      .has("'--files', ...added, path.join(planningDir(ctx), 'STATE.md')", 'todos close-phase must commit the completed/ destinations and STATE.md under --files')
+      .has("'--files-removed', ...removed,", 'todos close-phase must commit the pending/ deletions under --files-removed');
 
     ctx.doc('gsd-core/workflows/cleanup.md')
       .satisfies(onArchive((archive) => {
