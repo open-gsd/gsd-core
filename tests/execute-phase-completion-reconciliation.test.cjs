@@ -23,7 +23,7 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
-const { runIn } = require('./helpers/execute-run.cjs');
+const { ok, runIn } = require('./helpers/execute-run.cjs');
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 const FRAGMENT_PATH = path.join(
@@ -429,7 +429,7 @@ describe('#7474: the verdict on a dead worker is read from its own worktree', {
    * A repository with one dead worker on record, then the block run in it.
    * `after` is bash run in the worktree after its commit; `summary: null` and `commit: false` leave them out.
    */
-  function verdict(t, { startedAt = ago(1), committedAt, summary = SUMMARY, commit = true, after = '', agentId = 'agent-x', outside = false } = {}) {
+  function verdict(t, { startedAt = ago(1), committedAt, summary = SUMMARY, commit = true, after = '', agentId = 'agent-x', outside = false, recordUnit = true } = {}) {
     const root = createTempGitProject('gsd-7474-verdict-');
     t.after(() => cleanup(root));
     const phase = path.join(root, '.planning', 'phases', '05-x');
@@ -453,14 +453,18 @@ describe('#7474: the verdict on a dead worker is read from its own worktree', {
       bash(root, 'git worktree add -q elsewhere -b elsewhere', env);
     }
     const dead = runHook('-c', ['echo $$'], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS }).stdout.trim();
+    // The workflow records the `unit` that `run dispatch` prints; the block reads it back from the record.
+    const run = runIn(root, '05');
+    const unit = recordUnit ? ok(root, ['run', 'dispatch', '--run', run, '--plan', '05-02']).unit : undefined;
     fs.writeFileSync(`${worktree}.worker.json`, JSON.stringify({
       agentId: 'agent-x', pid: Number(dead), plan: '02', worktreePath: recorded,
       summaryPath: path.join(phase, '02-SUMMARY.md'), logFile: '', startedAt, state: 'running',
-      exitCode: null, note: '', completedAt: null,
+      exitCode: null, note: '', completedAt: null, unit,
     }));
+    // The orchestrator fills the phase number and the padded plan number of an earlier session's worker, no unit.
     const block = extractFencedBashBlockContaining(
       readFileNormalized(path.join(path.dirname(FRAGMENT_PATH), 'executor-isolation-dispatch.md')), 'VERDICT="preserve"',
-    ).replaceAll('{phase_number}', '05').replaceAll('{plan_padded}', '02').replaceAll('{unit}', '05-02').replaceAll('{run}', runIn(root, '05'));
+    ).replaceAll('{phase_number}', '05').replaceAll('{plan_padded}', '02').replaceAll('{run}', run);
     // In a session gsd_run is on PATH; here it is bound to this checkout's CLI.
     const out = bash(root, `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }\n${block}`, env);
     return Object.fromEntries(out.split('\n').filter((l) => /^[A-Z_]+=/.test(l))
@@ -471,6 +475,11 @@ describe('#7474: the verdict on a dead worker is read from its own worktree', {
     const out = verdict(t);
     assert.equal(out.VERDICT, 'merge', JSON.stringify(out));
     assert.equal(out.EXPECTED_BRANCH, 'worktree-agent-x');
+  });
+
+  test('a record without a unit, as an older version wrote it, is read with the phase and plan numbers', (t) => {
+    const out = verdict(t, { recordUnit: false });
+    assert.equal(out.VERDICT, 'merge', JSON.stringify(out));
   });
 
   test('a commit made hours after the start and hours ago still counts', (t) => {
