@@ -1740,7 +1740,10 @@ class PhaseDirectoryNameError extends Error {
 }
 /** The shape of a directory name. Readers use it: a name that exists is read as it is. */
 function phaseDirectoryShape(id: string, slug: string, projectCode?: string | null): string {
-  if (!id || [id, slug, projectCode ?? ''].some(part => UNSAFE_PHASE_DIRECTORY_PART_RE.test(part))) {
+  if (UNSAFE_PHASE_DIRECTORY_PART_RE.test(projectCode ?? '')) {
+    throw new PhaseDirectoryNameError('Invalid phase id or directory component: the setting project_code holds a path, ".." or NUL. Change it.');
+  }
+  if (!id || [id, slug].some(part => UNSAFE_PHASE_DIRECTORY_PART_RE.test(part))) {
     throw new PhaseDirectoryNameError('Invalid phase id or directory component: paths, .. and NUL are not allowed');
   }
   return `${projectCode ? `${projectCode}-` : ''}${id}-${slug}`;

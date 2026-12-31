@@ -99,7 +99,7 @@ GSD_NAME_{random}
 gsd_run query phase.remove @run:phase --run {run}
 ```
 
-If a refusal offers `--force`, ask the user first and run this only on a yes. Report any other refusal. After a refusal, a declined `--force` or a removal that stopped part way, do not commit: run the `end_run` step and exit.
+If a refusal offers `--force`, ask the user first and run this only on a yes. On a no, do not commit: run the `end_run` step and exit. If there is a different refusal, or the removal stops part way, show the message and stop. Do not commit and do not run `run end`. The run stays, so the user can continue it when the cause is gone.
 
 ```bash
 gsd_run query phase.remove @run:phase --force --run {run}

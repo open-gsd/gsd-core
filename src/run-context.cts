@@ -706,12 +706,15 @@ function removeOldRuns(folder: RunsFolder, now: number): void {
 }
 
 /** `*` keeps each record out of git. An entry that is a link or says something else is replaced, not written through. */
-function writeIgnoreFile(dir: string): void {
+function writeIgnoreFile(dir: string): Result<true> {
   const file = path.join(dir, '.gitignore');
   const stat = lstatOrNull(file);
-  if (stat?.isFile() && readSmallRegularFile(file, 64) === '*\n') return;
+  if (stat?.isFile() && readSmallRegularFile(file, 64) === '*\n') return good(true);
+  // A folder can hold the files of the user, so it is not removed.
+  if (stat?.isDirectory()) return fail(ERROR_REASON.RUN_UNUSABLE, `${file} is a folder and a file must be there. Move it, then start again.`);
   if (stat !== null) platformRemoveSync(file, {});
   platformWriteSync(file, '*\n');
+  return good(true);
 }
 
 function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock: Clock): Result<Started> {
@@ -748,7 +751,8 @@ function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock
     if (lstatOrNull(folder.dir)?.isSymbolicLink()) return unusable(file, 'its folder is a link');
     platformEnsureDir(folder.dir);
     const written = locked(folder.dir, () => {
-      writeIgnoreFile(folder.dir);
+      const ignored = writeIgnoreFile(folder.dir);
+      if (!ignored.ok) return ignored;
       removeOldRuns(folder, now);
       open = openRuns(ctx, folder, record);
       // Created private first: the replace keeps the mode of the file it replaces.

@@ -17,7 +17,7 @@ import phaseLocator = require('./phase-locator.cjs');
 import path from 'node:path';
 
 const { analyzeRoadmap, phaseFolderStatus } = roadmap;
-const { samePhaseReference, stripConfiguredProjectCodePrefix } = phaseId;
+const { samePhaseReference, stripConfiguredProjectCodePrefix, stripProjectCodePrefix } = phaseId;
 const { resolvePhaseDirectory, phaseDirectoryOptions } = phaseLocator;
 
 type StartStatus = 'not_started' | 'in_progress' | 'completed';
@@ -36,6 +36,35 @@ const STATUS_OF: Readonly<Record<string, StartStatus>> = Object.freeze({
 /** Null for a disk status that this gate does not know. */
 function phaseStartStatus(diskStatus: string): StartStatus | null {
   return Object.hasOwn(STATUS_OF, diskStatus) ? STATUS_OF[diskStatus] : null;
+}
+
+type DiskAnswer = { disk: string } | { cause: string };
+
+/** What the answer of the locator says about the folder of `reference`. Only 'absent' says that there is none. */
+function diskOfAnswer(ctx: ProjectContext, reference: string, found: ReturnType<typeof resolvePhaseDirectory>): DiskAnswer {
+  switch (found.status) {
+    case 'directory': {
+      const directory = String((found.phase as { directory?: unknown }).directory);
+      const folder = phaseFolderStatus(ctx, path.resolve(ctx.projectRoot, directory));
+      return folder.statusError ? { cause: folder.statusError.message } : { disk: folder.diskStatus };
+    }
+    case 'absent':
+      // A reference with a prefix finds no folder although the number without it has one.
+      if (found.foreignPrefix && resolvePhaseDirectory(ctx, stripProjectCodePrefix(reference)).status !== 'absent') {
+        return { cause: 'the prefix is not the project code of this project (project_code), and the number without it has a folder' };
+      }
+      return { disk: DISK_STATUS.NO_DIRECTORY };
+    case 'ambiguous':
+      return { cause: `more than one folder: ${found.candidates.join(', ')}` };
+    case 'foreign_prefix':
+      return { cause: 'the folder of this number belongs to a reference without this prefix, which is not the project code (project_code)' };
+    case 'roadmap_only':
+      return { cause: 'the phase locator gave no answer about the folder' };
+    default: {
+      const unknownStatus: never = found.status;
+      return { cause: `unknown answer of the phase locator: ${String(unknownStatus)}` };
+    }
+  }
 }
 
 interface GateInput {
@@ -65,19 +94,16 @@ function evaluatePhaseNotStarted({ ctx, args, runValues }: GateInput): GateResul
     const code = phaseDirectoryOptions(ctx, undefined, '').projectCode;
     const rows = report.phases as { number: string; disk_status: string }[];
     const row = rows.find((candidate) => samePhaseReference(candidate.number, phase, code));
-    if (row !== undefined) {
+    const reference = stripConfiguredProjectCodePrefix(phase, code);
+    const found = resolvePhaseDirectory(ctx, reference);
+    // The report picks one folder, so two folders for one number are not an answer even with a row.
+    if (row !== undefined && found.status !== 'ambiguous') {
       disk = row.disk_status;
     } else {
       // The report lists the current milestone only, so the folder of the phase decides.
-      const found = resolvePhaseDirectory(ctx, stripConfiguredProjectCodePrefix(phase, code));
-      if (found.status === 'ambiguous') return unreadable(`more than one folder: ${found.candidates.join(', ')}`);
-      disk = DISK_STATUS.NO_DIRECTORY;
-      if (found.status === 'directory') {
-        const directory = String((found.phase as { directory?: unknown }).directory);
-        const folder = phaseFolderStatus(ctx, path.resolve(ctx.projectRoot, directory));
-        if (folder.statusError) return unreadable(folder.statusError.message);
-        disk = folder.diskStatus;
-      }
+      const answer = diskOfAnswer(ctx, reference, found);
+      if ('cause' in answer) return unreadable(answer.cause);
+      disk = answer.disk;
     }
   } catch (error) {
     return unreadable(`the roadmap or the phase folder cannot be read: ${error instanceof Error ? error.message : String(error)}`);

@@ -227,6 +227,29 @@ function resolveInitPhase(
   };
 }
 
+/**
+ * The folder that a workflow is to make for a phase, the one place that names it for each init verb; null when the
+ * name gives no slug. A refused name stops the verb with its reason, because the workflow would make the folder.
+ */
+function expectedPhaseFolder(
+  ctx: ProjectContext,
+  config: Record<string, unknown>,
+  phaseNumber: string,
+  name: string,
+): string | null {
+  const slug = (generateSlugInternal(name) || '').substring(0, 60);
+  if (!slug) return null;
+  const id = customPhaseQuery(phaseNumber, phaseDirectoryContext(config)) ? phaseNumber : normalizePhaseName(phaseNumber);
+  let dirName = '';
+  try {
+    dirName = phaseDirectoryName(id, slug, (config.project_code as string) || '');
+  } catch (cause) {
+    error((cause as Error).message, ERROR_REASON.USAGE);
+  }
+  // #2376: absolute — see comment on phase_dir in cmdInitPlanPhase.
+  return toPosixPath(path.join(planningPaths(ctx).phases, dirName));
+}
+
 /** ADR-7241 rule 2 (#7252): an ambiguous phase is refused; its candidates are additive. */
 function addAmbiguousMatches(result: Record<string, unknown>, resolution: ReturnType<typeof resolvePhase>): void {
   if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
@@ -1213,27 +1236,11 @@ function cmdInitPlanPhase(
   const phaseDirPlan = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumberPlan = (phaseInfo?.['phase_number'] as string | undefined) || null;
   const phaseNamePlan = resolution.displayName;
-  const rawProjectCodePlan = (config.project_code as string) || '';
   let expectedPhaseDirPlan: string | null = null;
-  const namingContextPlan = phaseDirectoryContext(config);
-  const customNamingPlan = customPhaseQuery(phase, namingContextPlan) !== null;
+  const customNamingPlan = customPhaseQuery(phase, phaseDirectoryContext(config)) !== null;
   if ((!phaseDirPlan || customNamingPlan) && phaseNumberPlan && phaseNamePlan) {
-    const paddedNum = normalizePhaseName(phaseNumberPlan);
     const expectedName = (roadmapPhase?.['phase_name'] as string | undefined) || phaseNamePlan;
-    const slug = (generateSlugInternal(expectedName) || '').substring(0, 60);
-    if (slug) {
-      let dirName = '';
-      try {
-        dirName = phaseDirectoryName(
-          customPhaseQuery(phaseNumberPlan, namingContextPlan) ? phaseNumberPlan : paddedNum, slug, rawProjectCodePlan,
-        );
-      } catch (cause) {
-        // The workflow makes this folder, so a name that is refused stops here with its reason.
-        error((cause as Error).message, ERROR_REASON.USAGE);
-      }
-      // #2376: absolute — see comment on phase_dir below.
-      expectedPhaseDirPlan = toPosixPath(path.join(planningPaths(ctx).phases, dirName));
-    }
+    expectedPhaseDirPlan = expectedPhaseFolder(ctx, config, phaseNumberPlan, expectedName);
   }
 
   const granularityOverride = options['granularity'] as string | undefined;
@@ -2310,18 +2317,9 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
   const phaseName = resolution.displayName;
-  const rawProjectCode = (config.project_code as string) || '';
-  let expectedPhaseDir: string | null = null;
-  if (!phaseDir && phaseNumber && phaseName) {
-    const paddedNum = normalizePhaseName(phaseNumber);
-    const slug = (generateSlugInternal(phaseName) || '').substring(0, 60);
-    if (slug) {
-      const prefix = rawProjectCode ? `${rawProjectCode}-` : '';
-      const dirName = `${prefix}${paddedNum}-${slug}`;
-      // #2376: absolute — see comment on phase_dir below.
-      expectedPhaseDir = toPosixPath(path.join(planningPaths(ctx).phases, dirName));
-    }
-  }
+  const expectedPhaseDir = !phaseDir && phaseNumber && phaseName
+    ? expectedPhaseFolder(ctx, config, phaseNumber, phaseName)
+    : null;
 
   // #3188: see cmdInitExecutePhase — null when absent, parity with the
   // conditional sibling fields in this same result object.

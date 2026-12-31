@@ -85,6 +85,9 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
     }
     return body(id, flags);
   };
+  /** The refusal of a global `--run` by a verb that has no run yet. */
+  const noRun = (verb: string) => invalid(ERROR_REASON.INVALID_ARGUMENT,
+    `run ${verb} takes no global --run: a run id belongs in the text of the arguments (--stdin, or after --)`);
   function emit<T>(result: { ok: true; value: T } | { ok: false; reason: string; message: string }, shape: (value: T) => void): unknown {
     return result.ok ? shape(result.value) : invalid(result.reason, result.message);
   }
@@ -95,6 +98,7 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
     subcommands: ['start', 'get', 'set', 'resume-command', 'list', 'end'],
     handlers: {
       start: () => {
+        if (workstreamContext?.runId) return noRun('start');
         const flags = flagsOf('start');
         const workflow = wordOf('start');
         if (workflow === undefined) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'Usage: run start <workflow> --stdin | -- <arguments>');
@@ -125,6 +129,7 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
       'resume-command': () => ofRun('resume-command', (id) =>
         emit(runContext.resumeCommand(context, id), (line) => output(line, true, line))),
       list: () => {
+        if (workstreamContext?.runId) return noRun('list');
         flagsOf('list');
         return emit(runContext.listRuns(context), (runs) => output({ runs }, raw));
       },
