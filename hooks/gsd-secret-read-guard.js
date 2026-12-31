@@ -433,8 +433,8 @@ const MAX_NESTING_DEPTH = 3;
 // agent commands needed was 3,040,992 (a 126,708-character heredoc write). The
 // costliest permitted shapes measured (#7979) are 650,000 characters of
 // `{ echo a; } | xargs cat; ` repeated and 1 MiB of `b<>` repeated after a
-// `$'a'`, which judgeBashCommand scans to the end in up to 6.5 s CPU at a load of
-// 13 to 31 on 18 cores, as the code before #7979 does. That is inside the 8 s
+// `$'a'`, which judgeBashCommand scans to the end in up to 5.0 s CPU at a load of
+// 6 to 32 on 18 cores, as the code before #7979 does. That is inside the 8 s
 // time limit of the Kilo and OpenCode adapters. These times are of one machine: a
 // slower one takes longer, and there an adapter that stops the hook at its time
 // limit refuses the command.
@@ -451,7 +451,9 @@ const MAX_NESTING_DEPTH = 3;
 // lists have their own bound. The heredoc texts that scriptAssignments,
 // reconstructedProcsubs and ownStdin put in a list are at most two for each
 // heredoc token of the text just read. sequenceJoins makes at most
-// MAX_JOINED_TEXTS choices and charges the scan budget before it joins them.
+// MAX_JOINED_TEXTS choices, charges the scan budget for their characters before it
+// joins them, and adds each piece to a choice with no copy of the pieces before it
+// (joinChoices).
 // xargsStdinWords charges XARGS_WORD_WORK for each character before it splits
 // a text. Beside these, the following spend where their work can grow with the
 // square: findParenClose at a `{(` word, parallelDerivedWords, and
@@ -8156,19 +8158,17 @@ function reconstructedProcsubs(inner, reading, ctx) {
   const lines = perSeg.filter((alts) => alts.length).map((alts) => alts[0]);
   if (lines.length > 1) lists.push([joinTexts(lines)]);
   const scripts = gatherTexts(lists);
-  // As before #7979, what a `cat` or `tee` adds below is added one time; the scripts above are all kept.
-  const written = new Set(scripts);
+  const firstReadings = new Map([...bySeg.keys()].map((seg, k) => [seg, perSeg[k]]));
   // Beside those, what a segment's `cat` or `tee` prints from its heredocs and here-strings (#6182:
   // `bash <(cat <<EOF …)`, `source <(cat <<< '…')`), its redirect targets dropped from its words.
   for (const [seg, toks] of segTokens) {
     const feeds = { heredocs: heredocsBySeg.get(seg) || [], hereStrings: hereStringTargets(toks) };
     const cmdWords = commandWords(toks);
     if (cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length) continue; // read above already
-    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) {
-      if (written.has(text)) continue;
-      written.add(text);
-      scripts.push(text);
-    }
+    // Only what the first reading of this segment gave is left out: the same text from another segment is one more
+    // run of it (`NAME+=`).
+    const given = new Set(firstReadings.get(seg));
+    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) if (!given.has(text)) scripts.push(text);
   }
   return scripts;
 }
@@ -10378,19 +10378,14 @@ function pipedScripts(s, bySeg, sepAfter, ctx) {
 // `cat` or a `tee` (#6182).
 function stageScripts(stages, ctx) {
   const scripts = [];
-  // As before #7979, what the second reading of a stage adds is added one time; the first keeps every script.
-  const written = new Set();
   for (const { words, cmdWords, feeds } of stages) {
-    for (const text of gatherTexts([reconstructedScripts(words, ctx)])) {
-      written.add(text);
-      scripts.push(text);
-    }
+    const first = gatherTexts([reconstructedScripts(words, ctx)]);
+    for (const text of first) scripts.push(text);
     if (cmdWords.length === words.length && !feeds.heredocs.length && !feeds.hereStrings.length) continue; // read above already
-    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) {
-      if (written.has(text)) continue;
-      written.add(text);
-      scripts.push(text);
-    }
+    // Only what the first reading of this stage gave is left out: the same text from another stage is one more run
+    // of it (`NAME+=`).
+    const given = new Set(first);
+    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) if (!given.has(text)) scripts.push(text);
   }
   return scripts;
 }
@@ -12172,9 +12167,39 @@ function sequenceJoins(range, ctx, staged) {
   }
   // Charged before any text is built: every choice is joined twice.
   chargeScan(2 * count * choices.reduce((n, c) => n + Math.max(...c.map((text) => text.length)) + 1, 0));
-  let combos = [[]];
-  for (const c of choices) combos = combos.flatMap((combo) => c.map((text) => [...combo, text]));
-  return { texts: combos.flatMap((combo) => [combo.join(''), combo.join('\n')]), unjoined: null };
+  const bare = joinChoices(choices, '');
+  const lined = joinChoices(choices, '\n');
+  return { texts: bare.flatMap((text, k) => [text, lined[k]]), unjoined: null };
+}
+
+// One string for every choice of one text from each of `choices`, joined by `sep`, the first one's choice changing
+// last. A run of pieces with one choice is joined one time and added as one piece, so the strings are made as the
+// pieces come, with no copy of a list of pieces for each choice. A caller charges the characters before the call.
+function joinChoices(choices, sep) {
+  let made = [''];
+  let started = false;
+  let run = [];
+  const add = (texts) => {
+    made = made.flatMap((head) => texts.map((text) => (started ? `${head}${sep}${text}` : text)));
+    started = true;
+    helperSteps += made.length;
+  };
+  const addRun = () => {
+    if (run.length === 0) return;
+    helperSteps += run.length;
+    add([run.join(sep)]);
+    run = [];
+  };
+  for (const c of choices) {
+    if (c.length === 1) {
+      run.push(c[0]);
+      continue;
+    }
+    addRun();
+    add(c);
+  }
+  addRun();
+  return made;
 }
 
 // Where a stage's stdout redirects send it: null for none, 'away' when every one goes to a known other place, 'unsure'
