@@ -518,6 +518,17 @@ const ERROR_REASON = Object.freeze({
   PHASE_MOVED: 'phase_moved',
   UNSAFE_PHASE_FOLDER: 'unsafe_phase_folder',
   UNKNOWN_RUN_KEY: 'unknown_run_key',
+  // quick-batch (#7888): the modes a batch stores, and where a batch is.
+  INVALID_BATCH_MODES: 'invalid_batch_modes',
+  BATCH_CORRUPT: 'batch_corrupt',
+  BATCH_MODES_CONFLICT: 'batch_modes_conflict',
+  BATCH_SCOPE_CONFLICT: 'batch_scope_conflict',
+  BATCH_NOT_FOUND: 'batch_not_found',
+  // the git verbs of a run (#7888)
+  BRANCH_BASE_UNAVAILABLE: 'branch_base_unavailable',
+  BASE_BRANCH_UNVERIFIED: 'base_branch_unverified',
+  PLAN_COMMIT_FAILED: 'plan_commit_failed',
+  WRONG_BRANCH: 'wrong_branch',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -748,6 +759,16 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.HOOKS_OPT_OUT]: 'FAIL',
   // #6399: STATE.md has nowhere to record the plan count — a state-shape refusal with no better fit than FAIL.
   [ERROR_REASON.STATE_PLANS_NO_LINE]: 'FAIL',
+  // #7888: the refusals of quick-batch and of the git and STATE.md verbs of a run.
+  [ERROR_REASON.INVALID_BATCH_MODES]: 'USAGE',
+  [ERROR_REASON.BATCH_MODES_CONFLICT]: 'USAGE',
+  [ERROR_REASON.BATCH_SCOPE_CONFLICT]: 'USAGE',
+  [ERROR_REASON.BATCH_NOT_FOUND]: 'NO_INPUT',
+  [ERROR_REASON.BATCH_CORRUPT]: 'UNAVAILABLE',
+  [ERROR_REASON.BRANCH_BASE_UNAVAILABLE]: 'UNAVAILABLE',
+  [ERROR_REASON.BASE_BRANCH_UNVERIFIED]: 'UNAVAILABLE',
+  [ERROR_REASON.WRONG_BRANCH]: 'UNAVAILABLE',
+  [ERROR_REASON.PLAN_COMMIT_FAILED]: 'FAIL',
   [ERROR_REASON.UNKNOWN_WORKFLOW]: 'USAGE',
   [ERROR_REASON.UNKNOWN_FLAG]: 'USAGE',
   [ERROR_REASON.FLAG_NEEDS_VALUE]: 'USAGE',

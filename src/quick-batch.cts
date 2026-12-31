@@ -39,9 +39,13 @@ import path from 'node:path';
 import { requireSafePath, safeJsonParse, PathAcceptance } from './security.cjs';
 import {
   appendQuickTaskRow,
+  ensureQuickTasksSection,
   parseMarkdownTable,
   matchTableSchema,
 } from './markdown-table.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
+import coreUtils = require('./core-utils.cjs');
+const { generateSlugInternal } = coreUtils;
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -50,7 +54,7 @@ import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom } = planningWorkspace;
+const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom, listAvailableWorkstreams } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (readModifyWriteStateMd)
 import stateMod = require('./state.cjs');
 const { readModifyWriteStateMd } = stateMod;
@@ -63,6 +67,57 @@ const { partitionByFileOverlap } = fileOverlapPartitioner;
 import verificationMod = require('./verification.cjs');
 const { VERIFIER_STATUSES } = verificationMod;
 type VerifierStatus = verificationMod.VerifierStatus;
+
+// ─── Batch modes (#7888; this module is their only owner) ─────────────────────
+
+/** The modes a batch stores, in the order they are stored. */
+const QUICK_BATCH_MODES: readonly string[] = Object.freeze(['research', 'validate']);
+const MODES_FIELD = 'options.modes';
+const WORKSTREAM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** A refusal with its typed reason (`code`) and the fields that go with it. */
+interface BatchFailure {
+  ok: false;
+  reason: string;
+  code?: 'invalid_batch_modes' | 'batch_corrupt' | 'batch_modes_conflict' | 'batch_scope_conflict' | 'batch_not_found';
+  field?: string;
+  modes?: string[];
+  places?: string[];
+}
+
+/** `options.modes`: a list of distinct known modes in the order of `QUICK_BATCH_MODES`. */
+function validateBatchModes(value: unknown): { ok: true; value: string[] } | BatchFailure {
+  const at = Array.isArray(value) ? value.map((mode) => QUICK_BATCH_MODES.indexOf(mode as string)) : null;
+  if (at === null || at.some((position, i) => position === -1 || (i > 0 && position <= at[i - 1]))) {
+    return {
+      ok: false,
+      code: 'invalid_batch_modes',
+      field: MODES_FIELD,
+      reason: `${MODES_FIELD} must be a list of distinct modes in the order ${QUICK_BATCH_MODES.join(', ')}`,
+    };
+  }
+  return { ok: true, value: [...(value as string[])] };
+}
+
+/**
+ * The modes one call of a batch runs with. A batch with stored modes keeps them: a call names none or the same set. A
+ * batch without them takes the modes of the call, and nothing stores them later.
+ */
+function resolveBatchModes(
+  batch: { options: Record<string, unknown> },
+  flagModes: readonly string[],
+): { ok: true; value: string[] } | BatchFailure {
+  const given = QUICK_BATCH_MODES.filter((mode) => flagModes.includes(mode));
+  if (batch.options['modes'] === undefined) return { ok: true, value: given };
+  const stored = validateBatchModes(batch.options['modes']);
+  if (!stored.ok || given.length === 0 || given.join() === stored.value.join()) return stored;
+  return {
+    ok: false,
+    code: 'batch_modes_conflict',
+    modes: stored.value,
+    reason: `the batch was created with the modes [${stored.value.join(', ')}]; resume it without a mode flag or with the same set`,
+  };
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -361,9 +416,14 @@ function parseTaskList(text: string): Result<QuickBatchTaskItem[]> {
 function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<QuickBatchTaskItem[]> {
   requireProjectContext(ctx, 'parseTaskListFromFile');
   const root = planningRoot(ctx);
+  // #7474: a relative path is read below .planning/ first, then below the project root; the check below confines both.
+  const fromProject = path.resolve(ctx.projectRoot, filePath);
+  const typed = !path.isAbsolute(filePath) && !fs.existsSync(path.resolve(root, filePath)) && fs.existsSync(fromProject)
+    ? fromProject
+    : filePath;
   let safePath: string;
   try {
-    safePath = requireSafePath(filePath, root, 'quick-batch --file', PathAcceptance.AbsoluteInsideRoot);
+    safePath = requireSafePath(typed, root, 'quick-batch --file', PathAcceptance.AbsoluteInsideRoot);
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -552,6 +612,11 @@ function createBatch(
   }
   const dagResult = validateDag(itemsInput);
   if (!dagResult.ok) return dagResult;
+  // #7888: refused before any id is allocated.
+  if (options.batchOptions !== undefined && options.batchOptions !== null && Object.hasOwn(options.batchOptions, 'modes')) {
+    const modes = validateBatchModes(options.batchOptions['modes']);
+    if (!modes.ok) return modes;
+  }
 
   const clock = options.clock ?? realClock;
   try {
@@ -643,6 +708,12 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid options field` };
   }
   const optionsValue = (obj.options as Record<string, unknown> | undefined) ?? {};
+  if (optionsValue['modes'] !== undefined) {
+    const modes = validateBatchModes(optionsValue['modes']);
+    if (!modes.ok) {
+      return { ...modes, code: 'batch_corrupt', reason: `BATCH.json for batch ${batchId}: ${modes.reason}` } as BatchFailure;
+    }
+  }
   if (obj.base_revision !== null && obj.base_revision !== undefined && typeof obj.base_revision !== 'string') {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid base_revision field` };
   }
@@ -873,7 +944,8 @@ function serializeManifest(manifest: QuickBatchManifest): Result<string> {
  * a schema violation, an out-of-batch dependency reference, a dependency
  * cycle, or an item referencing a worktree path absent from disk.
  */
-function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> {
+/** `loadBatch` in the run's own scope. */
+function loadBatchHere(ctx: ProjectContext, batchId: string): { ok: true; value: QuickBatchManifest } | BatchFailure {
   requireProjectContext(ctx, 'loadBatch');
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
     return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
@@ -886,6 +958,7 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
     const e = err as NodeJS.ErrnoException;
     return {
       ok: false,
+      ...(e.code === 'ENOENT' ? { code: 'batch_not_found' as const } : {}),
       reason: e.code === 'ENOENT'
         ? `no BATCH.json found for batch ${batchId}`
         : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
@@ -956,7 +1029,7 @@ function completeQuickItem(
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> => {
-      const loaded = loadBatch(ctx, batchId);
+      const loaded = loadBatchHere(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       const item = manifest.items.find((it) => it.quick_id === quickId);
@@ -979,9 +1052,14 @@ function completeQuickItem(
       let appended = false;
       let warnings: string[] = [];
       let refused: { ok: false; reason: string } | null = null;
-      readModifyWriteStateMd(statePath, (stateContent: string): string => {
+      let keepCrlf = false;
+      readModifyWriteStateMd(statePath,(stateContent: string): string => {
         if (hasQuickTaskRow(stateContent, quickId)) return stateContent;
-        const appendResult = appendQuickTaskRow(stateContent, {
+        // #7888: a STATE.md without the section gets it here; an absent STATE.md is refused as before.
+        const withSection = fs.existsSync(statePath) ? ensureQuickTasksSection(stateContent) : stateContent;
+        // The state writer ends Markdown lines with LF; a file that gets the section keeps its own line ends.
+        keepCrlf = withSection !== stateContent && stateContent.includes('\r\n');
+        const appendResult = appendQuickTaskRow(withSection, {
           description: fields.description,
           date: fields.date,
           commit: fields.commit,
@@ -995,7 +1073,15 @@ function completeQuickItem(
         appended = true;
         warnings = appendResult.value.warnings;
         return appendResult.value.content;
-      }, ctx, { resync: false });
+      }, ctx, {
+        resync: false,
+        // Still under the STATE.md lock.
+        onWritten: (written: Buffer | null): void => {
+          if (keepCrlf && written !== null) {
+            platformWriteSync(statePath, written.toString('utf-8').replace(/\r?\n/g, '\r\n'), { verbatim: true });
+          }
+        },
+      });
       // Assigned inside the transform, which TypeScript's narrowing does not follow.
       const refusal = refused as { ok: false; reason: string } | null;
       if (refusal) return refusal;
@@ -1059,7 +1145,7 @@ function updateBatchItems(
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ manifest: QuickBatchManifest }> => {
-      const loaded = loadBatch(ctx, batchId);
+      const loaded = loadBatchHere(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       upgradeToSchemaTwo(manifest);
@@ -1171,7 +1257,7 @@ function resumeBatch(
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
-    const loaded = loadBatch(ctx, batchId);
+    const loaded = loadBatchHere(ctx, batchId);
     if (!loaded.ok) return loaded;
     const manifest = loaded.value;
 
@@ -1261,17 +1347,103 @@ function resumeBatch(
   }
 }
 
+// ─── The scope a batch lives in (#7888) ─────────────────────────────────────────
+
+const toPosix = (p: string): string => p.split(path.sep).join('/');
+
+/**
+ * Where an existing batch is: the workstream of the run's own scope, or null for the planning root of the project. A
+ * batch that is not in its own scope is looked for in the other scopes of the same project (never outside
+ * `GSD_PROJECT`). A run of a workstream uses a batch without stored modes that is in exactly one other scope where it
+ * is, which is where an older version put it. Any other find is refused with the places, never guessed between.
+ */
+function findBatchScope(ctx: ProjectContext, batchId: string): { ok: true; value: string | null } | BatchFailure {
+  requireProjectContext(ctx, 'findBatchScope');
+  if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
+    return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
+  }
+  const folderIn = (ws: string | null): string => path.join(planningDir(ctx, ws), 'quick-batches', batchId);
+  const holds = (ws: string | null): boolean => fs.existsSync(path.join(folderIn(ws), 'BATCH.json'));
+  const own = process.env.GSD_WORKSTREAM?.trim() || null;
+  if (holds(own)) return { ok: true, value: own };
+
+  const others = [null, ...listAvailableWorkstreams(ctx).filter((name) => WORKSTREAM_NAME_RE.test(name)).sort()]
+    .filter((ws) => ws !== own && holds(ws));
+  if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
+  if (own !== null && others.length === 1) {
+    const there = inWorkstream(others[0], () => loadBatchHere(ctx, batchId));
+    if (!there.ok) return there;
+    if (there.value.options['modes'] === undefined) return { ok: true, value: others[0] };
+  }
+  const places = others.map((ws) => toPosix(folderIn(ws)));
+  return {
+    ok: false,
+    code: 'batch_scope_conflict',
+    places,
+    reason: `batch ${batchId} is not in ${own === null ? 'the planning root' : `workstream ${own}`}; it is in ${places.join(' and ')}. Run it in the scope that holds it.`,
+  };
+}
+
+/** Run `fn` with the planning paths of one workstream (null: the planning root). */
+function inWorkstream<T>(ws: string | null, fn: () => T): T {
+  const before = process.env.GSD_WORKSTREAM;
+  if (ws === null) delete process.env.GSD_WORKSTREAM;
+  else process.env.GSD_WORKSTREAM = ws;
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete process.env.GSD_WORKSTREAM;
+    else process.env.GSD_WORKSTREAM = before;
+  }
+}
+
+/** Run one operation on an existing batch where the batch is: its manifest, lock and STATE.md. */
+function inBatchScope<T>(ctx: ProjectContext, batchId: string, fn: () => T): T | BatchFailure {
+  const scope = findBatchScope(ctx, batchId);
+  return scope.ok ? inWorkstream(scope.value, fn) : scope;
+}
+
+/** The folder and fields of one item: the one place that derives an item's folder from its manifest entry. */
+function describeItem(
+  ctx: ProjectContext,
+  manifest: QuickBatchManifest,
+  quickId: string,
+): Result<{ quick_id: string; description: string; slug: string; item_dir: string }> {
+  requireProjectContext(ctx, 'describeItem');
+  const item = manifest.items.find((it) => it.quick_id === quickId);
+  if (!item) return { ok: false, reason: `batch ${manifest.batch_id} has no item ${quickId}` };
+  const slug = generateSlugInternal(item.description) ?? '';
+  return {
+    ok: true,
+    value: {
+      quick_id: quickId,
+      description: item.description,
+      slug,
+      item_dir: toPosix(path.join(quickDirFrom(planningDir(ctx)), `${quickId}-${slug}`)),
+    },
+  };
+}
+
 export = {
+  QUICK_BATCH_MODES,
+  validateBatchModes,
+  resolveBatchModes,
+  findBatchScope,
+  inBatchScope,
+  describeItem,
   parseTaskList,
   parseTaskListFromFile,
   allocateQuickIds,
   allocateIdsGivenUsed,
   MAX_TIME_BLOCK,
   createBatch,
-  loadBatch,
+  loadBatch: (ctx: ProjectContext, batchId: string) => inBatchScope(ctx, batchId, () => loadBatchHere(ctx, batchId)),
   computeWaves,
-  resumeBatch,
-  completeQuickItem,
+  resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) =>
+    inBatchScope(ctx, batchId, () => resumeBatch(ctx, batchId, options)),
+  completeQuickItem: (ctx: ProjectContext, batchId: string, quickId: string, fields: CompleteQuickItemFields, options: { clock?: Clock } = {}) =>
+    inBatchScope(ctx, batchId, () => completeQuickItem(ctx, batchId, quickId, fields, options)),
   hasQuickTaskRow,
-  updateBatchItems,
+  updateBatchItems: (ctx: ProjectContext, batchId: string, updates: QuickBatchItemUpdate[], options: { clock?: Clock; headRevision?: string } = {}) =>
+    inBatchScope(ctx, batchId, () => updateBatchItems(ctx, batchId, updates, options)),
 };

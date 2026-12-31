@@ -911,6 +911,27 @@ export function appendQuickTaskRow(
   return { ok: true, value: { content, row, variant: match.label, warnings } };
 }
 
+/**
+ * `stateContent` with an empty Quick Tasks Completed section at its end, when it has none outside a comment or a code
+ * fence (#7888, `quick-batch complete`; after PR 6653 by abrauchli). A file that has the section is returned as it is,
+ * whatever its table looks like. The line endings of the file are kept.
+ */
+export function ensureQuickTasksSection(stateContent: string): string {
+  const hidden = hiddenLineStarts(stateContent);
+  if (collectSections(stateContent, isQuickTasksHeading).some((section) => !hidden.has(section.heading.offset))) {
+    return stateContent;
+  }
+  const eol = /\r\n/.test(stateContent) ? '\r\n' : '\n';
+  const { columns } = TABLE_SCHEMAS.QuickTasks[0];
+  const block = [
+    '## Quick Tasks Completed',
+    '',
+    `| ${columns.join(' | ')} |`,
+    `|${columns.map((column) => '-'.repeat(column.length + 2)).join('|')}|`,
+  ].join(eol);
+  const before = stateContent.trimEnd();
+  return `${before}${before === '' ? '' : eol + eol}${block}${eol}`;
+}
 
 // ─── migrateQuickTasksTable (#3730 option b) ───────────────────────────────
 
