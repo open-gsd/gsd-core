@@ -42,7 +42,9 @@ const {
 const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
-const { runGsdTools, cleanup } = require('./helpers.cjs');
+const { runGsdTools, cleanup, homeSandboxEnv } = require('./helpers.cjs');
+const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { listLinkedWorktreePaths } = require('../gsd-core/bin/lib/worktree-safety.cjs');
 const { makeProject, writeConfig, gitIn, cli, startRun } = require('./helpers/quick-run-cli.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
@@ -2172,15 +2174,40 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
-  test('a project folder whose .git file points nowhere is refused, not taken as one without git', (t) => {
-    const project = makeProject(t, { config: { planning: { sub_repos: ['api'] } } });
-    const api = subRepo(project, 'api');
-    const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
-    fs.writeFileSync(path.join(project.root, '.git'), `gitdir: ${path.join(project.root, 'nowhere')}\n`);
-    const file = path.join(project.planning, 'STATE.md');
-    const result = cli(project, ['query', 'commit', 'docs: records', '--run', run, '--files', file], { cwd: api, env: identity });
-    assert.notEqual(result.exitCode, 0, result.output);
-    assert.match(result.output, /is not inside a git repository/);
+  // git up to 2.54, and git 2.56 (setup.c, READ_GITFILE_ERR_NOT_A_REPO): one state, two messages. The call runs in
+  // this process, and the message of the installed git is replaced by each of the two.
+  for (const [version, says] of [
+    ['2.54', 'fatal: not a git repository: /gone/nowhere'],
+    ['2.56', 'fatal: gitfile does not point to a valid repository: /gone/nowhere'],
+  ]) {
+    test(`a project folder whose .git file points nowhere is refused, not taken as one without git (git ${version})`, (t) => {
+      const project = makeProject(t, { config: { planning: { sub_repos: ['api'] } } });
+      const api = subRepo(project, 'api');
+      const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
+      fs.writeFileSync(path.join(project.root, '.git'), `gitdir: ${path.join(project.root, 'nowhere')}\n`);
+      const file = path.join(project.planning, 'STATE.md');
+      const { execGit } = shellProjection;
+      let replaced = 0;
+      t.mock.method(shellProjection, 'execGit', (args, opts) => {
+        const answer = execGit(args, opts);
+        // Git's two messages for a `.git` file that leads nowhere; not the one for a folder with no `.git` at all.
+        if (answer.exitCode === 0 || !/not a git repository: |does not point to a valid repository/.test(answer.stderr)) return answer;
+        replaced += 1;
+        return { ...answer, stderr: says };
+      });
+      const result = runGsdTools(['query', 'commit', 'docs: records', '--run', run, '--files', file], api,
+        { ...identity, ...homeSandboxEnv(project.home), GSD_HOME: '', GSD_WORKSTREAM: '', GSD_PROJECT: '' });
+      assert.ok(replaced > 0, 'git was asked about the broken folder');
+      assert.equal(result.success, false, result.output);
+      assert.match(`${result.output}\n${result.error}`, /is not inside a git repository/);
+      const broken = () => ({ exitCode: 128, stdout: '', stderr: says, timedOut: false });
+      assert.equal(listLinkedWorktreePaths(project.root, { execGit: broken }).reason, 'not_a_git_repo');
+    });
+  }
+
+  test('only git saying that there is no repository is read as one', () => {
+    assert.equal(shellProjection.saysNoRepository('fatal: detected dubious ownership in repository at /x'), false);
+    assert.equal(shellProjection.saysNoRepository(undefined), false);
   });
 
   test('a commit from a linked worktree of the project, or without --run from a sub-repo, is still refused', (t) => {

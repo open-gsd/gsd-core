@@ -53,6 +53,8 @@ const environment = (project, env) => ({
   ...process.env,
   ...homeSandboxEnv(project.home),
   ...GIT_IDENTITY,
+  // The test runner sets GSD_HOME, which wins over the home folder above; an empty value counts as unset.
+  GSD_HOME: '',
   GSD_WORKSTREAM: '',
   GSD_PROJECT: '',
   GSD_RUNTIME: '',
