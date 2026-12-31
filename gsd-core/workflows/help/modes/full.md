@@ -142,13 +142,18 @@ Result: Creates `.planning/phases/01-foundation/01-01-PLAN.md`
 
 ### Execution
 
-**`/gsd:execute-phase <phase-number> [--wave N] [--gaps-only] [--tdd] [--force-mvp-gate "<reason>"]`**
+**`/gsd:execute-phase <phase-number> [--wave N] [--gaps-only] [--interactive] [--tdd] [--cross-ai] [--no-cross-ai] [--force-mvp-gate "<reason>"] [--auto] [--no-transition] [--ws <name>]`**
 Execute all plans in a phase, or run a specific wave.
 
 - `--wave N` — execute only wave N (see *Plans within each wave* below)
 - `--gaps-only` — re-run only plans flagged as gaps by a prior verifier
 - `--tdd` — enforce test-driven order during execution
 - `--force-mvp-gate "<reason>"` — record an attributed acceptance for the phase's TDD review violations (reason required) and re-run the review
+- `--interactive` — run plans one at a time inline, with user checkpoints
+- `--cross-ai` / `--no-cross-ai` — send all plans, or no plan, to the external AI command
+- `--auto` / `--no-transition` — continue the automatic chain, or return after verification
+- `--ws <name>` — use the named workstream
+- An unknown flag stops the start with the usage line
 
 - Groups plans by wave (from frontmatter), executes waves sequentially
 - Plans within each wave run in parallel via Task tool

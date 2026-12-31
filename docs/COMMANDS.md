@@ -353,6 +353,12 @@ Execute all plans in a phase with wave-based parallelization, or run a specific 
 | `--cross-ai` | No | Delegate execution to an external AI CLI (uses `workflow.cross_ai_command`) |
 | `--no-cross-ai` | No | Force local execution even if cross-AI is enabled in config |
 | `--force-mvp-gate "<reason>"` | No | Record an attributed acceptance for the phase's TDD review violations (reason required) and re-run the review |
+| `--auto` | No | Continue the automatic chain after this phase. Applies to this start only |
+| `--no-transition` | No | Stop after verification and return to the caller. Applies to this start only |
+| `--ws <name>` | No | Use the named workstream |
+| `--run <id>` | No | Continue an interrupted run. GSD prints the command with the run's flags |
+
+The command reads its flags one time. It refuses an unknown flag and prints the usage line. If both `--cross-ai` and `--no-cross-ai` are given, the start is refused.
 
 **Prerequisites:** Phase has PLAN.md files
 **Produces:** per-plan `{phase}-{N}-SUMMARY.md`, git commits, and `{phase}-VERIFICATION.md` when the phase is fully complete
