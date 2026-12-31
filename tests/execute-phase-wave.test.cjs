@@ -1063,24 +1063,20 @@ describe('execute-phase workflow: #3684 verified-unmarked resume', () => {
     return content.slice(start, end);
   }
 
-  test('condition 3 reads the roadmap marker, not VERIFY_STATUS alone', () => {
-    const step = stepText();
-    assert.ok(
-      /roadmap\.analyze/.test(step),
-      'the finished branch must query roadmap.analyze for the completion marker',
-    );
-    assert.ok(
-      /roadmap_complete/.test(step),
-      'the finished branch must read roadmap_complete — the authoritative checkbox state',
-    );
-    // Report fields may be NAMED in the prohibition prose — what is
-    // forbidden is reading them as the signal (a command/jq consumption).
-    const branchBash = step.split('\n').filter((l) => /jq|gsd_run|pick/.test(l)).join('\n');
-    assert.ok(
-      !/roadmap_updated|state_updated/.test(branchBash),
-      'completion report fields must never be READ as the already-complete signal (#3685)',
-    );
+  test('condition 3 reads the roadmap marker, not VERIFY_STATUS alone', (t) => {
+    // #7879: `verification all-summarized` reads the marker for the run of the step.
+    assert.ok(stepText().includes('gsd_run query verification all-summarized --run {run}'));
+    for (const [ticked, decision] of [[false, 'update-roadmap'], [true, 'exit-unchanged']]) {
+      const { proj } = buildStrandedFixture(t, { ticked });
+      assert.equal(decisionOfRun(proj, '1'), decision, `ticked=${ticked}`);
+    }
   });
+
+  function decisionOfRun(proj, phase) {
+    const { ok } = require('./helpers/execute-run.cjs');
+    const { run } = ok(proj, ['run', 'start', 'execute-phase', '--stdin'], { input: `${phase}\n` });
+    return ok(proj, ['query', 'verification', 'all-summarized', '--run', run]).decision;
+  }
 
   test('verified-unmarked resume continues at update_roadmap', () => {
     const step = stepText();
@@ -1183,32 +1179,21 @@ describe('execute-phase workflow: #3684 verified-unmarked resume', () => {
 });
 
 describe('execute-phase workflow: #3684 review findings — join normalization', () => {
-  const WORKFLOW_JQ_RE = /PHASE_MARKED=\$\(echo "\$ANALYZE"\|jq -r --arg p "\$PHASE_NUMBER" '([^']+)'\|head -1\)/;
-
-  function extractWorkflowJq() {
-    const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    const m = content.match(WORKFLOW_JQ_RE);
-    assert.ok(m, 'the workflow must carry the PHASE_MARKED jq line');
-    return m[1];
-  }
-
   test('the join key is padding-normalized on both sides (drifted shapes route correctly)', (t) => {
     // The join must tolerate the real-world drift every other resolver in the
     // pipeline tolerates (#3537/#3572/#2528): directory token "01" vs ROADMAP
     // heading "1" and vice versa. An exact-string compare misroutes a
     // verified AND ticked phase into the resume branch forever — the same
     // "permanently stuck" shape #3684 exists to fix, one level up.
-    const jqFilter = extractWorkflowJq();
-    assert.ok(
-      /sub\("\^0\+\(\?=\[0-9\]\)";""\)/.test(jqFilter),
-      `the jq must strip leading zeros on both sides: ${jqFilter}`,
-    );
-
+    // #7879: the join is in `verification all-summarized`, which takes the phase from the run.
+    const { ok } = require('./helpers/execute-run.cjs');
     const proj = createTempProject('gsd-3684-pad-');
     t.after(() => cleanup(proj));
     const phaseDir = path.join(proj, '.planning', 'phases', '01-alpha');
     fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, 'P001-PLAN.md'), '---\nwave: 1\nobjective: x\nautonomous: true\ndepends_on: []\n---\n\n# P\n');
     fs.writeFileSync(path.join(phaseDir, 'P001-SUMMARY.md'), '# Summary\n');
+    fs.writeFileSync(path.join(phaseDir, '01-alpha-VERIFICATION.md'), '---\nstatus: passed\n---\n');
     // Heading UNPADDED while the directory token is PADDED — the drifted shape.
     fs.writeFileSync(path.join(proj, '.planning', 'ROADMAP.md'), [
       '# Roadmap v1.0', '', '## Phases', '',
@@ -1216,22 +1201,11 @@ describe('execute-phase workflow: #3684 review findings — join normalization',
       '- [x] **Phase 1: Alpha** - done', '',
     ].join('\n'));
 
-    const analyze = runGsdTools('roadmap.analyze --json', proj);
-    assert.ok(analyze.success, `roadmap.analyze should succeed: ${analyze.error}`);
-    // Evaluate the extracted filter's join semantics via a node mirror of
-    // `sub("^0+(?=[0-9])";"")` — the bench hosts no jq binary, so the
-    // filter string itself is pinned structurally above and its normalization
-    // semantics are replayed here against real analyze output.
-    const stripPad = (s) => String(s).replace(/^0+(?=[0-9])/, '');
-    const phases = JSON.parse(analyze.output).phases || [];
-    const evalJoin = (p) => {
-      const hit = phases.find((ph) => stripPad(ph.number ?? ph.phase_number) === stripPad(p));
-      return hit ? String(hit.roadmap_complete) : '';
-    };
-    // $p as init derives it (directory token "01") and the unpadded form —
-    // both must find the ticked phase under the unpadded heading.
+    // The padded and the unpadded form both find the ticked phase under the unpadded heading.
     for (const p of ['01', '1']) {
-      assert.equal(evalJoin(p), 'true', `padded $p=${p} must match the unpadded heading`);
+      const { run } = ok(proj, ['run', 'start', 'execute-phase', '--stdin'], { input: `${p}\n` });
+      const answer = ok(proj, ['query', 'verification', 'all-summarized', '--run', run]);
+      assert.equal(answer.decision, 'exit-unchanged', `phase ${p} must match the unpadded heading`);
     }
   });
 
