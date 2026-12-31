@@ -681,16 +681,21 @@ export function switchToWorkBranch(
 export function commitAllChanges(
   ctx: ProjectContext,
   message: string,
-  options: { commitDocs: boolean; planningPath: string },
+  options: { commitDocs: boolean; planningPath: string; linkedPath?: string },
 ): GitStep<{ committed: boolean; commit: string }> {
   requireProjectContext(ctx, 'commitAllChanges');
   const cwd = ctx.worktreeRoot;
   const added = stepGit(cwd, ['add', '-A']);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
-  // A planning folder outside this checkout has nothing staged here.
-  if (!options.commitDocs && !options.planningPath.startsWith('..') && !path.isAbsolute(options.planningPath)) {
-    const unstaged = stepGit(cwd, ['reset', '-q', '--', options.planningPath]);
-    if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${options.planningPath} out`, unstaged.stderr);
+  if (!options.commitDocs) {
+    // `planningPath` is where the planning folder is, and `linkedPath` is how the checkout names it: with a link, git
+    // stages the link under the second name. A path outside this checkout has nothing staged here.
+    const inside = [...new Set([options.planningPath, options.linkedPath ?? options.planningPath])]
+      .filter((entry) => entry !== '' && !entry.startsWith('..') && !path.isAbsolute(entry));
+    for (const entry of inside) {
+      const unstaged = stepGit(cwd, ['reset', '-q', '--', entry]);
+      if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${entry} out`, unstaged.stderr);
+    }
   }
   const staged = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;
   if (staged !== 0 && staged !== 1) return failed('unknown', 'could not read the staged changes');

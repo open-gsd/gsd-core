@@ -858,9 +858,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (!word) error('Usage: git commit-changes <message>', ERROR_REASON.USAGE);
       const { planningRoot } = require('./lib/planning-workspace.cjs');
       const real = (target) => { try { return require('fs').realpathSync.native(target); } catch { return target; } };
+      const planning = planningRoot(ctx);
       step = git.commitAllChanges(ctx, word, {
         commitDocs: config().commit_docs !== false,
-        planningPath: path.relative(real(ctx.worktreeRoot), real(planningRoot(ctx))) || '.planning',
+        planningPath: path.relative(real(ctx.worktreeRoot), real(planning)) || '.planning',
+        // The path as the checkout names it, which differs when it is or goes through a link.
+        linkedPath: path.relative(real(ctx.worktreeRoot), path.join(real(path.dirname(planning)), path.basename(planning))),
       });
     } else {
       if (!word || !parsed.plan) error('Usage: git commit-plan <message> --plan <path> [--also <path>]...', ERROR_REASON.USAGE);
