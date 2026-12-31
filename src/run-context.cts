@@ -832,7 +832,7 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
     return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${folder}" holds a character that a command cannot carry. Rename it.`);
   }
   if (record.phase_folder !== null && record.phase_folder !== folder) {
-    return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${record.phase_folder}" and is now in "${folder}". Start a new run.`);
+    return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${printableArg(record.phase_folder)}" and is now in "${printableArg(folder)}". Start a new run.`);
   }
   return good({ dir: toPosix(found), folder });
 }
@@ -975,7 +975,11 @@ function runValue(ctx: ProjectContext, id: string, key?: string): Result<unknown
 function substituteRunRefs(ctx: ProjectContext, loaded: LoadedRun, args: readonly string[]): Result<string[]> {
   let failure: Result<never> | null = null;
   const replaced = args.map((arg) => arg.replace(/@run:([a-z_]+)/g, (match, key: string) => {
-    const value = valueOf(ctx, loaded, key);
+    let value = valueOf(ctx, loaded, key);
+    // An empty prefix would make `-REVIEW.md` of a file name, an argument that reads as a flag (#7878).
+    if (key === 'phase_file_prefix' && value.ok && value.value === '') {
+      value = fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${loaded.record.run} has no value "${key}"`);
+    }
     if (value.ok) return String(value.value);
     failure ??= value;
     return match;
