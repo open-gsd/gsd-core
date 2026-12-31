@@ -136,7 +136,7 @@ fi
 # Re-record after the base-check degrade, immediately before the spawn below, so the
 # #3045 sentinel matches the dispatch the guard is about to see (#3045). After a
 # held `none`, `--renew-held` keeps the held decision's `decided_at`.
-gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2
+gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
 
 # Model resolution for the debugger spawns below (#3602).
 DEBUGGER_MODEL=$(gsd_run query resolve-model gsd-debugger --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit

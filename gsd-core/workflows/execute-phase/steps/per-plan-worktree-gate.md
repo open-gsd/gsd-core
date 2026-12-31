@@ -170,14 +170,15 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # its runtime, and the exec read of executor-isolation-dispatch.md, which a non-`none` record does
   # not hold, records the foreign decision. Only with a plan id: an empty one records at phase level,
   # where the override would reach every plan of the phase. A failed read, or a host that declares
-  # `none`, keeps the plain record.
+  # `none`, keeps the plain record. A failed write of the new record stops this plan: the older `none`
+  # would stay in force.
   _PLAN_CAPABILITY=""
   if [ -n "${plan_id:-}" ]; then
     _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ inspect-dispatch-isolation failed; the gate goes on with the plain record" >&2; _PLAN_CAPABILITY=unknown; }
     case "$_PLAN_CAPABILITY" in none|unknown) _PLAN_CAPABILITY="" ;; esac
   fi
   if [ -n "$_PLAN_CAPABILITY" ]; then
-    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2
+    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
   printf 'PLAN_DISPATCH=%s\n' "$PLAN_DISPATCH_JSON"
 fi
