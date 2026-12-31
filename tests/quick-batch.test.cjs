@@ -1810,6 +1810,94 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   });
 
+  const rewrite = (file, fields) => {
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf-8')), ...fields }, null, 2));
+  };
+  const manifestOf = (root, id) => path.join(root, '.planning', 'quick-batches', id, 'BATCH.json');
+
+  // The release recorded `$(git rev-parse HEAD)`: an empty text outside a repository.
+  test('a recorded empty revision is no revision, without a repository and with one made since', (t) => {
+    withBatch(ID_A, (dir, id) => {
+      rewrite(manifestOf(dir, id), { base_revision: '', head_revision: '' });
+      for (const currentBaseRevision of ['', ID_B]) {
+        const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision });
+        assert.equal(r.ok, true, r.reason);
+        assert.equal(r.value.manifest.base_revision, null);
+        assert.equal(r.value.manifest.head_revision, null);
+      }
+    });
+    const h = history(t);
+    rewrite(h.manifestPath, { base_revision: '', head_revision: '' });
+    const r = h.resume(h.sibling);
+    assert.equal(r.ok, true, r.reason);
+  });
+
+  test('a recorded empty head leaves the recorded base in force', (t) => {
+    const h = history(t);
+    rewrite(h.manifestPath, { head_revision: '' });
+    assert.equal(h.resume(h.child).ok, true);
+    assert.equal(h.resume(h.seed).ok, false);
+  });
+
+  // The release recorded the text `HEAD` in a repository without a commit.
+  test('a recorded HEAD resumes while there is still no commit, and not after the first one', (t) => {
+    const project = makeProject(t);
+    const ctx = stubProjectContext(project.root);
+    const created = createBatch(ctx, TWO_ITEMS, {});
+    assert.equal(created.ok, true, created.ok ? '' : created.reason);
+    const id = created.value.batchId;
+    rewrite(manifestOf(project.root, id), { base_revision: 'HEAD' });
+    const resume = (currentBaseRevision) => resumeBatch(ctx, id, { currentBaseRevision });
+    for (const current of ['', 'HEAD']) assert.equal(resume(current).ok, true, 'without a repository');
+    gitIn(project, ['init', '-q', '-b', 'main']);
+    for (const current of ['', 'HEAD']) assert.equal(resume(current).ok, true, 'without a commit');
+    gitIn(project, ['config', 'commit.gpgsign', 'false']);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'first']);
+    const head = gitIn(project, ['rev-parse', 'HEAD']);
+    const refused = resume(head);
+    assert.equal(refused.ok, false);
+    assert.ok(refused.reason.includes(`quick-batch update --batch ${id} --head-revision ${head}`), refused.reason);
+    record(project.root, id, head);
+    assert.equal(resume(head).ok, true);
+  });
+
+  test('a revision in the form ^<name> is refused and nothing is written', (t) => {
+    const h = history(t);
+    const before = fs.readFileSync(h.manifestPath, 'utf-8');
+    for (const revision of ['^HEAD', `^${h.child}`]) {
+      const r = runGsdTools(['quick-batch', 'update', '--batch', h.id, '--head-revision', revision], h.project.root);
+      assert.equal(r.success, false, revision);
+      assert.match(String(r.error), /git knows no commit/);
+    }
+    assert.equal(fs.readFileSync(h.manifestPath, 'utf-8'), before);
+  });
+
+  test('in a workspace with sub-repos a commit of a sub-repo is recorded, and the printed command works', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const sub = path.join(project.root, 'api');
+    fs.mkdirSync(sub);
+    gitIn(project, ['init', '-q', '-b', 'main'], sub);
+    gitIn(project, ['config', 'commit.gpgsign', 'false'], sub);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'sub'], sub);
+    const subHead = gitIn(project, ['rev-parse', 'HEAD'], sub);
+    const root = gitIn(project, ['rev-parse', 'HEAD']);
+    const ctx = stubProjectContext(project.root);
+    const created = createBatch(ctx, TWO_ITEMS, { baseRevision: root });
+    assert.equal(created.ok, true, created.ok ? '' : created.reason);
+    const id = created.value.batchId;
+
+    const refused = resumeBatch(ctx, id, { currentBaseRevision: subHead });
+    assert.equal(refused.ok, false);
+    assert.ok(refused.reason.includes(`--head-revision ${subHead}`), refused.reason);
+    // The command also runs from inside the sub-repo.
+    const update = runGsdTools(['quick-batch', 'update', '--batch', id, '--head-revision', subHead], sub);
+    assert.ok(update.success, update.error);
+    assert.equal(resumeBatch(ctx, id, { currentBaseRevision: subHead }).ok, true);
+
+    const made = runGsdTools(['quick-batch', 'update', '--batch', id, '--head-revision', 'b'.repeat(40)], project.root);
+    assert.equal(made.success, false, 'a commit that no repository holds stays refused');
+  });
+
   test('an unknown batch id is still refused', () => {
     withBatch('aaaa111', (dir) => {
       const r = resumeBatch(stubProjectContext(dir), 'no-such-batch', { currentBaseRevision: 'aaaa111' });
@@ -2418,4 +2506,46 @@ describe('quick-batch messages show a given value printable and short', () => {
       assert.match(result.reason, /the updates must be a list/);
     });
   });
+
+  // C1 control and right-to-left override: JSON.stringify leaves both as they are.
+  const marks = '\u009b\u202e';
+  const assertPrintable = (result) => {
+    assert.equal(result.ok, false);
+    for (const mark of marks) assert.ok(!result.reason.includes(mark), JSON.stringify(result.reason));
+  };
+  const rewriteFirst = (file, fields) => {
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    Object.assign(doc.items[0], fields);
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2));
+  };
+
+  for (const [label, run] of [
+    ['a batch id of resume', ({ ctx }) => resumeBatch(ctx, `a${marks}`, {})],
+    ['a batch id of load', ({ ctx }) => loadBatch(ctx, `a${marks}`)],
+    ['a quick id of complete', ({ ctx, batchId }) => completeQuickItem(ctx, batchId, `a${marks}`, {})],
+    ['the worktree of an item', ({ ctx, batchId, file }) => {
+      rewriteFirst(file, { worktree: `/no/such${marks}` });
+      return loadBatch(ctx, batchId);
+    }],
+    ['a dependency in BATCH.json', ({ ctx, batchId, file }) => {
+      rewriteFirst(file, { depends_on: [`a${marks}`] });
+      return loadBatch(ctx, batchId);
+    }],
+    ['the text of BATCH.json', ({ ctx, batchId, file }) => {
+      fs.writeFileSync(file, `${marks}{`);
+      return loadBatch(ctx, batchId);
+    }],
+    ['a task description and its reference', ({ ctx }) => createBatch(ctx, [
+      { description: `one${marks}`, dependsOn: [`two${marks}`] }, { description: 'three' },
+    ], {})],
+    ['a task list path', ({ ctx }) => {
+      const folder = path.join(ctx.projectRoot, `a${marks}`);
+      fs.mkdirSync(folder);
+      return parseTaskListFromFile(ctx, folder);
+    }],
+  ]) {
+    test(`${label} is shown escaped`, () => {
+      withBatch((batch) => assertPrintable(run(batch)));
+    });
+  }
 });

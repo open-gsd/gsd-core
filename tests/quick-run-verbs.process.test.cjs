@@ -514,6 +514,22 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     });
   }
 
+  test('the refusal of a branch template shows its control characters escaped', (t) => {
+    const marks = '\u009b\u202e';
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: `quick/..${marks}{num}` } } });
+    const { error } = refused(project, initOfRun(project, 'Fix it'), 'usage');
+    assert.ok(error.message.includes('git.quick_branch_template'), error.message);
+    for (const mark of marks) assert.ok(!error.message.includes(mark), JSON.stringify(error.message));
+  });
+
+  test('the refusal of JSON that does not parse shows its control characters escaped', (t) => {
+    const marks = '\u009b\u202e';
+    const project = makeProject(t);
+    const { error } = refused(project, ['query', 'quick-batch.update', '--batch', 'b', '--updates', marks], 'usage');
+    assert.ok(error.message.includes('not valid JSON'), error.message);
+    for (const mark of marks) assert.ok(!error.message.includes(mark), JSON.stringify(error.message));
+  });
+
   test('a template that gives a branch name is used', (t) => {
     const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{num}-{slug}' } } });
     const init = ok(project, initOfRun(project, 'Fix it'));
