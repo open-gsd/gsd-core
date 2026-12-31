@@ -2203,13 +2203,17 @@ gsd_run skills-sync --run <id>
 
 `review.scope` prints `action` (`review`, `stop` or `fix`), `source`, `base`, `files`, `files_note`, `depth`, `finish_owed` and `messages`. In the top folder of the checkout, `files` holds names that are relative to that folder. In another folder, it holds full paths. A depth rule can name a file from that folder or from the project folder. The `init.code-review --run` answer also holds `finish_owed`. It exits with 69 when no file is in the scope, the scope of the phase cannot be read and no `--files` value is given. With `--fix` and a `REVIEW.md`, it answers `fix` then. Call it before `dispatch-step --run`.
 
+The verb leaves planning files out of the scope and names each one. It reads the place of a file as it was looked up, below the checkout or the project. A file of your home folder that a `SUMMARY.md` names is listed with its full path in `REVIEW.md`.
+
 A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
 
 `review.fix-start` stores the step of the fix. A second call of the run takes it up, with `resumed` true, and does not run an agent whose result is there. It answers `ended` when the fix has ended. `review.start` removes the stored step, because a new review starts a new loop. A fix that was started stays owed until `review.fix-finish`, and `review.start` answers `finish_owed` then.
 
 `review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. In the first pass, the fixer is the awaited agent also without `--after`. The loop ends after three review passes.
 
-With `--auto`, `review.fix-finish` shows a partial result when a pass did not get the result of its agent. After a finish, `review.fix-start` answers `ended`, and a second finish does nothing more and shows the same result. After a finish with `--agent-failed`, `review.fix-start` starts the first pass again. `review.fix-loop` and `review.fix-finish` refuse while the earlier report is not moved aside.
+With `--auto`, `review.fix-finish` shows a partial result when a pass did not get the result of its agent. After a finish, `review.fix-start` answers `ended`, and a second finish changes no file, makes no commit and shows the result again. A finish that was cut off stays owed, also through a new review, until a finish ends or a new pass starts. After a finish with `--agent-failed`, `review.fix-start` starts the first pass again. `review.fix-loop` and `review.fix-finish` refuse while the earlier report is not moved aside.
+
+When no fix was started, `review.fix-loop` and `review.fix-finish` say so and change nothing. `review.fix-loop` refuses after a new review or a finish with `--agent-failed`, and names `review.fix-start`.
 
 Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. It shows no summary of success. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
 

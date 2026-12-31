@@ -156,19 +156,18 @@ const isStopped = (value: unknown): boolean => value === null || hasShape(value,
   iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
   waiting: (w) => w === 'review' || w === 'fix',
 });
-/** A fix was started and `review.fix-finish` has not run. `stopped` is the pass that a new review cut off. */
+const isFlag = (value: unknown): boolean => typeof value === 'boolean';
+/**
+ * A fix was started and its `review.fix-finish` did not end. `stopped` is the pass that did not finish, and `report`
+ * says that REVIEW-FIX.md is that of the pass.
+ */
 const OWED_STATE: StateField = {
-  check: (value) => hasShape(value, { stopped: isStopped }),
+  check: (value) => hasShape(value, { stopped: isStopped, report: isFlag }),
   onContinue: 'keep',
 };
-/** What `review.fix-finish` decided, and then what it said. `report`: REVIEW-FIX.md is that of the pass. */
+/** What `review.fix-finish` decided. With `owed` beside it, the finish was begun and is not done. */
 const FINISHED_STATE: StateField = {
-  check: (value) => hasShape(value, {
-    stopped: isStopped,
-    report: (r) => typeof r === 'boolean',
-    failed: (f) => typeof f === 'boolean',
-    messages: (m) => m === null || (Array.isArray(m) && m.every((line) => typeof line === 'string')),
-  }),
+  check: (value) => hasShape(value, { stopped: isStopped, report: isFlag, failed: isFlag }),
   onContinue: 'keep',
 };
 

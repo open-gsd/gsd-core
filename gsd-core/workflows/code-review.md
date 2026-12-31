@@ -63,13 +63,9 @@ If the answer is not `true`, show this line:
 Code review skipped (code-review capability inactive)
 ```
 
-When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Finish it and show each line of `messages`:
+When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Finish it as step `finish_owed_fix` says.
 
-```bash
-gsd_run query review.fix-finish --run {run}
-```
-
-Then run step `end_run` and exit.
+Without an owed finish, run step `end_run` and exit.
 
 The default is active. Skip the review only when the configuration turns it off.
 </step>
@@ -92,14 +88,8 @@ The verb writes a `~/` name of a `SUMMARY.md` file as a full path. It leaves out
 | `action` | Do this |
 |---|---|
 | `review` | Continue with `structural_pre_pass`. |
-| `stop` | Do not spawn an agent. Finish an owed fix as shown below. Then run step `end_run` and exit. |
+| `stop` | Do not spawn an agent. With `finish_owed` true, go to step `finish_owed_fix`. Else run step `end_run` and exit. |
 | `fix` | Go to `dispatch_fix` at once, with the same run (#4665). There is no new review and nothing to commit. |
-
-With `stop` and `finish_owed` true, a fix of this run is not finished. Finish it and show each line of `messages`:
-
-```bash
-gsd_run query review.fix-finish --run {run}
-```
 
 A refused `--files` list, an unreadable scope and a wrong depth configuration are failed calls. Stop, as `run-context.md` says. Do not spawn an agent.
 </step>
@@ -219,13 +209,7 @@ gsd_run lane-evidence-clear --run {run}
 
 Do NOT proceed to `commit_review`. Do NOT create a partial or empty REVIEW.md.
 
-When `finish_owed` is true, a fix of this run is not finished. Finish it and show each line of `messages`:
-
-```bash
-gsd_run query review.fix-finish --run {run}
-```
-
-Run step `end_run` and exit.
+With `finish_owed` true, go to step `finish_owed_fix`. Else run step `end_run` and exit.
 </step>
 
 <step name="commit_review">
@@ -248,6 +232,14 @@ If `section_manifest` is `null` or `"dispatch-fix"` is in its `included` list: r
 Show each line of `messages` from `review.accept`, without changes. The summary holds the depth, the files reviewed and the findings of each severity. It holds the Necessity sub-count, which is part of Warning and Info (#4100). It also holds the first issues and the next step.
 
 Then run step `end_run`.
+</step>
+
+<step name="finish_owed_fix">
+This step runs only when another step sends you here, because a fix of this run is not finished.
+
+Read `gsd-core/workflows/code-review-fix.md`. Do its step `record_disposition` with this run, and then each later step. Do not run another step of that file.
+
+The disposition ledger comes first, because the finishing call removes reports that the ledger reads. The later steps end the run.
 </step>
 
 <step name="end_run">
