@@ -7,7 +7,51 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { ok, project, start, record } = require('./helpers/execute-run.cjs');
+const { cli, ok, project, start, record, summary } = require('./helpers/execute-run.cjs');
+
+describe('#7879: the all-summarized decision of a run', () => {
+  const BOTH = ['01-01', '01-02'];
+  const ask = (t, { text = '01', done = [], halted = [], report, marked = false }) => {
+    const p = project(t, { plans: BOTH, git: false });
+    const past = Date.now() - 120000;
+    fs.writeFileSync(path.join(p.phaseDir, '01-02-PLAN.md'), '---\nwave: 2\ndepends_on: [01-01]\n---\n# Plan\n');
+    for (const id of done) summary(p.phaseDir, id, { at: past });
+    for (const id of halted) summary(p.phaseDir, id, { status: 'halted', at: past });
+    if (report) fs.writeFileSync(path.join(p.phaseDir, '01-VERIFICATION.md'), `---\nstatus: ${report}\n---\n# Verification\n`);
+    if (marked) {
+      fs.writeFileSync(path.join(p.planning, 'ROADMAP.md'), '# Roadmap\n\n- [x] **Phase 1: x**\n\n### Phase 1: x\n**Goal:** g\n');
+    }
+    return ok(p.dir, ['verification', 'all-summarized', '--run', start(p.dir, text).run]).decision;
+  };
+
+  test('each decision comes from the run, the plan files, the roadmap and the report', (t) => {
+    for (const [decision, facts] of [
+      ['exit-filtered', { text: '01 --gaps-only' }],
+      ['exit-blocked', { halted: ['01-01'] }],
+      ['exit-not-ready', {}],
+      ['resume-at-gates', { done: BOTH }],
+      ['update-roadmap', { done: BOTH, report: 'passed' }],
+      ['exit-unchanged', { done: BOTH, report: 'passed', marked: true }],
+      ['present-route', { done: BOTH, report: 'gaps_found' }],
+    ]) assert.equal(ask(t, facts), decision, decision);
+  });
+});
+
+describe('#7879: begin-phase of a phase that does not exist', () => {
+  test('with --run it is refused and nothing is written; without --run the given name is taken', (t) => {
+    const p = project(t, { git: false });
+    const state = path.join(p.planning, 'STATE.md');
+    const before = '# State\n\n## Current Position\n\nPhase: 1 (x)\nStatus: Ready to plan\n';
+    fs.writeFileSync(state, before);
+    const { run } = start(p.dir, '01');
+    const refused = cli(p.dir, ['state','begin-phase', '--phase', '09', '--run', run]);
+    assert.notEqual(refused.exitCode, 0);
+    assert.equal(refused.json.reason, 'phase_not_found');
+    assert.equal(fs.readFileSync(state, 'utf-8'), before);
+    ok(p.dir, ['state', 'begin-phase', '--phase', '09', '--name', 'later']);
+    assert.match(fs.readFileSync(state, 'utf-8'), /^Phase: 09 \(later\)/m);
+  });
+});
 
 const configFile = (p) => path.join(p.planning, 'config.json');
 const config = (p) => JSON.parse(fs.readFileSync(configFile(p), 'utf-8'));

@@ -18,6 +18,7 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
 const { ok, project, commit, start, record } = require('./helpers/execute-run.cjs');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
 const STEPS = path.join(WORKFLOWS, 'execute-phase', 'steps');
@@ -63,6 +64,30 @@ function gateFence(exitVar) {
   assert.equal(found.length, 1, `one fence sets ${exitVar}`);
   return found[0].body;
 }
+
+describe('#7879: the text of every shell block of execute-phase', () => {
+  const files = [HOST, ...fs.readdirSync(STEPS).filter((f) => f.endsWith('.md')).map((f) => path.join(STEPS, f))];
+  const commandLines = () => files.flatMap((file) => shellFences(fs.readFileSync(file, 'utf-8')).flatMap(({ body }) => splitLines(body)
+    .filter((text) => !text.trim().startsWith('#'))
+    .map((text) => ({ file: path.basename(file), text: text.trim() }))));
+
+  test('no pasted parser and no GSD_WS is left', () => {
+    const left = commandLines().filter(({ text }) => /GSD_WS|GSD_ARGS|_GSD_TXT|\$ARGUMENTS/.test(text));
+    assert.deepEqual(left, []);
+  });
+
+  // A value in quotes is pasted by the orchestrator. Only a number, an id, a boolean or a file name that a verb
+  // made can be pasted so: each other value can end the quote.
+  test('no {name} stands in quotes, except a name that a verb makes', () => {
+    const MADE = new Set(['run', 'phase_number', 'phase_num', 'plan_id', 'plan_number', 'plan_padded', 'plan_file',
+      'wave_number', 'use_worktrees', 'tdd_mode']);
+    const pasted = commandLines().flatMap(({ file, text }) => (text.match(/"(?:\\.|[^"\\])*"|'[^']*'/g) ?? [])
+      .flatMap((quoted) => [...quoted.matchAll(/(?<!\$)\{([A-Za-z_][\w.-]*)\}/g)].map((m) => m[1]))
+      .filter((name) => !MADE.has(name))
+      .map((name) => `${file}: {${name}}`));
+    assert.deepEqual([...new Set(pasted)].sort(), []);
+  });
+});
 
 describe('#6520: the record, mark and read blocks of the wave state', { skip: skipUnless('bash', 'node') }, () => {
   test('the mark and read blocks of execute-phase are each one plain gsd_run call', () => {
