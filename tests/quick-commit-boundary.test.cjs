@@ -187,6 +187,13 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
     );
   });
 
+  // The merge of the first run moved HEAD, so the base and the plan commit of that run are of no use.
+  test('#7888: a gap-fix run of the executor asks the gate and the plan commit again', () => {
+    const paragraph = content.split('\n').find((line) => line.startsWith('**Re-run executor to fix gaps'));
+    assert.ok(paragraph, 'the gap-fix paragraph must exist');
+    for (const step of ['Step 5.55', 'Step 5.6', 'Step 6']) assert.ok(paragraph.includes(step), `${step} is not run again`);
+  });
+
   // A plan that no commit holds cannot be materialized: the executor then reads it at its own path.
   test('#7888: the materialize block is in the prompt only when a commit holds the plan', () => {
     const step56Start = content.indexOf('Step 5.6');

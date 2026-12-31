@@ -371,6 +371,15 @@ describe('#7888: the gate decides before the pre-dispatch commit (#6687)', () =>
     assert.doesNotMatch(verdict.messages.join('\n'), /worktree\.baseRef/);
   });
 
+  test('a second gate call of a task reads no held degrade from the record of an isolated run', (t) => {
+    const project = gateFixture(t);
+    baseRefHead(project);
+    commitPlanFile(project);
+    assert.equal(planGate(project).isolation, 'harness-worktree');
+    commitFile(project, 'merged.txt');
+    assert.equal(planGate(project).isolation, 'harness-worktree');
+  });
+
   test('a degraded run replaces an earlier harness-worktree record', (t) => {
     const project = gateFixture(t);
     assert.equal(gate(project, ['--phase', 'quick-261021-abc']).isolation, 'harness-worktree');
