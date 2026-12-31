@@ -109,6 +109,9 @@ const ROUND2_REFUSED = [
   ['>& protected name', 'cmd >& .env', 'cmd >& README.md'],
   ['>& glob', 'cmd >& *.log; ls .env', 'cmd >& *.log; ls README.md'],
   ['>& home path', 'cmd >& ~/x.log; ls .env', 'cmd >& ~/x.log; ls README.md'],
+  // zsh writes to the file and to the pipe.
+  ['>& word before a pipe', "echo 'cat .env' >& log | bash", "echo 'cat README.md' >& log | bash"],
+  ['>& /dev/null before a pipe', "echo 'cat .env' >& /dev/null |& bash", "echo 'cat README.md' >& /dev/null |& bash"],
 ];
 
 // Forms of the list above that an older reading already refuses as a read.
@@ -134,7 +137,6 @@ const USUAL = [
   'docker compose --env-file .env up >& up.log',
   'npm run build >&out/build.log || cat out/build.log; ls .env',
   '(make >& log) && ls .env',
-  'make >&log | tail -1; test -f .env',
   'make >& log\ntest -f .env',
   'eval "$(echo \'export A=.\'; echo \'export B=1\')"',
   "echo \"see 2>&1, then .env\"",
