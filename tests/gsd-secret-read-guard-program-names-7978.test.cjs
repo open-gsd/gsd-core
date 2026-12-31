@@ -281,7 +281,13 @@ describe('#7978 the fills of a command are charged, and their work is bounded', 
 
   test('nested braces in a script', () => {
     const cmd = `sh -c 'echo $(date) ${'${a-'.repeat(10000)}${'}'.repeat(10000)}; cat $(echo .env)'`;
-    assert.equal(bounded(cmd, 100), 'secret-read');
+    // The count is stable at 99. A count that grows with the square of the size is in the thousands.
+    assert.equal(bounded(cmd, 120), 'secret-read');
+  });
+
+  test('many nested subscripts that are no arithmetic', () => {
+    const cmd = `echo $(echo 'a\\tb'); declare ${'a[ '.repeat(240000)}${']'.repeat(240000)}; ls`;
+    assert.equal(bounded(cmd, 12), 'command-too-complex');
   });
 
   test('a script that stands on many lines is filled once', () => {
@@ -626,10 +632,22 @@ describe('#7978 arithmetic is part of its word', () => {
     // A parenthesis that is escaped or quoted is text, so these two are subshells.
     `((cat \\( ); cat A=${E} \\))`, `((cat "(" ); cat A=${E} ")")`,
     `cat $(time -p case a in a) echo b;; esac) A=${E}`, `cat $(command -p case) A=${E}`,
+    // A continued line inside `case` leaves it the reserved word.
+    `cat $(ca\\\nse a in a) echo b;; esac) A=${E}`,
     // A heredoc body that waits is read at a newline in arithmetic.
     'cat <<T $((1 +\n$(cat .env)\nT\n2))',
   ];
   for (const cmd of ARGUMENTS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
+
+  // The blank after `"a"` ends that word, so the quoted spans after it are no part of an assignment in either place.
+  const APART = [`cat x="a" y "${E}$(echo z)"`, `cat a="b" "${E}$(echo z)"`];
+  for (const cmd of APART) {
+    test(`no span is written as an assigned value: ${JSON.stringify(cmd)}`, () => {
+      const { judgeBashCommand } = require(HOOK_PATH);
+      const texts = [...judgeBashCommand(cmd).filledTexts.values()].flat();
+      assert.ok(!texts.some((text) => text.includes('x_.env')), JSON.stringify(texts));
+    });
+  }
 });
 
 describe('#7978 a find action that joins a protected name to {}', () => {
