@@ -1006,7 +1006,7 @@
     {
       "id": "RULESET.CAPABILITY.cutover-self-gating",
       "klass": "RULESET",
-      "value": "a phase-6 per-feature cutover moves the host's phase-context detection + mode/flag logic INTO the skill (self-gating, per ADR-894); the loop hook is intentionally COARSE — \"invoke skill X at point Y when config Z\" — and carries no detection/mode. WORKED EXAMPLE: plan-phase.md §5.6 UI gate (frontend-detection via ui-safety-gate.cjs + --auto/manual branch + --skip-ui bypass) must move into gsd-ui-phase before its plan:pre hook can replace the inline call without behavior loss. Spike #1018 finding."
+      "value": "a phase-6 per-feature cutover moves the host's phase-context detection + mode/flag logic INTO the skill (self-gating, per ADR-894); the loop hook is intentionally COARSE — \"invoke skill X at point Y when config Z\" — and carries no detection/mode. EXCEPTION (ADR-6178 D1, #6533): `executionContexts` is a declarative host-context filter, not detection: the HOST decides which call sites a hook renders at (phase loop, legacy quick, annotated quick), so the skill of an annotated hook need not detect whether it runs inside `/gsd:quick`; self-gating stays the rule for unannotated hooks. WORKED EXAMPLE: plan-phase.md §5.6 UI gate (frontend-detection via ui-safety-gate.cjs + --auto/manual branch + --skip-ui bypass) must move into gsd-ui-phase before its plan:pre hook can replace the inline call without behavior loss. Spike #1018 finding."
     },
     {
       "id": "RULESET.CAPABILITY.off-means-off",
@@ -1021,7 +1021,7 @@
     {
       "id": "RULESET.CAPABILITY.step-additive-gate-blocks",
       "klass": "RULESET",
-      "value": "a `step` hook is purely additive (invoke skill + produce artifacts, NEVER halts the host); host-blocking preconditions are `gate`s (blocking:true, onError:halt); runtime/mode context (auto/chain vs manual) self-gates IN THE SKILL, not via `when` (config-only). §5.6 = plan:pre step (ui-phase; skill self-gates on frontend+pipeline, auto-fires only in pipelines) + a NEW plan:pre gate (frontend-and-no-UI-SPEC → halt, when:workflow.ui_safety_gate); the loop.render-hooks dispatch template handles steps AND gates. Resolves #1022."
+      "value": "a `step` hook is purely additive (invoke skill + produce artifacts, NEVER halts the host); host-blocking preconditions are `gate`s (blocking:true, onError:halt); runtime/mode context (auto/chain vs manual) self-gates IN THE SKILL, not via `when` (config-only); the one exception is `executionContexts` (ADR-6178 D1, #6533), which the resolver applies to choose the phase or quick call sites, and a blocking quick gate that fails stops `/gsd:quick` before the next step instead of offering resume. §5.6 = plan:pre step (ui-phase; skill self-gates on frontend+pipeline, auto-fires only in pipelines) + a NEW plan:pre gate (frontend-and-no-UI-SPEC → halt, when:workflow.ui_safety_gate); the loop.render-hooks dispatch template handles steps AND gates. Resolves #1022."
     },
     {
       "id": "RULESET.CODERABBIT.GUARD.COMPLETE",
@@ -1281,12 +1281,12 @@
     {
       "id": "RUN_CONTEXT.quick-derived",
       "klass": "RUN_CONTEXT",
-      "value": "quick_dir,quick_batches_dir,task_dir,state_path; computed at each read, never stored (ADR-7874 D3)"
+      "value": "quick_dir,quick_batches_dir,task_dir,state_path,quick_modes; computed at each read, never stored (ADR-7874 D3); quick_modes is the --quick-modes form of the quick run's flags (ADR-6178 D3)"
     },
     {
       "id": "RUN_CONTEXT.quick-stored",
       "klass": "RUN_CONTEXT",
-      "value": "task_dir_name,branch_name; init.quick stores both once, so a template change does not move the branch of a run"
+      "value": "task_dir_name,branch_name,annotated_hooks; init.quick stores the first two once, so a template change does not move the branch of a run; it stores annotated_hooks at each call: false for resume and for a run that goes on with a plan, so no annotated hook is dispatched (ADR-6178 D2)"
     },
     {
       "id": "RUN_CONTEXT.reference",

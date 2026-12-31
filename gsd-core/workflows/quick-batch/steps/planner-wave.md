@@ -30,7 +30,7 @@ in wave 0 before any signal exists).
 3. **Capability gate** (mirrors `/gsd:quick`'s own):
 
    ```bash
-   gsd_run loop render-hooks plan:pre --run {run} --raw
+   gsd_run loop render-hooks plan:pre --context quick-batch-legacy --run {run} --raw
    ```
 
    The answer is `PLAN_PRE_HOOKS_JSON`. In registry order, inject only active entries with `kind == "contribution"`

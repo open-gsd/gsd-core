@@ -1876,6 +1876,9 @@ function cmdInitQuick(
         : has_summary ? (state_row ? 'done' : 'record')
         : plan_runnable ? 'execute' : 'unrunnable';
     }
+    // ADR-6178 D2: a resumed run dispatches no annotated hook. A run that goes on with no plan yet has not passed a
+    // hook point that it could skip, so its hooks and gates run.
+    run.store('annotated_hooks', String(!facts || (!resumed && !facts.has_plan)));
     // Stored after every refusal. The record names the folder and the branch, so that `@run:task_dir` and
     // `@run:branch_name` have them.
     const dirName = resumed ? resumed.dir_name : slug ? `${quickId as string}-${slug}` : null;

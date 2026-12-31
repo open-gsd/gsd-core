@@ -118,6 +118,7 @@ The five answers are `AGENT_SKILLS_PLANNER`, `AGENT_SKILLS_EXECUTOR`, `AGENT_SKI
 | `FULL_MODE` | true when `modes` holds all three |
 | `SUBMODULE_PATHS` | the entries of `submodule_paths`, one per line |
 | `GSD_WS` | `derived.workstream_args` without its first space (`--ws <name>`), or empty |
+| `QUICK_MODES` | the `QUICK_MODES=` line that the annotated hook blocks print |
 
 Display a banner for the modes. With no mode, show no banner.
 
@@ -183,7 +184,29 @@ All quick-task commits for this run stay on that branch. User handles merge/reba
 
 **Step 3: Task directory**
 
-`init.quick` made the task folder. Report to user:
+`init.quick` made the task folder.
+
+---
+
+**Step 4: Create quick task directory**
+
+**Task file (ADR-6178 D3):** core writes `${quick_id}-TASK.json` only when an annotated hook is scheduled (one whose `executionContexts` lists `"quick"`). The description goes on stdin, never on a command line. `init.quick` decides for the run whether annotated hooks run (`annotated_hooks`).
+
+```bash
+QUICK_HOOKS=$(gsd_run run get annotated_hooks --run {run} --raw) || exit
+QUICK_MODES=$(gsd_run run get quick_modes --run {run} --raw) || exit
+TASK_DIR=$(gsd_run run get task_dir --run {run} --raw) || exit
+if [ "$QUICK_HOOKS" = true ] && [ ! -f "$TASK_DIR/{quick_id}-TASK.json" ]; then
+  DESCRIPTION=$(gsd_run run get {task_key} --run {run} --raw) || exit
+  QUICK_TASK_JSON=$(printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json --quick-id "{quick_id}" --quick-modes "$QUICK_MODES" --run {run} --raw) || { echo "ERROR: quick-tasks-task-json failed for {quick_id}; stopping before any annotated hook runs (ADR-6178 D3)." >&2; exit 1; }
+fi
+if [ "$QUICK_HOOKS" != true ] && [ -f "$TASK_DIR/{quick_id}-TASK.json" ]; then echo "NOTE: this task scheduled annotated capability hooks. The resumed run does not evaluate its annotated hooks and gates again, not even a gate that stopped the task."; fi
+```
+
+If it prints the NOTE, show it to the user before continuing. If the call fails, show its message and stop.
+
+Report to user:
+
 ```
 Creating quick task ${quick_id}: ${DESCRIPTION}
 Directory: ${QUICK_DIR}
@@ -207,9 +230,21 @@ If `section_manifest` is `null` or `"research-phase"` is in its `included` list:
 
 **Step 5: Spawn planner (quick mode)**
 
+**Annotated hooks (ADR-6178 D2):** hooks whose `executionContexts` lists `"quick"`. A resumed run skips them.
+<!-- gsd:quick-cell host=quick point=plan:pre kinds=step,gate mode=always -->
+<!-- gsd:quick-cell host=quick point=plan:pre kinds=contribution into=planner mode=always -->
+```bash
+QUICK_HOOKS=$(gsd_run run get annotated_hooks --run {run} --raw) || exit
+QUICK_MODES=$(gsd_run run get quick_modes --run {run} --raw) || exit
+QUICK_PLAN_PRE_JSON=""; [ "$QUICK_HOOKS" != true ] || QUICK_PLAN_PRE_JSON=$(gsd_run loop render-hooks plan:pre --context quick --quick "{quick_id}" --quick-modes "$QUICK_MODES" --run {run} --raw) || { echo "ERROR: annotated plan:pre hooks cannot be given task {quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
+printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_PLAN_PRE_JSON"
+```
+
+Read `QUICK_PLAN_PRE_JSON` (empty when skipped) per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". In registry order, before the planner spawns, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook. Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6. Inject active entries with `kind == "contribution"` and `into == "planner"` into each Quick planner prompt below, behind one `<quick_context>` block holding `quickContext` as JSON.
+
 **Capability gate:**
 ```bash
-gsd_run loop render-hooks plan:pre --run {run} --raw
+gsd_run loop render-hooks plan:pre --context quick-legacy --run {run} --raw
 ```
 
 The answer is `PLAN_PRE_HOOKS_JSON`.
@@ -244,6 +279,8 @@ ${AGENT_SKILLS_PLANNER}
 **Project skills:** Check .claude/skills/ or .agents/skills/ if either exists — frontmatter first, full file if description fits or is missing; plans apply them
 
 {For each active entry in `PLAN_PRE_HOOKS_JSON` where `kind == "contribution"` and `into == "planner"` (in array order): inject the entry's `fragment.inline` verbatim here, plus its resolved `configValues` when the entry carries them. If no active planner contributions exist, omit this block entirely.}
+
+{If `QUICK_PLAN_PRE_JSON` has an active entry where `kind == "contribution"` and `into == "planner"`: emit one `<quick_context>` block holding its `quickContext` as JSON, then, for each active entry in `QUICK_PLAN_PRE_JSON` where `kind == "contribution"` and `into == "planner"` (in array order), the entry's `fragment.inline` verbatim plus its resolved `configValues`. Otherwise omit this block entirely.}
 
 </planning_context>
 
@@ -425,6 +462,7 @@ SUMMARY.md and stop — the user must rerun with worktrees disabled.
 <constraints>
 - Execute all tasks in the plan
 - Commit each task atomically (code changes only)
+- Every commit subject names this task as `<type>(quick-${quick_id}): <description>`: put `quick-${quick_id}` where your commit format puts `{phase}-{plan}`
 - Run the <submodule_commit_guard> bash block before every \`git commit\` if SUBMODULE_PATHS is non-empty
 - Create summary at: ${isolation === "harness-worktree" ? QUICK_DIR_REL : QUICK_DIR}/${quick_id}-SUMMARY.md with `status: complete` in SUMMARY frontmatter (required so the audit-open milestone-close scanner recognises the task as done, not [unknown])
 - Do NOT commit docs artifacts (SUMMARY.md, STATE.md, PLAN.md) — the orchestrator handles the docs commit in Step 8
@@ -467,6 +505,19 @@ If summary not found, error: "Executor failed to create ${quick_id}-SUMMARY.md"
 
 Note: For quick tasks producing multiple plans (rare), spawn executors in parallel waves per execute-phase patterns.
 
+**Annotated `execute:post` (ADR-6178 D2):** runs after every successful executor run, whatever the flags. Success means that the executor returned success, the summary exists and, when the run was isolated, item 1's merge-back succeeded. When the executor or the merge-back failed, dispatch nothing. Skipped on a resumed run.
+<!-- gsd:quick-cell host=quick point=execute:post kinds=step,gate mode=always -->
+```bash
+QUICK_HOOKS=$(gsd_run run get annotated_hooks --run {run} --raw) || exit
+QUICK_MODES=$(gsd_run run get quick_modes --run {run} --raw) || exit
+QUICK_EXECUTE_POST_JSON=""; [ "$QUICK_HOOKS" != true ] || QUICK_EXECUTE_POST_JSON=$(gsd_run loop render-hooks execute:post --context quick --quick "{quick_id}" --quick-modes "$QUICK_MODES" --run {run} --raw) || { echo "ERROR: annotated execute:post hooks cannot be given task {quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
+printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_EXECUTE_POST_JSON"
+```
+
+In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_EXECUTE_POST_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** below.
+
+**Gate stop (ADR-6178 D2):** A failing `blocking: true` gate stops the task where it is, at `plan:pre` or here. So does a gate erroring under `onError: halt` or a failed annotated render (no single task directory, D3). Nothing is reverted. Print a stop report that names the gate and its message (or the render error), `${QUICK_DIR}` and the commits left behind (`check evaluation-scope --quick "{quick_id}" --run {run}`). The report also says the task was not recorded in STATE.md. It does not offer `/gsd:quick resume <slug>` or `--run {run}`: a resumed run would skip the gate. Then end the run with the last call of Step 8, because this run does not reach Step 8. Skip every later step: after a stop at `plan:pre`, the rest of Step 5 and Step 6 too.
+
 ---
 
 **Step 6.25: Code review (auto)**
@@ -475,7 +526,7 @@ Skip this step entirely if `FULL_MODE` is false.
 
 **Capability gate:**
 ```bash
-gsd_run loop render-hooks execute:post --run {run} --raw
+gsd_run loop render-hooks execute:post --context quick-legacy --run {run} --raw
 ```
 
 The answer is `EXECUTE_POST_HOOKS_JSON`.
@@ -592,6 +643,7 @@ The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}`
 - `${QUICK_DIR}/${quick_id}-RESEARCH.md` (when `RESEARCH_MODE`)
 - `${QUICK_DIR}/${quick_id}-VERIFICATION.md` (when `VALIDATE_MODE`)
 - `${QUICK_DIR}/${quick_id}-deferred-items.md`
+- `${QUICK_DIR}/${quick_id}-TASK.json`, and `${QUICK_DIR}/${quick_id}-DESCRIPTION.md` if that exists (ADR-6178 D3)
 
 ```bash
 gsd_run query commit "docs(quick-{quick_id}): @run:{task_key}" --run {run} --files "@run:task_dir/{quick_id}-PLAN.md" "@run:task_dir/{quick_id}-SUMMARY.md" "@run:state_path" {other_files}

@@ -126,7 +126,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--full': { ...SWITCH('full'), implies: ['--discuss', '--research', '--validate'] },
       '--text': SWITCH('text'),
     },
-    steps: { task_text: null, task_dir_name: PHASE_RE, branch_name: null },
+    steps: { task_text: null, task_dir_name: PHASE_RE, branch_name: null, annotated_hooks: /^(true|false)$/ },
     project: 'required',
     command: 'quick',
   },
@@ -803,6 +803,9 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
     return name === undefined ? null : `${quickDirOf(ctx, record)}/${name}`;
   },
   phase_padded: paddedPhase,
+  // ADR-6178 D3: the resolved mode set of a quick run, in the form of `--quick-modes`.
+  quick_modes: (_ctx, record) => (record.workflow !== 'quick' ? null
+    : ['discuss', 'research', 'validate'].filter((mode) => record.values[mode] === true).join(',') || 'none'),
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
 });

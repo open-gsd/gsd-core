@@ -19,10 +19,13 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { hasLegacyQuickTaskRow, resolveQuickResume, splitQuickResumeArgs } = require('../gsd-core/bin/lib/quick-resume.cjs');
 const { hasQuickTaskRow, allocateIdsGivenUsed } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
+const { requireExited } = require('./helpers/process-seam.cjs');
+const { quickHookCallLines, startQuickRun, runFence } = require('./helpers/quick-render-calls.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
-const NO_FILES = Object.freeze({ has_plan: false, plan_runnable: false, has_summary: false, plan_file: null, summary_file: null, state_row: false });
+const NO_FILES = Object.freeze({ has_plan: false, plan_runnable: false, has_summary: false, plan_file: null, summary_file: null, state_row: false, has_task_file: false });
 const PINNED_MS = 1_700_000_000_000; // 2023-11-14T22:13:20Z
 
 function quickRoot(dir, ...ws) {
@@ -106,6 +109,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       plan_file: toPosixPath(path.join(taskDir, '260101-abc-PLAN.md')),
       summary_file: null,
       state_row: false,
+      has_task_file: false,
     });
     assert.deepEqual(snapshot(tmpDir), before, 'init.quick --resume must not write anything');
   });
@@ -172,6 +176,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       plan_file: toPosixPath(path.join(taskDir, 'PLAN.md')),
       summary_file: toPosixPath(path.join(taskDir, 'SUMMARY.md')),
       state_row: false,
+      has_task_file: false,
     });
   });
 
@@ -224,6 +229,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       plan_file: toPosixPath(path.join(taskDir, '001-PLAN.md')),
       summary_file: toPosixPath(path.join(taskDir, '001-SUMMARY.md')),
       state_row: true,
+      has_task_file: false,
     });
     assert.equal(okJson(initQuick(tmpDir, ['--resume', 'other'])).resume.state_row, false);
   });
@@ -266,8 +272,27 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       plan_file: toPosixPath(path.join(doneDir, '260101-abc-PLAN.md')),
       summary_file: toPosixPath(path.join(doneDir, '260101-abc-SUMMARY.md')),
       state_row: true,
+      has_task_file: false,
     });
     assert.deepEqual(open.resume, NO_FILES);
+  });
+
+  test('has_task_file reports whether the task directory holds the task\'s own <quick_id>-TASK.json (#6533)', () => {
+    const rows = [
+      ['none', '260101-abc-no-file', {}, false],
+      ['its own', '260101-abd-own-file', { '260101-abd-TASK.json': '{}' }, true],
+      ['unparsable, never read', '260101-abe-bad-file', { '260101-abe-TASK.json': 'not json' }, true],
+      ['another id\'s', '260101-abf-other-file', { '260101-abc-TASK.json': '{}' }, false],
+      ['a bare name', '260101-abg-bare-file', { 'TASK.json': '{}' }, false],
+      ['a legacy directory', '20260101-legacy-file', { '20260101-TASK.json': '{}' }, false],
+    ];
+    for (const [name, dir, files, expected] of rows) {
+      makeTask(tmpDir, dir, files);
+      const slug = dir.replace(/^\d+(?:-[0-9a-z]{3}(?=-))?-/, '');
+      assert.equal(okJson(initQuick(tmpDir, ['--resume', slug])).resume.has_task_file, expected, name);
+    }
+    fs.mkdirSync(path.join(makeTask(tmpDir, '260101-abh-dir-file'), '260101-abh-TASK.json'));
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'dir-file'])).resume.has_task_file, false, 'a directory of that name');
   });
 
   test('a legacy directory\'s state_row looks up the STATE.md row keyed by its date prefix and naming its directory', () => {
@@ -298,6 +323,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       plan_file: toPosixPath(path.join(doneDir, 'PLAN.md')),
       summary_file: null,
       state_row: true,
+      has_task_file: false,
     });
     assert.deepEqual(open.resume, NO_FILES);
     assert.deepEqual(shorter.resume, NO_FILES);
@@ -717,6 +743,26 @@ describe('#6530 the quick workflow\'s resume path', () => {
       }
     });
   });
+
+  for (const shell of ['bash', 'zsh']) {
+    test(`Step 4 (${shell}): a resumed run of a task that scheduled annotated hooks says they are not evaluated again (#6533)`, (t) => {
+      if (skipIfNoShell(t, shell)) return;
+      const call = quickHookCallLines().find((c) => c.text.includes('quick-tasks-task-json'));
+      // The whole fence in a shell of its own, so the note depends only on what that fence can read.
+      const say = (args, files) => {
+        const quickRun = startQuickRun(args);
+        t.after(quickRun.cleanup);
+        for (const f of files) fs.writeFileSync(path.join(quickRun.init.task_dir, f), '{}');
+        const r = requireExited(runFence(quickRun, call, { quickId: '260101-abc', interpreter: shell }), 'Step 4');
+        assert.equal(r.exitCode, 0, r.stderr);
+        return r.stdout.includes('does not evaluate its annotated hooks and gates again');
+      };
+      assert.equal(say('resume fix-login', ['260101-abc-TASK.json']), true, 'resumed, with the task file');
+      assert.equal(say('resume fix-login', []), false, 'resumed, with no task file');
+      assert.equal(say('resume fix-login', ['260101-abd-TASK.json']), false, 'resumed, with another task\'s file');
+      assert.equal(say('fix login', ['260101-abc-TASK.json']), false, 'a fresh run');
+    });
+  }
 });
 
 // `quick-tasks-append --quick-id` never writes a second row for a quick id that already has one,
