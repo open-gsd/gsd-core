@@ -13,7 +13,7 @@
 // refused. Node overflows a buffer on such a read when a pipe delivers more than 64 KiB in short reads
 // (nodejs/node#66341). Read the bytes, then call `.toString("utf8")`. A `…` in place of the argument is prose, not a
 // call. Not followed: a first argument that begins with anything else (a parameter, another name, a parenthesis), a
-// file call under another name, stream reads, and tests and docs.
+// name declared after a comma (`const a = 1, fd = 0`), a file call under another name, stream reads, and tests and docs.
 
 const espree = require('espree');
 
@@ -32,7 +32,7 @@ const CODE_ROOTS = [['bin', '.js'], ['hooks', '.js'], ['hooks', '.cjs'], ['hooks
 const LAUNCHERS = ['gsd-core/bin/gsd_exec', 'gsd-core/bin/gsd_run'];
 
 const FILE_READ = /\breadFile(?:Sync)?\s{0,20}\(/g;
-const STDIN_NAME = /\b(?:const|let|var)\s{1,20}([\w$]{1,80})\s{0,20}=\s{0,20}(?:0(?![\w.])|process\.stdin\.fd\b)/g;
+const STDIN_NAME = /\b(?:const|let|var)\s{1,20}([\w$]{1,80})(?:\s{0,20}:\s{0,20}[\w$]{1,80})?\s{0,20}=\s{0,20}(?:0(?![\w.])|process\.stdin\.fd\b)/g;
 
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 
