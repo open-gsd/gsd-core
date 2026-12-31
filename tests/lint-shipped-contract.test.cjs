@@ -805,23 +805,10 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
     assert.match(out, /prompt\nwarned$/);
   });
 
-  test('quick-batch resume: the item count comes from the resumed batch', skipUnless('bash'), () => {
-    const lines = span(wf('quick-batch/steps/resume-mode.md'), 'BATCH_ID=', 'ITEM_COUNT=');
-    const preamble = ['RESUME_BATCH_ID=b1', 'QB_RESUME_JSON=\'{"manifest":{"items":[1,2,3]}}\''];
-    assert.equal(run(lines, preamble, 'printf %s "$ITEM_COUNT"'), '3');
-  });
-
-  test('merge-wave: the merge manifest is a new file holding an empty worktree list', skipUnless('bash'), () => {
-    const lines = span(wf('quick-batch/steps/merge-wave.md'), 'MERGE_MANIFEST_PATH=', 'printf \'%s\' \'{"worktrees":[]}\'');
-    const out = run(lines, [], 'cat "$MERGE_MANIFEST_PATH"; rm -f "$MERGE_MANIFEST_PATH"');
-    const manifest = JSON.parse(out.split('\n').pop());
-    assert.deepEqual(Object.values(manifest), [[]]);
-    // The key the block wrote is one `worktree.cleanup-wave` takes entries from.
-    const { normalizeCleanupManifest } = require('../gsd-core/bin/lib/worktree-safety.cjs');
-    const entry = { worktree_path: '/w', branch: 'worktree-agent-a1', expected_base: 'abc1234' };
-    const [key] = Object.keys(manifest);
-    assert.equal(normalizeCleanupManifest({ [key]: [entry] }).entries.length, 1);
-  });
+  // #7888: resume-mode.md and merge-wave.md of quick-batch keep no such block. The batch that `quick-batch resume`
+  // returns is held by tests/quick-batch-modes.process.test.cjs, "the verbs of a run take the batch id from it", and
+  // the manifest that `quick-batch merge-manifest` writes and `worktree.cleanup-wave` takes by
+  // tests/gsd-quick-batch-workflow.test.cjs, "two items are merged, each with its own path, branch and base".
 });
 
 // ── #6055: the rules of the older scans ─────────────────────────────────────
