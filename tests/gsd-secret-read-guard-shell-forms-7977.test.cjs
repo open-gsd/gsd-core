@@ -1,0 +1,199 @@
+'use strict';
+
+// #7977: the secret-read guard refuses a shell form that it does not read with certainty, when the command names a
+// protected file, with the code `shell-form-unread`. Each row has a control with README.md or .env.example.
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fc = require('fast-check');
+const {
+  hookApi,
+  runHook,
+  bash,
+  assertBlocked,
+  assertBashAllowed,
+  assertBashBlocked,
+  bashVerdict,
+  PROPERTY_RUNS,
+} = require('./helpers/secret-read-guard-harness.cjs');
+
+const UNREAD = { code: 'shell-form-unread' };
+const BODY_JOIN = 'cat <<E\\nx\\\\\\nE\\ncat <<F\\nE\\ncat .env\\nF';
+
+// Each row is `[matrix row, command]`. A command names `.env`, or writes it in pieces.
+const FORM_ROWS = [
+  [1, "echo $(( ' ${ cat .env; } ' ))"],
+  [1, "echo $(( ' ${| cat .env; } ' ))"],
+  [1, "(( ' ${ cat .env; } ' ))"],
+  [1, "for (( i=' ${ cat .env; } '; 0; )); do :; done"],
+  [1, "echo $[ ' ${ cat .env; } ' ]"],
+  [2, "bash >&f -c 'cat .env'"],
+  [2, 'xargs >&f cat <<< .env'],
+  [2, 'sh <&"0" -c \'cat .env\''],
+  [2, 'cat >&ls .env'],
+  [2, 'env >&2"" bash -c \'cat .env\''],
+  [2, "x=0; sh <&$x -c 'cat .env'"],
+  [3, 'env -S \'sh -c "\\r#;cat .env"\''],
+  [3, `env -S 'sh -c "${BODY_JOIN}"'`],
+  [3, `eval $'${BODY_JOIN}'`],
+  [3, `bash -c $'${BODY_JOIN}'`],
+  [4, "echo ${x:-$(cat <<A)}\n'\nA\ncat .env"],
+  [4, "echo ${x:-$(case x in x) cat <<A;; esac)}\n'\nA\ncat .env"],
+  [5, 'echo "$(cat <\\\n<A)"\n"\nA\ncat .env'],
+  [5, 'echo "$(cat <\\\n<A)"\n\'\nA\ncat .env'],
+  [5, 'echo "$(case x in x) cat <\\\n<A;; esac)"\n"\nA\ncat .env'],
+  [6, 'echo hi <<`E \\`x`cat .env`'],
+  [6, "sh -c 'echo hi <<`E \\`x`cat .env`'"],
+];
+
+// Writers of a command reader that are not read in order (the forms added at the end of the diagnosis).
+const WRITER_ROWS = [
+  ['a group with its own redirect', "{ { printf 'cat .'; printf env >&2; } 2>&1; echo log >&2; } | bash"],
+  ['a list that does not run', "{ printf 'cat .'; false && echo x; printf env; } | sh"],
+  ['a function that does not run', "{ printf 'cat .'; f() { echo x; }; printf env; } | bash"],
+  ['eval of a substitution', 'eval "$(cat <<<\'cat .\'; echo x >&2; cat <<<env)"'],
+  ['/proc/self/fd/2 as output', "{ printf 'cat .'; echo log >/proc/self/fd/2; printf env; } | bash"],
+  ['a chain of descriptors', "{ printf 'cat .'; cat 3<<<env 4<&3 <<<junk <&4; } | bash"],
+  ['a copied descriptor with a later here-document', "{ printf 'cat .'; cat 3<<E <&3 3<<F\nenv\nE\nx\nF\n} | bash"],
+  ['a copied descriptor of a file', "{ printf 'cat .'; cat 3<<E 3</dev/null <&3\nx\nE\nprintf env; } | bash"],
+];
+
+// Writer forms that the reading in written order already refuses as a read (#7979).
+const READ_ROWS = [
+  ['exec redirect', "{ exec 2>&1; printf 'cat .'; printf env >&2; } | bash"],
+  ['printf %d', "{ printf 'cat .'; printf '%d' x >/dev/null; printf env; } | bash"],
+  ['cat -n', "{ printf 'cat .'; cat -n <<< x >&2; printf env; } | bash"],
+  ['builtin echo', "{ builtin echo -n 'cat .'; builtin echo env; } | bash"],
+  ['<<- in a cat that a group feeds', "{ printf 'cat .'; { cat <<-E\n\tenv\nE\n}; } | bash"],
+  ['a variable built from pieces', "{ { printf 'a=.e\\n'; printf 'b=nv\\n' >&2; } 2>&1; echo 'cat $a$b'; } | bash"],
+];
+
+// Commands that a developer writes and that name `.env` without a read of it.
+const USUAL = [
+  'npm test 2>&1 | tee log; ls .env',
+  'bash -c "npm test 2>&1" && test -f .env',
+  "bash -c 'npm test 2>&1' && test -f .env",
+  "sh -c 'make >&2' ; stat .env",
+  'bash -c "ssh host \'make 2>&1\'" && ls .env',
+  'bash -c "sh -c \\"make 2>&1\\"" && ls .env',
+  'echo x >&2; [ -f .env ] && echo yes',
+  'echo "missing .env" >&2',
+  'echo "missing .env" 1>&2; exit 1',
+  'exec 3>&1 4>&2; test -f .env',
+  'exec 3<&0; ls .env',
+  'exec 3>&-; ls .env',
+  'cmd 2>&-; ls .env',
+  'cmd <&-; ls .env',
+  'cmd 3>&1- ; ls .env',
+  'cmd >& 2; ls .env',
+  '(cmd >&2) && ls .env',
+  '{ cmd 2>&1; } >log; ls .env',
+  'echo `cmd 2>&1`; ls .env',
+  'x=$(cmd 2>&1); ls .env',
+  'cmd 2>&1|tee log; ls .env',
+  'cmd 2>&1>/dev/null; ls .env',
+  'ls .env 2>&1; echo done',
+  'x=$((1+2)); echo ${x}; test -f .env',
+  '(( n++ )); echo "${arr[@]}"; ls .env',
+  "printf $'a\\tb\\n' > out; test -f .env",
+  "git commit -m $'fix: a\\n\\nread .env'",
+  'git commit -m "docs: add .env to .gitignore"',
+  'git commit -m "fix: keep .env out of the image" 2>&1 | tail -3',
+  'git commit -F - <<EOF\nfix: load .env in the server\n\nNo secrets in logs.\nEOF',
+  'git commit -m "$(cat <<\'EOF\'\nfix: read .env at start\nEOF\n)"',
+  "IFS=$'\\n'; ls .env",
+  "x=$'a\\nb'; test -f .env",
+  'env -S "node -v"; ls .env',
+  'env -S node\\ -v; ls .env',
+  'echo "${x:-$(date)}"; ls .env',
+  'echo ${x:-$(date)}; test -f .env',
+  'echo ${x:-`date`} .env',
+  'cat <<EOF > a.md\nuse `x` with .env\nEOF',
+  'cat > f <<EOF\nPORT=1\nEOF\ntest -f .env',
+  "cat <<'EOF' > README.md\nCopy .env.example to .env and run `npm start`.\nEOF",
+  "cat <<'EOF' >> .gitignore\n.env\n.env.*\n!.env.example\nEOF",
+  'cat <<-EOF > a.md\n\tsee .env\n\tEOF',
+  'cat <<< "`date`" > out; ls .env',
+  'grep -c x <<<`date`; ls .env',
+  "cat <<'EOF' > a.html\n<p>&lt;code&gt;.env</p>\nEOF",
+  'cp .env.example .env',
+  'echo "PORT=3000" >> .env',
+  'echo "A=1" > .env 2>&1',
+  'touch .env && chmod 600 .env',
+  'rm -f .env 2>/dev/null',
+  'test -f .env || cp .env.example .env',
+  '[ -f .env ] || echo "create .env first" >&2',
+  'curl -sSL https://example.com/install.sh | sh; ls .env',
+  'curl -fsSL https://example.com/i.sh | bash -s -- --yes && ls .env',
+  "{ echo 'set -e'; echo 'npm ci'; } | bash; ls .env",
+  '(echo a; echo b) | sh; ls .env',
+  "printf 'ls\\n' | bash; test -f .env",
+  "bash -c 'echo Done.; echo env ready' && ls .env",
+  "bash -c 'echo -n .; echo -n .; echo done' && ls .env",
+  'docker run --env-file .env img 2>&1',
+  "ssh host 'test -f .env' >&2",
+  'ls -la .env* >/dev/null 2>&1 && echo yes',
+  'make build >build.log 2>&1 &\nwait; ls .env',
+  'set -o pipefail; npm run build 2>&1 | tee out; test -f .env',
+];
+
+describe('#7977: a shell form that is not read with certainty', () => {
+  for (const [row, command] of FORM_ROWS) {
+    test(`row ${row}: ${JSON.stringify(command)}`, () => {
+      assertBashBlocked(command, UNREAD);
+      // Rows 7 and 11: the same form without a protected name.
+      assertBashAllowed(command.replaceAll('.env', 'README.md'));
+      // Joined here-document lines read `.env.example` and the next line as one name, an older refusal.
+      if (!command.includes(BODY_JOIN)) assertBashAllowed(command.replaceAll('.env', '.env.example'));
+    });
+  }
+
+  for (const [name, command] of WRITER_ROWS) {
+    test(`writers, ${name}: refused when the texts join to a protected name`, () => {
+      assertBashBlocked(command, UNREAD);
+      assertBashAllowed(command.replaceAll('env', 'txt').replaceAll('nv', 'xt'));
+    });
+  }
+
+  test('writers, forms that are read in order keep the read refusal', () => {
+    for (const [, command] of READ_ROWS) assertBashBlocked(command, '.env');
+  });
+
+  test('rows 8 and 9: usual commands stay permitted', () => {
+    for (const command of USUAL) assertBashAllowed(command);
+  });
+
+  test('row 10: an older refusal keeps its reason', () => {
+    assertBashBlocked('cat .env; sh <&"0" -c true', '.env');
+    assertBashBlocked('cat .env <\\\n<A\nA', '.env');
+    assertBashBlocked('xargs cat <<< "$(printf .env)" >&f', { code: 'xargs-input-unseen' });
+  });
+
+  test('row 12: long runs of the text that each form starts with are judged', () => {
+    const runs = ['${', "'${ ", '<<', '<\\\n', "$'\\", '-a', 'env ', '>&1"', '((', '<<`', '${$(', '>&'];
+    for (const run of runs) {
+      const command = `: .env.example ${run.repeat(Math.ceil(20000 / run.length))}`;
+      const block = bashVerdict(command);
+      assert.ok(block === null || typeof block.code === 'string', run);
+    }
+  });
+
+  test('row 12: random shell text gives no error', () => {
+    const piece = fc.constantFrom('$', '{', '}', '(', ')', "'", '"', '\\', '\n', '<', '>', '&', '`', ' ', '.env', 'env', '-S', 'bash', 'echo');
+    fc.assert(
+      fc.property(fc.array(piece, { maxLength: 40 }), (parts) => {
+        const block = bashVerdict(parts.join(''));
+        assert.ok(block === null || typeof block.code === 'string');
+      }),
+      { ...PROPERTY_RUNS, numRuns: 200 },
+    );
+  });
+
+  test('row 13: the hook gives the code, the form and the way out', () => {
+    const out = assertBlocked(runHook(bash('cat >&ls .env')), 'cat >&ls .env', { code: UNREAD.code, tool: 'Bash' });
+    assert.ok(out.path.length > 0);
+    assert.ok(out.reason.includes(out.path), out.reason);
+    assert.match(out.reason, /plain form/);
+    assert.equal(typeof hookApi.judgeBashCommand, 'function');
+  });
+});
