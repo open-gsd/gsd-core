@@ -51,7 +51,7 @@ import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
 import {
-  checkoutRepository, commitIsAncestor, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
+  checkoutRepository, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
   subReposProblem,
 } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
@@ -1360,6 +1360,17 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
 }
 
 /**
+ * Whether `present` descends from `expected`, asked of the repository that `headCommit` reads, which gave the recorded
+ * commit. Null when git gives neither yes nor no.
+ */
+function descends(ctx: ProjectContext, expected: string, present: string): boolean | null {
+  if (!isSafeRefArgument(present)) return null;
+  const answer = checkoutRepository(ctx).git(['merge-base', '--is-ancestor', expected, present]);
+  if (answer.error || answer.signal) return null;
+  return answer.exitCode === 0 ? true : answer.exitCode === 1 ? false : null;
+}
+
+/**
  * Why resume refuses the present HEAD, or null when it accepts it: HEAD is `head_revision ?? base_revision` or
  * descends from it (ADR-1239, amendment of 2026-11-24). An answer of git that is neither yes nor no refuses.
  */
@@ -1379,7 +1390,7 @@ function headRefusal(
   const state = present === '' || present === 'HEAD' ? headCommit(ctx) : null;
   // The release recorded the text `HEAD` in a repository without a commit; while there is none, nothing has changed.
   if (expected === 'HEAD' && !(base !== null && COMMIT_ID_RE.test(base)) && state === 'no-commit') return null;
-  const ancestor = full && present !== '' ? commitIsAncestor(ctx, expected, present) : null;
+  const ancestor = full && present !== '' ? descends(ctx, expected, present) : null;
   if (ancestor === true) return null;
   const workstream = process.env.GSD_WORKSTREAM?.trim();
   const scope = workstream ? ` --ws ${printableArg(workstream)}` : '';
