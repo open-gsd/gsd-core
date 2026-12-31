@@ -52,6 +52,7 @@ import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
 import {
   checkoutRepository, commitIsAncestor, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
+  subReposProblem,
 } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import io = require('./io.cjs');
@@ -628,6 +629,8 @@ function createBatch(
     const modes = validateBatchModes(options.batchOptions['modes']);
     if (!modes.ok) return modes;
   }
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
 
   const clock = options.clock ?? realClock;
   try {
@@ -1161,6 +1164,8 @@ function updateBatchItems(
   options: { clock?: Clock; headRevision?: string } = {},
 ): Result<{ manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'updateBatchItems');
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ manifest: QuickBatchManifest }> => {
@@ -1278,12 +1283,23 @@ function thrownText(err: unknown): string {
 }
 
 /**
+ * The refusal of a `planning.sub_repos` list that cannot be read, or null. The checkout of a batch depends on the whole
+ * list, so each write of a batch asks here before it touches the store.
+ */
+function subReposRefusal(ctx: ProjectContext): { ok: false; reason: string } | null {
+  const problem = subReposProblem(ctx);
+  return problem === null ? null : { ok: false, reason: `planning.sub_repos cannot be read: ${printableArg(problem)}` };
+}
+
+/**
  * The commit id that `revision` names in the project, or null when git gives none. A name is read in the project folder;
  * a full commit id can also be a commit of a `planning.sub_repos` folder, as resume reads it (`commitIsAncestor`).
+ * With a list that cannot be read the name comes back as it is: the write that takes it is refused for the list.
  */
 function commitId(ctx: ProjectContext, revision: string): string | null {
   requireProjectContext(ctx, 'commitId');
   if (!isSafeRefArgument(revision)) return null;
+  if (subReposProblem(ctx) !== null) return revision;
   const checkout = checkoutRepository(ctx);
   for (const repo of COMMIT_ID_RE.test(revision) ? [checkout, ...commitRepositories(ctx)] : [checkout]) {
     const found = repo.git(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`]);
@@ -1428,6 +1444,8 @@ function resumeBatch(
   options: { clock?: Clock; currentBaseRevision?: string } = {},
 ): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'resumeBatch');
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
@@ -1601,6 +1619,7 @@ export = {
   },
   computeWaves,
   commitId,
+  subReposRefusal,
   shownValue,
   resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) => {
     requireProjectContext(ctx, 'resumeBatch');

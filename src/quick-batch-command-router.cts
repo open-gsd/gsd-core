@@ -44,7 +44,7 @@ import nodeFs = require('node:fs');
 import nodePath from 'node:path';
 import nodeOs from 'node:os';
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
-import { headCommit, subReposProblem } from './gate-evaluation-scope.cjs';
+import { headCommit } from './gate-evaluation-scope.cjs';
 import { realClock } from './clock.cjs';
 // #5118: the writer set is owned by src/verification.cts.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -236,13 +236,6 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
     }));
   }
 
-  /** Refuses the call when `planning.sub_repos` cannot be read: the checkout of a batch depends on the whole list. */
-  function unreadableSubRepos(): boolean {
-    const problem = subReposProblem(ctx as never);
-    if (problem !== null) emit({ ok: false, reason: `planning.sub_repos cannot be read: ${printableArg(problem)}` });
-    return problem !== null;
-  }
-
   /** The HEAD of the checkout of the batch, or undefined when it has none or git cannot say. */
   function presentHead(): string | undefined {
     const head = headCommit(ctx as never);
@@ -333,7 +326,6 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
       // `quick-batch create --file <path> [--base-revision <sha>] [--options <json>]`, or `create --run <id>`
       create: () => {
         const flags = read('create');
-        if (unreadableSubRepos()) return;
         const filePath = given(flags['file']);
         if (run && filePath === undefined) {
           createFromRun(run);
@@ -374,7 +366,6 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
       // checkout (#7888); `--updates` defaults to `[]` when only a head revision is recorded.
       update: () => {
         const flags = read('update');
-        if (unreadableSubRepos()) return;
         const batchId = batchOf(flags['batch']);
         // '' is a --head-revision given without a revision (bare, or before a flag).
         const headRaw = given(flags['head-revision']);
@@ -385,7 +376,12 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
         if (!batchId || twoHeads || (headRaw !== undefined && !headRaw) || (file !== undefined && given(flags['updates']) !== undefined)) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]', ERROR_REASON.USAGE);
         }
-        if (recordHead && !headRevision) return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
+        if (recordHead && !headRevision) {
+          // git reports no HEAD when `planning.sub_repos` cannot be read, so that is the reason to give.
+          const unreadable = quickBatch.subReposRefusal(ctx as never);
+          if (unreadable !== null) return emit(unreadable);
+          return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
+        }
         if (headRaw) {
           const id = resolveRevision(ctx, headRaw);
           if (id === null) return refuseRevision('--head-revision', headRaw);
@@ -412,7 +408,6 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
       // `quick-batch resume --batch <id> [--current-base-revision <sha>]`
       resume: () => {
         const flags = read('resume');
-        if (unreadableSubRepos()) return;
         const batchId = given(flags['batch']) ?? fromRun('resume') ?? fromRun('batch_id');
         if (!batchId) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch resume --batch <id> [--current-base-revision <sha>]', ERROR_REASON.USAGE);
