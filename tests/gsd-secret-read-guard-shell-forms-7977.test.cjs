@@ -294,7 +294,7 @@ const USUAL = [
   "git commit -m 'docs: explain `cat <<EOF` for .env'",
   "git commit -m 'fix: stop >&file from hiding .env'",
   "gh pr create --body 'Runs `cmd >& /dev/null` before .env is made'",
-  "echo '<a href=\"?x=1>&y=2\">'; ls .env",
+  "ls .env; echo '<a href=\"?x=1>&y=2\">'",
   "cat > t.go <<'EOF'\nx := a<&b // .env\nEOF",
   // Quotes after a descriptor.
   "echo \"it's\" >&2; echo \"don't\" >&2; ls .env",
