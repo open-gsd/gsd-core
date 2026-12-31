@@ -910,6 +910,10 @@ function cmdQuickTasksTaskJson(
     coreError('quick-tasks-task-json: --quick-id and --quick-modes conflict with --run, which holds the task', ERROR_REASON.FLAG_CONFLICT);
     return;
   }
+  if (!run && (typeof options.quickId !== 'string' || typeof options.quickModes !== 'string')) {
+    coreError('quick-tasks-task-json requires --run <id>, or --quick-id <id> and --quick-modes <set>', ERROR_REASON.USAGE);
+    return;
+  }
   let quickId = options.quickId as string;
   let modes = options.quickModes as string;
   let scheduled = 0;

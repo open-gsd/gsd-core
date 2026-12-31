@@ -142,8 +142,8 @@ Before you route, print the folder, the plan description (plain text only, from 
 
 - `unplanned` (no plan): if `values.resume` is set, print `Quick task ${slug} has no plan yet; start it again with /gsd:quick`, run the last call of Step 8 and stop. Else this run continues after it made the folder: go on with Step 2.5.
 - `unrunnable` (no summary, and `${quick_id}-PLAN.md` is missing, empty or holds no task: an interrupted plan write, or an older bare `PLAN.md`): print `Quick task ${slug}: ${quick_id}-PLAN.md is missing, empty or has no task; repair or recreate it, or start the task again with /gsd:quick`, run the last call of Step 8 and stop.
-- `execute` (a runnable plan, no summary): run Steps 2.5 and 3 as usual, skip the discussion, research, Step 5 and plan-checker sections, and continue from Step 5.55 (the dispatch gate) on.
-- `record` (a summary, no STATE.md row): the executor already ran. Run Steps 2.5 and 3 as usual (the task branch and the folder), skip to Step 7, append without `--status`, then run Step 8.
+- `execute` (a runnable plan, no summary): run Steps 2.5, 3 and 4 as usual, skip the discussion, research, Step 5 and plan-checker sections, and continue from Step 5.55 (the dispatch gate) on.
+- `record` (a summary, no STATE.md row): the executor already ran. Run Steps 2.5, 3 and 4 as usual (the task branch and the folder), skip to Step 7, append without `--status`, then run Step 8.
 - `done` (a summary and a STATE.md row): print `Quick task ${slug} is already complete.`, run the last call of Step 8 and stop.
 
 On resume `--discuss` and `--research` do nothing (their stages come before the plan). `--validate` and `--full` verify and review a task this run executes.
@@ -563,7 +563,7 @@ If `section_manifest` is `null` or `"quick-verification"` is in its `included` l
 
 **Step 7: Update STATE.md**
 
-Update STATE.md with quick task completion record. A resumed run gets here only after Steps 2.5 and 3 (#6530), so the row and the Step 8 commit land on the task branch.
+Update STATE.md with quick task completion record. A resumed run gets here only after Steps 2.5, 3 and 4 (#6530), so the row and the Step 8 commit land on the task branch.
 
 **7a. Check if "Quick Tasks Completed" section exists:**
 
