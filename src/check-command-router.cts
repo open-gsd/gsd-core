@@ -263,7 +263,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: Rou
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, dispatch-gate, evaluation-scope,gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

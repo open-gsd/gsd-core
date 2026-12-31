@@ -322,9 +322,16 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     ...RUN,
     positionals: 1,
     freePositionals: true,
-    valueFlags: ['directory', 'quick-id', 'slug', 'status', 'task'],
+    valueFlags: ['directory', 'quick-id', 'require-branch', 'slug', 'status', 'task'],
   },
   'quick-tasks-migrate': { ...RUN, positionals: 1 },
+  // #7888: the text comes from the run.
+  'quick-tasks-log': { ...RUN, positionals: 1 },
+  'check.dispatch-gate': noWord({ ...RUN, valueFlags: ['phase'], booleanFlags: ['single-agent'], listFlags: ['commit-paths'] }),
+  // #7888: a branch name, or a commit message, is the one word after the verb.
+  'git.work-branch': { ...RUN, positionals: 3, interleavedPositionals: true },
+  'git.commit-changes': { ...RUN, positionals: 3, interleavedPositionals: true },
+  'git.commit-plan': { ...RUN, positionals: 3, interleavedPositionals: true, valueFlags: ['plan', 'also'], repeatableFlags: ['also'] },
   'normalize-test-command': { ...RUN, positionals: 2 },
   'resolve-package-manager': { ...RUN, positionals: 2 },
 
@@ -641,7 +648,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     blankIsMissingFlags: ['resume'],
     booleanFlags: ['discuss', 'research', 'validate', 'full'],
   },
-  'init.quick-batch': { ...RUN, positionals: 2, booleanFlags: ['research', 'validate'] },
+  'init.quick-batch': { ...RUN, positionals: 2, booleanFlags: ['research', 'validate'], valueFlags: ['resume'], eqFlags: ['resume'] },
   'init.ingest-docs': { ...RUN, positionals: 2 },
   'init.resume': { ...RUN, positionals: 2 },
   'init.milestone-op': { ...RUN, positionals: 2 },
@@ -923,6 +930,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     booleanFlags: ['mutating'],
     ...valueIfGiven(['isolation']),
   }),
+  'quick-batch.item': noWord({ ...RUN, valueFlags: ['batch', 'quick-id'] }),
+  'quick-batch.merge-manifest': noWord({ ...RUN, valueFlags: ['batch', 'eligible'] }),
   'quick-batch.merge-eligible': noWord({ ...RUN, valueFlags: ['wave-order', 'ready'] }),
   'quick-batch.spawn-plan': noWord({
     ...RUN,

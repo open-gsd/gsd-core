@@ -480,6 +480,20 @@
       ]
     },
     {
+      "verb": "check.dispatch-gate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "commit-paths": "list",
+        "phase": "value",
+        "single-agent": "boolean"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.evaluation-scope",
       "aliases": [],
       "positionals": 2,
@@ -1603,6 +1617,39 @@
       ]
     },
     {
+      "verb": "git.commit-changes",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "git.commit-plan",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "also": "repeatable",
+        "plan": "value"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "git.work-branch",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "graphify.build",
       "aliases": [],
       "positionals": 3,
@@ -2081,11 +2128,15 @@
       "positionals": 2,
       "flags": {
         "research": "boolean",
+        "resume": "value",
         "validate": "boolean"
       },
       "required": [],
       "needs": [],
-      "workstreamScoped": true
+      "workstreamScoped": true,
+      "eq": [
+        "resume"
+      ]
     },
     {
       "verb": "init.remove-workspace",
@@ -3297,6 +3348,19 @@
       ]
     },
     {
+      "verb": "quick-batch.item",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "quick-id": "value"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "quick-batch.merge-eligible",
       "aliases": [],
       "positionals": 2,
@@ -3318,6 +3382,19 @@
       "ignored": [
         "json"
       ]
+    },
+    {
+      "verb": "quick-batch.merge-manifest",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "eligible": "value"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "quick-batch.merge-routing",
@@ -3494,6 +3571,7 @@
       "flags": {
         "directory": "value",
         "quick-id": "value",
+        "require-branch": "value",
         "slug": "value",
         "status": "value",
         "task": "value"
@@ -3507,6 +3585,15 @@
       ],
       "workstreamScoped": true,
       "freePositionals": true
+    },
+    {
+      "verb": "quick-tasks-log",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false
     },
     {
       "verb": "quick-tasks-migrate",

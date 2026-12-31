@@ -41,6 +41,10 @@ import projection = require('./command-arg-projection.cjs');
 import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import nodeFs = require('node:fs');
+import nodePath from 'node:path';
+import nodeOs from 'node:os';
+import { execGit, platformWriteSync } from './shell-command-projection.cjs';
+import { realClock } from './clock.cjs';
 // #5118: the writer set is owned by src/verification.cts.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
@@ -75,11 +79,37 @@ interface QuickBatchDispatchModule {
   filterAlreadyExecuted(eligibleIds: string[], executedIds: string[]): unknown;
 }
 
+/** A run record as this router reads it, and the writer of its step values. */
+interface RunInput {
+  values: Record<string, unknown>;
+  steps: Record<string, string>;
+  store(key: string, value: string): void;
+}
+
+interface Failed {
+  reason?: string;
+  code?: string;
+  field?: string;
+  modes?: string[];
+  places?: string[];
+}
+
+interface LoadedManifest {
+  items: Array<{
+    quick_id: string;
+    dispatched_worktree: string | null;
+    dispatched_branch: string | null;
+    dispatched_base: string | null;
+  }>;
+}
+
 interface RouteQuickBatchCommandOptions {
   args: string[];
   cwd: string;
   raw: boolean;
-  error: (message: string, reason?: string) => void;
+  error: (message: string, reason?: string, extra?: Record<string, unknown>) => void;
+  /** The record of `--run <id>`, when the call gave one (#7888). */
+  run?: RunInput;
   _quickBatch?: QuickBatchModule;
   _quickBatchDispatch?: QuickBatchDispatchModule;
   /** Test seam: replaces the default read of the process's standard input. */
@@ -113,7 +143,54 @@ function parseJsonArg<T>(raw: string | undefined, label: string): { ok: true; va
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, ctx }: RouteQuickBatchCommandOptions): void {
+/** A failed result of src/quick-batch.cts goes out with its typed reason and its fields; without one it is `usage`. */
+function refuse(error: RouteQuickBatchCommandOptions['error'], failure: Failed): void {
+  const extra = Object.fromEntries(
+    (['field', 'modes', 'places'] as const).filter((key) => failure[key] !== undefined).map((key) => [key, failure[key]]),
+  );
+  if (failure.code === undefined) error(failure.reason ?? 'quick-batch command failed', ERROR_REASON.USAGE);
+  else error(failure.reason ?? failure.code, failure.code, extra);
+}
+
+/** `quick-batch merge-manifest`: the cleanup manifest of one merge wave, and the items that have no worktree record. */
+function mergeManifest(
+  ctx: unknown,
+  manifest: LoadedManifest,
+  eligible: string[],
+  dispatch: QuickBatchDispatchModule,
+): { manifest_path: string; missing: string[] } {
+  const worktrees: unknown[] = [];
+  const missing: string[] = [];
+  for (const quickId of eligible) {
+    const item = manifest.items.find((it) => it.quick_id === quickId);
+    const described = quickBatch.describeItem(ctx as never, manifest as never, quickId) as { ok: boolean; value?: { item_dir: string } };
+    let planContent: string | null = null;
+    if (described.ok && described.value) {
+      try {
+        planContent = nodeFs.readFileSync(nodePath.join(described.value.item_dir, `${quickId}-PLAN.md`), 'utf8');
+      } catch {
+        planContent = null;
+      }
+    }
+    if (!item?.dispatched_worktree || !item.dispatched_branch || !item.dispatched_base || planContent === null) {
+      missing.push(quickId);
+      continue;
+    }
+    worktrees.push(dispatch.buildCleanupManifestEntry({
+      agentId: `agent-${quickId}`,
+      worktreePath: item.dispatched_worktree,
+      branch: item.dispatched_branch,
+      expectedBase: item.dispatched_base,
+      allowedBases: [item.dispatched_base],
+      planContent,
+    }));
+  }
+  const file = nodePath.join(nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'gsd-qb-merge.')), 'manifest.json');
+  platformWriteSync(file, `${JSON.stringify({ worktrees })}\n`);
+  return { manifest_path: file, missing };
+}
+
+function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, ctx, run }: RouteQuickBatchCommandOptions): void {
   const qb: QuickBatchModule = _quickBatch ?? (quickBatch as unknown as QuickBatchModule);
   const dispatch: QuickBatchDispatchModule = _quickBatchDispatch ?? (quickBatchDispatch as unknown as QuickBatchDispatchModule);
 
@@ -123,15 +200,57 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
   /** Forward a `Result<T>` from either module straight to output()/error(). */
   function emit(result: unknown): void {
     if (result && typeof result === 'object' && 'ok' in result) {
-      const r = result as { ok: boolean; reason?: string; value?: unknown };
+      const r = result as Failed & { ok: boolean; value?: unknown };
       if (!r.ok) {
-        error(r.reason ?? 'quick-batch command failed', ERROR_REASON.USAGE);
+        refuse(error, r);
         return;
       }
       output(r.value, raw);
       return;
     }
     output(result, raw);
+  }
+
+  /** A value the call did not give, from its run (#7888). */
+  const fromRun = (key: string): string | undefined => (run ? given(run.steps[key]) ?? given(run.values[key]) : undefined);
+  /** The batch of a call: `--batch`, else the batch the run made, else the one it resumes. */
+  const batchOf = (flag: unknown): string | undefined => given(flag) ?? fromRun('batch_id') ?? fromRun('resume');
+
+  /** Load the batch of a call where it is, and run `fn` in that scope; a failure is refused. */
+  function withBatch(batchId: string, fn: (manifest: LoadedManifest) => unknown): void {
+    emit(quickBatch.inBatchScope(ctx as never, batchId, () => {
+      const loaded = qb.loadBatch(ctx, batchId) as Failed & { ok: boolean; value?: LoadedManifest };
+      return loaded.ok ? fn(loaded.value as LoadedManifest) : loaded;
+    }));
+  }
+
+  /** `quick-batch create --run`: the tasks and modes of the run. A second call gives the batch of the first. */
+  function createFromRun(current: RunInput): void {
+    const made = current.steps['batch_id'];
+    if (made !== undefined) {
+      withBatch(made, (manifest) => ({ ok: true, value: { batch_id: made, batchId: made, manifest } }));
+      return;
+    }
+    const file = given(current.values['file']);
+    const parsed = (file !== undefined
+      ? qb.parseTaskListFromFile(ctx, file)
+      : qb.parseTaskList(given(current.values['tasks']) ?? '')) as Failed & { ok: boolean; value?: Array<{ description: string }> };
+    if (!parsed.ok) {
+      refuse(error, parsed);
+      return;
+    }
+    const head = execGit(['rev-parse', 'HEAD'], { cwd });
+    const modes = quickBatch.QUICK_BATCH_MODES.filter((mode) => current.values[mode] === true);
+    const created = qb.createBatch(ctx, (parsed.value ?? []).map((it) => ({ description: it.description })), {
+      baseRevision: head.exitCode === 0 ? head.stdout : undefined,
+      batchOptions: { modes },
+    }) as Failed & { ok: boolean; value?: { batchId: string } };
+    if (!created.ok || !created.value) {
+      refuse(error, created);
+      return;
+    }
+    current.store('batch_id', created.value.batchId);
+    output({ batch_id: created.value.batchId, ...created.value }, raw);
   }
 
   routeHubCommandFamily({
@@ -150,12 +269,39 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       'merge-routing',
       'cleanup-entry',
       'parse-args',
+      'item',
+      'merge-manifest',
     ],
     handlers: {
-      // `quick-batch create --file <path> [--base-revision <sha>] [--options <json>]`
+      // `quick-batch item --batch <id>|--run <id> --quick-id <id>`
+      item: () => {
+        const flags = read('item');
+        const batchId = batchOf(flags['batch']);
+        const quickId = given(flags['quick-id']);
+        if (!batchId || !quickId) {
+          return makeInvalidArgs('--batch/--quick-id', 'Usage: gsd-tools quick-batch item (--batch <id> | --run <id>) --quick-id <id>', ERROR_REASON.USAGE);
+        }
+        withBatch(batchId, (manifest) => quickBatch.describeItem(ctx as never, manifest as never, quickId));
+      },
+      // `quick-batch merge-manifest --batch <id>|--run <id> --eligible <json-array>`
+      'merge-manifest': () => {
+        const flags = read('merge-manifest');
+        const batchId = batchOf(flags['batch']);
+        const eligible = parseJsonArg<string[]>(given(flags['eligible']), '--eligible');
+        if (!eligible.ok) return makeInvalidArgs('--eligible', eligible.reason, ERROR_REASON.USAGE);
+        if (!batchId || !Array.isArray(eligible.value)) {
+          return makeInvalidArgs('--batch/--eligible', 'Usage: gsd-tools quick-batch merge-manifest (--batch <id> | --run <id>) --eligible <json-array>', ERROR_REASON.USAGE);
+        }
+        withBatch(batchId, (manifest) => ({ ok: true, value: mergeManifest(ctx, manifest, eligible.value, dispatch) }));
+      },
+      // `quick-batch create --file <path> [--base-revision <sha>] [--options <json>]`, or `create --run <id>`
       create: () => {
         const flags = read('create');
         const filePath = given(flags['file']);
+        if (run && filePath === undefined) {
+          createFromRun(run);
+          return;
+        }
         if (!filePath) {
           return makeInvalidArgs('--file', 'Usage: gsd-tools quick-batch create --file <path> [--base-revision <sha>] [--options <json>]', ERROR_REASON.USAGE);
         }
@@ -180,14 +326,15 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           batchOptions = optResult.value;
         }
         const items = (parsed.value ?? []).map((it) => ({ description: it.description }));
-        emit(qb.createBatch(ctx, items, { baseRevision, batchOptions }));
+        const created = qb.createBatch(ctx, items, { baseRevision, batchOptions }) as { ok?: boolean; value?: { batchId?: string } };
+        emit(created.ok && created.value ? { ok: true, value: { batch_id: created.value.batchId, ...created.value } } : created);
       },
       // `quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]`
       // `--head-revision` records the HEAD the batch itself left behind (#6203);
       // `--updates` defaults to `[]` when only a head revision is recorded.
       update: () => {
         const flags = read('update');
-        const batchId = given(flags['batch']);
+        const batchId = batchOf(flags['batch']);
         // '' is a --head-revision given without a revision (bare, or before a flag).
         const headRaw = given(flags['head-revision']);
         const headRevision = headRaw || undefined;
@@ -208,7 +355,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       // `quick-batch resume --batch <id> [--current-base-revision <sha>]`
       resume: () => {
         const flags = read('resume');
-        const batchId = given(flags['batch']);
+        const batchId = given(flags['batch']) ?? fromRun('resume') ?? fromRun('batch_id');
         if (!batchId) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch resume --batch <id> [--current-base-revision <sha>]', ERROR_REASON.USAGE);
         }
@@ -218,11 +365,27 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       // `quick-batch complete --batch <id> --quick-id <id> --description <t> --date <d> --commit <sha> [--directory <dir>]`
       complete: () => {
         const flags = read('complete');
-        const batchId = given(flags['batch']);
+        const batchId = batchOf(flags['batch']);
         const quickId = given(flags['quick-id']);
         const description = given(flags['description']);
         const date = given(flags['date']);
         const commit = given(flags['commit']);
+        // #7888: with a run, the description, date and folder come from the manifest.
+        if (run && batchId && quickId && commit) {
+          withBatch(batchId, (manifest) => {
+            const described = quickBatch.describeItem(ctx as never, manifest as never, quickId) as Failed & {
+              ok: boolean; value?: { description: string; item_dir: string };
+            };
+            if (!described.ok || !described.value) return described;
+            return qb.completeQuickItem(ctx, batchId, quickId, {
+              description: description ?? described.value.description,
+              date: date ?? realClock.localToday(),
+              commit,
+              directory: given(flags['directory']) ?? described.value.item_dir,
+            });
+          });
+          return;
+        }
         if (!batchId || !quickId || !description || !date || !commit) {
           return makeInvalidArgs(
             '--batch/--quick-id/--description/--date/--commit',
@@ -236,7 +399,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       // `quick-batch effective-concurrency --jobs <auto|N> --task-count <N> --capacity <N> --isolation <str> [--mutating]`
       'effective-concurrency': () => {
         const flags = read('effective-concurrency');
-        const jobsRaw = given(flags['jobs']);
+        const jobsRaw = given(flags['jobs']) ?? (run ? given(run.values['jobs']) ?? 'auto' : undefined);
         const taskCount = Number(given(flags['task-count']));
         const capacity = Number(given(flags['capacity']));
         const isolation = given(flags['isolation']) ?? '';

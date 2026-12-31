@@ -30,6 +30,8 @@
  * tests can run without touching the real filesystem or spawning real git.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -585,6 +587,142 @@ export function changedFilesSince(
   } catch {
     return null;
   }
+}
+
+// ─── The git steps of a run (#7888) ───────────────────────────────────────────
+// Every call: closed stdin and no prompt (the execGit seam), and no wall-clock limit (`timeout: 0`): a fetch stops
+// itself when the transfer stalls. A failure is a value with its typed reason, never a throw.
+
+export interface GitStepFailure {
+  ok: false;
+  reason: 'usage' | 'unknown' | 'branch_base_unavailable' | 'base_branch_unverified' | 'plan_commit_failed';
+  message: string;
+}
+type GitStep<T> = { ok: true; value: T } | GitStepFailure;
+
+export interface BranchWarning { code: 'fetch_failed_local_copy' | 'uncommitted_changes' | 'default_ahead'; branch?: string; count?: number }
+
+const STALL_LIMITS = ['-c', 'credential.interactive=false', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60'];
+
+function stepGit(cwd: string, args: string[], env?: Record<string, string>) {
+  return execGitSeam(args, { cwd, timeout: 0, ...(env ? { env } : {}) });
+}
+
+function failed(reason: GitStepFailure['reason'], what: string, stderr = ''): GitStepFailure {
+  return { ok: false, reason, message: stderr.trim() === '' ? what : `${what}: ${printableArg(stderr.trim())}` };
+}
+
+/** `BatchMode` for an ssh remote, only when the user named no ssh command of their own. */
+function fetchEnv(cwd: string): Record<string, string> | undefined {
+  if (process.env.GIT_SSH_COMMAND || process.env.GIT_SSH || stepGit(cwd, ['config', '--get', 'core.sshCommand']).exitCode === 0) {
+    return undefined;
+  }
+  return { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
+}
+
+/**
+ * Switch to the branch of a run: an existing branch is used as it is, else it starts at origin's default branch, never
+ * at the HEAD that happens to be checked out (#2916), and follows no upstream (#2498).
+ */
+export function switchToWorkBranch(
+  ctx: ProjectContext,
+  cwd: string,
+  name: string,
+): GitStep<{ branch: string; created: boolean; warnings: BranchWarning[] }> {
+  requireProjectContext(ctx, 'switchToWorkBranch');
+  if (name.startsWith('-') || stepGit(cwd, ['check-ref-format', '--branch', name]).exitCode !== 0) {
+    return failed('usage', `not a branch name: ${printableArg(name)}`);
+  }
+  const warnings: BranchWarning[] = [];
+  if (stepGit(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`]).exitCode === 0) {
+    const reused = stepGit(cwd, ['checkout', '-q', name]);
+    return reused.exitCode === 0
+      ? { ok: true, value: { branch: name, created: false, warnings } }
+      : failed('unknown', `could not switch to ${name}`, reused.stderr);
+  }
+
+  const { branch: base, verified } = resolveBaseBranchDiagnostics(ctx);
+  if (!verified) {
+    return failed('base_branch_unverified', 'git could not report the default branch, so no branch was made');
+  }
+  const remoteBase = `refs/remotes/origin/${base}`;
+  const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', base], fetchEnv(cwd));
+  if (stepGit(cwd, ['rev-parse', '--verify', '--quiet', remoteBase]).exitCode !== 0) {
+    return failed('branch_base_unavailable', `there is no origin/${base} to start the branch from`, fetch.stderr);
+  }
+  if (fetch.exitCode !== 0) warnings.push({ code: 'fetch_failed_local_copy', branch: base });
+
+  const status = stepGit(cwd, ['status', '--porcelain']);
+  if (status.exitCode !== 0) return failed('unknown', 'could not read the state of the working tree', status.stderr);
+  if (status.stdout.trim() !== '') {
+    warnings.push({ code: 'uncommitted_changes' });
+  } else if (stepGit(cwd, ['checkout', '-q', base]).exitCode === 0) {
+    stepGit(cwd, ['merge', '-q', '--ff-only', `origin/${base}`]);
+  }
+  const ahead = Number(stepGit(cwd, ['rev-list', '--count', `origin/${base}..${base}`]).stdout.trim());
+  if (ahead > 0) warnings.push({ code: 'default_ahead', branch: base, count: ahead });
+
+  const made = stepGit(cwd, ['checkout', '-q', '-b', name, '--no-track', `origin/${base}`]);
+  return made.exitCode === 0
+    ? { ok: true, value: { branch: name, created: true, warnings } }
+    : failed('unknown', `could not create ${name} from origin/${base}`, made.stderr);
+}
+
+/** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
+export function commitAllChanges(
+  cwd: string,
+  message: string,
+  options: { commitDocs: boolean; planningPath: string },
+): GitStep<{ committed: boolean; commit: string }> {
+  const added = stepGit(cwd, ['add', '-A']);
+  if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
+  if (!options.commitDocs) {
+    const unstaged = stepGit(cwd, ['reset', '-q', '--', options.planningPath]);
+    if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${options.planningPath} out`, unstaged.stderr);
+  }
+  const staged = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;
+  if (staged !== 0 && staged !== 1) return failed('unknown', 'could not read the staged changes');
+  if (staged === 1) {
+    const commit = stepGit(cwd, ['commit', '-q', '-m', message]);
+    if (commit.exitCode !== 0) return failed('unknown', 'git commit failed', commit.stderr || commit.stdout);
+  }
+  return { ok: true, value: { committed: staged === 1, commit: stepGit(cwd, ['rev-parse', 'HEAD']).stdout.trim() } };
+}
+
+/**
+ * The commit of a plan and its companion files before a dispatch (#4996, #5209). Only those paths are committed; one
+ * that does not exist is left out. `plan_parent` is the parent of the last commit that touched the plan ('' for a root
+ * commit, and when `commit_docs` is false).
+ */
+export function commitPlanFiles(
+  cwd: string,
+  message: string,
+  plan: string,
+  also: readonly string[],
+  options: { commitDocs: boolean; skipHooks: boolean },
+): GitStep<{ committed: boolean; plan_commit: string; plan_parent: string }> {
+  const head = () => stepGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
+  if (!options.commitDocs) return { ok: true, value: { committed: false, plan_commit: head(), plan_parent: '' } };
+
+  const paths = [plan, ...also].filter((file) => fs.existsSync(path.resolve(cwd, file)));
+  let committed = false;
+  if (paths.length > 0) {
+    const added = stepGit(cwd, ['add', '--', ...paths]);
+    if (added.exitCode !== 0) return failed('plan_commit_failed', 'git add of the plan failed', added.stderr);
+    const staged = stepGit(cwd, ['diff', '--cached', '--quiet', '--', ...paths]).exitCode;
+    if (staged !== 0 && staged !== 1) return failed('plan_commit_failed', 'could not read the staged plan files');
+    if (staged === 1) {
+      const commit = stepGit(cwd, ['commit', '-q', ...(options.skipHooks ? ['--no-verify'] : []), '-m', message, '--', ...paths]);
+      if (commit.exitCode !== 0) return failed('plan_commit_failed', 'the commit of the plan failed', commit.stderr || commit.stdout);
+      committed = true;
+    }
+  }
+  const touched = stepGit(cwd, ['log', '-1', '--format=%H', '--', plan]);
+  if (touched.exitCode !== 0 || touched.stdout.trim() === '') {
+    return failed('plan_commit_failed', `no commit holds the plan ${printableArg(plan)}`, touched.stderr);
+  }
+  const parent = stepGit(cwd, ['rev-parse', '--verify', '--quiet', `${touched.stdout.trim()}^`]);
+  return { ok: true, value: { committed, plan_commit: head(), plan_parent: parent.exitCode === 0 ? parent.stdout.trim() : '' } };
 }
 
 // ─── CLI entry point ──────────────────────────────────────────────────────────

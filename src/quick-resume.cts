@@ -213,8 +213,6 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
   const taskDir = path.join(quickDir, match.name);
   const legacy = match.form !== 'quick_id';
   const quickId = legacy ? null : match.prefix;
-  const planFile = resolveQuickTaskPlanFile(taskDir, match.name);
-  const summaryFile = resolveQuickTaskSummaryFile(taskDir, match.name);
   return {
     ok: true,
     quick_id: quickId,
@@ -223,18 +221,32 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
     dir_name: match.name,
     task_dir: toPosixPath(taskDir),
     legacy,
-    resume: {
-      has_plan: planFile !== null,
-      has_summary: summaryFile !== null,
-      plan_file: planFile === null ? null : toPosixPath(planFile),
-      summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
-      plan_runnable: isPlanRunnable(taskDir, match.prefix),
-      // The STATE.md row is keyed by the id prefix: the quick id, a legacy
-      // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
-      // Step 2), and it must also name this directory: same-day legacy tasks
-      // share a date, and two quick ids minted in one two-second block are equal.
-      state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
-    },
+    resume: taskResumeFacts(ctx, taskDir, match.name, match.prefix, slug),
+  };
+}
+
+/** What the task in `taskDir` already has: also read by `init.quick` of a run that goes on (#7888). */
+function taskResumeFacts(
+  ctx: ProjectContext,
+  taskDir: string,
+  dirName: string,
+  idPrefix: string,
+  slug: string,
+): QuickResumeMatch['resume'] {
+  requireProjectContext(ctx, 'taskResumeFacts');
+  const planFile = resolveQuickTaskPlanFile(taskDir, dirName);
+  const summaryFile = resolveQuickTaskSummaryFile(taskDir, dirName);
+  return {
+    has_plan: planFile !== null,
+    has_summary: summaryFile !== null,
+    plan_file: planFile === null ? null : toPosixPath(planFile),
+    summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
+    plan_runnable: isPlanRunnable(taskDir, idPrefix),
+    // The STATE.md row is keyed by the id prefix: the quick id, a legacy
+    // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
+    // Step 2), and it must also name this directory: same-day legacy tasks
+    // share a date, and two quick ids minted in one two-second block are equal.
+    state_row: quickTaskRowExists(readStateContent(ctx), idPrefix, slug),
   };
 }
 
@@ -324,4 +336,5 @@ export = {
   resolveQuickResume,
   resolveQuickResumeOrExit,
   splitQuickResumeArgs,
+  taskResumeFacts,
 };

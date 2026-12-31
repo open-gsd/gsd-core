@@ -2270,7 +2270,23 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `init new-milestone [--reset-phase-numbers]` | `--reset-phase-numbers` selects the phase-number reset safety section. |
 | `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
 | `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
-| `init quick-batch [--research] [--validate]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. |
+| `init quick-batch [--research] [--validate] [--resume <id>]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. `--resume <id>` reads the batch where it is and uses the modes it stores. |
+
+**Verbs of a quick, fast or quick-batch run** (#7888). With `--run <id>`, a verb takes what it needs from the run record.
+
+| Command | What it does |
+|---|---|
+| `init quick --run <id>`, `init quick-batch --run <id>` | Also print `modes`, `state_path`, `project_path`, `quick_dir_rel`, `use_worktrees`, `runtime`, `submodule_paths`, and `resume_stage` (quick: `unplanned`, `execute`, `unrunnable`, `record`, `done`) or `capacity` (quick-batch). |
+| `quick-batch create --run <id>` | Creates the batch from the tasks and modes of the run, and stores `batch_id`. A second call gives the same batch. |
+| `quick-batch complete\|update\|resume\|effective-concurrency --run <id>` | Take the batch id and `--jobs` from the run. `complete` needs only `--quick-id` and `--commit`. |
+| `quick-batch item (--run <id> \| --batch <id>) --quick-id <id>` | Prints `quick_id`, `description`, `slug` and `item_dir`. |
+| `quick-batch merge-manifest (--run <id> \| --batch <id>) --eligible <json-ids>` | Writes the cleanup manifest of one merge wave. Prints `manifest_path` and `missing`. |
+| `check dispatch-gate [--phase <key>] [--single-agent] [--commit-paths <path>...]` | One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
+| `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
+| `git commit-changes <message>` | Commits all changes. `.planning/` stays out when `commit_docs` is false. |
+| `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Prints `committed`, `plan_commit`, `plan_parent`. A failed commit is refused with `plan_commit_failed`. |
+
+A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found` or `usage`.
 | `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
 | `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
 | `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
@@ -2783,6 +2799,12 @@ node gsd-tools.cjs list-seeds [status]
 
 # Check file/directory existence
 node gsd-tools.cjs verify-path-exists <path>
+
+# Log the task of a fast run in the "Quick Tasks Completed" table (#7888). It prints
+# {"logged":false,"reason":...} and writes nothing when there is no STATE.md or no table it can take.
+node gsd-tools.cjs quick-tasks-log --run <run-id>
+# Refuse with `wrong_branch`, and write nothing, when the checkout is on another branch:
+node gsd-tools.cjs quick-tasks-append --task "<description>" --require-branch <name>
 
 # Append a row to STATE.md's "Quick Tasks Completed" table (schema-backed; #2133)
 node gsd-tools.cjs quick-tasks-append --task "<description>"
