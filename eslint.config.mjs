@@ -544,6 +544,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/mcp-server.cjs',
       // #3072: tsc-generated runtime artifact — lint the src/mcp-catalog.cts source.
       'gsd-core/bin/lib/mcp-catalog.cjs',
+      // #7948: tsc-generated runtime artifact — lint the src/mcp-command-policy.cts source.
+      'gsd-core/bin/lib/mcp-command-policy.cjs',
       // ADR-1671 (#2928): tsc-generated runtime artifact — lint the src/context-predicates.cts source.
       'gsd-core/bin/lib/context-predicates.cjs',
       // #2929: tsc-generated runtime artifact — lint the src/context-composer.cts source.
