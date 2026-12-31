@@ -237,9 +237,15 @@ function indexedPlan(ctx: ProjectContext, run: RunOfPlan, plan: string): { entry
   if (typeof index['error'] === 'string') return { reason: 'plan-index-error', message: index['error'] };
   const entry = (index['plans'] as PlanEntry[]).find((candidate) => candidate.id === plan);
   return entry === undefined
-    ? { reason: 'plan-not-indexed', message: `plan ${plan} is not in the plan index of phase ${run.padded}` }
+    ? { reason: 'plan-not-indexed', message: supersededPlan(run, plan) ?? `plan ${plan} is not in the plan index of phase ${run.padded}` }
     : { entry };
 }
+
+/** The plan files of the phase of a run; none without a phase folder. */
+const planScanOf = (run: RunOfPlan) =>
+  run.phaseDir === '' ? { allPlanFiles: [], planFiles: [], summaryFiles: [] } : planScan.scanPhasePlans(run.phaseDir);
+const supersededPlan = (run: RunOfPlan, plan: string): string | null =>
+  planScan.supersededRefusal(planScanOf(run), fileOfPlan(plan));
 
 /** The SUMMARY file of `plan`, paired by the rule that the plan index counts with; null when there is none. */
 function summaryOf(phaseDir: string, plan: string): string | null {
@@ -261,10 +267,11 @@ function namesOfPlan(run: RunOfPlan, plan: string) {
 
 /** The unit that the commit scope of a plan is asked for. A plan without one is refused: it is not "no commits". */
 function planUnit(run: RunOfPlan, plan: string): Result<{ kind: 'plan'; planId: string }> {
+  const retired = supersededPlan(run, plan);
+  if (retired !== null) return fail(ERROR_REASON.INVALID_ARGUMENT, retired);
   const { unit } = namesOfPlan(run, plan);
   return unit === null
-    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phase, fileOfPlan(plan),
-      run.phaseDir === '' ? [] : planScan.scanPhasePlans(run.phaseDir).allPlanFiles))
+    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phase, fileOfPlan(plan), planScanOf(run)))
     : good({ kind: 'plan', planId: unit });
 }
 

@@ -434,9 +434,17 @@ function planNameTable(phase: PlanPhase, plans: readonly string[]): (planFile: s
 const planNames = (phase: PlanPhase, planFile: string, plans: readonly string[]): PlanNames =>
   planNameTable(phase, plans)(planFile);
 
-/** A plan file name of the phase with a number that no plan file of `plans` has, above those that are counted. */
-function freePlanName(phase: PlanPhase, plans: readonly string[]): string {
-  const units = plans.map((file) => planUnitOf(phase, file)).filter((unit): unit is string => unit !== null);
+/** The files of a phase folder whose numbers are in use. */
+type UsedFiles = Pick<PhaseScanResult, 'allPlanFiles' | 'summaryFiles'>;
+
+/**
+ * A plan file name of the phase with a number that no plan file and no SUMMARY has, above those that are counted. A
+ * SUMMARY that was left without its plan would count for a plan that takes its number.
+ */
+function freePlanName(phase: PlanPhase, { allPlanFiles, summaryFiles }: UsedFiles): string {
+  // A SUMMARY name gives the unit that the plan name of the same words gives.
+  const used = [...allPlanFiles, ...summaryFiles.map((file) => file.replace(/SUMMARY(?!.*SUMMARY)/i, 'PLAN'))];
+  const units = used.map((file) => planUnitOf(phase, file)).filter((unit): unit is string => unit !== null);
   const numbers = units.map((unit) => Number.parseInt(unit.slice(unit.lastIndexOf('-') + 1), 10))
     .filter((number) => number <= MAX_PLAN_NUMBER);
   const { custom, padded } = phaseOfFolder(phase);
@@ -451,9 +459,19 @@ function freePlanName(phase: PlanPhase, plans: readonly string[]): string {
 const CHANGE_DEPENDS_ON = 'Change each `depends_on` that names the old id.';
 
 /** Why a plan file without a plan number is not run: its commits and its SUMMARY cannot be found. */
-const noPlanNumber = (phase: PlanPhase, planFile: string, plans: readonly string[]): string =>
+const noPlanNumber = (phase: PlanPhase, planFile: string, used: UsedFiles): string =>
   `The plan file "${printableName(planFile)}" has no plan number, so its commits and its SUMMARY cannot be found. `
-  + `Rename it to "${freePlanName(phase, plans)}". ${CHANGE_DEPENDS_ON}`;
+  + `Rename it to "${freePlanName(phase, used)}". ${CHANGE_DEPENDS_ON}`;
+
+/**
+ * Why a plan that a caller names is not run when it is superseded, or null. The plan that replaced it can have its
+ * number, so its unit and its SUMMARY are not its own.
+ */
+const supersededRefusal = (scan: Pick<PhaseScanResult, 'allPlanFiles' | 'planFiles'>, planFile: string): string | null =>
+  scan.allPlanFiles.includes(planFile) && !scan.planFiles.includes(planFile)
+    ? `The plan file "${printableName(planFile)}" is superseded (\`status: superseded\`), so no run takes it. `
+      + 'Name the plan that replaces it.'
+    : null;
 
 /** Commits carry the unit, which a new plan number changes, so work done under the old one is looked for first. */
 const checkBeforeRename = (unit: string): string =>
@@ -467,12 +485,14 @@ const checkBeforeRename = (unit: string): string =>
  */
 function planNameRefusal(phase: PlanPhase, plan?: string): string | null {
   const scan = scanPhasePlans(phase.dir);
+  const retired = plan === undefined ? null : supersededRefusal(scan, plan);
+  if (retired !== null) return retired;
   const incomplete = new Set(planCompletion(phase.dir, scan.planFiles, scan.summaryFiles).incompletePlans);
   const open = scheduledPlanFiles(scan).filter((file) => incomplete.has(file));
   const judged = plan === undefined ? open : [plan];
   if (judged.includes('PLAN.md')) {
     return `The plan file "PLAN.md" has no plan id, so a run cannot name the plan. Rename it to `
-      + `"${freePlanName(phase, scan.allPlanFiles)}", and its SUMMARY with it. ${CHANGE_DEPENDS_ON}`;
+      + `"${freePlanName(phase, scan)}", and its SUMMARY with it. ${CHANGE_DEPENDS_ON}`;
   }
   const odd = judged.find((file) => !PLAN_ID_RE.test(file.replace(/^plans\//, '')));
   if (odd !== undefined) {
@@ -496,7 +516,7 @@ function planNameRefusal(phase: PlanPhase, plan?: string): string | null {
   const isOpen = new Set(open);
   for (const file of judged) {
     const { unit, summary } = names.get(file) as PlanNames;
-    if (unit === null) return noPlanNumber(phase, file, scan.allPlanFiles);
+    if (unit === null) return noPlanNumber(phase, file, scan);
     const twins = [...byUnit.get(comparable(unit)) ?? [], ...summary === null ? [] : bySummary.get(summary.toLowerCase()) ?? []]
       .filter((other) => other !== file);
     const openTwin = twins.find((other) => isOpen.has(other));
@@ -508,12 +528,12 @@ function planNameRefusal(phase: PlanPhase, plan?: string): string | null {
         ? `Rename the open plan "${printableName(isOpen.has(file) ? file : twin)}"` : 'Rename one of them';
       return `The plan files "${printableName(file)}" and "${printableName(twin)}" have the same commit unit `
         + `${printableName(unit)}, so one commit or one SUMMARY counts for both. ${rename} to `
-        + `"${freePlanName(phase, scan.allPlanFiles)}". ${checkBeforeRename(unit)}`
+        + `"${freePlanName(phase, scan)}". ${checkBeforeRename(unit)}`
         + (besideFinished ? ' If those commits are the work of the open plan, write its SUMMARY under the new name, or do the work again.' : '');
     }
     if (summary === null) {
       return `The plan file "${printableName(file)}" has no SUMMARY name of its own, so its SUMMARY cannot be told from `
-        + `that of another plan. Rename it to "${freePlanName(phase, scan.allPlanFiles)}". ${checkBeforeRename(unit)}`;
+        + `that of another plan. Rename it to "${freePlanName(phase, scan)}". ${checkBeforeRename(unit)}`;
     }
   }
   return null;
@@ -610,6 +630,7 @@ export = Object.assign(scanPhasePlans, {
   planFilePart,
   sameUnit,
   noPlanNumber,
+  supersededRefusal,
   planNameRefusal,
   sharedSummaryWarnings,
   isRunPlanId,
