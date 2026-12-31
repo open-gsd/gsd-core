@@ -37,7 +37,7 @@ const called = (root) => h.exists(root, 'node_modules/.bin/called');
 function findings(root, shell = 'bash', text = '2', env = {}, home = undefined) {
   const { run } = h.start(root, text, 'code-review', { home });
   const source = h.block('code-review/steps/structural-pre-pass.md', ['review.structural-findings'], { run });
-  const res = h.shell(source, root, { interpreter: shell, env: home ? { HOME: home, USERPROFILE: home, ...env } : env });
+  const res = h.shell(source, root, { interpreter: shell, env, home });
   return { res, all: `${res.stdout}\n${res.stderr}`, elements: res.stdout.split(OPEN).length - 1 };
 }
 

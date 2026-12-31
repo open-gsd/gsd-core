@@ -146,9 +146,9 @@ function block(relative, words, names = {}, without = []) {
 const LAUNCHER = 'gsd_run() { node "$TOOLS" "$@"; }\ngsd_exec() { node "${TOOLS%gsd-tools.cjs}gsd-exec.cjs" "$@"; }\n';
 
 /** Runs `source` in a new shell that has the launcher and nothing else. */
-function shell(source, cwd, { interpreter = 'bash', env = {}, preamble = LAUNCHER } = {}) {
+function shell(source, cwd, { interpreter = 'bash', env = {}, preamble = LAUNCHER, home } = {}) {
   const [flag, ...rest] = interpreter === 'zsh' ? ['-f', '-c', `${preamble}${source}`] : ['-c', `${preamble}${source}`];
-  return requireExited(runHook(flag, rest, { interpreter, cwd, env: envOf(cwd, env) }), 'shipped block');
+  return requireExited(runHook(flag, rest, { interpreter, cwd, env: envOf(cwd, env, home) }), 'shipped block');
 }
 
 module.exports = {
