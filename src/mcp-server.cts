@@ -350,8 +350,12 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       if (a.subcommand !== undefined && subcommand === null) {
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
+      // #7948: a finite number is read as its text. Each other type stays, for the policy to refuse.
+      const given = Array.isArray(a.args)
+        ? a.args.map((arg: unknown) => (typeof arg === 'number' && Number.isFinite(arg) ? String(arg) : arg))
+        : a.args;
       // #7949: the folder flags are read first, and `--project-dir` is written back with the absolute path.
-      const named = readCallFolder(family, subcommand, Array.isArray(a.args) ? a.args.map(String) : [], cwd);
+      const named = readCallFolder(family, subcommand, Array.isArray(given) ? given.map(String) : [], cwd);
       if ('refusal' in named) return { isError: true, content: [{ type: 'text', text: named.refusal }] };
       // The command line finds its own project folder, above `cwd` or in the main checkout.
       const server = resolveProjectContext(cwd);
@@ -362,9 +366,9 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
         family,
         subcommand: a.subcommand,
         // Args that are not a list of strings go on as given, and the policy refuses them.
-        args: a.args === undefined || (Array.isArray(a.args) && a.args.every((arg) => typeof arg === 'string'))
+        args: given === undefined || (Array.isArray(given) && given.every((arg) => typeof arg === 'string'))
           ? named.words
-          : a.args,
+          : given,
         root,
         cwd,
         checkout,
