@@ -667,7 +667,7 @@ there, so fall through to the completion predicate below, which blocks with the 
 itself (its only write is the canonicalization, #4663).
 The shared step reads its values from a run. Start a run of this workflow, then load the step's inputs through the
 same bundle that execute-phase loads. Add `--ws <name>` before `--stdin` when this run's arguments or your prompt name
-a workstream. `references/run-context.md` gives the rules of a run.
+a workstream. `gsd-core/references/run-context.md` gives the rules of a run.
 
 ```bash
 gsd_run run start verify-work --stdin <<'GSD_RUN_{random}'
