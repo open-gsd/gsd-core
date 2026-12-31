@@ -260,7 +260,6 @@ function stringsOf(value: unknown, depth = 1): string[] {
  */
 function refuseUnsafeGitText(name: string, values: string[]): void {
   if (!name.startsWith('git.')) return;
-  // eslint-disable-next-line no-control-regex -- #7948: the control characters are what is refused
   if (values.some((value) => /[\x00-\x1f\x7f]/.test(value))) refuse(`A value of "${name}" must not hold a control character.`);
   if (values.some((value) => value.trimStart().startsWith('-'))) refuse(`A value of "${name}" must not start with "-".`);
 }
