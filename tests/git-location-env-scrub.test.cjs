@@ -246,8 +246,9 @@ describe('git location env scrub (#5548)', () => {
     });
 
     test('#8113: each block that judges a listed or source folder has the same unset line', () => {
-      const unsetLines = (name) => fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', name), 'utf8')
-        .split('\r').join('').split('\n').map((l) => l.trim())
+      const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+      const unsetLines = (name) => splitLines(fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', name), 'utf8'))
+        .map((l) => l.trim())
         .filter((l) => l.startsWith('unset GIT_ALTERNATE_OBJECT_DIRECTORIES'));
       const all = [...unsetLines('pr-branch.md'), ...unsetLines('new-workspace.md')];
       // pr-branch: dirty scan and base branch. new-workspace: source check and three create blocks.
