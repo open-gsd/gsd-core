@@ -475,9 +475,10 @@ type RangeList = { version: string; first: string; last: string };
  *   opener = a dash or "--" with a space before it, an opening bracket, a colon or a comma
  *   item   = number [ ("-" | "to" | "through") number ], with number = digits [ "." digits ]
  *
- * An item is valid when a separator, a bracket, a dash with a space before it, ".", ";" or the end of the line follows
- * it. The list ends before an item that is not valid; the first list with a valid item counts. A second number with a
- * leading zero makes no range (`Phase 1-01` is an id).
+ * An item is valid when its number ends there and no word or number follows it, apart from a separator. A range as the
+ * first item is valid whatever follows. A pair makes a range when it runs upward; a second number with a leading zero
+ * needs a first number with one (`Phase 1-01` is an id). Else the first number is tried alone. The list ends before an
+ * item that is not valid. The first list with a valid item outside brackets counts, else the first inside brackets.
  */
 function phaseList(text: string): Array<[string, string]> {
   const tokens = [...text.matchAll(/\d+(?:\.\d+)?|\p{L}+|--|\S/gu)]
@@ -488,27 +489,50 @@ function phaseList(text: string): Array<[string, string]> {
   const isKeyword = (at: number): boolean => word(at) === 'phase' || word(at) === 'phases';
   const isSeparator = (at: number): boolean => [',', '&', 'and'].includes(word(at));
 
+  const isAlnum = (at: number): boolean => /^[\p{L}\p{N}]/u.test(word(at));
+  // The number before `at` ends there: no letter or digit is glued to it, directly or over a dash or a ".".
+  const ends = (at: number): boolean => at >= tokens.length || tokens[at].spaced
+    || !(isAlnum(at) || ((isDash(at) || word(at) === '.') && isAlnum(at + 1) && !tokens[at + 1].spaced));
+  const isValid = (end: number): boolean => isSeparator(end) || (ends(end) && !isAlnum(end));
+
+  // How deep each token stands in brackets. A bracket that never closes, or never opens, is none.
+  const depth = new Array<number>(tokens.length + 1).fill(0);
+  const open: Record<string, number[]> = { ')': [], ']': [] };
+  tokens.forEach((token, at) => {
+    if (token.word === '(' || token.word === '[') open[token.word === '(' ? ')' : ']'].push(at);
+    const from = open[token.word]?.pop();
+    if (from === undefined) return;
+    depth[from + 1] += 1;
+    depth[at] -= 1;
+  });
+  for (let at = 1; at < depth.length; at += 1) depth[at] += depth[at - 1];
+
+  let sideNote: Array<[string, string]> = [];
   for (let opener = 0; opener < tokens.length; opener += 1) {
     const opens = ['(', '[', ':', ','].includes(word(opener)) || (isDash(opener) && tokens[opener].spaced);
     if (!opens || !isKeyword(opener + 1) || !tokens[opener + 2]?.spaced) continue;
+    const inside = depth[opener + 1] > 0;
+    // One list in brackets is enough; this keeps the work linear.
+    if (inside && sideNote.length > 0) continue;
     const ranges: Array<[string, string]> = [];
     let at = opener + 2;
     while (isNumber(at)) {
-      const joined = ['-', '–', '—', 'to', 'through'].includes(word(at + 1)) && isNumber(at + 2);
-      if (joined && /^0\d/.test(word(at + 2))) break;
-      const end = at + (joined ? 3 : 1);
-      // A "." that a digit follows without a space is not a full stop.
-      const fullStop = word(end) === '.' && !(isNumber(end + 1) && !tokens[end + 1].spaced);
-      const valid = end >= tokens.length || isSeparator(end) || ['(', '[', ')', ']', ';'].includes(word(end))
-        || fullStop || (isDash(end) && tokens[end].spaced);
-      if (!valid) break;
-      ranges.push([word(at), word(joined ? at + 2 : at)]);
+      const first = word(at);
+      const second = word(at + 2);
+      const isRange = ['-', '–', '—', 'to', 'through'].includes(word(at + 1)) && isNumber(at + 2) && ends(at + 3)
+        && (/^0\d/.test(first) || !/^0\d/.test(second)) && comparePhaseNum(first, second) <= 0
+        && (ranges.length === 0 || isValid(at + 3));
+      if (!isRange && !isValid(at + 1)) break;
+      const end = at + (isRange ? 3 : 1);
+      ranges.push([first, isRange ? second : first]);
       if (!isSeparator(end)) break;
       at = end + (isKeyword(end + 1) ? 2 : 1);
     }
-    if (ranges.length > 0) return ranges;
+    if (ranges.length === 0) continue;
+    if (!inside) return ranges;
+    sideNote = ranges;
   }
-  return [];
+  return sideNote;
 }
 
 /** The phase lists of the versions, such as `- v1.0 MVP - Phases 1-4`: a bullet, heading or summary. */
