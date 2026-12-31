@@ -220,8 +220,10 @@ describe('#7979 a text that comes two times is read two times', () => {
     }
   }
 
-  // The reader gets the writes of all segments in written order, byte for byte: the pieces differ and do not read the
-  // same backwards, so a reading in any other order does not give the same file name.
+  // The writes of all segments are read in written order: the pieces differ and do not read the same backwards, so a
+  // reading in any other order does not give the same file name. These forms are not read in order and belong to #7977:
+  // a group with its own redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run; `exec`
+  // redirects; `printf %d`; `cat -n`; `builtin echo`.
   const WRITTEN = [
     ['three pieces', ["A+='cat '", 'A+=.', 'A+=env']],
     ['a repeat before a later new text', ["A+='cat '", 'A+=.', 'A+=/', 'A+=.', 'A+=env']],
@@ -254,6 +256,35 @@ describe('#7979 a text that comes two times is read two times', () => {
     "{ printf 'cat .'; printf env; } | bash",
   ];
   for (const cmd of JOINED_BYTES) test(`denied: ${JSON.stringify(cmd)}`, () => assert.equal(judged(cmd).code, 'secret-read'));
+
+  // Each row is the two writers after `printf 'cat .'`: one that gives the reader `env`, and a control that does not.
+  const NEXT_WRITER = [
+    ['a here-document after a here-string is the input', 'cat <<<zzz <<E\nenv\nE\n', 'cat <<E <<<zzz\nenv\nE\n'],
+    ['a file after a here-string is the input', 'cat </dev/null <<<env', 'cat <<<env </dev/null'],
+    ['a here-string on another descriptor is not the input', 'cat <<<env 3<<<zzz', 'cat <<<zzz 3<<<env'],
+    ['a here-document on another descriptor is not the input', 'cat <<<env 3<<E\nzzz\nE\n', 'cat <<<zzz 3<<E\nenv\nE\n'],
+    ['`>&2` gives the reader nothing', 'echo zzz >&2; printf env', 'echo zzz; printf env'],
+    ['`1>&2` gives the reader nothing', 'echo zzz 1>&2; printf env', 'echo zzz >&1; printf env'],
+    ['`>/dev/stderr` gives the reader nothing', 'echo zzz >/dev/stderr; printf env', 'echo zzz >/dev/stdout; printf env'],
+    ['`>/dev/fd/2` gives the reader nothing', 'echo zzz >/dev/fd/2; printf env', 'echo zzz >/dev/fd/1; printf env'],
+    ['a reserved word before a writer', 'for i in 1; do printf env; done', 'for i in 1; do printf zzz; done'],
+  ];
+  for (const [name, writer, control] of NEXT_WRITER) {
+    const commandFor = (next) => `bash <(printf 'cat .'; ${next})`;
+    test(`denied: ${name}`, () => assert.equal(judged(commandFor(writer)).code, 'secret-read'));
+    test(`permitted: the control for "${name}"`, () => assert.equal(judged(commandFor(control)).code, null));
+  }
+
+  // `\c` ends the output of `echo -e` and of `printf '%b'`, with no line break.
+  const ENDED = [
+    ['echo -e', "echo -e 'cat .\\czzz'", "echo -e 'cat .zzz\\c'"],
+    ["printf '%b'", "printf '%b' 'cat .\\czzz'", "printf '%b' 'cat .zzz\\c'"],
+  ];
+  for (const [name, writer, control] of ENDED) {
+    const commandFor = (first) => `bash <(${first}; printf env)`;
+    test(`denied: \`\\c\` ends the output of ${name}`, () => assert.equal(judged(commandFor(writer)).code, 'secret-read'));
+    test(`permitted: the control for \`\\c\` with ${name}`, () => assert.equal(judged(commandFor(control)).code, null));
+  }
 
   // Writers of both kinds (`echo` and `printf`, `cat` and `tee`).
   const MIXED = [['printf', 'cat', 'printf'], ['cat', 'printf', 'cat'], ['echo -e', 'tee', 'printf']];
