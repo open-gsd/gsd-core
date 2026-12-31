@@ -188,7 +188,8 @@ function codeReviewRecord(ctx: ProjectContext, id: string, verb: string) {
 /** The folder of the phase when it is a link. The lookup of a phase does not follow one, so it says "not found". */
 function linkedPhaseFolder(ctx: ProjectContext, phase: string): string | undefined {
   const phases = path.join(planningWorkspace.planningDir(ctx), 'phases');
-  const links = (entries: fs.Dirent[]): string[] => entries.filter((e) => e.isSymbolicLink()).map((e) => e.name);
+  // A link to a file is no phase folder. A dangling one is named: it can have been one.
+  const links = (entries: fs.Dirent[]): string[] => entries.filter((e) => e.isSymbolicLink() && !isFile(path.join(phases, e.name))).map((e) => e.name);
   const [name] = phaseLocator.lookupPhaseInDir(phases, phaseLocator.resolvePhaseDirectoryLookup(ctx, phase), { candidates: links }).matches;
   return name === undefined ? undefined : path.join(phases, name);
 }
