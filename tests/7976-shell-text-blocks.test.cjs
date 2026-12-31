@@ -914,11 +914,10 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         repo.git('checkout', 'work');
         return repo;
       };
-      const bothBranches = { ...onMain, PHASE_BRANCHES: 'p1\np2' };
 
       test(`${shell}: ${mode} merge: without commit_docs a file that one branch left does not block the next`, (t) => {
         const { git, dir } = twoWriters(t);
-        const result = merge(shell, dir, marker, bothBranches);
+        const result = merge(shell, dir, marker, phases);
         assert.equal(result.exitCode, 0, result.stderr);
         assert.equal(git('show', 'main:p2.txt'), 'from p2');
         assert.equal(fs.readFileSync(path.join(dir, '.planning', 'new.md'), 'utf8'), 'of p2\n');
@@ -928,7 +927,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const { git, dir } = twoWriters(t);
         // The user writes into the left file after the commit of the first merge.
         const edit = 'git() { command git "$@" || return; [ "$1" != commit ] || [ -e .git/edited ] || { : > .git/edited; echo mine >> .planning/new.md; }; }';
-        const result = merge(shell, dir, marker, bothBranches, edit);
+        const result = merge(shell, dir, marker, phases, edit);
         assert.equal(result.exitCode, 1, result.stderr);
         assert.match(result.stderr, /git did not merge p2/);
         assert.equal(git('show', 'main:p1.txt'), 'from p1');
@@ -944,7 +943,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         git('add', 'p2.txt');
         git('commit', '-m', 'p2');
         git('checkout', 'work');
-        const result = merge(shell, dir, marker, bothBranches);
+        const result = merge(shell, dir, marker, phases);
         // A squash records no merge, so the file is new for the second merge too.
         assert.equal(result.exitCode, 0, result.stderr);
         assert.equal(git('show', 'main:p2.txt'), 'from p2');
