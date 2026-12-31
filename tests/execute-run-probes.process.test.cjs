@@ -25,6 +25,8 @@ const at = (p, plan = '01-01') => record(p.planning, p.run).state.dispatches[pla
 const later = (iso, ms) => new Date(Date.parse(iso) + ms).toISOString();
 
 describe('#7879: completion of a dispatched plan', () => {
+  // Old behavior: the step compared the SUMMARY time with a DISPATCH_TS that the caller held in another shell. An
+  // empty value parses to no date, so the comparison was false and this run's blocked SUMMARY counted as old.
   test('#7580: a blocked SUMMARY written after the dispatch is new and reported as blocked', (t) => {
     const p = dispatched(t);
     summary(p.phaseDir, '01-01', { status: 'blocked', at: later(at(p), 1000) });

@@ -49,6 +49,8 @@ function reparse(command) {
 const resume = (p, run, ...options) => String(ok(p.dir, ['run', 'resume-command', '--run', run, ...options]));
 
 describe('#7879: the continue command', () => {
+  // Old behavior: no verb built the continue command; the step wrote it as prose from shell values that a new shell
+  // did not have, so a flag could be dropped. A missing verb is therefore the old behavior.
   test('#7603: --force-mvp-gate with its reason, --wave and --ws are in the command and parse back', (t) => {
     const p = project(t);
     fs.cpSync(p.planning, path.join(p.dir, 'ws-seed'), { recursive: true });
