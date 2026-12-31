@@ -597,6 +597,27 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     });
   }
 
+  test('without a ROADMAP.md the run makes no task folder, records no name and says so', (t) => {
+    const project = makeProject(t);
+    fs.rmSync(path.join(project.planning, 'ROADMAP.md'), { force: true });
+    const run = startRun(project, 'quick', 'Fix it');
+    const init = ok(project, ['query', 'init.quick', '--run', run]);
+    assert.equal(init.roadmap_exists, false);
+    assert.deepEqual(quickDirs(project), []);
+    refused(project, ['run', 'get', 'task_dir_name', '--run', run]);
+  });
+
+  test('a status lookup of a task answers although git.quick_branch_template gives no usable name', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: '-x{slug}' } } });
+    fs.mkdirSync(path.join(project.planning, 'quick', '260101-abc-my-task'), { recursive: true });
+    const run = startRun(project, 'quick', 'status my-task');
+    const init = ok(project, ['query', 'init.quick', '--resume', 'my-task', '--run', run]);
+    assert.deepEqual([init.quick_id, init.branch_name], ['260101-abc', null]);
+    refused(project, ['run', 'get', 'task_dir_name', '--run', run]);
+    // A run that resumes the task makes the branch, so it is refused.
+    refused(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'resume my-task')], 'usage');
+  });
+
   test('the refusal of a branch template shows its control characters escaped', (t) => {
     const marks = '\u009b\u202e';
     const project = makeProject(t, { git: true, config: { git: { quick_branch_template: `quick/..${marks}{num}` } } });
