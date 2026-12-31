@@ -38,6 +38,7 @@ const { createTempDir, createTempGitProject, cleanup, readFileNormalized } = req
 const { findShellFencedMatches } = require('./helpers/shell-doc-scan.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const os = require('node:os');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 // HOISTED. `const` is in the temporal dead zone until its declaration executes, and a
@@ -1972,7 +1973,8 @@ describe('#3861 round 2 — a finding the heading parser cannot match is SURFACE
     const out = runShippedDisposition({ reviewText: clean, fixText: unparseableFix, reviewTotal: 0 });
     assert.strictEqual(out.ledger, null,
       'a fix report that decides nothing is not a reason to record a ledger for a clean review');
-    assert.strictEqual(out.stdout.trim(), '', 'and nothing to say about it');
+    assert.strictEqual(out.stdout.trim(), 'Code review status clean; reconciling the fix report and any existing disposition ledger.',
+      'and nothing to say about a record');
   });
 });
 
@@ -2343,10 +2345,10 @@ describe('#3861 round 1 — step-file structural contract', () => {
 
   test('the disposition instruction appears exactly once', () => {
     // The self-reference above arrived as a duplicated paragraph; the duplicate is
-    // the tell, and no linter scores markdown prose.
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    const n = src.split(/\r?\n/).filter((l) => l.startsWith('**Record a per-finding disposition.**')).length;
-    assert.strictEqual(n, 1, 'exactly one disposition instruction, not a pointer plus a body');
+    // the tell, and no linter scores markdown prose. Since #7879 the instruction is one call of the verb.
+    const blocks = shellFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))
+      .filter(({ body }) => body.includes('gsd_run review disposition '));
+    assert.strictEqual(blocks.length, 1, 'exactly one disposition instruction, not a pointer plus a body');
   });
 });
 
