@@ -368,15 +368,22 @@ describe('verify-work.md — the regeneration arm is guarded on a phase that can
 describe('verify-phase-goal.md — the ROADMAP goal is loaded explicitly (#5118)', () => {
   const step = fs.readFileSync(SHARED_STEP, 'utf-8');
 
-  test('PHASE_GOAL is the goal field of the roadmap.get-phase answer, and a failed query stops the block', () => {
-    assert.match(step, /ROADMAP_PHASE=\$\(gsd_run query roadmap\.get-phase "\$\{PHASE_NUMBER\}"[^\n]*\) \|\| exit$/m);
-    assert.match(step, /^PHASE_GOAL=\$\(printf '%s' "\$ROADMAP_PHASE" \| jq -r '\.goal \/\/ empty'\)$/m);
-    // #7876: the shipped capture line, run against a failing query.
+  test('PHASE_GOAL is the roadmap goal, empty for a phase outside the roadmap, and a failed query stops the block', () => {
+    // #7876: the shipped lines run. As the CLI, the stub answers `--pick goal` with status 1 for an absent phase.
     const { span, runBash } = require('./helpers/doc-bash-span.cjs');
-    const capture = span('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'ROADMAP_PHASE=$(', 'ROADMAP_PHASE=$(');
-    const failed = runBash(capture, { stdout: '', rc: 7 }, { setE: false, preamble: ['PHASE_NUMBER=9', 'GSD_WS='], probe: 'echo PAST' });
-    assert.equal(failed.status, 7, failed.stderr);
-    assert.equal(failed.stdout, '');
+    const lines = span('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'PHASE_FOUND=$(', 'if [ "$PHASE_FOUND" = true ]');
+    const run = (found, goal) => runBash(lines, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: ['PHASE_NUMBER=9', 'GSD_WS=', `gsd_run() { case "$*" in *"get-phase 9 --pick found") ${found} ;; *"get-phase 9 --pick goal") ${goal} ;; *) return 9 ;; esac; }`],
+      probe: 'printf "goal=<%s>" "$PHASE_GOAL"',
+    });
+    const known = run('echo true', 'echo "make x"');
+    assert.deepEqual([known.status, known.stdout], [0, 'goal=<make x>'], known.stderr);
+    const absent = run('echo false', 'return 1');
+    assert.deepEqual([absent.status, absent.stdout], [0, 'goal=<>'], absent.stderr);
+    for (const failed of [run('return 7', 'echo x'), run('echo true', 'return 7')]) {
+      assert.deepEqual([failed.status, failed.stdout], [7, ''], failed.stderr);
+    }
   });
 
   test('the verifier prompt names {PHASE_GOAL}, not a goal the model must resolve', () => {
