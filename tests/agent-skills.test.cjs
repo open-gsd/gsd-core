@@ -2369,9 +2369,19 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       });
 
       test(`quick.md init.quick lands in the requested workstream under ${sh}`, () => {
-        const fence = buildFenceScript('quick.md', /^INIT=\$\(gsd_run query init\.quick /, 'do a thing --ws ws-a',
-          'DESCRIPTION="do a thing"; DISCUSS_PARAM=""; RESEARCH_PARAM=""; VALIDATE_PARAM=""; FULL_PARAM=""');
-        const init = JSON.parse(exec(sh, fence, 'case "$INIT" in @file:*) INIT=$(cat "${INIT#@file:}");; esac; printf "%s" "$INIT"'));
+        // #7888: the workstream is read from the typed text by `run start`; `init.quick` takes it from the run.
+        const lines = fences(fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8')).map((f) => f.lines.map((l) => l.text));
+        const block = (needle) => {
+          const found = lines.find((body) => body.some((l) => l.startsWith(needle)));
+          assert.ok(found, `quick.md: no fence has a line that starts with ${needle}`);
+          return found.join('\n');
+        };
+        const gsdRun = `gsd_run() { node "${TOOLS_PATH}" "$@"; }\n`;
+        const start = block('gsd_run run start quick ').replace(/\{random\}/g, 'a1b2').replace('{arguments}', 'do a thing --ws ws-a');
+        const { run } = JSON.parse(exec(sh, { script: `${gsdRun}${start}`, argumentsValue: '' }, ''));
+        const initCall = block('gsd_run query init.quick ').replace('{run}', run);
+        const out = exec(sh, { script: `${gsdRun}${initCall}`, argumentsValue: '' }, '').trim();
+        const init = JSON.parse(out.startsWith('@file:') ? fs.readFileSync(out.slice('@file:'.length), 'utf-8') : out);
         const quickDir = String(init.quick_dir).split(path.sep).join('/');
         assert.ok(quickDir.includes('/workstreams/ws-a/'), `quick_dir should be workstream-scoped, got ${quickDir}`);
       });
