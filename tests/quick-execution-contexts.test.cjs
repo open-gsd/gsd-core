@@ -349,14 +349,15 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
   const QUICK_FLAGS = ['--quick', QUICK_ID, '--quick-modes', 'none'];
   // The launcher that owns the verb (ADR-7874 D7): the other one refuses it before it reads a flag.
   const check = (query, ...rest) => withHost(() => runGsdToolsCaptured(['check', query, ...rest, '--raw'], project, { GSD_HOME: homeUnannotated }));
-  // Every core check verb but `evaluation-scope`, which resolves --quick itself, and `predicate`, below.
-  const QUERIES = [
-    'api-coverage.verify-pre', 'auto-mode', 'decision-coverage-plan', 'decision-coverage-verify', 'gap-analysis.plan-post',
-    'prohibition-enforcement', 'tdd-red-evidence', 'tdd.review-checkpoint', 'ui.plan-gate', 'ui.safety-gate',
-    'verify-command-paths', 'verify-failure-directions', 'verify.schema-drift', 'verify.codebase-drift', 'verify.context-drift',
-  ];
+  // Every core check verb of the registry but `evaluation-scope`, which resolves --quick itself, and `predicate`, below.
+  // The router also reads a dot in a check name as a hyphen, so two dotted spellings stand beside them.
+  const QUERIES = Object.keys(CLI_SURFACE)
+    .filter((verb) => verb.startsWith('check.') && !['check.evaluation-scope', 'check.predicate'].includes(verb))
+    .map((verb) => verb.slice('check.'.length))
+    .concat('tdd.review-checkpoint', 'verify.schema-drift');
 
   test('a core check query refuses the quick flags and delivers no verdict: a quick id is never read as a phase', () => {
+    assert.ok(QUERIES.includes('phase-not-started') && QUERIES.includes('decision-format'), 'the registry names the check verbs');
     for (const query of QUERIES) {
       for (const flags of [QUICK_FLAGS, [`--quick=${QUICK_ID}`], ['--quick-modes', 'none'], ['--quick-modes=none']]) {
         const r = check(query, ...flags);
