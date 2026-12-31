@@ -158,4 +158,19 @@ describe('#6213 resolve-model --fallback-agent', () => {
     const expected = resolveJson('gsd-executor').model;
     assert.strictEqual(resolveModel(HINTED, '--fallback-agent', 'gsd-executor', '--raw'), String(expected));
   });
+
+  // #7879: the executor of a plan is read from the plan on disk, so no agent name is pasted into a shell line.
+  test('--plan resolves the model of the executor that resolve-agent gives for that plan', () => {
+    setConfig({ model_profile: 'quality', model_overrides: { [HINTED]: 'haiku' } });
+    const phase = path.join(root, '.planning', 'phases', '02-api');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '02-01-PLAN.md'), `---\nagent_hint: ${HINTED}\n---\n\n# Plan\n`);
+    fs.mkdirSync(path.join(root, '.claude', 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.claude', 'agents', `${HINTED}.md`), `---\nname: ${HINTED}\ndescription: d\n---\n`);
+    assert.strictEqual(resolveModel('--phase', '02', '--plan', '02-01', '--raw'), 'haiku');
+    const both = runGsdTools(['resolve-model', HINTED, '--plan', '02-01'], root, homeSandboxEnv(root));
+    assert.strictEqual(both.success, false, 'an agent type and --plan are not given together');
+    const lone = runGsdTools(['resolve-model', HINTED, '--phase', '02'], root, homeSandboxEnv(root));
+    assert.strictEqual(lone.success, false, '--phase belongs to --plan');
+  });
 });
