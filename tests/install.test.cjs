@@ -7602,7 +7602,9 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
       !quick.includes('config-get workflow.use_worktrees'),
       'cursor-emitted quick.md reads use_worktrees itself, where an install stamp could pre-empt the negotiation (#2652)',
     );
-    assert.match(quick, /^gsd_run check dispatch-gate /m, 'cursor-emitted quick.md no longer asks the dispatch gate');
+    // The install writes the call with the path of its own launcher.
+    const gateCall = /^("[^"\n]+\/gsd_run") check dispatch-gate /m.exec(quick);
+    assert.ok(gateCall, 'cursor-emitted quick.md no longer asks the dispatch gate');
 
     // Pull the gate's OWN blocks — the ones a dispatch site is told to run —
     // out of the emitted reference. readFileNormalized strips CRLF first
@@ -7659,7 +7661,7 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
         resolveBlock,
         flagBlock,
         'printf "ISOLATION=%s\\nHARNESS_FLAG=%s\\n" "$ISOLATION" "$HARNESS_FLAG"',
-        'gsd_run check dispatch-gate --single-agent',
+        `${gateCall[1]} check dispatch-gate --single-agent`,
       ].join('\n');
 
       // Bounded (DEFECT.UNBOUNDED-SUBPROCESS): a handful of local gsd-tools
