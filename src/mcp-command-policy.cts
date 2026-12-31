@@ -17,7 +17,7 @@ import {
 } from './cli-surface.cjs';
 import type { VerbSpec } from './cli-surface.cjs';
 import { isFlagToken, positionalWords } from './command-arg-projection.cjs';
-import { COMMAND_CONFIG_KEYS, isCommandConfigKey } from './configuration.cjs';
+import { COMMAND_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isCommandConfigKey } from './configuration.cjs';
 import { realPathOnDisk, validatePath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: the store is an `export =` module
 import workstreamStore = require('./active-workstream-store.cjs');
@@ -165,6 +165,140 @@ function staysInProject(token: string, bases: string[], allowed: string[]): bool
   ));
 }
 
+// ─── Values of settings ──────────────────────────────────────────────────────
+//
+// The value of a text setting is not checked as a path. The value of a path setting, and of a name that no list holds,
+// stays in the project. A test fails when a setting of the schema is in no group. `config-set` and the choices of
+// `config-new-project` follow the same rule.
+
+/** The settings whose value names a file or folder. */
+export const MCP_PATH_SETTINGS: readonly string[] = Object.freeze([
+  'agent_skills_security.trusted_global_roots', 'claude_md_path', 'external_job.artifact_dir', 'graphify.graph_path',
+  'hooks.secret_read_exempt', 'planning.sub_repos', 'project_code', 'workflow.code_review_depth_overrides',
+]);
+
+/** The settings whose value is text, a number or a switch. An entry that ends in `.*` covers each name below it. */
+export const MCP_TEXT_SETTINGS: readonly string[] = Object.freeze([
+  'agent_tools', 'audit.enabled', 'autopause.enabled', 'autopause.pending_ttl_minutes',
+  'autopause.request_interval_minutes', 'autopause.threshold_used_pct', 'brave_search',
+  'capabilities.auto_update', 'capabilities.strict_known_registries', 'claude_md_assembly.mode',
+  'claude_orchestration.enabled', 'claude_orchestration.execution_backend',
+  'claude_orchestration.min_agent_sdk_version', 'code_quality.fallow.enabled', 'code_quality.fallow.mcp',
+  'code_quality.fallow.profile', 'code_quality.fallow.scope', 'commit_docs', 'context', 'context_window',
+  'effort.default', 'exa_search', 'executor.stall_detect_interval_minutes', 'executor.stall_threshold_minutes',
+  'external_job.backend', 'external_job.enabled', 'external_job.poll_timeout_ms',
+  'external_job.submit_timeout_ms', 'fast_mode.enabled', 'features.global_learnings',
+  'features.thinking_partner', 'firecrawl', 'gates.confirm_milestone_scope', 'gates.confirm_transition',
+  'gates.execute_next_plan', 'git.allow_default_branch_commits', 'git.base_branch', 'git.branching_strategy',
+  'git.commit_timeout_ms', 'git.create_tag', 'git.milestone_branch_template', 'git.phase_branch_template',
+  'git.protected_branches', 'git.quick_branch_template', 'git.repo_tagging', 'granularity',
+  'graphify.auto_update', 'graphify.build_timeout', 'graphify.enabled', 'hooks.commit_types', 'hooks.community',
+  'hooks.context_critical_threshold', 'hooks.context_warning_threshold', 'hooks.context_warnings',
+  'hooks.workflow_guard', 'intel.enabled', 'jina', 'keenable_search', 'learnings.max_inject',
+  'manager.flags.discuss', 'manager.flags.execute', 'manager.flags.plan', 'mempalace.auto_capture_hooks',
+  'mempalace.capture_artifacts', 'mempalace.cross_project_tunnels', 'mempalace.diary_journal',
+  'mempalace.enabled', 'mempalace.memory_mode', 'mempalace.mirror_kg', 'mempalace.recall_on_discuss',
+  'mempalace.recall_on_plan', 'mempalace.wing', 'mode', 'model_policy.budget', 'model_policy.high',
+  'model_policy.low', 'model_policy.medium', 'model_policy.provider', 'model_profile', 'parallelization',
+  'perplexity', 'phase_id_convention', 'phase_naming', 'plan_review.source_grounding',
+  'plan_review.source_grounding_authority', 'planner.stall_detect_interval_minutes',
+  'planner.stall_detection_enabled', 'planner.stall_threshold_minutes', 'planning.chunked_parallel',
+  'planning.commit_docs', 'planning.pr_strict', 'planning.search_gitignored', 'profile-pipeline.enabled',
+  'ref_search', 'refactor.complexity_jump_delta', 'refactor.complexity_threshold', 'refactor.trigger_enabled',
+  'refactor.trigger_strict', 'resolve_model_ids', 'response_language', 'review.context_window_tokens.*',
+  'review.default_reviewers', 'review.effort.*', 'review.llama_cpp_host', 'review.lm_studio_host',
+  'review.max_prompt_tokens', 'review.max_prompt_tokens_per_reviewer',
+  'review.max_prompt_tokens_per_reviewer.*', 'review.models.*', 'review.ollama_host', 'review.parallel_lanes',
+  'review.timeouts.*', 'runtime', 'search_gitignored', 'security.injection_blocking', 'serply_search',
+  'ship.pr_body_sections', 'statusline.context_position', 'statusline.show_context_tokens',
+  'statusline.show_git', 'statusline.show_last_command', 'statusline.show_state_freshness',
+  'statusline.state_format', 'tavily_search', 'webrouter_search', 'workflow.advisor_prefilter',
+  'workflow.agent_hint_routing', 'workflow.ai_integration_phase', 'workflow.api_coverage_gate',
+  'workflow.assumption_delta', 'workflow.auto_advance', 'workflow.auto_prune_state', 'workflow.code_review',
+  'workflow.code_review_depth', 'workflow.code_review_point', 'workflow.compact_content',
+  'workflow.context_coverage_gate', 'workflow.context_drift_action', 'workflow.context_drift_precheck',
+  'workflow.context_guard_mode', 'workflow.cross_ai_execution', 'workflow.cross_ai_timeout',
+  'workflow.cross_runtime_execution', 'workflow.deep_verify', 'workflow.deep_verify_all_phases',
+  'workflow.discuss_mode', 'workflow.drift_action', 'workflow.drift_threshold', 'workflow.human_verify_mode',
+  'workflow.inline_plan_threshold', 'workflow.live_dom_uat', 'workflow.max_discuss_passes', 'workflow.mvp_mode',
+  'workflow.node_repair', 'workflow.node_repair_budget', 'workflow.nyquist_validation',
+  'workflow.pattern_mapper', 'workflow.plan_bounce', 'workflow.plan_bounce_passes', 'workflow.plan_check',
+  'workflow.plan_chunked', 'workflow.plan_drift_precheck', 'workflow.plan_review_convergence',
+  'workflow.post_merge_gate', 'workflow.post_planning_gaps', 'workflow.research',
+  'workflow.research_before_questions', 'workflow.schema_drift_gate', 'workflow.schema_push_detection',
+  'workflow.security_asvs_level', 'workflow.security_block_on', 'workflow.security_enforcement',
+  'workflow.skip_discuss', 'workflow.smart_zone_tokens', 'workflow.specless_probe_fallback',
+  'workflow.subagent_timeout', 'workflow.tdd_mode', 'workflow.test_gate_timeout', 'workflow.text_mode',
+  'workflow.ui_interaction_capture', 'workflow.ui_phase', 'workflow.ui_review', 'workflow.ui_safety_gate',
+  'workflow.use_worktrees', 'workflow.verifier', 'workflow.windows_enforce', 'workflow.worktree_skip_hooks',
+]);
+
+/** The name families of the schema, by their top level: an `agent_skills` value names skill folders. */
+export const MCP_PATH_FAMILIES: readonly string[] = Object.freeze(['agent_skills']);
+export const MCP_TEXT_FAMILIES: readonly string[] = Object.freeze([
+  'agent_tools', 'claude_md_assembly', 'dynamic_routing', 'effort', 'execute', 'fast_mode', 'features', 'granularities',
+  'model_overrides', 'model_policy', 'model_profile_overrides', 'models', 'phase_commit_docs', 'review',
+]);
+
+function isTextSetting(name: string): boolean {
+  const family = DYNAMIC_KEY_PATTERNS.find((pattern) => pattern.test(name))?.topLevel;
+  return MCP_TEXT_FAMILIES.includes(family as string)
+    || MCP_TEXT_SETTINGS.some((entry) => (entry.endsWith('.*') ? name.startsWith(entry.slice(0, -1)) : entry === name));
+}
+
+/** The strings of a parsed value, at any depth. */
+function stringsOf(value: unknown, depth = 1): string[] {
+  if (typeof value === 'string') return [value];
+  if (value === null || typeof value !== 'object') return [];
+  if (depth > MAX_SETTING_DEPTH) refuse(TOO_DEEP);
+  return Object.values(value).flatMap((item) => stringsOf(item, depth + 1));
+}
+
+/** The strings that the choices give a setting that is not a text one, each with the name of the setting. */
+function choicePaths(choices: object, at = '', depth = 1): Array<[string, string]> {
+  if (depth > MAX_SETTING_DEPTH) refuse(TOO_DEEP);
+  return Object.entries(choices).flatMap(([key, value]): Array<[string, string]> => {
+    const name = at === '' ? key : `${at}.${key}`;
+    // A command setting is refused as one, by `commandSettingRefusal`.
+    if (isTextSetting(name) || isCommandConfigKey(name)) return [];
+    if (isObject(value)) return choicePaths(value, name, depth + 1);
+    return stringsOf(value, depth).map((item): [string, string] => [name, item]);
+  });
+}
+
+interface SettingValues {
+  /** The index of the argument that is not checked as a path as a whole. */
+  text?: number;
+  /** The values inside an argument that are checked as paths. */
+  paths: Array<[string, string]>;
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** How the values of settings in `args` are checked. `config-set` reads a JSON value, so its strings count too. */
+function settingValues(args: string[], key: string): SettingValues {
+  if (key === 'config-set') {
+    const [, name, value] = args;
+    if (value === undefined || isCommandConfigKey(name)) return { paths: [] };
+    if (isTextSetting(name)) return { text: 2, paths: [] };
+    return { paths: stringsOf(parsedJson(value)).map((item): [string, string] => [name, item]) };
+  }
+  if (key === 'config-new-project') {
+    const places = args.map((arg, i) => (isFlagToken(arg) ? arg : String(i)));
+    const [at] = positionalWords(places, CLI_SURFACE[key]).map(Number);
+    const choices = at === undefined ? undefined : parsedJson(args[at]);
+    // The command refuses choices that are not a JSON object.
+    if (isObject(choices)) return { text: at, paths: choicePaths(choices) };
+  }
+  return { paths: [] };
+}
+
 /** `value`, read from `from`, as an absolute path, when it is a folder of the project. */
 function folderInProject(value: string, flag: string, from: string, roots: string[]): string {
   const folder = path.resolve(from, value);
@@ -265,14 +399,20 @@ function resolve(request: McpCommandRequest): McpCommandResolution {
   const allowed = store === undefined ? roots : [...roots, store];
   const verbArgs = [...args, ...passthrough];
   const text = textIndexes(verbArgs, key);
+  const settings = settingValues(verbArgs, key);
   // The words of the command are declared names; each token after them is a value.
   for (let i = 1; i < verbArgs.length; i++) {
-    if (text.has(i) || staysInProject(verbArgs[i], bases, allowed)) continue;
+    if (text.has(i) || i === settings.text || staysInProject(verbArgs[i], bases, allowed)) continue;
     const flag = [verbArgs[i], verbArgs[i - 1]].find((token) => token.startsWith('--'))?.split('=')[0] ?? '';
     const shown = named(flag, '');
     refuse(shown ? `A value of ${shown} is outside the project.` : `A value of "${key}" is outside the project.`);
   }
-  for (const [flag, value] of [['--ws', workstream], ['--pick', pick], ['--default', fallback]] as const) {
+  for (const [name, value] of settings.paths) {
+    if (!staysInProject(value, bases, allowed)) refuse(`A value of "${named(name, key)}" is outside the project.`);
+  }
+  // `config-get` only prints its `--default`.
+  const printed = key === 'config-get';
+  for (const [flag, value] of [['--ws', workstream], ['--pick', pick], ['--default', printed ? null : fallback]] as const) {
     if (typeof value === 'string' && !staysInProject(value, bases, allowed)) refuse(`The value of ${flag} is outside the project.`);
   }
 
@@ -491,14 +631,10 @@ export function commandSettingRefusal(
     return subcommand !== undefined && isCommandConfigKey(subcommand) ? settingRefusal([subcommand]) : null;
   }
   if (family === 'config-new-project') {
-    let choices: unknown;
-    try {
-      choices = JSON.parse(subcommand ?? '');
-    } catch {
-      // The command refuses choices that are not JSON, and writes nothing.
-      return null;
-    }
-    const chosen = heldSettings(choices);
+    // The choices are the first positional word: `--dry-run` can be before them.
+    const [word] = positionalWords([family, ...(subcommand ? [subcommand] : []), ...args], CLI_SURFACE[family]);
+    // The command refuses choices that are not JSON, and writes nothing.
+    const chosen = heldSettings(parsedJson(word ?? ''));
     if (chosen === null) return TOO_DEEP;
     return chosen.length === 0 ? null : settingRefusal(chosen.map(([name]) => name));
   }

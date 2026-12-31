@@ -1808,7 +1808,7 @@ const MCP_TEXT: Record<string, string[]> = {
   'state.signal-waiting': ['question', 'options'],
   'state.update': ['<2>'],
   'task.is-behavior-adding': ['task-content'],
-  'template.fill': ['name'],
+  'template.fill': ['fields', 'name'],
   'uat.complete-session': ['message'],
   'user-story.validate': ['story'],
   'verification.append-audit': ['heading', 'rows'],

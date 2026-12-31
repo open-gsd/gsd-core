@@ -215,7 +215,22 @@ of a workflow. The `--project-dir` flag must name the project
 folder or a folder in it. A file or folder argument must also be in the project,
 or in the planning store that the server configuration names. Do not use `..` or
 `~` in a path. Text arguments, such as a commit message or a description, are not
-paths.
+paths. The `--default` value of `config-get` is only printed, so it is not a
+path.
+
+For `config-set` and for the choices of `config-new-project`, the setting
+decides. A value of one of these settings names a file or folder, so it must be
+in the project:
+
+- `agent_skills.<name>` and `agent_skills_security.trusted_global_roots`
+- `claude_md_path` and `graphify.graph_path`
+- `external_job.artifact_dir` and `hooks.secret_read_exempt`
+- `planning.sub_repos`, `project_code` and
+  `workflow.code_review_depth_overrides`
+
+The value of a setting that GSD does not ship must also be in the project. The
+value of each other setting is text. To set a path outside the project, run
+`gsd-tools config-set` in a terminal.
 
 A linked worktree with its own `.planning` folder is a project of its own. A call
 from that worktree cannot name the main checkout with `--project-dir`.
