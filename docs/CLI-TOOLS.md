@@ -3278,8 +3278,11 @@ node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--o
 # dependsOn, plannedFiles, dispatchedWorktree, dispatchedBranch and dispatchedBase. Other fields are refused.
 node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]
 
+# --base-revision and --head-revision store the commit id of the value, and refuse a value that git
+# does not know.
 # Resume a batch. The revision to check (--current-base-revision, or HEAD with --run) must be the
-# last recorded head of the batch (else its base revision) or a descendant of it.
+# last recorded head of the batch (else its base revision) or a descendant of it. The recorded value
+# must be a full commit id. If it is not, the refusal prints the command that records the present HEAD.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
 
 # Record one finished item
