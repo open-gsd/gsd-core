@@ -51,6 +51,8 @@ import shellCommandProjection = require('./shell-command-projection.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+// The type only: the locator requires this module.
+type PlanPhase = ReturnType<typeof import('./phase-locator.cjs').planPhaseAt>;
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -429,9 +431,9 @@ function timeAgo(date: Date): string {
  * import it from this leaf without circular dependency, but NOT re-exported
  * from core.cjs's public `export =` block.
  *
- * `folder` is the path or the name of the folder that holds the file, or null for a caller that has none.
+ * `phase` is the resolved phase of the folder that holds the file, or null where the locator resolved none.
  */
-function extractCanonicalPlanId(filename: string, folder: string | null): string {
+function extractCanonicalPlanId(filename: string, phase: PlanPhase | null): string {
   const base = filename.replace(/-PLAN\.md$/i, '').replace(/-SUMMARY\.md$/i, '').replace(/\.md$/i, '');
   const parts = base.split('-').filter(Boolean);
   // #2043: a phase/plan token component is either a zero-padded number (≥2 digits)
@@ -446,7 +448,7 @@ function extractCanonicalPlanId(filename: string, folder: string | null): string
     `^(?:${phaseIdModule.PHASE_CONTINUATION_SEGMENT_SOURCE}[A-Z]?|\\d[A-Z])(?:\\.\\d+)*$`,
     'i',
   );
-  const inMilestone = folder ? milestonePlanId(parts, folder) : null;
+  const inMilestone = phase ? milestonePlanId(parts, phase) : null;
   if (inMilestone !== null) return inMilestone;
   const phaseIdx = parts.findIndex(p => tokenRe.test(p));
   if (phaseIdx >= 0 && phaseIdx + 1 < parts.length && planTokenRe.test(parts[phaseIdx + 1])) {
@@ -459,19 +461,18 @@ function extractCanonicalPlanId(filename: string, folder: string | null): string
  * #7879: the id of a plan of a phase inside a milestone (`02-01`), whose plan number is a third segment (`02-01-02`),
  * or null for any other file. Read as the first two segments, its id is the phase, so one `02-01-SUMMARY.md` finished
  * every plan of the phase. The name alone does not tell the plan number from a slug word of digits
- * (`03-01-24-hour-cache` is the plan 03-01), so the folder of the file says which phase the name starts with.
+ * (`03-01-24-hour-cache` is the plan 03-01), so the resolved phase says which part of the name is the phase.
  */
-function milestonePlanId(parts: readonly string[], folder: string): string | null {
-  const token = phaseIdModule.extractPhaseToken(path.basename(folder));
-  const phase = phaseIdModule.stripProjectCodePrefix(token).split('-');
-  const segmentRe = new RegExp(`^${phaseIdModule.PHASE_NUMBER_TOKEN_SOURCE}$`, 'i');
-  if (phase.length < 2 || !phase.every((segment) => segmentRe.test(segment))) return null;
+function milestonePlanId(parts: readonly string[], resolved: PlanPhase): string | null {
+  const phase = phaseIdModule.stripProjectCodePrefix(resolved.number).split('-');
+  if (phase.length < 2) return null;
   const at = parts.findIndex((part) => /^\d/.test(part));
   const plain = (segment: string): string => segment.replace(/^0+(?=\d)/, '').toUpperCase();
-  const number = parts[at + phase.length];
-  if (at < 0 || number === undefined || !/^\d{1,2}[A-Z]?(?:\.\d+)*$/i.test(number)) return null;
-  if (!phase.every((segment, i) => plain(segment) === plain(parts[at + i]))) return null;
-  return parts.slice(at, at + phase.length + 1).join('-');
+  if (at < 0 || !phase.every((segment, i) => plain(segment) === plain(parts[at + i] ?? ''))) return null;
+  // The whole next number, ended as a plan number is ended.
+  const numberRe = new RegExp(`^${phaseIdModule.PHASE_NUMBER_TOKEN_SOURCE}(?=_|\\.(?!\\d)|$)`, 'i');
+  const number = numberRe.exec(parts[at + phase.length] ?? '')?.[0];
+  return number === undefined ? null : [...parts.slice(at, at + phase.length), number].join('-');
 }
 
 /**
@@ -495,11 +496,11 @@ function milestonePlanId(parts: readonly string[], folder: string): string | nul
  * The swap is applied to the basename only so a lowercase `plans/` dir prefix
  * isn't corrupted to `SUMMARYs/…`.
  */
-function countMatchedSummaries(planFiles: string[], summaryFiles: string[], folder: string | null): number {
+function countMatchedSummaries(planFiles: string[], summaryFiles: string[], phase: PlanPhase | null): number {
   const summarySet = new Set(summaryFiles);
   let matched = 0;
   for (const plan of planFiles) {
-    if (summaryCandidates(plan, folder).some((c) => summarySet.has(c))) matched++;
+    if (summaryCandidates(plan, phase).some((c) => summarySet.has(c))) matched++;
   }
   return matched;
 }
@@ -512,7 +513,7 @@ function countMatchedSummaries(planFiles: string[], summaryFiles: string[], fold
  * count and the list would let a plan be counted as matched while still
  * appearing in the unsummarized set, or vice versa).
  */
-function summaryCandidates(plan: string, folder: string | null): string[] {
+function summaryCandidates(plan: string, phase: PlanPhase | null): string[] {
   const slashIdx = plan.lastIndexOf('/');
   const dir = slashIdx >= 0 ? plan.slice(0, slashIdx + 1) : '';
   const base = (dir ? plan.slice(dir.length) : plan).replace(/\.md$/i, '');
@@ -551,7 +552,7 @@ function summaryCandidates(plan: string, folder: string | null): string[] {
   // stem hit the set counted as matched, with no cardinality check against
   // how many plans shared that stem).
   const planStem = base.replace(/-PLAN$/i, '');
-  const canonicalId = extractCanonicalPlanId(base + '.md', folder);
+  const canonicalId = extractCanonicalPlanId(base + '.md', phase);
   if (canonicalId !== planStem) candidates.push(dir + canonicalId + '-SUMMARY.md');
   return candidates;
 }
@@ -567,9 +568,9 @@ function summaryCandidates(plan: string, folder: string | null): string[] {
  * `status: superseded` plans), so a deliberately-retired plan never appears
  * here and never blocks completion.
  */
-function findUnsummarizedPlans(planFiles: string[], summaryFiles: string[], folder: string | null): string[] {
+function findUnsummarizedPlans(planFiles: string[], summaryFiles: string[], phase: PlanPhase | null): string[] {
   const summarySet = new Set(summaryFiles);
-  return planFiles.filter((plan) => !summaryCandidates(plan, folder).some((c) => summarySet.has(c)));
+  return planFiles.filter((plan) => !summaryCandidates(plan, phase).some((c) => summarySet.has(c)));
 }
 
 /**
@@ -582,10 +583,10 @@ function findUnsummarizedPlans(planFiles: string[], summaryFiles: string[], fold
  * the nested or extended naming forms `summaryCandidates` already handles —
  * a divergence that produced false "orphan summary" warnings.
  */
-function findOrphanSummaries(planFiles: string[], summaryFiles: string[], folder: string | null): string[] {
+function findOrphanSummaries(planFiles: string[], summaryFiles: string[], phase: PlanPhase | null): string[] {
   const claimed = new Set<string>();
   for (const plan of planFiles) {
-    for (const candidate of summaryCandidates(plan, folder)) claimed.add(candidate);
+    for (const candidate of summaryCandidates(plan, phase)) claimed.add(candidate);
   }
   return summaryFiles.filter((s) => !claimed.has(s));
 }
@@ -596,8 +597,8 @@ function findOrphanSummaries(planFiles: string[], summaryFiles: string[], folder
  * tick a row only for a summary that does — never by id prefix, which let a
  * leftover `47-1` summary survive because a live `47-10` plan starts with `47-1`.
  */
-function summaryPairsWithAnyPlan(planFiles: string[], summaryFile: string, folder: string | null): boolean {
-  return planFiles.some((plan) => countMatchedSummaries([plan], [summaryFile], folder) > 0);
+function summaryPairsWithAnyPlan(planFiles: string[], summaryFile: string, phase: PlanPhase | null): boolean {
+  return planFiles.some((plan) => countMatchedSummaries([plan], [summaryFile], phase) > 0);
 }
 
 /**

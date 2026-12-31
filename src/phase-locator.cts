@@ -36,6 +36,7 @@ import ioMod = require('./io.cjs');
 const { error, ERROR_REASON } = ioMod;
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { blankFencedCode } from './markdown-table.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdModule = require('./phase-id.cjs');
 const {
@@ -724,7 +725,8 @@ function searchPhaseInDir(
     // its actual summary filename. Shared builder (also used by phase.cts's
     // cmdPhasePlanIndex) so the two can never disagree about which summary
     // belongs to which plan.
-    const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseDir);
+    const phaseOfPlans = planPhaseOfDir(phaseDir);
+    const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
     const summaryFileByPlanId = buildSummaryFileIndex(summaries, canonicalIdOf);
 
     // #2830: this primitive previously never parsed depends_on at all — see
@@ -1079,6 +1081,39 @@ interface PlanPhase {
 function planPhaseAt(ctx: ProjectContext, dir: string, query: string): PlanPhase {
   const found = findPhaseInternal(ctx, query);
   return { dir, number: found?.phase_number ?? normalizePhaseName(query) } as PlanPhase;
+}
+
+/** The ROADMAP beside the folder of phase folders that holds `dir`: of the project, a workstream or an archive. */
+function roadmapBeside(dir: string): string | null {
+  const phases = path.dirname(path.resolve(dir));
+  const name = path.basename(phases);
+  if (name === 'phases') return path.join(path.dirname(phases), 'ROADMAP.md');
+  return name.endsWith('-phases') ? path.join(path.dirname(phases), name.replace(/-phases$/, '-ROADMAP.md')) : null;
+}
+
+/**
+ * #7879: the phase of a folder for a caller that has no query, when the name alone does not say it. `05-10-tests` is
+ * phase 5-10, or phase 5 with the slug "10-tests", and the ROADMAP decides: it declares the longer number and no
+ * shorter one that the name starts with. Null when the folder says no phase inside a milestone, or the name stays
+ * ambiguous; a plan name then reads as a name without a phase.
+ */
+function planPhaseOfDir(dir: string): PlanPhase | null {
+  const number = phaseIdModule.stripProjectCodePrefix(phaseIdModule.extractPhaseToken(path.basename(dir)));
+  const segments = number.split('-');
+  const roadmap = segments.length < 2 ? null : roadmapBeside(dir);
+  if (roadmap === null) return null;
+  let content: string;
+  try {
+    content = fs.readFileSync(roadmap, 'utf8');
+  } catch {
+    return null;
+  }
+  const view = blankFencedCode(content);
+  const declared = new Set(phaseIdModule.buildPhaseDeclarationScans('milestone-prefixed').flatMap(({ regex, numGroup }) =>
+    [...view.matchAll(regex)].map((found) => phaseIdModule.phaseKeyFromToken(found[numGroup]))));
+  const isDeclared = (count: number): boolean => declared.has(phaseIdModule.phaseKeyFromToken(segments.slice(0, count).join('-')));
+  const onlyWhole = isDeclared(segments.length) && !segments.slice(1).some((_, i) => isDeclared(i + 1));
+  return onlyWhole ? { dir, number } as PlanPhase : null;
 }
 
 /**
@@ -1714,6 +1749,7 @@ export = {
   resolvePhaseDirectory,
   findPhaseInternal,
   planPhaseAt,
+  planPhaseOfDir,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
   listMilestonePhaseDirs,

@@ -253,7 +253,8 @@ function summaryOf(phaseDir: string, plan: string): string | null {
   const scan = planScan.scanPhasePlans(phaseDir);
   const planFile = planScan.scheduledPlanFiles(scan).find((file) => planDocument.planIdFromFile(file) === plan);
   if (planFile === undefined) return null;
-  const summary = scan.summaryFiles.find((file) => findUnsummarizedPlans([planFile], [file], phaseDir).length === 0);
+  const phase = planScan.pairingPhase(phaseDir);
+  const summary = scan.summaryFiles.find((file) => findUnsummarizedPlans([planFile], [file], phase).length === 0);
   return summary === undefined ? null : path.join(phaseDir, summary);
 }
 

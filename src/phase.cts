@@ -846,10 +846,13 @@ function resolveDependencyId(
 // this REAL implementation rather than a hand-rolled copy that could
 // silently disagree with it after a future change here (CLAUDE.md's
 // generative-fix-divergence rule).
-function buildShortFormToId(rawPlans: ReadonlyArray<{ id: string }>, folder: string | null = null): Map<string, string> {
+function buildShortFormToId(
+  rawPlans: ReadonlyArray<{ id: string }>,
+  phase: ReturnType<typeof import('./phase-locator.cjs').planPhaseAt> | null,
+): Map<string, string> {
   const shortFormToId = new Map<string, string>();
   for (const p of rawPlans) {
-    const canonical = extractCanonicalPlanId(p.id, folder);
+    const canonical = extractCanonicalPlanId(p.id, phase);
     const lastDash = canonical.lastIndexOf('-');
     if (lastDash > 0 && lastDash < canonical.length - 1) {
       const shortForm = normalizeDependencyToken(canonical.slice(lastDash + 1));
@@ -1213,7 +1216,8 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   // belongs to which plan. This is a FILE resolution for reading halted
   // status, not a completion-count pairing rule, so it is unaffected by the
   // #3183 pairing migration above.
-  const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseDir);
+  const phaseOfPlans = planScanMod.pairingPhase(phaseDir);
+  const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
   const summaryFileByPlanId = buildSummaryFileIndex(summaryFiles, canonicalIdOf);
 
   // ── Pass 1: parse each plan file ─────────────────────────────────────────
@@ -1284,7 +1288,7 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   // phase's plan can never be a candidate. See {@link buildShortFormToId}'s
   // own comment for the numeric-only narrowing this rung applies on top of
   // the recovered SDK-lineage algorithm.
-  const shortFormToId = buildShortFormToId(rawPlans, phaseDir);
+  const shortFormToId = buildShortFormToId(rawPlans, phaseOfPlans);
 
   const { level, visited, order, unresolved } = computeDependencyLevels(rawPlans, planMap, canonicalToId, shortFormToId);
 
@@ -8670,7 +8674,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
               if (!planId) continue;
               // #5542: only a summary paired with a live (non-superseded) plan
               // flips a row — the same pairing rule the counts use.
-              if (!coreUtilsMod.summaryPairsWithAnyPlan((phaseInfo['plans'] as string[] | undefined) ?? [], summaryFile, phaseFullDir)) continue;
+              if (!coreUtilsMod.summaryPairsWithAnyPlan((phaseInfo['plans'] as string[] | undefined) ?? [], summaryFile, planScanMod.pairingPhase(phaseFullDir))) continue;
               // ADR-5057 §6 (Phase 13, #5217): the per-plan flip is a bullet
               // mutation (`updateBullet` inside the helper) like the phase
               // checkbox flip above — first matching bullet only, never a

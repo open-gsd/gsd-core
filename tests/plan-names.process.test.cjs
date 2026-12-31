@@ -466,6 +466,11 @@ describe('#7879: the SUMMARY files of a plan with a three-part id', () => {
     ['02-01-m', '2-01', ['2-01'], MILESTONE_PLANS, ['02-01-SUMMARY.md'], [false, false]],
     ['02-01-m', '2-01', ['2-01'], MILESTONE_PLANS, ['02-01-02-SUMMARY.md'], [true, false]],
     ['02-01-m', '2-01', [], MILESTONE_PLANS, ['02-01-SUMMARY.md'], [true, true]],
+    // The plan 10 of phase 5 beside the folder's slug.
+    ['05-10-tests', '5', ['5'], ['05-01-PLAN.md', '05-02-PLAN.md', '05-10-PLAN.md'], ['05-02-SUMMARY.md', '05-10-SUMMARY.md'],
+      [false, true, true]],
+    // The ROADMAP declares 5-10 alone: the folder is that phase, and `05-10-SUMMARY.md` names no plan of it.
+    ['05-10-tests', '5-10', ['5-10'], ['05-10-2-x-PLAN.md'], ['05-10-SUMMARY.md'], [false]],
     // Both phases are declared, so the name stays ambiguous.
     ['05-10-tests', '5', ['5', '5-10'], ['05-10-2-x-PLAN.md'], ['05-10-SUMMARY.md'], [true]],
   );

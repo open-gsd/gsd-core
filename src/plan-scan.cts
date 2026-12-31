@@ -17,6 +17,13 @@ import phaseIdMod = require('./phase-id.cjs');
 const { normalizePhaseName, stripProjectCodePrefix } = phaseIdMod;
 // The type only: the locator requires this module.
 type PlanPhase = ReturnType<typeof import('./phase-locator.cjs').planPhaseAt>;
+/**
+ * The resolved phase of a folder for the pairing, from the locator. Required at the call: the locator requires this
+ * module.
+ */
+const pairingPhase = (dir: string): PlanPhase | null =>
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  (require('./phase-locator.cjs') as typeof import('./phase-locator.cjs')).planPhaseOfDir(dir);
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the id rule of a plan has one owner
 import planDocumentMod = require('./plan-document.cjs');
 const { planIdFromFile } = planDocumentMod;
@@ -246,7 +253,7 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   const countableSummaryFiles = summaryFiles.filter(
     (f) => !isSummaryFileBlocked(join(phaseDir, f)),
   );
-  const summaryCount = countMatchedSummaries(planFiles, countableSummaryFiles, phaseDir);
+  const summaryCount = countMatchedSummaries(planFiles, countableSummaryFiles, pairingPhase(phaseDir));
 
   return {
     planCount,
@@ -378,18 +385,18 @@ function planUnitOf(phase: PlanPhase, planFile: string): string | null {
 }
 
 /** The SUMMARY names that `findUnsummarizedPlans` pairs with each plan of a phase, worked out once for each plan. */
-function summaryPairing(plans: readonly string[], folder: string): {
+function summaryPairing(plans: readonly string[], phase: PlanPhase | null): {
   of: (planFile: string) => ReadonlySet<string>;
   only: (planFile: string, summary: string) => boolean;
 } {
   const own = new Map<string, Set<string>>();
   const owners = new Map<string, number>();
   for (const plan of new Set(plans)) {
-    const candidates = new Set(coreUtils.summaryCandidates(plan, folder));
+    const candidates = new Set(coreUtils.summaryCandidates(plan, phase));
     own.set(plan, candidates);
     for (const candidate of candidates) owners.set(candidate, (owners.get(candidate) ?? 0) + 1);
   }
-  const of = (planFile: string): ReadonlySet<string> => own.get(planFile) ?? new Set(coreUtils.summaryCandidates(planFile, folder));
+  const of = (planFile: string): ReadonlySet<string> => own.get(planFile) ?? new Set(coreUtils.summaryCandidates(planFile, phase));
   return {
     of,
     only: (planFile, summary) => of(planFile).has(summary) && (owners.get(summary) ?? 0) === (own.has(planFile) ? 1 : 0),
@@ -422,7 +429,8 @@ const planFilePart = (id: string): string => id.replace(/\//g, '+');
  * - `file`: a file name part that differs for each id.
  */
 function planNameTable(phase: PlanPhase, plans: readonly string[]): (planFile: string) => PlanNames {
-  const pairing = summaryPairing(plans, phase.dir);
+  // The pairing of the folder, as the index counts it: it differs from `phase` only where the folder name is ambiguous.
+  const pairing = summaryPairing(plans, pairingPhase(phase.dir));
   return (planFile) => {
     const id = planIdFromFile(planFile);
     const unit = planUnitOf(phase, planFile);
@@ -548,7 +556,7 @@ function sharedSummaryWarnings(phaseDir: string): string[] {
   const scan = scanPhasePlans(phaseDir);
   const done = planCompletion(phaseDir, scan.planFiles, scan.summaryFiles).completionSummaries;
   const present = new Set(done);
-  const pairing = summaryPairing(scan.planFiles, phaseDir);
+  const pairing = summaryPairing(scan.planFiles, pairingPhase(phaseDir));
   const counted = new Map<string, string[]>();
   const hasOwn = new Set<string>();
   for (const plan of scan.planFiles) {
@@ -583,8 +591,9 @@ function planCompletion(
   for (const file of summaryFiles) {
     (isSummaryFileBlocked(join(phaseDir, file)) ? blockedSummaries : completionSummaries).push(file);
   }
-  const incompletePlans = coreUtils.findUnsummarizedPlans(planFiles, completionSummaries, phaseDir);
-  const withoutSummary = new Set(coreUtils.findUnsummarizedPlans(incompletePlans, blockedSummaries, phaseDir));
+  const phase = pairingPhase(phaseDir);
+  const incompletePlans = coreUtils.findUnsummarizedPlans(planFiles, completionSummaries, phase);
+  const withoutSummary = new Set(coreUtils.findUnsummarizedPlans(incompletePlans, blockedSummaries, phase));
   const blockedPlans = incompletePlans.filter((plan) => !withoutSummary.has(plan));
   return { completionSummaries, incompletePlans, blockedPlans };
 }
@@ -631,6 +640,7 @@ export = Object.assign(scanPhasePlans, {
   sameUnit,
   noPlanNumber,
   supersededRefusal,
+  pairingPhase,
   planNameRefusal,
   sharedSummaryWarnings,
   isRunPlanId,

@@ -889,7 +889,8 @@ function buildPlanRows(
     phaseDir, scan.allPlanFiles, scan.summaryFiles,
   );
   const unsummarizedPlanFiles = new Set(incompletePlans);
-  const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseDir);
+  const phaseOfPlans = planScan.pairingPhase(phaseDir);
+  const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
   const summaryFileByPlanId = buildSummaryFileIndex(scan.summaryFiles, canonicalIdOf);
 
   // #5823: what each SUMMARY read established, keyed by SUMMARY file: true
@@ -1003,7 +1004,7 @@ function buildPlanRows(
     rows
       .map((row, i) => ({ row, planFile: scan.allPlanFiles[i] }))
       .filter(({ row, planFile }) => !row.superseded && planScan.isCanonicalPlanFile(planFile)),
-    phaseDir,
+    phaseOfPlans,
   );
   return {
     rows,
@@ -1011,7 +1012,7 @@ function buildPlanRows(
     // `scanPhasePlans`'s own formula, over this function's countable set.
     counts: {
       planCount: scan.planFiles.length,
-      summaryCount: countMatchedSummaries(scan.planFiles, countableSummaryFiles, phaseDir),
+      summaryCount: countMatchedSummaries(scan.planFiles, countableSummaryFiles, phaseOfPlans),
     },
   };
 }
@@ -1072,7 +1073,10 @@ function buildIncompletePlans(
  * empty (a bare `PLAN.md`), so a halt upstream of that plan reaches the plans
  * whose token resolves to it here, and can miss them there.
  */
-function assignHaltPropagation(entries: Array<{ row: PlanRow; planFile: string }>, phaseDir: string): void {
+function assignHaltPropagation(
+  entries: Array<{ row: PlanRow; planFile: string }>,
+  phase: ReturnType<typeof import('./phase-locator.cjs').planPhaseAt> | null,
+): void {
   // `cmdPhasePlanIndex` builds its id maps from `planFiles.sort()`, and both
   // the canonical-id map (last write wins) and the short-form map (first write
   // wins) depend on that order when two plans collide, so sort the same way.
@@ -1087,9 +1091,9 @@ function assignHaltPropagation(entries: Array<{ row: PlanRow; planFile: string }
     .map(({ row }) => row);
   const planMap = new Map(live.map((row) => [normalizeDependencyToken(row.id), row]));
   const canonicalToId = new Map(
-    live.map((row) => [normalizeDependencyToken(extractCanonicalPlanId(row.id, phaseDir)), row.id]),
+    live.map((row) => [normalizeDependencyToken(extractCanonicalPlanId(row.id, phase)), row.id]),
   );
-  const shortFormToId = buildShortFormToId(live, phaseDir);
+  const shortFormToId = buildShortFormToId(live, phase);
   const { blockedBy } = computeHaltPropagation(
     live.map((row) => ({
       id: row.id,
