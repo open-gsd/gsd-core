@@ -84,6 +84,7 @@ gsd_run query review.fix-start --run {run}
 The verb refuses a review artifact that is a link. A phase without `REVIEW.md` is a failed call. Do not run a review for the user, because the user must ask for it.
 
 A second call of one run takes up the stored step, with `resumed` true. It does not run an agent whose result is there. It does not lower the count (#7610).
+
 Show each line of `messages`. A report with status `clean` or `skipped` can have earlier open findings (#6699). The verb carries them into this pass.
 
 | `action` | Do this |

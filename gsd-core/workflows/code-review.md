@@ -65,7 +65,11 @@ Code review skipped (code-review capability inactive)
 
 When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Finish it as step `finish_owed_fix` says.
 
-Then run step `end_run` and exit.
+Then remove the lane evidence that an earlier review left (#5019), run step `end_run` and exit.
+
+```bash
+gsd_run lane-evidence-clear --run {run}
+```
 
 The default is active. Skip the review only when the configuration turns it off.
 </step>

@@ -816,11 +816,24 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
       messages.push(`No source files changed in phase ${run.phase}. Skipping review.`);
     }
   }
+  if (action === 'stop') putBackEarlierReport(run);
   storeState(run, { scope: { source, base, files: names } satisfies Scope });
   output({ action, source, base, files: agentNames(run, names), files_note: filesNote(run, 'reviewer'), depth: depth.depth, finish_owed: storedOwed(run) !== null, messages }, raw);
 }
 
 // ─── review.start and lane-evidence-clear --run ──────────────────────────────
+
+/**
+ * A fix-start that was cut off can have moved the earlier report aside, and no verb of the fix comes back to it. Each
+ * verb that leaves the fix behind puts it back.
+ */
+function putBackEarlierReport(run: Run): void {
+  if (!storedLoop(run)?.unmoved) return;
+  refuseLinkedReports(run);
+  const report = run.artifact('REVIEW-FIX');
+  const previous = run.artifact('REVIEW-FIX.previous');
+  if (!fs.existsSync(report) && isFile(previous)) retryRenameSync(previous, report);
+}
 
 /**
  * Right before the first reviewer (#6699): REVIEW.md must not be a link, the last pass is archived, then the id seed
@@ -834,13 +847,7 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
   endingVerb(ctx, id, 'review start', {}, (run) => {
     const review = run.artifact('REVIEW');
     if (isLink(review)) error(linkMessage(review), ERROR_REASON.UNKNOWN);
-    // A fix-start that was cut off can have moved the earlier report aside, and no verb of the fix comes back to it.
-    const report = run.artifact('REVIEW-FIX');
-    const previous = run.artifact('REVIEW-FIX.previous');
-    if (storedLoop(run)?.unmoved) {
-      refuseLinkedReports(run);
-      if (!fs.existsSync(report) && isFile(previous)) retryRenameSync(previous, report);
-    }
+    putBackEarlierReport(run);
     const archived = history.archivePass(run.phaseDir);
     if (!archived.ok) error(`${printableArg(archived.error)}\npass not archived; reviewer not spawned.`, ERROR_REASON.UNKNOWN);
     const seed = history.computeIdSeed(run.phaseDir);
@@ -862,6 +869,8 @@ function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean)
   }
   // No check of the phase folder: the evidence is in the temporary folder, and its removal follows no link.
   clearEvidence(orClearSaved(record, () => runOf(ctx, id, 'lane-evidence-clear'), { keepAuto }), { keepAuto });
+  // The gate of a workflow makes this call, and then the run ends.
+  if (storedLoop(record)?.unmoved) endingVerb(ctx, id, 'lane-evidence-clear', {}, putBackEarlierReport);
 }
 
 // ─── review.structural-findings ──────────────────────────────────────────────
@@ -970,7 +979,9 @@ function leadsThroughLinkedCheckout(program: string): boolean {
 /**
  * The first program of this name that may run: of the package folder of the project, of its place in the main checkout,
  * or of an absolute entry of PATH. A reviewed branch can commit a program or a link, so each step of each candidate is
- * judged by its place, whatever its source.
+ * judged by its place, whatever its source. The path that is judged, named and started is the resolved folder of the
+ * candidate plus its file name, so that a program that reads its own path finds the files beside the judged one. One
+ * limit remains: the branch can choose which folder outside is used, but an executable with this name must be there.
  */
 function usableProgram(ctx: ProjectContext, name: string): { binary: string | null; refused: string[] } {
   const project = realExisting(ctx.projectRoot);
@@ -978,15 +989,16 @@ function usableProgram(ctx: ProjectContext, name: string): { binary: string | nu
   const packages = [ctx.projectRoot, ...(linked?.main ? [path.join(linked.main, path.relative(linked.top, project))] : [])];
   // An empty or relative entry of PATH means a folder of the shell.
   const entries = (process.env['PATH'] ?? '').split(path.delimiter).filter((entry) => path.isAbsolute(entry));
-  // By the resolved folder, so that two ways to one folder name a refused program once.
-  const refused = new Map<string, string>();
+  // A set, so that two ways to one folder name a refused program once.
+  const refused = new Set<string>();
   for (const folder of [...packages.map((at) => path.join(at, 'node_modules', '.bin')), ...entries]) {
-    const program = resolveExecutableBinary(name, { prependPaths: [folder], pathOverride: '', requireExecutable: true });
-    if (program === null) continue;
-    if (!leadsThroughLinkedCheckout(program)) return { binary: program, refused: [...refused.values()] };
-    refused.set(path.join(realExisting(path.dirname(program)), path.basename(program)), program);
+    const found = resolveExecutableBinary(name, { prependPaths: [folder], pathOverride: '', requireExecutable: true });
+    if (found === null) continue;
+    const program = path.join(realExisting(path.dirname(found)), path.basename(found));
+    if (!leadsThroughLinkedCheckout(program)) return { binary: program, refused: [...refused] };
+    refused.add(program);
   }
-  return { binary: null, refused: [...refused.values()] };
+  return { binary: null, refused: [...refused] };
 }
 
 /** Prints the `<structural_findings>` element and nothing else on standard output. */
@@ -1527,7 +1539,9 @@ function commitFixReport(run: Run, commitDocs: boolean, own: boolean): string[] 
   const valid = block !== null && /status:/.test(block);
   const lines: string[] = [];
   if (text === null) {
-    lines.push(`Warning: REVIEW-FIX.md not found at ${report}.`, 'Agent may have failed before writing report.',
+    // With a report of an earlier run at hand, the file is not missing.
+    const earlier = isFile(report) || isFile(run.artifact('REVIEW-FIX.previous'));
+    lines.push(earlier ? 'Warning: The fixer wrote no report in this pass.' : `Warning: REVIEW-FIX.md not found at ${report}.`, 'Agent may have failed before writing report.',
       `Check git log for any fix(${run.padded}) commits that were applied.`);
   } else if (valid) {
     lines.push(`REVIEW-FIX.md created at ${report}`);
