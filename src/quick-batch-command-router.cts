@@ -114,6 +114,8 @@ interface RouteQuickBatchCommandOptions {
   _quickBatchDispatch?: QuickBatchDispatchModule;
   /** Test seam: replaces the default read of the process's standard input. */
   _readStdin?: () => string;
+  /** Test seam: replaces the git lookup of the commit id that a revision flag names. */
+  _commitId?: (cwd: string, revision: string) => string | null;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
 }
@@ -190,7 +192,10 @@ function mergeManifest(
   return { manifest_path: file, missing };
 }
 
-function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, ctx, run }: RouteQuickBatchCommandOptions): void {
+function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, _commitId, ctx, run }: RouteQuickBatchCommandOptions): void {
+  const resolveRevision = _commitId ?? quickBatch.commitId;
+  const refuseRevision = (flag: string, revision: string) =>
+    makeInvalidArgs(flag, `${flag}: git knows no commit "${quickBatch.shownValue(revision)}"`, ERROR_REASON.USAGE);
   const qb: QuickBatchModule = _quickBatch ?? (quickBatch as unknown as QuickBatchModule);
   const dispatch: QuickBatchDispatchModule = _quickBatchDispatch ?? (quickBatchDispatch as unknown as QuickBatchDispatchModule);
 
@@ -328,7 +333,10 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         if (!parsed.ok) {
           return makeInvalidArgs('--file', parsed.reason ?? 'unable to parse task list', ERROR_REASON.USAGE);
         }
-        const baseRevision = given(flags['base-revision']);
+        // #7888: the batch records a commit id, never a name that can move. '' is read as no revision.
+        const baseName = given(flags['base-revision']);
+        const baseRevision = baseName ? resolveRevision(cwd, baseName) : undefined;
+        if (baseRevision === null) return refuseRevision('--base-revision', baseName as string);
         const optionsRaw = given(flags['options']);
         let batchOptions: Record<string, unknown> | undefined;
         if (optionsRaw !== undefined) {
@@ -357,13 +365,18 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         // '' is a --head-revision given without a revision (bare, or before a flag).
         const headRaw = given(flags['head-revision']);
         const recordHead = flags['record-head'] === true;
-        const headRevision = headRaw || (recordHead ? presentHead() : undefined);
+        let headRevision = headRaw || (recordHead ? presentHead() : undefined);
         const file = given(flags['updates-file']);
         const twoHeads = recordHead && headRaw !== undefined;
         if (!batchId || twoHeads || (headRaw !== undefined && !headRaw) || (file !== undefined && given(flags['updates']) !== undefined)) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]', ERROR_REASON.USAGE);
         }
         if (recordHead && !headRevision) return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
+        if (headRaw) {
+          const id = resolveRevision(cwd, headRaw);
+          if (id === null) return refuseRevision('--head-revision', headRaw);
+          headRevision = id;
+        }
         let updates: unknown[] = [];
         let updatesRaw = given(flags['updates']);
         if (file !== undefined) {
