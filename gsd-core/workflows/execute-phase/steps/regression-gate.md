@@ -32,15 +32,15 @@ For each VERIFICATION.md found, look for test file references:
 Write all unique test file paths to the handoff file, one path per line (#4915). Each fenced
 `bash` block is dispatched as its own shell, so a shell variable assigned here would never reach
 `regression-gate-run.md` — the file is the hand-off. Replace the example lines with the real paths;
-write none when no test file was found:
+write none when no test file was found. `{random}` is new letters and digits on each call:
 
 ```bash
 # gsd-handoff:begin regression-files-write
 _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
-cat > "$_GSD_HANDOFF/regression-files" <<'GSD_REGRESSION_FILES'
+cat > "$_GSD_HANDOFF/regression-files" <<'GSD_REGRESSION_FILES_{random}'
 tests/test_example_one.py
 tests/test_example_two.py
-GSD_REGRESSION_FILES
+GSD_REGRESSION_FILES_{random}
 # gsd-handoff:end regression-files-write
 ```
 

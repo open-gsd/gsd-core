@@ -114,9 +114,9 @@ A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execut
 
 ```bash
 : "${GSD_WS?}"
-IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_{random}' || true
 <hook.check.predicate as compact one-line JSON>
-GSD_PREDICATE_END
+GSD_PREDICATE_{random}
 PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }

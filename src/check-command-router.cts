@@ -14,7 +14,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, ERROR_REASON } = io;
+const { output, ERROR_REASON, printableMessage } = io;
 // Explicitly annotated so TypeScript applies never-return control-flow narrowing.
 // A destructured `const { error } = io` is a const WITHOUT a type annotation, and TS
 // only narrows after a never-returning call when the callee is a function declaration
@@ -159,7 +159,7 @@ function cmdExecuteRunGate(ctx: ProjectContext, args: string[], raw: boolean, ve
   const result = evaluateExecuteRunGate({ ctx, verb, args: args.slice(2), runId });
   // The step reads the prompt with `--pick prompt`, which leaves the message out of standard output.
   if (verb === 'executor-prompt' && !isGateUsageFailure(result) && result.block) {
-    process.stderr.write(`${String(result.payload['message'])}\n`);
+    process.stderr.write(`${printableMessage(String(result.payload['message']))}\n`);
   }
   emitGateResult(result, raw);
 }

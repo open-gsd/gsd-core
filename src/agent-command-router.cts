@@ -17,9 +17,6 @@ import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- export= CommonJS module (#6053)
 import shellProjection = require('./shell-command-projection.cjs');
 const { platformRemoveSync } = shellProjection;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: export= CommonJS module
-import capabilityLedger = require('./capability-ledger.cjs');
-const { readSmallRegularFile } = capabilityLedger;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -113,7 +110,7 @@ function classifyAgentFailure(body: unknown): AgentFailureResult {
   return { class: AGENT_FAILURE_CLASSES.UNKNOWN_FAILURE };
 }
 
-/** The largest reply that is read. */
+/** The bytes of a reply that are read: a longer one is classified by its start. */
 const MAX_REPLY_BYTES = 1024 * 1024;
 
 /**
@@ -136,7 +133,15 @@ function takeReplyFile(file: string): string {
     refuse('it is not directly in the temporary folder');
   }
   return attempt(() => {
-    const body = readSmallRegularFile(file, MAX_REPLY_BYTES) ?? '';
+    const buffer = Buffer.alloc(Math.min(fs.statSync(file).size, MAX_REPLY_BYTES));
+    // No link and no pipe that replaced the file after the check.
+    const handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    let body: string;
+    try {
+      body = buffer.toString('utf8', 0, fs.readSync(handle, buffer, 0, buffer.length, 0));
+    } finally {
+      fs.closeSync(handle);
+    }
     platformRemoveSync(file, { force: true });
     return body;
   });

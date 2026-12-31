@@ -627,8 +627,10 @@ function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNu
   const say: Say = (line) => { lines.push(line); };
   const printed = (): string => lines.map((line) => `${line}\n`).join('');
   const padded = paddedPhase(phaseDir, phaseNumber);
-  if (!padded) {
-    const shown = ioMod.printableArg(phaseNumber);
+  // `--phase` stands in a printed command, so it is one plain word (a custom id is one).
+  const usable = phase === '' || /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(phase);
+  if (!padded || !usable) {
+    const shown = ioMod.printableArg(usable ? phaseNumber : phase);
     say(`Code review reporting skipped (unusable phase number or directory: '${shown}')`);
     say(`Code review disposition skipped (unusable phase number or directory: '${shown}')`);
     return printed();
