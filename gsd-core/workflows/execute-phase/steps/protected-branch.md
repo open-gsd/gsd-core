@@ -17,7 +17,7 @@ elif [ -z "$IS_PROTECTED" ] || [ "$IS_PROTECTED" = unknown ]; then
 fi
 ```
 
-The `IS_PROTECTED=unknown` value for a failed call, and the second `elif`, exist
-so a failed or missing `gsd_run` invocation degrades **visibly** (an explicit
-"could not determine" warning) rather than silently reading as "not
+A failed call gives `IS_PROTECTED=unknown`. With that value and the second `elif`,
+a failed or missing `gsd_run` invocation degrades **visibly** (an explicit
+"could not determine" warning). It does not silently read as "not
 protected" under `set -e` (#3648 review, round 5).

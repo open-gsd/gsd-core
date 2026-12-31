@@ -72,8 +72,8 @@ printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECU
 
 `gsd_run query resolve-agent` consults the **active runtime's agent directory**
 (both project-local and user-global, across runtime filename variants — `.md`,
-`.agent.md`, `.toml`, the kimi `subagents/<name>.{yaml,md}` pair) and fails
-closed to `gsd-executor` when the named agent does not resolve, so a missing or
+`.agent.md`, `.toml`, the kimi `subagents/<name>.{yaml,md}` pair). It fails
+closed to `gsd-executor` when the named agent does not resolve. So a missing or
 misspelled hint never blocks dispatch. A call that fails stops the block.
 
 ## Scope

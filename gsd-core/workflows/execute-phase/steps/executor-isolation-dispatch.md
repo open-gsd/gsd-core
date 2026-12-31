@@ -162,7 +162,7 @@ ORCH_ROOT=$(gsd_run query project-context --raw) || exit
 gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees"
 ```
 
-If this block fails, stop: do not dispatch a plan. An older installed version without this verb fails here; update it.
+If this block fails, stop: do not dispatch a plan. An older installed version without this verb fails here. Update it.
 
 Every entry with `needsReconciliation: true` (recorded running, process gone) is reconciled from its persisted record. Its commits are on the branch checked out in ITS worktree (the record's `worktreePath`), not on the orchestrator's branch, and its SUMMARY is in that worktree. Set `AGENT_ID` to the record's `agentId` (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop for the user) and substitute this plan's `{phase_number}` and `{plan_padded}`; the block reads the record and the worktree and prints the verdict:
 

@@ -431,12 +431,9 @@ Report:
 ```bash
 : "${GSD_WS?}"
 PHASE_NUMBER="{phase_number}"
-ROADMAP_PHASE=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}") || exit
-if [[ "$ROADMAP_PHASE" == @file:* ]]; then ROADMAP_PHASE=$(cat "${ROADMAP_PHASE#@file:}"); fi
-PHASE_NAME=$(printf '%s' "$ROADMAP_PHASE" | jq -r '.phase_name // empty') || exit
+PHASE_NAME=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name) || exit
 PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick plan_count) || exit
 [[ "$PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE_NUMBER} not found" >&2; exit 1; }
-[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name) || exit
 gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
 ```
 This records the active phase and plan counts in STATE.md.
@@ -635,7 +632,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
    ```
 
-   **Contribution dispatch:** inject every `kind == "contribution"` fragment per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none); one naming an alternate wave dispatch replaces step 3's inline loop.
+   **Contribution dispatch:** inject every `kind == "contribution"` fragment per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none). One naming an alternate wave dispatch replaces step 3's inline loop.
 
    **Step dispatch:** `kind == "step"` per @~/.claude/gsd-core/references/loop-hook-dispatch.md; never blocks or redirects executor spawning. ⚠ Validate `ref.command` in-context before any shell use.
 

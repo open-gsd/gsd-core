@@ -17,7 +17,7 @@ table in `aggregate_results`, the roadmap/state writes after a `passed` verdict)
 this file). From it: `phase_dir` (`PHASE_DIR`), `phase_number` (`PHASE_NUMBER`),
 `verifier_model`, `phase_req_ids`, `requirements_path`, `section_manifest`, `response_language`.
 The phase goal is the `**Goal**` of this phase in ROADMAP.md, loaded explicitly below as `PHASE_GOAL`
-(the `goal` field of `roadmap.get-phase`, empty when ROADMAP.md has no such phase) — the same
+(the `goal` field of `roadmap.get-phase`, empty when ROADMAP.md has no such phase). Use the same
 value for both callers, never left for the model to resolve. Resolve the rest the same way:
 
 From the caller: `PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`. Write their values into each block that reads them, each single-quoted (`'` as `'\''`); when the IDs are null, set `PHASE_REQ_IDS=''`.
