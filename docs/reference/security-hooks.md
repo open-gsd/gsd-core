@@ -43,6 +43,8 @@ The secret-read guard also limits the work that a command can cause (#7979):
 - It does this only when the command holds `{.}`, `{/.}` or `{=`.
 - Many commands that read many here-strings or here-documents are a third example.
 - So is one command with tens of thousands of here-strings that `xargs` or a pipe reads.
+- So are tens of thousands of `echo`, `printf` or `cat` commands in one process substitution, such as `source <(…)`.
+- So are tens of thousands of `cat` commands in a group that a pipe sends to `bash`.
 - Wrappers between many shell keywords, such as `! env ! env`, are a fourth example.
 - Such a command can be `command-too-complex` at a much smaller size than the length limit.
 
