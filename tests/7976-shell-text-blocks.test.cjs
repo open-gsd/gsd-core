@@ -13,7 +13,7 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runGit, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isShellUnsafeText } = require('../gsd-core/bin/lib/io.cjs');
@@ -108,6 +108,48 @@ function planningRoot(t, folder) {
   return root;
 }
 
+// Real git, without the configuration of the machine that runs the test.
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+
+/** A repository on the branch `work`, with `main` at the same commit and a tracked file in `src/`. */
+function repository(t) {
+  const dir = createTempDir('gsd-7976-git-');
+  t.after(() => cleanup(dir));
+  const git = (...args) => {
+    const r = runGit(args, { cwd: dir, env: GIT_ENV });
+    assert.equal(r.exitCode, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const commit = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+    git('add', file);
+    git('commit', '-m', file);
+  };
+  /** Commit `file` on a branch; a new branch starts at `work`. */
+  const branch = (name, file, text) => {
+    if (name === 'main') git('checkout', 'main');
+    else git('checkout', '-b', name, 'work');
+    commit(file, text);
+  };
+  git('init', '-b', 'main');
+  git('config', 'user.email', 't@example.test');
+  git('config', 'user.name', 't');
+  git('config', 'commit.gpgsign', 'false');
+  commit('src/file.txt', 'start\n');
+  git('checkout', '-b', 'work');
+  return { dir, git, branch };
+}
+
+/** Run the merge block of complete-milestone that holds `marker` in `dir`. */
+function merge(shell, dir, marker, env) {
+  const [block] = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', marker);
+  const args = shell === 'bash' ? ['--noprofile', '--norc', '-c'] : ['-f', '-c'];
+  const r = runHook(args[0], [...args.slice(1), block], { interpreter: shell, cwd: dir, env: { ...GIT_ENV, ...env } });
+  assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
+  return r;
+}
+
 const VALUES = ['a b', "it's", 'a`b', 'a$(echo x)b'];
 
 const GRAPH_SITES = ['gsd-core/references/planner-load-graph-context.md', 'agents/gsd-phase-researcher.md'];
@@ -197,7 +239,9 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
     // folder comes after a permitted one, which must not be printed then.
     test(`${shell}: cleanup.md refuses the same folder names as GSD`, { skip: process.platform === 'win32' }, (t) => {
       const [block] = blocks('gsd-core/workflows/cleanup.md', '/phases/*/');
-      for (const c of ['`', "'", '"', '\\', '$', '$(', '${', '$[', '\n', '\r', ' ', 'a', ';', '&', '(', '{', '[', '!', '%', '*', 'ä']) {
+      // Every printable ASCII character but the path separator, tab, LF, CR and one letter outside ASCII.
+      const printable = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter((c) => c !== '/');
+      for (const c of [...printable, '\t', '\n', '\r', 'ä']) {
         const folder = `02-a${c}b`;
         const root = planningRoot(t, '01-alpha');
         fs.mkdirSync(path.join(root, 'phases', folder));
@@ -229,6 +273,52 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       });
     }
 
+    test(`${shell}: ship.md: a branch name that starts with + is sent as a full ref`, (t) => {
+      const found = blocks('gsd-core/workflows/ship.md', 'origin "refs/heads/');
+      assert.equal(found.length, 3);
+      for (const block of found) {
+        const log = calls(t, shell, block, { CURRENT_BRANCH: '+x', PLANNING_VALUE: '/planning' });
+        assert.match(log, /<git><push>(<--set-upstream>)?<origin><refs\/heads\/\+x>\n/);
+      }
+    });
+
+    for (const [mode, marker] of [['squash', 'git merge --squash'], ['history', 'git merge --no-ff']]) {
+      test(`${shell}: ${mode} merge: a base that names a folder stops the block and keeps the change`, (t) => {
+        const { dir, git } = repository(t);
+        fs.writeFileSync(path.join(dir, 'src', 'file.txt'), 'changed\n');
+        const result = merge(shell, dir, marker, { BASE_BRANCH: 'src', BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'main' });
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.equal(fs.readFileSync(path.join(dir, 'src', 'file.txt'), 'utf8'), 'changed\n');
+        assert.equal(git('branch', '--show-current'), 'work');
+      });
+
+      test(`${shell}: ${mode} merge: a conflict stops the block before a commit and the next branch`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'src/file.txt', 'from p1\n');
+        branch('p2', 'p2.txt', 'from p2\n');
+        branch('main', 'src/file.txt', 'from main\n');
+        git('checkout', 'work');
+        const before = git('rev-parse', 'main');
+        const result = merge(shell, dir, marker, { BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2' });
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /the merge of p1 failed/);
+        assert.equal(git('rev-parse', 'main'), before);
+        assert.equal(fs.existsSync(path.join(dir, 'p2.txt')), false);
+      });
+
+      test(`${shell}: ${mode} merge: two branches without a conflict both arrive on the base`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'p1.txt', 'from p1\n');
+        branch('p2', 'p2.txt', 'from p2\n');
+        git('checkout', 'work');
+        const result = merge(shell, dir, marker, { BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2' });
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(git('show', 'main:p1.txt'), 'from p1');
+        assert.equal(git('show', 'main:p2.txt'), 'from p2');
+        assert.equal(git('branch', '--show-current'), 'work');
+      });
+    }
+
     for (const base of ['a;b', 'a&b']) {
       test(`${shell}: ship.md: base branch ${base}`, (t) => {
         const [block] = blocks('gsd-core/workflows/ship.md', 'DIFF_STATS=');
@@ -242,7 +332,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(found.length, 2);
         for (const block of found) {
           const log = calls(t, shell, block, { BASE_BRANCH: base });
-          assert.ok(log.includes(`<git><checkout><${base}>\n`), log);
+          assert.ok(log.includes(`<git><checkout><${base}><-->\n`), log);
         }
       });
     }

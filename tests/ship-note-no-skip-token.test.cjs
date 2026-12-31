@@ -119,7 +119,7 @@ describe('#6173 executing track_shipping', { skip: process.platform === 'win32' 
     assert.doesNotMatch(commits[0], SKIP_TOKEN_RE);
     assert.match(commits[0], /^gsd_run query commit docs\(07\): ship phase 7 .*PR #123 --files /);
     assert.match(commits[0], /--files \S*\/\.planning\/STATE\.md$/);
-    const pushIdx = calls.indexOf('git push origin fix/ship-note');
+    const pushIdx = calls.indexOf('git push origin refs/heads/fix/ship-note');
     assert.notStrictEqual(pushIdx, -1, `the ship-note must still be pushed to the PR branch; calls: ${calls.join(' | ')}`);
     // #2138: the push only carries the ship-note if it follows the commit; the activity line is written before both.
     const stateIdx = calls.findIndex((c) => c.startsWith('gsd_run query state.update ') && c.includes('Last Activity'));
@@ -138,7 +138,7 @@ describe('#6173 executing track_shipping', { skip: process.platform === 'win32' 
   test('a failed push leaves the commit in place, warns and does not fail the step (control)', () => {
     const { calls, stdout } = runTrackShipping({ failPush: true });
     assert.strictEqual(calls.filter((c) => c.startsWith('gsd_run query commit ')).length, 1);
-    assert.match(stdout, /track_shipping: ship-note push failed — it is local-only; rerun: git push origin fix\/ship-note/);
+    assert.match(stdout, /track_shipping: ship-note push failed — it is local-only; rerun: git push origin 'refs\/heads\/fix\/ship-note'/);
   });
 
   test('issues no recovery commit and never queries the PR merge state', () => {
