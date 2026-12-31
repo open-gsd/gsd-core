@@ -41,7 +41,7 @@ import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp } 
 import { runtimeCommand } from './runtime-slash.cjs';
 import { type ProjectContext } from './project-context.cjs';
 
-const { output, captureStdoutMaybeSync, resolveAtFileOutput, error, ERROR_REASON } = io;
+const { output, captureStdoutMaybeSync, resolveAtFileOutput, error, ERROR_REASON, printableArg } = io;
 
 /** The number of review passes of `--fix --auto`, the first review included. */
 const PASSES = 3;
@@ -230,7 +230,7 @@ function checkedPhaseDir(run: RunRef): string {
   const checked = checkPhaseDirPath(run.dir, run.ctx.projectRoot);
   if (checked.ok) return checked.path;
   const link = [path.posix.dirname(run.dir), run.dir].find(isLink);
-  return error(link === undefined ? checked.detail : `${link} is a link. Replace the link with a folder inside .planning, then run again.`, ERROR_REASON.UNKNOWN);
+  return error(link === undefined ? checked.detail : `${printableArg(link)} is a link. Replace the link with a folder inside .planning, then run again.`, ERROR_REASON.UNKNOWN);
 }
 
 /**
@@ -323,7 +323,7 @@ function configValue(ctx: ProjectContext, key: string, fallback?: string): unkno
   return JSON.parse(resolveAtFileOutput(text));
 }
 
-const linkMessage = (file: string): string => `${file} is a link. Remove the link and run again.`;
+const linkMessage = (file: string): string => `${printableArg(file)} is a link. Remove the link and run again.`;
 
 /** The fields of `init.code-review` for this run. */
 function initFields(run: RunRef): Record<string, unknown> {
@@ -363,8 +363,8 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
       const depth: unknown = fault.value;
       const parts = [
         ...(fault.ruleIndex === undefined ? [] : [`rule ${fault.ruleIndex}`]),
-        ...(fault.path === undefined ? [] : [`path "${fault.path}"`]),
-        ...(depth === undefined ? [] : [`depth "${typeof depth === 'string' ? depth : JSON.stringify(depth)}"`]),
+        ...(fault.path === undefined ? [] : [`path "${printableArg(String(fault.path))}"`]),
+        ...(depth === undefined ? [] : [`depth "${typeof depth === 'string' ? printableArg(depth) : JSON.stringify(depth)}"`]),
       ];
       return `workflow.code_review_depth_overrides${parts.length ? ` (${parts.join(', ')})` : ''}: ${fault.reason}`;
     });
@@ -372,14 +372,14 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
   }
   const rule = result.matchedRule;
   const provenance = result.source === 'flag' ? 'from --depth flag'
-    : result.source === 'rule' && rule ? `matched rule ${rule.index}: ${rule.path}`
+    : result.source === 'rule' && rule ? `matched rule ${rule.index}: ${printableArg(rule.path)}`
       : result.source === 'config' ? 'from workflow.code_review_depth' : 'default';
   const messages = [`Review depth: ${result.depth} (${provenance})`];
   const invalid = (value: unknown): string => `Warning: Invalid depth '${String(value)}'. Valid values: quick, standard, deep. Using 'standard'.`;
   if (result.invalidFlagDepth) messages.push(invalid(run.depth));
   if (result.invalidConfigDepth) messages.push(invalid(configDepth));
   if (result.downgraded) {
-    messages.push(`Switching from deep to standard depth for large file count${rule ? ` (overrides matched rule ${rule.index}: ${rule.path})` : ''}.`);
+    messages.push(`Switching from deep to standard depth for large file count${rule ? ` (overrides matched rule ${rule.index}: ${printableArg(rule.path)})` : ''}.`);
   }
   return { depth: result.depth, provenance, messages };
 }
@@ -436,11 +436,11 @@ function overrideFiles(run: Run, messages: string[]): string[] {
   for (const entry of run.files.split(',').map((name) => name.trim()).filter(Boolean)) {
     const native = nativeDrive(entry);
     if (!isInsideRepository(realExisting(path.resolve(run.ctx.projectRoot, native)), root)) {
-      messages.push(`Error: File path outside repository, skipping: ${entry}`);
+      messages.push(`Error: File path outside repository, skipping: ${printableArg(entry)}`);
     } else if (isFile(path.resolve(root, native)) || isFile(path.resolve(run.ctx.projectRoot, native))) {
       found.push(entry);
     } else {
-      messages.push(`Warning: File not found, skipping: ${entry}`);
+      messages.push(`Warning: File not found, skipping: ${printableArg(entry)}`);
     }
   }
   if (found.length === 0) {
@@ -493,7 +493,7 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
     ['SUMMARYs with a Task Commits section from which no commit id could be read (their work is NOT in the scope below):', scope.unparsedSummaries],
     ['Scoped paths that no longer exist on disk (not reviewed):', scope.missingOnDisk],
   ] as const) {
-    if (names.length) messages.push(heading, ...names.map((name) => `  - ${name}`));
+    if (names.length) messages.push(heading, ...names.map((name) => `  - ${printableArg(name)}`));
   }
 
   let source = override ? '--files override' : 'SUMMARY.md';
@@ -517,7 +517,7 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
       const missing = scope.files.filter((name) => !have.has(name));
       if (missing.length) {
         messages.push(`Warning: SUMMARY scope was missing ${missing.length} in-scope file(s) the evaluation scope surfaced; adding them to the review scope:`,
-          ...missing.map((name) => `  - ${name}`));
+          ...missing.map((name) => `  - ${printableArg(name)}`));
         files.push(...missing);
       }
     }
@@ -530,14 +530,14 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   messages.push(...named.filter(unlisted).map((name) => `Warning: File name with a line break or NUL, skipping: ${JSON.stringify(name)}`));
   const wanted = named.filter((name) => !unlisted(name) && !isPlanningArtifact(name));
   const gone = wanted.filter((name) => !isFile(path.resolve(run.ctx.projectRoot, name)));
-  if (gone.length) messages.push(`Filtered ${gone.length} deleted files from review scope:`, ...gone.map((name) => `  - ${name}`));
+  if (gone.length) messages.push(`Filtered ${gone.length} deleted files from review scope:`, ...gone.map((name) => `  - ${printableArg(name)}`));
   files = [...new Set(wanted.filter((name) => !gone.includes(name)))].sort();
   messages.push(`File scope: ${files.length} files from ${source}`);
   // #2352: a SUMMARY may name a file outside the repository. It stays in the scope, and the user is told.
   const root = realExisting(run.ctx.worktreeRoot || run.ctx.projectRoot);
   messages.push(...files
     .filter((name) => !isInsideRepository(realExisting(path.resolve(run.ctx.projectRoot, name)), root))
-    .map((name) => `File outside the repository is in the scope: ${name}`));
+    .map((name) => `File outside the repository is in the scope: ${printableArg(name)}`));
   if (files.length > LARGE_SCOPE) {
     messages.push(`Warning: ${files.length} files is a large review scope.`, 'Consider using --files to narrow scope, or --depth=quick for a faster pass.');
   }
@@ -572,9 +572,9 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
     const review = run.artifact('REVIEW');
     if (isLink(review)) error(linkMessage(review), ERROR_REASON.UNKNOWN);
     const archived = history.archivePass(run.phaseDir);
-    if (!archived.ok) error(`${archived.error}\npass not archived; reviewer not spawned.`, ERROR_REASON.UNKNOWN);
+    if (!archived.ok) error(`${printableArg(archived.error)}\npass not archived; reviewer not spawned.`, ERROR_REASON.UNKNOWN);
     const seed = history.computeIdSeed(run.phaseDir);
-    if ('ok' in seed) return error(seed.error, ERROR_REASON.UNKNOWN);
+    if ('ok' in seed) return error(printableArg(seed.error), ERROR_REASON.UNKNOWN);
     output({ id_seed: history.ID_PREFIXES.map((prefix) => `${prefix}=${seed[prefix]}`).join(' '), review_path: review }, raw);
   });
 }
@@ -699,7 +699,7 @@ const dropLaneRun = (inputs: LaneInputs): void => { remove(inputs.runDir, true);
 function laneReport(inputs: LaneInputs, dispatched: LaneResults): void {
   const { run } = inputs;
   const results = dispatched.results ?? [];
-  const warn = (line: string): void => { process.stderr.write(`Warning: ${line}\n`); };
+  const warn = (line: string): void => { process.stderr.write(`Warning: ${printableArg(line)}\n`); };
   if (dispatched.ok === false && dispatched.reason && results.length === 0) {
     warn(`external reviewer dispatch rejected (${dispatched.reason}) — no lane ran (SAFE-07).`);
   }
@@ -789,7 +789,7 @@ function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
     } else {
       messages.push(`REVIEW.md created at ${review}`);
       const ids = history.checkReviewIds(run.dir);
-      if (!ids.ok) messages.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
+      if (!ids.ok) messages.push(`Warning: the finding ids were not checked (${printableArg(ids.error)}). The review goes on.`);
       else if (ids.reused.length) messages.push(history.summarizeReusedIds(ids.reused));
       // Before the commit: a rule of the configuration that is not valid ends the verb.
       const depth = resolveDepth(run, (run.state['scope'] as Scope | undefined)?.files ?? []);
@@ -797,7 +797,7 @@ function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
         const prefix = `${run.padded}-REVIEW.pass-`;
         const passes = fs.readdirSync(run.dir).filter((name) => name.startsWith(prefix) && name.endsWith('.md')).sort();
         const done = commit(run, `docs(${run.padded}): add code review report`, [review, ...passes.map((name) => `${run.dir}/${name}`)]);
-        if (done.state === 'failed') messages.push(`Warning: the review report was not committed (${done.detail}). The review goes on.`);
+        if (done.state === 'failed') messages.push(`Warning: the review report was not committed (${printableArg(done.detail)}). The review goes on.`);
       }
       messages.push(...reviewSummary(run, text, depth));
     }
@@ -814,7 +814,8 @@ const fixFlags = (run: Run): string => (run.all ? ' --fix --all' : ' --fix');
 /** Ends the fix on a failure: the carried file goes first, and `endingVerb` removes the lane evidence (#5019). */
 function stopFix(run: Run, message: string): never {
   remove(run.artifact('REVIEW-CARRIED'));
-  return error(message, ERROR_REASON.UNKNOWN);
+  // A message can quote a name from the disk.
+  return error(printableArg(message), ERROR_REASON.UNKNOWN);
 }
 
 /** No report or copy of the fix is read or written through a link. */
@@ -829,7 +830,7 @@ function refuseLinkedReports(run: Run): void {
 function earlierOpen(run: Run): string {
   const open = history.computeOpenFindings(run.dir, { scope: fixScope(run), fixReportPath: run.artifact('REVIEW-FIX') });
   if (open.ok) return history.summarizeOpenFindings(open.findings);
-  process.stderr.write(`review.open-findings failed: ${open.error}\n`);
+  process.stderr.write(`review.open-findings failed: ${printableArg(open.error)}\n`);
   return 'the review history could not be read';
 }
 
@@ -956,7 +957,7 @@ function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null,
       }
       if (before.waiting === 'review') {
         const ids = history.checkReviewIds(run.dir);
-        if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
+        if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${printableArg(ids.error)}). The review goes on.`);
         else if (ids.reused.length) lines.push(history.summarizeReusedIds(ids.reused));
       }
       if (next.action === 'review') {
@@ -1026,7 +1027,7 @@ function commitFixReport(run: Run, commitDocs: boolean): string[] {
   const removed = run.auto && !isFile(report) && !isFile(run.artifact('REVIEW-FIX.previous')) && isTracked(run, report) ? [report] : [];
   if (files.length || removed.length) {
     const done = commit(run, `docs(${run.padded}): ${valid ? 'add code review fix report' : 'update code review report'}`, files, removed);
-    if (done.state === 'failed') lines.push(`Warning: the fix report was not committed (${done.detail}).`);
+    if (done.state === 'failed') lines.push(`Warning: the fix report was not committed (${printableArg(done.detail)}).`);
   }
   return lines;
 }
@@ -1052,14 +1053,14 @@ function cleanBackups(run: Run, commitDocs: boolean): string[] {
   if (listed.length === 0) return lines;
   const message = `docs(${run.padded}): ${clean ? 'remove spent' : 'retain'} code review iteration backups`;
   const done = clean ? commit(run, message, [], listed) : commit(run, message, listed);
-  const names = listed.join(' ');
+  const names = listed.map(printableArg).join(' ');
   const hint = clean
     ? 'the files are already deleted, so commit the removal yourself (git add -u -- <the listed files>)'
     : 'a rejected commit can leave them staged (git restore --staged)';
   if (done.state === 'skipped') {
     lines.push(`Note: commit skipped by the commit_docs policy (per-phase override or gitignored .planning); iteration backups not committed: ${names}${clean ? ` — ${hint}` : ''}`);
   } else if (done.state === 'failed') {
-    lines.push(`Warning: iteration backup commit failed (${done.detail}); ${hint}: ${names}`);
+    lines.push(`Warning: iteration backup commit failed (${printableArg(done.detail)}); ${hint}: ${names}`);
   }
   return lines;
 }
