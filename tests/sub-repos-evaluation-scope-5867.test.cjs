@@ -393,6 +393,52 @@ describe('#5867 plan unit across planning.sub_repos', () => {
   });
 });
 
+// #7888: the listing of a merge makes the merge again. A sub-repo's own config can name a command for that.
+describe('a merge command from the own config of a sub-repo is not started', () => {
+  const settings = {
+    'a merge driver': (marker) => [['merge.marker.driver', `printf x > '${marker}'`]],
+    'a content filter with renormalize': (marker) => [
+      ['filter.marker.clean', `printf x > '${marker}'; cat`],
+      ['filter.marker.smudge', `printf x > '${marker}'; cat`],
+      ['merge.renormalize', 'true'],
+    ],
+  };
+  for (const [label, entries] of Object.entries(settings)) {
+    for (const place of ['the config file', 'an included file']) {
+      test(`${label} in ${place}: the merge commit is listed`, () => {
+        const ws = makeWorkspace(['app']);
+        const app = ws.repos.app;
+        const line = (text) => { write(app.dir, 'f.txt', `${text}\n`); app.git('add', 'f.txt'); app.git('commit', '-m', text); };
+        line('base');
+        app.git('checkout', '-b', 'side');
+        line('side');
+        app.git('checkout', 'main');
+        line('main');
+        assert.throws(() => app.git('merge', 'side'));
+        write(app.dir, 'f.txt', 'resolved\n');
+        app.git('add', 'f.txt');
+        app.git('commit', '-m', 'feat(01-01): merge side');
+        const merge = app.git('rev-parse', 'HEAD');
+
+        const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
+        const included = path.join(app.dir, '.git', 'extra.config');
+        for (const [key, value] of entries(marker)) {
+          app.git('config', ...(place === 'the config file' ? [] : ['--file', included]), key, value);
+        }
+        if (place === 'an included file') app.git('config', 'include.path', 'extra.config');
+        const attribute = label === 'a merge driver' ? 'merge=marker' : 'filter=marker';
+        write(app.dir, '.git/info/attributes', `*.txt ${attribute}\n`);
+
+        const scope = planScope(ws);
+        assert.equal(scope.status, 'resolved', scope.reason);
+        assert.deepEqual(scope.commits.map((c) => c.sha), [merge]);
+        assert.deepEqual(scope.changedFiles, ['app/f.txt']);
+        assert.equal(fs.existsSync(marker), false);
+      });
+    }
+  }
+});
+
 describe('#5867 unreadable or hostile sub_repos', () => {
   test('[negative] a configured sub-repo that does not exist is unresolvable and named', () => {
     const ws = makeWorkspace(['api'], { subRepos: ['api', 'ghost'] });

@@ -43,7 +43,12 @@ const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
-const { makeProject, gitIn } = require('./helpers/quick-run-cli.cjs');
+const { makeProject, writeConfig, gitIn, cli, startRun } = require('./helpers/quick-run-cli.cjs');
+const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 // #3677: crash-window duplicate-dispatch guard — combines resumeBatch (this
 // module) with filterAlreadyExecuted (the pure decision extracted into
@@ -1940,7 +1945,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const recorded = qb(cwd, 'update', '--batch', id, '--record-head');
       assert.ok(recorded.success, recorded.error);
       assert.equal(stored(id).head_revision, headOf(api));
-      // The last commit of the workflow is made in the root, and the record stays.
+      // The last commit of the workflow is made in the project folder, and the record stays.
       gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'docs'], project.root);
       assert.ok(qb(cwd, 'resume', '--batch', id, '--current-base-revision', 'HEAD').success);
     }
@@ -1951,11 +1956,174 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const refused = qb(resumed, 'resume', '--batch', id, '--current-base-revision', headOf(resumed));
       assert.equal(refused.success, false);
       const reason = String(refused.error);
-      assert.ok(reason.includes(`Resume from ${fs.realpathSync(made)}`), reason);
-      assert.ok(reason.includes(`To move the batch to the repository in ${fs.realpathSync(resumed)} instead`), reason);
+      assert.ok(reason.includes(`Resume from "${fs.realpathSync.native(made)}"`), reason);
+      assert.ok(reason.includes(`To move the batch to the repository in "${fs.realpathSync.native(resumed)}" instead`), reason);
       assert.ok(reason.includes(`--head-revision ${headOf(resumed)}`), reason);
     }
   });
+
+  /** A repository in `name` with one commit; the folders of `ignored` are no part of it. */
+  function subRepo(project, name, ignored = []) {
+    const dir = path.join(project.root, name);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    gitIn(project, ['init', '-q', '-b', 'main'], dir);
+    gitIn(project, ['config', 'commit.gpgsign', 'false'], dir);
+    fs.writeFileSync(path.join(dir, '.gitignore'), ignored.map((line) => `${line}\n`).join(''));
+    gitIn(project, ['add', '-A'], dir);
+    gitIn(project, ['commit', '-q', '-m', name], dir);
+    return dir;
+  }
+
+  // The batch verbs and the git verbs act in one checkout: the one of the shell, when its repository is that of the
+  // project folder or of a configured sub-repo.
+  for (const rootHasGit of [true, false]) {
+    test(`HEAD is read, recorded and committed in the checkout of the shell, root ${rootHasGit ? 'with' : 'without'} git`, (t) => {
+      const project = makeProject(t, { git: rootHasGit, config: { planning: { sub_repos: ['api', 'a', 'a/b'] } } });
+      const api = subRepo(project, 'api', ['.wt', '.claude']);
+      const outer = subRepo(project, 'a', ['b']);
+      const nested = subRepo(project, path.join('a', 'b'));
+      const worktree = (dir, branch) => {
+        gitIn(project, ['worktree', 'add', '-q', '-b', branch, dir], api);
+        gitIn(project, ['commit', '-q', '--allow-empty', '-m', branch], dir);
+        return dir;
+      };
+      const rows = [
+        [api, api],
+        [path.join(api, 'src'), api],
+        ...[
+          worktree(path.join(api, '.wt', 'x'), 'inside'),
+          worktree(path.join(api, '.claude', 'worktrees', 'y'), 'agent'),
+          worktree(path.join(project.root, 'api-wt'), 'beside'),
+        ].map((dir) => [dir, dir]),
+        [outer, outer],
+        [nested, nested],
+        ...(rootHasGit ? [[project.root, project.root]] : []),
+      ];
+      fs.writeFileSync(path.join(project.planning, 'tasks.md'), '- one\n- two\n');
+
+      rows.forEach(([cwd, checkout], row) => {
+        const head = () => gitIn(project, ['rev-parse', 'HEAD'], checkout);
+        const more = () => gitIn(project, ['commit', '-q', '--allow-empty', '-m', `more ${row}`], checkout);
+        const run = (...args) => {
+          const result = cli(project, args, { cwd });
+          assert.equal(result.exitCode, 0, `row ${row} ${args.join(' ')}: ${result.output}`);
+          return result.json;
+        };
+        const made = run('quick-batch', 'create', '--file', path.join(project.planning, 'tasks.md'), '--base-revision', 'HEAD');
+        const id = made.batch_id;
+        assert.equal(made.manifest.base_revision, head(), `row ${row} create`);
+        const stored = () => JSON.parse(fs.readFileSync(path.join(project.planning, 'quick-batches', id, 'BATCH.json'), 'utf-8'));
+        more();
+        run('quick-batch', 'update', '--batch', id, '--record-head');
+        assert.equal(stored().head_revision, head(), `row ${row} --record-head`);
+        more();
+        run('quick-batch', 'update', '--batch', id, '--head-revision', 'HEAD');
+        assert.equal(stored().head_revision, head(), `row ${row} --head-revision HEAD`);
+        run('quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD');
+
+        gitIn(project, ['branch', `work-${row}`], checkout);
+        run('git', 'work-branch', `work-${row}`);
+        assert.equal(gitIn(project, ['rev-parse', '--abbrev-ref', 'HEAD'], checkout), `work-${row}`, `row ${row} work-branch`);
+        const before = head();
+        fs.writeFileSync(path.join(checkout, `row-${row}.txt`), 'x\n');
+        run('git', 'commit-changes', `row ${row}`);
+        assert.notEqual(head(), before, `row ${row} commit-changes`);
+        run('quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD');
+      });
+    });
+  }
+
+  for (const list of [['../out', 'api'], ['api', '../out']]) {
+    test(`a planning.sub_repos list that cannot be read is refused with the reason, ${JSON.stringify(list)}`, (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+      const api = subRepo(project, 'api');
+      const file = path.join(project.planning, 'tasks.md');
+      fs.writeFileSync(file, '- one\n- two\n');
+      const qb = (...args) => cli(project, ['quick-batch', ...args], { cwd: api });
+      const id = qb('create', '--file', file, '--base-revision', 'HEAD').json.batch_id;
+      writeConfig(project, { planning: { sub_repos: list } });
+      const batches = () => fs.readdirSync(path.join(project.planning, 'quick-batches'));
+      for (const args of [
+        ['create', '--file', file, '--base-revision', 'HEAD'],
+        ['update', '--batch', id, '--record-head'],
+        ['update', '--batch', id, '--head-revision', 'HEAD'],
+        ['resume', '--batch', id, '--current-base-revision', 'HEAD'],
+      ]) {
+        const result = qb(...args);
+        assert.notEqual(result.exitCode, 0, args.join(' '));
+        assert.match(result.output, /sub-repo-escapes-root/, args.join(' '));
+      }
+      assert.deepEqual(batches(), [id]);
+    });
+  }
+
+  test('a refusal names the linked worktree at the recorded commit, and each repository that holds it', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const api = subRepo(project, 'api');
+    const tree = path.join(project.root, 'api-wt');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'beside', tree], api);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'beside'], tree);
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const refusal = (made) => {
+      const id = cli(project, ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD'], { cwd: made }).json.batch_id;
+      const result = cli(project, ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD']);
+      assert.notEqual(result.exitCode, 0, result.output);
+      return JSON.parse(result.stderr.trim().split('\n').pop()).message;
+    };
+    const quoted = (dir) => `"${fs.realpathSync.native(dir)}"`;
+    assert.ok(refusal(tree).includes(`Resume from ${quoted(tree)}.`), refusal(tree));
+    // A clone of `api` holds the same commit, and both are at it.
+    gitIn(project, ['clone', '-q', api, 'copy']);
+    writeConfig(project, { planning: { sub_repos: ['api', 'copy'] } });
+    const both = refusal(api);
+    assert.ok(both.includes(`Resume from ${quoted(api)} or ${quoted(path.join(project.root, 'copy'))}.`), both);
+  });
+
+  /** The last commit of the batch workflow, as completion.md ships it. */
+  function finalCommitBlock() {
+    const lines = splitLines(fs.readFileSync(
+      path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick-batch', 'steps', 'completion.md'), 'utf-8'));
+    const found = scanFencedBlocks(lines)
+      .filter((b) => b.closeLineIdx !== -1 && lines[b.openLineIdx].trim() === '```bash')
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((b) => b.includes('query commit'));
+    assert.equal(found.length, 1);
+    return found[0];
+  }
+
+  for (const rootHasGit of [true, false]) {
+    test(`the last commit of a batch from a sub-repo shell, root ${rootHasGit ? 'with' : 'without'} git`, { skip: posixBashSkip() }, (t) => {
+      const project = makeProject(t, { git: rootHasGit, config: { planning: { sub_repos: ['api'] } } });
+      const api = subRepo(project, 'api');
+      const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
+      fs.appendFileSync(path.join(project.planning, 'STATE.md'), '\nrow\n');
+      const fill = { run, batch_id: 'b1', item_count: '2', artifact_files: '"@run:state_path"' };
+      const source = Object.entries(fill)
+        .reduce((text, [name, value]) => text.replaceAll(`{${name}}`, () => value), finalCommitBlock());
+      const apiHead = gitIn(project, ['rev-parse', 'HEAD'], api);
+      const result = runHook('-c', [`gsd_run() { node "$TOOLS" "$@"; }\n${source}`], {
+        interpreter: 'bash',
+        cwd: api,
+        env: isolatedEnv({
+          home: project.home,
+          override: {
+            TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
+            GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+            GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+          },
+        }),
+      });
+      assert.equal(result.outcome, OUTCOME.EXITED, result.stderr);
+      assert.equal(result.exitCode, 0, `${result.stdout}\n${result.stderr}`);
+      assert.equal(gitIn(project, ['rev-parse', 'HEAD'], api), apiHead);
+      if (rootHasGit) {
+        assert.equal(gitIn(project, ['log', '-1', '--format=%s']), 'docs(quick-batch-b1): 2 item(s)');
+      } else {
+        assert.match(result.stdout, /stay uncommitted/);
+      }
+    });
+  }
 
   // The remote of the sub-repo writes a file when git contacts it.
   test('a lookup never fetches a missing object of a partial clone', (t) => {

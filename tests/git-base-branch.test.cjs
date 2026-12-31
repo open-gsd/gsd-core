@@ -2942,6 +2942,49 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
 });
 
 // #7888: like the other exports of the module, the name check takes the root context and not a folder.
+describe('the messages of the git verbs show a name escaped', () => {
+  // A right-to-left override is valid in a branch name.
+  const name = 'n\u202ex';
+  const { switchToWorkBranch } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+
+  function repo(t, { origin = true, baseBranch = 'master' } = {}) {
+    const dir = createGitRepo();
+    t.after(() => cleanup(dir));
+    const git = (...args) => gitOrThrow(args, { cwd: dir });
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ git: { base_branch: baseBranch } }));
+    if (origin) {
+      git('remote', 'add', 'origin', dir);
+      git('update-ref', `refs/remotes/origin/${baseBranch}`, 'HEAD');
+    }
+    return { dir, git, run: () => switchToWorkBranch(resolveProjectContext(dir), name) };
+  }
+
+  for (const [label, arrange] of [
+    ['a branch that is checked out elsewhere', (t) => {
+      const r = repo(t);
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7888-tree-'));
+      t.after(() => cleanup(other));
+      r.git('worktree', 'add', '-q', '-b', name, path.join(other, 'tree'));
+      return r.run;
+    }],
+    ['no origin copy of the default branch', (t) => repo(t, { origin: false, baseBranch: 'b\u202ey' }).run],
+    ['a branch that git cannot create', (t) => {
+      const r = repo(t);
+      r.git('branch', `${name}/below`);
+      return r.run;
+    }],
+  ]) {
+    test(label, (t) => {
+      const result = arrange(t)();
+      assert.equal(result.ok, false);
+      assert.ok(!result.message.includes('\u202e'), JSON.stringify(result.message));
+      assert.ok(result.message.includes('\\u202e'), result.message);
+    });
+  }
+});
+
 describe('isWorkBranchName takes the root context', () => {
   const { isWorkBranchName } = require('../gsd-core/bin/lib/git-base-branch.cjs');
   const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
