@@ -64,9 +64,20 @@ describe('#7878: skills-sync', () => {
     const ids = Object.keys(runtimes).filter((id) => id !== 'vscode').concat([...LEGACY_NON_REGISTRY_RUNTIME_IDS]);
     const dir = home(t);
     for (const id of ids) {
+      fs.mkdirSync(h.ok(dir, ['query', 'skills-root', id, '--raw']).text, { recursive: true });
       const result = sync(dir, `--from ${id} --to ${id}`);
       assert.equal(result.exitCode, 0, `${id}: ${result.text}`);
     }
+  });
+
+  test('a runtime without a skills folder is named, and is not called up to date (row 29)', (t) => {
+    const dir = createTempDir('gsd-7878-sync-empty-');
+    t.after(() => cleanup(dir));
+    const result = sync(dir, '--from claude --to claude');
+    assert.equal(result.exitCode, 1, result.text);
+    assert.ok(result.stderr.includes('source skills root not found: '), result.stderr);
+    assert.ok(result.stderr.includes("Is GSD installed globally for the 'claude' runtime?"), result.stderr);
+    assert.ok(!result.stdout.includes('up to date'), result.stdout);
   });
 
   test('a bad id, a missing value, both modes and a runtime without a root are refused (row 29)', (t) => {

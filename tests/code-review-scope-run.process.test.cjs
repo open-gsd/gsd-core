@@ -302,4 +302,46 @@ describe('#7878: review.scope, the depth rules of the config', () => {
     assert.equal(result.exitCode, 1, result.text);
     assert.ok(`${result.text}\n${result.stderr}`.includes('workflow.code_review_depth_overrides'), result.text);
   });
+
+  test('a configuration that cannot be read is an error, not the default depth', (t) => {
+    const { root } = h.project(t);
+    const { run } = h.start(root, '2');
+    h.write(root, '.planning/config.json', '{ not json');
+    const result = h.cli(root, ['query', 'review.scope', '--run', run]);
+    assert.notEqual(result.exitCode, 0, result.text);
+  });
+
+  test('a depth of the config that is not a word is warned about, like an unknown word', (t) => {
+    const { root } = h.project(t, { config: { workflow: { code_review_depth: 5 } } });
+    const scope = scopeOf(root, '2');
+    assert.equal(scope.depth, 'standard');
+    assert.ok(messagesOf(scope).includes("Warning: Invalid depth '5'."), messagesOf(scope));
+  });
+});
+
+describe('#7878: review.scope, the names it cannot keep or that lead outside', () => {
+  test('a SUMMARY file outside the repository stays in the scope and is named (#2352)', (t) => {
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    fs.writeFileSync(path.join(outside, 'far.js'), 'x');
+    const absolute = path.join(outside, 'far.js').replace(/\\/g, '/');
+    const { root, phase } = h.project(t);
+    const relative = path.relative(root, absolute).replace(/\\/g, '/');
+    assert.ok(relative.startsWith('../'), relative);
+    h.write(root, `${phase}/02-02-SUMMARY.md`, ['---', 'key-files:', '  created:', `    - ${absolute}`, `    - ${relative}`, '---', ''].join('\n'));
+    const scope = scopeOf(root, '2');
+    for (const name of [absolute, relative]) {
+      assert.ok(scope.files.includes(name), name);
+      assert.ok(scope.messages.includes(`File outside the repository is in the scope: ${name}`), messagesOf(scope));
+    }
+    assert.ok(!messagesOf(scope).includes('in the scope: src/a.js'), messagesOf(scope));
+  });
+
+  test('a name with a NUL leaves the scope with a message', (t) => {
+    const { root } = h.project(t, { summary: ['src/a.js', 'src/b.js'] });
+    h.write(root, '.planning/phases/02-b/02-02-SUMMARY.md', ['---', 'key-files:', '  created:', '    - src/x\0.js', '---', ''].join('\n'));
+    const scope = scopeOf(root, '2');
+    assert.deepEqual(scope.files, ['src/a.js', 'src/b.js']);
+    assert.ok(messagesOf(scope).includes('line break or NUL, skipping: "src/x\\u0000.js"'), messagesOf(scope));
+  });
 });

@@ -8,6 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { platformSkip } = require('./helpers/bash-probe.cjs');
 
 const OLD_COMMIT = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'commit-fix-report.sh'), 'utf-8');
 const OLD_CLEANUP = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'cleanup-iteration-backups.sh'), 'utf-8');
@@ -314,17 +316,118 @@ describe('#7878: the summaries of review.accept and review.fix-finish', () => {
       h.write(f.root, backup, 'b\n');
       const before = h.lastSubject(f.root);
       const answer = said(f.call('review.fix-finish', '--agent-failed'));
-      assert.ok(answer.includes('REVIEW-FIX.md created at ') && answer.includes('Some issues could not be fixed'), answer);
+      assert.ok(answer.includes('Partial success') && answer.includes('git log for fix(02)'), answer);
+      assert.ok(answer.includes('code-review 2 --fix'), answer);
       assert.equal(h.lastSubject(f.root), before, `auto ${auto}`);
       assert.equal(h.exists(f.root, backup), true, `auto ${auto}`);
     }
   });
 
-  test('after a failed fixer without a report the earlier one is put back', (t) => {
-    const f = fixture(t, { text: '2 --fix' });
+  test('after a failed fixer no summary says success, whatever the report says', (t) => {
+    for (const text of [report(), report().replace('findings_in_scope: 1', 'findings_in_scope: 0'), report(null)]) {
+      const f = fixture(t, { text: '2 --fix' });
+      h.write(f.root, f.paths.review, review('issues_found'));
+      h.write(f.root, f.paths.fix, text);
+      const answer = said(f.call('review.fix-finish', '--agent-failed'));
+      assert.doesNotMatch(answer, /Code Review Fix Complete|All issues resolved|No findings were in fix scope|created at /, answer);
+      assert.ok(answer.includes('Partial success'), answer);
+    }
+  });
+
+  test('after a failed fixer without a report the earlier one is put back, and each line is said one time', (t) => {
+    const f = fixture(t, { text: '2 --fix --ws foo', workstream: 'foo' });
     h.write(f.root, f.paths.review, review('issues_found'));
     h.write(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`, report());
-    assert.ok(said(f.call('review.fix-finish', '--agent-failed')).includes('is from an earlier run'));
+    const answer = said(f.call('review.fix-finish', '--agent-failed'));
+    assert.ok(answer.includes('No fixes applied.') && answer.includes('is from an earlier run'), answer);
+    assert.equal(answer.split('git log').length, 2, answer);
+    assert.match(answer, /code-review 2 --fix --ws foo/);
     assert.equal(h.read(f.root, f.paths.fix), report());
+  });
+
+  test('"no findings were in fix scope" is said for all_fixed only (#4100)', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.write(f.root, f.paths.fix, report('partial').replace('findings_in_scope: 1', 'findings_in_scope: 0'));
+    const answer = said(f.call('review.fix-finish'));
+    assert.ok(answer.includes('Some issues could not be fixed') && !answer.includes('No findings were in fix scope'), answer);
+  });
+
+  test('both summaries name the phase and its name', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.write(f.root, f.paths.fix, report());
+    assert.match(said(f.call('review.accept')), /Code Review Complete: Phase \S+ \(b\)/);
+    assert.match(said(f.call('review.fix-finish')), /Code Review Fix Complete: Phase \S+ \(b\)/);
+  });
+});
+
+describe('#7878: the fix verbs with a phases folder that leads out of the project', () => {
+  /** Moves `.planning/phases` to a folder outside the project and leaves a link to it. */
+  function linkPhasesOut(t, root) {
+    const outside = createTempDir('gsd-7878-phases-');
+    t.after(() => cleanup(outside));
+    const inside = path.join(root, '.planning', 'phases');
+    fs.renameSync(inside, path.join(outside, 'phases'));
+    fs.symlinkSync(path.join(outside, 'phases'), inside, 'junction');
+    return path.join(outside, 'phases', '02-b');
+  }
+
+  test('fix-start, fix-loop and fix-finish are refused and remove nothing there', (t) => {
+    for (const name of ['review.fix-start', 'review.fix-loop', 'review.fix-finish']) {
+      const f = fixture(t, { text: '2 --fix --auto' });
+      h.write(f.root, f.paths.review, review('issues_found'));
+      h.write(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`, report());
+      const out = linkPhasesOut(t, f.root);
+      for (const file of ['02-REVIEW-FIX.md', '02-REVIEW-CARRIED.md', '02-REVIEW.iter2.md']) fs.writeFileSync(path.join(out, file), report());
+      const before = fs.readdirSync(out).sort();
+      const result = h.cli(f.root, ['query', name, '--run', f.run]);
+      assert.notEqual(result.exitCode, 0, `${name}: ${result.text}`);
+      for (const file of before) assert.ok(fs.existsSync(path.join(out, file)), `${name} removed ${file}`);
+    }
+  });
+});
+
+describe('#7878: a review report that is a link', () => {
+  function linkReview(t, f) {
+    const outside = createTempDir('gsd-7878-report-');
+    t.after(() => cleanup(outside));
+    const target = path.join(outside, 'target.md');
+    fs.writeFileSync(target, `${review('issues_found')}\n### CR-99: Text of the target\n`);
+    if (h.exists(f.root, f.paths.review)) fs.unlinkSync(path.join(f.root, f.paths.review));
+    fs.symlinkSync(target, path.join(f.root, f.paths.review));
+  }
+  const refused = (f, name, ...rest) => {
+    const result = h.cli(f.root, ['query', name, '--run', f.run, ...rest]);
+    assert.notEqual(result.exitCode, 0, `${name}: ${result.stdout}`);
+    assert.ok(`${result.text}\n${result.stderr}`.includes('is a link'), result.text);
+    assert.ok(!`${result.stdout}${result.stderr}`.includes('CR-99'), result.stdout);
+  };
+
+  test('accept and the start of the loop refuse it before a read or a copy', (t) => {
+    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    const accept = fixture(t);
+    linkReview(t, accept);
+    refused(accept, 'review.accept');
+    const loop = fixture(t, { text: '2 --fix --auto' });
+    h.write(loop.root, loop.paths.fix, report());
+    linkReview(t, loop);
+    refused(loop, 'review.fix-loop');
+    assert.equal(h.exists(loop.root, `${loop.phase}/02-REVIEW.iter2.md`), false);
+  });
+
+  test('a link that the re-review or the fix left is refused too', (t) => {
+    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    for (const after of ['review', 'fix']) {
+      const f = fixture(t, { text: '2 --fix --auto' });
+      h.write(f.root, f.paths.review, review('issues_found'));
+      h.write(f.root, f.paths.fix, report());
+      f.call('review.fix-loop');
+      if (after === 'fix') {
+        f.call('review.fix-loop', '--after', 'review');
+      }
+      linkReview(t, f);
+      refused(f, 'review.fix-loop', '--after', after);
+    }
   });
 });
