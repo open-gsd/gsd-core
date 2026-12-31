@@ -485,7 +485,7 @@ describe('#5637 what an install writes', () => {
     }
   });
 
-  test('generated Pi package skills stay canonical:a build-time nonce would be a constant shared by every user', () => {
+  test('generated Pi package skills stay canonical: a build-time nonce would be a constant shared by every user', () => {
     const text = fs.readFileSync(path.join(REPO, 'pi', 'package-skills', 'gsd-quick-batch', 'SKILL.md'), 'utf8');
     assert.ok(/^GSD_QUICK_BATCH_ARGS_END\r?$/m.test(text));
     assert.equal(foldInstallNonce(text), text, 'the template carries a stamped terminator');
