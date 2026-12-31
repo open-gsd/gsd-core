@@ -143,12 +143,18 @@ describe('check phase-not-started (#7877)', () => {
     }
   }
 
-  function scene({ roadmap = CURRENT, config = {}, folders = [] }) {
+  // With bracket ids a number is not unique across milestones.
+  const BRACKET = { phase_id_convention: 'bracket', project_code: 'GSD' };
+  const BRACKETED = '# Roadmap\n\n## Milestone v2.0: now\n\n### [GSD.02] 01: a\n\n**Goal:** g\n\n'
+    + '## Milestone v3.0: later\n\n### [GSD.03] 02: c\n\n**Goal:** g\n';
+  const bracketed = (...folders) => ({ roadmap: BRACKETED, config: BRACKET, milestone: 'v2.0', folders });
+
+  function scene({ roadmap = CURRENT, config = {}, folders = [], milestone = 'v3.0' }) {
     for (const rel of ['phases', 'milestones']) cleanup(at(rel));
     fs.mkdirSync(at('phases'), { recursive: true });
     fs.writeFileSync(at('ROADMAP.md'), roadmap);
     fs.writeFileSync(at('config.json'), JSON.stringify(config));
-    fs.writeFileSync(at('STATE.md'), '---\nmilestone: v3.0\n---\n# State\n');
+    fs.writeFileSync(at('STATE.md'), `---\nmilestone: ${milestone}\n---\n# State\n`);
     for (const [rel, files] of folders) folder(rel, files);
   }
 
@@ -180,6 +186,8 @@ describe('check phase-not-started (#7877)', () => {
     ['custom naming: API-1 without a folder beside AUTH-1-login', 'not_started',
       { roadmap: `# Roadmap\n\n${section('API-1')}`, config: { phase_naming: 'custom' }, folders: [['phases/AUTH-1-login']] }, 'API-1'],
     ['only context and research in the folder', 'not_started', { folders: [['phases/02-b', ['CONTEXT', 'RESEARCH']]] }],
+    ['bracket ids: the folder of the later section has a plan', 'blocked', bracketed(['phases/GSD.03-02-c'])],
+    ['bracket ids: only the same number of another bracket has a plan', 'not_started', bracketed(['phases/GSD.02-02-x'])],
   ];
   for (const [name, answer, layout, phase = '2'] of RULE) {
     test(`rule: ${name}`, () => {
@@ -223,6 +231,16 @@ describe('check phase-not-started (#7877)', () => {
     });
   }
 
+  for (const rel of [['phases'], ['milestones'], ['milestones', 'v1.0-phases'], ['milestones', 'ws-old-2026-01-01']]) {
+    test(`rule: a ${rel.at(-1)} link that leads nowhere is unreadable`, () => {
+      scene({ roadmap: UNVERSIONED });
+      cleanup(at(...rel));
+      fs.mkdirSync(at(...rel.slice(0, -1)), { recursive: true });
+      fs.symlinkSync(at('nowhere'), at(...rel), 'junction');
+      answers('2', 'unreadable', new RegExp(rel.at(-1).replaceAll('.', '\\.')));
+    });
+  }
+
   // A failed read is injected: permission bits do not bind root, and Windows has none.
   for (const [name, denied, layout] of [
     ['the phases folder', ['.planning', 'phases'], { folders: [['phases/02-b']] }],
@@ -247,14 +265,26 @@ describe('check phase-not-started (#7877)', () => {
   test('property: a phase is blocked exactly when a folder that counts has a plan, for each spelling get-phase finds', () => {
     const ctx = resolveProjectContext(root);
     let found = 0;
+    const plain = fc.record({
+      config: fc.constantFrom({}, { project_code: 'CK' }, { phase_naming: 'custom' }),
+      layout: fc.constantFrom([[], false], [[['phases/02-b']], true], [[[archived('v1.0', '02-a')]], false], [[['phases/02-b', []]], false]),
+    }).map(({ config, layout: [folders, counts] }) => [{ config, folders }, counts]);
+    const bracket = fc.constantFrom(
+      [bracketed(), false],
+      [bracketed(['phases/GSD.03-02-c']), true],
+      [bracketed(['phases/02-b']), true],
+      [bracketed(['phases/GSD.02-02-x']), false],
+      [bracketed([archived('v3.0', 'GSD.03-02-c')]), true],
+      [bracketed([archived('v1.0', 'GSD.01-02-a')]), false],
+    );
     fc.assert(fc.property(
-      fc.constantFrom({}, { project_code: 'CK' }, { phase_naming: 'custom' }),
+      fc.oneof(plain, bracket),
       fc.constantFrom('', 'CK-', 'ck-', 'Ck-', 'XX-', 'AUTH-', 'M1-', 'PROJ.01-', 'Phase '),
       fc.constantFrom('', '0', '00'),
       fc.constantFrom('', '-b', '.0', 'A'),
-      fc.constantFrom([[], false], [[['phases/02-b']], true], [[[archived('v1.0', '02-a')]], false], [[['phases/02-b', []]], false]),
-      (config, prefix, zeros, tail, [folders, counts]) => {
-        scene({ config, folders });
+      ([layout, counts], prefix, zeros, tail) => {
+        scene(layout);
+        const { config, folders } = layout;
         const phase = `${prefix}${zeros}2${tail}`;
         const got = evaluatePhaseNotStarted({ ctx, args: [phase] });
         const isFound = lookupRoadmapPhase(ctx, phase).found === true;
