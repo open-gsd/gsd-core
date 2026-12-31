@@ -62,11 +62,19 @@ function listCommands() {
 describe('#4780 a template hands the typed text to a shell as data', () => {
   const commands = listCommands();
 
+  // #7888: the workflow of quick-batch reads the text one time, with `run start`.
   test('quick-batch feeds the typed text to the parser on stdin through a quoted heredoc, never as a shell argument', () => {
-    const qb = commands.find((c) => c.file === 'quick-batch.md');
-    assert.ok(qb.text.includes("parse-args --raw --stdin"));
-    assert.ok(qb.text.includes("<<'GSD_QUICK_BATCH_ARGS_END'"), 'the heredoc delimiter must be quoted so the shell does not expand the text');
-    assert.ok(!/--text\s+"[^"]*\$ARGUMENTS/.test(qb.text), 'no double-quoted shell splice of the typed text');
+    const workflow = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'quick-batch.md'), 'utf8');
+    const readers = shellFences(workflow).filter((fence) => fence.lines.some((line) => line.includes('{arguments}')));
+    assert.deepEqual(readers.map((fence) => fence.lines.map((line) => line.trim())), [[
+      "gsd_run run start quick-batch --stdin <<'GSD_RUN_{random}'",
+      '{arguments}',
+      'GSD_RUN_{random}',
+    ]], 'the delimiter is quoted, so the shell does not expand the text, and the text stands alone on its line');
+    const command = commands.find((c) => c.file === 'quick-batch.md');
+    for (const text of [workflow, command.text]) {
+      assert.ok(!/--text\s+"[^"]*\$ARGUMENTS/.test(text), 'no double-quoted shell splice of the typed text');
+    }
   });
 
   // #6089: the same rule for the graphify term, which the model writes into the fence.

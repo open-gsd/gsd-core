@@ -242,15 +242,10 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
   });
 
   test('deferred-items.md entry is conditional on file existence', () => {
-    const deferredIdx = content.indexOf('deferred-items.md');
-    assert.notEqual(deferredIdx, -1, 'deferred-items.md must be mentioned in the workflow');
-
-    const surroundingContext = content.slice(Math.max(0, deferredIdx - 200), deferredIdx + 200);
-    const isConditional =
-      surroundingContext.toLowerCase().includes('exist') ||
-      surroundingContext.toLowerCase().includes('if ');
-    assert.ok(
-      isConditional,
+    // A bullet of the list whose heading sentence takes only the files that exist, and the bullet names no mode.
+    assert.match(
+      content,
+      /those of these files that exist, or with nothing:\r?\n(?:- [^\r\n]*\r?\n)*- `\$\{QUICK_DIR\}\/\$\{quick_id\}-deferred-items\.md`\r?\n/,
       'The deferred-items.md entry must be gated on file existence (not a mode flag). ' +
       'deferred-items.md can be created in any quick-task run, regardless of mode.'
     );
