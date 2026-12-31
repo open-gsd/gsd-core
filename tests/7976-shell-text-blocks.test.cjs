@@ -426,6 +426,32 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(fs.readFileSync(path.join(dir, '.planning', 'state.md'), 'utf8'), 'of the user\n');
       });
 
+      // git tracks `x/a`, and the folder on disk is `X`. The setting must not decide.
+      test(`${shell}: ${mode} merge: core.ignorecase false on a disk that ignores letter case keeps the note`, (t) => {
+        const { git, dir, branch } = repository(t);
+        // The disk decides, not the platform.
+        fs.writeFileSync(path.join(dir, '.git', 'case-probe'), '');
+        if (!fs.existsSync(path.join(dir, '.git', 'CASE-PROBE'))) return t.skip('the disk is case-sensitive');
+        branch('main', '.planning/x/a', 'start\n');
+        git('branch', '-f', 'work', 'main');
+        git('checkout', '-b', 'p1', 'work');
+        git('rm', '-r', '-q', '.planning/x');
+        fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(dir, '.planning', 'x'), 'from p1\n');
+        git('add', '.planning/x');
+        git('commit', '-m', 'p1');
+        git('checkout', 'work');
+        git('config', 'core.ignorecase', 'false');
+        fs.renameSync(path.join(dir, '.planning', 'x'), path.join(dir, '.planning', 'T'));
+        fs.renameSync(path.join(dir, '.planning', 'T'), path.join(dir, '.planning', 'X'));
+        fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '*.note\n');
+        const note = path.join(dir, '.planning', 'X', 'my.note');
+        fs.writeFileSync(note, 'of the user\n');
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.equal(fs.readFileSync(note, 'utf8'), 'of the user\n');
+      });
+
       test(`${shell}: ${mode} merge: an ignored file where the branch has a folder stops and is kept`, (t) => {
         const { git, dir, branch } = repository(t);
         branch('p1', '.planning/x/y', 'from p1\n');

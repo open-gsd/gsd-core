@@ -273,9 +273,10 @@ git diff --cached --quiet || stop "there are staged changes. Commit or unstage t
 [ -n "${BASE_BRANCH}" ] || stop "there is no base branch."
 case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
 [ -n "$BRANCHES" ] || stop "there is no branch to merge."
-# icase: on a disk that ignores letter case, state.md and STATE.md are one file.
+# icase: on a disk that ignores letter case, state.md and STATE.md are one file. The disk
+# decides this, not core.ignorecase: there, the name head finds the file HEAD of git.
 match=literal
-[ "$(git config --type=bool core.ignorecase)" != true ] || match=icase,literal
+[ ! -e "$(git rev-parse --git-dir)/head" ] || match=icase,literal
 for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
   git rev-parse -q --verify "$ref^{commit}" >/dev/null \
     || stop "there is no local commit $(printf %q "$ref"). Create the local branch first with 'git checkout $(printf %q "$ref")', then start again."
