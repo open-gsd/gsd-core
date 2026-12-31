@@ -51,6 +51,9 @@ import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { execGit, posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
 import { commitIsAncestor, isSafeRefArgument } from './gate-evaluation-scope.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
+import io = require('./io.cjs');
+const { printableArg } = io;
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1251,16 +1254,34 @@ interface QuickBatchTransition {
   to: QuickBatchItemStatus;
 }
 
-/** Why git cannot say whether `current` descends from `expected`. */
-function ancestryCause(ctx: ProjectContext, expected: string, current: string): string {
+/** A full commit id: the only recorded value that the base check compares. A name such as `HEAD` moves. */
+const COMMIT_ID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+const SHOWN_LIMIT = 80;
+
+/** A value from BATCH.json, an updates file or a flag, as a message shows it. */
+function shownValue(value: string): string {
+  return printableArg(value.length > SHOWN_LIMIT ? `${value.slice(0, SHOWN_LIMIT)}...` : value);
+}
+
+/** The commit id that `revision` names in the checkout at `cwd`, or null when git gives none. */
+function commitId(cwd: string, revision: string): string | null {
+  if (!isSafeRefArgument(revision)) return null;
+  const found = execGit(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`], { cwd });
+  return found.exitCode === 0 && found.stdout.trim() !== '' ? found.stdout.trim() : null;
+}
+
+/** Why git cannot say whether `current` descends from `expected`; `lost` when the recorded commit is not there. */
+function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean } {
   for (const revision of [expected, current]) {
-    if (!isSafeRefArgument(revision)) return `${JSON.stringify(revision)} is not a revision`;
+    if (!isSafeRefArgument(revision)) return { text: `"${shownValue(revision)}" is not a revision`, lost: false };
     const found = execGit(['cat-file', '-e', `${revision}^{commit}`], { cwd: ctx.projectRoot });
-    if (found.exitCode === 127) return 'git is not available';
-    if (found.error || found.signal) return 'git did not answer';
-    if (found.exitCode !== 0) return `git has no commit ${revision} in this repository`;
+    if (found.exitCode === 127) return { text: 'git is not available', lost: false };
+    if (found.error || found.signal) break;
+    if (found.exitCode !== 0) {
+      return { text: `git has no commit ${shownValue(revision)} in this repository`, lost: revision === expected };
+    }
   }
-  return 'git did not answer';
+  return { text: 'git did not answer', lost: false };
 }
 
 /**
@@ -1274,24 +1295,34 @@ function headRefusal(
   current: string | undefined,
 ): string | null {
   const expected = manifest.head_revision ?? manifest.base_revision;
-  if (current === undefined || manifest.base_revision === null || expected === null || current === expected) return null;
-  const ancestor = current === '' ? null : commitIsAncestor(ctx, expected, current);
+  if (current === undefined || manifest.base_revision === null || expected === null) return null;
+  const full = COMMIT_ID_RE.test(expected);
+  if (full && current === expected) return null;
+  const ancestor = full && current !== '' ? commitIsAncestor(ctx, expected, current) : null;
   if (ancestor === true) return null;
   const workstream = process.env.GSD_WORKSTREAM?.trim();
   const scope = workstream ? ` --ws ${workstream}` : '';
-  const recorded = `created against ${manifest.base_revision}, `
-    + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '');
+  const recorded = `created against ${shownValue(manifest.base_revision)}, `
+    + (manifest.head_revision !== null ? `last recorded batch head is ${shownValue(manifest.head_revision)}, ` : '');
+  const head = current === '' ? null : commitId(ctx.projectRoot, current);
+  // The command takes the commit id of the present HEAD, so it is printed only when git gives one.
+  const wayOut = head === null ? null
+    : 'If the present history holds the work of this batch (after a rebase), record the current head with '
+      + `\`quick-batch update --batch ${batchId} --head-revision ${head}${scope}\` and resume again; otherwise start a fresh batch.`;
   if (ancestor === null) {
-    const cause = current === '' ? 'git cannot report the present HEAD' : ancestryCause(ctx, expected, current);
-    return `batch ${batchId} base revision cannot be checked: ${cause}. The batch was ${recorded}`
-      + `and HEAD must be ${expected} or a descendant of it. Correct the cause and resume again.`;
+    const cause = !full
+      ? { text: `the recorded value "${shownValue(expected)}" is not a full commit id`, lost: true }
+      : current === '' ? { text: 'git cannot report the present HEAD', lost: false } : ancestryCause(ctx, expected, current);
+    const next = cause.lost && wayOut !== null
+      ? wayOut
+      : `HEAD must be ${shownValue(expected)} or a descendant of it. Correct the cause and resume again.`;
+    return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
+      + `current is ${shownValue(current)}. ${next}`;
   }
   const shallow = execGit(['rev-parse', '--is-shallow-repository'], { cwd: ctx.projectRoot }).stdout.trim() === 'true';
-  return `batch ${batchId} base revision diverged: ${recorded}current is ${current}, which does not descend from ${expected}`
+  return `batch ${batchId} base revision diverged: ${recorded}current is ${shownValue(current)}, which does not descend from ${expected}`
     + `${shallow ? ' in the history that this shallow clone holds (fetch the full history and resume again)' : ''}. `
-    + `Check out a commit that descends from ${expected}. If the present history holds the work of this batch (after a rebase), `
-    + `record the current head with \`quick-batch update --batch ${batchId} --head-revision ${current}${scope}\` and resume again; `
-    + `otherwise start a fresh batch.`;
+    + `Check out a commit that descends from ${expected}. ${wayOut ?? 'Otherwise start a fresh batch.'}`;
 }
 
 /**
@@ -1495,6 +1526,8 @@ export = {
     return inBatchScope(ctx, batchId, () => loadBatchHere(ctx, batchId));
   },
   computeWaves,
+  commitId,
+  shownValue,
   resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) => {
     requireProjectContext(ctx, 'resumeBatch');
     return inBatchScope(ctx, batchId, () => resumeBatch(ctx, batchId, options));
