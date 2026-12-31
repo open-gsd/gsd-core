@@ -4078,7 +4078,8 @@
       "required": [],
       "needs": [
         [
-          "<1>"
+          "<1>",
+          "plan"
         ]
       ],
       "workstreamScoped": true,
@@ -4350,6 +4351,7 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
+        "phase": "repeatable",
         "phase-dir": "repeatable",
         "phase-number": "repeatable"
       },
@@ -4357,10 +4359,12 @@
       "needs": [],
       "workstreamScoped": true,
       "emptyValue": [
+        "phase",
         "phase-dir",
         "phase-number"
       ],
       "lastWins": [
+        "phase",
         "phase-dir",
         "phase-number"
       ]

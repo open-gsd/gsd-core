@@ -604,7 +604,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review.open-findings': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
   'review.archive-pass': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
   // #7879: an unusable or unset value is reported by the step itself, so an empty one is a value.
-  'review.disposition': { ...RUN, positionals: 2, ...lastWins(['phase-dir', 'phase-number']) },
+  'review.disposition': { ...RUN, positionals: 2, ...lastWins(['phase-dir', 'phase-number', 'phase']) },
 
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.

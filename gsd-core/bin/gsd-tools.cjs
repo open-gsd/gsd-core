@@ -1748,7 +1748,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (sub === 'disposition') {
       const { disposition } = require('./lib/review-disposition.cjs');
       const last = (name) => options[name]?.at(-1) ?? '';
-      const text = disposition(invokingCwd ?? cwd, ctx.projectRoot, last('phase-dir'), last('phase-number'));
+      const text = disposition(invokingCwd ?? cwd, ctx.projectRoot, last('phase-dir'), last('phase-number'), last('phase'));
       output(null, true, text);
       return;
     }

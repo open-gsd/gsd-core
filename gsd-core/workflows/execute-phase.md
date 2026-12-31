@@ -991,7 +991,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
 
 7. **Handle failures:**
    **Step 7.0 — classify before branching (#3095):**
-   For each failed agent, make a reply file; `{reply_file}` is the printed path. Read it, then write that agent's reply to it with the Write tool (never into shell code).
+   For each failed agent, make a reply file. `{reply_file}` is the printed path. Read it. Then write that agent's reply to it with the Write tool (never into shell code).
    ```bash
    mktemp "${TMPDIR:-/tmp}/gsd-reply-XXXXXX"
    ```

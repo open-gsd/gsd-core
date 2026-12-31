@@ -622,7 +622,7 @@ function containedDir(typed: string, padded: string, projectRoot: string): { dir
 }
 
 /** The whole step. Returns what goes to standard output: the report lines first, then the lines about the ledger. */
-function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNumber: string): string {
+function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNumber: string, phase = ''): string {
   const lines: string[] = [];
   const say: Say = (line) => { lines.push(line); };
   const printed = (): string => lines.map((line) => `${line}\n`).join('');
@@ -644,7 +644,7 @@ function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNu
   const review = path.join(dir, `${padded}-REVIEW.md`);
   const ledger = path.join(dir, `${padded}-REVIEW-DISPOSITION.md`);
   const counts = reviewCounts(review);
-  report(counts, runtimeCommand(projectRoot, 'code-review'), phaseNumber, say);
+  report(counts, runtimeCommand(projectRoot, 'code-review'), phase || phaseNumber, say);
 
   const status = counts.status || (counts.read ? 'unparsed' : 'none');
   if (counts.status === '' || counts.status === 'clean' || counts.status === 'skipped') {
