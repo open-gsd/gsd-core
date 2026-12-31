@@ -50,6 +50,26 @@ The secret-read guard also limits the work that a command can cause (#7979):
 - Such a command can be `command-too-complex` at a much smaller size than the length limit.
 - The guard reads the writes of `echo`, `printf`, `cat` and `tee` in order, but not for all shell forms.
 
+The secret-read guard refuses some shell forms that it does not read with certainty (#7977). The code is `shell-form-unread`.
+
+The guard refuses these forms when the command also names a protected file:
+
+- A function substitution between single quotes in arithmetic.
+- `>&` or `<&` before a word that is not a number or `-`. This includes a variable and a file name.
+- A `$'…'` word, or an `env -S` string, whose escapes make a carriage return or a heredoc.
+- A heredoc in a substitution inside `${…}`.
+- A `<<` operator that a continued line splits.
+- A backquote in the delimiter of a heredoc.
+
+The guard also refuses a command that gives a shell the text of two or more writers. The writers are `echo`, `printf`, `cat` and `tee`:
+
+- The command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `eval`, or `source` with a process substitution or `/dev/stdin`.
+- The literal texts of two writers, in their written order, make a protected name. A part of a variable also counts.
+- The command does not need to name the protected file.
+- Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
+
+To continue, write the command in the plain form. Use one command for each step, with plain words, redirects and quotes.
+
 The guard does not follow these forms:
 
 - Words that `xargs` reads from a file, or from a program such as `ls`. The guard cannot check them as options or fields.
