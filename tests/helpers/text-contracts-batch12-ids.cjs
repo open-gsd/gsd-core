@@ -4,7 +4,6 @@
 // directory to its earlier list plus these, and tests/text-contracts.batch12.test.cjs exercises them.
 module.exports = [
   'adr-230-pr-target-policy',
-  'code-review-summary-parser',
   'audit-fix-command',
   'progress-forensic',
   'edit-phase',

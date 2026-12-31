@@ -208,7 +208,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/settings-advanced.md',
     'gsd-core/workflows/settings-integrations.md',
     'gsd-core/workflows/ship.md',
-    'gsd-core/workflows/sync-skills.md',
     'gsd-core/workflows/thread.md',
     'gsd-core/workflows/transition.md',
     'gsd-core/workflows/ui-review.md',
@@ -2091,8 +2090,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         const findings = runShipped(root, ['next-queue-ruleset']);
         assert.equal(findings.filter((f) => f.message.includes('merge_queue has no parameters')).length, 5, JSON.stringify(findings));
       });
-      // sync-skills-cross-runtime-refuse needs no bound case: its regexes are literal.
-
       // template-phase-prompt-dependson-3427: the example floor of eight (seven fails, eight and nine pass) and the line bounds
       const g4KeepExamples = (keep) => (text) => {
         let seen = 0;

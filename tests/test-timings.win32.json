@@ -76,7 +76,6 @@
     "code-review-pass-history-6699.test.cjs": 29128,
     "code-review-pipeline-regression.test.cjs": 52026,
     "code-review-structural-findings.process.test.cjs": 3259,
-    "code-review-tier3-files-override-scoping.test.cjs": 28962,
     "code-review.test.cjs": 5586,
     "code-reviewer-contribution.test.cjs": 3478,
     "codex-agentless-dangling-config-5951.test.cjs": 7061,
