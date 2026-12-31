@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 
 const { routeCjsCommandFamily, routeHubCommandFamily } = require('../gsd-core/bin/lib/cjs-command-router-adapter.cjs');
 const { makeInvalidArgs } = require('../gsd-core/bin/lib/command-routing-hub.cjs');
-const { verbUniverse } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { commandFamilies } = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { version: VERSION } = require('../package.json');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
@@ -1151,10 +1152,20 @@ describe('bug #3631 — SDK family routers forward --raw to output()', () => {
 describe('#7876 an unknown verb names the version and the update command', () => {
   const ADDITION = /^gsd-core (\S+) does not have "([^"]*)"\. If the installed text is newer than the tools, update: npx -y @opengsd\/gsd-core@latest$/;
   const UNKNOWN = 'zz-no-such';
-  // Every family that has subcommands, from the CLI surface registry. These three take free words.
-  const FREE_WORDS = new Set(['progress', 'stats', 'agent-skills']);
-  const FAMILIES = [...new Set([...verbUniverse()].filter((verb) => verb.includes('.')).map((verb) => verb.split('.')[0]))]
-    .filter((family) => !FREE_WORDS.has(family)).sort();
+  // Every family that has subcommands: the registry specs with a dotted verb, and the capability command
+  // families. `verbUniverse()` is not enough, it has no dotted name for many families.
+  // These verbs have no subcommand, they read the next word as their own argument.
+  const WORD_VERBS = new Set([
+    'progress', 'stats', 'extract-messages', 'generate-claude-md', 'generate-claude-profile',
+    'generate-dev-preferences', 'profile-questionnaire', 'profile-sample', 'scan-sessions', 'write-profile',
+  ]);
+  const FAMILIES = [...new Set([
+    ...Object.keys(CLI_SURFACE).filter((verb) => verb.includes('.')).map((verb) => verb.split('.')[0]),
+    ...Object.keys(commandFamilies),
+  ])].filter((family) => !WORD_VERBS.has(family)).sort();
+  // Their first line shows the syntax or their own words, not `Available:`.
+  const OWN_FIRST_LINE = new Set(['audit-uat', 'claude-orchestration', 'init', 'review', 'review-lane', 'review-scope']);
+  const hasControls = (text) => [...text].some((ch) => ch !== '\n' && (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127));
 
   function run(t, args) {
     const project = createTempProject('gsd-7876-verb-');
@@ -1171,7 +1182,9 @@ describe('#7876 an unknown verb names the version and the update command', () =>
   }
 
   test('control: the registry lists the families', () => {
-    assert.ok(FAMILIES.includes('phase') && FAMILIES.includes('worktree'), FAMILIES.join(' '));
+    for (const family of ['phase', 'worktree', 'git', 'review', 'capability', 'intel', 'audit-uat']) {
+      assert.ok(FAMILIES.includes(family), `${family} is not in ${FAMILIES.join(' ')}`);
+    }
   });
 
   for (const args of [[UNKNOWN], ['query', UNKNOWN]]) {
@@ -1188,9 +1201,17 @@ describe('#7876 an unknown verb names the version and the update command', () =>
     test(`unknown verb in family ${family}: status 1, the list of verbs stays first, then the version line`, (t) => {
       const result = run(t, [family, UNKNOWN]);
       assert.equal(result.exitCode, 1, result.stderr);
-      assert.match(result.stderr.split('\n')[0], /^Error: Unknown /);
-      assert.match(result.stderr, /Available:/);
+      assert.match(result.stderr.split('\n')[0], /^Error: (Unknown |Usage: )/);
+      assert.ok(result.stderr.split('\n')[0].includes(family), result.stderr);
+      if (!OWN_FIRST_LINE.has(family)) assert.match(result.stderr, /Available:/);
       assertAddition(result.stderr, UNKNOWN);
+    });
+
+    test(`hostile verb in family ${family}: no raw control character and no forged line`, (t) => {
+      const result = run(t, [family, 'zz\u001b[31m\u0007\u007f\nINJECTED']);
+      assert.equal(result.exitCode, 1, result.stderr);
+      assert.equal(hasControls(result.stderr), false, JSON.stringify(result.stderr));
+      assert.deepEqual(result.stderr.split('\n').filter((line) => line.startsWith('INJECTED')), []);
     });
 
     test(`unknown verb in family ${family} with --json-errors: one JSON line, sdk_unknown_command, the version line`, (t) => {
@@ -1240,6 +1261,9 @@ describe('#7876 an unknown verb names the version and the update command', () =>
       assert.ok(match, added[0]);
       const controls = [...match[2]].filter((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127);
       assert.deepEqual(controls, []);
+      // The first line prints the verb too: it stays one line without control characters.
+      assert.equal(hasControls(result.stderr), false, JSON.stringify(result.stderr));
+      assert.equal(result.stderr.split('\n').length, 2, result.stderr);
     });
   }
 });
