@@ -270,6 +270,12 @@
 //   zsh": a span in which `case` or `esac` stands as a pattern, as a function
 //   name, or with an empty `case … in esac` can hide the start of the next
 //   argument with `=`. The guard then reads this argument as an assignment.
+//   This also holds, for example, for `for i do case …`, for what follows
+//   `time --` or `coproc N`, and in dash, which does not know `$'…'` and so
+//   pairs those quotes in another way. An assigned word is read back at most
+//   200 characters, and not past a newline in quotes: a span further from
+//   `NAME=` is refused when it prints a message that names a protected file.
+//   Put such a span inside the double quotes.
 //   Git (#5045, #5492): scanGitInvocation scans what a git command line runs
 //   — the command-valued `-c` keys, the alias it invokes (with the words
 //   after it, through other aliases, bounded by alias hops rather than
@@ -12216,7 +12222,7 @@ const PRINTER_NAME_RE = /echo|printf/i;
 const SPELLING_RE = /\\\n|["'\\]/g;
 
 // One walk fills a text: `edits` replace its spans.
-const newWalk = (text, variant, spans) => ({ text, variant, spans, edits: [], unended: new Set(), pairs: new Map() });
+const newWalk = (text, variant, spans) => ({ text, variant, spans, edits: [], unended: new Set(), pairs: new Map(), marks: null });
 
 function fillText(walk, level, inHeredoc) {
   walkCommands(walk, 0, level, false, inHeredoc);
@@ -12271,27 +12277,28 @@ function fillAlone(text, variant, spans, level) {
 // Whether the span at `i` is part of the value of an assignment: `NAME=` stands before it in its word, directly or with
 // quoted text and expansions between. Nothing before the name is read: the first fill follows the quotes and knows an
 // argument from an assignment, and a script in quotes gets a first fill of its own when the guard reads that script.
-// The walk back stays within WORD_HEAD characters, and `known` keeps the answer for each place it passed in one fill,
-// so that the spans of one long word do not each walk it again.
+// The walk back stays within WORD_HEAD characters. `known` keeps, for each place it passed in one fill, where the value
+// of the assignment starts, or -1, so that the spans of one long word do not each walk it again. The read forward
+// from that start is made for each span.
 function inAssignedWord(text, i, known) {
   const limit = Math.max(0, i - WORD_HEAD);
   const passed = [];
-  let found = false;
+  let from = -1;
   for (let at = i; at > limit && !' \t\n;&|<>('.includes(text[at - 1]); at = pieceStart(text, at, limit)) {
     const answer = known.get(at);
     if (answer !== undefined) {
-      found = answer;
+      from = answer;
       break;
     }
     passed.push(at);
     if (assignsAt(text, at)) {
-      found = true;
+      from = at;
       break;
     }
   }
   chargeReader(passed.length);
-  for (const at of passed) known.set(at, found);
-  return found && oneWord(text, passed.length > 0 ? passed[passed.length - 1] : i, i);
+  for (const at of passed) known.set(at, from);
+  return from >= 0 && oneWord(text, from, i);
 }
 
 // Whether `from` to `to` reads forward as one word: no blank or operator outside quotes and brackets, and no quote left
@@ -12489,7 +12496,7 @@ function walkCommands(walk, from, level, closes, inHeredoc) {
         cmd.declares = DECLARATION_BUILTINS.has(head);
         // `case` and `esac` count where the shell reads a reserved word: where the command starts, with no
         // assignment or redirect before it, and no quote or backslash in the word.
-        const reserved = !cmd.noReserved && !/["'\\]/.test(spelled);
+        const reserved = !cmd.noReserved && !/["'\\]/.test(spelled.replace(/\\\n/g, ''));
         if (reserved && head === 'case') cases.push(subshells.length);
         else if (reserved && head === 'esac') cases.pop();
       }
@@ -12669,12 +12676,30 @@ function arithmeticClose(walk, i) {
   return inner > 0 && walk.text[inner + 1] === ')' ? inner + 1 : 0;
 }
 
+// Whether a backslash or a quote stands after `from` and before `to`. Their places are noted in one pass.
+function quotedBetween(walk, from, to) {
+  if (walk.marks === null) {
+    const { text } = walk;
+    chargeReader(text.length);
+    walk.marks = [];
+    for (let at = 0; at < text.length; at++) if (text[at] === '\\' || text[at] === "'" || text[at] === '"') walk.marks.push(at);
+  }
+  let low = 0;
+  let high = walk.marks.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (walk.marks[middle] <= from) low = middle + 1;
+    else high = middle;
+  }
+  return low < walk.marks.length && walk.marks[low] < to;
+}
+
 // `partner`, with an escaped or quoted `open` or `close` read as text. Where the pair that `partner` finds holds a
 // backslash or a quote, one more pass from `i` steps over each backslash pair and quoted text, and is charged.
 function textPartner(walk, i, open, close) {
   const { text } = walk;
   const found = partner(walk, i, open, close);
-  if (found === 0 || !/[\\'"]/.test(text.slice(i, found))) return found;
+  if (found === 0 || !quotedBetween(walk, i, found)) return found;
   let depth = 0;
   let at = i;
   let end = 0;
