@@ -3318,3 +3318,27 @@ describe('Quick Tasks readers read the table that the writers write (#7888)', ()
     });
   }
 });
+
+// ─── #7888: a held planning lock ────────────────────────────────────────────
+
+describe('quick-batch: a planning lock that another process holds is named as such (#7888)', () => {
+  const calls = {
+    allocateQuickIds: (ctx, _batch, clock) => allocateQuickIds(ctx, 1, { clock }),
+    createBatch: (ctx, _batch, clock) => createBatch(ctx, [{ description: 'two' }], { clock }),
+    completeQuickItem: (ctx, { batchId, id }, clock) =>
+      completeQuickItem(ctx, batchId, id, { description: 'one', date: '2026-01-01', commit: 'abc1234' }, { clock }),
+    updateBatchItems: (ctx, { batchId }, clock) => updateBatchItems(ctx, batchId, [], { clock }),
+    resumeBatch: (ctx, { batchId }, clock) => resumeBatch(ctx, batchId, { clock }),
+  };
+  for (const [name, call] of Object.entries(calls)) {
+    test(`${name} answers lock_unavailable`, (t) => {
+      const project = makeProject(t);
+      const ctx = resolveProjectContext(project.root);
+      const { batchId, manifest } = createBatch(ctx, [{ description: 'one' }]).value;
+      // The parent of this process is alive, so the lock is held and not left over.
+      fs.writeFileSync(path.join(project.planning, '.lock'), JSON.stringify({ pid: process.ppid }));
+      const result = call(ctx, { batchId, id: manifest.items[0].quick_id }, makeFakeClock(Date.now()));
+      assert.deepEqual([result.ok, result.code], [false, 'lock_unavailable'], result.reason);
+    });
+  }
+});
