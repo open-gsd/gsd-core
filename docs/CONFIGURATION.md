@@ -2177,7 +2177,7 @@ Every reader and writer of this store resolves its root the same way: `GSD_HOME`
 
 `/gsd-settings` "save as global defaults" merges into this file through `config-save-defaults`: it updates the settings its save step lists and keeps the keys the flow does not manage, such as `model_overrides`, `effort` and `runtime` (#5681). On a runtime with no executor isolation it leaves the worktrees answer out of this file, which other runtimes share.
 
-When `/gsd-new-project`, `config-ensure-section`, or `config-set-model-profile` creates a new `config.json`, it reads global defaults and merges them as the starting configuration. Per-project settings always override globals.
+When `/gsd-new-project`, `config-ensure-section`, or `config-set-model-profile` creates a new `config.json`, it reads global defaults and merges them as the starting configuration. Per-project settings always override globals. The new file of a workstream holds no command setting as `null`. It also leaves out a command of the global defaults that the root `config.json` sets, also when the root value is `null`. A `null` that you give in the choices is still written.
 
 #### Global defaults and API keys
 
