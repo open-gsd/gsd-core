@@ -2,7 +2,7 @@
 
 Skip this step entirely if NOT `$VALIDATE_MODE`.
 
-From the caller: `QUICK_DIR`. Write its value into each block that reads it.
+From the caller: the values of Steps 1 and 2.
 
 Display banner:
 ```
@@ -41,12 +41,11 @@ Check must_haves against actual codebase. Create VERIFICATION.md at ${QUICK_DIR}
 
 Read verification status via the canonical query (frontmatter-anchored, and total over its input space):
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
-
 ```bash
-: "${GSD_WS?}"
-STATUS=$(gsd_run query verification.status "${QUICK_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this task's report — see the error above." >&2; exit 1; }
+gsd_run query verification.status "{task_dir}" --pick status --run {run}
 ```
+
+The answer is `STATUS`. If the call fails, `verification.status` refused the report of this task: show the message and stop.
 
 `--pick status` returns the bare value, so this path needs **no `jq`**. That is deliberate: #2589
 established that a `| jq -r '.field'` pipe yields an **empty** variable with no diagnostic on any
