@@ -343,6 +343,32 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
     fs.chmodSync(quickRoot(), 0o000);
     for (const argv of [RENDER, VERB]) assert.equal(refusal(argv).code, 'EACCES', argv[0]);
   });
+
+  test('a task folder name with a line break and ESC is shown escaped in each message with its path (#7976)', {
+    skip: process.platform === 'win32' ? 'a Windows folder name cannot hold these characters' : false,
+  }, (t) => {
+    const odd = createTempProject('gsd-7976-quick-');
+    t.after(() => cleanup(odd));
+    fs.writeFileSync(path.join(odd, '.planning', 'ROADMAP.md'), '# Roadmap\n');
+    const dir = path.join(odd, '.planning', 'quick', `${QUICK_ID}-a\n\u001b[31m`);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(fs.realpathSync(dir), `${QUICK_ID}-TASK.json`);
+    const escaped = (argv, reason) => {
+      const payload = refusal(argv, { stdin: 'demo task', cwd: odd });
+      assert.equal(payload.reason, reason);
+      assert.ok(!payload.message.includes('\n') && !payload.message.includes('\u001b'), JSON.stringify(payload.message));
+      assert.ok(payload.message.includes('\\n') && payload.message.includes('\\u001b'), payload.message);
+    };
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      throw Object.assign(new Error(`EXDEV: rename '${from}' -> '${to}'`), { code: 'EXDEV' });
+    });
+    escaped(VERB, 'quick_task_write_failed');
+    t.mock.restoreAll();
+    fs.writeFileSync(file, 'an earlier write');
+    escaped(VERB, 'quick_task_file_exists');
+    failOn(t, 'statSync', file, 'EACCES');
+    escaped(RENDER, 'quick_task_unreadable');
+  });
 });
 
 describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {

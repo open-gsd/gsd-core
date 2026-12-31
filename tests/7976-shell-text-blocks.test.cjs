@@ -281,6 +281,21 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       assert.ok(text.indexOf('init.quick-batch') < text.indexOf('## Step 3: Write ROADMAP entry'));
     });
 
+    test(`${shell}: loop-hook-dispatch.md: a quick predicate gate passes its JSON as one value`, (t) => {
+      const [block] = blocks('gsd-core/references/loop-hook-dispatch.md', 'check predicate --predicate');
+      const predicate = JSON.stringify({ kind: 'command-exit-zero', command: 'test "$HOME" = \'a b\' `id`' });
+      const filled = block.replace('<hook.check.predicate as compact one-line JSON>', () => predicate);
+      // The stand-in of the runtime launcher: it records its arguments and exits as the row says.
+      const exec = 'gsd_exec() { record gsd_exec "$@"; printf VERDICT; return "${EXEC_EXIT:-0}"; }';
+      const passed = run(t, shell, `${exec}\n${filled}`);
+      assert.equal(passed.log, `<gsd_exec><check><predicate><--predicate><${predicate}><--raw>\n`);
+      assert.equal(passed.stdout, 'VERDICT\nCHECK_EXIT=0\n');
+      assert.equal(run(t, shell, `${exec}\n${filled}`, { EXEC_EXIT: '3' }).stdout, 'VERDICT\nCHECK_EXIT=3\n');
+      const missing = run(t, shell, filled);
+      assert.equal(missing.exitCode, 1, missing.stderr);
+      assert.match(missing.stderr, /gsd_exec is not defined here/);
+    });
+
     for (const [name, env] of [['a failed checkout', { BASE_BRANCH: 'main', CHECKOUT_EXIT: '1' }], ['an empty base branch', { BASE_BRANCH: '' }]]) {
       test(`${shell}: complete-milestone elaboration.md: ${name} stops the block`, (t) => {
         for (const block of blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', 'git checkout "${BASE_BRANCH}"')) {
