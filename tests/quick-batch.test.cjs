@@ -1915,6 +1915,48 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     }
   });
 
+  test('with a repository at the root too, a shell in a configured sub-repo reads that sub-repo', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const api = path.join(project.root, 'api');
+    fs.mkdirSync(path.join(api, 'src'), { recursive: true });
+    gitIn(project, ['init', '-q', '-b', 'main'], api);
+    gitIn(project, ['config', 'commit.gpgsign', 'false'], api);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'api'], api);
+    const headOf = (cwd) => gitIn(project, ['rev-parse', 'HEAD'], cwd);
+    fs.writeFileSync(path.join(project.planning, 'tasks.md'), '- one\n- two\n');
+    const qb = (cwd, ...args) => runGsdTools(['quick-batch', ...args], cwd);
+    const stored = (id) => JSON.parse(fs.readFileSync(path.join(project.planning, 'quick-batches', id, 'BATCH.json'), 'utf-8'));
+    const create = (cwd) => {
+      const made = qb(cwd, 'create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--raw');
+      assert.ok(made.success, made.error);
+      return JSON.parse(made.output).batchId;
+    };
+
+    // Create, record and resume of one shell use one repository.
+    for (const cwd of [api, path.join(api, 'src')]) {
+      const id = create(cwd);
+      assert.equal(stored(id).base_revision, headOf(api));
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'merged'], api);
+      const recorded = qb(cwd, 'update', '--batch', id, '--record-head');
+      assert.ok(recorded.success, recorded.error);
+      assert.equal(stored(id).head_revision, headOf(api));
+      // The last commit of the workflow is made in the root, and the record stays.
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'docs'], project.root);
+      assert.ok(qb(cwd, 'resume', '--batch', id, '--current-base-revision', 'HEAD').success);
+    }
+
+    // A batch of one repository is refused in the other, and the message names both folders.
+    for (const [made, resumed] of [[project.root, api], [api, project.root]]) {
+      const id = create(made);
+      const refused = qb(resumed, 'resume', '--batch', id, '--current-base-revision', headOf(resumed));
+      assert.equal(refused.success, false);
+      const reason = String(refused.error);
+      assert.ok(reason.includes(`Resume from ${fs.realpathSync(made)}`), reason);
+      assert.ok(reason.includes(`To move the batch to the repository in ${fs.realpathSync(resumed)} instead`), reason);
+      assert.ok(reason.includes(`--head-revision ${headOf(resumed)}`), reason);
+    }
+  });
+
   // The remote of the sub-repo writes a file when git contacts it.
   test('a lookup never fetches a missing object of a partial clone', (t) => {
     const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });

@@ -623,28 +623,38 @@ describe('#7888 a sub-repo that is a partial clone', () => {
    * A workspace whose sub-repo `api` is a clone without file contents (`--filter=blob:none`) of a local folder.
    * `history` commits in that folder before the clone is made. A lookup in the clone never fetches.
    */
-  function partialClone(history) {
+  function partialClone(history, filter = ['--filter=blob:none']) {
     const source = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-partial-'));
     dirs.push(source);
     const origin = initRepo(source);
     origin.git('config', 'uploadpack.allowFilter', 'true');
     const shas = history(origin);
     const ws = makeWorkspace([], { subRepos: ['api'] });
-    gitOrThrow(['clone', '-q', '--filter=blob:none', `file://${source.split(path.sep).join('/')}`, path.join(ws.root, 'api')],
+    gitOrThrow(['clone', '-q', ...filter, `file://${source.split(path.sep).join('/')}`, path.join(ws.root, 'api')],
       { env: { ...process.env, ...IDENTITY } });
     return { ws, shas };
   }
   const lines = (prefix) => Array.from({ length: 7 }, (_, i) => `${prefix}${i}`);
   const stamp = (repo, message) => { repo.git('add', '-A'); repo.git('commit', '-q', '-m', message); return repo.git('rev-parse', 'HEAD'); };
 
+  const renameAndEdit = (origin) => {
+    write(origin.dir, 'a.txt', lines('a').join('\n'));
+    stamp(origin, 'chore: seed');
+    origin.git('mv', 'a.txt', 'b.txt');
+    write(origin.dir, 'b.txt', `${lines('a').join('\n')}\nmore\n`);
+    return [stamp(origin, 'feat(01-01): rename')];
+  };
+
+  test('in a clone with all file contents, a commit that renames and edits a file lists the new name', () => {
+    const { ws } = partialClone(renameAndEdit, []);
+    const scope = planScope(ws);
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.changedFiles, ['api/b.txt']);
+    assert.deepEqual(scope.missingOnDisk, []);
+  });
+
   test('a commit that renames and edits a file is listed without file contents, with both names', () => {
-    const { ws, shas } = partialClone((origin) => {
-      write(origin.dir, 'a.txt', lines('a').join('\n'));
-      stamp(origin, 'chore: seed');
-      origin.git('mv', 'a.txt', 'b.txt');
-      write(origin.dir, 'b.txt', `${lines('a').join('\n')}\nmore\n`);
-      return [stamp(origin, 'feat(01-01): rename')];
-    });
+    const { ws, shas } = partialClone(renameAndEdit);
     const scope = planScope(ws);
     assert.equal(scope.status, 'resolved', scope.reason);
     assert.deepEqual(scope.commits.map((c) => c.sha), shas);
