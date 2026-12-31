@@ -255,10 +255,29 @@ const ROUND5_SUBSTITUTED = [
 const HEREDOC_STRING = (body) => `git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`;
 const ROUND5_HEREDOC = [
   HEREDOC_STRING(`x ) $(${F})`),
-  HEREDOC_STRING(`x #(\\n) $(${F})`),
+  HEREDOC_STRING(`x #(\n) $(${F})`),
   HEREDOC_STRING(`it's done)\n${F}`),
   `${HEREDOC_STRING(`${F}`)} && git commit -m 'second'`,
 ];
+
+// Round 6: after a body that passes only as a body with no `)`, the line holds no other quoted text.
+const LOOSE = (body) => `"$(cat <<'T'\n${body}\nT\n)"`;
+const ROUND6_REFUSED = [
+  `git commit -m ${LOOSE('a "\'b"\\c')} -m ')"\`${F}\`'`,
+  `git commit -m ${LOOSE("it's")} -m 'x ) $(${F}) " #'`,
+  `git commit -m ${LOOSE('a ` b')} -m 'x ) $(${F}) " #'`,
+  `gh pr create --title ${LOOSE("it's")} --body ${LOOSE(`x ${F}`)}`,
+  `git commit -m ${LOOSE("it's")}\necho <<'E'\n${F}\nE`,
+  `gh pr create --body ${LOOSE("it's")} --title 'fix: >& file .env'`,
+];
+
+// Round 6: prefixes that the guard knows as wrappers, redirects and case patterns before a substitution.
+const ROUND6_SUBSTITUTED = ['2>&1', '</dev/null', '2>x', 'nice -n 5', 'env -u X', 'nohup', 'time -p', 'command --', 'exec -a x',
+  'A="1 2"'].map((prefix) => `${prefix} ${INNER}`).concat(
+  `case x in (x) ${INNER};; esac`,
+  `case "a b" in *) ${INNER};; esac`,
+);
+const ROUND6_WRITERS = ["{ echo a=.e; false && echo x; echo 'export b=${a}nv'; echo 'cat $b'; } | bash"];
 
 // The control of a row: the same command without a protected name.
 const withoutName = (command) => command.replaceAll('.env', 'README.md').replaceAll('env;', 'txt;').replaceAll('env)', 'txt)')
@@ -322,6 +341,11 @@ const USUAL = [
   "git commit -s --signoff --no-verify -m '>& file .env'",
   "gh pr create --repo o/r -R o/r --title '>& file .env'",
   "{ echo 'cd .'; echo 'env'; } | bash | tee log | tail",
+  // Round 6: quoted text before the heredoc string, `$(` in written text, and an assignment that is not a command.
+  'gh pr create --title \'fix: >& file .env\' --body "$(cat <<\'EOF\'\nit\'s done\nEOF\n)"',
+  `cat > a.md <<'EOF'\n${'The token `$(` opens a substitution in .env files.\n'.repeat(9)}EOF`,
+  `bash x.sh # ${"'$(' ".repeat(9)}`,
+  "{ echo 'cd .'; echo 'env A=$B make'; } | bash",
   // Round 3.
   'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nRefs config/.env\nEOF\n)"',
   'git commit -m "ci: send 2>&1, keep .env"',
@@ -445,9 +469,9 @@ describe('#7977: a shell form that is not read with certainty', () => {
     });
   }
 
-  test('rounds 3 to 5: each command is refused with its code, and its control is permitted', () => {
+  test('rounds 3 to 6: each command is refused with its code, and its control is permitted', () => {
     for (const command of [...ROUND3_REFUSED, ...ROUND4_REFUSED, ...ROUND4_WRITERS, ...ROUND5_WRITERS, ...ROUND5_SUBSTITUTED,
-      ...ROUND5_HEREDOC]) {
+      ...ROUND5_HEREDOC, ...ROUND6_REFUSED, ...ROUND6_SUBSTITUTED, ...ROUND6_WRITERS]) {
       assertBashBlocked(command, { code: OTHER_CODES.get(command) ?? UNREAD.code });
       assertBashAllowed(withoutName(command));
     }
@@ -472,6 +496,8 @@ describe('#7977: a shell form that is not read with certainty', () => {
     const shapes = [
       (n) => `cat .env # ${'"\\'.repeat(n)}`,
       (n) => `bash x.sh # ${"'$(".repeat(n)}`,
+      (n) => `${'{ '.repeat(n)} | bash`,
+      (n) => `${'( '.repeat(n)} | bash`,
       (n) => `{ ${"echo -n a/.; echo -n b=x; ".repeat(n)}} | bash; ls .env`,
       (n) => `${'eval "$(echo a)"; '.repeat(n)}ls .env`,
     ];
@@ -487,11 +513,11 @@ describe('#7977: a shell form that is not read with certainty', () => {
     }
   });
 
-  test('row 12: substitutions inside one another are bounded at 8', () => {
+  test('row 12: substitutions inside one another are bounded at 128', () => {
     // An opener without its `)`, here in a comment, holds each one after it. An older rule bounds real nesting first.
     const nest = (n) => `bash x.sh # ${"'$(".repeat(n)}`;
-    for (const n of [7, 8]) assertBashAllowed(nest(n));
-    assertBashBlocked(nest(9), { code: 'command-too-complex' });
+    for (const n of [127, 128]) assertBashAllowed(nest(n));
+    assertBashBlocked(nest(129), { code: 'command-too-complex' });
   });
 
   for (const [point, command, control] of ROUND2_REFUSED) {
