@@ -746,10 +746,26 @@ test('#3425: helper cleanup path pins orchestrator CWD to primary worktree and c
   assert.match(content, /\[ -n "\$PRIMARY_WT" \] \|\| PRIMARY_WT=\$\(git worktree list --porcelain \| awk '\/\^worktree \/\{print substr\(\$0,10\); exit\}'\)/);
   assert.match(content, /if \[ -z "\$PRIMARY_WT" \]; then\s+echo "FATAL: could not resolve orchestrator worktree before cleanup" >&2\s+exit 1\s+fi/);
   assert.match(content, /cd "\$PRIMARY_WT" \|\| \{ echo "FATAL: cannot cd to primary worktree \$PRIMARY_WT" >&2; exit 1; \}/);
-  assert.match(content, /ORCH_BRANCH=\$\(git rev-parse --abbrev-ref HEAD\)/);
-  assert.match(content, /FATAL: orchestrator on '\$ORCH_BRANCH' but expected '\$EXPECTED_BRANCH' before worktree cleanup — refusing to merge \(#3174-class drift\)/);
-  // After #3797 architectural fix, callsites use gsd_run
-  assert.match(content, /gsd_run query worktree\.cleanup-wave --manifest "\$WAVE_WORKTREE_MANIFEST"/);
+  // After #3797 architectural fix, callsites use gsd_run. #7879: the branch check is `run wave --mark-merge`, which
+  // runs before the cleanup and stops the block when it fails.
+  const mark = content.indexOf('gsd_run run wave --run {run} --wave {N} --mark-merge || exit');
+  const clean = content.indexOf('gsd_run query worktree.cleanup-wave --manifest "$WAVE_WORKTREE_MANIFEST"');
+  assert.ok(mark !== -1 && clean > mark, 'the branch check must run before the cleanup');
+});
+
+test('#3425: the merge mark refuses a branch other than the one of the dispatch record', (t) => {
+  const { cli, git, ok, runIn } = require('./helpers/execute-run.cjs');
+  const { cleanup, createTempGitProject } = require('./helpers.cjs');
+  const proj = createTempGitProject('gsd-3425-');
+  t.after(() => cleanup(proj));
+  const run = runIn(proj, '01');
+  ok(proj, ['run', 'dispatch', '--plan', '01-01', '--run', run]);
+  const mark = () => cli(proj, ['run', 'wave', '--run', run, '--wave', '1', '--mark-merge']);
+  assert.equal(mark().exitCode, 0);
+  git(proj, ['checkout', '-q', '-b', 'drifted']);
+  const refused = mark();
+  assert.notEqual(refused.exitCode, 0, refused.stdout);
+  assert.match(refused.stderr, /FATAL: orchestrator on 'drifted' but expected .*#3174-class drift/);
 });
 
 test('#3425: cleanup-tail snippet carries the same primary-worktree pin before removal', () => {
