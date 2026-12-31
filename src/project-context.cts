@@ -28,6 +28,7 @@ import worktreeSafetyMod = require('./worktree-safety.cjs');
 import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
 import { onlyBareRepositoryConfig } from './read-only-git-env.cjs';
+import { NO_PLANTED_REPOSITORY } from './git-info-exclude.cjs';
 const { readConfigFileBounded } = configFileReadMod;
 const { DEFAULT_GIT_TIMEOUT_MS, parseWorktreeEntries } = worktreeSafetyMod;
 
@@ -882,20 +883,33 @@ export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: Git
 /** The answer of `probeOwnRepository`. */
 export type OwnRepositoryAnswer =
   | { readonly kind: 'own'; readonly topLevel: string }
-  /** `dir` has no `.git` entry of its own; git was not started. */
+  /** `dir` has no `.git` entry of its own (`hasOwnGitEntry`); git was not started. */
   | { readonly kind: 'no-entry' }
   | { readonly kind: 'other-top-level'; readonly topLevel: string }
-  /** git did not answer (non-zero exit, time-out, spawn failure); `result` is the runner's own. */
+  /** git could not read the repository (non-zero exit, time-out, spawn failure); `result` is the runner's own. */
   | { readonly kind: 'no-answer'; readonly result: SpawnResultOutput };
 
 /**
+ * A `.git` file (a submodule or linked worktree), or a `.git` folder (or a link to one) that holds a
+ * `HEAD` entry. git passes over a `.git` folder without one.
+ */
+export function hasOwnGitEntry(dir: string): boolean {
+  const dotGit = path.join(dir, '.git');
+  try {
+    return fs.statSync(dotGit).isFile() || mightBeGitDir(dotGit);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * #8113: is `dir` a repository of its own? A `planning.sub_repos` folder must be one before git
- * runs there for it. It needs its own `.git` entry (a folder, or the file of a submodule or linked
- * worktree), and the top level that git reports must be `dir` itself.
+ * runs there for it. It needs its own `.git` entry, git must answer from that entry
+ * (`safe.bareRepository=explicit`), and the top level that git reports must be `dir` itself.
  */
 export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: Omit<GitProbeOptions, 'queries'>): OwnRepositoryAnswer {
-  if (lstatOrNull(path.join(dir, '.git')) === null) return { kind: 'no-entry' };
-  const result = probeGitTopLevel(dir, runner, opts);
+  if (!hasOwnGitEntry(dir)) return { kind: 'no-entry' };
+  const result = probeGitTopLevel(dir, runner, { ...opts, leading: [...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? [])] });
   if (result.exitCode !== 0) return { kind: 'no-answer', result };
   // `.native` (in `sameRealPath`) expands Windows 8.3 short names the way git's long-form path does.
   return { kind: sameRealPath(result.stdout, dir) ? 'own' : 'other-top-level', topLevel: result.stdout };

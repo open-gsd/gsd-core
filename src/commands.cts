@@ -3033,8 +3033,10 @@ function requireOwnRepository(repo: string, dir: string): void {
   const own = probeOwnRepository(dir, execGit);
   if (own.kind === 'own') return;
   if (own.kind === 'no-answer' && isSpawnTimeout(own.result)) error(`git rev-parse timed out in sub-repo "${repo}"`);
-  const detail = own.kind === 'no-answer' && own.result.stderr ? ` git: ${own.result.stderr}` : '';
-  error(`Sub-repo "${repo}" is not a git repository of its own. Run \`git init\` in it, or remove it from planning.sub_repos.${detail}`);
+  if (own.kind === 'no-answer') {
+    error(`git could not read the repository of sub-repo "${repo}".${own.result.stderr ? ` git: ${own.result.stderr}` : ''}`);
+  }
+  error(`Sub-repo "${repo}" is not a git repository of its own. Run \`git init\` in it, or remove it from planning.sub_repos.`);
 }
 
 function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean): void {

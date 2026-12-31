@@ -128,6 +128,15 @@ node -e "
   // symlinks once so the containment check below compares real paths, not text.
   let realRoot;
   try { realRoot = fs.realpathSync(root); } catch (_) { realRoot = path.resolve(root); }
+  // An own .git entry: a .git file, or a .git folder that holds HEAD (hasOwnGitEntry in
+  // project-context). safe.bareRepository makes git answer from that entry or not at all.
+  const hasOwnGitEntry = (dir) => {
+    try {
+      const dotGit = path.join(dir, '.git');
+      if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
+      return true;
+    } catch (_) { return false; }
+  };
   const out = [];
   for (const r of repos) {
     // Reject before any git invocation: this scan runs on raw config values,
@@ -140,13 +149,12 @@ node -e "
     let resolved;
     try { resolved = fs.realpathSync(path.resolve(realRoot, r)); } catch (_) { continue; }
     if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) continue;
-    // Skip a folder that is not a repository of its own (it has no .git entry).
-    try { fs.lstatSync(path.join(resolved, '.git')); } catch (_) {
+    if (!hasOwnGitEntry(resolved)) {
       console.error('Skipping sub-repo (not a git repository of its own): ' + r);
       continue;
     }
     try {
-      const res = execFileSync('git', ['-C', resolved, 'status', '--porcelain'],
+      const res = execFileSync('git', ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'status', '--porcelain'],
                                { encoding: 'utf8', timeout: 10_000 });
       // Exclude untracked-only repos: seam filters ?? lines, so detection must match.
       const tracked = res.split('\n').filter(l => l.length > 0 && !l.startsWith('??'));
@@ -225,7 +233,8 @@ if [ -n "$REMOTE_SLUG" ]; then
       const realRoot = fs.realpathSync(process.argv[1]);
       const resolved = fs.realpathSync(path.resolve(realRoot, process.argv[2]));
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
-      fs.lstatSync(path.join(resolved, '.git')); // a repository of its own, or git does not run there
+      const dotGit = path.join(resolved, '.git'); // an own .git entry, as in the dirty scan above
+      if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
   " "$ROOT" "$REPO_REL" 2>/dev/null)
@@ -236,11 +245,11 @@ if [ -n "$REMOTE_SLUG" ]; then
   else
     # Resolve base branch: use $PR_BASE if it exists in sub-repo, else fall back to
     # the sub-repo's own default branch
-    if git -C "$SUB_REPO_DIR" ls-remote --exit-code --heads origin "$PR_BASE" \
+    if git -C "$SUB_REPO_DIR" -c safe.bareRepository=explicit ls-remote --exit-code --heads origin "$PR_BASE" \
          > /dev/null 2>&1; then
       SUB_TARGET="$PR_BASE"
     else
-      SUB_TARGET=$(git -C "$SUB_REPO_DIR" remote show origin 2>/dev/null \
+      SUB_TARGET=$(git -C "$SUB_REPO_DIR" -c safe.bareRepository=explicit remote show origin 2>/dev/null \
         | awk '/HEAD branch/ {print $NF}')
       SUB_TARGET="${SUB_TARGET:-main}"
     fi
