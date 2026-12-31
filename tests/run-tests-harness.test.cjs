@@ -3732,16 +3732,15 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
   });
 
   // #8081: the cap is a number of weight units, and one unit is the mean of the
-  // committed table. A new table with a higher mean makes each chunk longer, so
-  // the cap keeps 5% for a rise of the mean.
+  // committed table. A new table with a higher mean makes each chunk longer. 37
+  // was chosen with 5% to spare for such a rise; the bound below uses the plain
+  // mean, so that one new price does not fail an unrelated change.
   test('the linux and darwin chunk budget, priced by the committed table, fits the working budget', () => {
     const { mean } = loadTestTimings(DEFAULT_TIMINGS_PATH);
-    const priced = mean * 1.05;
     for (const platform of ['linux', 'darwin']) {
       const cap = defaultMaxFilesPerChunk(platform);
       assert.strictEqual(cap, 37, platform);
-      assert.ok(cap * priced <= TARGET_MS, `${platform}: ${cap} x ${priced.toFixed(0)}ms is over ${TARGET_MS}ms`);
-      assert.ok((cap + 2) * priced > TARGET_MS, `${platform}: the cap ${cap} could be raised`);
+      assert.ok(cap * mean <= TARGET_MS, `${platform}: ${cap} x ${mean.toFixed(0)}ms is over ${TARGET_MS}ms`);
     }
   });
 

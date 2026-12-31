@@ -254,6 +254,7 @@ test('the shard record check refuses each incomplete record (#8081)', () => {
   assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, SLOWEST_SHARD_LIMIT_SECONDS)] }), 0);
   assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, SLOWEST_SHARD_LIMIT_SECONDS + 1)] }), 1);
   assert.equal(faults({ runs: [run(1, 900), run(2, 1000)] }), 1);
+  assert.equal(faults({ runs: [run(1, 900), run(2, 1000), run(3, 1100), run(4, 1100)] }), 1);
   assert.equal(faults({ runs: [run(1, 900), run(1, 1000), run(3, 1100)] }), 1);
   assert.equal(faults({ shards: 6 }), 1);
   assert.equal(faults({ commit: '' }), 1);
