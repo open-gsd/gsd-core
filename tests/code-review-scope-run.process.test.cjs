@@ -274,7 +274,8 @@ describe('#7878: review.scope, the names of a SUMMARY', () => {
       const { root, phase } = h.project(t, { sources: ['src/a.js'], summary: null });
       const work = shaOf(root);
       const listed = [...ROOT_FILES, ...SHELL_NAMES, 'src/dash.js', 'src/paren.js', 'src/both.js', 'src/quoted.js', 'src/modified.js'];
-      for (const file of [...listed, 'docs/decided.js', 'docs/pattern.js']) h.write(root, file, 'x\n');
+      // CI preloads a module into each node process, and node then reads the package.json of the working folder.
+      for (const file of [...listed, 'docs/decided.js', 'docs/pattern.js']) h.write(root, file, file === 'package.json' ? '{}\n' : 'x\n');
       const text = summaryText([
         'key-files:',
         '  created:',
