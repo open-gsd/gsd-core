@@ -17,6 +17,7 @@ const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
 const runContext = require('../gsd-core/bin/lib/run-context.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
+const { cleanup } = require('./helpers.cjs');
 
 const MODE_SETS = [[], ['research'], ['validate'], ['research', 'validate']];
 const flagsOf = (modes) => modes.map((mode) => `--${mode}`);
@@ -439,6 +440,20 @@ describe('#7888: the tasks and the run reach the batch', () => {
     ok(project, ['quick-batch', 'complete', '--run', run, '--quick-id', first.quick_id, '--commit', 'abc1234']);
     assert.equal(manifest(project.planning, id).items[0].status, 'complete');
     assert.ok(fs.readFileSync(path.join(project.planning, 'STATE.md'), 'utf8').includes(`${first.quick_id}-first-task`));
+  });
+
+  test('effective-concurrency takes --jobs from the run, and merge-manifest takes the batch id', (t) => {
+    const project = makeProject(t);
+    const run = startRun(project, 'quick-batch', `--jobs 1 ${TASKS}`);
+    ok(project, ['quick-batch', 'create', '--run', run]);
+    const wave = ['quick-batch', 'effective-concurrency', '--task-count', '4', '--capacity', '8', '--isolation', 'harness-worktree'];
+    // With --jobs auto the capacity alone bounds the wave; the run's --jobs 1 lowers it.
+    assert.equal(ok(project, [...wave, '--jobs', 'auto']).concurrency, 8);
+    assert.equal(ok(project, [...wave, '--run', run]).concurrency, 1);
+    const made = ok(project, ['quick-batch', 'merge-manifest', '--run', run, '--eligible', '[]']);
+    assert.equal(typeof made.manifest_path, 'string');
+    assert.deepEqual(made.missing, []);
+    cleanup(path.dirname(made.manifest_path));
   });
 
   test('row 34: the run of a batch carries --ws only in a workstream', (t) => {
