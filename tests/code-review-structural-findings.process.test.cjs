@@ -55,6 +55,9 @@ for (const [shell, skip] of h.SHELLS) {
       assert.equal(elements, 1, res.stdout);
       assert.deepEqual(JSON.parse(embedded(res.stdout)), normalizeFallowReport(reportOf(unused('src/a.js'))));
       assert.equal(JSON.parse(h.read(root, `${phase}/FALLOW.json`)).verdict, 'fail');
+      // #1012: the flags of the real fallow CLI.
+      const args = h.read(root, 'node_modules/.bin/called');
+      assert.ok(args.includes('audit --format json') && args.includes('--quiet') && args.includes('--max-crap'), args);
     });
 
     test('a closing tag in any spelling inside a finding does not end the block (row 13)', (t) => {
