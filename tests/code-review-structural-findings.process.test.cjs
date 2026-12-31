@@ -8,7 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
+const { cleanup } = require('./helpers.cjs');
 const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
+const { isolatedPath } = require('./helpers/isolated-env.cjs');
 const { normalizeFallowReport } = require('../gsd-core/bin/lib/fallow-runner.cjs');
 
 const OPEN = '<structural_findings>\n';
@@ -29,10 +31,10 @@ function stubFallow(root, { report = JSON.stringify(reportOf(unused('src/a.js'))
 const called = (root) => h.exists(root, 'node_modules/.bin/called');
 
 /** Runs the shipped block of the pre-pass step, in a new shell with the run id only. */
-function findings(root, shell = 'bash', text = '2') {
+function findings(root, shell = 'bash', text = '2', env = {}) {
   const { run } = h.start(root, text);
   const source = h.block('code-review/steps/structural-pre-pass.md', ['review.structural-findings'], { run });
-  const res = h.shell(source, root, { interpreter: shell });
+  const res = h.shell(source, root, { interpreter: shell, env });
   return { res, all: `${res.stdout}\n${res.stderr}`, elements: res.stdout.split(OPEN).length - 1 };
 }
 
@@ -104,9 +106,11 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
   });
 
   test('fallow on without a binary stops with the message (row 12)', (t) => {
-    if (process.platform === 'win32') return t.skip('the empty PATH of this case is POSIX');
+    // A run through npm has node_modules/.bin of this repository on PATH, and fallow is in it.
+    const { path: PATH, nodeBinDir } = isolatedPath({ without: ['fallow'] });
+    t.after(() => cleanup(nodeBinDir));
     const { root } = h.project(t, { config: FALLOW_ON });
-    const { res, all } = findings(root);
+    const { res, all } = findings(root, 'bash', '2', { PATH });
     assert.notEqual(res.exitCode, 0, all);
     assert.ok(all.includes('Error: fallow is enabled but no binary was found.'), all);
   });
