@@ -2,9 +2,8 @@
 
 From the caller: the values of Steps 2 and 5.55.
 
-When the gate of Step 5.55 gave `use_worktrees: true`, commit PLAN.md — plus CONTEXT.md and/or RESEARCH.md
-when the discussion/research phases produced them — to the current branch **before**
-spawning the executor. This ensures the worktree inherits these artifacts at its branch
+When the gate of Step 5.55 gave `use_worktrees: true`, commit PLAN.md to the current branch **before**
+spawning the executor. Commit CONTEXT.md and RESEARCH.md too when the discussion/research phases produced them. This ensures the worktree inherits these artifacts at its branch
 HEAD so the executor can read them via a worktree-rooted path — avoiding the main-repo
 path priming that triggers CC #36182 path-resolution drift, and avoiding the locked
 decisions (CONTEXT.md) and research findings (RESEARCH.md) being stranded outside the

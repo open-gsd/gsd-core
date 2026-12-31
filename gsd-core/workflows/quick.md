@@ -46,7 +46,7 @@ gsd_run query config-get response_language --default "" --raw --run {run}
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
 
-**Text mode (`workflow.text_mode: true` in config or `--text` flag):** Set TEXT_MODE when `values.text` is true OR `text_mode` from init JSON is `true`. When TEXT_MODE is active, replace every `AskUserQuestion` call with a plain-text numbered list and ask the user to type their choice number. This is required for non-Claude runtimes (OpenAI Codex, Antigravity, etc.) where `AskUserQuestion` is not available.
+**Text mode (`workflow.text_mode: true` in config or `--text` flag):** Set TEXT_MODE when `values.text` is true OR `text_mode` from init JSON is `true`. When TEXT_MODE is active, replace every `AskUserQuestion` call with a plain-text numbered list and ask the user to type their choice number. This is required for non-Claude runtimes (OpenAI Codex, Antigravity and so on) where `AskUserQuestion` is not available.
 
 If `values.task` and `values.resume` are both `null`, ask the user:
 
@@ -76,7 +76,8 @@ GSD_TASK_{random}
 gsd_run query init.quick --run {run}
 ```
 
-Parse JSON for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `reviewer_model`, `researcher_model`, `commit_docs`, `branch_name`, `quick_id`, `slug`, `description`, `date`, `timestamp`, `quick_dir`, `task_dir`, `quick_dir_rel`, `state_path`, `project_path`, `use_worktrees`, `runtime`, `submodule_paths`, `modes`, `roadmap_exists`, `planning_exists`, `response_language`, `legacy`, `resume`, `resume_stage`.
+Parse the JSON for these keys:
+- `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `reviewer_model`, `researcher_model`, `commit_docs`, `branch_name`, `quick_id`, `slug`, `description`, `date`, `timestamp`, `quick_dir`, `task_dir`, `quick_dir_rel`, `state_path`, `project_path`, `use_worktrees`, `runtime`, `submodule_paths`, `modes`, `roadmap_exists`, `planning_exists`, `response_language`, `legacy`, `resume`, `resume_stage`.
 
 Load the agent skills, one call for each agent:
 
@@ -141,9 +142,9 @@ Before you route, print the folder, the plan description (plain text only, from 
 - `record` (a summary, no STATE.md row): the executor already ran. Run Steps 2.5 and 3 as usual (the task branch and the folder), skip to Step 7, append without `--status`, then run Step 8.
 - `done` (a summary and a STATE.md row): print `Quick task ${slug} is already complete.`, run the last call of Step 8 and stop.
 
-On resume `--discuss` and `--research` do nothing (their stages come before the plan); `--validate` and `--full` verify and review a task this run executes.
+On resume `--discuss` and `--research` do nothing (their stages come before the plan). `--validate` and `--full` verify and review a task this run executes.
 
-If `use_worktrees` is true, sweep orphaned worktrees before any executor starts (#3707). The sweep reaps a locked worktree that has a dead lock owner, a branch merged into the default branch, a lock older than 5 minutes and nothing to lose.
+If `use_worktrees` is true, sweep orphaned worktrees before any executor starts (#3707). The sweep reaps a locked worktree that has a dead lock owner and a branch merged into the default branch. The lock must be older than 5 minutes, with nothing to lose.
 
 ```bash
 gsd_run query worktree.reap-orphans --run {run}
@@ -191,7 +192,7 @@ Directory: ${QUICK_DIR}
 
 ---
 
-**Step 4 ordering (#3894):** Run `gsd_run query config-get workflow.research_before_questions --raw --default false --run {run}` — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When it prints `true`, execute the research-phase section BELOW BEFORE the discussion-phase section: a gray-area answer given without research is written to `<quick_id>-CONTEXT.md` as a locked decision downstream agents are told not to revisit, so the evidence must come first. When **`false`**, keep the written order (discussion, then research) — behavior unchanged.
+**Step 4 ordering (#3894):** Run `gsd_run query config-get workflow.research_before_questions --raw --default false --run {run}` — the same check `/gsd:discuss-phase` and `/gsd:new-project` already make. When it prints `true`, execute the research-phase section BELOW BEFORE the discussion-phase section. Without research, a gray-area answer goes to `<quick_id>-CONTEXT.md` as a locked decision. Downstream agents are told not to revisit it. So the evidence must come first. When **`false`**, keep the written order (discussion, then research) — behavior unchanged.
 
 <!-- gsd:section id="discussion-phase" when="flag:--discuss" -->
 If `section_manifest` is `null` or `"discussion-phase"` is in its `included` list: read and execute `gsd-core/workflows/quick/steps/discussion-phase.md`. Otherwise skip — do not read the file.
@@ -435,7 +436,7 @@ SUMMARY.md and stop — the user must rerun with worktrees disabled.
 
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
 
-If the executor ran isolated (`isolation` was `harness-worktree` at dispatch), add its returned `{agent_id, worktree_path, branch, expected_base, allowed_bases}` metadata to the manifest before cleanup. Set `expected_base` to `plan_commit` and `allowed_bases` to `plan_commit` and `plan_parent`, with duplicates and empty values removed. If any required field is unavailable, stop and ask for recovery; do not discover global worktrees.
+If the executor ran isolated (`isolation` was `harness-worktree` at dispatch), add its returned `{agent_id, worktree_path, branch, expected_base, allowed_bases}` metadata to the manifest before cleanup. Set `expected_base` to `plan_commit` and `allowed_bases` to `plan_commit` and `plan_parent`, with duplicates and empty values removed. If any required field is unavailable, stop and ask for recovery. Do not discover global worktrees.
 
 After executor returns:
 1. **Worktree cleanup:** If the executor ran isolated, merge the worktree branch back and clean up with the bounded helper. The helper checks the branch, the expected base, the deletions, the merge and the worktree removal before it deletes the branch. It stops on a missing manifest, and it never discovers worktrees (#3384, #3174). If it blocks, fix the manifest entry it names and run the call again.
@@ -578,7 +579,7 @@ Use the Edit tool for 7a/7b/7d (section creation and the Last activity line). 7c
 
 **Step 8: Final commit and completion**
 
-Stage and commit quick task artifacts. This step MUST always run — even if the executor already committed some files (e.g. when running without worktree isolation). The `gsd_run query commit` command handles already-committed files gracefully, and it stages no `.planning/` file when `commit_docs` is false (#1783).
+Stage and commit quick task artifacts. This step MUST always run — even if the executor already committed some files (for example when running without worktree isolation). The `gsd_run query commit` command handles already-committed files gracefully, and it stages no `.planning/` file when `commit_docs` is false (#1783).
 
 The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}` with the quoted paths of those of these files that exist, or with nothing:
 - `${QUICK_DIR}/${quick_id}-CONTEXT.md` (when `DISCUSS_MODE`)
