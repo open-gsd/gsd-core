@@ -82,12 +82,22 @@ function ok(project, args, options) {
   return result.json ?? result.stdout;
 }
 
-/** A call that must fail. `pattern` is matched against what it printed. */
-function refused(project, args, pattern, options) {
+/** The `--json-errors` payload of a failed call: the last line of standard error. */
+function errorOf(result) {
+  try {
+    return JSON.parse(result.stderr.trim().split('\n').pop());
+  } catch {
+    return {};
+  }
+}
+
+/** A call that must fail. `reason` is the typed reason of the refusal; the payload is returned. */
+function refused(project, args, reason, options) {
   const result = cli(project, args, options);
   assert.notEqual(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
-  if (pattern) assert.match(result.output, pattern, args.join(' '));
-  return result;
+  const error = errorOf(result);
+  if (reason) assert.equal(error.reason, reason, `${args.join(' ')}: ${result.output}`);
+  return { ...result, error };
 }
 
 /** `run start <workflow>` with the typed text on standard input; the run id. */

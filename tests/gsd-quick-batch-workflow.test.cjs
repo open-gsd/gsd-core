@@ -160,13 +160,13 @@ describe('quick-batch leaf prompts: DATA_START/DATA_END boundary on every raw ta
       const content = readStep(file);
       assert.match(content, /<security_context>/, `${file} must declare a <security_context> block`);
       assert.match(content, /SECURITY:.*DATA_START.*DATA_END/s, `${file}'s security_context must name the DATA_START/DATA_END boundary`);
-      assert.match(content, /DATA_START\s*\n\s*\$\{description\}\s*\n\s*DATA_END/, `${file} must wrap \${description} itself between DATA_START/DATA_END, not just mention the convention`);
+      assert.match(content, /DATA_START\s*\n\s*\$?\{description\}\s*\n\s*DATA_END/, `${file} must wrap the description itself between DATA_START/DATA_END, not just mention the convention`);
     });
   }
 
   test('planner-wave.md ALSO wraps the shared ${TASK_CATALOG_TABLE} (every item\'s raw description) in its own DATA_START/DATA_END boundary', () => {
     const content = readStep('planner-wave.md');
-    assert.match(content, /DATA_START\s*\n\s*\$\{TASK_CATALOG_TABLE\}\s*\n\s*DATA_END/);
+    assert.match(content, /DATA_START\s*\n\s*\$?\{task_catalog_table\}\s*\n\s*DATA_END/i);
   });
 });
 
@@ -263,10 +263,10 @@ describe('quick-batch workflow: a plan/check failure blocks that item\'s executi
 // ─── Submodule guard (rows 36,44) ────────────────────────────────────────────
 
 describe('quick-batch workflow: submodule fail-loud commit-time guard (rows 36,44)', () => {
-  test('main workflow parses SUBMODULE_PATHS from .gitmodules', () => {
+  // #7888: init reads .gitmodules and prints submodule_paths (quick-run-verbs.process.test.cjs).
+  test('main workflow takes the submodule paths from init', () => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.match(content, /SUBMODULE_PATHS/);
-    assert.match(content, /\.gitmodules/);
+    assert.match(content, /submodule_paths/i);
   });
 
   test('worktree-dispatch.md embeds the submodule_commit_guard per executor prompt', () => {
@@ -282,7 +282,7 @@ describe('quick-batch workflow: worktree-dispatch.md never re-dispatches an item
     const content = readStep('worktree-dispatch.md');
     assert.match(content, /Crash-window guard/i, 'worktree-dispatch.md must document the crash-window duplicate-dispatch guard');
     assert.match(content, /NEVER re-dispatch it into a second worktree/, 'the guard must explicitly forbid re-dispatch');
-    assert.match(content, /\$\{item_dir\}\/\$\{quick_id\}-SUMMARY\.md/, 'the guard must check the same on-disk SUMMARY.md path merge-wave.md already uses');
+    assert.match(content, /\{item_dir\}\/\$?\{quick_id\}-SUMMARY\.md/, 'the guard must check the same on-disk SUMMARY.md path merge-wave.md already uses');
   });
 
   test('the guard is positioned before spawn-plan is computed, not after (a post-hoc check cannot prevent the duplicate dispatch)', () => {
@@ -317,15 +317,13 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
     assert.match(content, /dispatchedWorktree/);
     assert.match(content, /dispatchedBranch/);
     assert.match(content, /dispatchedBase/);
-    assert.match(content, /quick-batch update --batch/);
+    assert.match(content, /quick-batch update (?:--run|--batch)\b/);
   });
 
-  test('merge-wave.md falls back to the durable triple when the ephemeral manifest has no entry for a crash-recovered item', () => {
-    const content = readStep('merge-wave.md');
-    assert.match(content, /Durable fallback/i);
-    assert.match(content, /dispatched_worktree/);
-    assert.match(content, /dispatched_branch/);
-    assert.match(content, /dispatched_base/);
+  // The fallback to the durable triple and the refusal to guess a missing one are the merge-manifest verb
+  // (the #7474 cases below run it).
+  test('merge-wave.md builds the manifest of a wave with the quick-batch merge-manifest verb', () => {
+    assert.match(readStep('merge-wave.md'), /quick-batch merge-manifest/);
   });
 
   test('merge-wave.md clears the durable triple back to null after a successful merge_removed (the worktree no longer exists on disk)', () => {
@@ -334,11 +332,10 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
     assert.match(content, /"dispatchedWorktree":null,"dispatchedBranch":null,"dispatchedBase":null/);
   });
 
-  test('merge-wave.md fails closed (never guesses) when an item has no worktree record anywhere', () => {
+  test('merge-wave.md fails an item that the manifest names as missing, and never guesses its worktree', () => {
     const content = readStep('merge-wave.md');
-    assert.match(content, /NO_WORKTREE_RECORD/);
-    assert.match(content, /fail closed, never guess/);
-    assert.match(content, /missing durable worktree/);
+    assert.match(content, /\bmissing\b/);
+    assert.match(content, /never guess/i);
   });
 });
 

@@ -12,8 +12,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { STATE, makeProject, gitIn, ok, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { STATE, makeProject, gitIn, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
+const { cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
 const at = (ms) => ({ env: { GSD_NOW_MS: String(ms) } });
@@ -21,7 +22,7 @@ const quickDirs = (project) => (fs.existsSync(path.join(project.planning, 'quick
   ? fs.readdirSync(path.join(project.planning, 'quick')) : []);
 const readState = (project) => fs.readFileSync(path.join(project.planning, 'STATE.md'), 'utf8');
 
-describe('#7888: a quick or fast run without a text', () => {
+describe('#7888: a quick or fast run without a text (one process for each call of the built CLI and git)', () => {
   test('row 24: quick starts without a text, and the stored answer is used', (t) => {
     const project = makeProject(t);
     const run = startRun(project, 'quick', '--research');
@@ -36,6 +37,13 @@ describe('#7888: a quick or fast run without a text', () => {
     assert.equal(typeof init.use_worktrees, 'boolean');
     assert.equal(typeof init.runtime, 'string');
     assert.deepEqual(init.submodule_paths, []);
+  });
+
+  test('init.quick prints the submodule paths of .gitmodules', (t) => {
+    const project = makeProject(t);
+    writeFile(project, '.gitmodules', '[submodule "lib"]\n\tpath = vendor/lib\n\turl = https://example.test/lib.git\n');
+    const init = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'Fix it')]);
+    assert.deepEqual(init.submodule_paths, ['vendor/lib']);
   });
 
   test('row 24: fast starts without a text, and the stored answer is logged', (t) => {
@@ -188,8 +196,26 @@ describe('#7888: check dispatch-gate', () => {
   test('row 28: a host without an isolation primitive is blocked with the reason', (t) => {
     const project = gateFixture(t, { runtime: 'copilot' });
     const verdict = gate(project);
-    assert.equal(verdict.block, true, JSON.stringify(verdict));
-    assert.match(verdict.reason, /workflow\.use_worktrees/);
+    assert.deepEqual([verdict.block, verdict.reason], [true, 'no_isolation_primitive'], JSON.stringify(verdict));
+    assert.match(verdict.messages.join('\n'), /workflow\.use_worktrees/);
+  });
+
+  test('row 28: an answer that cannot be read is blocked with a reason of its own, and does not pass', (t) => {
+    const project = gateFixture(t);
+    // The gate asks the runtime resolver and the capability registry; here the resolver cannot answer.
+    t.mock.method(runtimeSlash, 'resolveRuntime', () => { throw new Error('unreadable'); });
+    const result = runGsdTools(['check', 'dispatch-gate'], project.root, { ...homeSandboxEnv(project.home), GSD_RUNTIME: '' });
+    assert.ok(result.success, result.error);
+    const verdict = JSON.parse(result.output);
+    assert.deepEqual([verdict.block, verdict.reason], [true, 'isolation_unreadable'], result.output);
+  });
+
+  test('a record that cannot be written blocks, and the message names the record (#7876)', (t) => {
+    const project = gateFixture(t);
+    fs.writeFileSync(path.join(project.root, '.gsd'), 'a file where the record folder goes\n');
+    const verdict = gate(project);
+    assert.deepEqual([verdict.block, verdict.reason], [true, 'record_not_written'], JSON.stringify(verdict));
+    assert.match(verdict.messages.join('\n'), /dispatch-isolation-sentinel\.json/);
   });
 
   test('row 29: with commit paths the run is sequential only when the commit would move HEAD off the fork base', (t) => {
@@ -218,5 +244,235 @@ describe('#7888: check dispatch-gate', () => {
     fs.writeFileSync(path.join(ignored.root, '.git', 'info', 'exclude'), '*-PLAN.md\n');
     pending(ignored);
     assertMode(ignored, gate(ignored, paths), 'none');
+  });
+});
+
+const PLAN = '.planning/quick/261021-abc-PLAN.md';
+
+function writeFile(project, file, text = `${file}\n`) {
+  fs.mkdirSync(path.join(project.root, path.dirname(file)), { recursive: true });
+  fs.writeFileSync(path.join(project.root, file), text);
+}
+
+const headOf = (project, ref = 'HEAD') => gitIn(project, ['rev-parse', ref]);
+const commitPlanFile = (project) => {
+  writeFile(project, PLAN);
+  gitIn(project, ['add', PLAN]);
+  gitIn(project, ['commit', '-q', '-m', 'docs(261021-abc): create phase plan']);
+};
+const keyedModes = (project) => {
+  const dir = path.join(project.root, '.gsd', 'dispatch-isolation');
+  return fs.readdirSync(dir).map((file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).isolation);
+};
+const planGate = (project) => gate(project, ['--phase', 'quick-261021-abc', '--commit-paths', PLAN]);
+const observedFork = (project) => gitIn(project, ['worktree', 'add', '-q', '--detach', path.join(project.root, '.claude', 'worktrees', 'agent-x'), 'HEAD']);
+const baseRefHead = (project, more = {}) => writeFile(project, '.claude/settings.local.json', JSON.stringify({ worktree: { baseRef: 'head' }, ...more }));
+
+describe('#7888: the gate decides before the pre-dispatch commit (#6687)', () => {
+  test('HEAD ahead of the fork base: sequential, and the gate makes no commit', (t) => {
+    const project = gateFixture(t);
+    commitFile(project, 'unpushed.txt');
+    writeFile(project, PLAN);
+    const before = headOf(project);
+    assert.equal(planGate(project).isolation, 'none');
+    assert.equal(headOf(project), before);
+    assert.deepEqual(keyedModes(project), ['none']);
+  });
+
+  test('a fork from HEAD seen on an earlier agent worktree: a pending commit would void it, so sequential', (t) => {
+    const project = gateFixture(t);
+    commitFile(project, 'unpushed.txt');
+    observedFork(project);
+    writeFile(project, PLAN);
+    assert.equal(planGate(project).isolation, 'none');
+    assert.deepEqual(keyedModes(project), ['none']);
+  });
+
+  test('the plan already committed, at the fork base or with a fork from HEAD seen: the worktree dispatch stays', (t) => {
+    const atBase = gateFixture(t);
+    commitPlanFile(atBase);
+    gitIn(atBase, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    assert.equal(planGate(atBase).isolation, 'harness-worktree');
+
+    const observed = gateFixture(t);
+    commitFile(observed, 'unpushed.txt');
+    commitPlanFile(observed);
+    observedFork(observed);
+    assert.equal(planGate(observed).isolation, 'harness-worktree');
+  });
+
+  test('status.showUntrackedFiles=no does not hide the untracked plan', (t) => {
+    const project = gateFixture(t);
+    gitIn(project, ['config', 'status.showUntrackedFiles', 'no']);
+    writeFile(project, PLAN);
+    assert.equal(planGate(project).isolation, 'none');
+  });
+
+  test('commit_docs false at the fork base: nothing moves HEAD, so the worktree dispatch stays', (t) => {
+    const project = gateFixture(t, { runtime: 'claude', commit_docs: false });
+    writeFile(project, PLAN);
+    assert.equal(planGate(project).isolation, 'harness-worktree');
+  });
+
+  test('baseRef already "head" under a WorktreeCreate hook: the advice does not name the setting', (t) => {
+    const project = gateFixture(t);
+    baseRefHead(project, { hooks: { WorktreeCreate: [{ hooks: [{ type: 'command', command: 'true' }] }] } });
+    writeFile(project, PLAN);
+    const verdict = planGate(project);
+    assert.equal(verdict.isolation, 'none');
+    assert.ok(verdict.messages.length > 0, JSON.stringify(verdict));
+    assert.doesNotMatch(verdict.messages.join('\n'), /worktree\.baseRef/);
+  });
+
+  test('a degraded run replaces an earlier harness-worktree record', (t) => {
+    const project = gateFixture(t);
+    assert.equal(gate(project, ['--phase', 'quick-261021-abc']).isolation, 'harness-worktree');
+    commitFile(project, 'unpushed.txt');
+    assert.equal(planGate(project).isolation, 'none');
+    assert.deepEqual(keyedModes(project), ['none']);
+  });
+});
+
+describe('#7888: git.commit-plan commits the artifacts before the dispatch', () => {
+  const commitPlan = (project, more = []) => ok(project, ['query', 'git.commit-plan', 'docs(261021-abc): pre-dispatch artifacts', '--plan', PLAN, ...more]);
+  const committed = (project) => gitIn(project, ['show', '--name-only', '--format=', 'HEAD']).split('\n').sort();
+
+  test('the pending artifacts are committed, a missing one is left out, and the parent of the plan commit is printed (#4996, #5209)', (t) => {
+    const project = gateFixture(t);
+    const before = headOf(project);
+    writeFile(project, PLAN);
+    writeFile(project, '.planning/quick/261021-abc-CONTEXT.md');
+    const out = commitPlan(project, ['--also', '.planning/quick/261021-abc-CONTEXT.md', '--also', '.planning/quick/261021-abc-RESEARCH.md']);
+    assert.deepEqual([out.committed, out.plan_commit, out.plan_parent], [true, headOf(project), before]);
+    assert.deepEqual(committed(project), ['.planning/quick/261021-abc-CONTEXT.md', PLAN]);
+  });
+
+  test('a plan committed earlier, under a later commit: no new commit, and the parent is that of the plan commit', (t) => {
+    const project = gateFixture(t);
+    const before = headOf(project);
+    commitPlanFile(project);
+    commitFile(project, 'later.txt');
+    const head = headOf(project);
+    const out = commitPlan(project);
+    assert.deepEqual([out.committed, out.plan_commit, out.plan_parent, headOf(project)], [false, head, before, head]);
+  });
+
+  test('a root plan commit has no parent', (t) => {
+    const project = makeProject(t);
+    gitIn(project, ['init', '-q', '-b', 'main']);
+    commitPlanFile(project);
+    assert.equal(commitPlan(project).plan_parent, '');
+  });
+
+  test('commit_docs false: nothing is committed and the parent is empty', (t) => {
+    const project = gateFixture(t, { runtime: 'claude', commit_docs: false });
+    writeFile(project, PLAN);
+    const before = headOf(project);
+    const out = commitPlan(project);
+    assert.deepEqual([out.committed, out.plan_commit, out.plan_parent, headOf(project)], [false, before, '', before]);
+  });
+
+  test('a pre-commit hook that fails stops the verb, unless workflow.worktree_skip_hooks is true (#2924)', (t) => {
+    const withHook = (config) => {
+      const project = gateFixture(t, config);
+      const hooks = path.join(project.home, 'hooks');
+      fs.mkdirSync(hooks);
+      fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      gitIn(project, ['config', 'core.hooksPath', hooks.replaceAll('\\', '/')]);
+      writeFile(project, PLAN);
+      return project;
+    };
+    const strict = withHook({ runtime: 'claude' });
+    const before = headOf(strict);
+    refused(strict, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', PLAN], 'plan_commit_failed');
+    assert.equal(headOf(strict), before);
+
+    const skipping = withHook({ runtime: 'claude', workflow: { worktree_skip_hooks: true } });
+    assert.equal(commitPlan(skipping).committed, true);
+  });
+});
+
+describe('#7888: the final commit of quick takes each file as one argument (#7474, #1783)', () => {
+  test('--files with a space is committed; with commit_docs false nothing under .planning is staged', (t) => {
+    for (const commitDocs of [true, false]) {
+      const project = makeProject(t, { git: true, config: { commit_docs: commitDocs } });
+      writeFile(project, PLAN);
+      writeFile(project, '.planning/notes/a b.md');
+      const before = headOf(project);
+      ok(project, ['query', 'commit', 'docs: quick', '--files', PLAN, '.planning/notes/a b.md']);
+      if (commitDocs) {
+        assert.deepEqual(gitIn(project, ['show', '--name-only', '--format=', 'HEAD']).split('\n').sort(), ['.planning/notes/a b.md', PLAN]);
+      } else {
+        assert.equal(headOf(project), before);
+        assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), '');
+      }
+    }
+  });
+});
+
+describe('#7888: the resume of quick (#6530)', () => {
+  const TASKS = '---\ntype: quick\n---\n\n<tasks>\n<task type="auto">\n  <name>Fix it</name>\n  <action>Do it</action>\n</task>\n</tasks>\n';
+  const SLUG_DIR = '260101-abc-fix-login';
+  const taskFiles = (project, files) => {
+    fs.mkdirSync(path.join(project.planning, 'quick', SLUG_DIR), { recursive: true });
+    for (const [file, text] of Object.entries(files)) writeFile(project, `.planning/quick/${SLUG_DIR}/${file}`, text);
+  };
+  const resume = (project) => ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'resume fix-login')]);
+
+  test('the stage follows what the task already has, and only its own plan is run', (t) => {
+    for (const [name, files, stage] of [
+      ['nothing', {}, 'unplanned'],
+      ['its own plan', { '260101-abc-PLAN.md': TASKS }, 'execute'],
+      ['a zero-byte plan', { '260101-abc-PLAN.md': '' }, 'unrunnable'],
+      ['a plan with no task', { '260101-abc-PLAN.md': '# Plan\n' }, 'unrunnable'],
+      ['a plan of another name', { 'a b-PLAN.md': TASKS }, 'unrunnable'],
+      ['a summary and no row', { '260101-abc-PLAN.md': TASKS, '260101-abc-SUMMARY.md': '# S\n' }, 'record'],
+    ]) {
+      const project = makeProject(t);
+      taskFiles(project, files);
+      assert.equal(resume(project).resume_stage, stage, name);
+    }
+  });
+
+  test('a task with a summary and its STATE.md row is done', (t) => {
+    const project = makeProject(t);
+    taskFiles(project, { '260101-abc-PLAN.md': TASKS, '260101-abc-SUMMARY.md': '# S\n' });
+    ok(project, ['quick-tasks-append', '--task', 'fix login', '--quick-id', '260101-abc', '--slug', 'fix-login']);
+    assert.equal(resume(project).resume_stage, 'done');
+  });
+
+  test('a title in the plan file does not become the description, and "resumed upload" is a new task', (t) => {
+    const project = makeProject(t);
+    taskFiles(project, { '260101-abc-PLAN.md': `---\ntitle: Fix $(touch pwned)\n---\n\n${TASKS}` });
+    assert.equal(resume(project).description, 'fix-login');
+
+    const fresh = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'resumed upload')]);
+    assert.equal(fresh.description, 'resumed upload');
+    assert.ok(!fresh.resume_stage, fresh.resume_stage);
+  });
+
+  test('quick-tasks-append --require-branch writes nothing from another branch', (t) => {
+    const project = makeProject(t, { git: true });
+    const append = ['quick-tasks-append', '--task', 'fix login', '--require-branch', 'quick/fix-login'];
+    const before = readState(project);
+    refused(project, append, 'wrong_branch');
+    assert.equal(readState(project), before);
+    gitIn(project, ['checkout', '-q', '-b', 'quick/fix-login']);
+    ok(project, append);
+    assert.notEqual(readState(project), before);
+  });
+});
+
+describe('#7888: quick_dir_rel is relative to the checkout, not to the project (#5085)', () => {
+  test('a project in a folder of the repository', (t) => {
+    const project = makeProject(t);
+    gitIn(project, ['init', '-q', '-b', 'main'], project.root);
+    const inner = path.join(project.root, 'app');
+    fs.mkdirSync(path.join(inner, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(inner, '.planning', 'ROADMAP.md'), '# Roadmap\n');
+    const options = { cwd: inner };
+    const run = startRun(project, 'quick', 'Fix it', [], options);
+    const init = ok(project, ['query', 'init.quick', '--run', run], options);
+    assert.ok(init.quick_dir_rel.startsWith('app/.planning/quick/'), init.quick_dir_rel);
   });
 });

@@ -101,12 +101,10 @@ describe('quick workflow: research step', () => {
     );
   });
 
-  test('step 1 parses --research flag', () => {
+  // #7888: the run record holds the flag; init.quick --run answers with it (quick-run-verbs.process.test.cjs).
+  test('step 1 reads the --research mode', () => {
     content = expandWorkflowSections(workflowPath);
-    assert.ok(
-      content.includes('$RESEARCH_MODE'),
-      'workflow should reference $RESEARCH_MODE variable'
-    );
+    assert.match(content, /research_mode/i, 'workflow should use the research mode');
   });
 
   test('step 4.75 research phase exists', () => {
@@ -139,7 +137,7 @@ describe('quick workflow: research step', () => {
 
     assert.deepStrictEqual(
       {
-        hostSkillBinding: /AGENT_SKILLS_RESEARCHER=\$\(gsd_run query agent-skills gsd-phase-researcher \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\)/.test(content),
+        hostSkillBinding: /gsd_run query agent-skills gsd-phase-researcher\b/.test(content),
         modelParsed: parseList.includes('researcher_model'),
         researcherPersona: researchAgent.includes('${AGENT_SKILLS_RESEARCHER}'),
         researcherSubagent: researchAgent.includes('subagent_type="gsd-phase-researcher"'),

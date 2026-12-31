@@ -11,9 +11,10 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { readFileNormalized } = require('./helpers.cjs');
+const childProcess = require('node:child_process');
+const { readFileNormalized, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
-const { makeProject, writeConfig, gitIn, ok, refused } = require('./helpers/quick-run-cli.cjs');
+const { makeProject, writeConfig, gitIn } = require('./helpers/quick-run-cli.cjs');
 
 const QUICK_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick.md');
 
@@ -39,7 +40,23 @@ function commitFile(project, name) {
 
 const current = (project) => gitIn(project, ['rev-parse', '--abbrev-ref', 'HEAD']);
 const head = (project, ref = 'HEAD') => gitIn(project, ['rev-parse', ref]);
-const workBranch = (name) => ['query', 'git.work-branch', name];
+/** `git.work-branch` in this process, as `runGsdTools` runs it. */
+const workBranch = (project, name) => runGsdTools(['query', 'git.work-branch', name, '--json-errors'], project.root,
+  homeSandboxEnv(project.home));
+
+function ok(project, name) {
+  const result = workBranch(project, name);
+  assert.ok(result.success, `${name}: ${result.error}`);
+  return JSON.parse(result.output);
+}
+
+function refused(project, name, reason) {
+  const result = workBranch(project, name);
+  assert.equal(result.success, false, result.output);
+  assert.equal(JSON.parse(result.error.trim().split('\n').pop()).reason, reason, result.error);
+}
+
+const warning = (out, code) => out.warnings.find((entry) => entry.code === code);
 
 describe('quick workflow: branching support', () => {
   test('init parse list includes branch_name', () => {
@@ -63,7 +80,7 @@ describe('quick workflow: branching support', () => {
   for (const defaultBranch of ['main', 'trunk']) {
     test(`row 30: a new branch forks off origin/${defaultBranch} and follows no upstream (#2916, #2498)`, (t) => {
       const project = branchFixture(t, defaultBranch);
-      ok(project, workBranch('quick/02-new-task'));
+      ok(project, 'quick/02-new-task');
       assert.equal(current(project), 'quick/02-new-task');
       assert.equal(head(project), head(project, `origin/${defaultBranch}`));
       assert.equal(gitIn(project, ['config', '--default', '', '--get', 'branch.quick/02-new-task.merge']), '');
@@ -76,7 +93,7 @@ describe('quick workflow: branching support', () => {
     commitFile(project, 'kept.txt');
     const tip = head(project);
     gitIn(project, ['checkout', '-q', 'quick/01-prev-task']);
-    ok(project, workBranch('quick/kept'));
+    ok(project, 'quick/kept');
     assert.deepEqual([current(project), head(project)], ['quick/kept', tip]);
   });
 
@@ -85,16 +102,16 @@ describe('quick workflow: branching support', () => {
     gitIn(project, ['checkout', '-q', 'trunk']);
     commitFile(project, 'local1.txt');
     commitFile(project, 'local2.txt');
-    const out = ok(project, workBranch('quick/ahead'));
-    assert.match(JSON.stringify(out), /trunk is 2 ahead[^"]*#2639/);
+    const out = ok(project, 'quick/ahead');
+    assert.deepEqual(warning(out, 'default_ahead'), { code: 'default_ahead', branch: 'trunk', count: 2 });
     assert.equal(head(project), head(project, 'origin/trunk'));
   });
 
   test('row 30: a dirty tree is carried onto the new branch with a warning', (t) => {
     const project = branchFixture(t);
     fs.writeFileSync(path.join(project.root, 'dirty.txt'), 'dirty\n');
-    const out = ok(project, workBranch('quick/dirty'));
-    assert.match(JSON.stringify(out), /Uncommitted changes/);
+    const out = ok(project, 'quick/dirty');
+    assert.ok(warning(out, 'uncommitted_changes'), JSON.stringify(out));
     assert.equal(current(project), 'quick/dirty');
     assert.equal(fs.readFileSync(path.join(project.root, 'dirty.txt'), 'utf8'), 'dirty\n');
     assert.equal(head(project), head(project, 'origin/trunk'));
@@ -103,16 +120,32 @@ describe('quick workflow: branching support', () => {
   test('row 30: a failed fetch uses the local copy of origin/<default>, and stops without one', (t) => {
     const project = branchFixture(t);
     gitIn(project, ['remote', 'set-url', 'origin', path.join(project.home, 'gone.git')]);
-    const out = ok(project, workBranch('quick/offline'));
-    assert.match(JSON.stringify(out), /local copy/);
+    const out = ok(project, 'quick/offline');
+    assert.ok(warning(out, 'fetch_failed_local_copy'), JSON.stringify(out));
     assert.equal(current(project), 'quick/offline');
 
     gitIn(project, ['checkout', '-q', 'quick/01-prev-task']);
     gitIn(project, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
     gitIn(project, ['update-ref', '-d', 'refs/remotes/origin/trunk']);
     writeConfig(project, { git: { base_branch: 'trunk' } });
-    refused(project, workBranch('quick/none'), /#2916/);
+    refused(project, 'quick/none', 'branch_base_unavailable');
     assert.equal(current(project), 'quick/01-prev-task');
     assert.equal(gitIn(project, ['branch', '--list', 'quick/none']), '');
+  });
+
+  test('row 30: a base branch that git cannot report refuses the switch and does not use main (#7876)', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['branch', 'main', 'origin/trunk']);
+    // The three queries that resolve the base branch cannot be started; every other git call is real.
+    const real = childProcess.spawnSync;
+    const unanswered = (args) => args.includes('refs/remotes/origin/HEAD')
+      || args.join(' ') === 'remote show origin' || args.join(' ') === 'branch --list main master';
+    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => (command === 'git' && unanswered(args)
+      ? { error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' }
+      : real(command, args, options)));
+    refused(project, 'quick/unverified', 'base_branch_unverified');
+    spawn.mock.restore();
+    assert.equal(current(project), 'quick/01-prev-task');
+    assert.equal(gitIn(project, ['branch', '--list', 'quick/unverified']), '');
   });
 });

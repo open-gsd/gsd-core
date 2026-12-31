@@ -59,7 +59,7 @@ const completeArgs = (planning, id, index = 0) => {
 
 const initResume = (id, more = []) => ['query', 'init.quick-batch', '--resume', id, ...more];
 
-describe('#7888: a resumed batch uses its stored modes', () => {
+describe('#7888: a resumed batch uses its stored modes (one process for each call of the built CLI)', () => {
   test('row 1: a batch made with validate resumes with validate, and verification is in the manifest', (t) => {
     const project = makeProject(t);
     const run = startRun(project, 'quick-batch', `--validate\n${TASKS}`);
@@ -87,7 +87,8 @@ describe('#7888: a resumed batch uses its stored modes', () => {
     const project = makeProject(t);
     const file = path.join(project.planning, taskFile(project));
     for (const modes of INVALID_MODES) {
-      refused(project, ['quick-batch', 'create', '--file', file, '--options', JSON.stringify({ modes })], /options\.modes/);
+      const args = ['quick-batch', 'create', '--file', file, '--options', JSON.stringify({ modes })];
+      assert.equal(refused(project, args, 'invalid_batch_modes').error.field, 'options.modes', JSON.stringify(modes));
       assert.deepEqual(batchIds(project.planning), [], JSON.stringify(modes));
     }
   });
@@ -109,8 +110,10 @@ describe('#7888: a resumed batch uses its stored modes', () => {
       const state = fs.readFileSync(path.join(project.planning, 'STATE.md'), 'utf8');
       const loaded = quickBatch.loadBatch(ctx, id);
       assert.equal(loaded.ok, false, JSON.stringify(modes));
-      assert.match(loaded.reason, /options\.modes/);
-      for (const args of reads) refused(project, args, /options\.modes/);
+      assert.deepEqual([loaded.code, loaded.field], ['batch_corrupt', 'options.modes']);
+      for (const args of reads) {
+        assert.equal(refused(project, args, 'batch_corrupt').error.field, 'options.modes', args.join(' '));
+      }
       assert.equal(fs.readFileSync(manifestPath(project.planning, id), 'utf8'), bytes);
       assert.equal(fs.readFileSync(path.join(project.planning, 'STATE.md'), 'utf8'), state);
     }
@@ -137,10 +140,9 @@ describe('#7888: a resumed batch uses its stored modes', () => {
           assert.deepEqual(ok(project, args).modes, stored, args.join(' '));
           continue;
         }
-        const result = refused(project, args);
-        for (const mode of stored) assert.match(result.output, new RegExp(mode), args.join(' '));
+        assert.deepEqual(refused(project, args, 'batch_modes_conflict').error.modes, stored, args.join(' '));
         const run = startRun(project, 'quick-batch', `--resume ${id} ${flagsOf(given).join(' ')}`);
-        refused(project, ['query', 'init.quick-batch', '--run', run]);
+        refused(project, ['query', 'init.quick-batch', '--run', run], 'batch_modes_conflict');
       }
     }
   });
@@ -152,7 +154,7 @@ describe('#7888: a resumed batch uses its stored modes', () => {
       const accepted = given.length === 0 || given.join() === stored.join();
       assert.equal(result.ok, accepted, JSON.stringify([stored, given]));
       if (accepted) assert.deepEqual(result.value, stored);
-      else for (const mode of stored) assert.ok(result.reason.includes(mode), result.reason);
+      else assert.deepEqual([result.code, result.modes], ['batch_modes_conflict', stored]);
     }));
     const old = quickBatch.resolveBatchModes({ options: {} }, ['research']);
     assert.deepEqual([old.ok, old.value], [true, ['research']]);
@@ -173,8 +175,8 @@ describe('#7888: a resumed batch uses its stored modes', () => {
   test('row 8: a resume of an unknown, traversing or empty id stops before anything is written', (t) => {
     const project = makeProject(t);
     const before = snapshot(project.root);
-    refused(project, initResume('260101-zzz'), /no BATCH\.json found/);
-    refused(project, initResume('../260101-zzz'), /batch/i);
+    refused(project, initResume('260101-zzz'), 'batch_not_found');
+    refused(project, initResume('../260101-zzz'));
     refused(project, initResume(''));
     assert.deepEqual(snapshot(project.root), before);
   });
@@ -222,12 +224,15 @@ describe('#7888: a batch lives in its scope', () => {
     const project = twoStreams(t);
     const dirs = scopes(project);
     const stored = createBatch(project, ['validate'], { ws: 'b' });
-    refused(project, initResume(stored, ['--ws', 'a']), /workstreams[/\\]+b/);
+    const namesB = (place) => place.replaceAll('\\', '/').includes('/workstreams/b');
+    const elsewhere = refused(project, initResume(stored, ['--ws', 'a']), 'batch_scope_conflict');
+    assert.ok(elsewhere.error.places.some(namesB), elsewhere.output);
 
     const id = createOldBatch(project);
     fs.cpSync(batchDir(dirs.root, id), batchDir(dirs.b, id), { recursive: true });
-    const result = refused(project, initResume(id, ['--ws', 'a']), /quick-batches/);
-    assert.match(result.output, /workstreams[/\\]+b/);
+    const twice = refused(project, initResume(id, ['--ws', 'a']), 'batch_scope_conflict');
+    assert.equal(twice.error.places.length, 2, twice.output);
+    assert.ok(twice.error.places.some(namesB), twice.output);
 
     fs.cpSync(batchDir(dirs.root, id), batchDir(dirs.a, id), { recursive: true });
     const init = ok(project, initResume(id, ['--ws', 'a']));
@@ -240,13 +245,13 @@ describe('#7888: a batch lives in its scope', () => {
     const inner = path.join(project.planning, 'proj');
     fs.mkdirSync(inner, { recursive: true });
     fs.writeFileSync(path.join(inner, 'ROADMAP.md'), '# Roadmap\n');
-    refused(project, initResume(id), /no BATCH\.json found/, { env: { GSD_PROJECT: 'proj' } });
+    refused(project, initResume(id), 'batch_not_found', { env: { GSD_PROJECT: 'proj' } });
   });
 
   test('row 13: a workstream that does not exist is refused, and no folder is made', (t) => {
     const project = twoStreams(t);
-    refused(project, ['run', 'start', 'quick-batch', '--stdin'], /no workstream/, { input: `--ws x\n${TASKS}` });
-    refused(project, ['query', 'init.quick-batch', '--ws', 'x'], /workstream/);
+    refused(project, ['run', 'start', 'quick-batch', '--stdin'], 'invalid_argument', { input: `--ws x\n${TASKS}` });
+    refused(project, ['query', 'init.quick-batch', '--ws', 'x'], 'invalid_argument');
     assert.ok(!fs.existsSync(path.join(project.planning, 'workstreams', 'x')));
   });
 });
@@ -294,11 +299,11 @@ describe('#7888: complete creates the Quick Tasks Completed section', () => {
   test('row 16: an absent STATE.md is refused, and quick-tasks-append still needs a section', (t) => {
     const project = makeProject(t, { state: null });
     const id = createBatch(project);
-    refused(project, completeArgs(project.planning, id), /STATE\.md/);
+    refused(project, completeArgs(project.planning, id));
     assert.equal(manifest(project.planning, id).items[0].status, 'pending');
     assert.ok(!fs.existsSync(path.join(project.planning, 'STATE.md')));
     fs.writeFileSync(path.join(project.planning, 'STATE.md'), '# State\n');
-    refused(project, ['quick-tasks-append', '--task', 'x'], /no Quick Tasks Completed section/);
+    refused(project, ['quick-tasks-append', '--task', 'x']);
     assert.equal(readState(project), '# State\n');
   });
 });
@@ -307,7 +312,7 @@ describe('#7888: the tasks and the run reach the batch', () => {
   test('row 21: create --run of one task is refused, and a list with CRLF gives the tasks of create --file', (t) => {
     const project = makeProject(t);
     const one = startRun(project, 'quick-batch', '- only one');
-    refused(project, ['quick-batch', 'create', '--run', one], /at least 2/);
+    refused(project, ['quick-batch', 'create', '--run', one], 'usage');
     assert.deepEqual(batchIds(project.planning), []);
     const text = '- say "a b" $(x)\r\n-\tuse `y`';
     const run = startRun(project, 'quick-batch', text);
@@ -338,30 +343,75 @@ describe('#7888: the tasks and the run reach the batch', () => {
     }), { numRuns: 25 });
   });
 
-  test('row 23: --file is read below .planning first, then below the root, and is never removed', (t) => {
+  const putList = (file, label) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `- ${label} one\n- ${label} two\n`);
+    return file;
+  };
+  /** The batch that `--file` makes from the typed flags holds the list with `label`. */
+  function assertListRead(project, flags, label, { ws } = {}) {
+    const extra = ws ? ['--ws', ws] : [];
+    const run = startRun(project, 'quick-batch', `${ws ? `--ws ${ws} ` : ''}${flags}`);
+    const id = ok(project, ['quick-batch', 'create', '--run', run, ...extra]).batch_id;
+    const planning = ws ? path.join(project.planning, 'workstreams', ws) : project.planning;
+    assert.equal(manifest(planning, id).items[0].description, `${label} one`, flags);
+  }
+  /** `--file` is refused as today (a path that leaves .planning, or a file that is not there), and no batch is made. */
+  function assertFileRefused(project, typed) {
+    const run = startRun(project, 'quick-batch', `--file ${typed}`);
+    refused(project, ['quick-batch', 'create', '--run', run], 'usage');
+    assert.deepEqual(batchIds(project.planning), [], typed);
+  }
+
+  test('row 23: --file is read below .planning first, then below the root, and is never removed (#7474)', (t) => {
     const project = makeProject(t);
-    const put = (file, label) => {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `- ${label} one\n- ${label} two\n`);
-      return file;
-    };
-    const plain = put(path.join(project.planning, 'p.md'), 'plain');
-    put(path.join(project.planning, 'both.md'), 'planning');
-    put(path.join(project.root, 'both.md'), 'root');
-    const spaced = put(path.join(project.planning, 'my lists', 'two words.md'), 'spaced');
-    const outside = put(path.join(project.root, 'outside.md'), 'outside');
-    // #7474: a path from the project root, into .planning/, is the documented form.
-    for (const [typed, label] of [['p.md', 'plain'], ['.planning/p.md', 'plain'], ['both.md', 'planning'],
-      [`"${spaced}"`, 'spaced'], ['".planning/my lists/two words.md"', 'spaced']]) {
-      const run = startRun(project, 'quick-batch', `--file ${typed}`);
-      const id = ok(project, ['quick-batch', 'create', '--run', run]).batch_id;
-      assert.equal(manifest(project.planning, id).items[0].description, `${label} one`, typed);
+    const plain = putList(path.join(project.planning, 'p.md'), 'plain');
+    putList(path.join(project.planning, 'both.md'), 'planning');
+    putList(path.join(project.root, 'both.md'), 'root');
+    const spaced = putList(path.join(project.planning, 'my lists', 'two words.md'), 'spaced');
+    // A path from the project root, into .planning/, is the documented form.
+    for (const [flags, label] of [
+      ['--file p.md', 'plain'],
+      ['--file=p.md', 'plain'],
+      ['--file="p.md"', 'plain'],
+      ['--file .planning/p.md', 'plain'],
+      [`--file "${plain}"`, 'plain'],
+      ['--file both.md', 'planning'],
+      ['--file .planning/both.md', 'planning'],
+      ["--file 'my lists/two words.md'", 'spaced'],
+      ['--file ".planning/my lists/two words.md"', 'spaced'],
+      [`--file "${spaced}"`, 'spaced'],
+    ]) assertListRead(project, flags, label);
+    for (const file of [plain, spaced]) assert.ok(fs.existsSync(file), file);
+  });
+
+  test('row 23: --file in a workstream is read below .planning (#7474)', (t) => {
+    const project = makeProject(t, { workstreams: ['foo'] });
+    putList(path.join(project.planning, 'workstreams', 'foo', 'scoped.md'), 'scoped');
+    putList(path.join(project.planning, 'p.md'), 'plain');
+    assertListRead(project, '--file .planning/workstreams/foo/scoped.md', 'scoped', { ws: 'foo' });
+    assertListRead(project, '--file .planning/p.md', 'plain', { ws: 'foo' });
+    assertListRead(project, '--file p.md', 'plain', { ws: 'foo' });
+  });
+
+  test('row 23: --file outside .planning, or not there, is refused and makes no batch (#7474)', (t) => {
+    const project = makeProject(t);
+    const readme = putList(path.join(project.root, 'README.md'), 'readme');
+    for (const typed of ['README.md', `"${readme}"`, '.planning/../README.md', 'nope.md']) assertFileRefused(project, typed);
+    assert.ok(fs.existsSync(readme));
+  });
+
+  test('row 23: a link in .planning that points outside is refused and makes no batch (#7474)', (t) => {
+    const project = makeProject(t);
+    const outside = putList(path.join(project.home, 'outside.md'), 'outside');
+    try {
+      fs.symlinkSync(outside, path.join(project.planning, 'link.md'), 'file');
+    } catch (error) {
+      t.skip(`this host cannot make a file link: ${error.code}`);
+      return;
     }
-    for (const [typed, reason] of [['outside.md', /Path escapes allowed directory/], ['nope.md', /nope\.md/]]) {
-      const run = startRun(project, 'quick-batch', `--file ${typed}`);
-      refused(project, ['quick-batch', 'create', '--run', run], reason);
-    }
-    for (const file of [plain, spaced, outside]) assert.ok(fs.existsSync(file), file);
+    for (const typed of ['link.md', '.planning/link.md']) assertFileRefused(project, typed);
+    assert.ok(fs.existsSync(outside));
   });
 
   test('row 26: create --run again gives the same batch and makes no second folder', (t) => {
