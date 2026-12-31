@@ -192,6 +192,8 @@ Module owning the run of a workflow (ADR-7874 D1 to D4, #7877; `src/run-context.
 
 `SEAM.run-context.owns=the argument grammar, run record, derived values and resume command of a workflow run (src/run-context.cts, ADR-7874 D1-D4)`
 `SEAM.run-context.enforced-by=test:tests/run-context.test.cjs`
+`SEAM.review-run.owns=the verbs of a code-review and sync-skills run (src/review-run.cts, src/skills-sync.cts, #7878): file scope, id seed, structural findings, lane evidence, the check and commit of REVIEW.md, the --auto pass count and file list, and the commit of REVIEW-FIX.md; code-review.md, code-review-fix.md and sync-skills.md hold no shell logic for them`
+`SEAM.review-run.enforced-by=test:tests/code-review-run.process.test.cjs`
 `RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,code-review,sync-skills`
 `RUN_CONTEXT.shipped-block=one GSD verb per block; typed text enters only as a quoted heredoc body of run start or run set; later blocks name @run:<key> (tests/run-workflows.process.test.cjs)`
 `RUN_CONTEXT.reference=gsd-core/references/run-context.md`
