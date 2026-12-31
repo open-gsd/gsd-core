@@ -42,6 +42,7 @@ The secret-read guard also limits the work that a command can cause (#7979):
 - For a `parallel` argument, the guard counts at most the length of the word times the number of its dots.
 - It does this only when the command holds `{.}`, `{/.}` or `{=`.
 - Many commands that read many here-strings or here-documents are a third example.
+- So is one command with tens of thousands of here-strings that `xargs` or a pipe reads.
 - Wrappers between many shell keywords, such as `! env ! env`, are a fourth example.
 - Such a command can be `command-too-complex` at a much smaller size than the length limit.
 
