@@ -85,7 +85,7 @@ See [Installer flags](installer-flags.md) for the flags.
 
 | Variable | Read by | Effect |
 |----------|---------|--------|
-| `GSD_MCP_PLANNING_STORE` | `gsd-mcp-server` | Full path of the planning store outside the project that `.planning` links to. The two state tools apply it to `<cwd>/.planning`. `gsd_invoke_command` applies it to the `.planning` of the project folder that the call names with `--project-dir`, or else of the one that it finds. A `run-with-timeout` call that names a folder gets the check for both. Without the variable, the MCP tools refuse such a link. Set it in the server configuration. See [How to connect a host to the GSD companion MCP server](../how-to/connect-gsd-mcp-server.md#a-planning-store-outside-the-project). |
+| `GSD_MCP_PLANNING_STORE` | `gsd-mcp-server` | Full path of the planning store outside the project that `.planning` links to. The two state tools apply it to `<cwd>/.planning`. `gsd_invoke_command` applies it to the `.planning` of the project folder that the call names with `--project-dir`, or else of the one that it finds. The tool does not run the commands that need `gsd_exec`, such as `run-with-timeout`. Without the variable, the MCP tools refuse such a link. Set it in the server configuration. See [How to connect a host to the GSD companion MCP server](../how-to/connect-gsd-mcp-server.md#a-planning-store-outside-the-project). |
 
 ## Hook safety switches
 
@@ -108,9 +108,9 @@ GSD reads these but does not expect you to set them.
 
 | Variable | Read by | Effect |
 |----------|---------|--------|
-| `CLAUDE_ENV_FILE` | `gsd-path-export.js`, Pi extension | File to which the hook appends the installed `gsd-core/bin` directory so later Bash calls find `gsd_run`. No effect when unset. |
+| `CLAUDE_ENV_FILE` | `gsd-path-export.js`, Pi extension | File to which the hook appends the `gsd-core/bin` directory of one install so later Bash calls find `gsd_run`. No effect when unset. To see which install the session uses, run `command -v gsd_run`. |
 | `CLAUDE_PLUGIN_ROOT` | plugin hook commands, `gsd-ensure-canonical-path.js` | Root of the Claude Code plugin install. |
-| `CLAUDE_PROJECT_DIR` | local-install hook commands, the autopause hooks and the context monitor's autopause wording | Project directory that local hook paths are anchored on. The autopause hooks and the context monitor's autopause wording act on it when the session's current directory is no autopause-enabled project and this one is. |
+| `CLAUDE_PROJECT_DIR` | local-install hook commands, `gsd-path-export.js`, the autopause hooks and the context monitor's autopause wording | Project directory that local hook paths are anchored on. The autopause hooks and the context monitor's autopause wording act on it when the session's current directory is no autopause-enabled project and this one is. The PATH hook chooses the install for `gsd_run` from this directory, or from the current directory when the variable is unset. See [Which install supplies `gsd_run`](../how-to/interpret-install-shadow-warnings.md#which-install-supplies-gsd_run). |
 | `CLAUDE_CODE_DISABLE_WORKFLOWS` | Claude orchestration capability | Claude Code's workflow kill switch, read together with the `disableWorkflows` and `enableWorkflows` settings keys to decide whether the workflow backend is available. |
 | `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` | teams status | Claude Code's agent-teams switch, read to report teams status. |
 | `GEMINI_API_KEY` | context monitor | Detected to switch the hook event name. |

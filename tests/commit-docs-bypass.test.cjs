@@ -456,13 +456,16 @@ describe('plan-phase commit_docs support (#2399)', () => {
     );
   });
 
-  test('plan-phase.md uses gsd-sdk query commit for the plan commit', () => {
+  test('plan-phase.md commits the plans with gsd_run query commit', () => {
     const content = fs.readFileSync(PLAN_PHASE_PATH, 'utf-8');
-    // Must use gsd-sdk query commit (not raw git) so commit_docs guard in gsd-tools is respected
-    assert.ok(
-      content.includes('gsd-sdk query commit') || content.includes('gsd-tools') || content.includes('gsd-sdk'),
-      'plan-phase.md plan commit step must use gsd-sdk query commit (not raw git commit)'
-    );
+    // `query commit` honours commit_docs; a raw `git commit` would not.
+    const commitsThroughCli = (text) => {
+      const step = text.slice(text.indexOf('## 13d.'), text.indexOf('## 13e.'));
+      return /^gsd_run query commit /m.test(step) && !/^\s*git commit\b/m.test(step);
+    };
+    assert.ok(commitsThroughCli(content), 'the plan commit step must use gsd_run query commit');
+    const raw = content.replace(/^gsd_run query commit (?=.*create phase plan)/m, 'git commit -m ');
+    assert.ok(!commitsThroughCli(raw), 'the check refuses a raw git commit');
   });
 });
   });
@@ -1646,3 +1649,57 @@ describe('#3587 per-phase commit_docs override', () => {
     });
   });
 }
+
+describe('#7875 commit-docs-guard enable on a hook whose launcher moved', () => {
+  const fs = require('node:fs');
+  const { createTempDir, cleanup } = require('./helpers.cjs');
+  const { runNode, runGit, assertSeamExit } = require('./helpers/process-seam.cjs');
+  const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+  const EXEC = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-exec.cjs');
+  const LINE = /^GSD_RUN='.*'$/m;
+
+  function enabled(t) {
+    const cwd = createTempDir('commit-docs-guard-moved-');
+    t.after(() => cleanup(cwd));
+    assertSeamExit(assert, runGit(['init', '-q'], { cwd }));
+    const env = isolatedEnv({ home: cwd });
+    const enable = () => {
+      const result = runNode([EXEC, 'commit-docs-guard', 'enable'], { cwd, env });
+      assertSeamExit(assert, result);
+      return JSON.parse(result.stdout);
+    };
+    enable();
+    return { enable, hook: path.join(cwd, '.git', 'hooks', 'pre-commit') };
+  }
+
+  test('only the launcher line is replaced, and the answer is updated', (t) => {
+    const { enable, hook } = enabled(t);
+    const written = fs.readFileSync(hook, 'utf8');
+    const edited = `${written.replace(LINE, () => "GSD_RUN='/gone/gsd_run'")}echo mine\n`;
+    fs.writeFileSync(hook, edited);
+
+    assert.equal(enable().action, 'updated');
+    assert.equal(fs.readFileSync(hook, 'utf8'), `${written}echo mine\n`);
+    assert.equal(enable().action, 'already_enabled');
+  });
+
+  test('a hook with CRLF line ends gets the new launcher line and keeps its line ends', (t) => {
+    const { enable, hook } = enabled(t);
+    const crlf = (text) => text.replace(/\n/g, '\r\n');
+    const written = fs.readFileSync(hook, 'utf8');
+    fs.writeFileSync(hook, crlf(written.replace(LINE, () => "GSD_RUN='/gone/gsd_run'")));
+
+    assert.equal(enable().action, 'updated');
+    assert.equal(fs.readFileSync(hook, 'utf8'), crlf(written));
+    assert.equal(enable().action, 'already_enabled');
+  });
+
+  test('a hook of ours without a launcher line is left as it is', (t) => {
+    const { enable, hook } = enabled(t);
+    const older = '#!/bin/sh\n# gsd-core:commit-docs-guard\nexit 0\n';
+    fs.writeFileSync(hook, older);
+
+    assert.equal(enable().action, 'already_enabled');
+    assert.equal(fs.readFileSync(hook, 'utf8'), older);
+  });
+});

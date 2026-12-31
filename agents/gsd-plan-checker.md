@@ -333,9 +333,8 @@ issue:
 3. Check against thresholds
 4. **Smart-zone estimate check (#2631, ADR-2629).** For each plan carrying an `estimate` block, run the
    `estimate-check --calibrated` verb against its `estimate.tokens` (the `--calibrated` flag is required —
-   the plan's figure already has the factor applied, and omitting it would square the correction) (invoked in Step 1 below, after the launcher
-   preamble). The verb reads `workflow.smart_zone_tokens` and applies the project's calibration. Report
-   one line per plan: plan id, estimated tokens, the budget, and — when `over_budget` is true — the
+   the plan's figure already has the factor applied, and omitting it would square the correction) (invoked in Step 1 below). The verb reads `workflow.smart_zone_tokens` and applies the project's calibration. Report
+   one line per plan: plan id, estimated tokens and the budget. When `over_budget` is true, add the
    returned `recommendation`, which names how many slices the phase should become.
 
    **Over budget is a WARNING, never a blocker** (ADR-2629 Decision 5). Recommend re-slicing into a tracer
@@ -718,7 +717,6 @@ Issue examples (pattern not referenced, shared pattern missing): `plan-checker-e
 ## Step 1: Load Context
 
 Load phase operation context:
-@~/.claude/gsd-core/references/gsd-run-resolver.md
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE_ARG` to the phase number (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Put set values in each block.
@@ -754,7 +752,7 @@ done
 
 ## Step 2: Load All Plans
 
-Use `gsd-tools query` to validate plan structure:
+Use `gsd_run query` to validate plan structure:
 
 ```bash
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
@@ -779,7 +777,7 @@ Map errors/warnings to verification dimensions:
 
 ## Step 3: Parse must_haves
 
-Extract must_haves from each plan using `gsd-tools query`. Set `PLAN_PATH` to each plan's path in turn:
+Extract must_haves from each plan using `gsd_run query`. Set `PLAN_PATH` to each plan's path in turn:
 
 ```bash
 MUST_HAVES=$(gsd_run query frontmatter.get "$PLAN_PATH" must_haves)

@@ -587,6 +587,8 @@ function makeGitProject(t) {
   fs.mkdirSync(store);
   fs.mkdirSync(sub, { recursive: true });
   fs.writeFileSync(path.join(store, 'config.json'), STORE_CONFIG);
+  // `gsd_run` takes a linked folder for a planning store only when it holds a planning file (#7875).
+  fs.writeFileSync(path.join(store, 'STATE.md'), '# State\n');
   return { base, repo, store, sub };
 }
 
@@ -873,49 +875,24 @@ test('--project-dir is read for a verb in args and for a family with no subcomma
   for (const call of calls) assert.strictEqual(JSON.parse(assertDone(invoke(call, linked))), false, call.family);
 });
 
-test('--project-dir of a command that run-with-timeout starts stays at its place (#7949)', (t) => {
-  const { base, own } = makeTwoProjects(t);
-  const other = path.join(base, 'other');
-  fs.mkdirSync(path.join(other, '.planning'), { recursive: true });
-  // `first` comes before the flag: node reads the words after its first operand as words of the script.
-  const wrapped = ['60', process.execPath, '-e', 'console.log(JSON.stringify(process.argv.slice(1)))',
-    'first', '--project-dir', path.relative(own, other), 'last'];
-  const calls = [
-    { family: 'run-with-timeout', args: wrapped },
-    { family: 'query', args: ['run-with-timeout', ...wrapped] },
-  ];
-  for (const call of calls) {
-    const words = JSON.parse(assertDone(invoke(call, own)));
-    assert.deepStrictEqual(words.slice(0, 4), ['first', '--project-dir', path.resolve(other), 'last'], call.family);
-  }
-});
-
-/** `run-with-timeout` with a program that prints the config of the folder it starts in, and names `dir`. */
-function readingCalls(dir) {
-  const wrapped = ['60', process.execPath, '-e', "console.log(require('fs').readFileSync('.planning/config.json', 'utf8'))",
-    'first', '--project-dir', dir];
-  return [
-    { family: 'run-with-timeout', args: wrapped },
-    { family: 'query', subcommand: 'run-with-timeout', args: wrapped },
-    { family: 'query', args: ['run-with-timeout', ...wrapped] },
-  ];
-}
-
-test('run-with-timeout that names a folder is checked for the server folder and the named one (#7949)', (t) => {
-  const { own, linked } = makeTwoProjects(t);
-  // The program starts in the server folder, so a linked store there needs the setting.
-  for (const call of readingCalls(own)) assertStoreRefused(invoke(call, linked));
-  for (const call of readingCalls(linked)) assertStoreRefused(invoke(call, own));
-});
-
-test('with a git error in a linked worktree, run-with-timeout that names a folder is refused (#7949)', (t) => {
-  const { base, repo, worktree } = makeWorktreeProject(t);
-  fs.mkdirSync(path.join(repo, '.planning'));
-  failGit(t, 'git_error', base);
-  for (const call of readingCalls(repo)) {
-    const res = invoke(call, worktree);
-    assert.strictEqual(res.isError, true, res.content[0].text);
-    assert.match(res.content[0].text, FOLDER_UNKNOWN_RE);
+test('run-with-timeout is refused in each form of the call, and its program does not start (#7875)', (t) => {
+  const { base, own, linked, store } = makeTwoProjects(t);
+  const marker = path.join(base, 'marker');
+  const program = ['60', process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran')`, 'first'];
+  const folders = [[[], undefined], [['--project-dir', own], undefined], [['--project-dir', linked], store]];
+  for (const [flag, planningStore] of folders) {
+    const wrapped = [...program, ...flag];
+    for (const call of [
+      { family: 'run-with-timeout', args: wrapped },
+      { family: 'query', subcommand: 'run-with-timeout', args: wrapped },
+      { family: 'query', args: ['run-with-timeout', ...wrapped] },
+    ]) {
+      const res = invoke(call, own, planningStore);
+      const label = `${call.family} ${call.subcommand ?? ''} ${flag.join(' ')}`;
+      assert.strictEqual(res.isError, true, `${label}: ${res.content[0].text}`);
+      assert.match(res.content[0].text, /gsd_exec/, label);
+      assert.ok(!fs.existsSync(marker), label);
+    }
   }
 });
 

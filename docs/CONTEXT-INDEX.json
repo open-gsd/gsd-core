@@ -1090,7 +1090,7 @@
     {
       "id": "RULESET.GENERATIVE-FIX",
       "klass": "RULESET",
-      "value": "parallel implementations diverge silently when no parity test enforces equality at the test layer; for any new constant/array/parser shared between two parallel surfaces (two workflow surfaces, or a generated artifact and its hand-authored source), the same commit MUST add a parity assertion that fails when the two diverge; exemplar: tests/runtime-launcher-parity.test.cjs (asserts every workflow bash block uses the canonical gsd_run launcher)"
+      "value": "parallel implementations diverge silently when no parity test enforces equality at the test layer; for any new constant/array/parser shared between two parallel surfaces (two workflow surfaces, or a generated artifact and its hand-authored source), the same commit MUST add a parity assertion that fails when the two diverge; exemplar: tests/hinted-executor-record.test.cjs (asserts the writer validator and its hook mirror agree)"
     },
     {
       "id": "RULESET.GH.AUTH.DEFAULT",

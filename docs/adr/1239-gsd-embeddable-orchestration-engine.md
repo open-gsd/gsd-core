@@ -470,3 +470,7 @@ only the fan-out decision reads it.
   (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`). The value and its sources are in the
   [capability matrix §claude](../reference/host-integration-capability-matrix.md#claude), and the spike is in
   [2026-11-19-claude-code-survivability-signal.md](../research/2026-11-19-claude-code-survivability-signal.md).
+
+## Amendment (2026-12-30): how the MCP entry starts the companion server ([#7875](https://github.com/open-gsd/gsd-core/issues/7875))
+
+Recorded as a dated section, since ADRs here are append-only. A global install writes an MCP entry that starts `gsd-core/bin/gsd-mcp-server.cjs` of the configuration folder with `node`. It does not use `npx`, because `npx` reads the npm configuration of the folder that it starts in. The package bin `gsd-mcp-server` requires the same file. A `--local` install keeps the `npx` entry. The installed server serves the `commands` resources and the prompts. It reads `commands/gsd` next to `gsd-core/` first. An install has none there, so the server reads the copies in `gsd-core/commands/gsd`. An OpenCode entry adds `--no-prompts`, so that server serves no prompts.

@@ -46,9 +46,8 @@
  * `extractFencedBashAfterAnchor` / `extractAssignmentBlockFor`) and executes it
  * with `runHook(..., { interpreter: 'bash' })`
  * (`tests/helpers/process-seam.cjs`), against a temp project fixture, driving
- * the real CLI at `gsd-core/bin/gsd-tools.cjs` through the real `gsd_run`
- * shell function sourced from the shipped
- * `gsd-core/workflows/_runtime-launcher.snippet.sh` preamble.
+ * the real CLI at `gsd-core/bin/gsd-tools.cjs` through a `gsd_run` shell
+ * function (tests/helpers/gsd-run-prelude.cjs).
  */
 
 const { test, describe } = require('node:test');
@@ -59,11 +58,11 @@ const path = require('node:path');
 const { createTempDir, cleanup, readWorkflowCombined } = require('./helpers.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const PLAN_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'plan-phase.md');
 const COMPLETE_MILESTONE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'complete-milestone.md');
-const LAUNCHER_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh');
 const GSD_TOOLS_PATH = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 // G4 runs the real launcher shim (node fan-out), bounded by HOOK_FANOUT_TIMEOUT_MS; it asserts on
@@ -191,7 +190,7 @@ describe('#3409 G1/G2 — plan-phase.md Walking Skeleton gate observes a real su
       PLAN_PHASE_PATH,
     );
     const script = [
-      `. "${LAUNCHER_PATH}"`,
+      gsdRunPrelude(),
       snippet,
       'echo "GSD_TEST_WALKING_SKELETON=$WALKING_SKELETON"',
       'echo "GSD_TEST_PRIOR_SUMMARIES=$PRIOR_SUMMARIES"',
@@ -200,13 +199,11 @@ describe('#3409 G1/G2 — plan-phase.md Walking Skeleton gate observes a real su
       cwd: projectRoot,
       env: {
         ...process.env,
-        RUNTIME_DIR: REPO_ROOT,
         MVP_MODE: 'true',
         padded_phase: '01',
       },
-      // Bash FAN-OUT: the sourced `_runtime-launcher.snippet.sh` preamble
-      // defines the real `gsd_run` function, which the extracted snippet
-      // then calls — a bash + node invocation, not a single CLI probe. Same
+      // Bash FAN-OUT: the extracted snippet calls `gsd_run`
+      // — a bash + node invocation, not a single CLI probe. Same
       // class as the observed CI failures in
       // tests/quick-branching.test.cjs (PR #3787 run 32668773524) and
       // tests/worktree-safety.test.cjs (`next` run 32608945654). See
@@ -270,16 +267,16 @@ test('#3409 G3: an empty phase_req_ids falls back to TBD, not the empty string',
     PLAN_PHASE_PATH,
   );
   const script = [
-    `. "${LAUNCHER_PATH}"`,
+    gsdRunPrelude(),
     block,
     'echo "GSD_TEST_PHASE_REQ_IDS=$PHASE_REQ_IDS"',
   ].join('\n');
-  // Bash FAN-OUT: same class as runWalkingSkeletonGate above — the sourced
-  // launcher's `gsd_run` shells out to node. See HOOK_FANOUT_TIMEOUT_MS in
+  // Bash FAN-OUT: same class as runWalkingSkeletonGate above — `gsd_run`
+  // shells out to node. See HOOK_FANOUT_TIMEOUT_MS in
   // ./helpers/timeouts.cjs for the class rationale.
   const result = runBashScript(t, script, {
     cwd: root,
-    env: { ...process.env, RUNTIME_DIR: REPO_ROOT, PHASE: '01' },
+    env: { ...process.env, PHASE: '01' },
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
   });
   assert.equal(result.outcome, OUTCOME.EXITED, `PHASE_REQ_IDS script did not exit cleanly: ${result.stderr}`);
@@ -349,16 +346,17 @@ test('#3409 G4: the milestone summary read does not hang with no summaries', (t)
     'exec 3<> "$FIFO_DIR/f"',
     'rm -rf "$FIFO_DIR"',
     'exec 0<&3',
+    gsdRunPrelude(),
     snippet,
   ].join('\n');
 
-  // The shipped fence now opens with the launcher preamble and resolves the scoped planning root through
-  // `gsd_run query planning.inspect` (#5861), so it runs the real shim: RUNTIME_DIR points it at this checkout,
+  // The shipped fence resolves the scoped planning root through `gsd_run query planning.inspect` (#5861),
+  // so it runs the real CLI of this checkout,
   // and the node fan-out gets the suite's fan-out bound instead of the bare-`cat` G4_TIMEOUT_MS. A real hang
   // still reports TIMED_OUT, so the assertions below keep their meaning.
   const result = runBashScript(t, script, {
     cwd: root,
-    env: { ...process.env, RUNTIME_DIR: REPO_ROOT, GSD_WS: '' },
+    env: { ...process.env, GSD_WS: '' },
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
   });
 

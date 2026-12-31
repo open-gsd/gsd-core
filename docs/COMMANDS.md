@@ -1692,9 +1692,9 @@ Manage GSD capabilities — first-party (shipped) and third-party overlays. CLI 
 
 ```bash
 gsd capability list --json                           # All capabilities as JSON
-gsd capability install ./my-cap --scope project      # Install a local capability into the project
-gsd capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
-gsd capability update my-cap                          # Upgrade from its recorded source
+gsd_exec capability install ./my-cap --scope project      # Install a local capability into the project
+gsd_exec capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
+gsd_exec capability update my-cap                          # Upgrade from its recorded source
 gsd capability outdated --json                         # Which installed overlays have a newer version?
 gsd capability disable ui                             # Turn a FIRST-PARTY capability off (disable/enable/set are first-party only)
 gsd capability remove my-cap --scope project          # Turn the installed overlay off — remove it from the scope it was installed in
@@ -1946,7 +1946,10 @@ When the backup is non-empty, the update lists what it saved, flags anything
 that may no longer be compatible with the release just installed, and asks
 whether to restore. Declining leaves the backup untouched — it is never
 deleted — so you can restore later with
-`gsd-tools restore-custom-files --config-dir <config-dir> --apply`.
+`gsd-tools restore-custom-files --config-dir <config-dir> --apply`. This command
+restores to a configuration folder that the installer computes. It does not
+restore a settings file. For a different folder or a settings file, use
+`gsd_exec restore-custom-files`.
 
 ---
 
@@ -1972,7 +1975,7 @@ Review source files changed during a phase for bugs, security vulnerabilities, a
 
 **Optional external reviewer lanes (#4209):** Pass one or more reviewer-lane flags — any flag the roster declares (run `gsd_run review-lane flags` to list them for your installation, e.g. `--codex`, `--agy`) — to have that lane independently review the same already-resolved file scope alongside the internal `gsd-code-reviewer` agent. The prompt sent to each lane carries only the repository root, canonical file paths, review depth, and base SHA — never source file contents — under four fixed prohibitions: no source mutation, no test execution, no background processes, no polling. An external lane's findings are corroborating evidence only: `gsd-code-reviewer` independently re-verifies every claim against the actual source before writing it to `REVIEW.md`, so there is exactly one `REVIEW.md` schema regardless of how many lanes ran. An explicitly requested lane that is unavailable or fails is reported as a warning — it never falls back to a raw provider CLI call. Omitting every reviewer-lane flag (the default) reviews with only the internal agent, unchanged from before #4209. This is distinct from `/gsd-review`, which reviews `PLAN.md` files before execution — see [Set up cross-AI review](how-to/set-up-cross-ai-review.md).
 
-**Reviewer lanes outside a phase:** call `gsd_run review-lane dispatch-step` directly (outside a workflow fence `gsd_run` is not defined; call `node <install>/gsd-core/bin/gsd-tools.cjs` instead), with changed files on stdin and `--repo-root`, `--depth`, `--base-sha`, `--run-dir` (a fresh temp dir; read each lane's `results[].reviewPath` from the JSON before removing it), `--cap-id code-review --point <point>`, `--explicit <slugs>` (all required). The `code-review` capability must be enabled via `workflow.code_review` and active at `<point>`: `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it. `--explicit` takes comma-separated canonical slugs, not flag aliases (`antigravity`, not `agy`); flags are space-separated (`--depth quick`). See `commands/gsd/code-review.md` for details.
+**Reviewer lanes outside a phase:** call `gsd_run review-lane dispatch-step` directly (if your shell has no `gsd_run`, call `node <install>/gsd-core/bin/gsd-tools.cjs` instead), with changed files on stdin and `--repo-root`, `--depth`, `--base-sha`, `--run-dir` (a fresh temp dir; read each lane's `results[].reviewPath` from the JSON before removing it), `--cap-id code-review --point <point>`, `--explicit <slugs>` (all required). The `code-review` capability must be enabled via `workflow.code_review` and active at `<point>`: `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it. `--explicit` takes comma-separated canonical slugs, not flag aliases (`antigravity`, not `agy`); flags are space-separated (`--depth quick`). See `commands/gsd/code-review.md` for details.
 
 **Optional structural pre-pass:** Set `code_quality.fallow.enabled` to `true` to run fallow before the agent review. GSD writes `{phase}/FALLOW.json` and embeds a `Structural Findings (fallow)` section in `REVIEW.md`. Configure scope and profile with `code_quality.fallow.scope` and `code_quality.fallow.profile`.
 
@@ -2376,6 +2379,8 @@ node gsd-tools.cjs effort sync --apply    # write the changes
 | `--runtime <name>` | Override the runtime instead of reading it from config |
 | `--config-dir <path>` | Point at a specific runtime config directory |
 
+`gsd_run effort sync` accepts for `--config-dir` a configuration folder that the installer computes, or the temporary folder. For a different folder, use `gsd_exec effort sync`.
+
 **On `claude`** it re-syncs the `effort:` frontmatter of installed `gsd-*.md` agents.
 An explicit `--config-dir` takes precedence. Otherwise, a project-local Claude install uses its adjacent `.claude/agents/` directory; other installs use the global Claude agents directory. If the selected directory exists but has no `gsd-*.md` files, the report includes `reason: "no GSD agent files found"`.
 
@@ -2649,9 +2654,8 @@ directory. A symlinked or foreign-owned state or lane directory is never followe
 
 ### `runtime-identity`
 
-Report the package coordinates of the `gsd-tools` that is executing. Used by the runtime
-launcher preamble to confirm a shipped workflow reached this package's tool rather than a
-different package that also provides a `gsd-tools` binary.
+Report the package coordinates of the `gsd-tools` that is executing. Use it to find out if a
+`gsd-tools` binary belongs to this package or to a different package that also provides one.
 
 **Prerequisites:** none — it reads no project state and needs no resolvable project root
 **Produces:** a JSON identity payload on stdout
@@ -2675,20 +2679,7 @@ node gsd-tools.cjs runtime-identity
 `--raw` emits the same payload on a single line.
 
 The payload is additive-only: consumers must ignore unrecognized keys. `version` is
-reported but is **not** asserted by the launcher check — identity alone determines whether
-the check passes, so a `0.0.0` development tree still verifies.
-
-The launcher preamble runs this verb once, immediately after it resolves a tool and before
-any workflow verb executes. It matches the `--raw` output **anchored to the start** of the
-payload — a substring search would accept `{"packageName":"get-shit-done-cc","note":
-"@opengsd/gsd-core"}` — and exports the outcome as `GSD_IDENTITY_STATUS`:
-
-| `GSD_IDENTITY_STATUS` | Meaning |
-|---|---|
-| `ok` | The resolved tool proved it is `@opengsd/gsd-core`. |
-| `unverified` | It did not. Either a different package, or an `@opengsd/gsd-core` older than this verb. The preamble prints one line to stderr and continues — the rollout is warn-then-fail. |
-
-The same verb is still useful by hand for answering "which tool am I actually running?".
+reported only. A `0.0.0` development tree still reports the correct package name.
 
 See [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md) for using it,
 and [Runtime identity](FEATURES.md#168-runtime-identity) for the rationale.

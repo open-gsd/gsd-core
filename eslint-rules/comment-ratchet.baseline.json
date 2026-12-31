@@ -622,9 +622,6 @@
   "scripts/sync-next-version.cjs": {
     "block": 1
   },
-  "scripts/sync-runtime-launcher.cjs": {
-    "block": 2
-  },
   "scripts/timeout-evidence-from-ci.cjs": {
     "block": 1
   },
@@ -3179,10 +3176,6 @@
   },
   "tests/runtime-label-policy.test.cjs": {
     "block": 1
-  },
-  "tests/runtime-launcher-parity.test.cjs": {
-    "block": 3,
-    "directive": 1
   },
   "tests/runtime-marker-resolution.test.cjs": {
     "block": 1

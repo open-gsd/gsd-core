@@ -248,7 +248,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
       // wired mechanical check (node-test or lint-rule), confirms fail-first, runs it, builds
       // enforcementEvidence, and emits the dispositionForProhibition verdict
       // (src/gate-prohibition-enforcement.cts). Invocable as
-      // `gsd_run check prohibition-enforcement <request.json>`.
+      // `gsd_exec check prohibition-enforcement <request.json>`.
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:

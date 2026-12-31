@@ -31,7 +31,7 @@ Mode routing:
 | (none) | Interactive 5-question common-case config prompt | settings |
 | --advanced | Power-user options: planning, execution, discussion, cross-AI, git, runtime | settings-advanced |
 | --integrations | API keys (Brave/Firecrawl/Exa), review CLI routing, agent skills | settings-integrations |
-| --profile &lt;name&gt; | Switch model profile without an interactive prompt | gsd-tools query config-set-model-profile |
+| --profile &lt;name&gt; | Switch model profile without an interactive prompt | "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-set-model-profile |
 
 </routing>
 
@@ -48,8 +48,8 @@ Parse the first token of the `<arguments>` block:
 - If it is `--advanced`: strip the flag and execute the `settings-advanced` workflow.
 - If it is `--integrations`: strip the flag and execute the `settings-integrations` workflow.
 - If it starts with `--profile`: extract the profile name (the remainder after `--profile`), then:
-  1. Verify that `gsd-tools` is on `PATH` via `command -v gsd-tools`. If absent, emit the install hint `Install GSD via 'npm i -g @opengsd/gsd-core'` and stop.
-  2. Run `gsd-tools query config-set-model-profile <profile-name> --raw` and display the output verbatim.
+  1. Run `command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"`. If it fails, emit the install hint `Install GSD via 'npm i -g @opengsd/gsd-core'` and stop.
+  2. Run `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-set-model-profile <profile-name> --raw` and display the output verbatim.
 - Otherwise: execute the `settings` workflow (no argument needed).
 </context>
 

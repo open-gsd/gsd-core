@@ -3,7 +3,7 @@
 // #5972: /gsd:pr-branch takes the target verbatim, so `origin/main` reached `gh pr create --base` (the printed next-step
 // hint and the sub-repo companion PR). `gh --base` wants the bare branch name; git operations keep the full ref. The
 // workflow's own fences are RUN here, with `gh` stubbed to record its argv and `gsd_run` stubbed for the default-branch
-// query; the launcher preamble line is dropped because the stub stands in for it.
+// query.
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,7 +23,7 @@ function fenceContaining(marker) {
   const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
     && lines.slice(b.openLineIdx + 1, b.closeLineIdx).some((l) => l.includes(marker)));
   assert.ok(hit, `a bash fence contains ${marker}`);
-  return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).join('\n');
 }
 
 const TARGET_FENCE = fenceContaining('TARGET=${1:-');

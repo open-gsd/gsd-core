@@ -28,9 +28,6 @@ const markdownFiles = () => SCAN_DIRS.flatMap(walk).filter((f) => f.endsWith('.m
 
 // Shell assignment lines only: reference prose also names `gsd_run loop render-hooks <point>`.
 const CALL_LINE = /^\s*[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
-// The one-line runtime launcher that defines gsd_run; the stub takes its place.
-const LAUNCHER_LINE = /^\s*_GSD_SHIM_NAME=/;
-
 /** Every shell line that invokes `gsd_run loop render-hooks`, as { file, line }. */
 function renderHookCalls() {
   return markdownFiles().flatMap(({ file, lines }) => lines
@@ -70,7 +67,6 @@ function blockScript(block, args, dedent) {
   const out = [];
   let openIfs = 0;
   block.body.slice(0, block.callIndexes.at(-1) + 1).forEach((raw, n) => {
-    if (LAUNCHER_LINE.test(raw)) return;
     const text = dedent ? raw.replace(new RegExp(`^ {0,${block.indent}}`), '') : raw;
     if (/^\s*if\s/.test(text) && !/\bfi\s*$/.test(text)) openIfs += 1;
     else if (/^\s*fi\b/.test(text)) openIfs -= 1;

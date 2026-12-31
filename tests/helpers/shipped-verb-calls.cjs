@@ -22,7 +22,7 @@ const SINGLE_WORD_VERBS = new Set(VERBS.filter((verb) => !verb.includes('.')));
 
 /** The registry key of a call, by the rule the lint uses. */
 const registryKey = (argv) => verbOfArgv(argv, (key) => Object.hasOwn(CLI_SURFACE, key))?.key;
-const BINARY_RE = /^(?:gsd_run|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_(?:TOOLS|SDK)\}?)$/;
+const BINARY_RE = /^(?:gsd_run|gsd_exec|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_(?:TOOLS|SDK)\}?)$/;
 // A bare unquoted variable named like a bundle of flags expands to flags or to nothing.
 const FLAG_BUNDLE_RE = /^\$\{?[A-Za-z_]*(?:FLAGS?|OPTS?|PARAM|FLAG_ARG)\}?$/;
 const NEUTRAL = '3';
@@ -63,7 +63,7 @@ function segments(text) {
     pending = '';
     const spans = line.split('`');
     if (fenced) spans.forEach((s) => out.push({ text: s, line: first }));
-    else if (/^\s*(?:\$ )?(?:gsd_run|gsd-sdk|gsd-tools|node\s)/.test(line)) out.push({ text: line, line: first });
+    else if (/^\s*(?:\$ )?(?:gsd_run|gsd_exec|gsd-sdk|gsd-tools|node\s)/.test(line)) out.push({ text: line, line: first });
     else spans.forEach((s, i) => { if (i % 2 === 1) out.push({ text: s, line: first }); });
   });
   return out;

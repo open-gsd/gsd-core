@@ -13,7 +13,7 @@ The `install` subcommand accepts several source spec forms. Use whichever matche
 **Git repository at a tag:**
 
 ```bash
-gsd capability install https://github.com/some-org/gsd-cap-example.git#v1.0.0
+gsd_exec capability install https://github.com/some-org/gsd-cap-example.git#v1.0.0
 ```
 
 **Git repository pinned to a commit SHA (fully reproducible):**
@@ -22,25 +22,25 @@ Use a complete 40- or 64-hex object ID. The server must permit fetching that obj
 under its unadvertised-object policy; a refusal fails the typed pin without fallback.
 
 ```bash
-gsd capability install https://github.com/some-org/gsd-cap-example.git#sha:0123456789abcdef0123456789abcdef01234567
+gsd_exec capability install https://github.com/some-org/gsd-cap-example.git#sha:0123456789abcdef0123456789abcdef01234567
 ```
 
 **npm package:**
 
 ```bash
-gsd capability install npm:@some-org/gsd-cap-example@1.0.0
+gsd_exec capability install npm:@some-org/gsd-cap-example@1.0.0
 ```
 
 **Tarball at an HTTPS URL:**
 
 ```bash
-gsd capability install https://example.com/releases/gsd-cap-example-1.0.0.tgz
+gsd_exec capability install https://example.com/releases/gsd-cap-example-1.0.0.tgz
 ```
 
 **Local path (for testing a capability you are developing):**
 
 ```bash
-gsd capability install ./path/to/capability
+gsd_exec capability install ./path/to/capability
 ```
 
 ---
@@ -82,7 +82,7 @@ If you do not trust the source, type `N` or press Enter to cancel. The capabilit
 
 If the capability declares no executable surfaces (skills, agents, and prompt fragments only), GSD installs without a consent prompt.
 
-After initial consent, if you later run `gsd capability update` and the updated version adds new executable surfaces that were not present when you first consented, GSD will prompt for consent again before applying the update.
+After initial consent, you can later run `gsd_exec capability update`. The new version can add executable surfaces that you did not consent to. GSD then asks for consent again before it applies the update.
 
 ---
 
@@ -91,7 +91,7 @@ After initial consent, if you later run `gsd capability update` and the updated 
 If the capability author has published an `sha512` integrity hash, pass it with `--integrity` to verify the download before extraction:
 
 ```bash
-gsd capability install https://example.com/releases/gsd-cap-example-1.0.0.tgz \
+gsd_exec capability install https://example.com/releases/gsd-cap-example-1.0.0.tgz \
   --integrity sha512-AbCdEf...
 ```
 
@@ -106,13 +106,13 @@ For Git and npm installs, the hosting platform provides its own transport-layer 
 Use `--scope project` to install the capability for the current project only. The files land in `.gsd/capabilities/<id>/` relative to the project root, and the ledger entry goes into the project's local config.
 
 ```bash
-gsd capability install <spec> --scope project
+gsd_exec capability install <spec> --scope project
 ```
 
 Use `--scope global` (the default) to install for all your projects on this machine. The files land in `~/.gsd/capabilities/<id>/` and the ledger is written per runtime (for example, `~/.claude/.gsd-capabilities.json`).
 
 ```bash
-gsd capability install <spec> --scope global
+gsd_exec capability install <spec> --scope global
 ```
 
 Project-scoped capabilities take precedence over global ones when both are present. Use project scope when the capability is specific to one codebase, or when you want to pin a version independently of your global install.
@@ -153,7 +153,7 @@ To install the capability, either ask your administrator to add the source to th
 If you are running in a script or CI context and have already inspected the manifest, pass `--yes` to proceed without interactive prompts. Use this only when you are certain about what you are installing.
 
 ```bash
-gsd capability install <spec> --yes
+gsd_exec capability install <spec> --yes
 ```
 
 ---
@@ -175,7 +175,7 @@ The output shows each installed capability, its version, scope, and enabled stat
 [`projects-sync`](https://github.com/The-Artificer-of-Ciphers-LLC/projects-sync-capability) is a reference third-party capability — it mirrors a project's `.planning/ROADMAP.md` to GitHub Issues, Milestones, and Projects v2. Install it the same way as any URL spec:
 
 ```bash
-gsd capability install https://github.com/The-Artificer-of-Ciphers-LLC/projects-sync-capability.git#v0.1.0 --scope project
+gsd_exec capability install https://github.com/The-Artificer-of-Ciphers-LLC/projects-sync-capability.git#v0.1.0 --scope project
 gsd-tools config-set projects-sync.enabled true   # opt-in, default off
 gsd-tools projects-sync status                     # dry run
 ```
@@ -186,7 +186,7 @@ It is a `role: feature` capability that registers an `execute:pre` step and a `s
 
 ## Next steps
 
-- [Version and update a capability](./version-a-capability.md) — check for updates with `gsd capability outdated` and apply them with `gsd capability update`.
+- [Version and update a capability](./version-a-capability.md) — check for updates with `gsd capability outdated` and apply them with `gsd_exec capability update`.
 - [Remove a capability](./remove-a-capability.md) — uninstall with `gsd capability remove`, including the `--purge-data` option.
 - [Capability trust model](../explanation/capability-trust-model.md) — the full explanation of how GSD handles trust for first-party and third-party capabilities.
 - [Capability manifest](../reference/capability-manifest.md) — field reference for `capability.json`.

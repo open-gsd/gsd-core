@@ -61,7 +61,7 @@ These fields are the user-visible contract. A takeover **preserves** them. If yo
 
 Each item below breaks an existing install if you get it wrong.
 
-- **Keep the `id`.** Consent is stored per `(realpath(projectRoot), capability id)`. Changing the `id` re-prompts consent in every project that has the capability installed, and orphans the old `gsd capability update <id>` path.
+- **Keep the `id`.** Consent is stored per `(realpath(projectRoot), capability id)`. Changing the `id` re-prompts consent in every project that has the capability installed, and orphans the old `gsd_exec capability update <id>` path.
 - **Re-state `integrity`.** The `sha512-<base64>` hash is computed over the published artifact. A rebuild under new ownership produces a new hash, and anyone who pinned with `--integrity` will fail verification until you publish and communicate the new value.
 - **Re-state `provenance`.** `sourceRepo` and `commit` must point at the new repository and the exact commit you published.
 - **Re-consent on executable-surface change.** If the set of hooks, MCP servers, or command modules changes, installers are re-prompted. Keep it identical through the takeover so the handoff itself is not a consent event.

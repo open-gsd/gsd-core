@@ -27,6 +27,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformAppendSync, platformEnsureDir } from '../shell-command-projection.cjs';
 
 import { redactEvent } from './redaction.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -122,7 +123,7 @@ function _appendAuditLine(cwd: string, event: Record<string, unknown>): void {
   const planningDir = path.join(cwd, PLANNING_DIR);
   // Ensure the directory exists
   if (!fs.existsSync(planningDir)) {
-    fs.mkdirSync(planningDir, { recursive: true });
+    platformEnsureDir(planningDir);
   }
   const auditPath = path.join(planningDir, AUDIT_FILE_NAME);
   const existing = fs.lstatSync(auditPath, { throwIfNoEntry: false });
@@ -143,7 +144,7 @@ function _appendAuditLine(cwd: string, event: Record<string, unknown>): void {
       _warn(`audit record written without args, but other fields can quote a typed word: ${refusal}`);
     }
   }
-  fs.appendFileSync(auditPath, _safeStringify(record) + '\n', 'utf8');
+  platformAppendSync(auditPath, _safeStringify(record) + '\n');
 }
 
 // ─── Public factories ─────────────────────────────────────────────────────────

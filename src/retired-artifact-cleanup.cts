@@ -21,6 +21,7 @@ const { installFs } = installFsAdapter;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import installerMigrations = require('./installer-migrations.cjs');
 import { isPathConfined } from './external-descriptor-trust.cjs';
+import { platformAssertWritable } from './shell-command-projection.cjs';
 
 interface RetiredArtifactDescriptor {
   destSubpath?: unknown;
@@ -89,6 +90,8 @@ function pruneRetiredRuntimeArtifacts(runtime: string, configDir: string): Clean
         continue;
       }
       try {
+        // Under `gsd_run` a link that leads out of the configuration folder keeps the file.
+        platformAssertWritable(path.join(destDir, entry.name), configDir);
         installFs().unlinkSync(path.join(destDir, entry.name));
         result.removed.push(relPath);
       } catch {
@@ -97,6 +100,7 @@ function pruneRetiredRuntimeArtifacts(runtime: string, configDir: string): Clean
     }
 
     try {
+      platformAssertWritable(destDir, configDir);
       if (installFs().readdirSync(destDir).length === 0) installFs().rmdirSync(destDir);
     } catch {
       // Non-empty, unreadable, or concurrently changed: preserve the directory.

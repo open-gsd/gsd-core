@@ -1858,3 +1858,17 @@ describe('assertWithinRoot / tryWithinRoot — a base folder that does not exist
     assert.equal(tryWithinRoot(path.join(`${base}-x`, 'f'), base, PathAcceptance.AbsoluteInsideRoot), null);
   });
 });
+
+describe('#7875 isContainedIn with a root that ends in a separator', () => {
+  test('property: a child of a root is contained, with or without a separator at the end of the root', () => {
+    const name = fc.constantFrom('a', 'ab', 'b', 'w');
+    fc.assert(fc.property(fc.array(name, { maxLength: 4 }), fc.array(name, { minLength: 1, maxLength: 4 }), (top, below) => {
+      const root = `/${top.join('/')}`;
+      const child = path.posix.join(root, ...below);
+      assert.ok(isContainedIn(root, root, path.posix), `${root} in ${root}`);
+      assert.ok(isContainedIn(child, root, path.posix), `${child} in ${root}`);
+      assert.ok(isContainedIn(child, path.posix.join(root, '/'), path.posix), `${child} in ${root}/`);
+      assert.ok(!isContainedIn(root, child, path.posix), `${root} in ${child}`);
+    }));
+  });
+});

@@ -57,6 +57,14 @@ export function isContainedIn(
 }
 
 /**
+ * `realpathSync`, in the native form on Windows: only that one gives the long name of a short name
+ * such as `CLAUDE~1` (#7875).
+ */
+export function realPathOf(file: string, platform: NodeJS.Platform = process.platform, fsImpl: Pick<typeof fs, 'realpathSync'> = fs): string {
+  return platform === 'win32' ? fsImpl.realpathSync.native(file) : fsImpl.realpathSync(file);
+}
+
+/**
  * A resolved path named through the real path of its nearest ancestor that exists, with the segments below that
  * ancestor re-appended. The last segment is never followed. Two paths named this way cannot differ because of a
  * link above a missing folder (macOS `/var` -> `/private/var`), however many leading folders are missing.
@@ -85,7 +93,8 @@ export function resolveThroughAncestor(
  * Validate that a file path resolves within an allowed base directory.
  * Prevents path traversal attacks via ../ sequences, symlinks, or absolute paths.
  */
-function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute?: boolean } = {}): { safe: boolean; resolved: string; error?: string } {
+export function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute?: boolean; realpath?: (file: string) => string } = {}): { safe: boolean; resolved: string; error?: string } {
+  const realpath = opts.realpath ?? ((file: string): string => fs.realpathSync(file));
   if (!filePath || typeof filePath !== 'string') {
     return { safe: false, resolved: '', error: 'Empty or invalid file path' };
   }
@@ -97,9 +106,9 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
   }
   let resolvedBase: string;
   try {
-    resolvedBase = fs.realpathSync(path.resolve(baseDir));
+    resolvedBase = realpath(path.resolve(baseDir));
   } catch {
-    resolvedBase = resolveThroughAncestor(path.resolve(baseDir));
+    resolvedBase = resolveThroughAncestor(path.resolve(baseDir), realpath);
   }
   let resolvedPath: string;
   if (path.isAbsolute(filePath)) {
@@ -111,7 +120,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
     resolvedPath = path.resolve(baseDir, filePath);
   }
   try {
-    resolvedPath = fs.realpathSync(resolvedPath);
+    resolvedPath = realpath(resolvedPath);
   } catch {
     // realpathSync failed — either resolvedPath doesn't exist at all, or it's
     // a dangling symlink (the link itself exists but its target doesn't).
@@ -132,7 +141,7 @@ function validatePath(filePath: unknown, baseDir: unknown, opts: { allowAbsolute
       // lstat also threw — resolvedPath (and its would-be link) genuinely
       // doesn't exist. Fall through to ancestor resolution below.
     }
-    resolvedPath = resolveThroughAncestor(resolvedPath);
+    resolvedPath = resolveThroughAncestor(resolvedPath, realpath);
   }
   if (!isContainedIn(resolvedPath, resolvedBase)) {
     return {

@@ -246,7 +246,6 @@ function isolateGlobalGitConfig() {
 
 describe('commit-docs-guard hook script (#3588 A1-A5)', () => {
   const { createTempGitProject } = require('./helpers.cjs');
-  const REPO_ROOT = path.join(__dirname, '..');
   let tmpDir;
   let hookPath;
 
@@ -301,7 +300,7 @@ describe('commit-docs-guard hook script (#3588 A1-A5)', () => {
     const result = runHook(hookPath, [], {
       interpreter: 'bash',
       cwd: tmpDir,
-      env: { ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT },
+      env: { ...process.env, ...TEST_ENV_BASE },
     });
     assert.strictEqual(result.exitCode, 0, `stdout=${result.stdout} stderr=${result.stderr}`);
   });
@@ -313,7 +312,7 @@ describe('commit-docs-guard hook script (#3588 A1-A5)', () => {
     const result = runHook(hookPath, [], {
       interpreter: 'bash',
       cwd: tmpDir,
-      env: { ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT },
+      env: { ...process.env, ...TEST_ENV_BASE },
     });
     assert.notStrictEqual(result.exitCode, 0, 'hook must exit non-zero when the guard blocks');
     assert.ok(result.stderr.includes('.planning/STATE.md'), result.stderr);

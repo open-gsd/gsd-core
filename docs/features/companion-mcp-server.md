@@ -8,4 +8,4 @@ group: v1.7.0 Features
 
 **Purpose:** A companion MCP server exposing GSD over stdio JSON-RPC 2.0, covering interface points 1 and 5 (#1681).
 
-**Behavior:** OpenCode installs auto-register it as `mcp.gsd` (#1682). OpenCode also gained the `opencode-subset` hook dialect plus `session.idle` handling (#1682) and now runs GSD's lifecycle safety hooks — prompt-injection guard, read-before-edit guard, and injection scanner (#1923).
+**Behavior:** OpenCode installs auto-register it as `mcp.gsd` (#1682). A global install for OpenCode, Antigravity or Augment Code writes an entry that starts the installed file with `node`. A `--local` install writes an `npx` entry (#7875). OpenCode also gained the `opencode-subset` hook dialect and `session.idle` handling (#1682). It now runs GSD's lifecycle safety hooks: the prompt-injection guard, the read-before-edit guard and the injection scanner (#1923).

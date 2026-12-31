@@ -187,7 +187,7 @@ describe('#7292: the TDD decision of execute-phase reads the workstream --ws nam
     const block = extractFencedBashBlockContaining(planPhase, 'config-set workflow.tdd_mode true')
       .replace('$ARGUMENTS', () => '3 --ws B --tdd');
     // A subshell: each shipped block runs in its own shell.
-    const write = `( gsd_run() { node "$RUNTIME_DIR/gsd-core/bin/gsd-tools.cjs" "$@"; }\n${block}\n) || exit 1\n`;
+    const write = `(\n${block}\n) || exit 1\n`;
     const resolve = buildBackendScript('harness', {
       phaseDir: walk.phaseDir, planFile: walk.planFileName, planNumber: walk.planNumber, args: '3 --ws B',
     });

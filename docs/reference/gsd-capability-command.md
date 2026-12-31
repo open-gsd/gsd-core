@@ -1,6 +1,6 @@
 # `gsd capability` Command Reference
 
-> **CLI form:** `gsd capability`
+> **CLI form:** `gsd capability`. For `install` and `update`, use `gsd_exec capability`. Use it also to `remove` a capability with hooks in a settings file. See [the two launchers](../CLI-TOOLS.md#the-two-launchers-gsd_run-and-gsd_exec).
 > **Canonical ADR:** [ADR-1244](../adr/1244-capability-ecosystem.md)
 > **See also:** [Capability Manifest Reference](capability-manifest.md) · [How to develop a capability](../how-to/develop-a-capability.md) · [The capability trust model](../explanation/capability-trust-model.md)
 
@@ -17,7 +17,7 @@ The `capability` family manages the installation, upgrade, removal, and inspecti
 **Synopsis**
 
 ```
-gsd capability install <spec> [--integrity sha512-<hash>] [--scope global|project] [--yes] [--shared-file <rel>]…
+gsd_exec capability install <spec> [--integrity sha512-<hash>] [--scope global|project] [--yes] [--shared-file <rel>]…
 ```
 
 **Arguments**
@@ -52,7 +52,7 @@ The ledger file (`<scope-root>/.gsd-capabilities.json`, see [Install layout](#in
 **Synopsis**
 
 ```
-gsd capability update [<id> | --all] [--scope global|project] [--yes] [--shared-file <rel>]…
+gsd_exec capability update [<id> | --all] [--scope global|project] [--yes] [--shared-file <rel>]…
 ```
 
 **Arguments**
@@ -76,6 +76,8 @@ Re-resolves the capability's **recorded source** (the `source` stored in its led
 
 For third-party capabilities, a version whose executable set (hooks, command modules, MCP servers) differs from the previously consented version requires `--yes` to re-consent before the swap completes; without it the update is aborted and the old version is left fully intact.
 
+In a project, a version with executable parts also needs `--yes` in two more cases. The first case is that this machine has no consent record of the installed bundle. The second case is that you did not accept the source of the update on this machine. A record without a source asks once. The question names the source. For a local source, GSD compares the absolute path, not the text that you gave.
+
 `--all` iterates every ledger entry in the scope and reports a per-capability outcome (`upgraded` / `not_installed` / `aborted` / `blocked`). Update availability is source-dependent:
 
 | Source kind | Re-resolution behaviour |
@@ -95,6 +97,8 @@ For third-party capabilities, a version whose executable set (hooks, command mod
 ```
 gsd capability remove <id> [--purge-data] [--scope global|project]
 ```
+
+For a capability with hooks in a settings file, use `gsd_exec capability remove`. `gsd_run` writes no settings file, and `gsd_run capability remove` exits with status 2 for such a capability.
 
 **Arguments**
 
@@ -129,7 +133,7 @@ gsd capability disable <id> [--config-dir <path>] [--runtime <r>] [--scope <s>]
 
 Marks the capability **inactive** in the runtime activation state — identical to `gsd capability set <id> --off`. A disabled capability stays on disk; it is excluded from the active surface and contributes no hooks, config keys, or loop extension registrations until re-enabled. This toggles the capability-state layer (the runtime config), not the install ledger.
 
-> **Scope: first-party capabilities only.** `<id>` is validated against the **build-time first-party registry** (the generated `capability-registry.cjs`). An installed **third-party overlay** — one added with `gsd capability install …` — is **not** in that registry, so `disable` rejects it with `unknown capability: "<id>"`. Deactivate an installed overlay with [`gsd capability remove <id> --scope <scope>`](#remove) instead.
+> **Scope: first-party capabilities only.** `<id>` is validated against the **build-time first-party registry** (the generated `capability-registry.cjs`). An installed **third-party overlay** — one added with `gsd_exec capability install …` — is **not** in that registry, so `disable` rejects it with `unknown capability: "<id>"`. Deactivate an installed overlay with [`gsd capability remove <id> --scope <scope>`](#remove) instead.
 
 `enable` reverses a disable without re-fetching.
 
@@ -147,7 +151,7 @@ gsd capability enable <id> [--config-dir <path>] [--runtime <r>] [--scope <s>]
 
 Clears the inactive flag for `<id>` in the runtime activation state — identical to `gsd capability set <id> --on`. On the next GSD invocation the capability is included in the active surface again, subject to its `engines.gsd` range (an incompatible capability is still skipped with a warning at load time).
 
-> **Scope: first-party capabilities only.** Like `disable`, `enable` validates `<id>` against the build-time first-party registry and rejects an installed overlay with `unknown capability: "<id>"`. There is no `enable` for an installed overlay — re-install it with [`gsd capability install …`](#install) if it was removed.
+> **Scope: first-party capabilities only.** Like `disable`, `enable` validates `<id>` against the build-time first-party registry and rejects an installed overlay with `unknown capability: "<id>"`. There is no `enable` for an installed overlay — re-install it with [`gsd_exec capability install …`](#install) if it was removed.
 
 ---
 
@@ -232,7 +236,7 @@ Lists capabilities visible to the current session: first-party capabilities (fro
 |---|---|
 | `active` | Present and (for overlays) compatible with the running GSD version and — for project-scope overlays — backed by a user consent record on this machine. |
 | `incompatible` | An overlay whose `engines.gsd` range does not satisfy the current GSD version; skipped with a warning at load time. |
-| `inactive` | A **project-scope** overlay that is present on disk (and may have a committed-looking project ledger) but has **no user consent record on this machine** (#1459). It is *discovered but not activated*: it contributes no surfaces and runs nothing. The accompanying `reason` field explains why. Consent it by re-installing through the lifecycle (`gsd capability install … --scope project`). |
+| `inactive` | A **project-scope** overlay that is present on disk (and may have a committed-looking project ledger) but has **no user consent record on this machine** (#1459). It is *discovered but not activated*: it contributes no surfaces and runs nothing. The accompanying `reason` field explains why. Consent it by re-installing through the lifecycle (`gsd_exec capability install … --scope project`). |
 
 The `reason` field is present on **overlay** rows: `null` for active/incompatible overlays and a short explanation for `inactive` ones. First-party rows omit `reason` (and `scope`/`source`/`status` are always `first-party`/`first-party`/`active`).
 
@@ -296,7 +300,7 @@ The per-source "update available?" matrix (ADR-1244 D6):
 
 | Value | Meaning |
 |---|---|
-| `outdated` | Re-resolving the recorded source would fetch a newer version than the installed one (for an npm range, the latest version **matching the recorded range**). Run `gsd capability update <id>` to upgrade. |
+| `outdated` | Re-resolving the recorded source would fetch a newer version than the installed one (for an npm range, the latest version **matching the recorded range**). Run `gsd_exec capability update <id>` to upgrade. |
 | `current` | The installed version is the latest the recorded source would resolve to (or newer). |
 | `pinned` | The recorded source is pinned to an **immutable** ref (git `#sha:`/`#tag:`, or a bare git `#<ref>` that resolves to a tag) or an exact npm version; `update` re-resolves to the same commit/tag/version, so it can never be `outdated`. A bare git ref that resolves to a **mutable branch** is never `pinned`. |
 | `manual` | The source (a bare tarball URL) cannot be auto-checked; re-install from a new URL to upgrade. |
@@ -370,6 +374,8 @@ remote target has not been verified, and the installed commit is the locally res
 | Tarball URL | `https://host/path/cap-x.y.z.tgz` | Tarball — fetches over HTTPS. | Verified over the downloaded `.tgz` bytes. |
 | Local path | `./local/path` (or an absolute path) | Local — copies from the filesystem path. Auto-update detection is not available for this form. | **Rejected** — a local directory has no single hashable artifact; integrity pinning is not supported for local sources. |
 | Registry name | `my-cap@gsd-registry` | **Reserved — not yet implemented.** The spec form parses, but there is no first-party registry endpoint, so resolution throws and the install fails. Use a git, npm, tarball, or local source today. | n/a |
+
+For an npm source, GSD runs `npm` in a new temporary folder, not in your project. Thus a `.npmrc` file of the project does not count. Put a private registry for a capability in the npm configuration of the user. An npm spec cannot name a relative folder or file, such as `npm:./cap`. Give a folder as a local path instead.
 
 Which source forms are *permitted* is governed by the `capabilities.strict_known_registries` policy (see [Configuration](../CONFIGURATION.md) and [the capability trust model](../explanation/capability-trust-model.md)): `null`/absent is permissive, `[]` is lockdown (no third-party sources), and a host allowlist permits only matching registries. This policy is **project-scoped** — it is read from the current project's `.planning/config.json` and applied to installs run in that project regardless of `--scope`; there is no machine-wide source allowlist. (A present-but-unparseable config fails **closed** — external installs are blocked until it is fixed.)
 

@@ -61,7 +61,10 @@ GSD's response: auto-update is **off by default** for third-party capabilities.
 When it is enabled, a change to the *executable set* (the set of hooks, MCP
 servers, command modules, or reviewer lanes the capability declares) triggers a
 re-consent prompt before the update applies. Updating a non-executable
-capability (documentation, agents, skills) does not require re-consent.
+capability (documentation, agents, skills) does not require re-consent. In a
+project, an executable capability also asks in two other cases. This machine has
+no consent record of the installed bundle, or did not accept the source of the
+update. For a local source, GSD compares the absolute path.
 
 VS Code also has no signature check on VSIX packages. GSD requires an
 `integrity` SHA-512 pin in the ledger, verified before extraction.
@@ -81,6 +84,11 @@ modules, and reviewer lanes are not invoked during install; they are first
 invoked when the loop fires after install. This means a malicious payload in an
 executable surface cannot be triggered by the act of downloading it — the user
 has a window between install and first use to verify what they consented to.
+
+A repository can carry a `.npmrc` file that names another registry. GSD runs
+`npm` for a capability source in a new temporary folder, so such a file does not
+count. Put a private registry for a capability in the npm configuration of the
+user.
 
 ### The reviewer lane: the one surface that *receives* data
 
@@ -385,6 +393,12 @@ the set of hooks, MCP servers, or command modules has changed — even if the
 update is otherwise benign — auto-update halts and re-prompts. The user is
 shown which surfaces were added or removed and must consent before the update
 applies.
+
+In a project, the ledger and the bundle can come from the repository. Thus an
+update there skips the question only with a consent record of this machine. The
+record must match the installed bundle and the source of the update. The
+question names that source. For a local source, that is the absolute path. In
+the global scope, only a change of the set asks.
 
 This directly addresses the VS Code stolen-PAT scenario: even if an attacker
 publishes a new version of a capability you have auto-update enabled on, the

@@ -419,11 +419,6 @@ describe('/gsd:onboard command contract', () => {
   test('workflow renders the init projection without owning the route state machine', () => {
     const content = fs.readFileSync(WF_PATH, 'utf8');
 
-    assert.ok(content.includes('@~/.claude/gsd-core/references/gsd-run-resolver.md'));
-    assert.ok(
-      !content.includes('_GSD_SHIM_NAME="gsd-tools.cjs"'),
-      'workflow must reference the shared resolver instead of inlining it',
-    );
     assert.match(content, /init onboard --fast --raw/);
     assert.match(content, /init onboard --raw/);
     assert.match(content, /next_action\.kind/);
