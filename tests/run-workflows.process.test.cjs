@@ -623,7 +623,8 @@ function fencesOf(file) {
 const sourceOf = (fence) => fence.lines.map((line) => line.text).join('\n');
 /** Puts a value in each `{name}`; a `${name}` of the shell is left, so that `set -u` sees it. */
 const filled = (source, valueOf) => source.replace(/(?<!\$)\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_all, name) => valueOf(name));
-const stubValue = (name) => (/commit|hash|sha|base|head/i.test(name) ? 'HEAD' : /dir|path|root/i.test(name) ? '.' : 'x1');
+// `manifest_path` names a file that a block removes, so it must not be the folder itself.
+const stubValue = (name) => (/commit|hash|sha|base|head/i.test(name) ? 'HEAD' : name === 'manifest_path' ? 'no-such-file' : /dir|path|root/i.test(name) ? '.' : 'x1');
 
 /** The one fence of `file` whose GSD call starts with `words`, with `fill` put in. */
 function callFence(file, words, fill) {
