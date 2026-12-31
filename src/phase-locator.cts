@@ -1062,6 +1062,24 @@ function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: str
   return resolution.status === 'directory' ? resolution.phase as PhaseSearchResult : null;
 }
 
+declare const RESOLVED_PHASE: unique symbol;
+/** The folder of a phase and the phase number that the locator resolved for it: what a plan name is read with. */
+interface PlanPhase {
+  readonly dir: string;
+  readonly number: string;
+  readonly [RESOLVED_PHASE]: true;
+}
+
+/**
+ * #7879: the one way to a `PlanPhase`. The number comes from the lookup of `query`, not from the text that a caller
+ * typed or stored, so the index, `init` and the run read one plan file by one phase. `dir` is the folder the caller
+ * reads the plans from.
+ */
+function planPhaseAt(ctx: ProjectContext, dir: string, query: string): PlanPhase {
+  const found = findPhaseInternal(ctx, query);
+  return { dir, number: found?.phase_number ?? normalizePhaseName(query) } as PlanPhase;
+}
+
 /**
  * #3185 (epic #3180 Phase 3, ADR-3180 Decision 1 row "Phase enumeration"):
  * the SINGLE canonical owner of "which phase directories belong to the current
@@ -1694,6 +1712,7 @@ export = {
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,
+  planPhaseAt,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
   listMilestonePhaseDirs,

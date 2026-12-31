@@ -14,6 +14,8 @@ import io = require('./io.cjs');
 import runContext = require('./run-context.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: phase.cjs is an export= CommonJS module
 import phaseMod = require('./phase.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: phase-locator.cjs is an export= CommonJS module
+import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: plan-scan.cjs is an export= CommonJS module
 import planScan = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: plan-document.cjs is an export= CommonJS module
@@ -104,8 +106,8 @@ function recordDispatch(
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
-  // A plan without a unit or a SUMMARY name of its own, or with those of another open plan, is not dispatched.
-  const refusal = run.value.phaseDir === '' ? null : planScan.planNameRefusal(run.value.phaseDir, run.value.padded, fileOfPlan(plan));
+  // A plan without a unit or a SUMMARY name of its own, or one that shares them with another live plan, is not dispatched.
+  const refusal = run.value.phaseDir === '' ? null : planScan.planNameRefusal(run.value.phase, fileOfPlan(plan));
   if (refusal !== null) return fail(ERROR_REASON.INVALID_ARGUMENT, refusal);
   const unit = planUnit(run.value, plan);
   if (!unit.ok) return unit;
@@ -210,6 +212,8 @@ interface RunOfPlan {
   state: Record<string, unknown>;
   phaseDir: string;
   padded: string;
+  /** What the plan names are read with. Without a phase folder, the padded phase number stands for it. */
+  phase: ReturnType<typeof phaseLocator.planPhaseAt>;
 }
 
 /** The stored values of a run, its phase folder ('' when the phase has none) and its padded phase number. */
@@ -221,7 +225,8 @@ function runOf(ctx: ProjectContext, id: string): Result<RunOfPlan> {
   if (!phaseDir.ok) return phaseDir;
   const padded = runContext.runValue(ctx, id, 'phase_padded');
   if (!padded.ok) return padded;
-  return good({ values, state: state ?? {}, phaseDir: String(phaseDir.value), padded: String(padded.value) });
+  const phase = phaseLocator.planPhaseAt(ctx, String(phaseDir.value || padded.value), String(values['phase']));
+  return good({ values, state: state ?? {}, phaseDir: String(phaseDir.value), padded: String(padded.value), phase });
 }
 
 type PlanEntry = Record<string, unknown> & { id: string };
@@ -250,15 +255,16 @@ function summaryOf(phaseDir: string, plan: string): string | null {
 const fileOfPlan = (plan: string): string => (plan.startsWith('plans/') ? plan : `${plan}-PLAN.md`);
 /** The names of `plan`. A run without a phase folder has no plan files, and its phase number stands for the folder. */
 function namesOfPlan(run: RunOfPlan, plan: string) {
-  const all = run.phaseDir === '' ? [] : planScan.scanPhasePlans(run.phaseDir).allPlanFiles;
-  return planScan.planNames(run.phaseDir || run.padded, run.padded, fileOfPlan(plan), all);
+  const live = run.phaseDir === '' ? [] : planScan.scanPhasePlans(run.phaseDir).planFiles;
+  return planScan.planNames(run.phase, fileOfPlan(plan), live);
 }
 
 /** The unit that the commit scope of a plan is asked for. A plan without one is refused: it is not "no commits". */
 function planUnit(run: RunOfPlan, plan: string): Result<{ kind: 'plan'; planId: string }> {
   const { unit } = namesOfPlan(run, plan);
   return unit === null
-    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phaseDir || run.padded, run.padded, fileOfPlan(plan), []))
+    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phase, fileOfPlan(plan),
+      run.phaseDir === '' ? [] : planScan.scanPhasePlans(run.phaseDir).allPlanFiles))
     : good({ kind: 'plan', planId: unit });
 }
 
@@ -267,7 +273,7 @@ function sharedUnit(run: RunOfPlan, plan: string, unit: string): string {
   if (run.phaseDir === '') return '';
   const scan = planScan.scanPhasePlans(run.phaseDir);
   const others = planScan.scheduledPlanFiles(scan)
-    .map(planScan.planNameTable(run.phaseDir, run.padded, scan.allPlanFiles))
+    .map(planScan.planNameTable(run.phase, scan.planFiles))
     .filter((names) => names.id !== plan && names.unit !== null && planScan.sameUnit(names.unit, unit))
     .map((names) => planScan.printableName(names.id));
   return others.length === 0 ? ''
@@ -289,12 +295,13 @@ function planCompletion(ctx: ProjectContext, id: string, plan: string): Result<J
   const facts = { summary_exists: false, summary_is_new: false, commits_found: false };
   const unknown = (reason: string, message: string): Result<Judgement> =>
     good(judgement('advisory', false, { state: 'unknown', reason, message, ...facts }));
+  const unit = planUnit(run.value, plan);
+  // A plan file that no run can dispatch is refused by name: its missing dispatch record says nothing.
+  if (!unit.ok && run.value.phaseDir !== '' && fs.existsSync(path.join(run.value.phaseDir, fileOfPlan(plan)))) return unit;
   const dispatch = dispatchOf(run.value, plan);
   if (dispatch === undefined) return unknown('no-dispatch-record', `the run holds no dispatch of plan ${plan}`);
   const indexed = indexedPlan(ctx, run.value, plan);
   if (!('entry' in indexed)) return unknown(indexed.reason, indexed.message);
-
-  const unit = planUnit(run.value, plan);
   if (!unit.ok) return unit;
   const summary = summaryOf(run.value.phaseDir, plan);
   if (summary !== null) {
