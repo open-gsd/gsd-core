@@ -267,6 +267,40 @@ describe('a value that is text is not checked as a path', () => {
   });
 });
 
+describe('a text setting of the git section does not start with "-"', () => {
+  const reason = (name) => `A value of "${name}" must not start with "-".`;
+  const nested = (name, value) => ({ git: { [name.slice('git.'.length)]: value } });
+  const bothRefuse = (name, value, chosen = value) => {
+    for (const tokens of [
+      ['config-set', name, value],
+      ['config-new-project', JSON.stringify(nested(name, chosen))],
+      ['config-new-project', '--dry-run', JSON.stringify(nested(name, chosen))],
+      ['config-new-project', JSON.stringify({ [name]: chosen })],
+    ]) assert.equal(refused(tokens).reason, reason(name), JSON.stringify(tokens));
+  };
+
+  test('a value that starts with "-" is refused, also after blanks', () => {
+    for (const value of ['-x', '--name=value', ' -x', '\t-x']) bothRefuse('git.base_branch', value);
+    bothRefuse('git.phase_branch_template', '-x');
+  });
+
+  test('a string inside a JSON value is checked', () => {
+    bothRefuse('git.protected_branches', '["main","-x"]', ['main', '-x']);
+    bothRefuse('git.protected_branches', '["\\u0020-x"]', [' -x']);
+  });
+
+  test('other values, and settings of other sections, pass', () => {
+    for (const value of ['/release', 'main', 'gsd/{phase}', 'release-1', 'a -b']) {
+      accepted(['config-set', 'git.base_branch', value]);
+      accepted(['config-new-project', JSON.stringify(nested('git.base_branch', value))]);
+    }
+    accepted(['config-set', 'git.protected_branches', '["main","release-1"]']);
+    accepted(['config-new-project', JSON.stringify(nested('git.protected_branches', ['main', 'release-1']))]);
+    accepted(['config-set', 'response_language', '-x']);
+    accepted(['config-new-project', JSON.stringify({ response_language: '-x' })]);
+  });
+});
+
 describe('a refused command does not start', () => {
   const spellings = {
     'words': (words) => words,
