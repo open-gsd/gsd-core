@@ -382,36 +382,78 @@ describe('#7879: the plans of a phase inside a milestone', () => {
 describe('#7879: the SUMMARY files of a plan with a three-part id', () => {
   const { extractCanonicalPlanId, findUnsummarizedPlans } = coreUtils;
 
-  test('a two-part id is read as before, and a three-part id keeps its plan number', () => {
-    for (const [name, id] of [
-      ['68-01-PLAN.md', '68-01'], ['68-01-scaffolding-PLAN.md', '68-01'], ['14-06-2026-photos-PLAN.md', '14-06'],
-      ['03-01-24-hour-cache-PLAN.md', '03-01'], ['10-01A-auth-setup-PLAN.md', '10-01A'], ['3A-01-PLAN.md', '3A-01'],
-      ['02.1-01-setup-PLAN.md', '02.1-01'], ['46-6-rs-PLAN.md', '46-6-rs'], ['PRJ-03-02-setup-PLAN.md', '03-02'],
-      ['05-100-PLAN.md', '05-100'],
-      ['02-01-02-PLAN.md', '02-01-02'], ['02-01-02-setup-PLAN.md', '02-01-02'], ['02-01-12-PLAN.md', '02-01-12'],
-      ['02-01-02A-PLAN.md', '02-01-02A'], ['PRJ-02-01-03-api-PLAN.md', '02-01-03'],
-    ]) assert.equal(extractCanonicalPlanId(name), id, name);
+  // [file, the id that the release reads]
+  const TWO_PART = [
+    ['68-01-PLAN.md', '68-01'], ['68-01-scaffolding-PLAN.md', '68-01'], ['68-01-02-refactor-PLAN.md', '68-01'],
+    ['68-01-24-PLAN.md', '68-01'], ['14-06-2026-photos-PLAN.md', '14-06'], ['03-01-24-hour-cache-PLAN.md', '03-01'],
+    ['10-01A-auth-setup-PLAN.md', '10-01A'], ['3A-01-02-x-PLAN.md', '3A-01'], ['03A-01-setup-PLAN.md', '03A-01'],
+    ['05.1-01-02-y-PLAN.md', '05.1-01'], ['AUTH-1-01-02-setup-PLAN.md', '01-02'], ['PRJ-03-02-setup-PLAN.md', '03-02'],
+    ['05-01-02-x-PLAN.md', '05-01'], ['05-10-PLAN.md', '05-10'], ['05-100-PLAN.md', '05-100'], ['46-6-rs-PLAN.md', '46-6-rs'],
+  ];
+  // The folder of a phase that is not inside a milestone, for each of these files.
+  const FOLDER_OF = {
+    68: '68-x', 14: '14-x', '03': '03-x', 10: '10-x', '3A': '3A-x', '03A': '03A-x', '05.1': '05.1-x', AUTH: 'AUTH-1-x',
+    PRJ: 'PRJ-03-x', '05': '05-x', 46: '46-x',
+  };
+
+  test('in the folder of a two-part phase, and without a folder, each file reads as in the release', () => {
+    for (const [name, id] of TWO_PART) {
+      const folder = FOLDER_OF[name.split('-')[0]];
+      assert.equal(extractCanonicalPlanId(name, folder), id, `${folder} ${name}`);
+      assert.equal(extractCanonicalPlanId(name, null), id, name);
+    }
+    // A bracket folder names the milestone before the phase, and its plan files do not.
+    assert.equal(extractCanonicalPlanId('05-01-02-x-PLAN.md', 'PRJ.02-05-login'), '05-01');
+    assert.equal(extractCanonicalPlanId('02-01-02-PLAN.md', null), '02-01');
+  });
+
+  test('in the folder of a phase inside a milestone, the id keeps the plan number', () => {
+    for (const [folder, name, id] of [
+      ['02-01-x', '02-01-02-PLAN.md', '02-01-02'], ['02-01-x', '02-01-02-setup-PLAN.md', '02-01-02'],
+      ['02-01-x', '02-01-12-api-PLAN.md', '02-01-12'], ['02-01-x', '02-01-24-hour-PLAN.md', '02-01-24'],
+      ['02-01-x', '02-01-02A-PLAN.md', '02-01-02A'], ['02-01-x', '02-01-2-setup-PLAN.md', '02-01-2'],
+      ['02-01-x', '2-01-02-PLAN.md', '2-01-02'], ['2-01-x', '02-01-02-PLAN.md', '02-01-02'],
+      ['PRJ-02-01-x', 'PRJ-02-01-03-api-PLAN.md', '02-01-03'], ['PRJ-02-01-x', '02-01-03-PLAN.md', '02-01-03'],
+      ['/a/b/02-01-x', '02-01-02-SUMMARY.md', '02-01-02'],
+      // A file of the folder that does not start with its phase reads as in the release.
+      ['02-01-x', '02-PLAN.md', '02'], ['02-01-x', '02-01-PLAN.md', '02-01'], ['05-10-tests', '05-01-02-x-PLAN.md', '05-01'],
+    ]) assert.equal(extractCanonicalPlanId(name, folder), id, `${folder} ${name}`);
   });
 
   test('02-01-02-SUMMARY.md finishes the plan 02-01-02 with a slug, and 02-01-SUMMARY.md finishes no plan', () => {
     const plans = ['02-01-02-setup-PLAN.md', '02-01-03-api-PLAN.md'];
-    assert.deepStrictEqual(findUnsummarizedPlans(plans, ['02-01-02-SUMMARY.md']), [plans[1]]);
-    assert.deepStrictEqual(findUnsummarizedPlans(plans, ['02-01-SUMMARY.md']), plans);
+    assert.deepStrictEqual(findUnsummarizedPlans(plans, ['02-01-02-SUMMARY.md'], '02-01-x'), [plans[1]]);
+    assert.deepStrictEqual(findUnsummarizedPlans(plans, ['02-01-SUMMARY.md'], '02-01-x'), plans);
   });
 
-  test('one SUMMARY never finishes two plans with different numbers', () => {
-    // A plan number of 10 or more with a slug reads as before: `03-01-24-hour-cache` is the plan 03-01.
-    const planFile = fc.oneof(
-      fc.tuple(fc.integer({ min: 1, max: 9 }), fc.constantFrom('', '-a', '-setup', '-2024', '-24-hour'))
-        .map(([number, slug]) => `02-01-0${number}${slug}-PLAN.md`),
-      fc.integer({ min: 10, max: 99 }).map((number) => `02-01-${number}-PLAN.md`));
-    fc.assert(fc.property(fc.uniqueArray(planFile, { minLength: 2, maxLength: 4, selector: (file) => file.split(/-(?=PLAN)|\./)[0].slice(0, 8) }),
-      (plans) => {
-        const summaries = ['02-01-SUMMARY.md', ...plans.flatMap((plan) => [plan.replace('-PLAN', '-SUMMARY'), `${plan.slice(0, 8)}-SUMMARY.md`])];
+  test('no file reads as a plan of another phase, and one SUMMARY never finishes two plans', () => {
+    /** [folder, the phase as its plan files write it, whether the phase is inside a milestone] */
+    const PHASE_FOLDERS = [
+      ['02-01-x', '02-01', true], ['2-01-x', '2-01', true], ['PRJ-02-01-x', '02-01', true], ['03A-01-x', '03A-01', true],
+      ['68-x', '68', false], ['03A-x', '03A', false], ['05.1-x', '05.1', false], ['AUTH-1-x', 'AUTH-1', false],
+    ];
+    const plan = fc.tuple(fc.integer({ min: 1, max: 99 }), fc.constantFrom('', '-a', '-setup', '-2024', '-24-hour', '-02-refactor'));
+    fc.assert(fc.property(fc.constantFrom(...PHASE_FOLDERS), fc.uniqueArray(plan, { minLength: 2, maxLength: 4, selector: ([n]) => n }),
+      ([folder, phase, inMilestone], drawn) => {
+        const numbers = drawn.map(([n]) => String(n).padStart(2, '0'));
+        const plans = drawn.map(([, slug], i) => `${phase}-${numbers[i]}${slug}-PLAN.md`);
+        for (const [i, name] of plans.entries()) {
+          assert.equal(extractCanonicalPlanId(name, folder),
+            inMilestone ? `${phase}-${numbers[i]}` : extractCanonicalPlanId(name, null), `${folder} ${name}`);
+        }
+        const summaries = [`${phase}-SUMMARY.md`,
+          ...plans.flatMap((name, i) => [name.replace('-PLAN', '-SUMMARY'), `${phase}-${numbers[i]}-SUMMARY.md`])];
         for (const summary of summaries) {
-          assert.ok(plans.length - findUnsummarizedPlans(plans, [summary]).length <= 1, `${summary} beside ${plans.join(', ')}`);
+          assert.ok(plans.length - findUnsummarizedPlans(plans, [summary], folder).length <= 1,
+            `${summary} beside ${plans.join(', ')} in ${folder}`);
         }
       }));
+  });
+
+  test('phase 68 reads a finished plan with a number as its second word as finished', (t) => {
+    const p = started(t, ['68-01-24-PLAN.md', '68-02-02-refactor-PLAN.md'], '68-x');
+    writeFiles(p.phaseDir, ['68-01-SUMMARY.md', '68-02-SUMMARY.md'], '# Summary\n');
+    assert.deepStrictEqual(indexed(p, '68').map((plan) => plan.has_summary), [true, true]);
   });
 });
 
