@@ -1790,8 +1790,10 @@ function cmdInitQuick(
   // #7888: refused here, before a folder or a record holds a name that a later call cannot use.
   if (quickBranchName !== null && (isUnsafeFolderName(quickBranchName) || !isWorkBranchName(ctx, quickBranchName))) {
     error(
-      `git.quick_branch_template gives ${JSON.stringify(quickBranchName)}, which is not a usable branch name. `
-      + 'Change git.quick_branch_template.',
+      settled
+        ? `this run records the branch name ${JSON.stringify(quickBranchName)}, which is not a usable branch name. Start a new run.`
+        : `git.quick_branch_template gives ${JSON.stringify(quickBranchName)}, which is not a usable branch name. `
+          + 'Change git.quick_branch_template.',
       ERROR_REASON.USAGE,
     );
   }
