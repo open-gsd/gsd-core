@@ -282,9 +282,10 @@ test('shard 1\'s aux-suite cost is reserved out of the unit-test packer (#4070)'
   //   reserve 69:  1,034 / 1,162 / 1,014
   //   reserve 80:  1,007 / 1,115 /   993
   //   reserve 90:    983 / 1,146 / 1,013
-  // 80 gives the lowest slowest shard of all reserves from 0 to 200: 4% below
-  // 69 (a smaller gain than 3% would have kept 69). These are calculated
-  // values, not a measured six-shard run.
+  // The reserves from about 50 to 100 are equal within the noise of the model:
+  // the slowest shard is 1,158 s at 78, 1,115 s at 80 and 1,146 s at 82, and one
+  // new or repriced file moves such a low point. 80 is one of these reserves.
+  // These are calculated values, not a measured six-shard run.
   const EXPECTED_RESERVE = '1:80';
 
   await t.test('the unit-test step reserves shard 1\'s aux-suite cost for the full-scope lane', () => {

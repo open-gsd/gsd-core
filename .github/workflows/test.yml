@@ -562,8 +562,8 @@ jobs:
           # #7299 re-verified 69 for the four-way shape on the table of that time
           # (aux re-measured ~279-307s; a formula-sized ~136-150 would
           # over-reserve shard 1 and RAISE the predicted pole — same comment).
-          # #8081 sets 80 for six shards: in the model it gives the lowest slowest
-          # shard, 4% below the value with 69.
+          # #8081 sets 80 for six shards. In the model, the reserves from about 50
+          # to 100 are equal within the noise, and 80 is one of them.
           RUN_TESTS_SHARD_RESERVE: ${{ matrix.scope == 'full' && '1:80' || '' }}
           # Real per-file CI durations (c8-instrumented, GitHub runner), the
           # same export the conformance lanes use (#5071), to calibrate
