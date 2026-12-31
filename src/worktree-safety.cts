@@ -4172,6 +4172,8 @@ interface WorkerRecord {
   exitCode: number | null;
   note: string;
   completedAt: string | null;
+  /** #7879: the commit scope of the plan, for a session that did not dispatch it. Older records have none. */
+  unit?: string;
   /** #6303 (ADR-3711 D8): the foreign runtime this worker was spawned on; absent on a host-runtime worker. */
   executorRuntime?: string;
 }
@@ -4226,8 +4228,15 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
   const summaryPath = flag('summary-path');
   const logFile = flag('log-file');
   const executorRuntime = flag('executor-runtime');
+  const unit = flag('unit');
   if (!worktreePath || !pidText || !plan || !summaryPath) {
-    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--log-file <path>] [--executor-runtime <runtime>]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--unit <unit>] [--log-file <path>] [--executor-runtime <runtime>]\n');
+    process.exitCode = 2;
+    return;
+  }
+  // #7879: a unit goes into shell commands of a later session, and a placeholder that nobody filled in is none.
+  if (unit && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(unit)) {
+    writeErr(`[gsd] worktree.worker-record: invalid --unit: ${JSON.stringify(unit)}\n`);
     process.exitCode = 2;
     return;
   }
@@ -4268,6 +4277,7 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
     exitCode: null,
     note: '',
     completedAt: null,
+    ...(unit ? { unit } : {}),
     ...(executorRuntime ? { executorRuntime } : {}),
   };
   try {
@@ -4295,6 +4305,7 @@ function workerStatusView(
     agentId: record.agentId,
     pid: record.pid,
     plan: record.plan,
+    ...(record.unit ? { unit: record.unit } : {}),
     worktreePath: record.worktreePath,
     summaryPath: record.summaryPath,
     logFile: record.logFile,

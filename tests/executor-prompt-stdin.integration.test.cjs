@@ -229,7 +229,7 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const content = readFileNormalized(DISPATCH_STEP_PATH);
     const fill = (text) => text
       .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
-      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '')
+      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '').replaceAll('{unit}', '07-03')
       .replaceAll('{run}', runIn(project, '07'));
     const completeBlock = fill(extractFencedBashBlockContaining(content, 'gsd_run query worktree.worker-complete'));
     const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));

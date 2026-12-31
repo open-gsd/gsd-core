@@ -628,6 +628,7 @@ export = {
   timeAgo,
   extractCanonicalPlanId,
   countMatchedSummaries,
+  summaryCandidates,
   findUnsummarizedPlans,
   findOrphanSummaries,
   summaryPairsWithAnyPlan,

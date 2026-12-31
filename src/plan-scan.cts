@@ -11,10 +11,10 @@ import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from
 import { basename, join } from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { countMatchedSummaries, findUnsummarizedPlans } = coreUtils;
+const { countMatchedSummaries } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the token of a phase folder has one owner
 import phaseIdMod = require('./phase-id.cjs');
-const { extractPhaseToken, normalizePhaseName, stripProjectCodePrefix } = phaseIdMod;
+const { normalizePhaseName, stripProjectCodePrefix } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: the id rule of a plan has one owner
 import planDocumentMod = require('./plan-document.cjs');
 const { planIdFromFile } = planDocumentMod;
@@ -305,10 +305,14 @@ interface PlanNames {
   file: string;
 }
 
-/** A plan number: digits, one optional letter, optional `.n` parts. */
-const PLAN_NUMBER = String.raw`\d+[A-Za-z]?(?:\.\d+)*`;
-const LEADING_NUMBER_RE = new RegExp(`^${PLAN_NUMBER}(?=-|$)`);
-const NESTED_NUMBER_RE = new RegExp(`(?:^|-)PLAN-(${PLAN_NUMBER})(?=-|$)`, 'gi');
+/** A plan number is written as a phase number token is; `-`, `_` or a `.` without a digit after it ends it. */
+const PLAN_NUMBER = phaseIdMod.CASE_FLEXIBLE_PHASE_NUMBER_TOKEN_SOURCE;
+const NUMBER_END = String.raw`(?=[-_]|\.(?!\d)|$)`;
+const LEADING_NUMBER_RE = new RegExp(`^${PLAN_NUMBER}${NUMBER_END}`);
+const NESTED_NUMBER_RE = new RegExp(`(?:^|-)PLAN-(${PLAN_NUMBER})${NUMBER_END}`, 'gi');
+
+/** A number above this is no plan number that a proposed name counts on from. */
+const MAX_PLAN_NUMBER = 9999;
 
 /** A phase, a unit or a part of a file name as two of them are compared: no zeros before a number, one case. */
 const comparable = (name: string): string => name.replace(/(^|-)0+(?=\d)/g, '$1').toUpperCase();
@@ -317,15 +321,20 @@ const comparable = (name: string): string => name.replace(/(^|-)0+(?=\d)/g, '$1'
 const sameUnit = (a: string, b: string): boolean => comparable(a) === comparable(b);
 
 /**
- * The phase of a phase folder. `custom` is the folder's id when it has a prefix, which every unit of the phase keeps.
- * `forms` are the ways a file name can write the phase, the longest first.
+ * The phase `phase`, as the run resolved it, in the folder `phaseDir`. The folder gives only its prefix: a number word
+ * of its slug (`05-10-tests`) is no part of the phase. `custom` is the phase with that prefix, which every unit of the
+ * phase keeps. `forms` are the ways a file name can write the phase, the longest first.
  */
-function phaseOfFolder(phaseDir: string): { custom: string | null; padded: string; forms: string[] } {
-  const token = extractPhaseToken(basename(phaseDir));
-  const bare = stripProjectCodePrefix(token);
-  const padded = normalizePhaseName(token);
+function phaseOfFolder(phaseDir: string, phase: string): { custom: string | null; padded: string; forms: string[] } {
+  const bare = stripProjectCodePrefix(phase);
+  const folder = basename(phaseDir);
+  const stripped = stripProjectCodePrefix(folder);
+  const prefix = folder.slice(0, folder.length - stripped.length);
+  const custom = prefix === '' ? null : prefix + stripped.split('-').slice(0, bare.split('-').length).join('-');
+  const padded = normalizePhaseName(phase);
   const groups = (form: string): number => form.split('-').length;
-  return { custom: bare === token ? null : token, padded, forms: [token, bare, padded].sort((a, b) => groups(b) - groups(a)) };
+  const forms = [...new Set([custom ?? bare, bare, padded])].sort((a, b) => groups(b) - groups(a));
+  return { custom, padded, forms };
 }
 
 /**
@@ -353,8 +362,8 @@ function flatNumber(stem: string, forms: readonly string[]): { number: string; p
  * The commit unit `<phase>-<number>` of a plan file in the folder `phaseDir`, or null without a plan number. A unit
  * goes into shell commands and the phase folder is repository content, so a unit outside `PLAN_ID_RE` is none.
  */
-function planUnitOf(phaseDir: string, planFile: string): string | null {
-  const { custom, padded, forms } = phaseOfFolder(phaseDir);
+function planUnitOf(phaseDir: string, phase: string, planFile: string): string | null {
+  const { custom, padded, forms } = phaseOfFolder(phaseDir, phase);
   let unit: string | null = null;
   if (planFile.startsWith('plans/')) {
     const number = [...planFile.slice('plans/'.length).replace(/\.md$/i, '').matchAll(NESTED_NUMBER_RE)].pop()?.[1];
@@ -366,21 +375,36 @@ function planUnitOf(phaseDir: string, planFile: string): string | null {
   return unit !== null && PLAN_ID_RE.test(unit) ? unit : null;
 }
 
+/** The SUMMARY names that `findUnsummarizedPlans` pairs with each plan of a phase, worked out once for each plan. */
+function summaryPairing(plans: readonly string[]): {
+  of: (planFile: string) => ReadonlySet<string>;
+  only: (planFile: string, summary: string) => boolean;
+} {
+  const own = new Map<string, Set<string>>();
+  const owners = new Map<string, number>();
+  for (const plan of new Set(plans)) {
+    const candidates = new Set(coreUtils.summaryCandidates(plan));
+    own.set(plan, candidates);
+    for (const candidate of candidates) owners.set(candidate, (owners.get(candidate) ?? 0) + 1);
+  }
+  const of = (planFile: string): ReadonlySet<string> => own.get(planFile) ?? new Set(coreUtils.summaryCandidates(planFile));
+  return {
+    of,
+    only: (planFile, summary) => of(planFile).has(summary) && (owners.get(summary) ?? 0) === (own.has(planFile) ? 1 : 0),
+  };
+}
+
 /**
  * The SUMMARY file of a plan: the first of `<unit>-SUMMARY.md` and the plan's own name with SUMMARY for PLAN that the
- * scan reads as a summary and that `findUnsummarizedPlans` pairs with this plan and no other one of `plans`.
+ * scan reads as a summary and that the index pairs with this plan and no other one.
  */
-function summaryNameOf(unit: string, planFile: string, plans: readonly string[]): string | null {
+function summaryNameOf(unit: string, planFile: string, pairing: ReturnType<typeof summaryPairing>): string | null {
   const nested = planFile.startsWith('plans/');
   const folder = nested ? 'plans/' : '';
   const name = planFile.slice(folder.length);
   const own = nested ? name.replace(/PLAN(?=-\d)(?!.*PLAN-\d)/i, 'SUMMARY') : name.replace(/-PLAN\.md$/i, '-SUMMARY.md');
-  const all = plans.includes(planFile) ? [...plans] : [...plans, planFile];
-  const found = [`${unit}-SUMMARY.md`, own].find((candidate) => {
-    if (nested ? !isNestedSummaryFile(candidate) : !isRootSummaryFile(candidate)) return false;
-    const unpaired = findUnsummarizedPlans(all, [folder + candidate]);
-    return unpaired.length === all.length - 1 && !unpaired.includes(planFile);
-  });
+  const found = [`${unit}-SUMMARY.md`, own].find((candidate) =>
+    (nested ? isNestedSummaryFile(candidate) : isRootSummaryFile(candidate)) && pairing.only(planFile, folder + candidate));
   return found === undefined ? null : folder + found;
 }
 
@@ -388,80 +412,133 @@ function summaryNameOf(unit: string, planFile: string, plans: readonly string[])
 const planFilePart = (id: string): string => id.replace(/\//g, '+');
 
 /**
- * #7879: the names of one plan of the phase in the folder `phaseDir`, from its file as the scan lists it and all plan
- * files of the phase. Every place that needs one of them takes it from here:
+ * #7879: the names of the plans of the phase `phase`, as the run resolved it, in the folder `phaseDir`, from all plan
+ * files as the scan lists them. Every place that needs one of these names takes it from here:
  * - `id`: as the plan index gives it.
  * - `unit`: the commit scope `<phase>-<NN>`, or null when the file name holds no plan number.
  * - `summary`: the SUMMARY file, relative to the phase folder, that the index pairs with this plan alone, or null.
  * - `file`: a file name part that differs for each id.
  */
-function planNames(phaseDir: string, planFile: string, plans: readonly string[]): PlanNames {
-  const id = planIdFromFile(planFile);
-  const unit = planUnitOf(phaseDir, planFile);
-  return { id, unit, summary: unit === null ? null : summaryNameOf(unit, planFile, plans), file: planFilePart(id) };
+function planNameTable(phaseDir: string, phase: string, plans: readonly string[]): (planFile: string) => PlanNames {
+  const pairing = summaryPairing(plans);
+  return (planFile) => {
+    const id = planIdFromFile(planFile);
+    const unit = planUnitOf(phaseDir, phase, planFile);
+    return { id, unit, summary: unit === null ? null : summaryNameOf(unit, planFile, pairing), file: planFilePart(id) };
+  };
 }
 
+/** `planNameTable` for one plan file. */
+const planNames = (phaseDir: string, phase: string, planFile: string, plans: readonly string[]): PlanNames =>
+  planNameTable(phaseDir, phase, plans)(planFile);
+
 /** A plan file name of the phase with a number above that of each plan file of `plans`. */
-function freePlanName(phaseDir: string, plans: readonly string[]): string {
+function freePlanName(phaseDir: string, phase: string, plans: readonly string[]): string {
   const numbers = plans.map((file) => {
-    const unit = planUnitOf(phaseDir, file);
-    return unit === null ? 0 : Number.parseInt(unit.slice(unit.lastIndexOf('-') + 1), 10);
+    const unit = planUnitOf(phaseDir, phase, file);
+    const number = unit === null ? 0 : Number.parseInt(unit.slice(unit.lastIndexOf('-') + 1), 10);
+    return number > MAX_PLAN_NUMBER ? 0 : number;
   });
-  const { custom, padded } = phaseOfFolder(phaseDir);
+  const { custom, padded } = phaseOfFolder(phaseDir, phase);
   return printableName(`${custom ?? padded}-${String(Math.max(0, ...numbers) + 1).padStart(2, '0')}-PLAN.md`);
 }
 
-/** Why a plan file without a plan number is not run: its commits and its SUMMARY cannot be found. */
-const noPlanNumber = (phaseDir: string, planFile: string, plans: readonly string[]): string =>
-  `The plan file "${printableName(planFile)}" has no plan number, so its commits and its SUMMARY cannot be found. `
-  + `Rename it to "${freePlanName(phaseDir, plans)}".`;
+/** A rename changes the plan id, which other plans name. */
+const CHANGE_DEPENDS_ON = 'Change each `depends_on` that names the old id.';
 
-/** Why the plan `planFile` cannot run beside the open plans `open` of the phase, or null. */
-function planClash(phaseDir: string, planFile: string, open: readonly string[], plans: readonly string[]): string | null {
-  const names = planNames(phaseDir, planFile, plans);
-  if (names.unit === null) return noPlanNumber(phaseDir, planFile, plans);
-  const unit = comparable(names.unit);
-  const summary = names.summary?.toLowerCase();
-  const twin = open.find((other) => {
-    if (other === planFile) return false;
-    const theirs = planNames(phaseDir, other, plans);
-    return (theirs.unit !== null && comparable(theirs.unit) === unit)
-      || (summary !== undefined && theirs.summary?.toLowerCase() === summary);
-  });
-  if (twin !== undefined) {
-    return `The plan files "${printableName(planFile)}" and "${printableName(twin)}" have the same commit unit `
-      + `${printableName(names.unit)}, so one commit or one SUMMARY counts for both. Rename one of them to `
-      + `"${freePlanName(phaseDir, plans)}".`;
-  }
-  if (names.summary !== null) return null;
-  return `The plan file "${printableName(planFile)}" has no SUMMARY name of its own, so its SUMMARY cannot be told from `
-    + `that of another plan. Rename it to "${freePlanName(phaseDir, plans)}".`;
-}
+/** Why a plan file without a plan number is not run: its commits and its SUMMARY cannot be found. */
+const noPlanNumber = (phaseDir: string, phase: string, planFile: string, plans: readonly string[]): string =>
+  `The plan file "${printableName(planFile)}" has no plan number, so its commits and its SUMMARY cannot be found. `
+  + `Rename it to "${freePlanName(phaseDir, phase, plans)}". ${CHANGE_DEPENDS_ON}`;
+
+/** Commits carry the unit, which a new plan number changes, so work done under the old one is looked for first. */
+const checkBeforeRename = (unit: string): string =>
+  `Before you rename, check the commits of "${printableName(unit)}": they do not count for the new name. ${CHANGE_DEPENDS_ON}`;
 
 /**
  * #7879: a workflow puts the id and the file name of a plan into shell commands. Why one of the open plans of the phase
- * in `phaseDir` is refused, or null. With `plan`, only that plan file is judged. A nested `plans/` entry is read by its
- * file name. A bare `PLAN.md` has no id at all.
+ * `phase` in `phaseDir` is refused, or null. With `plan`, only that plan file is judged. A nested `plans/` entry is read
+ * by its file name. A bare `PLAN.md` has no id at all. A finished plan counts beside an open one: its commits and its
+ * SUMMARY would count for the open one too, so the open one is renamed.
  */
-function planNameRefusal(phaseDir: string, plan?: string): string | null {
+function planNameRefusal(phaseDir: string, phase: string, plan?: string): string | null {
   const scan = scanPhasePlans(phaseDir);
   const incomplete = new Set(planCompletion(phaseDir, scan.planFiles, scan.summaryFiles).incompletePlans);
   const open = scheduledPlanFiles(scan).filter((file) => incomplete.has(file));
   const judged = plan === undefined ? open : [plan];
   if (judged.includes('PLAN.md')) {
     return `The plan file "PLAN.md" has no plan id, so a run cannot name the plan. Rename it to `
-      + `"${freePlanName(phaseDir, scan.allPlanFiles)}", and its SUMMARY with it.`;
+      + `"${freePlanName(phaseDir, phase, scan.allPlanFiles)}", and its SUMMARY with it. ${CHANGE_DEPENDS_ON}`;
   }
   const odd = judged.find((file) => !PLAN_ID_RE.test(file.replace(/^plans\//, '')));
   if (odd !== undefined) {
     return `The plan file "${printableName(odd)}" has a name that a plan id cannot take. Rename it: a letter or a digit first, `
       + 'then letters, digits, ".", "_" and "-".';
   }
+  const namesOf = planNameTable(phaseDir, phase, scan.allPlanFiles);
+  const names = new Map([...new Set([...scheduledPlanFiles(scan), ...judged])].map((file) => [file, namesOf(file)]));
+  // Each unit and each SUMMARY name with the plan files that have it, so that no plan is compared with each other one.
+  const byUnit = new Map<string, string[]>();
+  const bySummary = new Map<string, string[]>();
+  const add = (map: Map<string, string[]>, key: string, file: string): void => {
+    const files = map.get(key);
+    if (files === undefined) map.set(key, [file]);
+    else files.push(file);
+  };
+  for (const [file, { unit, summary }] of names) {
+    if (unit !== null) add(byUnit, comparable(unit), file);
+    if (summary !== null) add(bySummary, summary.toLowerCase(), file);
+  }
+  const isOpen = new Set(open);
   for (const file of judged) {
-    const refusal = planClash(phaseDir, file, open, scan.allPlanFiles);
-    if (refusal !== null) return refusal;
+    const { unit, summary } = names.get(file) as PlanNames;
+    if (unit === null) return noPlanNumber(phaseDir, phase, file, scan.allPlanFiles);
+    const twins = [...byUnit.get(comparable(unit)) ?? [], ...summary === null ? [] : bySummary.get(summary.toLowerCase()) ?? []]
+      .filter((other) => other !== file);
+    const openTwin = twins.find((other) => isOpen.has(other));
+    // Two finished plans stay as they are.
+    const twin = openTwin ?? (isOpen.has(file) ? twins[0] : undefined);
+    if (twin !== undefined) {
+      const rename = isOpen.has(file) && openTwin !== undefined
+        ? 'Rename one of them' : `Rename the open plan "${printableName(isOpen.has(file) ? file : twin)}"`;
+      return `The plan files "${printableName(file)}" and "${printableName(twin)}" have the same commit unit `
+        + `${printableName(unit)}, so one commit or one SUMMARY counts for both. ${rename} to `
+        + `"${freePlanName(phaseDir, phase, scan.allPlanFiles)}". ${checkBeforeRename(unit)}`;
+    }
+    if (summary === null) {
+      return `The plan file "${printableName(file)}" has no SUMMARY name of its own, so its SUMMARY cannot be told from `
+        + `that of another plan. Rename it to "${freePlanName(phaseDir, phase, scan.allPlanFiles)}". ${checkBeforeRename(unit)}`;
+    }
   }
   return null;
+}
+
+/**
+ * #7879: the index pairs one `<phase>-<NN>-SUMMARY.md` with each plan of that number, so a plan added after the SUMMARY
+ * reads as done and never runs. One message for each SUMMARY of the phase in `phaseDir` that counts for more than one
+ * plan file, of which one has no SUMMARY of its own.
+ */
+function sharedSummaryWarnings(phaseDir: string): string[] {
+  const scan = scanPhasePlans(phaseDir);
+  const done = planCompletion(phaseDir, scan.planFiles, scan.summaryFiles).completionSummaries;
+  const present = new Set(done);
+  const pairing = summaryPairing(scan.planFiles);
+  const counted = new Map<string, string[]>();
+  const hasOwn = new Set<string>();
+  for (const plan of scan.planFiles) {
+    for (const summary of pairing.of(plan)) {
+      if (!present.has(summary)) continue;
+      counted.set(summary, [...counted.get(summary) ?? [], plan]);
+      if (pairing.only(plan, summary)) hasOwn.add(plan);
+    }
+  }
+  return done.flatMap((summary) => {
+    const plans = counted.get(summary) ?? [];
+    if (plans.length < 2 || plans.every((plan) => hasOwn.has(plan))) return [];
+    return [`The SUMMARY "${printableName(summary)}" counts for the plan files `
+      + `${plans.map((plan) => `"${printableName(plan)}"`).join(' and ')}, so a plan that did not run can read as done. `
+      + 'Give the plan that did not run a new plan number.'];
+  });
 }
 
 /**
@@ -480,8 +557,8 @@ function planCompletion(
   for (const file of summaryFiles) {
     (isSummaryFileBlocked(join(phaseDir, file)) ? blockedSummaries : completionSummaries).push(file);
   }
-  const incompletePlans = findUnsummarizedPlans(planFiles, completionSummaries);
-  const withoutSummary = new Set(findUnsummarizedPlans(incompletePlans, blockedSummaries));
+  const incompletePlans = coreUtils.findUnsummarizedPlans(planFiles, completionSummaries);
+  const withoutSummary = new Set(coreUtils.findUnsummarizedPlans(incompletePlans, blockedSummaries));
   const blockedPlans = incompletePlans.filter((plan) => !withoutSummary.has(plan));
   return { completionSummaries, incompletePlans, blockedPlans };
 }
@@ -523,11 +600,12 @@ export = Object.assign(scanPhasePlans, {
   unlistablePlansAdvice,
   scheduledPlanFiles,
   planNames,
+  planNameTable,
   planFilePart,
   sameUnit,
   noPlanNumber,
-  planClash,
   planNameRefusal,
+  sharedSummaryWarnings,
   isRunPlanId,
   scanPhasePlans,
   isRootPlanFile,

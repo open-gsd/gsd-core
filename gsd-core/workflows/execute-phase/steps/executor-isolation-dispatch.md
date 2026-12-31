@@ -172,6 +172,9 @@ SUMMARY_PATH=$(jq -r '.summaryPath // empty | gsub("\\\\"; "/")' <<<"$WORKER")
 DISPATCH_TS=$(jq -r '.startedAt // empty' <<<"$WORKER")
 TS_SHAPE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})$'
 [[ $DISPATCH_TS =~ $TS_SHAPE ]] || DISPATCH_TS=""
+# The commit scope that the dispatch recorded. A record of an older version has none.
+UNIT=$(jq -r '.unit // empty' <<<"$WORKER")
+[ -n "$UNIT" ] || UNIT="{phase_number}-{plan_padded}"
 # A folder that lost its .git entry answers for the repository around it, with that repository's branch.
 WT_REAL=$(cd -- "${WT_PATH:-/nonexistent}" 2>/dev/null && pwd -P) || WT_REAL=""
 HOLDER=$(cd -- "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null && pwd -P) || HOLDER=""
@@ -197,7 +200,7 @@ if [ -n "$EXPECTED_BRANCH" ] && [ -n "$DISPATCH_TS" ] && [ -n "$SUMMARY_PATH" ];
     SUMMARY_STATUS=$(jq -r 'if .error == null then (.status | tostring | ascii_downcase) elif .error == "Field not found" then "none" else "unreadable" end' <<<"$SUMMARY_JSON")
     if grep -qE '^##[[:space:]]+Self-Check:[[:space:]]*FAILED' "$SUMMARY_FILE"; then SUMMARY_STATUS="failed"; fi
   fi
-  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{unit}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw --run {run}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
+  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "$UNIT" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw --run {run}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
   if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMIT_COUNT=$(jq -r '.commits | length' <<<"$COMMITS_SCOPE"); fi
 fi
 VERDICT="preserve"
@@ -460,7 +463,7 @@ WORKER_LOG="${WT_PATH}.worker.log"
 gsd_run query worktree.worker-record \
   --path "$WT_PATH" \
   --pid "$WORKER_PID" \
-  --plan "{plan_number}" \
+  --plan "{plan_number}" --unit "{unit}" \
   --summary-path "@run:phase_dir/{summary_file}" \
   --log-file "$WORKER_LOG" --run {run} || {
     echo "FATAL: worker launch not recorded for plan {plan_number} — either a running record already exists for this worktree (a resumed session dispatched it: reconcile that worker per completion-reconciliation.md, never spawn a second one) or the record write failed (surface the error output)." >&2

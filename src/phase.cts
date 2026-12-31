@@ -1200,7 +1200,7 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
   const unsummarizedPlanFiles = new Set(incompletePlans);
   // #7879: a run hands each open plan out for dispatch, so their names are checked. Each other reader takes them as given.
-  const refusedName = dispatch ? planScanMod.planNameRefusal(phaseDir) : null;
+  const refusedName = dispatch ? planScanMod.planNameRefusal(phaseDir, normalized) : null;
   if (refusedName !== null) error(refusedName, ERROR_REASON.INVALID_ARGUMENT);
   // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
   const completion = phaseScan.scope !== SCOPE.COMPLETE
@@ -1327,7 +1327,8 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   const resolvedDepsByPlan = new Map(haltNodes.map((n) => [n.id, n.resolvedDependsOn]));
   const readyPlans: string[] = [];
   let hasCheckpoints = false;
-  const warnings: string[] = [];
+  // #7879: a run reports a SUMMARY that counts for a plan which may not have run.
+  const warnings: string[] = dispatch ? planScanMod.sharedSummaryWarnings(phaseDir) : [];
 
   // #3427 / ADR-3473 §8.5: name every dropped depends_on edge (plan AND
   // token) rather than letting it silently collapse the plan to a DAG root.

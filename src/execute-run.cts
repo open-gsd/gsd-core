@@ -105,7 +105,7 @@ function recordDispatch(
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   // A plan without a unit or a SUMMARY name of its own, or with those of another open plan, is not dispatched.
-  const refusal = run.value.phaseDir === '' ? null : planScan.planNameRefusal(run.value.phaseDir, fileOfPlan(plan));
+  const refusal = run.value.phaseDir === '' ? null : planScan.planNameRefusal(run.value.phaseDir, run.value.padded, fileOfPlan(plan));
   if (refusal !== null) return fail(ERROR_REASON.INVALID_ARGUMENT, refusal);
   const unit = planUnit(run.value, plan);
   if (!unit.ok) return unit;
@@ -251,14 +251,14 @@ const fileOfPlan = (plan: string): string => (plan.startsWith('plans/') ? plan :
 /** The names of `plan`. A run without a phase folder has no plan files, and its phase number stands for the folder. */
 function namesOfPlan(run: RunOfPlan, plan: string) {
   const all = run.phaseDir === '' ? [] : planScan.scanPhasePlans(run.phaseDir).allPlanFiles;
-  return planScan.planNames(run.phaseDir || run.padded, fileOfPlan(plan), all);
+  return planScan.planNames(run.phaseDir || run.padded, run.padded, fileOfPlan(plan), all);
 }
 
 /** The unit that the commit scope of a plan is asked for. A plan without one is refused: it is not "no commits". */
 function planUnit(run: RunOfPlan, plan: string): Result<{ kind: 'plan'; planId: string }> {
   const { unit } = namesOfPlan(run, plan);
   return unit === null
-    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phaseDir || run.padded, fileOfPlan(plan), []))
+    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phaseDir || run.padded, run.padded, fileOfPlan(plan), []))
     : good({ kind: 'plan', planId: unit });
 }
 
@@ -267,7 +267,7 @@ function sharedUnit(run: RunOfPlan, plan: string, unit: string): string {
   if (run.phaseDir === '') return '';
   const scan = planScan.scanPhasePlans(run.phaseDir);
   const others = planScan.scheduledPlanFiles(scan)
-    .map((file) => planScan.planNames(run.phaseDir, file, scan.allPlanFiles))
+    .map(planScan.planNameTable(run.phaseDir, run.padded, scan.allPlanFiles))
     .filter((names) => names.id !== plan && names.unit !== null && planScan.sameUnit(names.unit, unit))
     .map((names) => planScan.printableName(names.id));
   return others.length === 0 ? ''

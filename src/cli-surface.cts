@@ -1193,7 +1193,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   }),
   'worktree.worker-record': noWord({
     ...RUN,
-    valueFlags: ['path', 'pid', 'plan', 'summary-path', 'log-file', 'executor-runtime'],
+    valueFlags: ['path', 'pid', 'plan', 'unit', 'summary-path', 'log-file', 'executor-runtime'],
     ...takesNextToken(['log-file', 'executor-runtime']),
   }),
   // One of the two: the handler checks.

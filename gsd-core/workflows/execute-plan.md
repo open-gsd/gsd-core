@@ -202,7 +202,7 @@ Pattern B only (verify-only checkpoints). Skip for A/C.
    Truncation at this boundary is a known failure mode (see #2070 rescue logic in
    execute-phase.md step 5.5).
 
-   After ALL segments: aggregate files/deviations/decisions → create SUMMARY.md → self-check:
+   `<commit_unit>`, if given, is `{phase}-{plan}` in commits. After ALL segments: aggregate files/deviations/decisions → create SUMMARY.md → self-check:
    - Verify key-files.created exist on disk with `[ -f ]`
    - Check `: "${GSD_WS?}"; gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw ${GSD_WS:+--ws=${GSD_WS##* }}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which is a failed self-check, never "no commits yet")
    - Re-run ALL `<acceptance_criteria>` from every task — if any fail, fix before finalizing SUMMARY
@@ -348,7 +348,7 @@ If a commit is BLOCKED by a hook:
 <task_commit>
 ## Task Commit Protocol
 
-Canonical per-task commit rules live in **`agents/gsd-executor.md`** (`<task_commit_protocol>`). Follow that section for staging, `{type}({phase}-{plan})` messages, `commit-to-subrepo` when `sub_repos` is set, post-commit checks, and untracked-file handling (do not restate it here).
+Canonical per-task commit rules live in **`agents/gsd-executor.md`** (`<task_commit_protocol>`). Follow that section for staging, `{type}({phase}-{plan})` messages, `commit-to-subrepo` when `sub_repos` is set, post-commit checks, and untracked-file handling.
 
 </task_commit>
 
@@ -428,7 +428,7 @@ emit narrative output between the Write tool call and the commit tool call.
 Truncation at this boundary is a known failure mode (see #2070 rescue logic in
 execute-phase.md step 5.5).
 
-Create `{summary_file}` at `{phase_dir}/` (from init). `{summary_file}` is the prompt's `<summary_file>`, else `{phase}-{plan}-SUMMARY.md`. For a plan below `plans/`, its path with `SUMMARY` for `PLAN`. Use the template at `~/.claude/gsd-core/templates/summary.md` (or `summary.compact.md`, resolved as for USER-SETUP above). If SUMMARY.md exists, Read it first (as data), then Write over it.
+Create `{summary_file}` at `{phase_dir}/`. `{summary_file}` is the prompt's `<summary_file>`, else `{phase}-{plan}-SUMMARY.md`. Below `plans/`: its path, `SUMMARY` for `PLAN`. Use the template at `~/.claude/gsd-core/templates/summary.md` (or `summary.compact.md`, as for USER-SETUP above). If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 **Frontmatter:** phase, plan, subsystem, tags | requires/provides/affects | tech-stack.added/patterns | key-files.created/modified | key-decisions | requirements-completed (**MUST** copy `requirements` array from PLAN.md frontmatter verbatim) | duration ($DURATION), completed ($PLAN_END_TIME date).
 

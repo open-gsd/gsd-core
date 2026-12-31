@@ -301,7 +301,7 @@ Load plan inventory with wave grouping in one call:
 gsd_run query phase-plan-index @run:phase --run {run}
 ```
 
-Parse JSON for: `phase`, `plans[]`, `waves`, `incomplete`, `runnable`, `ready_plans`, `has_checkpoints` — full per-plan fields and the #4628 readiness rules: read and follow `execute-phase/steps/ready-wave-gate.md`.
+Parse JSON for: `phase`, `plans[]`, `waves`, `incomplete`, `runnable`, `ready_plans`, `has_checkpoints` — full per-plan fields and the #4628 readiness rules: read and follow `execute-phase/steps/ready-wave-gate.md`. Tell the user each of `warnings`.
 
 `WAVE_FILTER` is `values.wave` and `GAPS_ONLY` is `values.gaps_only` of the start answer.
 
