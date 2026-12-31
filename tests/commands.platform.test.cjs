@@ -672,8 +672,8 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
       const { root } = makeUnreadableRepository(t);
       const res = call(root, 'sub');
       assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
-      assert.match(res.error, /git could not read the repository of sub-repo "sub"/);
-      assert.match(res.error, /not a git repository/);
+      // The message of git is passed on. Its words differ between git versions.
+      assert.match(res.error, /git could not read the repository of sub-repo "sub"\. git: fatal: \S/);
       assert.doesNotMatch(res.error, /git init/);
     });
 
