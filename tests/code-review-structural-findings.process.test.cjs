@@ -425,6 +425,51 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     assertRefused(root, PATH);
   });
 
+  // These need write access to the `.git` entry or the git folder: no branch can commit a path named `.git`.
+  test('a changed .git entry does not take the mark of a linked worktree away', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const PATH = cleanPath(t);
+    const linked = path.join(temp(t), 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    fs.rmSync(path.join(/^gitdir: (.*)$/m.exec(h.read(linked, '.git'))[1].trim(), 'commondir'), { force: true }); // allow-raw-rmsync: the fixture takes one file of a git folder away
+    const foreign = temp(t);
+    h.write(foreign, '.git', `gitdir: ${path.join(root, '.git')}\n`);
+    const empty = temp(t);
+    h.write(empty, '.git', `gitdir: ${temp(t)}\n`);
+    for (const at of [linked, foreign, empty]) {
+      const tools = path.join(at, 'tools');
+      program(tools, path.basename(at));
+      assertRefused(root, withFirst(PATH, tools));
+    }
+  });
+
+  test('a worktree that git has not repaired after a move gets no program of a main checkout', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const PATH = cleanPath(t);
+    const parent = temp(t);
+    const linked = path.join(parent, 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    program(bin(root), 'main');
+    assertRuns(linked, PATH, 'main');
+    const moved = path.join(parent, 'moved');
+    fs.renameSync(linked, moved);
+    program(bin(moved), 'moved');
+    const said = assertRefused(moved, PATH);
+    assert.ok(said.includes(path.join('moved', 'node_modules', '.bin', 'fallow')), said);
+  });
+
+  test('a refused program is named once when two folders lead to it', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const linked = path.join(temp(t), 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    const tools = path.join(linked, 'tools');
+    program(tools, 'other');
+    const alias = path.join(temp(t), 'alias');
+    fs.symlinkSync(tools, alias);
+    const said = assertRefused(root, withFirst(cleanPath(t), tools, alias));
+    assert.equal(said.split('Not used, because').length - 1, 1, said);
+  });
+
   test('a node_modules folder of a worktree that links to the main checkout is allowed', (t) => {
     const { root } = h.project(t, { config: FALLOW_ON });
     const linked = path.join(temp(t), 'wt');

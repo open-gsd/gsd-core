@@ -778,6 +778,18 @@ describe('#7878: a fix that was started is finished', () => {
     assert.equal(h.stateOf(f.root, f.run).loop, undefined);
   });
 
+  test('a new review does not move a linked copy back to the report', (t) => {
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
+    const f = fixture(t);
+    const previous = path.join(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`);
+    fs.symlinkSync(path.join(f.root, 'nowhere'), previous);
+    h.setState(f.root, f.run, { loop: { iteration: 1, waiting: 'fix', files: ['src/a.js'], unmoved: true } });
+    const result = h.cli(f.root, ['query', 'review.start', '--run', f.run]);
+    assert.notEqual(result.exitCode, 0, result.text);
+    assert.ok(`${result.text}${result.stderr}`.includes('is a link. Remove the link and run again.'), result.stderr);
+    assert.ok(fs.lstatSync(previous).isSymbolicLink());
+  });
+
   test('a folder at the name of the carried file stops fix-start by name, on the first call and on a resume', (t) => {
     for (const resumed of [false, true]) {
       const f = fixture(t);
@@ -918,6 +930,7 @@ describe('#7878: the state table of the fix', () => {
       { loop: loop('fix'), owed, finished },
       { loop: loop('review', 2), finished },
       { owed },
+      { loop: loop('fix') },
     ]) {
       const f = fixture(t);
       h.setState(f.root, f.run, state);
