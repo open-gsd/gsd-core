@@ -261,75 +261,84 @@ AskUserQuestion with options: Squash merge (Recommended), Merge with history, De
 
 One block does both. Before you run it, set `MERGE_STYLE` in it: `squash` for Squash merge, `history` for Merge with history.
 
-A stopped squash merge records no merge in git. After you commit the resolved merge, run the block for the branches after that one only. Put only those names in `PHASE_BRANCHES`. A stopped merge with history records the merge, so the full block can run again.
+A stopped squash merge records no merge in git. After you commit a resolved conflict, run the block for the branches after that one only. Put only those names in `PHASE_BRANCHES`. When files were in the way, git merged nothing: run the block for that branch and the ones after it. A stopped merge with history can run the full block again.
 
 ```bash
 MERGE_STYLE="${MERGE_STYLE:-}"   # write squash or history here, from the answer
 case "$MERGE_STYLE" in squash|history) ;; *) echo "ERROR: MERGE_STYLE must be squash or history" >&2; exit 1 ;; esac
 CURRENT_BRANCH=$(git branch --show-current)
-[ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
-
-# After a failed merge. With commit_docs false, conflicts that are only in
-# .planning/ are cleared: each such file that HEAD has gets its text of HEAD
-# again. In each other case nothing changes. No file is deleted.
-clear_planning_conflicts() { # <branch>
-  local p failed=0 next="run this block again"
-  [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
-  if git diff --quiet --diff-filter=U; then
-    echo "ERROR: git did not merge $1. Move the files that git names out of the way, or read the git text above. Then start again." >&2
-    return 1
-  fi
-  # Git decides by exit code: a conflict outside .planning/ of this folder stops.
-  if [ "$COMMIT_DOCS" != "false" ] || ! git -c diff.relative=false diff --quiet --diff-filter=U -- ':/' ':(exclude).planning'; then
-    echo "ERROR: the merge of $1 stopped on a conflict. Resolve it and commit it. Then $next." >&2
-    return 1
-  fi
-  while IFS= read -r -d '' p; do
-    git --literal-pathspecs reset -q HEAD -- "$p" || failed=1
-    if git cat-file -e "HEAD:./$p" 2>/dev/null; then
-      git --literal-pathspecs checkout -q HEAD -- "$p" || { echo "ERROR: cannot restore $p" >&2; failed=1; }
-    fi
-  done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U)
-  return "$failed"
-}
-
-merge_one() { # <branch> <commit message>
-  if [ "$MERGE_STYLE" = "squash" ]; then
-    git merge --squash "$1" || clear_planning_conflicts "$1" || exit 1
-  else
-    git merge --no-ff --no-commit "$1" || clear_planning_conflicts "$1" || exit 1
-  fi
-  if [ "$COMMIT_DOCS" = "false" ]; then
-    # .planning/ is not committed, also when the branch deletes all of it.
-    git reset -q HEAD -- .planning/ || [ -z "$(git ls-tree --name-only HEAD -- .planning/)" ] \
-      || { echo "ERROR: cannot take .planning/ out of the merge of $1" >&2; exit 1; }
-    # Bring back files that the merge removed. A file that is there is not changed.
-    git ls-files -z -- .planning/ | git checkout-index -q -z --stdin
-  fi
-  git commit -m "$2" || git diff --cached --quiet \
-    || { echo "ERROR: the commit for $1 failed; correct it and commit, then continue with the next branch" >&2; exit 1; }
-}
-
-if [ "$BRANCHING_STRATEGY" = "phase" ]; then
-  # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
-  # `$VAR` word-splits under bash but not zsh, collapsing every element onto
-  # one iteration there.
-  for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    if [ "$MERGE_STYLE" = "squash" ]; then
-      merge_one "$branch" "feat: $branch for v[X.Y]"
-    else
-      merge_one "$branch" "Merge branch '$branch' for v[X.Y]"
-    fi
+stop() { echo "ERROR: $1 You started on $CURRENT_BRANCH." >&2; exit 1; }
+# A staged file of the user would go into the merge commit.
+git diff --cached --quiet || stop "there are staged changes. Commit or unstage them, then start again."
+[ -n "${BASE_BRANCH}" ] || exit 1
+case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
+# With commit_docs false: git can replace an ignored file without a message.
+if [ "$COMMIT_DOCS" = "false" ]; then
+  for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
+    while IFS= read -r -d '' p; do
+      { [ -e "$p" ] || [ -L "$p" ]; } && ! git --literal-pathspecs ls-files --error-unmatch -- "$p" >/dev/null 2>&1 \
+        && stop "git does not track $p, and $ref has it. Move such files away or commit them, then start again."
+    done < <(git ls-tree -r -z --name-only "$ref" -- .planning/)
   done
 fi
+git checkout "${BASE_BRANCH}" -- || exit 1
 
-if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  if [ "$MERGE_STYLE" = "squash" ]; then
-    merge_one "$MILESTONE_BRANCH" "feat: $MILESTONE_BRANCH for v[X.Y]"
-  else
-    merge_one "$MILESTONE_BRANCH" "Merge branch '$MILESTONE_BRANCH' for v[X.Y]"
+# After a failed merge: go on only if commit_docs is false, each conflict is in
+# .planning/ and HEAD has each such file. Else change nothing and stop.
+check_conflicts() { # <branch>
+  local p only=1 how="Resolve it and commit it." next="run this block again"
+  if git diff --quiet --diff-filter=U; then
+    [ "$MERGE_STYLE" = "history" ] || next="run this block for this branch and the ones after it"
+    stop "git did not merge $1. Move the files that git names out of the way, or read the git text above. Then $next."
   fi
-fi
+  if [ "$COMMIT_DOCS" = "false" ]; then
+    # Git decides by exit code: a conflict outside .planning/ of this folder stops.
+    git -c diff.relative=false diff --quiet --diff-filter=U -- ':/' ':(exclude).planning' || only=0
+    while IFS= read -r -d '' p; do
+      git cat-file -e "HEAD:./$p" 2>/dev/null || only=0
+    done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U)
+    [ "$only" = 0 ] || return 0
+    how="Resolve it, run 'git reset -q HEAD -- .planning/', then commit."
+  fi
+  [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
+  stop "the merge of $1 stopped on a conflict. $how Then $next."
+}
+
+# commit_docs false: each .planning/ file that this merge changed leaves the index.
+# A file that HEAD has gets its text of HEAD again. A new file stays on disk.
+restore_planning() { # <branch>
+  local p
+  while IFS= read -r -d '' p; do
+    git --literal-pathspecs reset -q HEAD -- "$p" || stop "cannot take $p out of the merge of $1."
+    if git cat-file -e "HEAD:./$p" 2>/dev/null; then
+      git --literal-pathspecs checkout -q HEAD -- "$p" || stop "cannot restore $p after the merge of $1."
+    fi
+  done < <(git --no-optional-locks diff --cached --no-renames -z --name-only --relative -- .planning/)
+  # Nothing of .planning/ stays staged, also when the list above could not be read.
+  git reset -q HEAD -- .planning/ || stop "cannot take the planning files out of the merge of $1."
+}
+
+merge_one() { # <branch>
+  local message="feat: $1 for v[X.Y]"
+  if [ "$MERGE_STYLE" = "squash" ]; then
+    git merge --squash "$1" || check_conflicts "$1"
+  else
+    message="Merge branch '$1' for v[X.Y]"
+    git merge --no-ff --no-commit "$1" || check_conflicts "$1"
+  fi
+  [ "$COMMIT_DOCS" != "false" ] || restore_planning "$1"
+  # A commit with nothing in it is not a failure. A merge that is still open is one.
+  if ! { git commit -m "$message" || git diff --cached --quiet; } || git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    stop "the commit for $1 failed. Correct it and commit, then continue with the next branch."
+  fi
+}
+
+# Rewrapped through unquoted command substitution (gsd-core#4109): a bare
+# `$VAR` word-splits under bash but not zsh, collapsing every element onto
+# one iteration there.
+for branch in $(printf '%s' "$BRANCHES"); do
+  merge_one "$branch"
+done
 
 git checkout "$CURRENT_BRANCH" -- \
   || { echo "ERROR: the merges are committed, but git cannot go back to $CURRENT_BRANCH. Move the files that git names out of the way, then check out that branch." >&2; exit 1; }

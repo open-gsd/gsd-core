@@ -613,7 +613,7 @@ value means the PR branch would DELETE planning files the target branch tracks
 them). That is data loss, not filtering — report it, do not tell the user to push, and
 rebuild the branch.
 
-A branch name can hold an apostrophe. Print the two values of the next steps with shell
+A branch name can hold an apostrophe. Print the three values of the next steps with shell
 quoting, and copy them as printed into `{PUSH_REF}`, `{HEAD_ARG}` and `{BASE_ARG}`. Carry
 `$PR_BASE` from `detect_state` into this block:
 ```bash
