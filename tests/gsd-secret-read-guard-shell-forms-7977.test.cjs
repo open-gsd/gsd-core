@@ -288,6 +288,22 @@ const COPIES = [`A=1 ${COPY}`, `if :; then ${COPY}; fi`, `while ${COPY}; do brea
 const ROUND7_WRITERS = COPIES.map((text) => `{ echo a=.e; false && echo x; echo '${text}'; echo 'cat $b'; } | bash`);
 const ROUND7_SUBSTITUTED = [`A=$(true) ${INNER}`, `A=\${x} ${INNER}`];
 
+// Round 8: an assignment with a variable takes away the line end, wherever the variable is used and however the value
+// is written.
+const HOLD = (...texts) => `echo a=.e; false && echo x; ${texts.map((t) => `echo '${t}'`).join('; ')}`;
+const USED = ['eval "$(', '. /dev/stdin <<<"$(', 'source /dev/stdin <<< "$('].map((head) => `${head}${HOLD('b=${a}nv')})"; cat $b`)
+  .concat(`source <(${HOLD('b=${a}nv')}); cat $b`);
+const ROUND8_WRITERS = USED.concat([
+  ...['x=b; cat ${!x}', 'x=b; eval cat \\$$x', 'cat $(printenv b)', 'eval "cat \\$"b'].map((use) => [HOLD('b=${a}nv', use)]),
+  [HOLD('export b=${a}nv', 'bash -c "cat \\$b"')],
+  ...['b="x ${a}nv"; cat ${b#x }', 'b=$(echo ${a}nv)', 'b=`echo ${a}nv`', 'b=( ${a}nv )', 'b=x=${a}nv', 'b="k=${a}nv"']
+    .map((text) => [HOLD(text, 'cat $b')]),
+].map(([list]) => `{ ${list}; } | bash`));
+const ROUND8_SUBSTITUTED = [`A=$(echo a b) ${INNER}`];
+
+// Round 8: the price of that rule.
+const ROUND8_PRICE = ['env A=$B make', 'env make A=$B', 'env echo a=$b'].map((text) => `{ echo 'cd .'; echo '${text}'; } | bash`);
+
 // The control of a row: the same command without a protected name.
 const withoutName = (command) => command.replaceAll('.env', 'README.md').replaceAll('env;', 'txt;').replaceAll('env)', 'txt)')
   .replaceAll('${a}nv', '${a}xt').replaceAll("a+=nv", 'a+=xt')
@@ -354,9 +370,8 @@ const USUAL = [
   'gh pr create --title \'fix: >& file .env\' --body "$(cat <<\'EOF\'\nit\'s done\nEOF\n)"',
   `cat > a.md <<'EOF'\n${'The token `$(` opens a substitution in .env files.\n'.repeat(9)}EOF`,
   `bash x.sh # ${"'$(' ".repeat(9)}`,
-  "{ echo 'cd .'; echo 'env A=$B make'; } | bash",
-  // Round 7: the variable that gets the value is not used.
-  ...['make A=$B', 'X=$(date)', 'echo a=$b'].map((text) => `{ echo 'cd .'; echo '${text}'; } | bash`),
+  // Round 8: no variable name stands after the `$`.
+  "{ echo 'cd .'; echo 'X=$(date)'; } | bash",
   // Round 3.
   'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nRefs config/.env\nEOF\n)"',
   'git commit -m "ci: send 2>&1, keep .env"',
@@ -480,13 +495,18 @@ describe('#7977: a shell form that is not read with certainty', () => {
     });
   }
 
-  test('rounds 3 to 7: each command is refused with its code, and its control is permitted', () => {
+  test('rounds 3 to 8: each command is refused with its code, and its control is permitted', () => {
     for (const command of [...ROUND3_REFUSED, ...ROUND4_REFUSED, ...ROUND4_WRITERS, ...ROUND5_WRITERS, ...ROUND5_SUBSTITUTED,
       ...ROUND5_HEREDOC, ...ROUND6_REFUSED, ...ROUND6_SUBSTITUTED, ...ROUND6_WRITERS,
-      ...ROUND7_WRITERS, ...ROUND7_SUBSTITUTED]) {
+      ...ROUND7_WRITERS, ...ROUND7_SUBSTITUTED,
+      ...ROUND8_WRITERS, ...ROUND8_SUBSTITUTED]) {
       assertBashBlocked(command, { code: OTHER_CODES.get(command) ?? UNREAD.code });
       assertBashAllowed(withoutName(command));
     }
+  });
+
+  test('round 8: a text with a variable in a value or an argument takes away the line end', () => {
+    for (const command of ROUND8_PRICE) assertBashBlocked(command, UNREAD);
   });
 
   test('writers, forms that are read in order keep the read refusal', () => {
