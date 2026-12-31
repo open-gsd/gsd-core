@@ -11,8 +11,9 @@ phase can reach `phase.complete` with a Critical finding open and no sign that a
 
 **Advisory.** It never blocks: each failure is reported and the workflow goes on.
 
-`{phase_dir}` and `{phase_number}` are the values of the caller. A caller that holds `PHASE_DIR` and `PHASE_NUMBER` in
-its shell can run the block as it is.
+A caller with a run runs `gsd_run review disposition --phase-dir @run:phase_dir --phase-number @run:phase_padded --run {run}`
+in place of the block. `{phase_dir}` and `{phase_number}` are the values of the caller. A caller that holds `PHASE_DIR` and
+`PHASE_NUMBER` in its shell can run the block as it is.
 
 ```bash
 [ -n "${PHASE_DIR:-}" ] || PHASE_DIR="{phase_dir}"

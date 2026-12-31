@@ -7,19 +7,16 @@ resolution and its fail-closed guard.
 
 ## Resolve ISOLATION
 
-From the caller: `RUNTIME`.
+In each block, write the run id for `{run}`.
 
 The resolution rule is shared with every other dispatch site — see
 @~/.claude/gsd-core/references/dispatch-isolation-gate.md, the canonical statement of the
 `ISOLATION`-not-`RUNTIME` contract (#2652). This fragment keeps the wave-specific
 extras (`worktree.reap-orphans`, the `worktree.base-check` auto-degrade) inline below.
 
-Run this in the config-gate step, right after `RUNTIME`/`USE_WORKTREES` are read.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Run this in the config-gate step, right after `USE_WORKTREES` is read.
 
 ```bash
-: "${GSD_WS?}"
 # Isolation is a NEGOTIATED CAPABILITY, not a runtime id (#2584). Fail-closed to none.
 # #3045 CORE REDESIGN: `dispatch-isolation` PERSISTS this resolution to the
 # run-scoped sentinel the isolation guard hooks read, as an unconditional
@@ -36,7 +33,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # primitive (#2652 review). The decision and whether it is HELD (a degrade an
 # earlier step recorded, reported as `none` with `held: true`) come from ONE call,
 # exactly as in the gate's own block.
-_ISOLATION_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" ${GSD_WS:+--ws=${GSD_WS##* }})
+_ISOLATION_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --run {run})
 _ISOLATION_RC=$?
 _ISOLATION_FIELDS=$(printf '%s' "$_ISOLATION_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write((j&&typeof j.isolation==="string"&&/^[a-z-]+$/.test(j.isolation)?j.isolation:"")+" "+(j&&j.held===true?"held:"+(Number.isSafeInteger(j.decidedAt)&&j.decidedAt>=0?j.decidedAt:""):"live"))}catch{process.stdout.write(" live")}})')
 _ISOLATION_RAW=${_ISOLATION_FIELDS% *}
@@ -66,6 +63,7 @@ fi
 [ "$USE_WORKTREES" = "false" ] && ISOLATION=none
 if [ "$ISOLATION" = "none" ] && [ "$USE_WORKTREES" != "false" ]; then
   if [ "$ISOLATION_RESOLVED" = "true" ]; then
+    RUNTIME=$(gsd_run query config-get runtime --default claude --raw --run {run})  # project text: read, never pasted
     echo "FATAL: runtime '$RUNTIME' declares no executor-isolation primitive (dispatch.isolation=none) — executors would run unisolated against the main checkout. Set workflow.use_worktrees=false." >&2
   else
     echo "FATAL: could not resolve this runtime's executor-isolation capability — 'gsd_run query dispatch-isolation' failed or returned nothing, so GSD cannot tell whether isolation is available. Refusing to dispatch rather than guess (a guard that cannot verify must not answer 'safe'). Re-run once the gsd-tools shim resolves, or set workflow.use_worktrees=false to run sequentially on purpose." >&2
@@ -74,12 +72,12 @@ if [ "$ISOLATION" = "none" ] && [ "$USE_WORKTREES" != "false" ]; then
 fi
 
 # Sweep orphaned locked worktrees from prior crashed sessions (#3707).
-[ "$ISOLATION" = "none" ] || gsd_run query worktree.reap-orphans ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+[ "$ISOLATION" = "none" ] || gsd_run query worktree.reap-orphans --run {run} || exit
 # Auto-degrade if HEAD diverged from the fork base (#683) — both isolation models.
 if [ "$ISOLATION" != "none" ]; then
-  _SHOULD_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+  _SHOULD_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade --run {run}) || exit
   if [ "$_SHOULD_DEGRADE" = "true" ]; then
-    _DEGRADE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+    _DEGRADE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message --run {run}) || exit
     [ -n "$_DEGRADE_MSG" ] && printf '%s\n' "$_DEGRADE_MSG" >&2
     USE_WORKTREES=false
     ISOLATION=none
@@ -111,7 +109,7 @@ fi
 # passes the held answer's `decidedAt`, so this re-record does not restart
 # the hold (dispatch-isolation-gate.md, "A plain re-query reports the held
 # decision").
-gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || echo "⚠ The isolation record was not written; the wave goes on without it" >&2
+gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} --run {run} >/dev/null || echo "⚠ The isolation record was not written; the wave goes on without it" >&2
 ```
 
 `ISOLATION` — not `RUNTIME` — selects how the wave fans out. These three values are the only
@@ -141,8 +139,7 @@ Read the flag once before dispatching; it is descriptor data, never hardcoded pe
 # flag), so this read records nothing. A plain `query dispatch-isolation`
 # here would hold a per-plan degrade already recorded for another plan of
 # this run and answer `none` with no flag (#4904), stopping the whole wave.
-: "${GSD_WS?}"
-HARNESS_JSON=$(gsd_run query inspect-dispatch-isolation --json ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+HARNESS_JSON=$(gsd_run query inspect-dispatch-isolation --json --run {run}) || exit
 HARNESS_FLAG=$(printf '%s' "$HARNESS_JSON" \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j&&j.harnessFlag?j.harnessFlag:"")}catch{process.stdout.write("")}})')
 [ -n "$HARNESS_FLAG" ] || { echo "FATAL: runtime declares dispatch.isolation=harness-worktree but no harnessIsolationFlag — refusing to dispatch executors that would believe they are isolated." >&2; exit 1; }
@@ -167,7 +164,6 @@ If this block fails, stop: do not dispatch a plan. An older installed version wi
 Every entry with `needsReconciliation: true` (recorded running, process gone) is reconciled from its persisted record. Its commits are on the branch checked out in ITS worktree (the record's `worktreePath`), not on the orchestrator's branch, and its SUMMARY is in that worktree. Set `AGENT_ID` to the record's `agentId` (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop for the user) and substitute this plan's `{phase_number}` and `{plan_padded}`; the block reads the record and the worktree and prints the verdict:
 
 ```bash
-: "${GSD_WS?}"
 ORCH_ROOT=$(gsd_run query project-context --raw) || exit
 WORKERS=$(gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees") || exit
 WORKER=$(jq -c --arg id "$AGENT_ID" '.workers[] | select(.agentId == $id)' <<<"$WORKERS")
@@ -201,7 +197,7 @@ if [ -n "$EXPECTED_BRANCH" ] && [ -n "$DISPATCH_TS" ] && [ -n "$SUMMARY_PATH" ];
     SUMMARY_STATUS=$(jq -r 'if .error == null then (.status | tostring | ascii_downcase) elif .error == "Field not found" then "none" else "unreadable" end' <<<"$SUMMARY_JSON")
     if grep -qE '^##[[:space:]]+Self-Check:[[:space:]]*FAILED' "$SUMMARY_FILE"; then SUMMARY_STATUS="failed"; fi
   fi
-  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
+  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw --run {run}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
   if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMIT_COUNT=$(jq -r '.commits | length' <<<"$COMMITS_SCOPE"); fi
 fi
 VERDICT="preserve"
@@ -226,8 +222,7 @@ Set `WAVE_WORKTREE_MANIFEST` and `EXPECTED_BASE` to the values step 3 of `execut
 Then, once per wave and before its first worktree, record every plan's declared deletions; an executor can edit a later plan. The create block reads each list back. `{wave_plan_ids}`: each id single-quoted and matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
 ```bash
-: "${GSD_WS?}"
-plans=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || exit 1
+plans=$(gsd_run query phase-plan-index "{phase_number}" --run {run} --pick plans) || exit 1
 set -- {wave_plan_ids}
 for plan_id; do
   f="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
@@ -260,21 +255,14 @@ Do these build-time embeds before the spawn, in this order:
    executor. Only an unconfigured non-Claude project gets the full agent file from it (#2454). The child has no host
    subagent machinery, so the role definition must ride the prompt (#3637).
 
-Resolve TDD-applicability for this plan. The block prints `TDD_APPLICABLE`. When `values.tdd` of the run is true, add `--run {run}` to the `phase.tdd-applicable` call of this block. Then the verb sees `--tdd`.
+Resolve TDD-applicability for this plan. The block prints `TDD_APPLICABLE`. The run gives `--tdd` to the verb.
 
 ```bash
 # Resolve TDD-applicability for THIS plan (#4266/#4272) — fail closed on
 # command failure or an answer other than true/false, like ISOLATION above: an absent
 # verdict must never silently resolve to "not TDD" (ADR-3473 §8.4), since
 # that would silently drop a real TDD plan's RED/GREEN/REFACTOR procedure.
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable ${GSD_WS:+--ws=${GSD_WS##* }})
+_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "@run:phase_dir/{plan_file}" --pick applicable --run {run})
 _TDD_APPLICABLE_RC=$?
 if [ $_TDD_APPLICABLE_RC -ne 0 ] || { [ "$_TDD_APPLICABLE_RAW" != "true" ] && [ "$_TDD_APPLICABLE_RAW" != "false" ]; }; then
   echo "FATAL: could not resolve TDD-applicability for plan {plan_number} — 'gsd_run query phase.tdd-applicable' failed or answered neither true nor false. Refusing to guess whether this dispatch needs the TDD procedure. Halting." >&2
@@ -398,13 +386,7 @@ plan_id='{plan_id}'  # the id shape above
 AGENT_ID="agent-p{plan_number}-$(date -u +%s)"
 WT_BRANCH="worktree-${AGENT_ID}"
 WT_PATH="${ORCH_ROOT}/.claude/worktrees/${AGENT_ID}"
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-plans=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || exit
+plans=$(gsd_run query phase-plan-index "{phase_number}" --run {run} --pick plans) || exit
 plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
 [ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
 PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
@@ -436,7 +418,7 @@ WORKER_PROMPT="${WT_PATH}.worker.prompt"
 (umask 077; printf '%s' "$EXECUTOR_PROMPT" > "$WORKER_PROMPT") || { rm -f -- "$WORKER_PROMPT"; echo "FATAL: could not write the worker prompt file $WORKER_PROMPT for plan {plan_number}. Halting." >&2; exit 69; }
 EXEC_JSON=$(gsd_run query dispatch-isolation --json \
   --phase "${PHASE_NUMBER:-}" --plan "$plan_id" \
-  --cwd-target "$WT_PATH" ${GSD_WS:+--ws=${GSD_WS##* }} \
+  --cwd-target "$WT_PATH" --run {run} \
   --prompt-file "$WORKER_PROMPT") || { echo "dispatch-isolation failed for plan {plan_number}; see the error above" >&2; EXEC_JSON=unresolved; }
 # A non-null executorRuntime with a null fallback means the plan declared executor_runtime and the
 # route resolved the TARGET runtime's exec: follow execute-phase/steps/cross-runtime-executor-dispatch.md
@@ -477,8 +459,8 @@ gsd_run query worktree.worker-record \
   --path "$WT_PATH" \
   --pid "$WORKER_PID" \
   --plan "{plan_number}" \
-  --summary-path "{phase_dir}/{plan_padded}-SUMMARY.md" \
-  --log-file "$WORKER_LOG" || {
+  --summary-path "@run:phase_dir/{plan_padded}-SUMMARY.md" \
+  --log-file "$WORKER_LOG" --run {run} || {
     echo "FATAL: worker launch not recorded for plan {plan_number} — either a running record already exists for this worktree (a resumed session dispatched it: reconcile that worker per completion-reconciliation.md, never spawn a second one) or the record write failed (surface the error output)." >&2
     exit 1
   }

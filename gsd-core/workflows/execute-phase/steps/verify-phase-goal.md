@@ -16,7 +16,9 @@ table in `aggregate_results`, the roadmap/state writes after a `passed` verdict)
 `initialize`, and verify-work loads it before it includes this file). From it: `phase_dir`, `phase_number`,
 `verifier_model`, `phase_req_ids`, `requirements_path`, `context_window`, `section_manifest`, `response_language`.
 `CONTEXT_WINDOW` in the dispatch below is `context_window` of that bundle. In each block, write the run id of the
-caller for `{run}`, and the fields of the bundle for `{phase_dir}` and `{phase_number}`.
+caller for `{run}`, and the fields of the bundle for `{phase_dir}` and `{phase_number}`. In a call, a project path is
+`@run:phase_dir`, never the pasted value. `GSD_WS` in a command that you show or a prompt that you write is
+`derived.workstream_args` of the run of the caller without its first space.
 
 The phase goal is the `goal` field that the block below prints for this phase (`PHASE_GOAL`). It is empty when
 ROADMAP.md has no such phase (`found` is false). Use the same value for both callers, never one that the model
@@ -35,29 +37,15 @@ gsd_run agent-skills gsd-verifier --run {run}
 Skip the next block when `TDD_MODE` is already set:
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-[ -n "${TDD_MODE:-}" ] || TDD_MODE=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --active-cap tdd) || exit
+[ -n "${TDD_MODE:-}" ] || TDD_MODE=$(gsd_run loop render-hooks execute:post --active-cap tdd --run {run}) || exit
 ```
 
 The capability rules for the verifier. The output is `${VERIFIER_CONTRIBUTIONS}`:
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 # #5984: capability rules addressed to this verifier (active `contribution` hooks, `into: verifier`, at execute:post). Advisory: any failure leaves the prompt without them and never blocks verification.
 # Hooks with kind == "contribution" reach an agent through that role's landing site: into: verifier here (#5984), into: code-reviewer in the review workflows (#4790).
-VERIFIER_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || { echo "⚠ render-hooks failed; verification goes on without the capability rules" >&2; VERIFIER_HOOKS_JSON=unavailable; }
+VERIFIER_HOOKS_JSON=$(gsd_run loop render-hooks execute:post --raw --run {run}) || { echo "⚠ render-hooks failed; verification goes on without the capability rules" >&2; VERIFIER_HOOKS_JSON=unavailable; }
 if [[ "$VERIFIER_HOOKS_JSON" == @file:* ]]; then VERIFIER_HOOKS_JSON=$(cat "${VERIFIER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
 VERIFIER_CONTRIBUTIONS=$(printf '%s' "$VERIFIER_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="verifier"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.split("</capability_verifier_rules>").join("<"+String.fromCharCode(92)+"/capability_verifier_rules>"));if(h.length)process.stdout.write("<capability_verifier_rules>\n"+h.join("\n\n")+"\n</capability_verifier_rules>")}catch(e){}})' 2>/dev/null || true)
@@ -72,15 +60,9 @@ fingerprinted yet, and gating on it here would be a no-op by construction (the a
 in `scripts/lint-verify-lifecycle-writes.allowlist.json`).
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
-SECURITY_FILE=$(ls "{phase_dir}"/*-SECURITY.md 2>/dev/null | head -1)
+gsd_run loop render-hooks verify:post --raw --run {run} || exit
+PHASE_DIR=$(gsd_run run get --run {run} phase_dir --raw) || exit
+SECURITY_FILE=$(ls "$PHASE_DIR"/*-SECURITY.md 2>/dev/null | head -1)
 printf 'SECURITY_FILE=%s\n' "$SECURITY_FILE"
 ```
 
@@ -107,15 +89,10 @@ If an active secure-phase step hook exists AND SECURITY.md exists: check frontma
 
 **Capability gate:**
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-[ -n "${EXECUTE_POST_HOOKS_JSON:-}" ] || EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
+gsd_run loop render-hooks execute:post --raw --run {run}
 ```
+
+The answer is `EXECUTE_POST_HOOKS_JSON`. A failed call stops the step.
 
 Dispatch `kind == "step"` hooks per @~/.claude/gsd-core/references/loop-hook-dispatch.md. `ref.skill == "code-review"`:
 
@@ -129,8 +106,8 @@ Skill(skill="gsd-${ref.skill}", args="${PHASE_NUMBER}${GSD_WS:+ ${GSD_WS}}")
 **Report the review, and record what happened to each finding.** Read and execute `gsd-core/workflows/execute-phase/steps/code-review-disposition.md`.
 It parses REVIEW.md's frontmatter and states the per-severity counts. It writes
 `<NN>-REVIEW-DISPOSITION.md` — one row per finding, defaulting to `open` — so a triaged finding is
-distinguishable downstream from a forgotten one. It needs only `phase_dir` and `phase_number`, and is
-advisory throughout: it never blocks.
+distinguishable downstream from a forgotten one. Use its call for a caller with a run. It is advisory throughout: it
+never blocks.
 
 **Error handling:** If the Skill invocation fails or throws, catch the error, display "Code review encountered an error (non-blocking): {error}" and proceed to gate dispatch. Review failures must never block execution.
 
@@ -244,7 +221,7 @@ gsd_run query verification.fingerprint "${PHASE_DIR}" "${COVERED_FILES[@]}"
 **Read the regenerated verdict** through the owner, keeping stderr:
 
 ```bash
-gsd_run query verification.status {phase_dir} --run {run}
+gsd_run query verification.status "@run:phase_dir" --run {run}
 ```
 
 The answer gives `status` (`STATUS`), `route` (`ROUTE`), `next_action` (`NEXT_ACTION`) and `next_command`
@@ -258,7 +235,7 @@ When `status` is `gaps_found` and the phase folder has a `*-VALIDATION.md` file,
 corrected (#7233):
 
 ```bash
-gsd_run query commit "docs(phase-{phase_number}): record VALIDATION.md after gaps found" --run {run} --files {phase_dir}/*-VALIDATION.md
+gsd_run query commit "docs(phase-{phase_number}): record VALIDATION.md after gaps found" --run {run} --files "@run:phase_dir/*-VALIDATION.md"
 ```
 
 A warning is a `reason` other than `committed`, `nothing_to_commit` or `skipped*`. A failed call is also a warning:

@@ -7,7 +7,8 @@ Apply response_language to all user-facing prose — narration between tool call
 Merge or skip — never blindly create (#5845). A `{phase_num}-UAT.md` may already hold a human's recorded results (from `/gsd:verify-work`, or from an earlier run before gap-closure) that cannot be re-derived. Check first:
 
 ```bash
-UAT_FILE="{phase_dir}/{phase_num}-UAT.md"
+PHASE_DIR=$(gsd_run run get --run {run} phase_dir --raw) || exit
+UAT_FILE="$PHASE_DIR/{phase_num}-UAT.md"
 if test -f "$UAT_FILE"; then echo "UAT_EXISTS"; else echo "UAT_ABSENT"; fi
 ```
 
@@ -60,7 +61,7 @@ blocked: 0
 Commit the file:
 
 ```bash
-gsd_run query commit "test({phase_number}): persist human verification items as UAT" --run {run} --files "{phase_dir}/{phase_number}-UAT.md"
+gsd_run query commit "test({phase_number}): persist human verification items as UAT" --run {run} --files "@run:phase_dir/{phase_number}-UAT.md"
 ```
 
 The `{phase_num}` of the file names above is the same number as `{phase_number}`.

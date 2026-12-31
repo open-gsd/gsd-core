@@ -690,7 +690,7 @@ stop and present its reason. The run stays. Otherwise re-check `verification.sta
 report is the only authority for the transition, before the completion predicate below:
 
 ```bash
-gsd_run query verification.status {phase_dir} --run {run}
+gsd_run query verification.status "@run:phase_dir" --run {run}
 ```
 
 `PHASE_VERIFICATION_STATUS`, `VERIFICATION_ROUTE` and `NEXT_COMMAND` are `status`, `route` and `next_command` of this

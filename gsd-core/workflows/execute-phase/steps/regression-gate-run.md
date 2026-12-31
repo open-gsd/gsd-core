@@ -10,7 +10,7 @@ hang this gate forever (#1857). Uses the shared `normalize-test-command` helper
 Reads the prior step's test-file list from the handoff file `regression-files` (#4915); a shell variable
 cannot carry it, because each fenced `bash` block runs as its own shell.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Write the run id of the caller for `{run}`.
 
 ```bash
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
@@ -25,8 +25,7 @@ if [ -s "$_GSD_HANDOFF/regression-files" ]; then
 fi
 # gsd-handoff:end regression-files-read
 # Resolve test command: configured command > Makefile > language sniff
-: "${GSD_WS?}"
-REG_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+REG_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw --run {run}) || exit
 if [ -z "$REG_TEST_CMD" ]; then
   if [ -f "Makefile" ] && grep -q "^test:" Makefile; then
     REG_TEST_CMD="make test"
@@ -55,7 +54,7 @@ fi
 # #1857: normalize to a one-shot form (defeat vitest/jest watch mode) and bound
 # with a timeout so a watch-mode runner cannot hang the gate indefinitely.
 REG_TEST_CMD=$(gsd_run query normalize-test-command "$REG_TEST_CMD" --cwd .) || exit
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw --run {run}) || exit
 gsd_exec run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$REG_TEST_CMD" 2>&1
 REG_TEST_EXIT=$?
 echo "REG_TEST_EXIT=${REG_TEST_EXIT}"

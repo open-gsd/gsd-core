@@ -17,11 +17,10 @@ fi
 
 **2. Find parent UAT file:**
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Write the run id of the caller for `{run}`.
 
 ```bash
-: "${GSD_WS?}"
-PARENT_INFO=$(gsd_run query find-phase "${PARENT_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+PARENT_INFO=$(gsd_run query find-phase "${PARENT_PHASE}" --raw --run {run}) || exit
 # Extract directory from PARENT_INFO JSON, then find UAT file in that directory
 ```
 
@@ -52,9 +51,8 @@ mv .planning/debug/{slug}.md .planning/debug/resolved/
 
 **6. Commit updated artifacts:**
 ```bash
-: "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
+PLANNING_ROOT=$(gsd_run query planning.inspect --run {run} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs(phase-${PARENT_PHASE}): resolve UAT gaps and debug sessions after ${PHASE_NUMBER} gap closure" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${PLANNING_ROOT}"/phases/*${PARENT_PHASE}*/*-UAT.md .planning/debug/resolved/*.md
+gsd_run query commit "docs(phase-${PARENT_PHASE}): resolve UAT gaps and debug sessions after ${PHASE_NUMBER} gap closure" --run {run} --files "${PLANNING_ROOT}"/phases/*${PARENT_PHASE}*/*-UAT.md .planning/debug/resolved/*.md
 ```
 </step>

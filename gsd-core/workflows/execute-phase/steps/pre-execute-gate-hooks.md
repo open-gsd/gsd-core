@@ -5,17 +5,10 @@ The whole execute:pre dispatch, extracted from the host's `discover_and_group_pl
 In the gate blocks below, write the run id for `{run}` and the phase number for `{phase_number}`.
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-EXECUTE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
+gsd_run loop render-hooks execute:pre --raw --run {run}
 ```
 
-Read `activeHooks` in-context. When it is empty, return to the host step silently.
+A failed call stops the phase. Read `activeHooks` of the answer in-context. When it is empty, return to the host step silently.
 
 **Contribution dispatch:** inject every `kind == "contribution"` fragment per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none).
 

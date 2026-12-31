@@ -168,6 +168,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
      `{plan_file}` = `${quick_id}-PLAN.md`.
    - `{plan_padded}` = `${quick_id}`, so the worker-record summary path is
      `${ITEM_DIR}/${quick_id}-SUMMARY.md`.
+   - This run has no phase folder. Where a block of the fragment writes `@run:phase_dir`, write `${ITEM_DIR}`.
    - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).
    - `{run}` = the id of `: "${GSD_WS?}"; gsd_run run start quick-batch --pick run -- ${GSD_WS:+--ws=${GSD_WS##* }}`. Run it one time
      for the batch, before the first prompt file. After the last item, run `gsd_run run end` with `--run` and that id.
