@@ -119,9 +119,13 @@ describe('#4465: undo commit selection is bounded', () => {
     // The COMMON git directory is the repository's identity: a linked worktree has its own per-worktree
     // git dir but shares the object database, and gsd-tools maps its planning to the MAIN worktree, so a
     // per-worktree comparison refuses a legitimate undo there (review round 5, third pass).
+    // #7876: a failed repository read stops the block; an answer that names no directory still refuses.
     const gates = code.filter((b) => /PHASE_DIR_FOREIGN=""/.test(b)
-      && /_gd_here=\$\(_d=\$\(gsd_run query project-context --pick gitCommonDir 2>\/dev\/null\)/.test(b)
-      && /_gd_root=\$\(cd "\$\{PROJECT_ROOT\}" 2>\/dev\/null && _d=\$\(gsd_run query project-context --pick gitCommonDir 2>\/dev\/null\)/.test(b)
+      && /_d_here=\$\(gsd_run query project-context --pick gitCommonDir\) \|\| exit$/m.test(b)
+      && /_d_root=\$\(cd "\$\{PROJECT_ROOT\}" && gsd_run query project-context --pick gitCommonDir\) \|\| exit; fi$/m.test(b)
+      && /_gd_here=\$\(\[ -n "\$_d_here" \] && cd "\$_d_here" && pwd -P\) \|\| _gd_here=""/.test(b)
+      && /_gd_root=\$\(\[ -n "\$_d_root" \] && cd "\$\{PROJECT_ROOT\}" && cd "\$_d_root" && pwd -P\) \|\| _gd_root=""/.test(b)
+      && /\[ -z "\$_gd_here" \] \|\| \[ "\$_gd_here" != "\$_gd_root" \]/.test(b)
       && /PHASE_DIR_FOREIGN="\$\{PROJECT_ROOT\}"; PHASE_DIR=""/.test(b));
     assert.equal(gates.length, 2, `both modes must refuse a phase directory in another repository; found ${gates.length}`);
     assert.ok(!/--absolute-git-dir/.test(code.join('\n')),
@@ -170,7 +174,7 @@ describe('#4465: undo commit selection is bounded', () => {
     assert.equal(selectionBlocks.length, 2, 'expected one bounded selection pipeline per mode');
     for (const block of selectionBlocks) {
       assert.ok(
-        /--raw\)\s*$/m.test(block),
+        /--raw\) \|\| exit\s*$/m.test(block),
         `a selection pipeline must keep the exit status of select-revert-commits (#7950). Block:\n${block}`,
       );
     }
@@ -226,6 +230,10 @@ describe('#4465: undo commit selection is bounded', () => {
     assert.ok(
       /An unbounded repository-wide search is never the fallback/i.test(content),
       'undo.md must state the fail-closed rule for an unresolvable anchor (#4465)',
+    );
+    assert.ok(
+      /If `UNDO_RANGE` is empty, stop:/.test(content),
+      'undo.md must stop before the selection block when no range resolves (#4465, #7876)',
     );
   });
 
@@ -414,6 +422,19 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     return r.stdout;
   }
 
+  // A refused resolution. The workflow stops at an empty UNDO_RANGE (shape test G), so it reaches every fence
+  // but the last, the selection: the report comes from that run. Run with the selection all the same, the script
+  // ends there with the status and message of the call (#7876), before anything can be printed as selected.
+  function runRefused(cwd, seed, fences, tail, extraEnv = {}, runIn = cwd) {
+    const select = fences[fences.length - 1];
+    assert.ok(select === phaseSelect || select === planSelect, 'a refusal case must end in a selection fence');
+    assert.throws(
+      () => runFences(cwd, seed, fences, tail, extraEnv, runIn),
+      /exitCode=1 stderr=Error: missing required flag --range/,
+    );
+    return runFences(cwd, seed, fences.slice(0, -1), tail, extraEnv, runIn);
+  }
+
   /** `git log --oneline` output → the subject lines, in order. */
   function subjects(oneline) {
     return oneline.split('\n').filter(Boolean).map((l) => l.replace(/^[0-9a-f]+ /, ''));
@@ -534,7 +555,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   test('--phase REFUSES an archived resolution: no anchor, no range, nothing selected', (t) => {
     const cwd = archivedMilestonesFixture('removed');
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PHASE=03',
+    const out = runRefused(cwd, 'TARGET_PHASE=03',
       [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect],
       'printf "ARCHIVED=[%s]\\nPHASE_DIR=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR_ARCHIVED" "$PHASE_DIR" "$UNDO_RANGE"');
     assert.ok(out.includes('ARCHIVED=[.planning/milestones/v1.0-phases/03-auth]'),
@@ -548,7 +569,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   test('--plan REFUSES an archived resolution too', (t) => {
     const cwd = archivedMilestonesFixture('removed');
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
+    const out = runRefused(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
       'printf "ARCHIVED=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR_ARCHIVED" "$UNDO_RANGE"');
     assert.ok(out.includes('ARCHIVED=[.planning/milestones/v1.0-phases/03-auth]'),
       `--plan must refuse the same resolution; got:\n${out}`);
@@ -564,7 +585,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
       ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
       ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
     ]) {
-      const out = runFences(cwd, seed, fences,
+      const out = runRefused(cwd, seed, fences,
         'printf "ARCHIVED=[%s]\\nPHASE_DIR=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_DIR_ARCHIVED" "$PHASE_DIR" "$UNDO_RANGE"');
       assert.ok(out.includes('ARCHIVED=[]') && out.includes('PHASE_DIR=[]') && out.includes('UNDO_RANGE=[]'),
         `${seed}: neither archive may be named; got:\n${out}`);
@@ -625,7 +646,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   test('--phase REFUSES a reused directory name: no anchor, no range, nothing selected', (t) => {
     const cwd = reusedSlugFixture();
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PHASE=03',
+    const out = runRefused(cwd, 'TARGET_PHASE=03',
       [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect],
       'printf "REUSED=[%s]\\nPHASE_DIR=[%s]\\nUNDO_RANGE=[%s]\\n" "$(git log -1 --format=%s "$PHASE_DIR_REUSED" 2>/dev/null)" "$PHASE_DIR" "$UNDO_RANGE"');
     assert.ok(out.includes('REUSED=[chore: archive v1.0]'),
@@ -638,7 +659,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   test('--plan REFUSES a reused directory name too', (t) => {
     const cwd = reusedSlugFixture();
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
+    const out = runRefused(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
       'printf "REUSED=[%s]\\nUNDO_RANGE=[%s]\\n" "$(git log -1 --format=%s "$PHASE_DIR_REUSED" 2>/dev/null)" "$UNDO_RANGE"');
     assert.ok(out.includes('REUSED=[chore: archive v1.0]'),
       `--plan must refuse the same collision; got:\n${out}`);
@@ -793,7 +814,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   test('--phase REFUSES a path re-created after a workstream archive (the ws-* layout)', (t) => {
     const cwd = workstreamArchiveFixture({ recreate: true });
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PHASE=03',
+    const out = runRefused(cwd, 'TARGET_PHASE=03',
       [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect],
       'printf "REUSED=[%s]\\nLIVE=[%s]\\nUNDO_RANGE=[%s]\\n" "$(git log -1 --format=%s "$PHASE_DIR_REUSED" 2>/dev/null)" "$PHASE_DIR_LIVE" "$UNDO_RANGE"',
       WS_FEAT);
@@ -808,7 +829,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   test('--plan REFUSES a path re-created after a workstream archive too', (t) => {
     const cwd = workstreamArchiveFixture({ recreate: true });
     t.after(() => cleanup(cwd));
-    const out = runFences(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
+    const out = runRefused(cwd, 'TARGET_PLAN=03-01', [planAnchor, planSelect],
       'printf "REUSED=[%s]\\nUNDO_RANGE=[%s]\\n" "$(git log -1 --format=%s "$PHASE_DIR_REUSED" 2>/dev/null)" "$UNDO_RANGE"',
       WS_FEAT);
     assert.ok(out.includes('REUSED=[chore: complete workstream feat]'), `got:\n${out}`);
@@ -826,7 +847,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
       ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
       ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
     ]) {
-      const out = runFences(cwd, seed, fences, report);
+      const out = runRefused(cwd, seed, fences, report);
       assert.ok(out.includes('ARCHIVED=[.planning/milestones/ws-feat-2026-09-01/phases/03-auth]'),
         `${seed}: a ws-* archive path must be refused; got:\n${out}`);
       assert.ok(out.includes('PHASE_DIR=[]') && out.includes('UNDO_RANGE=[]'), `${seed}: got:\n${out}`);
@@ -845,7 +866,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     gitOrThrow(['rm', '-rq', '.planning/phases/03-auth'], { cwd });
     gitOrThrow(['commit', '-q', '-m', 'chore: remove phase 03'], { cwd });
     commitFile(cwd, '.planning/phases/03-auth/03-01-PLAN.md', '# second\n', 'docs(03-01): second plan');
-    const out = runFences(cwd, 'TARGET_PHASE=03',
+    const out = runRefused(cwd, 'TARGET_PHASE=03',
       [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect],
       'printf "REUSED=[%s]\\nUNDO_RANGE=[%s]\\n" "$(git log -1 --format=%s "$PHASE_DIR_REUSED" 2>/dev/null)" "$UNDO_RANGE"');
     assert.ok(out.includes('REUSED=[chore: remove phase 03]'), `got:\n${out}`);
@@ -888,8 +909,10 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
   function fromSubdir(cwd) {
     const runIn = path.join(cwd, 'sub', 'dir');
     fs.mkdirSync(runIn, { recursive: true });
-    return (seed, fences, tail = '', extraEnv = {}) =>
+    const run = (seed, fences, tail = '', extraEnv = {}) =>
       runFences(cwd, seed, fences, tail, extraEnv, runIn);
+    run.refused = (seed, fences, tail, extraEnv = {}) => runRefused(cwd, seed, fences, tail, extraEnv, runIn);
+    return run;
   }
 
   test('from a subdirectory: --phase and --plan select exactly what they select at the root', (t) => {
@@ -924,7 +947,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
         ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
         ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
       ]) {
-        const out = run(seed, fences, report, env);
+        const out = run.refused(seed, fences, report, env);
         assert.ok(out.includes(`REUSED=[${vacatedBy}]`),
           `${label}, ${seed}: the collision check must see the vacancy from sub/dir; got:\n${out}`);
         assert.ok(out.includes('UNDO_RANGE=[]'), `${label}, ${seed}: got:\n${out}`);
@@ -996,7 +1019,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
       ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
       ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
     ]) {
-      const out = runFences(parent, seed, fences, report, env, child);
+      const out = runRefused(parent, seed, fences, report, env, child);
       const foreign = /FOREIGN=\[(.*)\]/.exec(out);
       assert.ok(foreign && foreign[1] !== '' && fs.realpathSync(foreign[1]) === fs.realpathSync(parent),
         `${seed}: must refuse, naming the parent repository; got:\n${out}`);
@@ -1009,7 +1032,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
     // The repository refusal lives in the guard fence; drop it and the anchor fence's own check --
     // PHASE_START must be a commit THIS repository holds -- still keeps the window from widening.
     const { parent, child, env } = subReposFixture(t);
-    const out = runFences(parent, 'TARGET_PHASE=03', [phaseResolve, phaseAnchor, phaseSelect],
+    const out = runRefused(parent, 'TARGET_PHASE=03', [phaseResolve, phaseAnchor, phaseSelect],
       'printf "PHASE_START=[%s]\\nUNDO_RANGE=[%s]\\n" "$PHASE_START" "$UNDO_RANGE"', env, child);
     assert.ok(out.includes('PHASE_START=[]') && out.includes('UNDO_RANGE=[]'), `got:\n${out}`);
     assert.deepEqual(subjects(out.replace(/(PHASE_START|UNDO_RANGE)=.*\n?/g, '')), []);
@@ -1071,7 +1094,7 @@ describe('#4465: undo commit selection — executed against a git fixture', { sk
       ['TARGET_PHASE=03', [phaseResolve, phaseArchivedGuard, phaseAnchor, phaseSelect]],
       ['TARGET_PLAN=03-01', [planAnchor, planSelect]],
     ]) {
-      const out = runFences(main, seed, fences, LINKED_REPORT, {}, linked);
+      const out = runRefused(main, seed, fences, LINKED_REPORT, {}, linked);
       assertMappedToMain(out, main, seed);
       assert.ok(out.includes('FOREIGN=[]') && out.includes('UNDO_RANGE=[]'), `${seed}: got:\n${out}`);
       assert.deepEqual(subjects(out.replace(/(ROOT|FOREIGN|UNDO_RANGE)=.*\n?/g, '')), [], `${seed}: nothing may be selected`);

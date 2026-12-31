@@ -663,6 +663,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'phases.list --type summaries --pick count',
       'roadmap.annotate-dependencies 1',
       'roadmap.get-phase 1',
+      'roadmap.get-phase 1',
       'roadmap.get-phase 1 --pick phase_name',
       'roadmap.get-phase 1 --raw',
       'state.planned-phase --phase 1 --name 1 --plans 1',
