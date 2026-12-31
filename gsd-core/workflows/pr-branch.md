@@ -533,7 +533,7 @@ UNMERGED_PATHS_EOF
     else
       # Never claim a restore that did not happen — say exactly where they are.
       echo "Could not return to $CURRENT_BRANCH; you are still on $PR_BRANCH." >&2
-      echo "Run: git checkout $CURRENT_BRANCH && git branch -D $PR_BRANCH" >&2
+      printf 'Run: git checkout %q -- && git branch -D %q\n' "$CURRENT_BRANCH" "$PR_BRANCH" >&2
     fi
     echo "Resolve the conflict against $TARGET, then re-run /gsd:pr-branch." >&2
     exit 1
@@ -552,7 +552,7 @@ done
 
 Return to original branch:
 ```bash
-git checkout "$CURRENT_BRANCH"
+git checkout "$CURRENT_BRANCH" --
 ```
 </step>
 
@@ -613,6 +613,12 @@ value means the PR branch would DELETE planning files the target branch tracks
 them). That is data loss, not filtering — report it, do not tell the user to push, and
 rebuild the branch.
 
+A branch name can hold an apostrophe. Print the two values of the next steps with shell
+quoting, and copy them as printed into `{PUSH_REF}` and `{HEAD_ARG}`:
+```bash
+printf 'PUSH_REF=%q\nHEAD_ARG=%q\n' "refs/heads/${PR_BRANCH}" "${PR_BRANCH}"
+```
+
 Display results:
 ```
 ✅ PR branch created: {PR_BRANCH}
@@ -624,8 +630,8 @@ Planning paths in diff: {PLANNING_TOTAL} (allowed {ALLOWED}, forbidden {FORBIDDE
 Planning deletions: {PLANNING_DELETIONS} (must be 0 — #3679)
 
 Next steps:
-  git push origin 'refs/heads/{PR_BRANCH}'
-  gh pr create --base '{PR_BASE}' --head '{PR_BRANCH}'
+  git push origin {PUSH_REF}
+  gh pr create --base '{PR_BASE}' --head {HEAD_ARG}
 
 Or use /gsd:ship to create the PR automatically.
 ```

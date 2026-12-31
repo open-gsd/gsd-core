@@ -562,7 +562,7 @@ branch; that is accepted.
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs(${padded_phase}): ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}" --files "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }}
-git push origin "refs/heads/${CURRENT_BRANCH}" 2>&1 || echo "⚠ track_shipping: ship-note push failed — it is local-only; rerun: git push origin 'refs/heads/${CURRENT_BRANCH}'"
+git push origin "refs/heads/${CURRENT_BRANCH}" 2>&1 || printf '⚠ track_shipping: ship-note push failed — it is local-only; rerun: git push origin %q\n' "refs/heads/${CURRENT_BRANCH}"
 ```
 </step>
 

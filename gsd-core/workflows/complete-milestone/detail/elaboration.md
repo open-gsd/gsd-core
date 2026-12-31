@@ -3,7 +3,7 @@
 Read in full when `workflow.compact_content` is `false` (the default) — see
 `gsd-core/references/compact-content-gate.md` for the check and resolution rule this
 spine defers to. Each `§` below is the full text the spine condenses at the point it
-names.
+names. The spine also reads § 1 for answer [A] when `workflow.compact_content` is `true`.
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
@@ -263,12 +263,30 @@ AskUserQuestion with options: Squash merge (Recommended), Merge with history, De
 CURRENT_BRANCH=$(git branch --show-current)
 [ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
 
+# A failed merge stops the block. With commit_docs false, a conflict that is only
+# in .planning/ is cleared first: each such file gets its committed text again,
+# so no conflict marker stays in it. No file is deleted.
+merge_or_stop() { # <branch> <git merge options>
+  local name=$1 cleared p; shift
+  git merge "$@" "$name" && return 0
+  cleared=$(git diff --name-only --diff-filter=U)
+  if [ "$COMMIT_DOCS" = "false" ] && [ -n "$cleared" ]; then
+    git reset -q HEAD .planning/
+    if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+      printf '%s\n' "$cleared" | while IFS= read -r p; do git checkout -q HEAD -- "$p" 2>/dev/null || true; done
+      return 0
+    fi
+  fi
+  echo "ERROR: the merge of $name failed; resolve the conflict and commit it, then start again" >&2
+  exit 1
+}
+
 if [ "$BRANCHING_STRATEGY" = "phase" ]; then
   # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
   # `$VAR` word-splits under bash but not zsh, collapsing every element onto
   # one iteration there.
   for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    git merge --squash "$branch" || { echo "ERROR: the merge of $branch failed; resolve it, then start again" >&2; exit 1; }
+    merge_or_stop "$branch" --squash
     # Strip .planning/ from staging if commit_docs is false
     if [ "$COMMIT_DOCS" = "false" ]; then
       git reset HEAD .planning/ 2>/dev/null || true
@@ -278,7 +296,7 @@ if [ "$BRANCHING_STRATEGY" = "phase" ]; then
 fi
 
 if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  git merge --squash "$MILESTONE_BRANCH" || { echo "ERROR: the merge of $MILESTONE_BRANCH failed; resolve it, then start again" >&2; exit 1; }
+  merge_or_stop "$MILESTONE_BRANCH" --squash
   # Strip .planning/ from staging if commit_docs is false
   if [ "$COMMIT_DOCS" = "false" ]; then
     git reset HEAD .planning/ 2>/dev/null || true
@@ -286,7 +304,7 @@ if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
   git commit -m "feat: $MILESTONE_BRANCH for v[X.Y]"
 fi
 
-git checkout "$CURRENT_BRANCH"
+git checkout "$CURRENT_BRANCH" --
 ```
 
 **Merge with history:**
@@ -295,12 +313,30 @@ git checkout "$CURRENT_BRANCH"
 CURRENT_BRANCH=$(git branch --show-current)
 [ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
 
+# A failed merge stops the block. With commit_docs false, a conflict that is only
+# in .planning/ is cleared first: each such file gets its committed text again,
+# so no conflict marker stays in it. No file is deleted.
+merge_or_stop() { # <branch> <git merge options>
+  local name=$1 cleared p; shift
+  git merge "$@" "$name" && return 0
+  cleared=$(git diff --name-only --diff-filter=U)
+  if [ "$COMMIT_DOCS" = "false" ] && [ -n "$cleared" ]; then
+    git reset -q HEAD .planning/
+    if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+      printf '%s\n' "$cleared" | while IFS= read -r p; do git checkout -q HEAD -- "$p" 2>/dev/null || true; done
+      return 0
+    fi
+  fi
+  echo "ERROR: the merge of $name failed; resolve the conflict and commit it, then start again" >&2
+  exit 1
+}
+
 if [ "$BRANCHING_STRATEGY" = "phase" ]; then
   # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
   # `$VAR` word-splits under bash but not zsh, collapsing every element onto
   # one iteration there.
   for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    git merge --no-ff --no-commit "$branch" || { echo "ERROR: the merge of $branch failed; resolve it, then start again" >&2; exit 1; }
+    merge_or_stop "$branch" --no-ff --no-commit
     # Strip .planning/ from staging if commit_docs is false
     if [ "$COMMIT_DOCS" = "false" ]; then
       git reset HEAD .planning/ 2>/dev/null || true
@@ -310,7 +346,7 @@ if [ "$BRANCHING_STRATEGY" = "phase" ]; then
 fi
 
 if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  git merge --no-ff --no-commit "$MILESTONE_BRANCH" || { echo "ERROR: the merge of $MILESTONE_BRANCH failed; resolve it, then start again" >&2; exit 1; }
+  merge_or_stop "$MILESTONE_BRANCH" --no-ff --no-commit
   # Strip .planning/ from staging if commit_docs is false
   if [ "$COMMIT_DOCS" = "false" ]; then
     git reset HEAD .planning/ 2>/dev/null || true
@@ -318,7 +354,7 @@ if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
   git commit -m "Merge branch '$MILESTONE_BRANCH' for v[X.Y]"
 fi
 
-git checkout "$CURRENT_BRANCH"
+git checkout "$CURRENT_BRANCH" --
 ```
 
 **Delete without merging:**

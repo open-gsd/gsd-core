@@ -1940,7 +1940,11 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     }
     if (rivals.length > 0) {
       const folders = [target, ...rivals].map((t) => formatDiagnosticToken(t.dir)).join(', ');
-      ioError(`phase ${formatDiagnosticToken(phase as string)} matches ${folders}: pass the folder name as the audit prints it`);
+      // A name that shell text cannot carry is not one to type: the folder gets another name (#7976).
+      const advice = [target, ...rivals].some((t) => io.isShellUnsafeText(t.dir))
+        ? 'rename the folder so that its name holds no shell characters, then run the audit again'
+        : 'pass the folder name as the audit prints it';
+      ioError(`phase ${formatDiagnosticToken(phase as string)} matches ${folders}: ${advice}`);
     }
     // `--file` is a name the category lists, never a path (#7419).
     const { files, linkedOutside, unreadable } = listPhaseArtifacts(category as PhaseCategory, target);

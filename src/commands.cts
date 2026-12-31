@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
-import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
+import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable, shellSingleQuote } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
@@ -3331,7 +3331,7 @@ function cmdPrSubrepo(
   //    The full ref: a leading `+` in a branch name means a force push in a refspec.
   const pushResult = execGit(['push', '--set-upstream', 'origin', `refs/heads/${branch}`], { cwd: repoCwd, timeout: 60_000 });
   if (pushResult.exitCode !== 0) {
-    error(`Failed to push ${branch} in ${repo}: ${pushResult.stderr}\nBranch ${branch} was created locally — retry with: git -C ${repo} push --set-upstream origin 'refs/heads/${branch}'`);
+    error(`Failed to push ${branch} in ${repo}: ${pushResult.stderr}\nBranch ${branch} was created locally — retry with: git -C ${shellSingleQuote(repo)} push --set-upstream origin ${shellSingleQuote(`refs/heads/${branch}`)}`);
   }
 
   const result = {
