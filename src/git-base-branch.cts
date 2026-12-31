@@ -740,14 +740,13 @@ function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string): boolean 
       if (fs.lstatSync(folder).isSymbolicLink()) return true;
     }
   }
-  // check-ignore takes no literal magic, and reads a leading colon as magic. `--no-index` also reports a tracked file
-  // of an ignored folder, which `git add` refuses.
-  return stepGit(cwd, ['check-ignore', '-q', '--no-index', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;
+  // check-ignore takes no literal magic, and reads a leading colon as magic.
+  return stepGit(cwd, ['check-ignore', '-q', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;
 }
 
 /**
  * The commit of a plan and its companion files before a dispatch (#4996, #5209). Only those paths are committed; one
- * that does not exist, or that git cannot add, is left out. `plan_in_commit` is true when HEAD holds the plan as it is
+ * that does not exist, or that is untracked and git cannot add, is left out. `plan_in_commit` is true when HEAD holds the plan as it is
  * now, so a new worktree holds it too. `plan_parent` is the parent of the last commit that touched the plan ('' for a
  * root commit, when `commit_docs` is false, and for a plan that git cannot add).
  */
@@ -762,24 +761,30 @@ export function commitPlanFiles(
   const cwd = ctx.worktreeRoot;
   const head = () => stepGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
   /** True for a file that HEAD holds as it is now. */
-  const inHead = (file: string) => isRegularFile(path.resolve(cwd, file))
-    && stepGit(cwd, ['ls-files', '--error-unmatch', '--', literalPathspec(file)]).exitCode === 0
+  const inHead = (file: string) => isRegularFile(path.resolve(cwd, file)) && isTracked(file)
     && stepGit(cwd, ['diff', '--quiet', 'HEAD', '--', literalPathspec(file)]).exitCode === 0;
+  /** True for a file of the index. No ignore rule counts for it. */
+  const isTracked = (file: string) => stepGit(cwd, ['ls-files', '--error-unmatch', '--', literalPathspec(file)]).exitCode === 0;
   const inCommit = () => inHead(plan);
   const leftOut = (committed: boolean) => ({
     ok: true as const, value: { committed, plan_commit: head(), plan_parent: '', plan_in_commit: inCommit() },
   });
   if (!options.commitDocs) return leftOut(false);
 
-  // A file that HEAD already holds needs no `git add`, which refuses one in an ignored folder.
-  const paths = [plan, ...also]
-    .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file) && !cannotBeAdded(ctx, cwd, file))
-    .map(literalPathspec);
+  // Only an untracked file needs `git add`, which refuses an ignored one. A tracked one is committed by its path.
+  const wanted = [plan, ...also].filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file));
+  const untracked = wanted.filter((file) => !isTracked(file));
+  const added = untracked.filter((file) => !cannotBeAdded(ctx, cwd, file));
+  const paths = wanted.filter((file) => !untracked.includes(file) || added.includes(file)).map(literalPathspec);
   let committed = false;
   if (paths.length > 0) {
-    const added = stepGit(cwd, ['add', '--', ...paths]);
-    if (added.exitCode !== 0) return failed('plan_commit_failed', 'git add of the plan failed', added.stderr);
-    const staged = stepGit(cwd, ['diff', '--cached', '--quiet', '--', ...paths]).exitCode;
+    if (added.length > 0) {
+      const add = stepGit(cwd, ['add', '--', ...added.map(literalPathspec)]);
+      if (add.exitCode !== 0) return failed('plan_commit_failed', 'git add of the plan failed', add.stderr);
+    }
+    // Against HEAD, so that a change that is not staged counts. A branch with no commit has only the index.
+    const against = head() === '' ? '--cached' : 'HEAD';
+    const staged = stepGit(cwd, ['diff', against, '--quiet', '--', ...paths]).exitCode;
     if (staged !== 0 && staged !== 1) return failed('plan_commit_failed', 'could not read the staged plan files');
     if (staged === 1) {
       const commit = stepGit(cwd, ['commit', '-q', ...(options.skipHooks ? ['--no-verify'] : []), '-m', message, '--', ...paths]);
@@ -787,7 +792,7 @@ export function commitPlanFiles(
       committed = true;
     }
   }
-  if (!inCommit() && cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
+  if (!inCommit() && !isTracked(plan) && cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
   const touched = stepGit(cwd, ['log', '--no-show-signature', '-1', '--format=%H', '--', literalPathspec(plan)]);
   if (touched.exitCode !== 0 || touched.stdout.trim() === '') {
     return failed('plan_commit_failed', `no commit holds the plan ${printableArg(plan)}`, touched.stderr);
