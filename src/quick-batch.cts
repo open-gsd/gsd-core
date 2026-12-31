@@ -695,6 +695,41 @@ function createBatch(
 const VALID_STATUSES: ReadonlySet<string> = new Set(['pending', 'complete', 'failed', 'blocked']);
 const SAFE_BATCH_ID_RE = /^[0-9a-zA-Z-]+$/;
 
+const isTextList = (value: unknown): boolean => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+const isOptionalText = (value: unknown): boolean => value === null || value === undefined || typeof value === 'string';
+
+/** What each item field of BATCH.json can hold. The loader and `updateBatchItems` check against this one table. */
+const ITEM_FIELD_CHECKS = {
+  description: [(value: unknown) => typeof value === 'string', 'is missing description'],
+  status: [(value: unknown) => typeof value === 'string' && VALID_STATUSES.has(value), 'has an invalid or missing status'],
+  depends_on: [isTextList, 'has a malformed depends_on'],
+  planned_files: [isTextList, 'has a malformed planned_files'],
+  directory: [isOptionalText, 'has an invalid directory field'],
+  worktree: [isOptionalText, 'has an invalid worktree field'],
+  dispatched_worktree: [isOptionalText, 'has an invalid dispatched_worktree field'],
+  dispatched_branch: [isOptionalText, 'has an invalid dispatched_branch field'],
+  dispatched_base: [isOptionalText, 'has an invalid dispatched_base field'],
+  wave: [(value: unknown) => value === undefined || (Number.isInteger(value) && (value as number) >= 0), 'has an invalid wave field'],
+  commit: [isOptionalText, 'has an invalid commit field'],
+  failure_reason: [isOptionalText, 'has an invalid failure_reason field'],
+} as const;
+
+type ItemField = keyof typeof ITEM_FIELD_CHECKS;
+
+function itemFieldFault(quickId: string, field: ItemField, value: unknown): string | null {
+  const [fits, fault] = ITEM_FIELD_CHECKS[field];
+  return fits(value) ? null : `item ${quickId} ${fault}`;
+}
+
+/** The fields of an update and the item fields that they write. */
+const UPDATE_FIELDS = [
+  ['dependsOn', 'depends_on'],
+  ['plannedFiles', 'planned_files'],
+  ['dispatchedWorktree', 'dispatched_worktree'],
+  ['dispatchedBranch', 'dispatched_branch'],
+  ['dispatchedBase', 'dispatched_base'],
+] as const;
+
 function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} is not a JSON object` };
@@ -747,47 +782,15 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       return { ok: false, reason: `BATCH.json for batch ${batchId} has a duplicate quick_id: ${it.quick_id}` };
     }
     seenIds.add(it.quick_id);
-    if (typeof it.description !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} is missing description` };
-    }
-    if (typeof it.status !== 'string' || !VALID_STATUSES.has(it.status)) {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid or missing status` };
-    }
-    if (!Array.isArray(it.depends_on) || !it.depends_on.every((d) => typeof d === 'string')) {
-      return { ok: false, reason: `item ${it.quick_id} has a malformed depends_on` };
-    }
-    if (!Array.isArray(it.planned_files) || !it.planned_files.every((f) => typeof f === 'string')) {
-      return { ok: false, reason: `item ${it.quick_id} has a malformed planned_files` };
-    }
-    if (it.directory !== null && it.directory !== undefined && typeof it.directory !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid directory field` };
-    }
-    if (it.worktree !== null && it.worktree !== undefined && typeof it.worktree !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid worktree field` };
-    }
-    if (typeof it.worktree === 'string' && it.worktree !== '' && !fs.existsSync(it.worktree)) {
-      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${it.worktree}` };
+    for (const field of Object.keys(ITEM_FIELD_CHECKS) as ItemField[]) {
+      const fault = itemFieldFault(it.quick_id, field, it[field]);
+      if (fault !== null) return { ok: false, reason: fault };
     }
     // #3677: dispatched_worktree/branch/base deliberately carry NO
-    // existence check (unlike `worktree` above) — they must stay readable
+    // existence check (unlike `worktree`) — they must stay readable
     // after a legitimate post-merge worktree removal.
-    if (it.dispatched_worktree !== null && it.dispatched_worktree !== undefined && typeof it.dispatched_worktree !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid dispatched_worktree field` };
-    }
-    if (it.dispatched_branch !== null && it.dispatched_branch !== undefined && typeof it.dispatched_branch !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid dispatched_branch field` };
-    }
-    if (it.dispatched_base !== null && it.dispatched_base !== undefined && typeof it.dispatched_base !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid dispatched_base field` };
-    }
-    if (it.wave !== undefined && (typeof it.wave !== 'number' || !Number.isInteger(it.wave) || it.wave < 0)) {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid wave field` };
-    }
-    if (it.commit !== null && it.commit !== undefined && typeof it.commit !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid commit field` };
-    }
-    if (it.failure_reason !== null && it.failure_reason !== undefined && typeof it.failure_reason !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid failure_reason field` };
+    if (typeof it.worktree === 'string' && it.worktree !== '' && !fs.existsSync(it.worktree)) {
+      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${it.worktree}` };
     }
     // #6531: a schema-1 item keeps today's shape (unknown fields are dropped, as
     // a v1.21.0 loader drops them); a schema-2 item carries its recovery records.
@@ -799,10 +802,10 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     items.push({
       quick_id: it.quick_id,
       client_id: typeof it.client_id === 'string' ? it.client_id : null,
-      description: it.description,
+      description: it.description as string,
       status: it.status as QuickBatchItemStatus,
-      depends_on: it.depends_on,
-      planned_files: it.planned_files,
+      depends_on: it.depends_on as string[],
+      planned_files: it.planned_files as string[],
       directory: typeof it.directory === 'string' ? it.directory : null,
       worktree: typeof it.worktree === 'string' ? it.worktree : null,
       dispatched_worktree: typeof it.dispatched_worktree === 'string' ? it.dispatched_worktree : null,
@@ -1169,6 +1172,11 @@ function updateBatchItems(
         if (!item) {
           return { ok: false, reason: `batch ${batchId} has no item ${update.quickId}` };
         }
+        // A value that the loader refuses is not written: the batch could not be loaded again.
+        for (const [from, field] of UPDATE_FIELDS) {
+          const fault = update[from] === undefined ? null : itemFieldFault(update.quickId, field, update[from]);
+          if (fault !== null) return { ok: false, reason: fault };
+        }
         if (update.dependsOn !== undefined) {
           for (const dep of update.dependsOn) {
             if (dep === update.quickId) {
@@ -1190,7 +1198,7 @@ function updateBatchItems(
           item.planned = true;
         }
         // #3677: durable worktree-recovery fields — persisted verbatim, no
-        // existence/shape validation (opaque identifiers this module never
+        // existence check (opaque identifiers this module never
         // interprets, same as `commit`). Explicit `null` clears a field
         // (post-merge); `undefined` leaves it untouched, same convention
         // `dependsOn`/`plannedFiles` above already use.

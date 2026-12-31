@@ -359,7 +359,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         const recordHead = flags['record-head'] === true;
         const headRevision = headRaw || (recordHead ? presentHead() : undefined);
         const file = given(flags['updates-file']);
-        if (!batchId || (headRaw !== undefined && !headRaw) || (file !== undefined && given(flags['updates']) !== undefined)) {
+        const twoHeads = recordHead && headRaw !== undefined;
+        if (!batchId || twoHeads || (headRaw !== undefined && !headRaw) || (file !== undefined && given(flags['updates']) !== undefined)) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]', ERROR_REASON.USAGE);
         }
         if (recordHead && !headRevision) return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
