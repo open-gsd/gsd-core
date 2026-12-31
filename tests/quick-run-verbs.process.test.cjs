@@ -417,6 +417,57 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     const before = headOf(project);
     const out = commitPlan(project);
     assert.deepEqual([out.committed, out.plan_commit, out.plan_parent, headOf(project)], [false, before, '', before]);
+    assert.equal(out.plan_in_commit, false);
+  });
+
+  // A worktree holds only what a commit holds, so the caller needs to know whether one holds the plan.
+  test('plan_in_commit: a tracked and unchanged plan is in a commit, also with commit_docs false', (t) => {
+    const project = gateFixture(t, { runtime: 'claude', commit_docs: false });
+    commitPlanFile(project);
+    assert.equal(commitPlan(project).plan_in_commit, true);
+    fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
+    assert.equal(commitPlan(project).plan_in_commit, false);
+    gitIn(project, ['add', PLAN]);
+    assert.equal(commitPlan(project).plan_in_commit, false, 'staged, in no commit');
+  });
+
+  const notHeld = (project, more) => {
+    const before = headOf(project);
+    const out = commitPlan(project, more);
+    assert.deepEqual([out.committed, out.plan_commit, out.plan_parent, out.plan_in_commit, headOf(project)],
+      [false, before, '', false, before]);
+  };
+
+  test('plan_in_commit: a plan that git ignores is left out of the commit', (t) => {
+    const project = gateFixture(t);
+    fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/\n');
+    writeFile(project, PLAN);
+    writeFile(project, '.planning/quick/261021-abc-CONTEXT.md');
+    notHeld(project, ['--also', '.planning/quick/261021-abc-CONTEXT.md']);
+  });
+
+  const noLinks = process.platform === 'win32' && 'a directory link needs a right that a Windows test account lacks';
+
+  test('plan_in_commit: a plan behind a .planning link is left out, by the name of the checkout or by the real one', { skip: noLinks }, (t) => {
+    const project = gateFixture(t);
+    const outside = createTempDir('gsd-planning-');
+    t.after(() => cleanup(outside));
+    fs.cpSync(project.planning, outside, { recursive: true });
+    fs.rmSync(project.planning, { recursive: true });
+    fs.symlinkSync(outside, project.planning, 'dir');
+    writeFile(project, PLAN);
+    notHeld(project);
+    const real = fs.realpathSync(path.join(project.root, PLAN));
+    const before = headOf(project);
+    const out = ok(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', real]);
+    assert.deepEqual([out.committed, out.plan_commit, out.plan_in_commit], [false, before, false]);
+  });
+
+  test('any other failure of git add stays a refusal', (t) => {
+    const project = gateFixture(t);
+    writeFile(project, PLAN);
+    fs.writeFileSync(path.join(project.root, '.git', 'index.lock'), '');
+    refused(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', PLAN], 'plan_commit_failed');
   });
 
   test('a pre-commit hook that fails stops the verb, unless workflow.worktree_skip_hooks is true (#2924)', (t) => {
