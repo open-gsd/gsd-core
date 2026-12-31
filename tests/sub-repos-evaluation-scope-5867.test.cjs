@@ -665,6 +665,12 @@ describe('#8113 a listed folder must be a repository of its own', () => {
   const KINDS = [
     ['a plain folder', (root) => folders.makePlainFolder(root, 'sub'), true],
     ['a folder with repository files and no .git', (root) => folders.makeLooseRepositoryFolder(path.join(root, 'sub')), false],
+    ['a folder with an empty .git folder', (root) => {
+      const dir = path.join(root, 'sub');
+      fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+      return dir;
+    }, false],
   ];
 
   /** `execGit` that records the directory of every call. */

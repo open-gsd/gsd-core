@@ -723,6 +723,19 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
     assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(base))), { kind: 'other-top-level', topLevel: base });
     assert.deepStrictEqual(probeOwnRepository(dir, answer(timedOut)), { kind: 'no-answer', result: timedOut });
   });
+
+  // A link to itself makes stat fail with ELOOP, for root too.
+  test('probeOwnRepository asks git about a .git entry that cannot be read', { skip: process.platform === 'win32' }, (t) => {
+    const { probeOwnRepository } = require('../gsd-core/bin/lib/project-context.cjs');
+    const dir = createTempDir('gsd-8113-probe-loop-');
+    t.after(() => cleanup(dir));
+    fs.symlinkSync('.git', path.join(dir, '.git'));
+    const refused = { exitCode: 128, stdout: '', stderr: 'fatal', signal: null, error: null, timedOut: false };
+    let calls = 0;
+    const runner = () => { calls += 1; return refused; };
+    assert.deepStrictEqual(probeOwnRepository(dir, runner), { kind: 'no-answer', result: refused });
+    assert.strictEqual(calls, 1);
+  });
 });
 
 describe('#8113 pr-branch.md: the sub-repo scan skips a folder that is not a repository of its own', () => {
