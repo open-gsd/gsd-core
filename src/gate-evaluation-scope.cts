@@ -440,11 +440,19 @@ function localObjectsOnly(runner: GitRunner): GitRunner {
 const MISSING_OBJECT_RE = /could not fetch [0-9a-f]+ from promisor remote|lazy fetching disabled/;
 
 /**
- * A listing of file names reports a rename only for equal content, which git reads from the object ids. To compare
- * edited contents it needs both files, and a partial clone may not hold the old one. A rename with an edit therefore
- * lists both names; the old one is in `missingOnDisk`. `--no-renames` would also list both names of a pure rename.
+ * A listing of file names detects renames as git does by default. To compare edited contents git needs both files, and
+ * a partial clone may not hold the old one. The listing is then made again with renames of equal content only, which git
+ * reads from the object ids: a rename with an edit lists both names there, and the old one is in `missingOnDisk`.
  */
-const EXACT_RENAMES = '-M100%';
+function listNames(list: (renames: readonly string[]) => string): string {
+  try {
+    return list([]);
+  } catch (error) {
+    if (!(error instanceof ScopeUnreadable && error.reason.endsWith(NOT_IN_CLONE))) throw error;
+    return list(['-M100%']);
+  }
+}
+const NOT_IN_CLONE = ':a needed object is not in this clone';
 
 /**
  * #6272: every `git log` and `git show` whose output this module parses (a sha, a time, a name list) states
@@ -466,7 +474,7 @@ function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): stri
   // status here, so no caller can read it as an answer (#7317).
   if (result.error || result.signal) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}:did-not-finish`);
   if (result.exitCode !== 0) {
-    const missing = MISSING_OBJECT_RE.test(result.stderr) ? ':a needed object is not in this clone' : '';
+    const missing = MISSING_OBJECT_RE.test(result.stderr) ? NOT_IN_CLONE : '';
     throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}${missing}`, result.exitCode);
   }
   return result.stdout;
@@ -617,12 +625,17 @@ function containedSubRepoDir(ctx: ProjectContext, name: string): string {
 
 /** One repository that commits are looked up in. */
 export interface CommitRepository {
+  /** The folder of the repository, with symlinks resolved. */
+  dir: string;
   git(args: readonly string[]): SpawnResultOutput;
 }
 
 function commitRepository(dir: string, leading: readonly string[] = []): CommitRepository {
   const runner = localObjectsOnly(execGitSeam);
-  return { git: (args) => runner([...leading, ...args], { cwd: dir }) };
+  return {
+    dir: tryWithinRoot(dir, dir, PathAcceptance.AbsoluteInsideRoot) ?? dir,
+    git: (args) => runner([...leading, ...args], { cwd: dir }),
+  };
 }
 
 /**
@@ -658,16 +671,15 @@ function subRepoOfShell(ctx: ProjectContext): string | null {
 }
 
 /**
- * The checkout in which the user works, where HEAD and names are read: the project folder when it is a repository,
- * else the sub-repo that holds the folder of the shell, else the project folder. A linked worktree without its own
- * `.planning` uses the project of the main checkout, and there the checkout is the worktree.
+ * The checkout in which the user works, where HEAD and names are read, and where the git verbs and a merge of a batch
+ * run: the configured sub-repo that holds the folder of the shell, also when the project folder is a repository. Else,
+ * in a linked worktree that uses the project of the main checkout (it has no `.planning` of its own), the worktree.
+ * Else the project folder.
  */
 function workingCheckout(ctx: ProjectContext): { dir: string; leading: readonly string[] } {
   const { projectRoot, worktreeRoot, repoRoot } = ctx;
-  if (lstatEvidence(path.join(projectRoot, '.git')).kind === 'none') {
-    const sub = subRepoOfShell(ctx);
-    if (sub !== null) return { dir: sub, leading: SUB_REPO_GIT_HARDENING };
-  }
+  const sub = subRepoOfShell(ctx);
+  if (sub !== null) return { dir: sub, leading: SUB_REPO_GIT_HARDENING };
   const linked = !!worktreeRoot && !!repoRoot && !(isInside(repoRoot, worktreeRoot) && isInside(worktreeRoot, repoRoot));
   const inMain = linked && isInside(repoRoot, projectRoot) && !isInside(worktreeRoot, projectRoot);
   return { dir: inMain ? worktreeRoot : projectRoot, leading: [] };
@@ -1123,20 +1135,20 @@ function supportsRemergeDiff(git: Git): boolean {
 function commitFiles(git: Git, sha: string, parents: number): string[] {
   if (parents > 1) {
     if (parents !== 2 || !supportsRemergeDiff(git)) return [];
-    return splitNul(git(
-      ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, EXACT_RENAMES, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
-    ));
+    return splitNul(listNames((renames) => git(
+      ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, ...renames, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    )));
   }
-  const out = git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, EXACT_RENAMES, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
-  );
+  const out = listNames((renames) => git(
+    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, ...renames, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+  ));
   return splitNul(out);
 }
 
 function rangeFiles(git: Git, base: string, tip: string): string[] {
-  const out = git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'diff', EXACT_RENAMES, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
-  );
+  const out = listNames((renames) => git(
+    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'diff', ...renames, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+  ));
   return splitNul(out);
 }
 
@@ -1216,10 +1228,10 @@ function forkedAtOrBeforePhaseStart(git: Git, p1: string, p2: string, rangeBase:
  */
 function phaseSideFiles(git: Git, tip: string, p2: string, rangeBase: string, mergeSha: string): Set<string> {
   const files = new Set<string>();
-  const out = git([
-    '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'log', NO_SHOW_SIGNATURE, EXACT_RENAMES, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
+  const out = listNames((renames) => git([
+    '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'log', NO_SHOW_SIGNATURE, ...renames, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
     ...(rangeBase === EMPTY_TREE ? [] : [`^${rangeBase}`]), '--', '.', ...SCOPE_EXCLUSION_PATHSPECS,
-  ]);
+  ]));
   let own = false;
   for (const raw of out.split('\0')) {
     const token = raw.replace(/^\n+/, '');
@@ -1295,7 +1307,7 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * anchor is the empty tree — `<empty>..<ref>` then includes the root commit's own files.
  */
 function phaseRangeBase(git: Git, phaseDir: string, ref: string): string | null {
-  const first = git(['log', NO_SHOW_SIGNATURE, EXACT_RENAMES, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir)
+  const first = listNames((renames) => git(['log', NO_SHOW_SIGNATURE, ...renames, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir))
     .split('\n').filter(Boolean).pop();
   if (!first) return null;
   return gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${first}^`]) ?? EMPTY_TREE;

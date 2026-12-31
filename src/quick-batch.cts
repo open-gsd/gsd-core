@@ -1293,8 +1293,11 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
   return null;
 }
 
-/** Why git cannot say whether `current` descends from `expected`; `lost` when a record of the present HEAD helps. */
-function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean } {
+/**
+ * Why git cannot say whether `current` descends from `expected`; `lost` when a record of the present HEAD helps.
+ * `folders` when the two commits are in two repositories: that of the recorded one, then that of the present one.
+ */
+function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean; folders?: [string, string] } {
   const repos = commitRepositories(ctx);
   const holders: Array<typeof repos> = [];
   for (const revision of [expected, current]) {
@@ -1311,9 +1314,9 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
     }
     holders.push(holding);
   }
-  return holders[0].some((repo) => holders[1].includes(repo))
-    ? { text: 'git did not answer', lost: false }
-    : { text: 'no repository of the project holds both commits', lost: true };
+  if (holders[0].some((repo) => holders[1].includes(repo))) return { text: 'git did not answer', lost: false };
+  const folders: [string, string] = [printableArg(holders[0][0].dir), printableArg(holders[1][0].dir)];
+  return { text: `the recorded commit is in ${folders[0]} and the present commit is in ${folders[1]}`, lost: false, folders };
 }
 
 /**
@@ -1345,9 +1348,10 @@ function headRefusal(
     : `created against ${shownValue(base)}, ${recordedHead === null ? '' : `last recorded batch head is ${shownValue(recordedHead)}, `}`;
   const head = present === '' ? null : commitId(ctx, present);
   // The command takes the commit id of the present HEAD, so it is printed only when git gives one.
-  const wayOut = head === null ? null
-    : 'If the present history holds the work of this batch (after a rebase), record the current head with '
-      + `\`quick-batch update --batch ${batchId} --head-revision ${head}${scope}\` and resume again; otherwise start a fresh batch.`;
+  const command = head === null ? null : `\`quick-batch update --batch ${batchId} --head-revision ${head}${scope}\``;
+  const wayOut = command === null ? null
+    : `If the present history holds the work of this batch (after a rebase), record the current head with ${command} `
+      + 'and resume again; otherwise start a fresh batch.';
   if (ancestor === null) {
     const cause = state === 'no-answer'
       ? { text: 'git did not answer', lost: false }
@@ -1356,7 +1360,13 @@ function headRefusal(
         : present === '' ? { text: 'git cannot report the present HEAD', lost: false } : ancestryCause(ctx, expected, present);
     // A recorded name is no revision that HEAD can descend from, so it is not asked for.
     const needed = full ? `HEAD must be ${shownValue(expected)} or a descendant of it. ` : '';
-    const next = cause.lost && wayOut !== null ? wayOut : `${needed}Correct the cause and resume again.`;
+    let next = cause.lost && wayOut !== null ? wayOut : `${needed}Correct the cause and resume again.`;
+    // A record of another repository's HEAD moves the batch there, so the message says that it does.
+    if ('folders' in cause && cause.folders !== undefined) {
+      const [recordedIn, presentIn] = cause.folders;
+      next = `Resume from ${recordedIn}.`
+        + (command === null ? '' : ` To move the batch to the repository in ${presentIn} instead, record its commit with ${command} and resume again.`);
+    }
     return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
       + `current is ${present === '' ? 'unknown' : shownValue(present)}. ${next}`;
   }
