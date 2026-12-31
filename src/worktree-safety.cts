@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execGit as execGitSeam, posixNormalize, platformCopyFileSync, platformEnsureDir, platformWriteInPlaceSync, type SpawnResultOutput } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, posixNormalize, platformCopyFileSync, platformEnsureDir, platformWriteInPlaceSync, saysNoRepository, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
 import { runWatchedGit, REMOVE_STALL_MS, type WatchOptions } from './watched-git.cjs';
 import type { ProjectContext } from './project-context.cjs';
@@ -250,7 +250,7 @@ function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeLi
     const stderr = String(listResult.stderr || '');
     return {
       ok: false,
-      reason: /not a git repository|not a git repo/i.test(stderr)
+      reason: saysNoRepository(stderr)
         ? 'not_a_git_repo'
         : 'git_list_failed',
       porcelain: '',

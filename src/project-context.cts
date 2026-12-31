@@ -25,7 +25,7 @@ import os from 'node:os';
 import configFileReadMod = require('./config-file-read.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- worktree-safety.cjs is an export= CommonJS module
 import worktreeSafetyMod = require('./worktree-safety.cjs');
-import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, saysNoRepository, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
 import { onlyBareRepositoryConfig } from './read-only-git-env.cjs';
 const { readConfigFileBounded } = configFileReadMod;
@@ -918,7 +918,7 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
   if (rev.exitCode !== 0) {
     // Only git's own "not a git repository" is a claim about the directory; any other
     // failure (dubious ownership, corrupt repo) says nothing, so it degrades.
-    if (/not a git repository/i.test(String(rev.stderr || ''))) return lexicalFacts(start, 'not_git_repo', false, []);
+    if (saysNoRepository(rev.stderr)) return lexicalFacts(start, 'not_git_repo', false, []);
     return lexicalFacts(start, 'git_error', true, [GIT_ERROR_WARNING]);
   }
   const [topText = '', gitDirText = '', commonText = ''] = String(rev.stdout || '')

@@ -22,7 +22,7 @@ import phaseId = require('./phase-id.cjs');
 import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: worktree-safety.cjs is an export= CommonJS module
 import worktreeSafety = require('./worktree-safety.cjs');
-import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync } from './shell-command-projection.cjs';
+import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync, saysNoRepository } from './shell-command-projection.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
@@ -551,7 +551,7 @@ function trackedNames(dir: string): Set<string> | null {
     env: { LC_ALL: 'C' },
   });
   if (result.exitCode === 0) return new Set(result.stdout.split('\n').filter(Boolean));
-  if (result.exitCode === 127 || /not a git repository/i.test(result.stderr)) return new Set();
+  if (result.exitCode === 127 || saysNoRepository(result.stderr)) return new Set();
   return null;
 }
 
