@@ -598,7 +598,7 @@ test('filesystem stateIO: state.md through many folder links is refused like the
   }
   // More links than one system call follows on any platform.
   fs.symlinkSync(dir, path.join(dir, 'a'), 'junction');
-  const long = path.join(dir, ...new Array(50).fill('a'), 'state.md');
+  const long = path.join(dir, ...new Array(100).fill('a'), 'state.md');
 
   const io = createStateIO({ io: 'filesystem' }, { root: dir });
   assert.throws(() => io.write(long, '# new\n'), REFUSAL);

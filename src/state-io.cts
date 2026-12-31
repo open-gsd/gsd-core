@@ -176,8 +176,8 @@ function resolveRoot(root: string): string {
 
 /**
  * #7948: whether `file` names STATE.md: by that exact name, or as another name of the STATE.md entry of its folder.
- * The disk decides which names those are: another letter case, `STATE.md.` or `STATE.md::$DATA` on Windows, or a
- * hard link. An inode of 0 names no file, on a volume that has no inodes.
+ * The disk decides which names those are: another letter case, `STATE.md::$DATA` on Windows, or a hard link. A volume
+ * with no inodes gives 0 for each file, so there only the letter case decides.
  */
 function namesStateMd(file: string): boolean {
   const name = nodePath.basename(file);
@@ -187,7 +187,8 @@ function namesStateMd(file: string): boolean {
     const folder = realPathOnDisk(nodePath.dirname(file));
     const [given, exact] = [name, 'STATE.md']
       .map((entry) => fs.lstatSync(nodePath.join(folder, entry), { bigint: true }));
-    return given.ino !== 0n && given.dev === exact.dev && given.ino === exact.ino;
+    if (given.ino === 0n) return name.toLowerCase() === 'state.md';
+    return given.dev === exact.dev && given.ino === exact.ino;
   } catch {
     return false;
   }
