@@ -19,12 +19,11 @@ process.env.GSD_TEST_MODE = '1';
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, homeSandboxEnv, cleanup, readFileNormalized } = require('./helpers.cjs');
-const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
@@ -45,40 +44,25 @@ const clockAt = (ageMs) => ({ now: () => WRITTEN_AT + ageMs });
 
 const quickLines = splitLines(readFileNormalized(path.join(REPO, QUICK_MD)));
 
-// The `gsd_run query dispatch-isolation ... --force-isolation` call of Step 6, as the one line it is.
-const forceCallLines = quickLines.filter((l) => /^\s*gsd_run query dispatch-isolation .*--force-isolation/.test(l));
+// #7888: the `gsd_run check dispatch-gate` call writes the record, so its argv is the one lifted.
+const gateCalls = commandsOf({ lines: quickLines.map((text, i) => ({ text, no: i + 1 })) })
+  .filter(({ words }) => words[1] === 'check' && words[2] === 'dispatch-gate');
 
-// The executor prompt template: `prompt="` opens it, and `Execute quick task ${quick_id}.` is its
+// The executor prompt template: `prompt="` opens it, and `Execute quick task {quick_id}.` is its
 // header line; whatever sits between them is the dispatch marker the guards read.
-const headerIdx = quickLines.findIndex((l) => l.trim() === 'Execute quick task ${quick_id}.');
+const QUICK_ID_SLOT = /\$?\{quick_id\}/g;
+const headerIdx = quickLines.findIndex((l) => /^Execute quick task \$?\{quick_id\}\.$/.test(l.trim()));
 
-/** The argv quick.md's force call passes to `gsd_run`, expanded by bash for the given quick id. */
+/** The argv quick.md's gate call passes to `gsd_run`, for the given quick id. */
 function liftForceArgv(quickId) {
-  assert.equal(forceCallLines.length, 1, 'quick.md carries exactly one isolation force call');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6596-argv-'));
-  const out = path.join(dir, 'argv.txt');
-  try {
-    const script = [
-      'gsd_run() { printf \'%s\\n\' "$@" > "$ARGV_OUT"; }',
-      `ISOLATION=none; quick_id='${quickId}'`,
-      forceCallLines[0],
-    ].join('\n');
-    requireExited(
-      runHook('-c', [script], { interpreter: 'bash', env: { ...process.env, ARGV_OUT: out } }),
-      'lift quick.md force call',
-    );
-    const argv = splitLines(fs.readFileSync(out, 'utf8')).filter((x) => x !== '');
-    assert.equal(argv[0], 'query', 'the lifted call is a `gsd_run query ...` call');
-    return argv.slice(1);
-  } finally {
-    cleanup(dir);
-  }
+  assert.equal(gateCalls.length, 1, 'quick.md carries exactly one dispatch-gate call');
+  return gateCalls[0].words.slice(1).map((word) => word.replace(QUICK_ID_SLOT, quickId));
 }
 
 /** The marker line quick.md puts at the top of the executor prompt, for the given quick id. */
 function liftMarker(quickId) {
   assert.notEqual(headerIdx, -1, 'quick.md carries the executor prompt header line');
-  return quickLines[headerIdx - 1].split('${quick_id}').join(quickId);
+  return quickLines[headerIdx - 1].replace(QUICK_ID_SLOT, quickId);
 }
 
 const executorPrompt = (marker) => `${marker ? `${marker}\n` : ''}Execute quick task ${QUICK_ID}.\n`;
@@ -90,11 +74,12 @@ function withoutFlag(argv, flag) {
   return [...argv.slice(0, i), ...argv.slice(i + 2)];
 }
 
-/** A claude-runtime project (the registry fallback resolves harness-worktree) with the record written at WRITTEN_AT. */
+/** A claude-runtime project that opts out of worktrees, so the gate records `none` at WRITTEN_AT. */
 function withRecord({ args }, fn) {
   const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
   try {
-    fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'),
+      JSON.stringify({ runtime: 'claude', workflow: { use_worktrees: false } }));
     const env = { ...homeSandboxEnv(project), GSD_TEST_MODE: '1', GSD_NOW_MS: String(WRITTEN_AT) };
     const r = runGsdTools(args, project, env);
     assert.ok(r.success, r.error);
@@ -202,12 +187,11 @@ describe('quick run key: nothing else is let through (#6596 rows 5-9)', () => {
 });
 
 describe('quick.md contract: force call and prompt marker use one valid key (#6596 row 11)', () => {
-  test('the Step 6 force call passes --phase with the run key', () => {
+  test('the Step 6 dispatch-gate call passes --phase with the run key', () => {
     const argv = liftForceArgv(QUICK_ID);
     const i = argv.indexOf('--phase');
-    assert.notEqual(i, -1, 'the force call is keyed');
+    assert.notEqual(i, -1, 'the gate call is keyed');
     assert.equal(argv[i + 1], keyFor(QUICK_ID));
-    assert.equal(argv[argv.indexOf('--force-isolation') + 1], 'none');
   });
 
   test('the executor prompt opens with the matching canonical marker', () => {
