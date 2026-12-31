@@ -411,55 +411,9 @@ describe('bug #3805: fast.md log_to_state must be schema-aware', () => {
     );
   });
 
-  test('fast.md log_to_state step reads the existing table header (schema introspection)', () => {
-    // The fix must inspect the existing STATE.md table header before appending.
-    // Acceptable signals: reading STATE.md content, grepping for the header line,
-    // or parsing columns from the header row.
-    const hasHeaderRead =
-      // Reads STATE.md to inspect it (awk/sed/grep on the file for header detection)
-      /grep.*Quick Tasks Completed.*STATE\.md/.test(fastMdContent) ||
-      /awk.*Quick Tasks Completed/.test(fastMdContent) ||
-      /sed.*Quick Tasks Completed/.test(fastMdContent) ||
-      // Reads the header line explicitly (head -n, sed -n, awk NR==)
-      /head\s+-n/.test(fastMdContent) && /STATE\.md/.test(fastMdContent) ||
-      // Counts pipe separators / columns from existing header
-      /col.*count|column.*count|count.*col|NF|awk.*\|/.test(fastMdContent) ||
-      // References schema detection in prose
-      /schema|header|column\s+count|existing.*table/.test(fastMdContent);
-
-    assert.ok(
-      hasHeaderRead,
-      [
-        'fast.md log_to_state step does not appear to introspect the existing table schema.',
-        'The step must read the STATE.md table header to detect column count before appending.',
-        'quick.md Step 7 uses schema-aware matching — fast.md must follow the same discipline.',
-      ].join('\n')
-    );
-  });
-
-  test('fast.md log_to_state step references the 5-column quick.md schema', () => {
-    // Schema-awareness no longer lives inline in fast.md as hardcoded column
-    // names — it was moved to the schema-backed `quick-tasks-append` helper
-    // (`appendQuickTaskRow` in markdown-table.cjs; #2133, ADR-2143 §3/§7),
-    // which introspects the existing table's schema (5-col or 6-col) itself.
-    // Assert the step delegates to that helper instead of requiring the old
-    // literal column names.
-    const logToStateMatch = fastMdContent.match(/<step name="log_to_state">([\s\S]*?)<\/step>/);
-    assert.ok(logToStateMatch, 'fast.md must contain a <step name="log_to_state"> element');
-
-    const stepContent = logToStateMatch[1];
-
-    assert.ok(
-      stepContent.includes('quick-tasks-append'),
-      [
-        'fast.md log_to_state step does not invoke the schema-aware quick-tasks-append helper.',
-        'Schema-awareness now lives in the gsd-tools quick-tasks-append subcommand',
-        `(appendQuickTaskRow, handling both the ${QUICK_MD_STEP7_COL_COUNT}-column quick.md Step 7 schema`,
-        `${QUICK_MD_STEP7_COLUMNS.join(', ')} and the 6-column with-status variant) —`,
-        'the step must delegate to it rather than hardcoding column names inline.',
-      ].join('\n')
-    );
-  });
+  // #7888: fast.md makes one `quick-tasks-log` call, which reads the table's schema itself. That is held by
+  // tests/quick-run-verbs.process.test.cjs, "row 32: the section gets a row, and a legacy table is migrated first", and
+  // the call of fast.md by tests/shipped-launcher-missing.process.test.cjs.
 
   test('fast.md log_to_state step skips STATE.md write on unrecognized schema', () => {
     // The fix must not blindly append when the table schema is unknown.
