@@ -2674,6 +2674,9 @@
         "active-cap": "value",
         "after-fingerprint": "value",
         "config-dir": "value",
+        "context": "value",
+        "quick": "value",
+        "quick-modes": "value",
         "runtime": "value"
       },
       "required": [],
@@ -2687,12 +2690,18 @@
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "context",
+        "quick",
+        "quick-modes",
         "runtime"
       ],
       "nonEmpty": [
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "context",
+        "quick",
+        "quick-modes",
         "runtime"
       ]
     },
@@ -3693,6 +3702,28 @@
       "workstreamScoped": true
     },
     {
+      "verb": "quick-tasks-task-json",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "quick-id": "value",
+        "quick-modes": "value"
+      },
+      "required": [
+        "quick-id",
+        "quick-modes"
+      ],
+      "needs": [
+        [
+          "quick-id"
+        ],
+        [
+          "quick-modes"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
       "verb": "record-dispatch-isolation",
       "aliases": [],
       "positionals": 1,
@@ -4139,6 +4170,7 @@
       "flags": {
         "base-sha": "value",
         "cap-id": "value",
+        "context": "value",
         "depth": "value",
         "explicit": "value",
         "point": "value",
@@ -4148,7 +4180,13 @@
       },
       "required": [],
       "needs": [],
-      "workstreamScoped": true
+      "workstreamScoped": true,
+      "eq": [
+        "context"
+      ],
+      "nonEmpty": [
+        "context"
+      ]
     },
     {
       "verb": "review-lane.explicit-from-argv",

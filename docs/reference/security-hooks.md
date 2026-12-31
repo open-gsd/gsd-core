@@ -50,6 +50,58 @@ The secret-read guard also limits the work that a command can cause (#7979):
 - Such a command can be `command-too-complex` at a much smaller size than the length limit.
 - The guard reads the writes of `echo`, `printf`, `cat` and `tee` in order, but not for all shell forms.
 
+The secret-read guard refuses some shell forms that it does not read with certainty (#7977). The code is `shell-form-unread`.
+
+The guard refuses these forms when the command also names a protected file. A name with quotes or backslashes in it counts:
+
+- A function substitution between single quotes in arithmetic.
+- `>&` or `<&` before a word that is not a number or `-`, and `&>|`. This includes a variable.
+- A `$'…'` word whose escapes make a carriage return or a heredoc.
+- A string that `env -S` or `env --split-string` splits, with such escapes.
+- A heredoc in a substitution inside `${…}`.
+- A `<<` operator that a continued line splits.
+- A backquote in the delimiter of a heredoc.
+
+`>&` before a plain file name is not one of these forms. A plain name has only letters, digits, `_`, `.`, `/` and `-`, in quotes or not. It has no `..` part. The name must end its command, and can have `2>/dev/null`, `2>&1` or one `&` after it. It must not be protected. Under `/dev/` and `/proc/`, only `/dev/null` is permitted. A pipe after the name does not end the command.
+
+The guard leaves out the quoted strings and heredoc bodies of a command only when the whole command is in a short closed list. The guard can read plain words, plain strings, `;`, `&&`, `||`, newlines, redirects with a plain word, and a heredoc with a quoted delimiter. A plain string in double quotes has no `$`, backquote, backslash or `!`. The form `"$(cat <<'TAG' … TAG)"` is also a string of `git commit` and of `gh pr` or `gh issue` with `create`, `edit` or `comment`. A `|` is not permitted.
+
+bash 3.2 can end that form early at a `)` of the body. Thus the guard accepts it only when no command with text follows it. The body must also have no `)`. As an alternative, it must have no quote, backslash, backquote or `$`, and its parentheses must pair. So a message is refused when it has a form, a protected name, a `)` and one of those four characters.
+
+Some bodies have no `)` but do not pass the second rule. After such a body, the line can have no quoted text and no heredoc. So `gh pr create --body "$(cat … )" --title '…'` is refused when the title has a form and a protected name. Put the title before the body.
+
+Each command must be one of these, by its plain name:
+
+- `git commit`, `tag` or `notes`, with no option but `-m`, `--message`, `-am`, `-a` or `-q`. `git commit` also has `-s`, `--signoff` and `--no-verify`.
+- `gh pr` or `gh issue` with `create`, `edit` or `comment`, with no option but `--title`, `--body`, `--base`, `--head`, `--label`, `--repo`, `--draft` or their short forms.
+- `echo`, `printf` with no `[` in an argument, and `cat > FILE <<'TAG'` or `cat >> FILE <<'TAG'`.
+- With plain words only: `git add`, `status`, `diff`, `log`, `show`, `push`, `pull`, `fetch`, `checkout`, `switch` or `branch`. A long option of these must be `--`, `--all`, `--cached`, `--staged`, `--stat`, `--name-only`, `--oneline`, `--short`, `--porcelain`, `--set-upstream`, `--force-with-lease`, `--tags`, `--prune`, `--ff-only` or `--rebase`.
+- With plain words only: `npm`, `pnpm`, `yarn`, `npx`, `make`, `cargo`, `go`, `node`, `python3`, `tsc`, `eslint`, `pytest`, `ls`, `cd`, `mkdir`, `true` or `test`.
+
+Two more rules apply. After a command with a string or a heredoc, only `git`, `gh` and `echo` can follow. A line with `git` or `gh` writes no file. Its only redirects are `2>&1` and `/dev/null`.
+
+In all other commands, the guard looks for the forms in the full text. Then some usual commands are refused when they also name a protected file and hold one of the forms in their text:
+
+- A command with a pipe, such as `npm test | tail -3 && git commit -m '…'`.
+- A command with `grep`, `cp`, `mv`, `touch`, `rm`, `curl`, `awk` or any other name that is not in the lists.
+- `echo '…'; ls`, or a `cat > FILE <<'TAG'` that a `make` or `node` command follows.
+- `git log > FILE`, or `git commit -m '…'` with `--amend`, `--no-edit` or `-F`.
+- `>&$fd` and `tr -d $'\r'`.
+
+To continue, run the part with the protected name as a separate command, or use a number or `-` after `>&`.
+
+The guard also refuses a command that gives a command reader the text of two or more writers. A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. The writers are `echo`, `printf`, `cat` and `tee`:
+
+- The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
+- A text that ends its line joins nothing after it. This is not true when a pipe stage that is not a known shell has a further stage. It is also not true when such a stage is in a substitution. A known shell is the plain name of a shell, or `source` or `.`. An example is `| tr -d '\n' | bash`. No text can have `+=`. No text can give a variable or an argument a value with a variable in it. The text cannot end with a backslash.
+- A writer between two others keeps them apart only in a plain list. A plain list has writers with `;` or newlines between them, and no inner group, `&&`, `||`, pipe, function, `exec`, `trap`, alias or output redirect. The command must not define `echo` or `printf` again.
+- The command does not need to name the protected file.
+- Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
+
+In a substitution, a text of a here-string or heredoc is also judged alone. It is refused when the whole text is a protected name. When the output of the substitution is run, it is refused when it reads a protected file as a script. The output is run when the substitution starts a command. It is also run when the line has a command reader, unless `git commit`, `git tag` or `gh` holds the substitution. The guard reads at most 128 substitutions inside one another. A command with more is refused with `command-too-complex`. A `$(` without its `)` counts as one of these.
+
+To continue, write the command in the plain form. Use one command for each step, with plain words, redirects and quotes.
+
 The guard does not follow these forms:
 
 - Words that `xargs` reads from a file, or from a program such as `ls`. The guard cannot check them as options or fields.
