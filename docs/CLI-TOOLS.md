@@ -2179,9 +2179,11 @@ The verb answers three questions in this order:
 2. **Which folders?** Only a folder that belongs to this phase counts.
    - A regular file never counts.
    - A live folder that matches the number counts. A folder whose own id is the id of another section belongs to that section.
-   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them.
-   - Archives count only for a section of another milestone. With a known version, the archive of that version counts. Without one, all archives count, the dated and the workstream archives included.
-   - Archives do not count for a section of the current milestone, in a roadmap without a milestone section or list, or without a section.
+   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them. `Phase 5` in such a list lists phase 5.
+   - When the current milestone names no phase, it lists each open entry (`- [ ]`) that no milestone heading or bullet holds.
+   - For a section of another milestone, the archive of its version counts. Without a known version, all archives count, the dated and the workstream archives included.
+   - For a section of the current milestone, only the archive of exactly the current version counts. A roadmap without a milestone section or list has only current sections.
+   - Without a section, no archive counts.
 3. **Which status?** The disk status of each folder that counts. The most advanced status wins. Without a folder, `disk_status` is `no_directory`.
 
 The exit status is `69` when an answer is not possible, and `message` names what to repair: ROADMAP.md is missing or cannot be read, a folder cannot be listed or read, a matching name is a link, or two live folders have the same number. `--force` does not open this answer.

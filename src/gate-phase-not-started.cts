@@ -27,7 +27,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 import coreUtils = require('./core-utils.cjs');
 
 const { phaseSection, phaseSectionIds, phaseFolderStatus } = roadmap;
-const { locateMilestoneHeadings } = roadmapParser;
+const { locateMilestoneHeadings, sameMilestoneVersion } = roadmapParser;
 const { stripConfiguredProjectCodePrefix, samePhaseReference } = phaseId;
 const { lookupPhaseInDir, resolvePhaseDirectoryLookup, phaseDirectoryOptions, phaseDirectoryContextForRoot } = phaseLocator;
 const { planningDir, planningPaths } = planningWorkspace;
@@ -75,7 +75,7 @@ const labelTakes = (label: string, version: string): boolean =>
   locateMilestoneHeadings(`## ${version}`, label.replace(/^v(?=\d)/i, '')).length > 0;
 
 /** The archive folders that can hold a section of `versions`; all of them when no version is known. */
-function archiveRoots(ctx: ProjectContext, versions: string[]): string[] {
+function archiveRoots(ctx: ProjectContext, versions: string[], takes: (label: string, version: string) => boolean): string[] {
   const milestones = path.join(planningDir(ctx), 'milestones');
   const names = entriesOf(milestones)
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
@@ -83,7 +83,7 @@ function archiveRoots(ctx: ProjectContext, versions: string[]): string[] {
   const known = versions.length > 0;
   // `phases clear` names an archive `archived-<date>` when it knows no version.
   const flat = names.filter((name) => known
-    ? /^v?\d.*-phases$/i.test(name) && versions.some((version) => labelTakes(name.slice(0, -'-phases'.length), version))
+    ? /^v?\d.*-phases$/i.test(name) && versions.some((version) => takes(name.slice(0, -'-phases'.length), version))
     : /^(?:v?\d.*|archived-\d+)-phases$/i.test(name));
   const workstreams = known ? [] : names.filter((name) => name.startsWith('ws-'));
   return [
@@ -129,9 +129,10 @@ function countedFolders(ctx: ProjectContext, typed: string): string[] {
   };
   const live = matchesIn(planningPaths(ctx).phases);
   if (live.length > 1) throw new Error(`more than one folder: ${live.join(', ')}`);
-  // Archives count only for a section of another milestone; a text without a section converts nothing.
-  if (!section || section.current) return live;
-  return [...live, ...archiveRoots(ctx, section.versions).flatMap(matchesIn)];
+  // A text without a section converts nothing. A current section has only the archive of exactly its version.
+  if (!section || (section.current && section.versions.length === 0)) return live;
+  const takes = section.current ? sameMilestoneVersion : labelTakes;
+  return [...live, ...archiveRoots(ctx, section.versions, takes).flatMap(matchesIn)];
 }
 
 function folderDiskStatus(ctx: ProjectContext, folder: string): string {
