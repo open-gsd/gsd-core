@@ -461,9 +461,14 @@ describe('a bare --', () => {
     refused(['quick-batch', 'parse-args', '--cwd', '..', '--', 'x']);
   });
 
-  test('--raw and --json-errors still apply to the dispatched command', () => {
-    const run = (args) => dispatchGsdCommand({ family: 'config-get', args, cwd: root });
+  test('--raw and --json-errors still apply to the dispatched command', (t) => {
+    const project = createCanonicalTempDir();
+    t.after(() => cleanup(project));
+    fs.mkdirSync(path.join(project, '.planning'));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), '{"model_profile":"balanced"}');
+    const run = (args) => dispatchGsdCommand({ family: 'config-get', args, cwd: project });
     const plain = run(['model_profile']);
+    assert.equal(plain.ok, true, plain.stderr);
     const dashed = run(['model_profile', '--']);
     assert.equal(dashed.ok, true, dashed.stderr);
     assert.equal(dashed.stdout, plain.stdout);
@@ -552,6 +557,18 @@ describe('the policy and the CLI read one command', () => {
     ['state', '--ws', 'alpha', 'get', 'Status', '--raw', '--exit-contract=v2'],
     ['frontmatter', '--cwd', 'sub', 'get', '--project-dir', '.', '.planning/STATE.md'],
   ];
+  /** The rows that the CLI itself refuses: both calls then give the same refusal. */
+  const refusedByTheCli = new Set([
+    'generate-slug Hello World --pick=slug',
+    'state json -- --cwd sub',
+    'generate-slug Hello World --pick=zz --pick slug',
+  ]);
+
+  before(() => {
+    const workstream = path.join(root, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(workstream, { recursive: true });
+    fs.writeFileSync(path.join(workstream, 'STATE.md'), '# State\n\n**Status:** planning\n');
+  });
 
   for (const tokens of rows) {
     test(tokens.join(' '), (t) => {
@@ -560,13 +577,18 @@ describe('the policy and the CLI read one command', () => {
       const normalized = accepted(tokens);
       // `state json` writes the time of the call, which differs between the two runs.
       const timeless = (value) => value?.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '<time>');
+      // `--pick` reads JSON output, which `--raw` replaces with plain text.
+      const form = tokens.includes('--pick') ? [] : ['--raw'];
       const run = (argv, cwd) => {
-        const { success, output, error, exitCode } = runGsdTools([...argv, '--raw', '--json-errors'], cwd);
+        const { success, output, error, exitCode } = runGsdTools([...argv, ...form, '--json-errors'], cwd);
         return { success, output: timeless(output), error: timeless(error), exitCode };
       };
+      const typed = run(tokens, root);
+      // Two equal failures show nothing about a command that is meant to run.
+      assert.equal(typed.success, !refusedByTheCli.has(tokens.join(' ')), typed.error);
       assert.deepEqual(
         run([normalized.family, ...(normalized.subcommand ? [normalized.subcommand] : []), ...normalized.args], normalized.cwd),
-        run(tokens, root),
+        typed,
       );
     });
   }
@@ -581,7 +603,9 @@ describe('the alias of verify-summary', () => {
         const { success, output, error, exitCode } = runGsdTools([...words, '.planning/STATE.md', '--raw', '--json-errors'], root);
         return { success, output, error, exitCode };
       };
-      assert.deepEqual(run(spelling), run(['verify-summary']));
+      const plain = run(['verify-summary']);
+      assert.equal(plain.success, true, plain.error);
+      assert.deepEqual(run(spelling), plain);
 
       const result = accepted([...spelling, '.planning/STATE.md']);
       assert.equal(result.family, 'verify-summary');

@@ -7047,9 +7047,10 @@ describe('#7948: a new workstream config keeps the root command settings in effe
       atRoot.run(creator);
       const template = JSON.parse(atRoot.read());
       for (const key of NULL_KEYS) assert.equal(template.workflow[key], null, key);
-      assert.equal(atRoot.read(), JSON.stringify(template, null, 2));
+      // The write ends the file with one line break.
+      assert.equal(atRoot.read(), `${JSON.stringify(template, null, 2)}\n`);
       for (const key of NULL_KEYS) delete template.workflow[key];
-      const expected = JSON.stringify(template, null, 2);
+      const expected = `${JSON.stringify(template, null, 2)}\n`;
       for (const root of [
         undefined,
         '{}',

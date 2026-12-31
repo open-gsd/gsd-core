@@ -303,22 +303,20 @@ test('tools/call gsd_write_state: a STATE.md path ending in a separator writes S
   assert.strictEqual(fs.existsSync(`${file}.lock`), false, 'the lock is released');
 });
 
-test('tools/call gsd_invoke_command: dispatches to the command hub (point 1); unknown family returns a hub error, not a crash', () => {
+test('tools/call gsd_invoke_command: an unknown family is a tool error, not a crash', () => {
   const res = handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'gsd_invoke_command', arguments: { family: 'no-such-family', subcommand: 'x' } } }, { cwd: createTempDirClean() });
-  // The hub returns a structured result (ok:false unknown-command) surfaced as text content, not a JSON-RPC error.
+  // The command policy refuses it with plain text, as a tool result and not as a JSON-RPC error (#7948).
   assert.strictEqual(res.jsonrpc, '2.0');
-  const payload = JSON.parse(res.result.content[0].text);
-  assert.strictEqual(payload.ok, false, 'an unknown command dispatches to the hub and returns ok:false');
   assert.strictEqual(res.result.isError, true, 'unknown family surfaces as isError:true (#2102)');
+  assert.match(res.result.content[0].text, /is not available from MCP/);
 });
 
 // REGRESSION #2102: gsd_invoke_command previously called
 // `commandRoutingHub.createHub()` with NO arguments, which always hits
 // `if (!_cjsRegistry) return makeUnknownCommand()` — every dispatch, valid
-// family or not, returned UnknownCommand. The test above (family:
-// 'no-such-family') could not catch this: an UnknownCommand result is
-// EXACTLY what an unknown family is supposed to return, whether or not
-// dispatch actually worked — it is vacuous by construction. This test proves
+// family or not, returned UnknownCommand. A test with an unknown family could
+// not catch this: an error is what an unknown family is supposed to return,
+// whether or not dispatch works. This test proves
 // the fix: a VALID read-only family/subcommand must reach gsd-tools.cjs for
 // real and come back with actual data (not a crash, not UnknownCommand).
 test('tools/call gsd_invoke_command: REGRESSION #2102 — a valid read-only family dispatches for real (not the createHub()-with-no-args UnknownCommand bug)', () => {
@@ -854,8 +852,14 @@ test('--project-dir: the store check reads the folder that the flag names (#7949
   const { base, own, ownConfig, linked, store, storeConfig } = makeTwoProjects(t);
   // The server folder is `base`, which holds both projects: a named folder is in the folder of the server (#7948).
   const relative = path.relative(base, linked);
-  for (const flag of [...folderForms(linked), ...folderForms(relative), [['--project-dir'], linked]]) {
+  for (const flag of [...folderForms(linked), ...folderForms(relative)]) {
     for (const call of [configSet(...flag), configGet(...flag)]) assertStoreRefused(invokeCall(call, base));
+  }
+  // A list inside `args` is not a flag in another form: the call is refused (#7948).
+  for (const call of [configSet(['--project-dir'], linked), configGet(['--project-dir'], linked)]) {
+    const res = invokeCall(call, base);
+    assert.strictEqual(res.isError, true, res.content[0].text);
+    assert.match(res.content[0].text, /list of strings/);
   }
   assert.strictEqual(fs.readFileSync(storeConfig, 'utf-8'), STORE_CONFIG);
 
