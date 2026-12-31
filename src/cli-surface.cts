@@ -958,7 +958,23 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'run.start': { ...RUN, positionals: 3, interleavedPositionals: true, booleanFlags: ['stdin'], passthroughAfter: '--' },
   'run.get': { ...RUN, positionals: 3, interleavedPositionals: true },
   'run.set': noWord({ ...RUN, booleanFlags: ['stdin'], valueFlags: ['key', 'value'], verbatimFlags: ['value'] }),
-  'run.resume-command': noWord({ ...RUN }),
+  // The value of --without and --with is a flag of the run's grammar, so it starts with "--".
+  'run.resume-command': noWord({
+    ...RUN,
+    valueFlags: ['without', 'with'],
+    repeatableFlags: ['without', 'with'],
+    verbatimFlags: ['without', 'with'],
+  }),
+  'run.dispatch': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  // A bare --failure is refused: it would else read as a call that records nothing.
+  'run.wave': noWord({
+    ...RUN,
+    valueFlags: ['wave', 'failure'],
+    requiredFlags: ['wave'],
+    booleanFlags: ['mark-merge'],
+    ...valueIfGiven(['failure']),
+  }),
+  'run.test-files': noWord({ ...RUN, booleanFlags: ['stdin'] }),
   'run.list': noWord({ ...RUN }),
   'run.end': noWord({ ...RUN }),
 
@@ -1649,7 +1665,8 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   'quick-batch.verification-routing', 'record-dispatch-isolation', 'requirements.ready-ids', 'research-plan',
   'research-store.get', 'research-store.put', 'resolve-package-manager', 'restore-custom-files',
   // The workstream of a run comes from its argument text and its record (#7877).
-  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start',
+  'run.dispatch', 'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'run.test-files',
+  'run.wave',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
   'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'state.sessions',
   'summary-extract', 'task.is-behavior-adding', 'task.resolve-content', 'template.select', 'todo.complete',

@@ -435,6 +435,7 @@
       "estimate-cli.cjs",
       "eval-command-router.cjs",
       "eval.cjs",
+      "execute-run.cjs",
       "executor-type.cjs",
       "exit-code-registry.cjs",
       "external-descriptor-trust.cjs",

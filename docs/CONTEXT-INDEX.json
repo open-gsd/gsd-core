@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 348,
+  "count": 349,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -20,7 +20,7 @@
     "RAW-STATE-WRITE": 5,
     "RELEASE-NOTES": 31,
     "RULESET": 62,
-    "RUN_CONTEXT": 3,
+    "RUN_CONTEXT": 4,
     "SEAM": 64,
     "SESSION": 9,
     "WAVE": 5,
@@ -1289,9 +1289,14 @@
       "value": "one GSD verb per block; typed text enters only as a quoted heredoc body of run start or run set; later blocks name @run:<key> (tests/run-workflows.process.test.cjs)"
     },
     {
+      "id": "RUN_CONTEXT.state",
+      "klass": "RUN_CONTEXT",
+      "value": "execute-phase: waves (dropped on continue), dispatches (kept), test_files (dropped); written only by run dispatch, run wave, run test-files (src/execute-run.cts)"
+    },
+    {
       "id": "RUN_CONTEXT.workflows",
       "klass": "RUN_CONTEXT",
-      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase"
+      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,quick-batch,fast,execute-phase,verify-work"
     },
     {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",

@@ -190,7 +190,8 @@ Module owning the run of a workflow (ADR-7874 D1 to D4, #7877; `src/run-context.
 
 `SEAM.run-context.owns=the argument grammar, run record, derived values and resume command of a workflow run (src/run-context.cts, ADR-7874 D1-D4)`
 `SEAM.run-context.enforced-by=test:tests/run-context.test.cjs`
-`RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase`
+`RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,quick-batch,fast,execute-phase,verify-work`
+`RUN_CONTEXT.state=execute-phase: waves (dropped on continue), dispatches (kept), test_files (dropped); written only by run dispatch, run wave, run test-files (src/execute-run.cts)`
 `RUN_CONTEXT.shipped-block=one GSD verb per block; typed text enters only as a quoted heredoc body of run start or run set; later blocks name @run:<key> (tests/run-workflows.process.test.cjs)`
 `RUN_CONTEXT.reference=gsd-core/references/run-context.md`
 

@@ -62,6 +62,8 @@ interface Flag {
   conflicts?: readonly string[];
   /** The permitted values of a value flag. */
   values?: readonly string[] | RegExp;
+  /** The resume command quotes the value, also a value of one word. */
+  quoted?: true;
   /** The flags that this flag stands for: it gives each of them, and all of them together give it. */
   implies?: readonly string[];
 }
@@ -106,6 +108,38 @@ const SWITCH = (key: string): Flag => ({ key, type: 'boolean', default: false, o
 const TASK: Positional = { key: 'task', type: 'text', usage: '<task description>', optional: true };
 /** A phase, or the name of a folder or a batch: one token that is safe in a path. */
 const PHASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// ─── The typed state ─────────────────────────────────────────────────────────
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const isLine = (value: unknown): boolean => typeof value === 'string' && value !== '' && !/[\0\r\n]/.test(value);
+const hasOnly = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(value).every((key) => keys.includes(key));
+const isIsoTime = (value: unknown): boolean =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+
+const isObjectName = (value: unknown): boolean => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+
+/** Why a gate of a wave failed. Each one counts. */
+const WAVE_FAILURES: readonly string[] = Object.freeze(['install', 'build', 'test']);
+
+/** `{ "<wave>": { failures, head_before_merge? } }`. */
+function isWaves(value: unknown): boolean {
+  return isPlainRecord(value) && Object.entries(value).every(([wave, entry]) =>
+    /^[1-9][0-9]*$/.test(wave) && isPlainRecord(entry) && hasOnly(entry, ['failures', 'head_before_merge'])
+    && Array.isArray(entry['failures']) && entry['failures'].every((kind) => WAVE_FAILURES.includes(kind as string))
+    && (entry['head_before_merge'] === undefined || isObjectName(entry['head_before_merge'])));
+}
+
+/** `{ "<plan>": { at, branch } }`. The branch is handed to git as a ref, so it is no option. */
+function isDispatches(value: unknown): boolean {
+  return isPlainRecord(value) && Object.entries(value).every(([plan, entry]) =>
+    PHASE_RE.test(plan) && isPlainRecord(entry) && hasOnly(entry, ['at', 'branch'])
+    && isIsoTime(entry['at']) && isLine(entry['branch']) && !String(entry['branch']).startsWith('-'));
+}
+
+const isTestFiles = (value: unknown): boolean => Array.isArray(value) && value.every(isLine);
 
 const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
   'add-backlog': { positionals: [DESCRIPTION], flags: {}, entryFlag: '--backlog', steps: {}, project: 'required', command: 'capture --backlog' },
@@ -160,6 +194,38 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     command: 'quick-batch',
   },
   fast: { positionals: [TASK], flags: {}, steps: { task_text: null }, project: 'optional', command: 'fast' },
+  'execute-phase': {
+    positionals: [PHASE],
+    flags: {
+      // A run of the remaining waves and a run of the next wave are printed from one record.
+      '--wave': { key: 'wave', type: 'value', onResume: 'restate', values: /^[1-9][0-9]*$/ },
+      '--gaps-only': SWITCH('gaps_only'),
+      '--interactive': SWITCH('interactive'),
+      '--tdd': SWITCH('tdd'),
+      '--cross-ai': { ...SWITCH('cross_ai'), conflicts: ['--no-cross-ai'] },
+      '--no-cross-ai': SWITCH('no_cross_ai'),
+      '--force-mvp-gate': { key: 'force_mvp_gate', type: 'value', onResume: 'keep', quoted: true },
+      '--auto': { ...SWITCH('auto'), onResume: 'drop' },
+      '--no-transition': { ...SWITCH('no_transition'), onResume: 'drop' },
+    },
+    steps: {},
+    state: {
+      // A continuation counts the failures of its own waves and collects its own test files.
+      waves: { check: isWaves, onContinue: 'drop' },
+      dispatches: { check: isDispatches, onContinue: 'keep' },
+      test_files: { check: isTestFiles, onContinue: 'drop' },
+    },
+    project: 'required',
+    command: 'execute-phase',
+  },
+  'verify-work': {
+    positionals: [PHASE],
+    flags: {},
+    steps: {},
+    state: { test_files: { check: isTestFiles, onContinue: 'drop' } },
+    project: 'required',
+    command: 'verify-work',
+  },
 });
 
 const MAX_TEXT_BYTES = 64 * 1024;
@@ -763,15 +829,21 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
 /** A flag value that a printed command cannot carry: it could end a quote, start a command or add a line. */
 const UNCARRIABLE_RE = /["`\t\r\n]|\$\(/;
 
-/** The words of the resume command. A value that they cannot carry is left out: the run keeps it. */
-function resumeArguments(record: RunRecord): string {
+/**
+ * The words of the resume command. A value that they cannot carry is left out: the run keeps it. `added` names the
+ * flags that the caller asks for, which are printed also when a resume drops them.
+ */
+function resumeArguments(record: RunRecord, added: ReadonlySet<string> = new Set()): string {
   const grammar = grammarOf(record.workflow) as Grammar;
   const left = new Set<string>();
   const flags = Object.entries(grammar.flags).flatMap(([name, flag]) => {
     const value = record.values[flag.key];
-    if (flag.onResume === 'drop') return [];
+    if (flag.onResume === 'drop' && !added.has(flag.key)) {
+      left.add(flag.key);
+      return [];
+    }
     if (typeof value === 'string') {
-      if (!UNCARRIABLE_RE.test(value)) return [name, value.includes(' ') ? `"${value}"` : value];
+      if (!UNCARRIABLE_RE.test(value)) return [name, flag.quoted || value.includes(' ') ? `"${value}"` : value];
       left.add(flag.key);
       return [];
     }
@@ -808,9 +880,9 @@ function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
   return isCustomPhaseId(body) ? body : normalizePhaseName(body);
 }
 
-function resumeLine(ctx: ProjectContext, record: RunRecord): string {
+function resumeLine(ctx: ProjectContext, record: RunRecord, added?: ReadonlySet<string>): string {
   const [name, ...rest] = (grammarOf(record.workflow) as Grammar).command.split(' ') as [string, ...string[]];
-  return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record)].join(' ');
+  return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record, added)].join(' ');
 }
 
 const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string>> = Object.freeze({
@@ -1170,12 +1242,61 @@ function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: t
   });
 }
 
-function resumeCommand(ctx: ProjectContext, id: string): Result<string> {
+interface ResumeChanges { without?: readonly string[]; with?: readonly string[] }
+
+/** The values of a run with the flags of `changes` taken out or set. The record stays as it is. */
+function changedValues(record: RunRecord, changes: ResumeChanges): Result<{ values: Values; added: Set<string> }> {
+  const grammar = grammarOf(record.workflow) as Grammar;
+  const values: Values = { ...record.values };
+  const added = new Set<string>();
+  const unknown = (name: string): Result<never> => fail(
+    ERROR_REASON.UNKNOWN_FLAG,
+    `${record.workflow} has no flag ${name.slice(0, 80)}. ${usageOf(record.workflow, grammar)}`,
+  );
+  for (const name of changes.without ?? []) {
+    if (!Object.hasOwn(grammar.flags, name)) return unknown(name);
+    values[grammar.flags[name].key] = unset(grammar.flags[name]);
+  }
+  for (const text of changes.with ?? []) {
+    const space = text.indexOf(' ');
+    const name = space === -1 ? text : text.slice(0, space);
+    if (!Object.hasOwn(grammar.flags, name)) return unknown(name);
+    const flag = grammar.flags[name];
+    const rest = space === -1 ? '' : unquote(text.slice(space + 1).trim());
+    if (flag.type === 'boolean') {
+      if (rest !== '') return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} takes no value`);
+      values[flag.key] = true;
+    } else {
+      if (rest === '') return fail(ERROR_REASON.FLAG_NEEDS_VALUE, `${name} needs a value`);
+      const checked = textValue(name, rest);
+      if (!checked.ok) return checked;
+      if ((flag.values !== undefined && !permits(flag.values, rest)) || UNCARRIABLE_RE.test(rest)) {
+        return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} does not take "${rest.slice(0, 80)}"`);
+      }
+      values[flag.key] = rest;
+    }
+    added.add(flag.key);
+  }
+  for (const [name, flag] of Object.entries(grammar.flags)) {
+    const other = flag.conflicts?.find((f) => Boolean(values[grammar.flags[f].key]));
+    if (values[flag.key] && other !== undefined) {
+      return fail(ERROR_REASON.FLAG_CONFLICT, `${name} and ${other} cannot be given together`);
+    }
+  }
+  return good({ values, added });
+}
+
+function resumeCommand(ctx: ProjectContext, id: string, changes: ResumeChanges = {}): Result<string> {
   const loaded = readRun(ctx, id);
-  return loaded.ok ? good(resumeLine(ctx, loaded.value.record)) : loaded;
+  if (!loaded.ok) return loaded;
+  const changed = changedValues(loaded.value.record, changes);
+  if (!changed.ok) return changed;
+  const { values, added } = changed.value;
+  return good(resumeLine(ctx, { ...loaded.value.record, values }, added));
 }
 
 export = {
+  GRAMMARS,
   MAX_TEXT_BYTES,
   RETENTION_MS,
   parseArguments,

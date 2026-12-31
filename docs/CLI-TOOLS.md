@@ -2131,7 +2131,7 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
 
-The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase` and `mvp-phase`.
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `quick`, `quick-batch`, `fast`, `execute-phase` and `verify-work`.
 
 ```bash
 # Start a run. The arguments stand after `--`, or come from a quoted heredoc.
@@ -2145,7 +2145,16 @@ gsd_run run get --run <id> [<key>]
 gsd_run run set --run <id> --key <key> (--value <value> | --stdin)
 
 # Print the command that continues the run
-gsd_run run resume-command --run <id>
+gsd_run run resume-command --run <id> [--without <flag>]... [--with "<flag> <value>"]...
+
+# Store the time and the branch of the dispatch of one plan
+gsd_run run dispatch --run <id> --plan <plan-id>
+
+# Read a wave, record a failed gate, or record HEAD before the merge
+gsd_run run wave --run <id> --wave <n> [--failure install|build|test] [--mark-merge]
+
+# Store the collected test files, one path on each line
+gsd_run run test-files --run <id> --stdin
 
 # Print the open runs
 gsd_run run list
@@ -2163,6 +2172,8 @@ In a workflow with a description (`add-backlog`, `add-phase` and `insert-phase`)
 A phase folder name must not hold a quote, a backtick, `$`, a backslash or a control character. `scaffold phase-dir`, `phase.add` and `phase.insert` refuse such a phase id or `project_code` and make no folder. `init phase-op` and `init plan-phase` refuse it before they name a new folder in `expected_phase_dir`. A run refuses an existing folder with such a name.
 
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
+
+`run dispatch`, `run wave` and `run test-files` write the typed state of an `execute-phase` or `verify-work` run. A second dispatch of a plan replaces the first. `run wave` prints `wave`, `failures`, `head_before_merge` and `failure_count`. `failure_count` counts the failures of all waves of the run. `run resume-command --without` leaves a flag out, and `--with` sets a flag. The flag must be a flag of the workflow. The run does not change.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
 

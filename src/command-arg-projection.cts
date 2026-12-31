@@ -224,8 +224,9 @@ export interface NamedArgSpec {
    * a plan that opens with `---` is data; only a missing token is no value
    * (`null`). That token is never read as a flag, a word, a list member or the
    * `--` of a passthrough. Subset of `valueFlags`, disjoint from `eqFlags`,
-   * `optionalValueFlags`, `singleFlags` and `repeatableFlags` (`--name=value` is
-   * not the flag). Reader: quick-batch (#6089).
+   * `optionalValueFlags` and `singleFlags` (`--name=value` is not the flag). A
+   * `repeatableFlags` member gives the next token of each occurrence. Readers:
+   * quick-batch (#6089), run resume-command (#7879).
    */
   verbatimFlags?: string[];
 }
@@ -376,7 +377,7 @@ function assertSubsetOf(spec: Record<string, unknown>, kind: string, ...parents:
 function assertVerbatim(spec: Record<string, unknown>): void {
   assertSubsetOf(spec, 'verbatimFlags', 'valueFlags');
   const list = (spec.verbatimFlags as string[] | undefined) ?? [];
-  for (const other of ['eqFlags', 'optionalValueFlags', 'singleFlags', 'repeatableFlags']) {
+  for (const other of ['eqFlags', 'optionalValueFlags', 'singleFlags']) {
     const clash = list.filter((f) => Array.isArray(spec[other]) && (spec[other] as unknown[]).includes(f));
     if (clash.length > 0) {
       throw new TypeError(
