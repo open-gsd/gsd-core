@@ -311,11 +311,11 @@ describe('#7878: the step that the run record keeps', () => {
       const second = f.fixStart();
       assert.deepEqual([...step(second), second.resumed], ['fix', 1, true], text);
       assert.equal(h.read(f.root, previous), 'EARLIER-RUN\n', text);
-      // A report that is there now is that of this pass, so the fixer has returned. With --auto the loop goes on, and
-      // the report of the pass replaces the earlier copy, as after review.fix-loop. Without it the copy stays.
+      // A report that is there now is that of this pass, so the fixer has returned. The earlier copy stays until the
+      // finish, because each later pass compares its report with it.
       h.write(f.root, f.paths.fix, 'THIS-RUN\n');
       assert.notEqual(f.fixStart().action, 'fix', text);
-      assert.equal(h.exists(f.root, previous), !text.includes('--auto'), text);
+      assert.equal(h.read(f.root, previous), 'EARLIER-RUN\n', text);
       assert.equal(h.read(f.root, f.paths.fix), 'THIS-RUN\n', text);
     }
   });
@@ -560,7 +560,6 @@ describe('#7878: a fix that was started is finished', () => {
       const advance = (after) => {
         const next = nextFixStep(w.loop, { after, report: w.report !== null, inScope: 2, status: 'issues_found' });
         if (next.waiting !== w.loop.waiting) {
-          if (w.loop.waiting === 'fix' && w.report !== null) w.previous = false;
           if (next.waiting === 'review') w.backup = w.review;
           if (next.waiting === 'fix') w.report = null;
         }
@@ -715,6 +714,55 @@ describe('#7878: a fix that was started is finished', () => {
       assert.ok(messages.includes('is from an earlier run'), `${text}: ${messages}`);
       assert.equal(h.read(f.root, f.paths.fix), earlier, text);
     }
+  });
+
+  test('a later pass does not take a restored report of an earlier run for its own', (t) => {
+    const f = fixture(t);
+    earlierReport(f);
+    const earlier = h.read(f.root, f.paths.fix);
+    f.fixStart();
+    f.fixer();
+    f.loop('fix');
+    f.reviewer();
+    assert.deepEqual(step(f.loop('review')), ['fix', 2]);
+    h.write(f.root, f.paths.fix, earlier);
+    const loop = f.loop('fix');
+    assert.equal(loop.action, 'done');
+    assert.ok(loop.message.includes('failed to produce fix report'), loop.message);
+    const messages = finish(f);
+    assert.ok(!messages.includes('Code Review Fix Complete'), messages);
+    assert.ok(messages.includes('is from an earlier run'), messages);
+    assert.match(messages, /Latest saved report[^\n]*02-REVIEW-FIX\.iter2\.md/);
+    assert.equal(h.read(f.root, f.paths.fix), earlier);
+  });
+
+  // #7610: the scope of a resumed run is empty, so review.scope answers `fix`, and the fix goes on where it is.
+  test('a resume with an empty scope takes up the owed fix, and the next agent is the next one', (t) => {
+    for (const [text, returned, next] of [
+      ['2 --fix', false, 'fix'], ['2 --fix --auto', false, 'fix'], ['2 --fix --auto', true, 'review'],
+    ]) {
+      const f = fixture(t, { text });
+      f.fixStart();
+      if (returned) f.fixer();
+      const scope = h.verb(f.root, 'review.scope', f.run);
+      assert.deepEqual([scope.action, scope.finish_owed], ['fix', true], text);
+      const answer = f.fixStart();
+      assert.deepEqual([answer.action, answer.resumed], [next, true], `${text} ${returned}`);
+    }
+  });
+
+  test('after a finish, fix-start says that the fix is finished and that a new run starts a new pass', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    f.fixStart();
+    f.fixer();
+    const owed = f.fixStart();
+    assert.deepEqual([owed.action, owed.finished], ['ended', false]);
+    assert.ok(owed.message.includes('Finish the fix.'), owed.message);
+    finish(f);
+    const done = f.fixStart();
+    assert.deepEqual([done.action, done.finished], ['ended', true]);
+    assert.ok(!done.message.includes('Finish the fix'), done.message);
+    assert.ok(done.message.includes('is finished. A new run starts a new pass.'), done.message);
   });
 
   // The session ended after the report moved aside and before the pass was stored.

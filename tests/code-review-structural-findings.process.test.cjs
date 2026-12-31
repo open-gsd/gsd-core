@@ -405,4 +405,32 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
       assertRuns(root, withFirst(PATH, path.join(at, 'tools')), path.basename(at));
     }
   });
+
+  // A committed link can name a program of the machine, which then runs a committed file of the worktree.
+  test('a link of a linked worktree is refused, also when it leads to a program outside', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const PATH = cleanPath(t);
+    const linked = path.join(temp(t), 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    const outside = program(temp(t), 'outside');
+    fs.mkdirSync(bin(linked), { recursive: true });
+    const link = path.join(bin(linked), 'fallow');
+    fs.symlinkSync(outside, link);
+    const said = assertRefused(linked, PATH);
+    assert.ok(said.includes('linked worktree'), said);
+    // A chain that only passes through the worktree: main checkout, then worktree, then outside.
+    fs.mkdirSync(bin(root), { recursive: true });
+    fs.symlinkSync(link, path.join(bin(root), 'fallow'));
+    assertRefused(linked, PATH);
+    assertRefused(root, PATH);
+  });
+
+  test('a node_modules folder of a worktree that links to the main checkout is allowed', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const linked = path.join(temp(t), 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    program(bin(root), 'main');
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(linked, 'node_modules'));
+    assertRuns(linked, cleanPath(t), 'main');
+  });
 });

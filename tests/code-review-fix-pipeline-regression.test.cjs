@@ -39,6 +39,17 @@ describe('#3861 — the ledger reads the iteration backups before review.fix-fin
     assert.deepEqual(text.split(/\r?\n/).filter((line) => line.startsWith('gsd_run query review.fix-finish')), []);
     assert.ok(text.includes('record_disposition'), 'the step is named');
   });
+
+  // #7610: a finish before `fix` would end a fix that the run can take up again.
+  test('code-review.md finishes an owed fix on the way to review and stop, and not on the way to fix', () => {
+    const lines = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md'), 'utf8').split(/\r?\n/);
+    const rowOf = (action) => lines.find((line) => line.startsWith(`| \`${action}\` |`));
+    for (const action of ['review', 'stop']) assert.ok(rowOf(action).includes('finish_owed_fix'), rowOf(action));
+    assert.ok(!rowOf('fix').includes('finish_owed_fix'), rowOf('fix'));
+    const from = lines.indexOf('<step name="compute_file_scope">');
+    const step = lines.slice(from, lines.indexOf('</step>', from));
+    assert.deepEqual(step.filter((line) => !line.startsWith('|') && line.includes('finish_owed_fix')), []);
+  });
 });
 
 describe('#5019 — --auto re-review keeps the external reviewer lane evidence', () => {
