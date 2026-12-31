@@ -133,4 +133,9 @@ describe('#7878: the declared need of a verb of a run', () => {
       assert.ok((CLI_SURFACE[verb].needs ?? []).some((group) => group.length === 1 && group[0] === 'run'), verb);
     }
   });
+
+  test('run set declares each input that it stops without', () => {
+    const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+    assert.deepEqual(CLI_SURFACE['run.set'].needs, [['run'], ['key'], ['value', 'stdin']]);
+  });
 });

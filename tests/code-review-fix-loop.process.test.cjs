@@ -516,31 +516,64 @@ describe('#7878: the lane evidence of a run whose phase folder is now a link', {
   const roadmapOf = (number) => `# Roadmap\n\n## Milestone v1.0\n\n### Phase ${number}: Login\n**Goal:** g\n`;
   const link = (root, target) => fs.symlinkSync(path.join(root, 'gone'), target, 'junction');
 
+  /** A run of `typed` in `folder`, and the evidence of another review. With `dispatch`, the run saved evidence too. */
+  function savedRun(t, typed, number, folder, config, { dispatch = true } = {}) {
+    const { root, phase: unused } = h.project(t, { sources: [], summary: null, config });
+    cleanup(path.join(root, unused));
+    h.write(root, '.planning/ROADMAP.md', roadmapOf(number));
+    const phase = `.planning/phases/${folder}`;
+    h.write(root, `${phase}/.gitkeep`, '');
+    h.commit(root, 'docs: plan the phase');
+    h.write(root, 'src/a.js', 'module.exports = 1;\n');
+    h.commit(root, 'feat: work');
+    const tmp = createTempDir('gsd-7878-tmp-');
+    t.after(() => cleanup(tmp));
+    const stub = path.join(root, 'stub');
+    fs.mkdirSync(stub);
+    fs.writeFileSync(path.join(stub, 'codex'), '#!/bin/sh\ncat >/dev/null 2>&1\necho "## Review"\necho ok\n', { mode: 0o755 });
+    const env = { TMPDIR: tmp, PATH: `${stub}${path.delimiter}${process.env.PATH}` };
+    const named = (prefix) => fs.readdirSync(tmp).filter((name) => name.startsWith(prefix)).sort();
+    const states = () => named('gsd-review-lane-evidence-');
+    const lanes = () => named('gsd-review-lanes-');
+
+    h.ok(root, ['lane-evidence-persist', 'other/REVIEW.md', 'XyZ789', 'auto'], { env, input: 'other\n' });
+    const others = states();
+    const { run } = h.start(root, `${typed} --codex --files src/a.js`);
+    h.verb(root, 'review.scope', run);
+    if (dispatch) {
+      h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+      assert.equal(states().length, 2, 'the dispatch saved the evidence');
+    }
+    return { root, phase, env, run, states, others, lanes };
+  }
+
+  // The folder of the run got another name, or is gone: the record still names the evidence.
+  const CHANGES = {
+    renamed: { apply: (dir) => fs.renameSync(dir, `${dir}-moved`), says: 'Start a new run', clears: false },
+    deleted: { apply: (dir) => cleanup(dir), says: 'Phase 2 not found', clears: true },
+  };
+  for (const [change, { apply, says, clears }] of Object.entries(CHANGES)) {
+    for (const verb of [['query', 'review.fix-finish'], ['lane-evidence-clear']]) {
+      for (const dispatch of [true, false]) {
+        test(`${verb.at(-1)} after the folder is ${change}, ${dispatch ? 'with' : 'without'} saved evidence`, (t) => {
+          const f = savedRun(t, '2', '2', '02-login', {}, { dispatch });
+          apply(path.join(f.root, f.phase));
+          const result = h.cli(f.root, [...verb, '--run', f.run], { env: f.env });
+          // A deleted folder has no evidence to find, so the clear verb ends without an error.
+          const passes = clears && verb[0] === 'lane-evidence-clear';
+          assert.equal(result.exitCode === 0, passes, result.text);
+          if (!passes) assert.ok(result.text.includes(says), result.text);
+          assert.deepEqual(f.states(), f.others);
+          assert.deepEqual(f.lanes(), []);
+        });
+      }
+    }
+  }
+
   for (const [typed, number, folder, config] of CASES) {
     for (const verb of [['query', 'review.start'], ['lane-evidence-clear']]) {
       test(`${verb.at(-1)} removes the evidence of ${typed} in ${folder}, and no other`, (t) => {
-        const { root, phase: unused } = h.project(t, { sources: [], summary: null, config });
-        cleanup(path.join(root, unused));
-        h.write(root, '.planning/ROADMAP.md', roadmapOf(number));
-        const phase = `.planning/phases/${folder}`;
-        h.write(root, `${phase}/.gitkeep`, '');
-        h.commit(root, 'docs: plan the phase');
-        h.write(root, 'src/a.js', 'module.exports = 1;\n');
-        h.commit(root, 'feat: work');
-        const tmp = createTempDir('gsd-7878-tmp-');
-        t.after(() => cleanup(tmp));
-        const stub = path.join(root, 'stub');
-        fs.mkdirSync(stub);
-        fs.writeFileSync(path.join(stub, 'codex'), '#!/bin/sh\ncat >/dev/null 2>&1\necho "## Review"\necho ok\n', { mode: 0o755 });
-        const env = { TMPDIR: tmp, PATH: `${stub}${path.delimiter}${process.env.PATH}` };
-        const states = () => fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-')).sort();
-
-        h.ok(root, ['lane-evidence-persist', 'other/REVIEW.md', 'XyZ789', 'auto'], { env, input: 'other\n' });
-        const others = states();
-        const { run } = h.start(root, `${typed} --codex --files src/a.js`);
-        h.verb(root, 'review.scope', run);
-        h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
-        assert.equal(states().length, 2, 'the dispatch saved the evidence');
+        const { root, phase, env, run, states, others } = savedRun(t, typed, number, folder, config);
 
         cleanup(path.join(root, phase));
         link(root, path.join(root, phase));
