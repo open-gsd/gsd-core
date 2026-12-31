@@ -382,9 +382,10 @@ describe('check phase-not-started (#7877)', () => {
   ]) {
     test(`rule: the phase list of \`${line}\``, () => {
       const ids = [...listed, ...unlisted];
-      // Only an archive of another version: it counts for a phase that no line lists.
+      // Only an archive of another version: it counts for a phase that no line lists. The first bullet makes the
+      // roadmap one with milestone lists, so that such a phase is not simply current.
       scene({
-        roadmap: `# Roadmap\n\n## Milestones\n\n- ${line}\n\n## Phase Details\n\n${ids.map((id) => section(id)).join('\n')}`,
+        roadmap: `# Roadmap\n\n## Milestones\n\n- v0.9 Start - Phases 90\n- ${line}\n\n## Phase Details\n\n${ids.map((id) => section(id)).join('\n')}`,
         folders: ids.map((id) => [archived('v2.0', `0${id}-a`)]),
       });
       for (const id of listed) answers(id, 'not_started');
