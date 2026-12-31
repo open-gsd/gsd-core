@@ -1461,14 +1461,11 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           swap('${TDD_APPLICABLE ? "- tdd.md"', '${TDD_APPLICABLE_X ? "- tdd.md"'), 'tdd-backend-wiring', /executor-isolation-dispatch\.md: the tdd\.md entry must stay conditional on TDD_APPLICABLE \(#3990\) \(the entry is not conditional/],
         ['no tdd.md embed entry left in execute-phase.md (#3990)', 'gsd-core/workflows/execute-phase.md',
           eraseAll('tdd.md'), 'tdd-backend-wiring', /execute-phase\.md: the tdd\.md embed-line comment must describe the same three sources \(#4265\) \(it lists no tdd\.md conditional embed entry/],
-        ['the AGENT_SKILLS fail-closed check gone from the worktree backend (#3637)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          swap("grep -q '\\${AGENT_SKILLS}'", "grep -q 'x'"), 'tdd-backend-wiring', /it no longer carries the \$\{AGENT_SKILLS\} fail-closed check/],
-        ['the TDD_APPLICABLE fail-closed check gone from the worktree backend (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          swap("grep -q '\\${TDD_APPLICABLE", "grep -q 'x"), 'tdd-backend-wiring', /it carries no fail-closed grep check for an unresolved \$\{TDD_APPLICABLE marker/],
-        ['no FATAL message in the TDD_APPLICABLE check (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          within("grep -q '\\${TDD_APPLICABLE", '\nfi', eraseAll('FATAL:')), 'tdd-backend-wiring', /the check emits no FATAL message/],
-        ['no exit 1 in the TDD_APPLICABLE check (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          within("grep -q '\\${TDD_APPLICABLE", '\nfi', eraseAll('exit 1')), 'tdd-backend-wiring', /the check does not exit 1/],
+        // Since #7879 `check executor-prompt` holds the marker checks; the backend must read through it and stop.
+        ['the read through check executor-prompt gone from the worktree backend (#3637)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
+          swap('EXECUTOR_PROMPT=$(gsd_run check executor-prompt ', 'EXECUTOR_PROMPT=$(cat "$PROMPT_FILE" '), 'tdd-backend-wiring', /must read the prompt through check executor-prompt/],
+        ['the stop on a failed prompt read gone from the worktree backend (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
+          swap('--pick prompt && printf x) || exit', '--pick prompt && printf x)'), 'tdd-backend-wiring', /must read the prompt through check executor-prompt/],
         ['the harness and worktree phase.tdd-applicable calls differ by one token (#4268)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
           swap(')\nTDD_APPLICABLE_RC', ' 2>/dev/null)\nTDD_APPLICABLE_RC'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(the harness call is/],
         ['the worktree call line gone (#4268)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
@@ -4088,10 +4085,9 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       (text, gap) => text.split("'gsd_run query phase.tdd-applicable' failed").join("'gsd_run query tdd-applicable' failed")
         .split('\nTDD_APPLICABLE="$_TDD_APPLICABLE_RAW"').join(`${'\n'.repeat(gap - 6)}\nTDD_APPLICABLE="$_TDD_APPLICABLE_RAW"`), 8,
       /executor-isolation-dispatch\.md: TDD_APPLICABLE must be assigned from a phase\.tdd-applicable call within a few lines above it/);
-    gapCases('lines before the FATAL message of the TDD_APPLICABLE fail-closed check', TDD_WORKTREE, 'tdd-backend-wiring',
-      (text, gap) => within("grep -q '\\${TDD_APPLICABLE", '\nfi', (section) => `${section.slice(0, section.indexOf('\n'))}\n  exit 1${'\n'.repeat(gap - 2)}\n  echo FATAL:`)(text), 3, /the check emits no FATAL message/);
-    gapCases('lines before the exit 1 of the TDD_APPLICABLE fail-closed check', TDD_WORKTREE, 'tdd-backend-wiring',
-      (text, gap) => within("grep -q '\\${TDD_APPLICABLE", '\nfi', (section) => `${section.slice(0, section.indexOf('\n'))}\n  echo FATAL:${'\n'.repeat(gap - 2)}\n  exit 1`)(text), 3, /the check does not exit 1/);
+    gapCases('the arguments of the check executor-prompt read', TDD_WORKTREE, 'tdd-backend-wiring',
+      (text, gap) => text.replace(/(EXECUTOR_PROMPT=\$\(gsd_run check executor-prompt )[^\n]*(\) \|\| exit\n)/,
+        (_line, head, tail) => `${head}${'x'.repeat(gap)}${tail}`), 200, /must read the prompt through check executor-prompt/);
     passes('an indented assignment is an assignment', TDD_FRAGMENT, swap('\nTDD_APPLICABLE="$TDD_APPLICABLE_RAW"', '\n\t  TDD_APPLICABLE="$TDD_APPLICABLE_RAW"'), 'tdd-backend-wiring');
     findsAmong('an assignment that does not start the line is not an assignment', TDD_FRAGMENT, swap('\nTDD_APPLICABLE="$TDD_APPLICABLE_RAW"', '\nexport TDD_APPLICABLE="$TDD_APPLICABLE_RAW"'), 'tdd-backend-wiring', 'it has no TDD_APPLICABLE assignment');
     passes('an assignment after a line separator counts as starting a line in the fragment', TDD_FRAGMENT, swap('\nTDD_APPLICABLE="$TDD_APPLICABLE_RAW"', '\n\u2028TDD_APPLICABLE="$TDD_APPLICABLE_RAW"'), 'tdd-backend-wiring');
