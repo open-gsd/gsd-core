@@ -37,6 +37,7 @@ tests/check-contract-drift.test.cjs	baseline (#6551)
 tests/check-env.process.test.cjs	baseline (#6551)
 tests/check-env.test.cjs	baseline (#6551)
 tests/check-glossary-refs.test.cjs	baseline (#6551)
+tests/check-latest-version-npm-folder.test.cjs	#7875: joins the tier: it checks that npm starts in a new folder below the temp folder and that the folder is removed, temp-path and removal behavior a real Windows lane proves
 tests/check-predicate.test.cjs	baseline (#6551)
 tests/check-router-gate-boundaries.test.cjs	baseline (#6551)
 tests/check-todos-commit-removal.test.cjs	#7182: joins the tier: runs the workflow's own commit fence through bash, git and the CLI, so the bash and path handling is real Windows signal
@@ -161,7 +162,9 @@ tests/graphify.test.cjs	baseline (#6551)
 tests/gsd-agent-isolation-guard.test.cjs	baseline (#6551)
 tests/gsd-check-update-worker-platform-gate.test.cjs	baseline (#6551)
 tests/gsd-hook-call.test.cjs	#7539: joins the tier: installs on the real platform and reads the PowerShell and .cmd hook command shapes
+tests/gsd-mcp-server-bin.test.cjs	#7949: joins the tier: starts the server with a planning folder that is a link (a junction on Windows)
 tests/gsd-mcp-server.test.cjs	baseline (#6551)
+tests/gsd-path-export-hook.process.test.cjs	#7875: joins the tier: runs the PATH hook and sources its env file in bash against real paths and linked worktrees
 tests/gsd-path-export-hook.test.cjs	baseline (#6551)
 tests/gsd-pause-hook.test.cjs	#7027: joins the tier: it runs the shipped Stop hook script and the process-table host lookup, and creates a real directory symlink (the case skips itself when symlink creation fails), path and process behavior only a real Windows lane proves
 tests/gsd-phase-boundary-backslash-6816.test.cjs	#6816: joins the tier: it runs the shipped phase-boundary and session-state hooks under Git Bash with backslash and separator payloads (its sh and zsh rows skip themselves when that shell is absent), shell behavior only a real Windows lane proves
@@ -222,8 +225,9 @@ tests/kimi-config-toml-symlink.test.cjs	baseline (#6551)
 tests/kimi-uninstall-blank-linked-config-6523.test.cjs	#6523: joins the tier: its link rows create real symlinked config.toml files (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the link-kept, same-target behaviour
 tests/kimi-upgrades.test.cjs	baseline (#6551)
 tests/lane-evidence.test.cjs	#5019: joins the tier: its symlinked-state and symlinked-lane-dir cases are real Windows signal (symlink creation needs privilege there and each case skips itself when it fails)
-tests/launcher-homes-derivation.test.cjs	baseline (#6551)
-tests/launcher-main-checkout-install.test.cjs	#6046: joins the tier: it runs the shipped launcher snippet under a real `bash` against a real linked git worktree (git and path behavior only a real Windows lane proves) and carries the win32 skip
+tests/launcher-refusal.process.test.cjs	#7875: joins the tier: it runs both launchers in real child processes and pastes the refused call back into a real shell, quoting and PATH behavior only a real Windows lane proves
+tests/launcher-registry.test.cjs	#7875: joins the tier: its module census builds paths from a recursive directory read and its compile probe matches a virtual file by resolved path, both separator-dependent
+tests/launcher-text.process.test.cjs	#7875: joins the tier: it runs installed launcher paths through a real shell, drive-letter, separator and quoting behavior only a real Windows lane proves
 tests/library-root-contract.test.cjs	#6935: joins the tier: its symlinked-planning-store case is real Windows signal (symlink creation needs privilege there and the case skips itself when it fails)
 tests/lint-install-rewrite.test.cjs	#6054: joins the tier: the check builds the installer's PATH per OS (a linked or copied node.exe plus System32 on Windows), and only a real Windows lane proves that form
 tests/lint-workflow-shellcheck-fetch.test.cjs	baseline (#6551)
@@ -253,6 +257,7 @@ tests/no-posix-mode-bit-assert.rule.test.cjs	baseline (#6551)
 tests/no-private-binary-resolution.rule.test.cjs	baseline (#6551)
 tests/no-unbounded-spawn.test.cjs	baseline (#6551)
 tests/no-unguarded-nonportable-exec.rule.test.cjs	baseline (#6551)
+tests/node-chain-parity.process.test.cjs	#7974: joins the tier: one test runs on win32 (a good drive-letter baked path wins in the chain and the runner under Git Bash); the other shell tests skip there
 tests/node-compile-cache.test.cjs	baseline (#6551)
 tests/npm-audit-baseline-safe-directory-5659.test.cjs	baseline (#6551)
 tests/npm-audit-baseline.test.cjs	baseline (#6551)
@@ -367,8 +372,6 @@ tests/runtime-converters.test.cjs	baseline (#6551)
 tests/runtime-descriptor-owner.test.cjs	baseline (#6551)
 tests/runtime-home-hermeticity.test.cjs	baseline (#6551)
 tests/runtime-homes-descriptor-drive.test.cjs	baseline (#6551)
-tests/runtime-identity.test.cjs	baseline (#6551)
-tests/runtime-launcher-parity.test.cjs	baseline (#6551)
 tests/secret-read-exemptions.test.cjs	baseline (#6551)
 tests/section-manifest-init-facts.test.cjs	baseline (#6551)
 tests/security.test.cjs	baseline (#6551)
@@ -389,9 +392,12 @@ tests/shell-command-projection-md-normalize.test.cjs	baseline (#6551)
 tests/shell-tool-guard-coverage.test.cjs	#6982: joins the tier: it runs the shipped commit, secret-read and workflow guards as real subprocesses (shell guard behavior only a real Windows lane proves)
 tests/ship-note-no-skip-token.test.cjs	baseline (#6551)
 tests/shipped-find-replacements.test.cjs	#7473: joins the tier: it runs the shipped file-listing snippets under real bash and zsh against real git trees with symlinks, shell, git and path behavior only a real Windows lane proves
+tests/shipped-launcher-missing.process.test.cjs	#7875: joins the tier: it runs the shipped blocks that act on a setting under real bash on a PATH with no launcher, Git Bash PATH and git behavior only a real Windows lane proves
+tests/shipped-lib-beside-launcher.process.test.cjs	#7875: joins the tier: it runs the shipped library lookups under real bash against a gsd_run file, Git Bash path, PATH and drive-letter behavior only a real Windows lane proves
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
 tests/slug-derivation-drift-guard.test.cjs	baseline (#6551)
+tests/slurm-adapter.process.test.cjs	#7875: joins the tier: it runs the installed Slurm adapter against a stub sbatch in real child processes, shell and PATH behavior only a real Windows lane proves
 tests/smart-entry.unit.test.cjs	baseline (#6551)
 tests/spawn-timeout-below-backstop.test.cjs	#7148: joins via raw-child-process because its lint fixtures spell the module name (the same over-inclusion as tests/no-unbounded-spawn.test.cjs); it spawns nothing
 tests/stall-leftovers.test.cjs	baseline (#6551)
@@ -405,6 +411,7 @@ tests/subject-first-line.platform.test.cjs	baseline (#6551)
 tests/tdd-gate-split-dispatch.test.cjs	#4696: runs the shipped execute-phase split-decision block under a real `bash` (runHook interpreter)
 tests/tdd-mode.platform.test.cjs	baseline (#6551)
 tests/tdd-review-checkpoint-cross-plan.test.cjs	baseline (#6551)
+tests/template.test.cjs	#7951: joins the tier: the tests put a linked file at the plan path and check that the link target is not written
 tests/test-gate-watch-mode.test.cjs	baseline (#6551)
 tests/text-contracts.test.cjs	baseline (#6551)
 tests/timeout-evidence-from-ci.test.cjs	baseline (#6551)
@@ -418,6 +425,7 @@ tests/undo-commit-selection.test.cjs	baseline (#6551)
 tests/unreachable-guard-drift.test.cjs	baseline (#6551)
 tests/unreachable-shell-guard.test.cjs	baseline (#6551)
 tests/update-custom-backup.test.cjs	baseline (#6551)
+tests/update-run-step-npm.test.cjs	#7875: joins the tier by classification (temp folder and bash child): its rows skip on Windows, where the POSIX npm stubs do not run, so the Windows lane only loads the file
 tests/user-artifact-staging.test.cjs	baseline (#6551)
 tests/user-home-isolation-5594.test.cjs	baseline (#6551)
 tests/verification-append-audit.test.cjs	baseline (#6551)
@@ -446,4 +454,6 @@ tests/worktree-safety-reap.test.cjs	baseline (#6551)
 tests/worktree-safety.test.cjs	baseline (#6551)
 tests/worktree-subdir-effective-root-4885.test.cjs	baseline (#6551)
 tests/worktree.test.cjs	baseline (#6551)
+tests/write-target.process.test.cjs	#7875: joins the tier: it runs the launchers over real links, real temp folders and a planted git layout, symlink, mode-bit and path resolution behavior only a real OS lane proves
+tests/write-target.test.cjs	#7875: joins the tier: its Windows rows decide drive-letter, separator and stream-name forms of a path
 tests/zsh-joined-flag-expansion.test.cjs	baseline (#6551)

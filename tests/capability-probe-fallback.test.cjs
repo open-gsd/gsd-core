@@ -18,10 +18,9 @@
  *
  * BEHAVIORAL, not source-grep: each test extracts the fragment's own fenced
  * bash block, executes it under `bash` with the surrounding contract stubbed
- * (`gsd_run`, `PHASE_DIR`, `PHASE`, `GSD_TOOLS`), and asserts on the captured
- * variable. Since #6503 the api-coverage snippet locates the detector through
- * the gsd_run launcher / $GSD_TOOLS rather than the cwd, so the prelude
- * supplies what the real workflow preamble supplies in the same shell.
+ * (`gsd_run`, `PHASE_DIR`, `PHASE`), and asserts on the captured variable.
+ * The api-coverage snippet locates the detector beside the `gsd_run` it finds
+ * on PATH (#6503, #7875), so its rows put a launcher directory there.
  */
 
 const { describe, test, afterEach } = require('node:test');
@@ -33,6 +32,7 @@ const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { withLaunchers, LAUNCHER_BIN } = require('./helpers/launcher-path.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const API_FRAGMENT = path.join(
@@ -91,7 +91,7 @@ function extractProbeBlock(fragmentPath, varName) {
  * detector module is reachable (an unreachable one is how "the probe could not
  * launch" is simulated — no chmod, no monkeypatch, just a different cwd).
  */
-function runSnippet({ block, varName, prelude, cwd }) {
+function runSnippet({ block, varName, prelude, cwd, env = process.env }) {
   const script = `set -u\n${prelude}\n${block}\nprintf '%s' "\${${varName}}"\n`;
   const scriptFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-frag-')), 'run.sh');
   fs.writeFileSync(scriptFile, script, 'utf8');
@@ -100,7 +100,7 @@ function runSnippet({ block, varName, prelude, cwd }) {
       const { spawnSync } = require('node:child_process');
       const r = spawnSync('bash', [process.argv[1]], { cwd: process.argv[2], encoding: 'utf8', timeout: 60000 });
       process.stdout.write(r.stdout || '');
-    `, scriptFile, cwd], { cwd, timeoutMs: FRAGMENT_PROBE_SNIPPET_TIMEOUT_MS });
+    `, scriptFile, cwd], { cwd, env, timeoutMs: FRAGMENT_PROBE_SNIPPET_TIMEOUT_MS });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, `snippet runner outcome: ${r.outcome}`);
     return r.stdout;
   } finally {
@@ -133,27 +133,25 @@ describe('api-coverage fragment probe fallback is honest (#3909)', () => {
   afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
 
   // The fragment's snippet builds SCOPE from `${PHASE_DIR}/*-PLAN.md` plus a
-  // `gsd_run query roadmap.get-phase` call. Both are stubbed so the test
-  // controls exactly what reaches the detector.
-  function preludeFor(planBody, gsdTools = TOOLS_PATH) {
+  // `gsd_run query roadmap.get-phase` call, and loads the detector from beside
+  // that `gsd_run`. The launcher here prints nothing, so the test controls
+  // exactly what reaches the detector: the real one prints a JSON object even
+  // without a roadmap. `lib` is this checkout's, when the install has one.
+  function capture(planBody, { install = true } = {}) {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-apifrag-'));
     if (planBody !== null) {
       fs.writeFileSync(path.join(tmpDir, '01-PLAN.md'), planBody, 'utf8');
     }
-    return [
-      `PHASE_DIR=${JSON.stringify(tmpDir)}`,
-      'PHASE=01',
-      `GSD_TOOLS=${JSON.stringify(gsdTools)}`,
-      'gsd_run() { return 0; }',
-    ].join('\n');
-  }
-
-  function capture(planBody, { cwd = REPO_ROOT, gsdTools = TOOLS_PATH } = {}) {
+    const bin = path.join(tmpDir, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'gsd_run'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    if (install) fs.symlinkSync(path.join(LAUNCHER_BIN, 'lib'), path.join(bin, 'lib'), 'junction');
     return runSnippet({
       block: extractProbeBlock(API_FRAGMENT, 'API_COVERAGE_JSON'),
       varName: 'API_COVERAGE_JSON',
-      prelude: preludeFor(planBody, gsdTools),
-      cwd,
+      prelude: [`PHASE_DIR=${JSON.stringify(tmpDir)}`, 'PHASE=01'].join('\n'),
+      cwd: tmpDir,
+      env: withLaunchers(process.env, bin),
     });
   }
 
@@ -184,25 +182,18 @@ describe('api-coverage fragment probe fallback is honest (#3909)', () => {
   });
 
   test('a probe that CANNOT LAUNCH reports skipped, never detected:false', () => {
-    // Since #6503 reachability is the install lookup, not the cwd: point the
-    // resolver at an install that is not there → node fails, stdout empty.
-    // The fragment must not manufacture a verdict from that.
-    const away = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-nomodule-'));
-    try {
-      const j = parseSingleObject(
-        capture('# Plan\nIntegrate the Stripe API.', {
-          gsdTools: path.join(away, 'gsd-core', 'bin', 'gsd-tools.cjs'),
-        }), 'probe unavailable');
-      assert.strictEqual(j.skipped, true, 'a probe that could not run must report skipped');
-      assert.strictEqual(j.reason, 'probe_unavailable');
-      assert.strictEqual(
-        j.detected,
-        undefined,
-        'asserting detected:false from a probe that never ran is the bug this closes',
-      );
-    } finally {
-      cleanup(away);
-    }
+    // Since #6503 reachability is the install lookup, not the cwd: a launcher
+    // with no detector beside it → node fails, stdout empty. The fragment must
+    // not manufacture a verdict from that.
+    const j = parseSingleObject(
+      capture('# Plan\nIntegrate the Stripe API.', { install: false }), 'probe unavailable');
+    assert.strictEqual(j.skipped, true, 'a probe that could not run must report skipped');
+    assert.strictEqual(j.reason, 'probe_unavailable');
+    assert.strictEqual(
+      j.detected,
+      undefined,
+      'asserting detected:false from a probe that never ran is the bug this closes',
+    );
   });
 });
 

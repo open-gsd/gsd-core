@@ -46,7 +46,7 @@ Append **exactly one** object to `docs/registries/reviewers.json`:
   "author": "Some Org <hello@some-org.example>",
   "license": "MIT",
   "enginesGsd": ">=1.14.0",
-  "install": "gsd capability install https://github.com/some-org/gsd-lane-acme.git#v1.0.0",
+  "install": "gsd_exec capability install https://github.com/some-org/gsd-lane-acme.git#v1.0.0",
   "uninstall": "gsd capability remove acme-review-lane",
   "interactions": {
     "slug": "acme",

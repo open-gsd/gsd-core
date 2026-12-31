@@ -42,6 +42,7 @@ const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { launcherWord } = require('./helpers/launcher-path.cjs');
 
 const { runMinimalInstall, copyRuntimeFixture, installRuntimeFixture, INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
 const { cleanup, createTempDir, toPosixPath } = require('./helpers.cjs');
@@ -958,17 +959,23 @@ describe('#6979 — Kimi Code skills name the Kimi Code install root', () => {
       assert.ok(prosePaths > 0, 'at least one prose path must name the install root');
       assert.ok(skills.get('gsd-help').includes(`Follow ${include}/gsd-core/workflows/help.md`), skills.get('gsd-help'));
 
-      // Outside shell and JavaScript fences, `$HOME` stays only in a `${VAR:-…}` default.
+      // Outside shell and JavaScript fences, `$HOME` stays only in a `${VAR:-…}` default, or in the
+      // quoted launcher word (#7875): that is a command, which Kimi gives to its shell, not a path
+      // that a file tool opens.
       // In a fence or not, no file quotes a `~/` path to the root: a shell leaves it literal.
       if (!outsideHome) {
         const homeRoot = `$HOME/${customName || '.kimi-code'}`;
+        for (const name of ['gsd_run', 'gsd_exec']) {
+          assert.ok(fs.existsSync(path.join(configDir, 'gsd-core', 'bin', name)), `${name} is not installed`);
+        }
         const literalTilde = ['"', "'", '='].map((lead) => `${lead}~/${customName || '.kimi-code'}`);
         for (const [file, text, allLines] of proseOfTree(configDir)) {
           allLines.forEach((line, i) => {
             assert.ok(!literalTilde.some((bad) => line.includes(bad)), `${file}:${i + 1}: ${line}`);
           });
-          for (let at = text.indexOf(homeRoot); at !== -1; at = text.indexOf(homeRoot, at + 1)) {
-            assert.equal(text.slice(at - 2, at), ':-', `${file}: ${text.slice(at - 80, at + 80)}`);
+          const prose = ['gsd_run', 'gsd_exec'].reduce((rest, name) => rest.split(launcherWord(homeRoot, name)).join(''), text);
+          for (let at = prose.indexOf(homeRoot); at !== -1; at = prose.indexOf(homeRoot, at + 1)) {
+            assert.equal(prose.slice(at - 2, at), ':-', `${file}: ${prose.slice(at - 80, at + 80)}`);
           }
         }
       }

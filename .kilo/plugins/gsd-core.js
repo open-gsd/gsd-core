@@ -251,12 +251,102 @@ function gitProbingGuardTimeoutMs() {
 // itself; inside OpenCode's single-file binary (1.x and 2.x) spawning it with a .js path boots
 // OpenCode instead and exits 0, silently disabling every guard (#4849). So: an explicit
 // GSD_HOOK_RUNTIME wins, then a Node/Bun host's own executable, else `node` from PATH.
+// Returns null when there is no program to start (see resolveHookProgram).
 let warnedMissingRuntime = false;
 function hookRuntime() {
   const fromEnv = process.env.GSD_HOOK_RUNTIME;
-  if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
+  if (typeof fromEnv === "string" && fromEnv.length > 0) return resolveHookProgram(fromEnv);
   const base = path.basename(process.execPath).toLowerCase().replace(/\.exe$/, "");
-  return base === "node" || base === "bun" ? process.execPath : "node";
+  return base === "node" || base === "bun" ? process.execPath : resolveHookProgram("node");
+}
+
+// What is started for a program name. Off Windows: the value as given. On Windows a hook starts only
+// by a full program path, because a bare name is searched in the spawn cwd (the project) first: a
+// drive-letter or UNC path as given, a name with no separator from a drive-letter PATH entry, and
+// null for all else. Kept equal in the OpenCode and Kilo plugins, which are copied alone.
+function resolveHookProgram(value, env = process.env, platform = process.platform, exists = isProgramFile) {
+  if (platform !== "win32") return value;
+  if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(value)) return value;
+  if (/[\\/:]/.test(value)) return null;
+  const file = `${value.replace(/\.exe$/i, "")}.exe`;
+  // A quoted entry can hold a `;`, so it is read as one entry; its pair of quotation marks is removed.
+  for (const entry of String(env.Path || env.PATH || "").match(/(?:"[^"]*"|[^;"]|")+/g) || []) {
+    const dir = entry.replace(/^"([^"]*)"$/, "$1");
+    if (!/^[A-Za-z]:[\\/]/.test(dir)) continue;
+    const candidate = path.win32.join(dir, file);
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+function isProgramFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+const warnedHooksNotRun = new Set();
+function reportHookNotRun(hookFile, cause) {
+  if (warnedHooksNotRun.has(hookFile)) return;
+  warnedHooksNotRun.add(hookFile);
+  const remedy = hookFile.endsWith(".sh") ? "Install bash or set GSD_HOOK_SHELL to a full path." : "Install Node.js or set GSD_HOOK_RUNTIME to a full path.";
+  console.error(`[gsd-core] cannot run hook ${hookFile} (${cause}) — that guard is NOT enforced. ${remedy}`);
+}
+
+// Largest hook stdout kept, as in pi/gsd.cjs. A guard echoes the offending path, which a model controls.
+const HOOK_MAX_BUFFER = 8 * 1024 * 1024;
+
+// The hook result of a spawn result, for each runner. Too much output refuses the call, because the
+// verdict cannot be read. An answer is a status 2, a status 0 with no time limit, or a printed block,
+// whatever `error` says. All else is no answer: the result keeps stdout, the status and `timedOut`,
+// and the user gets one report for each hook file. `opts.callerShowsTimeout` says that the caller
+// shows a time limit itself. `reportNotStarted` gets the cause when the program did not start.
+function toHookResult(result, hookFile, opts, reportNotStarted) {
+  const err = result.error;
+  const code = err && err.code;
+  if (code === "ENOBUFS") {
+    const reason = `${hookFile} produced more output than GSD will read, so the call is refused.`;
+    return { stdout: JSON.stringify({ decision: "block", reason }), exitCode: 2, timedOut: false };
+  }
+  const stdout = (result.stdout || "").trim();
+  const hasStatus = typeof result.status === "number";
+  const timedOut = code === "ETIMEDOUT" || result.signal === "SIGTERM";
+  const answer = { stdout, exitCode: hasStatus ? result.status : 0, timedOut };
+  if (result.status === 2 || (result.status === 0 && !timedOut) || printsBlock(stdout)) return answer;
+  if (timedOut && opts.callerShowsTimeout) return answer;
+  // No process id, no status and no time limit: the program did not start.
+  if (err && !result.pid && !hasStatus && !timedOut) {
+    reportNotStarted(code || err.message);
+    return answer;
+  }
+  let cause = code || `signal ${result.signal}`;
+  if (code === "ETIMEDOUT") cause = "the time limit";
+  else if (hasStatus && !timedOut) cause = `exit status ${result.status}`;
+  reportNotFinished(hookFile, cause);
+  return answer;
+}
+
+function printsBlock(stdout) {
+  try {
+    const parsed = JSON.parse(stdout);
+    return !!parsed && parsed.decision === "block";
+  } catch {
+    return false;
+  }
+}
+
+function reportNotFinished(hookFile, cause) {
+  if (warnedHooksNotRun.has(hookFile)) return;
+  warnedHooksNotRun.add(hookFile);
+  console.error(`[gsd-core] hook ${hookFile} did not finish (${cause}), so its check is not complete.`);
+}
+
+// The result of a call that threw: no answer. Only the error code or a fixed text is reported.
+function notCalled(hookFile, err) {
+  reportNotFinished(hookFile, err && typeof err.code === "string" ? err.code : "the call could not be made");
+  return { stdout: "", exitCode: 0, timedOut: false };
 }
 
 function runHook(hookFile, payload, opts = {}) {
@@ -279,32 +369,36 @@ function runHook(hookFile, payload, opts = {}) {
   const timeout =
     opts.timeout ??
     (GIT_PROBING_GUARDS.has(hookFile) ? gitProbingGuardTimeoutMs() : 8000);
+  const runtime = hookRuntime();
+  if (!runtime) {
+    reportHookNotRun(hookFile, "no full program path was found");
+    return { stdout: "", exitCode: 0, timedOut: false };
+  }
   let result;
   try {
-    result = spawnSync(hookRuntime(), [hookPath], {
+    result = spawnSync(runtime, [hookPath], {
       input: JSON.stringify(payload),
       encoding: "utf8",
       timeout,
+      maxBuffer: HOOK_MAX_BUFFER,
       cwd: opts.cwd || currentCwd,
       windowsHide: true,
     });
-  } catch {
+  } catch (err) {
     // Spawn failure — never break the tool call
-    return { stdout: "", exitCode: 0, timedOut: false };
+    return notCalled(hookFile, err);
   }
 
-  if (result.error && !warnedMissingRuntime) {
+  return toHookResult(result, hookFile, opts, (cause) => {
     // The runtime could not be started: the guard did not run. Fail open (adapter contract) but
     // never silently (#4849).
+    if (warnedMissingRuntime) return;
     warnedMissingRuntime = true;
     console.error(
-      `[gsd-core] cannot start hook runtime '${hookRuntime()}' (${result.error.code || result.error.message}) — ` +
+      `[gsd-core] cannot start hook runtime '${runtime}' (${cause}) — ` +
         "GSD hooks are NOT enforced. Install Node.js or set GSD_HOOK_RUNTIME to a node/bun executable.",
     );
-  }
-  const stdout = (result.stdout || "").trim();
-  const exitCode = result.status == null ? 0 : result.status;
-  return { stdout, exitCode, timedOut: result.signal === "SIGTERM" };
+  });
 }
 
 /**
@@ -662,7 +756,7 @@ const GsdCorePlugin = async ({ directory } = {}) => {
         const original = toolInput.file_path;
         const rewritten = original
           .replace(/^~\/\.claude\/gsd-core\//, GSD_CORE + "/")
-          .replace(/(?:.*)\/\.claude\/gsd-core\//, GSD_CORE + "/");
+          .replace(/^.*\/\.claude\/gsd-core\//, GSD_CORE + "/");
         if (rewritten !== original) {
           const args = output.args || {};
           if (args.filePath) args.filePath = rewritten;
@@ -723,8 +817,10 @@ const GsdCorePlugin = async ({ directory } = {}) => {
       // 6. gsd-secret-read-guard.js — hard-block reads of .env / .env.<suffix> /
       //    .secrets via Read (file_path), Grep (path or glob) and Bash (command)
       if (["Read", "Grep", "Bash"].includes(claudeTool)) {
-        const r = runHook("gsd-secret-read-guard.js", prePayload());
+        const r = runHook("gsd-secret-read-guard.js", prePayload(), { callerShowsTimeout: true });
         handleHookResult(r, output);
+        // A guard stopped at its time limit did not finish the check. As on Pi, this one refuses.
+        if (r.timedOut) throw new Error("gsd-secret-read-guard.js timed out, so the call is refused.");
       }
     },
 
@@ -920,6 +1016,8 @@ GsdCorePlugin._internals = {
   rewriteContent,
   isGsdManagedFile,
   handleHookResult,
+  resolveHookProgram,
+  runHook,
   GsdCorePlugin,
 };
 

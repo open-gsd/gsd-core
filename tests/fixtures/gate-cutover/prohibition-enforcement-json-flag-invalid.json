@@ -7,6 +7,6 @@
   ],
   "fixture": "prohibition",
   "stdout": "",
-  "stderr": "Error: prohibition-enforcement requires a JSON request: check prohibition-enforcement <request.json> | --json '{\"prohibition\":{...},\"check\":{...}}'\n",
+  "stderr": "Error: prohibition-enforcement requires a JSON request: gsd_exec check prohibition-enforcement <request.json> | --json '{\"prohibition\":{...},\"check\":{...}}'\n",
   "exitCode": 1
 }

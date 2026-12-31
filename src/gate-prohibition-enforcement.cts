@@ -84,7 +84,7 @@ export function evaluateProhibitionEnforcementGate(input: {
   if (!req) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,
-      'prohibition-enforcement requires a JSON request: check prohibition-enforcement <request.json> | --json \'{"prohibition":{...},"check":{...}}\'',
+      'prohibition-enforcement requires a JSON request: gsd_exec check prohibition-enforcement <request.json> | --json \'{"prohibition":{...},"check":{...}}\'',
     );
   }
   try {

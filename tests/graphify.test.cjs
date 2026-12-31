@@ -971,3 +971,50 @@ describe('build', () => {
     });
   });
 });
+
+// ─── #7875: the python3 probe imports nothing from the current folder ────────
+
+describe('#7875: the graphifyy version probe under python3', () => {
+  const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+  const { runHook } = require('./helpers/process-seam.cjs');
+  const python = (args, options) => runHook(args[0], args.slice(1), { interpreter: 'python3', ...options });
+
+  /** The argv of each python3 call, for a graphify binary that does or does not print its version. */
+  function probes(t) {
+    const calls = [];
+    for (const exitCode of [0, 1]) {
+      const mocked = t.mock.method(projection, 'execTool', (tool, args) => {
+        if (tool === 'python3') calls.push(args);
+        return { exitCode: tool === 'graphify' ? exitCode : 0, stdout: '0.4.1', stderr: '', error: null };
+      });
+      checkGraphifyVersion();
+      mocked.mock.restore();
+    }
+    assert.equal(calls.length, 2, 'both probes ran');
+    return calls;
+  }
+
+  test('a module of the current folder is not imported, and a user-site install is found', (t) => {
+    const dir = createTempDir('gsd-7875-python-');
+    t.after(() => cleanup(dir));
+    const project = path.join(dir, 'project');
+    fs.mkdirSync(project);
+    const env = { ...process.env, PYTHONUSERBASE: path.join(dir, 'userbase') };
+    const site = python(['-c', 'import site; print(site.getusersitepackages() if site.ENABLE_USER_SITE else "")'], { env });
+    if (site.exitCode !== 0 || !site.stdout.trim()) return t.skip('no python3 with a user site');
+    const info = path.join(site.stdout.trim(), 'graphifyy-0.4.99.dist-info');
+    fs.mkdirSync(info, { recursive: true });
+    fs.writeFileSync(path.join(info, 'METADATA'), 'Metadata-Version: 2.1\nName: graphifyy\nVersion: 0.4.99\n');
+    // Modules that importlib.metadata imports.
+    const marker = path.join(dir, 'imported');
+    for (const name of ['csv', 'email', 'zipfile', 'textwrap']) {
+      fs.writeFileSync(path.join(project, `${name}.py`), `open(${JSON.stringify(marker)}, "w").close()\n`);
+    }
+
+    for (const args of probes(t)) {
+      const result = python(args, { cwd: project, env });
+      assert.equal(result.stdout.trim(), '0.4.99', result.stderr);
+      assert.equal(fs.existsSync(marker), false, 'a module of the project ran');
+    }
+  });
+});

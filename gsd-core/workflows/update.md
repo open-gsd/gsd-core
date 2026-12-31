@@ -30,7 +30,7 @@ for cand in \
   if [ -n "$cand" ] && [ -f "$cand" ]; then GSD_TOOLS="$cand"; break; fi
 done
 # Last resort: the gsd-tools shim on PATH — resolved to its absolute path and
-# invoked via the variable (never a bare `gsd-tools` command; see #2851).
+# invoked via the variable (never the bare name as a command; see #2851).
 if [ -z "$GSD_TOOLS" ] && command -v gsd-tools >/dev/null 2>&1; then
   GSD_TOOLS="$(command -v gsd-tools)"
 fi
@@ -117,7 +117,7 @@ esac
 
 `TAG` is restricted to `latest`/`next` by `check-latest-version.cjs` (it rejects any other value with exit 2), so no arbitrary dist-tag can leak through. Omitting `--next`/`--rc` reproduces the prior behavior exactly: `TAG=latest`.
 
-**Section-manifest gate (#2994):** reuse the `$GSD_TOOLS` already resolved by `get_installed_version` above — do NOT copy the canonical launcher preamble here, it assigns the SAME `$GSD_TOOLS` variable via a different (fixed-candidate) resolution and would silently override the value `backup_custom_files`/`restore_custom_files` (later steps) still depend on. Forward `--next`/`--rc` from `$ARGUMENTS` so `init.update`'s `state:next-channel` fact matches this step's own case-statement:
+**Section-manifest gate (#2994):** reuse the `$GSD_TOOLS` already resolved by `get_installed_version` above. Forward `--next`/`--rc` from `$ARGUMENTS` so `init.update`'s `state:next-channel` fact matches this step's own case-statement:
 
 ```bash
 INIT_UPDATE=""
@@ -382,21 +382,26 @@ Then inform the user:
 </step>
 
 <step name="run_update">
-Run the update using the install type detected in step 1:
+Run the update using the runtime and the install type (`LOCAL` or `GLOBAL`) from step 1.
 
-Build runtime flag from step 1:
+npm reads the `.npmrc` of the folder that it starts in. Thus npm gets the package in a new folder, never in the project. The installer of that folder then runs in the project.
+
 ```bash
 RUNTIME_FLAG="--$TARGET_RUNTIME"
-```
+case "$INSTALL_SCOPE" in
+  LOCAL) SCOPE_FLAG="--local" ;;
+  GLOBAL) SCOPE_FLAG="--global" ;;
+  *) echo "Unknown install type: $INSTALL_SCOPE" >&2; exit 1 ;;
+esac
 
-**If LOCAL install:**
-```bash
-npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG" --local
-```
-
-**If GLOBAL install:**
-```bash
-npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG" --global
+(
+  PKG_DIR="$(mktemp -d)" || exit
+  trap 'rm -rf "$PKG_DIR"' EXIT
+  trap 'exit 130' HUP INT TERM
+  printf '{}\n' > "$PKG_DIR/package.json" || exit
+  (cd "$PKG_DIR" && npm install --workspaces=false --ignore-scripts --no-audit --no-fund "@opengsd/gsd-core@$TAG" </dev/null) || exit
+  node "$PKG_DIR/node_modules/@opengsd/gsd-core/bin/install.js" "$RUNTIME_FLAG" "$SCOPE_FLAG"
+)
 ```
 
 Capture output. If install fails, show error and exit.

@@ -48,7 +48,7 @@ function shippedBlock() {
 
 /**
  * Run the shipped block over `raw` (the report's bytes, or null for no report). With `normalizer`
- * false the library directory the block resolves through GSD_TOOLS holds a normalizer that throws
+ * false the library directory beside `gsd_run` holds a normalizer that throws
  * on load, so the block takes its raw-report fallback. With `failingSed` a stand-in `sed` that
  * exits 1 comes first on PATH; the block calls `sed` for the escape only. With `halved` each doubled
  * backslash of the block arrives as one, as in Git Bash when a native Windows process starts it.
@@ -58,25 +58,26 @@ function runBlock(t, shell, raw, { normalizer = true, failingSed = false, halved
   t.after(() => cleanup(dir));
   const reportPath = path.join(dir, 'FALLOW.json');
   if (raw !== null) fs.writeFileSync(reportPath, raw);
-  let tools = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+  // The block loads the normalizer from beside `gsd_run` (#7875).
+  let bin = path.join(ROOT, 'gsd-core', 'bin');
   if (!normalizer) {
-    fs.mkdirSync(path.join(dir, 'lib'));
-    fs.writeFileSync(path.join(dir, 'lib', 'fallow-runner.cjs'), "throw new Error('cannot load');\n");
-    tools = path.join(dir, 'gsd-tools.cjs');
+    bin = path.join(dir, 'gsd-core', 'bin');
+    fs.mkdirSync(path.join(bin, 'lib'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'gsd-core', 'bin', 'gsd_run'), path.join(bin, 'gsd_run'));
+    fs.chmodSync(path.join(bin, 'gsd_run'), 0o755);
+    fs.writeFileSync(path.join(bin, 'lib', 'fallow-runner.cjs'), "throw new Error('cannot load');\n");
   }
   const env = isolatedEnv({
     home: dir,
     override: {
       GSD_WS: '',
-      GSD_TOOLS: posix(tools),
-      RUNTIME_DIR: posix(dir),
       PHASE_DIR: posix(dir),
       FALLOW_JSON_PATH: raw === null ? '' : posix(reportPath),
       // A UTF-8 locale, where BSD sed refuses a byte that is not UTF-8.
       LC_ALL: 'en_US.UTF-8',
     },
   });
-  const preamble = [];
+  const preamble = [`PATH="$(cd "${posix(bin)}" && pwd):$PATH"`];
   const sedRan = path.join(dir, 'bin', 'sed-ran');
   if (failingSed) {
     fs.mkdirSync(path.join(dir, 'bin'));

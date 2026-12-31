@@ -35,7 +35,7 @@ This command is designed for power users who want to parallelize work across pha
 <context>
 No arguments are required. This command requires an active milestone with `ROADMAP.md` and `STATE.md`.
 
-Project context, phase lists, dependencies, and recommendations are resolved inside the workflow using `gsd-tools query init.manager`. No upfront context loading is needed.
+Project context, phase lists, dependencies, and recommendations are resolved inside the workflow using `gsd_run query init.manager`. No upfront context loading is needed.
 </context>
 
 <process>

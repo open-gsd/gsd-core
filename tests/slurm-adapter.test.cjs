@@ -31,6 +31,10 @@ const {
     ExitError,
 } = require('../scripts/slurm-adapter.cjs');
 
+test('the path in a checkout exports the program that each install has (#7875)', () => {
+    assert.strictEqual(require('../scripts/slurm-adapter.cjs'), require('../gsd-core/bin/slurm-adapter.cjs'));
+});
+
 // Minimal registry stand-in: only configSchema defaults are consulted by
 // resolveConfigKey Level 4 (capability-activation.cjs). Real registry comes
 // from gsd-core/bin/lib/capability-registry.cjs at runtime.

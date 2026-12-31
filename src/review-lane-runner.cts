@@ -1627,7 +1627,7 @@ export async function runLane(
         ? 'when no host was set'
         : `for the host ${egress.consentedHost}`;
       // The command that asks again shows the destination before it records it.
-      const consentCommand = `gsd capability update ${opts.capabilityId ?? '<id>'} --scope project`;
+      const consentCommand = `gsd_exec capability update ${opts.capabilityId ?? '<id>'} --scope project`;
       const detail = `lane '${plan.slug}' was consented ${was}, and ${hostKey} now resolves to ${egress.currentHost}. ` +
         `Run \`${consentCommand}\` to see this destination ` +
         `and consent to it — this lane will not run against a host you did not approve.`;

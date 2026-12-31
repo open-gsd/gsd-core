@@ -172,7 +172,7 @@ describe('runner — egress host re-verification (ADR-2782 D5 rules 2-4)', () =>
   test('#7971: the message for a changed host names the update command', async () => {
     const d = deps();
     const r = await runLane(plan('ollama'), d, { consentedHost: 'http://elsewhere.example', capabilityId: 'acme', repoRoot: ROOT });
-    assert.equal(r.consentCommand, 'gsd capability update acme --scope project');
+    assert.equal(r.consentCommand, 'gsd_exec capability update acme --scope project');
     assert.equal(r.consentedHost, 'http://elsewhere.example');
     assert.deepEqual(d.warnings, [r.detail]);
   });
@@ -210,7 +210,7 @@ describe('#7971: a spawn lane with an HTTP probe', () => {
     for (const consented of ['http://old.test', NO_HOST_AT_CONSENT]) {
       const { r, urls } = await run('http://new.test', consented);
       assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, consented);
-      assert.equal(r.consentCommand, 'gsd capability update probed --scope project', consented);
+      assert.equal(r.consentCommand, 'gsd_exec capability update probed --scope project', consented);
       assert.deepEqual(urls, [], consented);
     }
   });
@@ -2106,7 +2106,7 @@ describe('#2295 — runLane reports the resolved model', () => {
     assert.equal(typeof NO_HOST_AT_CONSENT, 'string');
     assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED);
     assert.equal(r.consentedHost, NO_HOST_AT_CONSENT);
-    assert.equal(r.consentCommand, 'gsd capability update acme-reviewer --scope project');
+    assert.equal(r.consentCommand, 'gsd_exec capability update acme-reviewer --scope project');
   });
 
   test('a stubbed lane still reports the model it invoked', async () => {

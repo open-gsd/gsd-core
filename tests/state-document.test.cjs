@@ -4541,7 +4541,7 @@ describe('#7510 direct state-document section operations', () => {
 describe('#7510 state-document section operations: whole results', () => {
   const {
     appendStateEntry, removeStateEntries, insertStateTableRow, stripPlaceholderLines, resolveStateSection,
-    isStateTemplateDefault, isStateSectionTarget, stateSectionName, stateParentLevel, KNOWN_TEMPLATE_DEFAULTS,
+    isStateTemplateDefault, isStateSectionTarget, stateSectionName, stateParentLevel, resolveStateParent, KNOWN_TEMPLATE_DEFAULTS,
   } = require('../gsd-core/bin/lib/state-document.cjs');
   const doc = (...lines) => `${lines.join('\n')}\n`;
   const FM = '---\nstatus: x\n---\n\n';
@@ -4561,6 +4561,8 @@ describe('#7510 state-document section operations: whole results', () => {
       [{ heading: 'x', level: 6 }, true], [{ heading: 'x', level: 7 }, false],
       [{ heading: 'x', level: 2.5 }, false], [{ heading: 'x', level: '2' }, false],
       [{ heading: 'x', within: 'p' }, true], [{ heading: 'x', within: ' ' }, false],
+      // No heading stands above level 1, so nothing at level 1 is inside a parent.
+      [{ heading: 'x', within: 'p', level: 1 }, false], [{ heading: 'x', within: 'p', level: 2 }, true],
     ]) {
       test(`${JSON.stringify(target)} -> ${expected}`, () => {
         assert.strictEqual(isStateSectionTarget(target), expected);
@@ -4607,6 +4609,24 @@ describe('#7510 state-document section operations: whole results', () => {
         const span = resolveStateSection(text, target);
         assert.deepStrictEqual(span && [span.heading, span.level, text.slice(span.bodyStart, span.end)], expected);
         if (span) assert.strictEqual(text.slice(span.start, span.bodyStart), `${'#'.repeat(span.level)} ${span.heading}\n`);
+      });
+    }
+  });
+
+  describe('resolveStateParent', () => {
+    const text = doc('## Road  Map', '', 'a', '', '### Risks', '', 'b', '', '## Next', '', '### road map', '', 'c');
+    for (const [name, target, expected] of [
+      ['one level above the section, inner whitespace does not count', { heading: 'Risks', level: 3, within: ' road map ' },
+        ['Road  Map', 2, '\na\n\n### Risks\n\nb\n\n']],
+      ['no level stands for level 3', { heading: 'Risks', within: 'Road Map' }, ['Road  Map', 2, '\na\n\n### Risks\n\nb\n\n']],
+      ['a parent at the level asked for', { heading: 'Risks', level: 4, within: 'Road Map' }, ['road map', 3, '\nc\n']],
+      ['a missing parent', { heading: 'Risks', level: 3, within: 'Plan' }, null],
+      ['no parent named', { heading: 'Risks', level: 3 }, null],
+      ['a list section has none', decisions, null],
+    ]) {
+      test(name, () => {
+        const span = resolveStateParent(text, target);
+        assert.deepStrictEqual(span && [span.heading, span.level, text.slice(span.bodyStart, span.end)], expected);
       });
     }
   });
@@ -4831,6 +4851,79 @@ describe('#7510 state-document section operations: whole results', () => {
         added(doc('## Decisions', '', '```', 'x', ...NEW_TABLE, ''), ['Decisions'], NEW_TABLE, {}, { unreadable: true }));
       assert.deepStrictEqual(insert(doc('## Decisions', '', ...HEAD, '| 1 | a |', '', '```', 'x')),
         added(doc('## Decisions', '', ...HEAD, '| 1 | a |', '| 2 | new |', '', '```', 'x'), ['Decisions'], ['| 2 | new |']));
+    });
+  });
+
+  describe('a missing section is created where the next call finds it (#7896, #7899)', () => {
+    const ENTRY = { text: ['- r'], again: ['- r', '- r'], by: '- r',
+      run: (content, target) => appendStateEntry(content, { op: 'append-entry', target, entry: '- r', create: true }) };
+    const TABLE = { text: ['| A |', '|---|', '| 1 |'], again: ['| A |', '|---|', '| 1 |', '| 1 |'], by: '| 1 |',
+      run: (content, target) => insertStateTableRow(content,
+        { op: 'insert-table-row', target, columns: ['A'], cells: ['1'], create: true }) };
+    const withParent = FM + doc('# S', '', '## Project', '', 'Text', ...NOTES);
+    const inParent = (heading) => (text) => FM + doc('# S', '', '## Project', '', 'Text', '', heading, '', ...text, ...NOTES);
+    const atEnd = (...headings) => (text) => withParent + doc('', ...headings.flatMap((h) => [h, '']), ...text);
+    const risks = (more) => ({ heading: 'Risks', ...more });
+
+    for (const [kind, { text, again, by, run }] of [['an entry', ENTRY], ['a table row', TABLE]]) {
+      for (const [name, before, target, after, data] of [
+        ['a parent that exists, no level', withParent, risks({ within: 'Project' }), inParent('### Risks'), { subsectionCreated: true }],
+        ['a parent that exists, level 3', withParent, risks({ within: 'Project', level: 3 }), inParent('### Risks'), { subsectionCreated: true }],
+        ['a parent that is missing, no level', withParent, risks({ within: 'Plan' }), atEnd('## Plan', '### Risks'),
+          { created: true, subsectionCreated: true }],
+        ['a parent that is missing, level 2', withParent, risks({ within: 'Plan', level: 2 }), atEnd('# Plan', '## Risks'),
+          { created: true, subsectionCreated: true }],
+        ['a parent of that name at another level, level 4', withParent, risks({ within: 'Project', level: 4 }),
+          atEnd('### Project', '#### Risks'), { created: true, subsectionCreated: true }],
+        ['a parent on the last line, without a final line break', '# S\n\n## Project', risks({ within: 'Project' }),
+          (body) => doc('# S', '', '## Project', '### Risks', '', ...body), { subsectionCreated: true }],
+        ['a parent written with other inner whitespace', doc('## Road  Map', '', 'Text', ...NOTES), risks({ within: 'Road Map' }),
+          (body) => doc('## Road  Map', '', 'Text', '', '### Risks', '', ...body, ...NOTES), { subsectionCreated: true }],
+        ['no parent, no level', withParent, risks(), atEnd('## Risks'), { created: true }],
+        ...[1, 2, 3, 6].map((level) => [`no parent, level ${level}`, withParent, risks({ level }),
+          atEnd(`${'#'.repeat(level)} Risks`), { created: true }]),
+      ]) {
+        test(`${kind}: ${name}`, () => {
+          const first = run(before, target);
+          assert.deepStrictEqual(first,
+            { content: after(text), updated: ['Risks'], skipped: [], data, entry: { lines: text, by } });
+          assert.strictEqual(run(first.content, target).content, after(again));
+        });
+      }
+    }
+
+    test('a target at level 1 with a parent creates nothing', () => {
+      for (const { run } of [ENTRY, TABLE]) {
+        assert.deepStrictEqual(run(withParent, risks({ within: 'Project', level: 1 })), nothingDone(withParent, 'Risks', 'no_section'));
+      }
+    });
+
+    test('the text of an entry is written as it is, CRLF included', () => {
+      for (const more of [{}, { within: 'Project' }, { within: 'Plan' }]) {
+        const { content, entry } = appendStateEntry(withParent,
+          { op: 'append-entry', target: risks(more), entry: '- r\r\n  s', create: true });
+        assert.ok(content.includes('Risks\n\n- r\r\n  s\n'), JSON.stringify(content));
+        assert.deepStrictEqual(entry, { lines: ['- r', '  s'], by: '- r' });
+      }
+    });
+
+    test('property: a created section is found again, and the text that was there stays', () => {
+      const place = fc.oneof(
+        fc.record({ level: fc.constantFrom(undefined, 1, 2, 3, 4, 5, 6) }),
+        fc.record({ within: fc.constantFrom('Project', 'Notes', 'Plan', 'Road Map'), level: fc.constantFrom(undefined, 2, 3, 4, 5, 6) }),
+      );
+      const before = fc.constantFrom('', FM, '# S\n', withParent, doc('### Project', '', 'Text', '', '### Notes'),
+        '# S\n\n## Project', `${FM}### Notes`, doc('## Road  Map', '', 'Text', '', '## Project'));
+      fc.assert(fc.property(fc.constantFrom(ENTRY, TABLE), before, place, ({ text, again, run }, content, more) => {
+        const target = risks(more);
+        const first = run(content, target);
+        assert.deepStrictEqual(first.updated, ['Risks']);
+        assert.strictEqual(resolveStateSection(first.content.slice(content.startsWith(FM) ? FM.length : 0), target).level,
+          more.level ?? (more.within === undefined ? 2 : 3));
+        const kept = content.split('\n').filter((line) => line !== '');
+        assert.deepStrictEqual(first.content.split('\n').filter((line) => kept.includes(line)).slice(0, kept.length).sort(), [...kept].sort());
+        assert.strictEqual(run(first.content, target).content, first.content.replace(text.join('\n'), again.join('\n')));
+      }));
     });
   });
 

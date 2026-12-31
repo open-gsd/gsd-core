@@ -25,9 +25,9 @@
 # visibly (stderr diagnostic + exit 127) rather than emitting a half-resolved
 # invocation.
 #
-# The candidate list below is a SUPERSET of the inline chain token emitted by
-# buildNodeRunnerChainToken (src/runtime-hooks-surface.cts, #3662) — keep the
-# two lists consistent.
+# The inline chain that buildNodeRunnerChainToken writes (its text is in
+# src/gsd-hook-call.cts) has the same candidates in the same order, and a test
+# compares the two (#7974). Change both together.
 #
 # Diagnostic escape: GSD_NODE_RUNNER_NO_FALLBACKS=1 disables candidates 2-3
 # (first-argument-only resolution) — used by the test suite and useful to
@@ -61,10 +61,13 @@ found=''
 # check <path> — record <path> if it is an absolute, executable file.
 # Absolute = POSIX root (/*) or a win32 drive-letter path (C:/…), which is
 # what the installer bakes on Windows; anything else (a relative path, a bare
-# name) is rejected so repo-cwd content can never reach the runner slot.
+# name) is rejected so repo-cwd content can never reach the runner slot. On
+# Linux and macOS a drive-letter path is relative to the start folder, so it
+# counts only when ./<path> is not a file, which on Windows it cannot be.
 check() {
   case "$1" in
-    /*|[A-Za-z]:/*) if [ -f "$1" ] && [ -x "$1" ]; then found=$1; fi ;;
+    /*) if [ -f "$1" ] && [ -x "$1" ]; then found=$1; fi ;;
+    [A-Za-z]:/*) if [ ! -f "./$1" ] && [ -f "$1" ] && [ -x "$1" ]; then found=$1; fi ;;
   esac
   [ -n "$found" ]
 }

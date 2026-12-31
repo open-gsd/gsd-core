@@ -16,8 +16,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isContainedIn } from './security.cjs';
-import { execGit } from './shell-command-projection.cjs';
+import { isContainedIn, realPathOf } from './security.cjs';
+import { execGit, platformAppendSync, platformEnsureDir } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
 
 /** Refuse a bare repository that git finds from the folder. git 2.38 and later read this. */
@@ -97,15 +97,16 @@ export function excludeFromGit(dir: string, filename: string): boolean {
     // (git 2.38 and later); the bare answer covers `core.bare=true` on an older git; a git folder
     // that is `dir` or a folder above it covers `core.bare=false` there.
     if (revParse.exitCode !== 0 || bare !== 'false' || !gitDir || !excludeRel) return false;
-    if (isContainedIn(realDir, fs.realpathSync(path.resolve(realDir, gitDir)))) return false;
+    // Both in the long form: git can answer with another name form of Windows than `dir` has.
+    if (isContainedIn(realPathOf(dir), realPathOf(path.resolve(realDir, gitDir)))) return false;
     const exclude = path.resolve(realDir, excludeRel);
     // git drops a trailing space unless it is escaped.
     const name = escapeGitignore(filename).replace(/ +$/, (spaces) => '\\ '.repeat(spaces.length));
     const entry = `/${escapeGitignore(prefix)}${name}`;
     const existing = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
     if (splitLines(existing).includes(entry)) return true;
-    fs.mkdirSync(path.dirname(exclude), { recursive: true });
-    fs.appendFileSync(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
+    platformEnsureDir(path.dirname(exclude));
+    platformAppendSync(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
     return true;
   } catch {
     // advisory: see the module header.
