@@ -1441,7 +1441,8 @@ const NEEDS: Record<string, string[][]> = {
   'uat.classify-coverage': [['summary', 'file']],
   'uat.complete-session': [ONE],
   'uat.render-checkpoint': each('file'),
-  'verification.all-summarized': [ONE, ['plan-index', 'filter-active']],
+  // With `--run` the verb reads the phase and the plan index itself (#7879).
+  'verification.all-summarized': [['<1>', 'run'], ['plan-index', 'filter-active', 'run']],
   'verification.append-audit': [ONE],
   'verification.fingerprint': [ONE],
   'verification.resolve-file': [ONE],

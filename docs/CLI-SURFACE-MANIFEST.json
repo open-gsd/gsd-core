@@ -558,6 +558,9 @@
       "needs": [
         [
           "plan"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -598,6 +601,9 @@
         ],
         [
           "point"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -609,7 +615,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -645,6 +655,9 @@
       "needs": [
         [
           "plan"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -663,6 +676,9 @@
       "needs": [
         [
           "plan"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -681,6 +697,9 @@
       "needs": [
         [
           "plan"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -731,7 +750,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -771,6 +794,9 @@
       "needs": [
         [
           "plan"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -782,7 +808,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": true,
       "interleavedPositionals": true
     },
@@ -4509,6 +4539,9 @@
       "needs": [
         [
           "plan"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -4520,7 +4553,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4530,7 +4567,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4553,7 +4594,11 @@
         "without": "repeatable"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4571,7 +4616,11 @@
         "value": "value"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4603,7 +4652,11 @@
         "stdin": "boolean"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4623,6 +4676,9 @@
       "needs": [
         [
           "wave"
+        ],
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false,
@@ -5560,11 +5616,13 @@
       "required": [],
       "needs": [
         [
-          "<1>"
+          "<1>",
+          "run"
         ],
         [
           "plan-index",
-          "filter-active"
+          "filter-active",
+          "run"
         ]
       ],
       "workstreamScoped": true,
