@@ -540,7 +540,7 @@
 
 ### 10. Quick Mode
 
-**Command:** `/gsd-quick [--full] [--discuss] [--research]`
+**Command:** `/gsd-quick [--full] [--validate] [--discuss] [--research] [--text] [--ws <name>] [task]`
 
 **Purpose:** Ad-hoc task execution with GSD guarantees but a faster path.
 
@@ -551,7 +551,7 @@
 - REQ-QUICK-04: `--full` flag MUST enable plan checking (max 2 iterations) and post-execution verification
 - REQ-QUICK-05: `--discuss` flag MUST run lightweight pre-planning discussion
 - REQ-QUICK-06: `--research` flag MUST spawn focused research agent before planning
-- REQ-QUICK-07: Flags MUST be composable (`--discuss --research --full`)
+- REQ-QUICK-07: Flags MUST be composable (`--discuss --research --validate` equals `--full`)
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution
 
@@ -694,7 +694,7 @@ not migrated or flagged.
 
 ### 4015. Quick Batch Mode
 
-**Command:** `/gsd-quick-batch [--file <path>] [--jobs auto|N] [--validate] [--research] [--resume <batch-id>]`
+**Command:** `/gsd-quick-batch [--file <path>] [--jobs auto|N] [--validate] [--research] [--resume <batch-id>] [--ws <name>]`
 
 **Purpose:** Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, dispatches, and merges them as a single run, with per-item leaves and deterministic merge ordering (ADR-1239 "Quick-batch binding").
 
@@ -711,6 +711,9 @@ not migrated or flagged.
 - REQ-QB-10: System MUST NOT call the STATE.md completion primitive for an item routed to `human_needed`
 - REQ-QB-11: System MUST fail an item routed to `gaps_found`/`merge_failed`/`scope_violation` without rollback, without an automatic retry, and with its worktree preserved
 - REQ-QB-12: System MUST support `--resume <batch-id>` to re-derive eligibility and dispatch only still-runnable items, refusing closed on an unknown batch id or a diverged base revision
+- REQ-QB-13: System MUST store the `--validate` and `--research` choice of a batch when it creates the batch. It MUST use the choice on each resume and MUST refuse a resume with a different choice
+- REQ-QB-14: System MUST keep the behavior of a batch without a stored choice
+- REQ-QB-15: System MUST store a new batch of a `--ws` run in that workstream (ADR-1239 amendment)
 
 
 ---
@@ -1499,7 +1502,7 @@ When verification returns `human_needed`, items are persisted as a trackable HUM
 
 ### 41. Fast Mode
 
-**Command:** `/gsd-fast [task description]`
+**Command:** `/gsd-fast [--ws <name>] [task description]`
 
 **Purpose:** Execute trivial tasks inline without spawning subagents or generating PLAN.md files. For tasks too small to justify planning overhead: typo fixes, config changes, small refactors, forgotten commits, simple additions.
 

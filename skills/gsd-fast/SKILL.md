@@ -1,7 +1,7 @@
 ---
 name: gsd-fast
 description: "Execute a trivial task inline without subagents or planning overhead."
-argument-hint: "[task description]"
+argument-hint: "[--ws <name>] [task description]"
 allowed-tools:
   - Read
   - Write

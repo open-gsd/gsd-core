@@ -45,7 +45,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-execute-phase` | [COMMANDS.md#gsd-execute-phase](../COMMANDS.md#gsd-execute-phase) | Reference | 5/5 | — |
 | `/gsd-explore` | [COMMANDS.md#gsd-explore](../COMMANDS.md#gsd-explore) | Reference | n/a | — |
 | `/gsd-extract-learnings` | [COMMANDS.md#gsd-extract-learnings](../COMMANDS.md#gsd-extract-learnings) | Reference | n/a | — |
-| `/gsd-fast` | [COMMANDS.md#gsd-fast](../COMMANDS.md#gsd-fast) | Reference | n/a | — |
+| `/gsd-fast` | [COMMANDS.md#gsd-fast](../COMMANDS.md#gsd-fast) | Reference | 1/1 | — |
 | `/gsd-forensics` | [COMMANDS.md#gsd-forensics](../COMMANDS.md#gsd-forensics) | Reference | n/a | — |
 | `/gsd-graphify` | [COMMANDS.md#gsd-graphify](../COMMANDS.md#gsd-graphify) | Reference | n/a | — |
 | `/gsd-health` | [COMMANDS.md#gsd-health](../COMMANDS.md#gsd-health) | Reference | 2/2 | — |
@@ -76,8 +76,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-pr-branch` | [COMMANDS.md#gsd-pr-branch](../COMMANDS.md#gsd-pr-branch) | Reference | n/a | — |
 | `/gsd-profile-user` | [COMMANDS.md#gsd-profile-user](../COMMANDS.md#gsd-profile-user) | Reference | 2/2 | — |
 | `/gsd-progress` | [COMMANDS.md#gsd-progress](../COMMANDS.md#gsd-progress) | Reference | 5/5 | — |
-| `/gsd-quick` | [COMMANDS.md#gsd-quick](../COMMANDS.md#gsd-quick) | Reference | 4/4 | — |
-| `/gsd-quick-batch` | [COMMANDS.md#gsd-quick-batch](../COMMANDS.md#gsd-quick-batch) | Reference | 5/5 | — |
+| `/gsd-quick` | [COMMANDS.md#gsd-quick](../COMMANDS.md#gsd-quick) | Reference | 6/6 | — |
+| `/gsd-quick-batch` | [COMMANDS.md#gsd-quick-batch](../COMMANDS.md#gsd-quick-batch) | Reference | 6/6 | — |
 | `/gsd-resume-work` | [COMMANDS.md#gsd-resume-work](../COMMANDS.md#gsd-resume-work) | Reference | n/a | — |
 | `/gsd-review` | [COMMANDS.md#gsd-review](../COMMANDS.md#gsd-review) | Reference | 12/12 | — |
 | `/gsd-review-backlog` | [COMMANDS.md#gsd-review-backlog](../COMMANDS.md#gsd-review-backlog) | Reference | n/a | — |
