@@ -554,15 +554,14 @@ jobs:
           # .gsd/bug/fix-4070-shard1-aux-suite-budget/10-diagnosis.md (original
           # 77, Docker-measured); #5805 re-derived it as 69 for the CI-measured
           # table, see the derivation comment in tests/ci-full-lane-sharding.test.cjs.
-          # #7299 re-verified 69 for the four-way shape on the refreshed table
+          # #7299 re-verified 69 for the four-way shape on the table of that time
           # (aux re-measured ~279-307s; a formula-sized ~136-150 would
           # over-reserve shard 1 and RAISE the predicted pole — same comment).
           # #8081 keeps 69 for five shards: from 50 to 69 the slowest shard barely moves.
           RUN_TESTS_SHARD_RESERVE: ${{ matrix.scope == 'full' && '1:69' || '' }}
           # Real per-file CI durations (c8-instrumented, GitHub runner), the
-          # same export the conformance lanes use (#5071). tests/test-timings.json
-          # was measured in Docker without coverage, so it under-prices the
-          # files that are costly under c8 and shard 2/3 stayed the long pole.
+          # same export the conformance lanes use (#5071), to calibrate
+          # tests/test-timings.json from.
           RUN_TESTS_TIMING_EVENTS_FILE: ${{ runner.temp }}/test-timings-ubuntu-unit-job${{ strategy.job-index }}.jsonl
         run: npm run test:coverage:unit:raw -- --shard ${{ matrix.shard }}
 

@@ -3491,7 +3491,7 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // 52885527003). As a free file it landed on the fullest shard, and shard 2/4
   // of run 52892275479 was cancelled at the cap with no failing test.
   //
-  // #8081: cli-declared-inputs.test.cjs and
+  // #7877: cli-declared-inputs.test.cjs and
   // gsd-secret-read-guard-git-config.test.cjs had no price and counted as an
   // average file. Measured, they run about 200 s and 245 s.
   const EXPECTED_ISOLATED_UNIT_FILES = [

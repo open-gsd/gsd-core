@@ -307,7 +307,7 @@ gsd_run query commit "docs: initialize project" --files "{project_path}"
 ```bash
 DEFAULTS_RAW=$(cat "${GSD_HOME:-$HOME}/.gsd/defaults.json" 2>/dev/null)
 SAVED_PREFS=$(printf '%s' "$DEFAULTS_RAW" | node -e '
-let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
+let d; try { d = JSON.parse(require("fs").readFileSync(0).toString("utf8")); } catch { process.exit(0); }
 const flag = [true, false];
 const allowed = { mode: ["yolo", "interactive"], granularity: ["coarse", "standard", "fine"], parallelization: flag, commit_docs: flag, model_profile: ["quality", "balanced", "budget", "adaptive", "inherit"], "workflow.research": flag, "workflow.plan_check": flag, "workflow.verifier": flag, "plan_review.source_grounding": flag, "workflow.agent_hint_routing": flag };
 const get = (o, p) => p.split(".").reduce((a, k) => (a !== null && typeof a === "object" ? a[k] : undefined), o);

@@ -183,7 +183,7 @@ Extract express-path args from $ARGUMENTS: `PRD_FILE` (`--prd <filepath>`), `ING
 
 **If no phase number:** Auto-detect it — `query init.plan-phase` and `query roadmap.get-phase` require an explicit number, so this is an orchestrator step. Run `: "${GSD_WS?}"; gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }}` (after step 1's `GSD_WS=` lines, same shell) and read `next_phase` (first phase with `disk_status` of `no_directory`, `empty`, `discussed`, or `researched`). If `next_phase` is `null`, read ROADMAP.md's `### Phase N:` headers and ask the user which phase to plan. Set `PHASE` to the result (only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop) and write it in place of step 1's `PHASE=` line before its `query init.plan-phase "$PHASE"` call.
 
-**If `phase_found` is false:** Validate phase exists in ROADMAP.md. If valid, create the directory. Set `expected_phase_dir` to init's value (includes `project_code` prefix when set):
+**If `phase_dir` is null:** if init returns `ambiguous_matches`, name these folders, ask the user to keep one of them, and stop. Else, if `expected_phase_dir` is also null, tell the user that ROADMAP.md has no phase with this number and a name, and stop. Do not make a directory. Otherwise create the directory. Set `expected_phase_dir` to init's value (includes `project_code` prefix when set):
 ```bash
 mkdir -p "${expected_phase_dir}"
 ```

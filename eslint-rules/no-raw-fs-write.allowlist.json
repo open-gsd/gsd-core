@@ -89,6 +89,7 @@
   {"file":"src/review-history.cts","call":"unlinkSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
   {"file":"src/review-history.cts","call":"writeFileSync","count":1,"reason":"exclusive create (O_EXCL), which follows no link at the name"},
   {"file":"src/roadmap-upgrade.cts","call":"unlinkSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
+  {"file":"src/run-context.cts","call":"writeFileSync","count":1,"reason":"exclusive create (O_EXCL), which follows no link at the name"},
   {"file":"src/runtime-artifact-conversion.cts","call":"openSync","count":1,"reason":"exclusive create (O_EXCL), which follows no link at the name"},
   {"file":"src/runtime-artifact-conversion.cts","call":"unlinkSync","count":1,"reason":"removes an entry at a name GSD made or a record GSD keeps; a removal opens no file for writing"},
   {"file":"src/runtime-hooks-surface.cts","call":"mkdirSync","count":10,"reason":"installer and runtime-surface code; it writes the runtime configuration that the install flow owns"},

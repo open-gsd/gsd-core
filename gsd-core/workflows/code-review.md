@@ -58,11 +58,11 @@ fi
 rm -f "$_gsd_flags_err"
 
 # Extract individual flag values from the IR
-FIX_FLAG=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).fix))")
-FIX_ALL=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).all))")
-FIX_AUTO=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).auto))")
-DEPTH_OVERRIDE=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).depth)")
-FILES_OVERRIDE=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).files)")
+FIX_FLAG=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(0).toString('utf8')).fix))")
+FIX_ALL=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(0).toString('utf8')).all))")
+FIX_AUTO=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(0).toString('utf8')).auto))")
+DEPTH_OVERRIDE=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0).toString('utf8')).depth)")
+FILES_OVERRIDE=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0).toString('utf8')).files)")
 
 # Forward the resolved fix decision (--fix itself, or --all/--auto implying it) to
 # init.code-review so section_manifest's flag:--fix gating (dispatch-fix section)
@@ -506,7 +506,7 @@ REPO_ROOT=$(gsd_run query project-context --raw) || exit
 # Files travel on stdin, never argv — a 50+-file scope with long paths approaches the
 # Windows execFileSync 32,767-char argv ceiling; stdin has no such bound.
 DEPTH_PAYLOAD=$(printf '%s\n' "${REVIEW_FILES[@]}" | FLAG_DEPTH="$DEPTH_OVERRIDE" CONFIG_DEPTH="$CONFIG_DEPTH" DEPTH_OVERRIDES="$DEPTH_OVERRIDES" REPO_ROOT="$REPO_ROOT" node -e "
-  const files = require('fs').readFileSync('/dev/stdin', 'utf-8').split('\n').filter(Boolean);
+  const files = require('fs').readFileSync(0).toString('utf8').split('\n').filter(Boolean);
   process.stdout.write(JSON.stringify({
     flagDepth: process.env.FLAG_DEPTH || '',
     configDepth: process.env.CONFIG_DEPTH || '',
@@ -528,11 +528,11 @@ export GSD_LIB_DIR
 # gsd-resolve-lib end
 DEPTH_JSON=$(echo "$DEPTH_PAYLOAD" | node -e "
   const { resolveCodeReviewDepth } = require(require('path').join(process.env.GSD_LIB_DIR, 'code-review-depth.cjs'));
-  const input = JSON.parse(require('fs').readFileSync('/dev/stdin', 'utf-8'));
+  const input = JSON.parse(require('fs').readFileSync(0).toString('utf8'));
   process.stdout.write(JSON.stringify(resolveCodeReviewDepth(input)));
 ")
 
-DEPTH_OK=$(echo "$DEPTH_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).ok))")
+DEPTH_OK=$(echo "$DEPTH_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(0).toString('utf8')).ok))")
 ```
 
 The guard and the extraction it protects must run as one shell control-flow decision — a prose sentence between two fenced blocks is not a guard, since fenced blocks do not share shell state. Anything other than the literal string `true` (including an empty `DEPTH_OK`, which is what a crashed or missing resolver produces) is treated as failure, and the failure branch exits before any extraction can run:
@@ -549,7 +549,7 @@ if [ "$DEPTH_OK" = "true" ]; then
   # DEPTH_MATCHED_RULE_PATH below can never collide with the delimiter. Do not
   # remove that validation without revisiting this split.
   DEPTH_FIELDS=$(echo "$DEPTH_JSON" | node -e "
-    const d = JSON.parse(require('fs').readFileSync('/dev/stdin', 'utf-8'));
+    const d = JSON.parse(require('fs').readFileSync(0).toString('utf8'));
     const r = d.matchedRule;
     process.stdout.write([
       d.depth,
@@ -598,7 +598,7 @@ else
   echo "$DEPTH_JSON" | node -e "
     let parsed;
     try {
-      parsed = JSON.parse(require('fs').readFileSync('/dev/stdin', 'utf-8'));
+      parsed = JSON.parse(require('fs').readFileSync(0).toString('utf8'));
     } catch {
       parsed = {};
     }
