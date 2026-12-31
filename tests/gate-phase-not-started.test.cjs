@@ -14,7 +14,7 @@ const fc = require('fast-check');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { withFsFailure } = require('./helpers/fs-failure.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { lookupRoadmapPhase, milestoneByLine } = require('../gsd-core/bin/lib/roadmap.cjs');
+const { lookupRoadmapPhase, milestoneByLine, phaseList } = require('../gsd-core/bin/lib/roadmap.cjs');
 const { phaseStartStatus, evaluatePhaseNotStarted } = require('../gsd-core/bin/lib/gate-phase-not-started.cjs');
 const { DISK_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
 
@@ -360,6 +360,60 @@ describe('check phase-not-started (#7877)', () => {
     };
     assert.ok(steps(2000) <= 2 * steps(1000), `${steps(1000)} then ${steps(2000)}`);
     assert.ok(steps(1000) >= 1000);
+  });
+
+  // The table of the grammar of a phase list: the line, the phases that it lists and phases that it does not list.
+  for (const [line, listed, unlisted] of [
+    ['v1.1 Next — Phases 2-3 (in progress)', ['2', '3'], ['1', '4']],
+    ['v1.1 Next — Phases 2-3, 1 plan (in progress)', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 2-3 and 1 hotfix', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 2-3 (Phase 1 rework)', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 2-3 (in progress), after v1.0 (Phases 1-1)', ['2', '3'], ['1']],
+    ['v1.1 Next (Phase 1 rework) — Phases 2-3', ['2', '3'], ['1']],
+    ['v1.0 MVP (beta) — Phases 1-4 (shipped 2026-01-01)', ['1', '4'], ['5']],
+    ['v1.0 MVP (Phases 1-4) - SHIPPED 2026-01-01', ['1', '4'], ['5']],
+    ['v1.1 Next — Phases 2, 4-5 and 7', ['2', '4', '5', '7'], ['3', '6']],
+    ['**v1.0 MVP**: Phases 1-4', ['1', '4'], ['5']],
+    ['v1.0 MVP -- Phases 1-4', ['1', '4'], ['5']],
+    ['v1.0 MVP (shipped 2026-01-01, Phases 1-4)', ['1', '4'], ['5']],
+    ['v1.0 MVP — Phases 1 through 4', ['1', '4'], ['5']],
+    ['v1.1 Next (starts after Phase 4)', [], ['4']],
+    ['v1.1 Next — continues after Phase 4', [], ['4']],
+  ]) {
+    test(`rule: the phase list of \`${line}\``, () => {
+      const ids = [...listed, ...unlisted];
+      // Only an archive of another version: it counts for a phase that no line lists.
+      scene({
+        roadmap: `# Roadmap\n\n## Milestones\n\n- ${line}\n\n## Phase Details\n\n${ids.map((id) => section(id)).join('\n')}`,
+        folders: ids.map((id) => [archived('v2.0', `0${id}-a`)]),
+      });
+      for (const id of listed) answers(id, 'not_started');
+      for (const id of unlisted) answers(id, 'blocked');
+    });
+  }
+
+  test('property: a valid phase list among free text gives exactly its numbers', () => {
+    const number = fc.integer({ min: 1, max: 99 });
+    const item = fc.oneof(
+      number.map((n) => ({ text: `${n}`, range: [n, n] })),
+      fc.tuple(number, number, fc.constantFrom('-', '–', ' - ', ' — ', ' to ', ' through ')).map(
+        ([first, last, joiner]) => ({ text: `${first}${joiner}${last}`, range: [first, last] })),
+    );
+    const free = fc.array(fc.oneof(
+      fc.constantFrom('MVP', 'Sign-in', '(beta)', '[Name]', 'rework', '3 plans', '(2 hotfixes)', '- part one'),
+      number.map((n) => `after Phase ${n}`),
+      number.map((n) => `(Phase ${n} rework)`),
+    ), { maxLength: 4 }).map((words) => words.join(' '));
+    const items = fc.array(fc.tuple(item, fc.constantFrom(', ', ' and ', ' & ')), { minLength: 1, maxLength: 4 });
+    fc.assert(fc.property(
+      free, fc.constantFrom(' — ', ' - ', ' -- ', ' (', ': ', ', '), items,
+      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix'), free,
+      (before, opener, list, follower, after) => {
+        const text = list.map(([entry, separator], i) => `${i === 0 ? '' : separator}${entry.text}`).join('');
+        const line = `v1.0 ${before}${opener}Phases ${text}${follower} ${follower === '' ? '' : after}`.trimEnd();
+        assert.deepEqual(phaseList(line), list.map(([entry]) => entry.range), line);
+      },
+    ), { numRuns: 500, seed: 7877 });
   });
 
   test('rule: a regular file never counts', () => {
