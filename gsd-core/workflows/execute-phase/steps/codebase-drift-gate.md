@@ -15,9 +15,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # skip JSON below. Exit 69 (UNAVAILABLE, #5170) is the verb saying "could not look": its payload is
 # already on stdout and is kept as the verdict; the fallback is applied only when the verb printed
 # nothing, so the two JSON documents are never concatenated.
-DRIFT=$(gsd_run verify codebase-drift ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && DRIFT_EXIT=0 || DRIFT_EXIT=$?
+DRIFT=$(gsd_run verify codebase-drift ${GSD_WS:+--ws=${GSD_WS##* }}) && DRIFT_EXIT=0 || DRIFT_EXIT=$?
 if [ -z "$DRIFT" ]; then DRIFT='{"skipped":true,"reason":"sdk-failed"}'; fi
-if [ "$DRIFT_EXIT" -ne 0 ]; then echo "Warning: codebase-drift check could not look (exit ${DRIFT_EXIT})" >&2; fi
+if [ "$DRIFT_EXIT" -ne 0 ]; then echo "Warning: codebase-drift check could not look (exit ${DRIFT_EXIT}); the phase goes on without it" >&2; fi
 ```
 
 Parse JSON for: `skipped`, `reason`, `action_required`, `directive`,
@@ -70,7 +70,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-AGENT_SKILLS_MAPPER=$(gsd_run query agent-skills gsd-codebase-mapper ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_MAPPER=$(gsd_run query agent-skills gsd-codebase-mapper ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Then spawn `gsd-codebase-mapper` agents with the `--paths` hint (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze):

@@ -159,7 +159,7 @@ describe('plan-phase drift pre-checks: a check that could not look warns instead
       const lines = span('gsd-core/workflows/plan-phase.md', marker, marker);
       const r = runBash(lines, { stdout: '{"block":false,"skipped":true,"reason":"phase-not-found"}', rc: 69 }, { preamble: ['PHASE=3'], probe: 'printf "%s" "$DRIFT"' });
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, '{"skipped":true}');
+      assert.equal(r.stdout, '{"skipped":true,"reason":"unavailable"}');
       assert.match(r.stderr, new RegExp(`Warning: ${name} check could not look \\(exit 69\\)`));
     });
   }
@@ -226,11 +226,14 @@ describe('code-review structural pre-pass: the fallow base is read from a captur
     assert.match(r.stderr, /WARNING: evaluation-scope could not resolve the phase base \(exit 69\); fallow audits the whole repository/);
   });
 
-  test('any other non-zero status (limit+1 of the verdict range) is also named, never silent', () => {
-    for (const rc of [1, 2, 70]) {
-      const r = runBash(lines(), { stdout: '', rc }, { preamble, probe });
-      assert.equal(r.status, 0, `exit ${rc}: ${r.stderr}`);
-      assert.match(r.stderr, new RegExp(`could not resolve the phase base \\(exit ${rc}\\)`));
+  test('any other non-zero status (limit-1 and limit+1 of UNAVAILABLE, and 1) stops the block with that status, and the message of the call shows', () => {
+    // #7876: only 69 is an answer. The stub says its own error, as the CLI does: the block must not hide it.
+    const failing = [...preamble, 'gsd_run() { echo "evaluation-scope failed" >&2; return "$STUB_RC"; }'];
+    for (const rc of [1, 2, 68, 70]) {
+      const r = runBash(lines(), { stdout: '', rc }, { preamble: failing, probe });
+      assert.equal(r.status, rc, `exit ${rc}: ${r.stderr}`);
+      assert.match(r.stderr, /evaluation-scope failed/);
+      assert.equal(r.stdout, '', `exit ${rc}: nothing after the failed call runs`);
     }
   });
 });

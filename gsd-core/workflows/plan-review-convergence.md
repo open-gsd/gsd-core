@@ -76,7 +76,7 @@ command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here
 if echo "$GSD_ARGS" | grep -qE '(^|[[:space:]])--override-gate([[:space:]]|$)'; then
   CONVERGENCE_ENABLED="override"
 else
-  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 fi
 ```
 
@@ -104,14 +104,14 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # Reviewer flags are DERIVED from the declared lane roster (#2800/#2272), never hand-listed.
 # Three surfaces used to enumerate them independently and had drifted: --coderabbit was missing
 # from all three, --qwen/--cursor/--kimi-code from this one, and the old unanchored
 # `grep -q '\-\-agy'` matched INSIDE --antigravity, appending both for one user flag.
 # `--all` is a selection control, not a lane, so it stays literal.
 REVIEWER_FLAGS=""
-for REVIEW_FLAG in $(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) --all; do
+LANE_FLAGS=$(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+for REVIEW_FLAG in $(printf '%s\n' "$LANE_FLAGS") --all; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
     REVIEWER_FLAGS="$REVIEWER_FLAGS $REVIEW_FLAG"
   fi
@@ -131,7 +131,7 @@ done
 # unconfigured users (#2315 AC3). REVIEWER_DISPLAY mirrors the resolved value
 # so the startup banner reflects what will actually run (#2315 AC4).
 if [ -z "$REVIEWER_FLAGS" ]; then
-  DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+  DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   if ! command -v jq >/dev/null 2>&1; then
     # Without jq the configured default cannot be read: fail safe with --codex and say why (#2315).
     echo "WARNING: jq not on PATH — cannot read review.default_reviewers; falling back to --codex (#2315)" >&2
@@ -161,7 +161,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-INIT=$(gsd_run init plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands)
+INIT=$(gsd_run init plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -179,7 +179,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-PHASE_INFO=$(gsd_run roadmap get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+PHASE_INFO=$(gsd_run roadmap get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 ```
 
 **If `found` is false:** Error with available phases. Exit.
@@ -221,7 +221,8 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" | jq -r '.plan_count_all // 0')
+PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick plan_count_all) || exit
+PLAN_COUNT="${PLAN_COUNT:-0}"
 ```
 
 If PLAN_COUNT == 0: Error — initial planning failed. Exit.
@@ -279,15 +280,13 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 4a. **Resolve effective authority** (deterministic — replaces manual `intel.enabled` reasoning):
    ```bash
    : "${GSD_WS?}"
-   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-   EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+   EFFECTIVE_AUTHORITY=$(gsd_run drift-guard authority --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    ```
 4. **Severity & gating** — classify each symbol's verdict using the seam (do not apply the table manually):
    ```bash
    : "${GSD_WS?}"
    # For each symbol, e.g.:
-   command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-   RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY" ${GSD_WS:+--ws=${GSD_WS##* }})
+   RESULT=$(gsd_run drift-guard severity --status <verdict> --authority "$EFFECTIVE_AUTHORITY" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    # $RESULT is JSON: {"severity":"…","hardBlock":true|false}
    ```
    - `hardBlock: true` (HIGH at authority `lsp`/`scip`) — stops the review cycle immediately; do not proceed until the plan author resolves the missing symbol.
@@ -311,7 +310,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
    GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-   DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}")
+   DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}") || exit
    # $DRIFT is JSON: {"verdict":"consistent|lag|drifted|uncheckable","stateStatus":…,"roadmapStatus":…}
    ```
 
@@ -476,8 +475,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} | jq -r '.plan_count // 0')
-PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name) || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name)
+LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count) || exit
+LIVE_PLAN_COUNT="${LIVE_PLAN_COUNT:-0}"
+PHASE_NAME=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name) || exit
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${PHASE_NAME}" --plans "${LIVE_PLAN_COUNT}"
 ```
 

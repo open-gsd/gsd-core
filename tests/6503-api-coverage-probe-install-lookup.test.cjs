@@ -159,8 +159,8 @@ test('contribution states the 200-character limit for both reason kinds (AC4)', 
 test('probe_unavailable is reported to the user; verify-pre runs after writing COVERAGE.md (AC4)', () => {
   const text = fragmentText();
   const skipped = text.slice(text.indexOf('**If `skipped` is `true`:**'));
-  assert.match(skipped.slice(0, 1200), /probe_unavailable[\s\S]{0,400}report this to the\s+user/i);
-  assert.match(skipped.slice(0, 1200), /do not raise those with the\s+user/);
+  assert.match(skipped.slice(0, 1200), /probe_unavailable[\s\S]{0,400}report\s+this\s+to\s+the\s+user/i);
+  assert.match(skipped.slice(0, 1200), /do\s+not\s+raise\s+those\s+with\s+the\s+user/i);
   assert.match(text, /gsd_run check api-coverage\.verify-pre "\$\{PHASE_DIR\}"/);
 });
 

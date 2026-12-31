@@ -689,10 +689,9 @@ describe('SECURE: security config variables resolved before use (#1625)', () => 
       content.includes('config-get workflow.security_block_on'),
       'must resolve SECURITY_BLOCK_ON via config-get workflow.security_block_on'
     );
-    assert.ok(
-      content.includes('echo "1"') && content.includes('echo "high"'),
-      'config-get resolution must include the registry default fallbacks (1, high) so an unset/failed lookup still yields a valid value'
-    );
+    // #7876: `--default` covers an unset key; a failed read stops the block instead of guessing.
+    assert.match(content, /config-get workflow\.security_asvs_level --default 1 [^\n]*\) \|\| exit$/m);
+    assert.match(content, /config-get workflow\.security_block_on --default high [^\n]*\) \|\| exit$/m);
   });
 
   test('security config-get uses --raw so the injected string value is unquoted', () => {
@@ -700,11 +699,11 @@ describe('SECURE: security config variables resolved before use (#1625)', () => 
     // Without --raw, config-get returns JSON ("high" with quotes), which would
     // corrupt the auditor <config> block to `block_on: "high"`. --raw yields bare `high`.
     assert.ok(
-      /config-get workflow\.security_block_on --raw/.test(content),
+      /config-get workflow\.security_block_on --default high --raw/.test(content),
       'SECURITY_BLOCK_ON must be resolved with --raw (config-get returns a quoted "high" without it)'
     );
     assert.ok(
-      /config-get workflow\.security_asvs_level --raw/.test(content),
+      /config-get workflow\.security_asvs_level --default 1 --raw/.test(content),
       'SECURITY_ASVS must be resolved with --raw for consistency'
     );
   });

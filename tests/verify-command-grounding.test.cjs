@@ -2295,7 +2295,7 @@ describe('#7291 — the path probe and the harvest read every scheduled plan and
     ['gsd-core/workflows/plan-phase/steps/threat-id-check.md', 'THREAT_SCAN=$(gsd_run', 'THREAT_SCAN=$(gsd_run', 1],
     ['gsd-core/workflows/import.md', 'THREAT_SCAN=$(gsd_run', 'THREAT_SCAN=$(gsd_run', 1],
     ['gsd-core/workflows/plan-phase.md', 'PHASE_REQ_IDS=$(gsd_run query init.plan-phase', 'PHASE_REQ_IDS=$(gsd_run query init.plan-phase', 1],
-    ['gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md', 'PHASE_NUMBER="${PHASE_NUMBER:-$(gsd_run', 'PHASE_REQ_IDS="${PHASE_REQ_IDS:-$(gsd_run', 4],
+    ['gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md', '[ -n "${PHASE_NUMBER:-}" ] || PHASE_NUMBER=$(gsd_run', '[ -n "${PHASE_REQ_IDS:-}" ] || PHASE_REQ_IDS=$(gsd_run', 4],
     ['gsd-core/workflows/ui-phase.md', 'INIT=$(gsd_run', 'INIT=$(gsd_run', 1],
     ['gsd-core/workflows/ai-integration-phase.md', 'INIT=$(gsd_run', 'INIT=$(gsd_run', 1],
     ['gsd-core/workflows/ultraplan-phase.md', 'INIT=$(gsd_run', 'INIT=$(gsd_run', 1],

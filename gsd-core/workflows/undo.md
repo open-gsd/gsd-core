@@ -9,7 +9,7 @@ Safe git revert workflow. Rolls back GSD phase or plan commits selected within t
 
 <process>
 ```bash
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -82,13 +82,13 @@ resolves through `planningDir`, so under an active workstream this is that works
 phase directory — not the root's same-numbered one.
 
 ```bash
-PHASE_DIR=$(gsd_run query find-phase "${TARGET_PHASE}" --raw 2>/dev/null)
+PHASE_DIR=$(gsd_run query find-phase "${TARGET_PHASE}" --raw) || exit
 # find-phase answers relative to the PROJECT ROOT -- gsd-tools resolves it before dispatch --
 # not to this shell's cwd, so from a subdirectory a bare `git log -- "${PHASE_DIR}"` looks in
 # the wrong place and every path-scoped git call below comes back empty. Take the root from the
-# same owner and run those calls there. Unresolved, `.` keeps the behaviour at the root. A root
+# same owner and run those calls there. With an empty answer, `.` keeps the behaviour at the root. A root
 # in a DIFFERENT repository from this shell's is refused below, never used.
-PROJECT_ROOT=$(gsd_run query planning inspect --pick generated_from.cwd --raw 2>/dev/null)
+PROJECT_ROOT=$(gsd_run query planning inspect --pick generated_from.cwd --raw) || exit
 ```
 
 If `PHASE_DIR` is empty, the phase does not exist in the active scope:
@@ -131,8 +131,11 @@ esac
 # refuses. Common, not per-worktree: a linked worktree shares the MAIN worktree's repository.
 PHASE_DIR_FOREIGN=""
 if [ -n "${PHASE_DIR}" ] && [ -n "${PROJECT_ROOT}" ]; then
-  _gd_here=$(_d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
-  _gd_root=$(cd "${PROJECT_ROOT}" 2>/dev/null && _d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_root=""
+  _d_here=$(gsd_run query project-context --pick gitCommonDir) || exit
+  _d_root=""
+  if [ -d "${PROJECT_ROOT}" ]; then _d_root=$(cd "${PROJECT_ROOT}" && gsd_run query project-context --pick gitCommonDir) || exit; fi
+  _gd_here=$([ -n "$_d_here" ] && cd "$_d_here" && pwd -P) || _gd_here=""
+  _gd_root=$([ -n "$_d_root" ] && cd "${PROJECT_ROOT}" && cd "$_d_root" && pwd -P) || _gd_root=""
   if [ -z "$_gd_here" ] || [ "$_gd_here" != "$_gd_root" ]; then
     PHASE_DIR_FOREIGN="${PROJECT_ROOT}"; PHASE_DIR=""
   fi
@@ -229,7 +232,7 @@ the old grep's `0*` tolerance for a digit-first id — never for a letter-first 
 
 ```bash
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no commit was selected" >&2; exit 1; }
-COMMITS=$(gsd_run query select-revert-commits --phase "${TARGET_PHASE}" --range "${UNDO_RANGE}" --raw)
+COMMITS=$(gsd_run query select-revert-commits --phase "${TARGET_PHASE}" --range "${UNDO_RANGE}" --raw) || exit
 ```
 
 If the command fails, show its error and stop.
@@ -254,9 +257,9 @@ phase number only within its milestone and workstream.
 
 ```bash
 PLAN_PHASE="${TARGET_PLAN%%-*}"
-PHASE_DIR=$(gsd_run query find-phase "${PLAN_PHASE}" --raw 2>/dev/null)
+PHASE_DIR=$(gsd_run query find-phase "${PLAN_PHASE}" --raw) || exit
 # Project-root-relative, exactly as in MODE=phase: path-scoped git calls run from the root.
-PROJECT_ROOT=$(gsd_run query planning inspect --pick generated_from.cwd --raw 2>/dev/null)
+PROJECT_ROOT=$(gsd_run query planning inspect --pick generated_from.cwd --raw) || exit
 # Same archived-resolution refusal as MODE=phase, and for the same reason — an archived
 # anchor selects a LATER milestone's same-numbered phase. Blanking PHASE_DIR keeps the
 # fail-closed rule below load-bearing.
@@ -268,8 +271,11 @@ esac
 # Same-repository refusal as MODE=phase: a phase planned in another repository cannot anchor here.
 PHASE_DIR_FOREIGN=""
 if [ -n "${PHASE_DIR}" ] && [ -n "${PROJECT_ROOT}" ]; then
-  _gd_here=$(_d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
-  _gd_root=$(cd "${PROJECT_ROOT}" 2>/dev/null && _d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_root=""
+  _d_here=$(gsd_run query project-context --pick gitCommonDir) || exit
+  _d_root=""
+  if [ -d "${PROJECT_ROOT}" ]; then _d_root=$(cd "${PROJECT_ROOT}" && gsd_run query project-context --pick gitCommonDir) || exit; fi
+  _gd_here=$([ -n "$_d_here" ] && cd "$_d_here" && pwd -P) || _gd_here=""
+  _gd_root=$([ -n "$_d_root" ] && cd "${PROJECT_ROOT}" && cd "$_d_root" && pwd -P) || _gd_root=""
   if [ -z "$_gd_here" ] || [ "$_gd_here" != "$_gd_root" ]; then
     PHASE_DIR_FOREIGN="${PROJECT_ROOT}"; PHASE_DIR=""
   fi
@@ -316,7 +322,7 @@ canonically-padded commit scope instead of silently matching nothing.
 
 ```bash
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no commit was selected" >&2; exit 1; }
-COMMITS=$(gsd_run query select-revert-commits --plan "${TARGET_PLAN}" --range "${UNDO_RANGE}" --raw)
+COMMITS=$(gsd_run query select-revert-commits --plan "${TARGET_PLAN}" --range "${UNDO_RANGE}" --raw) || exit
 ```
 
 If the command fails, show its error and stop.
@@ -426,7 +432,7 @@ an active workstream the roadmap and phase directories describing the target are
 workstream's, not the root's:
 
 ```bash
-PLANNING_DIR=$(gsd_run query planning inspect --pick generated_from.planning_root --raw 2>/dev/null)
+PLANNING_DIR=$(gsd_run query planning inspect --pick generated_from.planning_root --raw) || exit
 [ -n "$PLANNING_DIR" ] || PLANNING_DIR=".planning"
 ```
 

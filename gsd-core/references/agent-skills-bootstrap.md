@@ -32,7 +32,7 @@ In your mandatory init step — right after `mandatory-initial-read.md` / the
 
    ```bash
    : "${GSD_WS?}"
-   _AGENT_SKILLS=$(gsd_run query agent-skills <your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})
+   _AGENT_SKILLS=$(gsd_run query agent-skills <your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    ```
 
    The query is read-only and idempotent. Its stderr and exit status stay

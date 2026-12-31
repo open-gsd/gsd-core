@@ -11,7 +11,8 @@ Most quietly-imported architectural debt does not come from a missing upfront de
 The detector is a deterministic scan over the phase scope text. It strips fenced code blocks first, so a trigger word that appears only inside a code snippet does not fire. It returns a typed result: `{ detected, signals[], terms }`. Resolve it through the `assumption-delta scan` query (same phase-section resolver as `roadmap.get-phase`):
 
 ```bash
-ASSUMPTION_DELTA_JSON=$(gsd_run query assumption-delta scan "${PHASE}" --json 2>/dev/null) || true
+ASSUMPTION_DELTA_JSON=$(gsd_run query assumption-delta scan "${PHASE}" --json) && SCAN_RC=0 || SCAN_RC=$?
+[ "$SCAN_RC" -eq 0 ] || echo "assumption-delta scan exited $SCAN_RC: the plan step goes on" >&2
 [ -n "$ASSUMPTION_DELTA_JSON" ] || ASSUMPTION_DELTA_JSON='{"skipped":true,"reason":"probe_unavailable"}'
 ```
 

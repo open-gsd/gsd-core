@@ -27,7 +27,9 @@ const markdownFiles = () => SCAN_DIRS.flatMap(walk).filter((f) => f.endsWith('.m
   .map((f) => ({ file: posix(path.relative(ROOT, f)), lines: fs.readFileSync(f, 'utf8').split(/\r?\n/) }));
 
 // Shell assignment lines only: reference prose also names `gsd_run loop render-hooks <point>`.
-const CALL_LINE = /^\s*[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
+// The assignment may follow `if !` (the step goes on after a failed call) or `[ -n "${NAME:-}" ] ||` (only when
+// the value is not set yet).
+const CALL_LINE = /^\s*(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
 /** Every shell line that invokes `gsd_run loop render-hooks`, as { file, line }. */
 function renderHookCalls() {
   return markdownFiles().flatMap(({ file, lines }) => lines
@@ -73,7 +75,8 @@ function blockScript(block, args, dedent) {
     if (block.callIndexes.includes(n)) out.push(`GSD_TEST_SITE='${block.file}:${block.start + n}'`);
     out.push(text.split('$ARGUMENTS').join(args));
   });
-  for (; openIfs > 0; openIfs -= 1) out.push('fi');
+  // `:` gives an `if` whose body was cut off a command: `then fi` does not parse.
+  for (; openIfs > 0; openIfs -= 1) out.push(':', 'fi');
   return `${out.join('\n')}\n`;
 }
 

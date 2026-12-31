@@ -10,10 +10,14 @@
 ```bash
 GSD_WS="" # "--ws <name>" if your phase directory is .../workstreams/<name>/phases/... and the whole <name> matches ^[A-Za-z0-9][A-Za-z0-9._-]*$ ; else leave empty. Never paste the path.
 for kv in enabled=false capture_artifacts=true wing= memory_mode=augment mirror_kg=true; do
-  echo "mempalace.${kv%%=*}=$(gsd_run query config-get "mempalace.${kv%%=*}" --raw --default "${kv#*=}" ${GSD_WS:+--ws=${GSD_WS##* }})"
+  value=$(gsd_run query config-get "mempalace.${kv%%=*}" --raw --default "${kv#*=}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+  echo "mempalace.${kv%%=*}=$value"
 done
-echo "project_code=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})"
+value=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+echo "project_code=$value"
 ```
+
+If the block fails, report its message, skip this section, and let verification complete.
 
 Each line shows the value in effect; an empty value means the key is not set (step 1 then derives the wing). If `mempalace.enabled` is not `true`, or `mempalace.capture_artifacts` is `false`, **skip this entire section** and let verification complete unchanged. (This contribution is only injected when the capability is enabled; the `capture_artifacts` check lets you turn capture off without disabling the rest of the capability.)
 
