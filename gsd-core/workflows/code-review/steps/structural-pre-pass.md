@@ -1,128 +1,20 @@
-When `FALLOW_ENABLED=true`:
-
-From the caller: `PHASE_DIR`, `PADDED_PHASE`, `FALLOW_SCOPE`, `FALLOW_MAX_CRAP`.
-Write their values into each block that reads them: shell variables do not survive between blocks.
-
-1) Resolve binary via `node_modules/.bin/fallow` first, then PATH.
-```bash
-# gsd-resolve-lib begin fallow-runner.cjs (#5640, #7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
-_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
-case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
-_gsd_dir=""
-[ -n "$_gsd_gr" ] && _gsd_dir="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
-GSD_LIB_DIR=""
-[ -n "$_gsd_dir" ] && [ -f "$_gsd_dir/fallow-runner.cjs" ] && GSD_LIB_DIR="$_gsd_dir"
-if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: fallow-runner.cjs not found in the GSD runtime. Looked in the lib folder beside gsd_run: ${_gsd_dir:-gsd_run is not on PATH}. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
-export GSD_LIB_DIR
-# gsd-resolve-lib end
-FALLOW_BIN=$(FALLOW_CWD="$(pwd)" node -e "
-const { resolveFallowBinary } = require(require('path').join(process.env.GSD_LIB_DIR, 'fallow-runner.cjs'));
-const resolved = resolveFallowBinary({ cwd: process.env.FALLOW_CWD });
-if (resolved) process.stdout.write(resolved);
-")
-```
-
-2) If binary is missing, fail with actionable message:
-```bash
-if [ -z "$FALLOW_BIN" ]; then
-  echo "Error: fallow is enabled but no binary was found."
-  echo "Install fallow via \`npm install -D fallow\` or \`cargo install fallow\`."
-  # Exit workflow
-fi
-```
-
-3) Execute structural pass and persist JSON (bounded at 120s). Note: `fallow audit` exits 0 when clean and 1 when issues are found — BOTH are successful runs. Only a timeout (124), usage error (2), or crash yields no usable JSON; success is decided by whether the output parses as a valid fallow report, not by exit code:
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+One verb runs fallow and prints its findings for the reviewer (#7552). Run it through `gsd_exec`, because it starts a program of the project.
 
 ```bash
-command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: fallow did not run" >&2; exit 1; }
-: "${GSD_WS?}"
-FALLOW_JSON_PATH="${PHASE_DIR}/FALLOW.json"
-FALLOW_STDERR_TMP=$(mktemp)
-
-# Phase scope uses fallow's native changed-files scoping (--changed-since <base>).
-# Derive the phase base commit; if none is found, fall back to repo scope (fallow
-# auto-detects the base branch). #3191/#3503: the grep is the SAME anchored,
-# Phase-directory-anchor derivation, lockstep with the workflow's Tier-3
-# scope step (#3191/#3995): base = the parent of the first commit that added
-# anything under the phase's own directory. Commit subjects carry no milestone
-# bound — a same-numbered phase in a previous milestone used to win the grep.
-# #4467: the BASE half above is lockstep with Tier 3 (#3995); the TIP is not.
-# fallow's own --changed-since is one-sided by design (no upper-bound flag
-# exists in fallow 2.70.0 — --diff-file only scopes line ranges within the
-# hot-path-touched verdict, it is not a general file-scoping control), so
-# reviewing an earlier phase after a later one has landed pulls the later
-# phase's files into this pass's audited set. Do not assume this step and
-# Tier 3's scope step agree on the tip just because they agree on the base.
-FALLOW_SCOPE_ARGS=()
-if [ "$FALLOW_SCOPE" = "phase" ]; then
-  # #5164: the base is the evaluation-scope resolver's `rangeBase` — the SAME
-  # phase-directory anchor the Tier-3 scope step reads (#3191/#3995), now from
-  # one owner instead of a second hand-rolled copy of that derivation. A phase
-  # number is unique within a milestone, not a repository, so the anchor is the
-  # parent of the first commit that added anything under the phase's directory.
-  # #5170: capture the resolver's status first. Exit 69 (UNAVAILABLE) is "could not look": its JSON
-  # carries no base, and a pipe into sed would hide that status and widen the audit silently.
-  # Any other non-zero status means the command did not run: stop.
-  FALLOW_SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && FALLOW_SCOPE_RC=0 || FALLOW_SCOPE_RC=$?
-  if [ "$FALLOW_SCOPE_RC" -ne 0 ] && [ "$FALLOW_SCOPE_RC" -ne 69 ]; then exit "$FALLOW_SCOPE_RC"; fi
-  FALLOW_BASE=""
-  if [ "$FALLOW_SCOPE_RC" -eq 0 ]; then
-    FALLOW_BASE=$(printf '%s' "$FALLOW_SCOPE_JSON" | sed -n 's/^ *"rangeBase": *"\([^"]*\)".*$/\1/p')
-  fi
-  if [ -n "$FALLOW_BASE" ]; then
-    FALLOW_SCOPE_ARGS=(--changed-since "$FALLOW_BASE")
-  elif [ "$FALLOW_SCOPE_RC" -ne 0 ]; then
-    # The widening to repo scope is kept, and stated: the phase base could not be resolved.
-    echo "WARNING: evaluation-scope could not resolve the phase base (exit ${FALLOW_SCOPE_RC}); fallow audits the whole repository, not the phase's changed files." >&2
-  else
-    echo "NOTE: no phase base commit found; fallow audits the whole repository." >&2
-  fi
-fi
-
-gsd_exec run-with-timeout 120 -- "$FALLOW_BIN" audit --format json --quiet --max-crap "$FALLOW_MAX_CRAP" ${FALLOW_SCOPE_ARGS[@]+"${FALLOW_SCOPE_ARGS[@]}"} > "${FALLOW_JSON_PATH}.tmp" 2>"$FALLOW_STDERR_TMP"
-FALLOW_EXIT=$?
-
-# fallow exits 0 (clean) or 1 (issues found) — BOTH are successful runs that produce a
-# valid JSON report. Only a timeout (124), usage error (2), or crash yields no usable JSON.
-# Decide success by whether the output parses as a fallow report, not by exit code.
-FALLOW_OK=$(FALLOW_TMP="${FALLOW_JSON_PATH}.tmp" node -e "
-  try {
-    const fs = require('fs');
-    const txt = fs.readFileSync(process.env.FALLOW_TMP, 'utf8');
-    const o = JSON.parse(txt);
-    process.stdout.write(o && typeof o === 'object' && 'verdict' in o ? '1' : '0');
-  } catch { process.stdout.write('0'); }
-")
-if [ "$FALLOW_OK" != "1" ]; then
-  FALLOW_STDERR_SUMMARY=$(head -5 "$FALLOW_STDERR_TMP")
-  rm -f "${FALLOW_JSON_PATH}.tmp" "$FALLOW_STDERR_TMP"
-  # #2667: distinguish a hard EXECUTION failure (the binary was found at step 1
-  # but would not run) from the binary-missing path (step 2). Exit 124 = timeout,
-  # 2 = usage error, 125 = spawn failure (e.g. Windows EINVAL on a .cmd shim —
-  # CVE-2024-27980, now mediated by run-with-timeout), 126/127 = not executable /
-  # not found. A non-zero exit here with a resolved binary means fallow is
-  # installed but did not produce a report — surface that loudly so a Windows
-  # user does not mistake it for "fallow absent".
-  case "$FALLOW_EXIT" in
-    124) FALLOW_FAIL_KIND="timed out" ;;
-    2)   FALLOW_FAIL_KIND="usage error" ;;
-    125) FALLOW_FAIL_KIND="spawn failure (the binary was found but did not start — e.g. a Windows .cmd shim; run-with-timeout mediates this)" ;;
-    126) FALLOW_FAIL_KIND="not executable" ;;
-    127) FALLOW_FAIL_KIND="not found" ;;
-    *)   FALLOW_FAIL_KIND="crashed" ;;
-  esac
-  echo "WARNING: fallow structural pre-pass failed (${FALLOW_FAIL_KIND}, exit ${FALLOW_EXIT}): ${FALLOW_STDERR_SUMMARY}"
-  FALLOW_JSON_PATH=""
-else
-  mv "${FALLOW_JSON_PATH}.tmp" "$FALLOW_JSON_PATH"
-  rm -f "$FALLOW_STDERR_TMP"
-fi
+gsd_exec query review.structural-findings --run {run}
 ```
 
-On any failure of the structural pre-pass (binary missing at step 2, or an execution failure here — timeout, spawn failure, crash, empty output, or unparseable JSON), the workflow continues with no `<structural_findings>` injection; the reviewer agent receives a normal review request. The WARNING above names the failure KIND so a hard execution failure (e.g. a Windows `.cmd` spawn failure) is not mistaken for an absent optional dependency.
+The verb looks for `node_modules/.bin/fallow` first and then for fallow on `PATH`. Without a binary the call fails and shows how to install one. When fallow is off, the call prints nothing.
 
-4) Optional MCP bridge path (runtime-dependent):
-- If `FALLOW_MCP=true`, set reviewer input mode to MCP-backed structural findings.
-- Otherwise pass static JSON findings from `FALLOW.json`.
+Standard output is exactly one `<structural_findings>` element, or nothing. It is `${STRUCTURAL_FINDINGS_BLOCK}` of the reviewer prompt. Put nothing else in that place. Show the warnings on standard error to the user.
+
+The review goes on without findings in each of these cases:
+
+- Fallow times out, crashes or writes no report. The warning names the kind, so a failed run does not look like a missing program (#2667).
+- The report is larger than 50,000 bytes.
+
+Fallow exits with 1 when it finds issues. That is a successful run, so the verb decides from the report and not from the exit code. It uses only the report of this run.
+
+With scope `phase`, fallow gets the base of the evaluation scope of the phase (#3191, #3503, #5164, #5170). The verb loads the fallow modules from its own install and never from the current directory (#5640, #7875). Fallow has no option for an upper bound. Thus a review of an earlier phase also audits the files of later phases (#4467).
+
+If `fallow_mcp` is true, set the reviewer input mode to structural findings through MCP. If it is false, use the element above.

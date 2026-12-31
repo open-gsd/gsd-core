@@ -1,47 +1,17 @@
 <step name="dispatch_fix">
-From the caller: `PHASE_ARG`, `FIX_FLAG`, `FIX_ALL`, `FIX_AUTO`.
-Write their values into the block below: shell variables do not survive between blocks.
+With `--fix`, `code-review-fix.md` applies the findings of the `REVIEW.md` that was just written, or that already existed. It runs after `commit_review`, so a new report is on disk before the fixer starts. A `fix` answer of `review.scope` is the second way to this step (#4665). The scope is then empty and a report already exists.
 
-If the `--fix` flag was passed (`FIX_FLAG=true`), delegate to the `code-review-fix.md` workflow
-to auto-apply findings from the REVIEW.md that was just written (or that already existed).
+Show this line to the user: `--fix: delegating to code-review-fix.md`.
 
-This step runs AFTER `commit_review` so a freshly-written REVIEW.md is guaranteed to be on disk
-before the fixer is invoked. Since #4665 there is a second route: `check_empty_scope` jumps here
-directly when the incremental scope is empty but `--fix` was passed and a REVIEW.md already exists
-— `code-review-fix.md` resolves it from the phase and owns the missing-review error either way.
-
-```bash
-if [ "$FIX_FLAG" = "true" ]; then
-  echo ""
-  echo "─────────────────────────────────────────────────────────────────"
-  echo "  --fix: delegating to code-review-fix.md"
-  echo "─────────────────────────────────────────────────────────────────"
-  echo ""
-
-  # Build the fix sub-arguments: pass phase arg plus any --all/--auto flags
-  FIX_ARGS="${PHASE_ARG}"
-  if [ "$FIX_ALL" = "true" ]; then
-    FIX_ARGS="${FIX_ARGS} --all"
-  fi
-  if [ "$FIX_AUTO" = "true" ]; then
-    FIX_ARGS="${FIX_ARGS} --auto"
-  fi
-
-  echo "fix_args: ${FIX_ARGS}"
-fi
-```
-
-If `FIX_FLAG` is `true`, then load and execute the code-review-fix workflow with those arguments.
-The fix workflow is the canonical implementation for all fix logic: gsd-code-fixer agent dispatch,
-the `--auto` iteration loop, the REVIEW-FIX.md commit and result presentation. Do not duplicate that
-logic here.
+Start the fix workflow with these arguments. `{phase}` is `values.phase` and `{run}` is the run of this workflow.
 
 ```text
-Workflow(workflow="gsd-core/workflows/code-review-fix.md", args="${FIX_ARGS}")
+Workflow(workflow="gsd-core/workflows/code-review-fix.md", args="{phase} --run {run}")
 ```
 
-Exit the workflow after the fix workflow completes: `present_results` is for review-only output, and
-the fix workflow has its own `present_results` step.
+The run holds `--all`, `--auto` and the workstream, so the arguments do not repeat them (#7696). The fix workflow is the only owner of the fix logic. Do not copy it here.
 
-If `FIX_FLAG` is false, skip this step entirely and proceed to `present_results`.
+Exit after the fix workflow completes. It ends the run and presents its own results, so do not run `present_results` or `end_run`.
+
+Without `--fix`, skip this step and continue with `present_results`.
 </step>
