@@ -247,17 +247,15 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   /** Part 1, for ONE plan: the decision, asked of its shipped block. `.gitmodules` names `submodule`. */
   function decide(planId, files, { useWorktrees = true, submodule } = {}) {
     writePlan(planId, files);
-    // The orchestrator does not call the gate when the project setting is off.
-    if (!useWorktrees) {
-      assert.match(gateLines.join('\n'), /When `USE_WORKTREES` is `false`, `USE_WORKTREES_FOR_PLAN` of every plan is `false`/);
-      return { planId, value: 'false' };
-    }
+    // When the project setting is off, the orchestrator passes that value to the gate.
+    assert.match(gateLines.join('\n'), /`\{use_worktrees\}` is `false` when `USE_WORKTREES` is `false`, else `true`/);
     if (submodule) {
       fs.writeFileSync(path.join(project, '.gitmodules'), `[submodule "${submodule}"]\n\tpath = ${submodule}\n\turl = ./${submodule}\n`);
     }
     const fences = partFences(/Part 1/);
     assert.equal(fences.length, 1, 'the decision part is exactly one fence');
-    const block = fences[0].replaceAll('{run}', startRun()).replaceAll('{plan_id}', planId);
+    const block = fences[0].replaceAll('{run}', startRun()).replaceAll('{plan_id}', planId)
+      .replaceAll('{use_worktrees}', String(useWorktrees));
     const answer = JSON.parse(runBash('decide', [gsdRunPrelude(), block].join('\n'), {}));
     return { planId, value: String(answer.use_worktrees) };
   }

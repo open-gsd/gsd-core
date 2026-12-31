@@ -3752,7 +3752,8 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
       path.join(WORKFLOWS, 'execute-phase', 'steps', 'per-plan-worktree-gate.md'),
     );
     assert.ok(
-      perPlanGate.includes('When `USE_WORKTREES` is `false`, `USE_WORKTREES_FOR_PLAN` of every plan is `false`') &&
+      perPlanGate.includes('`{use_worktrees}` is `false` when `USE_WORKTREES` is `false`, else `true`') &&
+        perPlanGate.includes('--use-worktrees {use_worktrees}') &&
         perPlanGate.includes('--force-isolation none'),
       'per-plan-worktree-gate.md no longer inherits USE_WORKTREES and re-records `none`, so the ' +
         'wave degrade sites above are no longer covered by delegation — either restore the ' +
