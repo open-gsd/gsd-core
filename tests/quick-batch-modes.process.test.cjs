@@ -496,9 +496,79 @@ describe('#7888: a run is checked against the HEAD of the checkout (REQ-QB-12)',
     assert.equal(ok(project, ['quick-batch', 'resume', '--run', run]).manifest.batch_id, id);
   });
 
+  test('a commit that the batch did not record stops neither create nor resume', (t) => {
+    const { project, run, id } = batchInRepository(t);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'on top']);
+    assert.equal(ok(project, ['quick-batch', 'create', '--run', run]).batch_id, id);
+    assert.equal(ok(project, ['quick-batch', 'resume', '--run', run]).manifest.batch_id, id);
+  });
+
+  test('a HEAD reset below the recorded head is refused', (t) => {
+    const { project, run } = batchInRepository(t);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'of the batch']);
+    ok(project, ['quick-batch', 'update', '--run', run, '--record-head']);
+    gitIn(project, ['reset', '-q', '--hard', 'HEAD~1']);
+    refused(project, ['quick-batch', 'resume', '--run', run], 'usage');
+  });
+
   test('an empty base revision is refused', (t) => {
     const { project, run } = batchInRepository(t);
     refused(project, ['quick-batch', 'resume', '--run', run, '--current-base-revision', ''], 'usage');
+  });
+
+  test('the command that the refusal of a workstream batch prints is accepted as printed', (t) => {
+    const project = makeProject(t, { git: true, workstreams: ['a'] });
+    const run = startRun(project, 'quick-batch', `--ws a\n${TASKS}`);
+    ok(project, ['quick-batch', 'create', '--run', run]);
+    gitIn(project, ['checkout', '-q', '--orphan', 'other']);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'other']);
+    const { error } = refused(project, ['quick-batch', 'resume', '--run', run], 'usage');
+    const printed = /`(quick-batch update [^`]+)`/.exec(error.message);
+    assert.ok(printed, error.message);
+    ok(project, printed[1].split(' '));
+    ok(project, ['quick-batch', 'resume', '--run', run]);
+  });
+
+  test('update takes --record-head or --head-revision, not both', (t) => {
+    const { project, run, id } = batchInRepository(t);
+    const before = manifest(project.planning, id);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'of the batch']);
+    const head = gitIn(project, ['rev-parse', 'HEAD']);
+    refused(project, ['quick-batch', 'update', '--run', run, '--record-head', '--head-revision', head], 'usage');
+    assert.deepEqual(manifest(project.planning, id), before);
+  });
+});
+
+describe('#7888: quick-batch update writes no value that the loader refuses', () => {
+  const rawManifest = (project, id) => fs.readFileSync(manifestPath(project.planning, id), 'utf8');
+  const updateFirst = (project, id, fields) => ['quick-batch', 'update', '--batch', id, '--updates',
+    JSON.stringify([{ quickId: manifest(project.planning, id).items[0].quick_id, ...fields }])];
+
+  for (const [field, value] of [
+    ['dispatchedWorktree', 5],
+    ['dispatchedBranch', ['qb/first']],
+    ['dispatchedBase', { sha: 'aaaa111' }],
+    ['dependsOn', [5]],
+    ['plannedFiles', [5]],
+  ]) {
+    test(`${field} of a wrong type is refused, and the batch still loads`, (t) => {
+      const project = makeProject(t);
+      const id = createBatch(project);
+      const before = rawManifest(project, id);
+      refused(project, updateFirst(project, id, { [field]: value }), 'usage');
+      assert.equal(rawManifest(project, id), before);
+      ok(project, ['quick-batch', 'resume', '--batch', id]);
+    });
+  }
+
+  test('a string is written and null clears it', (t) => {
+    const project = makeProject(t);
+    const id = createBatch(project);
+    for (const value of ['qb/first', null]) {
+      ok(project, updateFirst(project, id, { dispatchedWorktree: value, dispatchedBranch: value, dispatchedBase: value }));
+      const [item] = manifest(project.planning, id).items;
+      assert.deepEqual([item.dispatched_worktree, item.dispatched_branch, item.dispatched_base], [value, value, value]);
+    }
   });
 });
 

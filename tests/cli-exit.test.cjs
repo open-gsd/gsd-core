@@ -2305,6 +2305,26 @@ describe('#7888: writeAllSync and a slow or absent reader', () => {
     });
   }
 
+  for (const stall of [CAP - 1, CAP]) {
+    test(`${stall} writes that take 0 bytes are waited out`, (t) => {
+      const reader = slowReader(t, (call) => (call <= stall ? 0 : 100));
+      writeAllSync(FD, 'answer');
+      assert.equal(reader.text(), 'answer');
+    });
+  }
+
+  test(`writes that always take 0 bytes end with an error after ${CAP} retries`, (t) => {
+    const spin = new Error('the writer did not stop');
+    const reader = slowReader(t, (call) => {
+      // Ends a writer without a cap, which would otherwise never return.
+      if (call > CAP + 10) throw spin;
+      return 0;
+    });
+    assert.throws(() => writeAllSync(FD, 'answer'), (err) => err !== spin);
+    assert.equal(reader.calls.total, CAP + 1);
+    assert.equal(reader.text(), '');
+  });
+
   test(`a reader that takes nothing gives the error after ${CAP} retries`, (t) => {
     const reader = slowReader(t, () => null);
     assert.throws(() => writeAllSync(FD, 'answer'), (err) => err.code === 'EAGAIN');

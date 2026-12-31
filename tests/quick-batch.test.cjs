@@ -42,6 +42,7 @@ const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
+const { makeProject, gitIn } = require('./helpers/quick-run-cli.cjs');
 
 // #3677: crash-window duplicate-dispatch guard — combines resumeBatch (this
 // module) with filterAlreadyExecuted (the pure decision extracted into
@@ -1086,23 +1087,6 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
     });
   }
 
-  test('resumeBatch refuses with a recoverable diagnostic when currentBaseRevision diverges from the manifest', () => {
-    const dir = mkTmpProject();
-    writeState(dir, stateWithQuickTasksSection());
-    try {
-      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { baseRevision: 'original-sha' });
-      assert.equal(created.ok, true);
-      const result = resumeBatch(stubProjectContext(dir), created.value.batchId, { currentBaseRevision: 'different-sha' });
-      assert.equal(result.ok, false);
-      assert.match(result.reason, /base revision diverged/);
-      // Refusal must not touch the manifest.
-      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
-      assert.ok(reloaded.value.items.every((it) => it.status === 'pending'));
-    } finally {
-      cleanupDir(dir);
-    }
-  });
-
   test('resumeBatch proceeds normally when currentBaseRevision matches the manifest', () => {
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
@@ -1599,57 +1583,109 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   });
 
-  test('a HEAD the batch did not record is still refused', () => {
-    withBatch('aaaa111', (dir, id) => {
-      record(dir, id, 'bbbb222');
-      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'cccc333' });
-      assert.equal(r.ok, false);
-      assert.match(r.reason, /base revision diverged/);
-      assert.match(r.reason, /created against aaaa111/);
-      assert.match(r.reason, /last recorded batch head is bbbb222/);
-      assert.match(r.reason, /current is cccc333/);
-      // the crash window (a step moved HEAD before it recorded) is recoverable: the message names the command
-      assert.ok(
-        r.reason.includes(`quick-batch update --batch ${id} --head-revision cccc333`),
-        `the diagnostic must say how to record the head and resume: ${r.reason}`,
-      );
-    });
+  // #7888 (ADR-1239, amendment of 2026-11-24): resume accepts a HEAD that is `head_revision ?? base_revision` or
+  // descends from it. The history is seed -> base -> recorded -> child, and `sibling` leaves `base`.
+  function history(t) {
+    const project = makeProject(t, { git: true });
+    const head = () => gitIn(project, ['rev-parse', 'HEAD']);
+    const commit = (message) => { gitIn(project, ['commit', '-q', '--allow-empty', '-m', message]); return head(); };
+    const seed = head();
+    const base = commit('base');
+    const recorded = commit('recorded');
+    const child = commit('child');
+    gitIn(project, ['checkout', '-q', '-b', 'side', base]);
+    const sibling = commit('sibling');
+    const created = createBatch(stubProjectContext(project.root), TWO_ITEMS, { baseRevision: base });
+    assert.equal(created.ok, true, created.ok ? '' : created.reason);
+    const id = created.value.batchId;
+    const manifestPath = path.join(project.planning, 'quick-batches', id, 'BATCH.json');
+    const resume = (currentBaseRevision) => resumeBatch(stubProjectContext(project.root), id, { currentBaseRevision });
+    return { project, id, manifestPath, resume, seed, base, recorded, child, sibling };
+  }
+
+  test('the recorded HEAD and a descendant resume; an ancestor and a sibling branch do not', (t) => {
+    const h = history(t);
+    record(h.project.root, h.id, h.recorded);
+    for (const [label, revision, accepted] of [
+      ['the parent of the recorded head', h.base, false],
+      ['the recorded head', h.recorded, true],
+      ['the child of the recorded head', h.child, true],
+      ['a sibling branch', h.sibling, false],
+      ['the commit before the base', h.seed, false],
+    ]) {
+      const r = h.resume(revision);
+      assert.equal(r.ok, accepted, `${label}: ${r.reason}`);
+      if (!accepted) assert.match(r.reason, /base revision diverged/, label);
+    }
   });
 
-  test('the CLI records a head and resume accepts it end to end', () => {
-    withBatch('aaaa111', (dir, id) => {
-      const update = runGsdTools(['quick-batch', 'update', '--batch', id, '--head-revision', 'bbbb222'], dir);
-      assert.ok(update.success, update.error);
-      const ok = runGsdTools(['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'bbbb222'], dir);
-      assert.ok(ok.success, ok.error);
-      const refused = runGsdTools(['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'cccc333'], dir);
-      assert.equal(refused.success, false);
-      assert.match(String(refused.error), /base revision diverged/);
-    });
+  test('a batch that recorded no head resumes at every descendant of its base, and not before it', (t) => {
+    const h = history(t);
+    for (const [label, revision, accepted] of [
+      ['the parent of the base', h.seed, false],
+      ['the base', h.base, true],
+      ['a descendant', h.child, true],
+      ['another descendant of the base', h.sibling, true],
+    ]) assert.equal(h.resume(revision).ok, accepted, label);
   });
 
-  test('only the exact recorded head resumes (limit-1, limit, limit+1)', () => {
-    withBatch('aaaa111', (dir, id) => {
-      record(dir, id, 'bbbb222');
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb22' }).ok, false, 'one character shorter');
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, true, 'exact');
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb2222' }).ok, false, 'one character longer');
-    });
+  test('a refusal names both revisions and the command that records the head, and writes nothing', (t) => {
+    const h = history(t);
+    record(h.project.root, h.id, h.recorded);
+    const before = fs.readFileSync(h.manifestPath, 'utf-8');
+    const { reason } = h.resume(h.sibling);
+    for (const part of [`created against ${h.base}`, `last recorded batch head is ${h.recorded}`, `current is ${h.sibling}`,
+      `quick-batch update --batch ${h.id} --head-revision ${h.sibling}`]) {
+      assert.ok(reason.includes(part), `${part}: ${reason}`);
+    }
+    assert.equal(fs.readFileSync(h.manifestPath, 'utf-8'), before);
   });
 
-  test('the creation base is no longer accepted once the batch recorded a later head', () => {
-    withBatch('aaaa111', (dir, id) => {
-      record(dir, id, 'bbbb222');
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, false);
-    });
+  test('a commit that the repository does not have is refused with its name, not read as a descendant', (t) => {
+    const h = history(t);
+    const unknown = '0123456789'.repeat(4);
+    const before = fs.readFileSync(h.manifestPath, 'utf-8');
+    const r = h.resume(unknown);
+    assert.equal(r.ok, false);
+    assert.ok(r.reason.includes(unknown), r.reason);
+    assert.doesNotMatch(r.reason, /base revision diverged/, 'git answered neither yes nor no');
+    assert.equal(fs.readFileSync(h.manifestPath, 'utf-8'), before);
   });
 
-  test('a batch that recorded no head behaves as before', () => {
+  test('a schema-1 batch at a HEAD that does not continue it is refused before its first write', (t) => {
+    const h = history(t);
+    record(h.project.root, h.id, h.recorded);
+    const doc = JSON.parse(fs.readFileSync(h.manifestPath, 'utf-8'));
+    doc.schema_version = 1;
+    for (const it of doc.items) for (const key of ['planned', 'merged', 'merge_in_flight', 'verifier_status']) delete it[key];
+    fs.writeFileSync(h.manifestPath, JSON.stringify(doc, null, 2));
+    // A STATE.md row for a pending item: a resume that goes on would write the batch.
+    const statePath = path.join(h.project.planning, 'STATE.md');
+    fs.appendFileSync(statePath, `| ${doc.items[0].quick_id} | first task | 2026-01-01 | abc1234 | dir |\n`);
+    const before = fs.readFileSync(h.manifestPath, 'utf-8');
+    assert.equal(h.resume(h.sibling).ok, false);
+    assert.equal(fs.readFileSync(h.manifestPath, 'utf-8'), before);
+    assert.equal(h.resume(h.child).ok, true);
+    assert.notEqual(fs.readFileSync(h.manifestPath, 'utf-8'), before, 'the accepted resume writes the transition');
+  });
+
+  test('the CLI records a head and resume accepts it and its descendant end to end', (t) => {
+    const h = history(t);
+    const update = runGsdTools(['quick-batch', 'update', '--batch', h.id, '--head-revision', h.recorded], h.project.root);
+    assert.ok(update.success, update.error);
+    for (const revision of [h.recorded, h.child]) {
+      const resumed = runGsdTools(['quick-batch', 'resume', '--batch', h.id, '--current-base-revision', revision], h.project.root);
+      assert.ok(resumed.success, resumed.error);
+    }
+    const refused = runGsdTools(['quick-batch', 'resume', '--batch', h.id, '--current-base-revision', h.sibling], h.project.root);
+    assert.equal(refused.success, false);
+    assert.match(String(refused.error), /base revision diverged/);
+  });
+
+  test('without a repository, only the expected revision itself resumes', () => {
     withBatch('aaaa111', (dir, id) => {
       assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, true);
-      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' });
-      assert.equal(r.ok, false);
-      assert.match(r.reason, /created against aaaa111, current is bbbb222/);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, false);
     });
   });
 

@@ -12,8 +12,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { STATE, makeProject, gitIn, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
-const { cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const { STATE, makeProject, writeConfig, gitIn, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
+const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
@@ -91,6 +91,18 @@ describe('#7888: git.commit-changes leaves .planning out when commit_docs is fal
       assert.equal(gitIn(project, ['log', '-1', '--format=%s']), 'fix: a thing');
       assert.deepEqual(gitIn(project, ['show', '--name-only', '--format=', 'HEAD']).split('\n').sort(), expected);
     }
+  });
+
+  test('a .planning that is a link to a folder outside is not staged', (t) => {
+    const project = makeProject(t, { git: true, planning: false });
+    const outside = createTempDir('gsd-7888-planning-');
+    t.after(() => cleanup(outside));
+    fs.writeFileSync(path.join(outside, 'config.json'), JSON.stringify({ commit_docs: false }));
+    fs.symlinkSync(outside, project.planning, 'junction');
+    fs.writeFileSync(path.join(project.root, 'src.txt'), 's\n');
+    ok(project, ['query', 'git.commit-changes', 'fix: a thing']);
+    assert.equal(gitIn(project, ['show', '--name-only', '--format=', 'HEAD']), 'src.txt');
+    assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), '');
   });
 });
 
@@ -498,12 +510,35 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
 
   const submodule = (entry) => `[submodule "a"]\n\tpath = ${entry}\n\turl = ../a\n`;
 
-  test('a submodule path with a "$" is refused with the path, and no task folder is made', (t) => {
+  test('a submodule path with a "$" is refused with the path, and no task folder is made or recorded', (t) => {
     const project = makeProject(t, { git: true });
     writeFile(project, '.gitmodules', submodule('libs/a$b'));
-    const { error } = refused(project, initOfRun(project, 'Fix it'), 'usage');
+    const run = startRun(project, 'quick', 'Fix it');
+    const { error } = refused(project, ['query', 'init.quick', '--run', run], 'usage');
     assert.ok(error.message.includes('libs/a$b'), error.message);
     assert.deepEqual(quickDirs(project), []);
+    // `task_dir` is derived from the stored task_dir_name.
+    assert.equal(ok(project, ['run', 'get', '--run', run]).derived.task_dir, undefined);
+  });
+
+  test('a template that changes during a run does not move its branch', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{num}-{slug}' } } });
+    const run = startRun(project, 'quick', 'Fix it');
+    const init = ['query', 'init.quick', '--run', run];
+    const { branch_name: branch } = ok(project, init);
+    // The branch is there already, so git.work-branch switches to it and needs no remote.
+    gitIn(project, ['branch', branch]);
+    writeConfig(project, { git: { quick_branch_template: 'other/{slug}' } });
+    ok(project, ['query', 'git.work-branch', '@run:branch_name', '--run', run]);
+    assert.equal(gitIn(project, ['branch', '--show-current']), branch);
+    assert.equal(ok(project, init).branch_name, branch);
+  });
+
+  test('a run without init.quick has no branch_name', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{slug}' } } });
+    const run = startRun(project, 'quick', 'Fix it');
+    refused(project, ['query', 'git.work-branch', '@run:branch_name', '--run', run], 'unknown_run_key');
+    assert.equal(gitIn(project, ['branch', '--show-current']), 'main');
   });
 
   test('a plain submodule path is listed', (t) => {
