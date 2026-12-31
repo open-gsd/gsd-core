@@ -21,6 +21,17 @@ const QUICK_CELL_VERSIONS = Object.freeze([
   Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'contribution', into: 'planner', mode: 'always', since: '1.27.0' }),
   Object.freeze({ host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.27.0' }),
   Object.freeze({ host: 'quick', point: 'execute:post', kind: 'gate', into: null, mode: 'always', since: '1.27.0' }),
+  // Increment 2 (#6534): /gsd-quick discuss:* with --discuss and verify:* with --validate.
+  Object.freeze({ host: 'quick', point: 'discuss:pre', kind: 'step', into: null, mode: 'discuss', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'discuss:pre', kind: 'gate', into: null, mode: 'discuss', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'discuss:pre', kind: 'contribution', into: 'orchestrator', mode: 'discuss', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'discuss:post', kind: 'step', into: null, mode: 'discuss', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'discuss:post', kind: 'gate', into: null, mode: 'discuss', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'verify:pre', kind: 'step', into: null, mode: 'validate', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'verify:pre', kind: 'gate', into: null, mode: 'validate', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'verify:pre', kind: 'contribution', into: 'orchestrator', mode: 'validate', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'verify:post', kind: 'step', into: null, mode: 'validate', since: '1.27.0' }),
+  Object.freeze({ host: 'quick', point: 'verify:post', kind: 'gate', into: null, mode: 'validate', since: '1.27.0' }),
 ]);
 
 module.exports = { QUICK_CELL_VERSIONS };

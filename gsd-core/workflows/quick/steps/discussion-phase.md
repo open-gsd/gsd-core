@@ -2,6 +2,26 @@
 
 Skip this step entirely if NOT `$DISCUSS_MODE`.
 
+From the caller: `quick_id`. Write its value into each block that reads it. Write the parent command's original argument string in place of `$ARGUMENTS` (#4772).
+
+**Annotated `discuss:pre` (ADR-6178 D2):** runs before the first question. A resumed run skips these hooks.
+<!-- gsd:quick-cell host=quick point=discuss:pre kinds=step,gate mode=discuss -->
+<!-- gsd:quick-cell host=quick point=discuss:pre kinds=contribution into=orchestrator mode=discuss -->
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+QUICK_RESUMED=""; case "$GSD_ARGS" in resume[[:space:]]*) QUICK_RESUMED=true;; esac # ADR-6178 D2: a resumed run dispatches no annotated hook
+QUICK_MODES=""; for _m in discuss research validate; do case " $GSD_ARGS " in *[[:space:]]--"$_m"[[:space:]]*|*[[:space:]]--full[[:space:]]*) QUICK_MODES="${QUICK_MODES:+$QUICK_MODES,}$_m";; esac; done; QUICK_MODES="${QUICK_MODES:-none}" # ADR-6178 D3: the resolved mode set
+QUICK_DISCUSS_PRE_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_DISCUSS_PRE_JSON=$(gsd_run loop render-hooks discuss:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated discuss:pre hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
+printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_DISCUSS_PRE_JSON"
+```
+
+Read `QUICK_DISCUSS_PRE_JSON` (empty when skipped). First take each active entry with `kind == "contribution"` and `into == "orchestrator"` into your own context, behind one `<quick_context>` block holding `quickContext` as JSON. Use its `fragment.inline` verbatim plus its resolved `configValues`. Then, in registry order and before you identify the gray areas, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6 of `quick.md`.
+
 Display banner:
 ```
 ### GSD ► DISCUSSING QUICK TASK
@@ -38,7 +58,7 @@ AskUserQuestion(
 )
 ```
 
-If user selects "All clear" → skip to Step 5 (no CONTEXT.md written).
+If the user selects "All clear", skip 4.5c and 4.5d and go to 4.5e. No CONTEXT.md is written.
 
 **4.5c. Discuss selected areas**
 
@@ -120,3 +140,24 @@ ${any_specs_adrs_or_docs_referenced_during_discussion}
 Note: Quick task CONTEXT.md omits `<code_context>` and `<deferred>` sections (no codebase scouting, no phase scope to defer to). Keep it lean. The `<canonical_refs>` section is included when external docs were referenced — omit it only if no external docs apply.
 
 Report: `Context captured: ${QUICK_DIR}/${quick_id}-CONTEXT.md`
+
+**4.5e. Close the discussion**
+
+**Annotated `discuss:post` (ADR-6178 D2):** runs once after the discussion, also after "All clear", when no CONTEXT.md exists. A resumed run skips these hooks.
+<!-- gsd:quick-cell host=quick point=discuss:post kinds=step,gate mode=discuss -->
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+QUICK_RESUMED=""; case "$GSD_ARGS" in resume[[:space:]]*) QUICK_RESUMED=true;; esac # ADR-6178 D2: a resumed run dispatches no annotated hook
+QUICK_MODES=""; for _m in discuss research validate; do case " $GSD_ARGS " in *[[:space:]]--"$_m"[[:space:]]*|*[[:space:]]--full[[:space:]]*) QUICK_MODES="${QUICK_MODES:+$QUICK_MODES,}$_m";; esac; done; QUICK_MODES="${QUICK_MODES:-none}" # ADR-6178 D3: the resolved mode set
+QUICK_DISCUSS_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_DISCUSS_POST_JSON=$(gsd_run loop render-hooks discuss:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated discuss:post hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
+printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_DISCUSS_POST_JSON"
+```
+
+In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_DISCUSS_POST_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6 of `quick.md`.
+
+After "All clear", continue with Step 5. Otherwise continue with the next stage.

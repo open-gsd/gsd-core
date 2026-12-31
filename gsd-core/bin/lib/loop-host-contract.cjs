@@ -157,6 +157,76 @@ const QUICK_HOST_CONTRACT = [
         "into": null,
         "mode": "always",
         "file": "quick.md"
+      },
+      {
+        "point": "discuss:pre",
+        "kind": "step",
+        "into": null,
+        "mode": "discuss",
+        "file": "quick/steps/discussion-phase.md"
+      },
+      {
+        "point": "discuss:pre",
+        "kind": "gate",
+        "into": null,
+        "mode": "discuss",
+        "file": "quick/steps/discussion-phase.md"
+      },
+      {
+        "point": "discuss:pre",
+        "kind": "contribution",
+        "into": "orchestrator",
+        "mode": "discuss",
+        "file": "quick/steps/discussion-phase.md"
+      },
+      {
+        "point": "discuss:post",
+        "kind": "step",
+        "into": null,
+        "mode": "discuss",
+        "file": "quick/steps/discussion-phase.md"
+      },
+      {
+        "point": "discuss:post",
+        "kind": "gate",
+        "into": null,
+        "mode": "discuss",
+        "file": "quick/steps/discussion-phase.md"
+      },
+      {
+        "point": "verify:pre",
+        "kind": "step",
+        "into": null,
+        "mode": "validate",
+        "file": "quick/steps/quick-verification.md"
+      },
+      {
+        "point": "verify:pre",
+        "kind": "gate",
+        "into": null,
+        "mode": "validate",
+        "file": "quick/steps/quick-verification.md"
+      },
+      {
+        "point": "verify:pre",
+        "kind": "contribution",
+        "into": "orchestrator",
+        "mode": "validate",
+        "file": "quick/steps/quick-verification.md"
+      },
+      {
+        "point": "verify:post",
+        "kind": "step",
+        "into": null,
+        "mode": "validate",
+        "file": "quick/steps/quick-verification.md"
+      },
+      {
+        "point": "verify:post",
+        "kind": "gate",
+        "into": null,
+        "mode": "validate",
+        "file": "quick/steps/quick-verification.md"
       }
     ]
   }
