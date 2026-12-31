@@ -24,7 +24,7 @@ const reportOf = (...found) => ({ verdict: 'fail', dead_code: { unused_exports: 
 function stubFallow(root, { report = JSON.stringify(reportOf(unused('src/a.js'))), exit = 0 } = {}) {
   h.write(root, 'node_modules/.bin/report.txt', report);
   const bin = path.join(root, 'node_modules', '.bin', 'fallow');
-  fs.writeFileSync(bin, `#!/bin/sh\n: > "\${0%/*}/called"\ncat "\${0%/*}/report.txt"\necho boom >&2\nexit ${exit}\n`, { mode: 0o755 });
+  fs.writeFileSync(bin, `#!/bin/sh\necho "$@" > "\${0%/*}/called"\ncat "\${0%/*}/report.txt"\necho boom >&2\nexit ${exit}\n`, { mode: 0o755 });
 }
 const called = (root) => h.exists(root, 'node_modules/.bin/called');
 
@@ -104,6 +104,28 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     const { res, all } = findings(root);
     assert.notEqual(res.exitCode, 0, all);
     assert.ok(all.includes('Error: fallow is enabled but no binary was found.'), all);
+  });
+
+  // #3191, #5164: fallow and the review scope take one base, the start of the phase.
+  test('under phase scope fallow gets the base of the review scope, and a missing base is stated (row 14)', (t) => {
+    const phaseScope = { code_quality: { fallow: { enabled: true, scope: 'phase' } } };
+    const { root } = h.project(t, { config: phaseScope });
+    stubFallow(root);
+    const scopeBase = h.verb(root, 'review.scope', h.start(root, '2').run).base;
+    findings(root);
+    const passed = /--changed-since (\S+)/.exec(h.read(root, 'node_modules/.bin/called'));
+    assert.ok(passed, h.read(root, 'node_modules/.bin/called'));
+    const sha = (ref) => h.git(root, 'rev-parse', ref).trim();
+    assert.equal(sha(passed[1]), sha(scopeBase));
+    assert.equal(sha(passed[1]), sha(`${h.git(root, 'log', '--format=%H', '--grep=docs(02): plan phase').trim()}^`));
+
+    const bare = h.project(t, { config: phaseScope, sources: [], summary: null });
+    h.git(bare.root, 'reset', '-q', '--mixed', 'HEAD~1');
+    stubFallow(bare.root);
+    const { res } = findings(bare.root);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(!h.read(bare.root, 'node_modules/.bin/called').includes('--changed-since'));
+    assert.ok(res.stderr.includes('fallow audits the whole repository'), res.stderr);
   });
 
   test('after a failed run an old FALLOW.json is not used and stays as it was (row 14)', (t) => {
