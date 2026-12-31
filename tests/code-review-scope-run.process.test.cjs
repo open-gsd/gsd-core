@@ -113,3 +113,160 @@ describe('#7878: review.scope', () => {
     }
   });
 });
+
+const shaOf = (root, ref = 'HEAD') => h.git(root, 'rev-parse', ref).trim();
+// The base that no review moves: the parent of the commit that first added the phase directory.
+const phaseStartOf = (root) => shaOf(root, `${h.git(root, 'log', '--format=%H', '--grep=docs(02): plan phase').trim()}^`);
+const taskCommits = (...shas) => (shas.length === 0 ? '\n' : ['', '## Task Commits', '',
+  ...shas.map((sha, i) => `${i + 1}. **Task ${i + 1}: t** - \`${sha}\``), '', '## Next', ''].join('\n'));
+const summaryText = (keyLines, shas = []) => ['---', 'phase: 02-b', ...keyLines, '---', '', '# Summary'].join('\n') + taskCommits(...shas);
+
+describe('#7878: review.scope, the phase commits', () => {
+  test('a SUMMARY that lists a part of the files is widened by the task commits (row 9)', (t) => {
+    const { root, phase } = h.project(t, { summary: null });
+    h.write(root, `${phase}/02-01-SUMMARY.md`, summaryText(['key-files:', '  created:', '    - src/a.js'], [shaOf(root)]));
+    h.commit(root, 'docs(02-01): summary');
+    const scope = scopeOf(root, '2');
+    assert.deepEqual(scope.files, ['src/a.js', 'src/b.js']);
+    assert.ok(messagesOf(scope).includes('SUMMARY scope was missing 1 in-scope file(s)'), messagesOf(scope));
+    assert.ok(messagesOf(scope).includes('src/b.js'), messagesOf(scope));
+  });
+
+  test('the scope is the union of the task commits; a commit between them is named and stays out (row 9)', (t) => {
+    const { root, phase } = h.project(t, { sources: [], summary: null });
+    const add = (rel, message) => {
+      h.write(root, rel, `${rel}\n`);
+      h.commit(root, message);
+      return shaOf(root);
+    };
+    const alpha = add('src/alpha.js', 'feat(02-01): add alpha');
+    add('src/quick-task.js', 'fix(quick): an unrelated quick task in the phase window');
+    const beta = add('src/beta.js', 'feat(02-01): add beta');
+    h.write(root, `${phase}/02-01-SUMMARY.md`, summaryText(['key-files:', '  created: []'], [alpha, beta]));
+    h.commit(root, 'docs(02-01): summary');
+    add('src/later-phase.js', 'feat(03-01): a later phase');
+    const scope = scopeOf(root, '2');
+    assert.deepEqual(scope.files, ['src/alpha.js', 'src/beta.js']);
+    assert.ok(messagesOf(scope).includes("NOT this phase's task commits"), messagesOf(scope));
+    assert.ok(messagesOf(scope).includes('src/quick-task.js'), messagesOf(scope));
+  });
+
+  test('--files takes the phase start as base, also after a review; without it the review is the base (row 9, #6474)', (t) => {
+    const { root, phase } = h.project(t);
+    const phaseStart = phaseStartOf(root);
+    for (const text of ['2', '2 --files src/a.js']) {
+      assert.equal(shaOf(root, scopeOf(root, text).base), phaseStart, `no review yet: ${text}`);
+    }
+    h.write(root, `${phase}/02-REVIEW.md`, '---\nstatus: clean\n---\n');
+    h.commit(root, 'docs(02): add code review report');
+    const reviewed = shaOf(root);
+    h.write(root, 'src/c.js', 'x\n');
+    h.commit(root, 'fix(02-01): more');
+    const listed = scopeOf(root, '2 --files src/a.js');
+    assert.deepEqual(listed.files, ['src/a.js']);
+    assert.equal(shaOf(root, listed.base), phaseStart);
+    assert.ok(h.git(root, 'diff', '--name-only', `${listed.base}..HEAD`, '--', 'src/a.js').includes('src/a.js'));
+    assert.equal(shaOf(root, scopeOf(root, '2').base), reviewed);
+  });
+
+  test('a first review skips no SUMMARY; after a review an unchanged one is skipped (row 9)', (t) => {
+    const { root, phase } = h.project(t, { summary: ['src/a.js'] });
+    const list = (n, file) => h.write(root, `${phase}/02-0${n}-SUMMARY.md`, summaryText(['key-files:', '  created:', `    - ${file}`]));
+    list(2, 'src/b.js');
+    h.commit(root, 'docs(02-02): summary');
+    const first = scopeOf(root, '2');
+    assert.deepEqual(first.files, ['src/a.js', 'src/b.js']);
+    assert.ok(!messagesOf(first).includes('SUMMARY scope was missing'), messagesOf(first));
+
+    h.write(root, `${phase}/02-REVIEW.md`, '---\nstatus: clean\n---\n');
+    h.commit(root, 'docs(02): add code review report');
+    h.write(root, 'src/c.js', 'x\n');
+    list(3, 'src/c.js');
+    h.commit(root, 'feat(02-03): more');
+    assert.deepEqual(scopeOf(root, '2').files, ['src/c.js']);
+  });
+
+  test('without a committed phase directory the scope is empty, not guessed, and no base is made up (row 10)', (t) => {
+    const { root } = h.project(t, { sources: [], summary: null });
+    h.git(root, 'reset', '-q', '--mixed', 'HEAD~1');
+    h.write(root, 'src/loose.js', 'x\n');
+    const result = h.cli(root, ['query', 'review.scope', '--run', h.start(root, '2').run]);
+    if (result.exitCode === 0) {
+      assert.equal(result.json.action, 'stop');
+      assert.deepEqual(result.json.files, []);
+      assert.ok(!result.json.base, result.json.base);
+    } else {
+      assert.equal(result.exitCode, 69, result.text);
+    }
+  });
+});
+
+describe('#7878: review.scope, the names of a SUMMARY', () => {
+  // #2666: every name is data. Hyphen keys, an em dash, parentheses, quotes, files of the root and files with no extension.
+  const ROOT_FILES = ['.gitlab-ci.yml', 'AGENTS.md', 'Containerfile', 'Dockerfile', 'Justfile', 'Makefile', 'Procfile',
+    'docker/Dockerfile', 'package.json', 'renovate.json'];
+  const SHELL_NAMES = ['src/$(touch pwned).js', 'src/`touch pwned2`.js', 'src/a;b.js', "src/it's.js"];
+
+  for (const eol of ['\n', '\r\n']) {
+    test(`each listed file is reviewed and nothing runs, with ${JSON.stringify(eol)} line ends (row 9, #2666)`, (t) => {
+      const { root, phase } = h.project(t, { sources: ['src/a.js'], summary: null });
+      const work = shaOf(root);
+      const listed = [...ROOT_FILES, ...SHELL_NAMES, 'src/dash.js', 'src/paren.js', 'src/quoted.js', 'src/modified.js'];
+      for (const file of [...listed, 'docs/decided.js', 'docs/pattern.js']) h.write(root, file, 'x\n');
+      const text = summaryText([
+        'key-files:',
+        '  created:',
+        ...[...ROOT_FILES, ...SHELL_NAMES].map((file) => `    - ${file}`),
+        '    - src/dash.js — the entry point',
+        '    - src/paren.js (new file)',
+        '    - "src/quoted.js"',
+        '    - src/gone.js',
+        '  modified:',
+        '    - src/modified.js',
+        'key-decisions:',
+        '  - docs/decided.js',
+        'patterns-established:',
+        '  - docs/pattern.js',
+      ], [work]);
+      h.write(root, `${phase}/02-01-SUMMARY.md`, text.replaceAll('\n', eol));
+      h.commit(root, 'docs(02-01): summary', `${phase}/02-01-SUMMARY.md`);
+      const scope = scopeOf(root, '2');
+      assert.deepEqual([...scope.files].sort(), [...listed, 'src/a.js'].sort());
+      assert.ok(messagesOf(scope).includes('src/gone.js'), messagesOf(scope));
+      for (const marker of ['pwned', 'pwned2', 'src/pwned', 'src/pwned2']) assert.ok(!h.exists(root, marker), marker);
+    });
+  }
+
+  test('a `~/` name is the file of the home directory, and a missing one is dropped and named (row 9)', (t) => {
+    const { root, phase } = h.project(t, { sources: ['src/a.js'], summary: null });
+    const home = createTempDir('gsd-7878-home-');
+    t.after(() => cleanup(home));
+    h.write(home, 'notes/kept.js', 'x\n');
+    h.write(root, `${phase}/02-01-SUMMARY.md`,
+      summaryText(['key-files:', '  created:', '    - ~/notes/kept.js', '    - ~/notes/gone.js'], [shaOf(root)]));
+    h.commit(root, 'docs(02-01): summary');
+    const run = h.start(root, '2').run;
+    const scope = h.ok(root, ['query', 'review.scope', '--run', run], { env: { HOME: home, USERPROFILE: home } }).json;
+    const slashed = scope.files.map((file) => file.replace(/\\/g, '/'));
+    assert.ok(slashed.includes(`${home.replace(/\\/g, '/')}/notes/kept.js`), slashed.join());
+    assert.ok(!slashed.some((file) => file.startsWith('~') || file.endsWith('gone.js')), slashed.join());
+    assert.ok(messagesOf(scope).includes('gone.js'), messagesOf(scope));
+  });
+});
+
+describe('#7878: review.scope, the depth rules of the config', () => {
+  const rules = (depth) => ({ workflow: { code_review_depth_overrides: [{ paths: ['src'], depth }] } });
+
+  test('a path rule sets the depth and --depth wins over it (row 5)', (t) => {
+    const { root } = h.project(t, { config: rules('deep') });
+    assert.equal(scopeOf(root, '2').depth, 'deep');
+    assert.equal(scopeOf(root, '2 --depth quick').depth, 'quick');
+  });
+
+  test('a rule that is not valid stops the review and names the key (row 5)', (t) => {
+    const { root } = h.project(t, { config: rules('x') });
+    const result = h.cli(root, ['query', 'review.scope', '--run', h.start(root, '2').run]);
+    assert.equal(result.exitCode, 1, result.text);
+    assert.ok(`${result.text}\n${result.stderr}`.includes('workflow.code_review_depth_overrides'), result.text);
+  });
+});
