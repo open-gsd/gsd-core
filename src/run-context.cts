@@ -34,7 +34,7 @@ import { REVIEWER_LANES, LANE_SLUG_RE, mergeReviewerLanes } from './review-lane-
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878: the call reads loadRegistry from the module at each use
 import capabilityLoader = require('./capability-loader.cjs');
 
-const { ERROR_REASON } = io;
+const { ERROR_REASON, printableArg } = io;
 const { planningDir, planningRoot, planningPaths, withConfigFileLock } = planningWorkspace;
 const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
 const { normalizePhaseName, samePhaseReference, stripConfiguredProjectCodePrefix, isCustomPhaseId, isUnsafeFolderName } = phaseId;
@@ -894,7 +894,7 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
   if (found === null) return good({ dir: '', folder: record.phase_folder });
   const folder = path.basename(found);
   if (isUnsafeFolderName(folder)) {
-    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${folder}" holds a character that a command cannot carry. Rename it.`);
+    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${printableArg(folder)}" holds a character that a command cannot carry. Rename it.`);
   }
   if (record.phase_folder !== null && record.phase_folder !== folder) {
     return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${record.phase_folder}" and is now in "${folder}". Start a new run.`);
