@@ -984,12 +984,13 @@ describe('planning threat-ID revision issues from fresh plans', () => {
     const section = fs.readFileSync(fragment, 'utf8').split('### Planner commit')[1] || '';
     return section.split('```bash')[1]?.split('```')[0] || '';
   }
-  function runScan({ workstream = '', phase = '47', cli = 'node "$GSD_TEST_TOOLS" "$@"', commit, unset = '' } = {}) {
+  function runScan({ workstream = '', phase = '47', cli = 'node "$GSD_TEST_TOOLS" "$@"', commit, unset = '', prelude = '' } = {}) {
     const afterScan = commit === 'planner' ? extractPlannerCommitBlock() : 'printf "%s" "$THREAT_ID_ISSUES"';
     const script = [
       'set -u',
       `gsd_run() { if [[ "$*" == 'query commit '* ]]; then echo 'commit reached'; else ${cli}; fi; }`,
       unset,
+      prelude,
       commit === "import" ? extractImportCommitBlock() : `${extractScanBlock()}\n${afterScan}`,
     ].join('\n');
     const scriptPath = path.join(root, 'threat-scan.sh');
@@ -1184,6 +1185,39 @@ describe('planning threat-ID revision issues from fresh plans', () => {
     const imported = runScan({ ...options, commit: 'import' });
     assert.equal(imported.exitCode, 1);
     assert.match(imported.stderr, /BLOCKED: imported plan threat-ID scan did not clear.*T-47-01/);
+  });
+  // #7877, nodejs/node#66341: Node overflows a buffer when `readFileSync(0, 'utf8')` gets more than 64 KiB from a pipe
+  // in short reads. On a Node without that fault this passes with either form of the call. The `printf` here sends the
+  // scan to the shipped program as many pieces of 4000 bytes and then one large piece; a two-byte character lies across
+  // the border of the 18th and 19th piece.
+  test('a scan that arrives in pieces keeps a character that lies across a border', () => {
+    const scanWith = (length) => JSON.stringify({
+      phase_found: true,
+      threat_id_duplicate_count: 1,
+      filler: 'x'.repeat(length),
+      threat_id_duplicates: [{ id: 'T-47-01', plans: ['47-é-PLAN.md', '47-02-PLAN.md'] }],
+      tail: 'x'.repeat(200_000),
+    });
+    const empty = scanWith(0);
+    const before = Buffer.byteLength(empty.slice(0, empty.indexOf('é')));
+    const payload = scanWith(4000 * 18 - 1 - before);
+    assert.equal(Buffer.from(payload).indexOf('é'), 4000 * 18 - 1);
+    fs.writeFileSync(path.join(root, 'scan.json'), payload);
+    const prelude = [
+      `printf() { command printf "$@" | node -e '`,
+      'const data = require("fs").readFileSync(0); let at = 0; let count = 0;',
+      'const next = () => { if (at >= data.length) return; const end = count++ < 20 ? at + 4000 : data.length;',
+      'const piece = data.subarray(at, end); at = end; process.stdout.write(piece, () => setTimeout(next, 1)); }; next();',
+      `'; }`,
+    ].join('\n');
+    const options = { cli: "printf '%s' '@file:scan.json'", prelude };
+    assert.match(scan(options)[0].description, /47-é-PLAN\.md/);
+    const planner = runScan({ ...options, commit: 'planner' });
+    assert.equal(planner.exitCode, 1);
+    assert.match(planner.stderr, /phase commit requires a clear threat-ID scan/);
+    const imported = runScan({ ...options, commit: 'import' });
+    assert.equal(imported.exitCode, 1);
+    assert.match(imported.stderr, /BLOCKED: imported plan threat-ID scan did not clear.*47-é-PLAN\.md/);
   });
   test('an empty or broken file-backed scan blocks', () => {
     for (const text of ['', '{']) {

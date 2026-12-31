@@ -6,7 +6,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
-const { deviceOpenLines } = require('../scripts/static-checks/text-contracts/node-device-path.cjs');
+const { deviceOpenLines, encodedStdinLines } = require('../scripts/static-checks/text-contracts/node-device-path.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const CONTRACT = 'node-device-path';
@@ -51,7 +51,40 @@ describe('node-device-path contract (#7877)', () => {
     });
   }
 
+  for (const refused of [
+    `node -e "require('fs').readFileSync(0,'utf8')"`,
+    `node -e 'require("fs").readFileSync(0, "utf-8")'`,
+    `node -e "require('fs').readFileSync(0, \\"utf8\\")"`,
+    "fs.readFileSync(0, { encoding: 'utf8' });",
+    "fs.readFileSync(\n  0,\n  { flag: 'r', 'encoding': `utf8` },\n);",
+    "fs.readFileSync(process.stdin.fd, 'utf8').split('\\n');",
+    "fs.readFile(0, 'utf8', done);",
+    "const STDIN = 0;\nfs.readFileSync(STDIN, 'utf8');",
+    "const fd = process.stdin.fd; fs.readFileSync(fd, 'latin1');",
+    `node -e 'require("fs").readFileSync("/dev/stdin", "utf8")'`,
+  ]) {
+    test(`refused with an encoding: ${JSON.stringify(refused)}`, () => {
+      assert.equal(encodedStdinLines(refused).length, 1);
+    });
+  }
+
+  for (const accepted of [
+    'JSON.parse(require("fs").readFileSync(0).toString("utf8"))',
+    'fs.readFileSync(process.stdin.fd);',
+    'fs.readFileSync(0, { flag: "r" });',
+    'fs.readFileSync(0, { encoding: null });',
+    "fs.readFileSync('plan.md', 'utf8');",
+    "fs.readFileSync(path.join(root, '0'), 'utf8');",
+    "const fd = fs.openSync(file, 'r'); fs.readFileSync(fd, 'utf8');",
+    'A call of readFileSync(0, …) is safe.',
+  ]) {
+    test(`accepted with or without an encoding: ${JSON.stringify(accepted)}`, () => {
+      assert.deepEqual(encodedStdinLines(accepted), []);
+    });
+  }
+
   test('a finding names the line', () => {
+    assert.deepEqual(encodedStdinLines("a\nfs.readFileSync(0, 'utf8')\n"), [2]);
     assert.deepEqual(deviceOpenLines("a\nb\nfs.readFileSync('/dev/stdin')\n"), [3]);
   });
 });
