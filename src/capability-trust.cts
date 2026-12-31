@@ -383,7 +383,8 @@ interface DeclaredConfig {
 
 /** #7971: one value that the consent text shows for a gate, a resolver or a lane. */
 interface SurfaceRow {
-  surface: 'gate' | 'resolver' | 'lane';
+  /** `capability`: a `related` row, which belongs to no one gate command or resolver. */
+  surface: 'gate' | 'resolver' | 'lane' | 'capability';
   item: number;
   field: 'point' | 'when' | 'command' | 'blocking' | 'onError' | 'runsWhen' | 'related' | 'timeout'
     | 'other' | 'trackerPrefix' | 'binary' | 'args' | 'activationKey' | 'setting' | 'undeclared';
@@ -821,14 +822,19 @@ function collectHostCandidates(manifest: CapabilityManifest, key: string, defaul
   return safeCollect<HostCandidate[]>(() => {
     const found: HostCandidate[] = [];
     const declared = manifest['config'] as Record<string, unknown> | null | undefined;
-    const names = key && typeof declared === 'object' && declared !== null
-      ? Object.keys(declared).filter((name) => name === key || key.startsWith(`${name}.`))
-      : [];
-    for (const entry of names.sort((a, b) => b.length - a.length)) {
+    const parts = key && typeof declared === 'object' && declared !== null ? key.split('.') : [];
+    // The entries at or above the key, each with the number of parts of its name.
+    const above: Array<[string, number]> = [];
+    let name = '';
+    parts.forEach((part, at) => {
+      name = at === 0 ? part : `${name}.${part}`;
+      if (Object.prototype.hasOwnProperty.call(declared, name)) above.push([name, at + 1]);
+    });
+    for (const [entry, length] of above.reverse()) {
       let value: unknown = (declared?.[entry] as { default?: unknown } | null | undefined)?.default;
-      for (const part of key.slice(entry.length + 1).split('.').filter(() => entry !== key)) {
-        value = typeof value === 'object' && value !== null && Object.prototype.hasOwnProperty.call(value, part)
-          ? (value as Record<string, unknown>)[part]
+      for (let at = length; at < parts.length && typeof value === 'object' && value !== null; at += 1) {
+        value = Object.prototype.hasOwnProperty.call(value, parts[at])
+          ? (value as Record<string, unknown>)[parts[at]]
           : undefined;
       }
       if (typeof value === 'string' && value) found.push({ value, entry });
@@ -876,6 +882,8 @@ function requestLine(label: string, path: string, resolvedHost: string): string 
 
 const REFUSED_HOST_REASON = 'the host must be an http or https URL with the host of the request URL';
 const REFUSED_HOST_LINE = `        the run refuses this lane: ${REFUSED_HOST_REASON}`;
+/** #7971: what the text shows for a host default that has no normal form. */
+const NO_HOST_FORM = '(no host)';
 
 /**
  * #7971: the lines of the possible destinations of one host key, each with the URL of each request.
@@ -889,10 +897,15 @@ function possibleDestinationLines(
 ): void {
   const listed = new Set<string>();
   for (const { value, entry } of candidates) {
-    const host = laneMod.normalizeHost(value) || value;
-    if (listed.has(host)) continue;
-    listed.add(host);
-    const unset = laneMod.configString(value) === null;
+    // A run reads a `config` default that counts as unset as no value. It takes `defaultHost` as it is.
+    const unset = entry !== undefined && laneMod.configString(value) === null;
+    // The declared text can hold a user name and password, so it is never shown in place of the form.
+    const host = laneMod.normalizeHost(value) || NO_HOST_FORM;
+    if (listed.has(`${unset}\0${host}`)) {
+      noteRemovedUserInfo(value);
+      continue;
+    }
+    listed.add(`${unset}\0${host}`);
     const local = !unset && laneMod.requestUrl(host, '/') !== null && isLocalHostValue(host);
     const from = entry === undefined ? 'defaultHost' : `default of ${renderValueForPrompt(entry)}`;
     lines.push(`        possible destination when no value is set: ${renderExactText(host)} (${from})${local ? ' [local]' : ''}`);
@@ -2007,20 +2020,10 @@ function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
   const activationKey = typeof activation?.activationKey === 'string' ? activation.activationKey : '';
   const has = (key: unknown): key is string =>
     typeof key === 'string' && !!activation && Object.prototype.hasOwnProperty.call(activation.config, key);
-  // The entries that have no line of their own, but overlap a key that the surface names. Many
-  // surfaces name the same keys, so each set of keys is searched one time.
-  const overlapping = overlapSearch(Object.keys(activation?.config || {}));
-  const searched = new Map<string, string[]>();
-  const related = (add: ReturnType<typeof adder>, keys: unknown[]): void => {
-    const named = keys.filter((k): k is string => typeof k === 'string' && k !== '');
-    const id = JSON.stringify(named);
-    let names = searched.get(id);
-    if (!names) {
-      const own = new Set(named);
-      names = overlapping(named).filter((name) => !own.has(name));
-      searched.set(id, names);
-    }
-    for (const name of names) add('related', declaredDefault(activation, name), { name });
+  // The keys that the gate commands and the resolver name, for the `related` rows.
+  const named = new Set<string>();
+  const names = (keys: unknown[]): void => {
+    for (const key of keys) if (typeof key === 'string' && key !== '') named.add(key);
   };
   const others = (add: ReturnType<typeof adder>, fields: Record<string, unknown> | undefined, prefix = ''): void => {
     for (const [k, v] of Object.entries(fields || {})) add('other', v, { name: prefix + k });
@@ -2036,7 +2039,7 @@ function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
     if (activationKey) add('runsWhen', declaredDefault(activation, activationKey), { name: activationKey });
     if (has(g.when)) add('runsWhen', declaredDefault(activation, g.when), { name: g.when });
     if (has(pointFrom)) add('runsWhen', declaredDefault(activation, pointFrom), { name: pointFrom, point: g.point });
-    related(add, [activationKey, g.when, pointFrom]);
+    names([activationKey, g.when, pointFrom]);
     const predicate = g.predicate || {};
     if (predicate['timeout'] !== undefined) add('timeout', predicate['timeout'], { unit: 'seconds' });
     others(add, otherFields(predicate, ['kind', 'command', 'timeout']));
@@ -2050,12 +2053,17 @@ function disclosureRows(disclosure: Disclosure): SurfaceRow[] {
     add('args', r.rawArgs);
     // The task content resolver does not read the key: the row gives the declared setting only.
     if (activationKey) add('activationKey', declaredDefault(activation, activationKey), { name: activationKey });
-    related(add, [activationKey]);
+    names([activationKey]);
     const invoke = r.invoke || {};
     if (invoke['timeoutMs'] !== undefined) add('timeout', invoke['timeoutMs'], { unit: 'milliseconds' });
     others(add, otherFields(invoke, ['binary', 'args', 'timeoutMs']));
     others(add, r.residual);
   });
+  // The entries that have no line of their own, but overlap a named key: each one time.
+  const related = adder('capability', 0);
+  for (const name of overlapSearch(Object.keys(activation?.config || {}))([...named])) {
+    if (!named.has(name)) related('related', declaredDefault(activation, name), { name });
+  }
   (disclosure.reviewerLanes || []).forEach((l, item) => {
     const add = adder('lane', item);
     // A host key with no declared entry here: its default, if it has one, is from another capability.
@@ -2280,7 +2288,15 @@ function renderMcpArgsNotArray(s: McpServerSurface): string | null {
 
 function summarizeDisclosure(disclosure: Disclosure): string[] {
   const lines: string[] = [];
-  const rows = disclosureRows(disclosure);
+  // The rows of each surface item, grouped in one pass.
+  const grouped = new Map<string, SurfaceRow[]>();
+  for (const r of disclosureRows(disclosure)) {
+    const id = `${r.surface} ${r.item}`;
+    const group = grouped.get(id);
+    if (group) group.push(r);
+    else grouped.set(id, [r]);
+  }
+  const rowsOf = (surface: SurfaceRow['surface'], item: number): SurfaceRow[] => grouped.get(`${surface} ${item}`) || [];
   const instructionLines = summarizeInstructionSurfaces(disclosure);
   // #3514 (F21c): computed once, appended before every return path so a future path cannot miss it.
   const integrity = integrityStatusLine(disclosure);
@@ -2479,7 +2495,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
       // #7971: the declared default of each config key that the lane names. A host is shown as a run
       // reads it, with no user name or password.
       const probeKey = (l.residualLane?.['probe'] as { hostConfigKey?: unknown } | null | undefined)?.hostConfigKey;
-      for (const r of rows.filter((x) => x.surface === 'lane' && x.item === item)) {
+      for (const r of rowsOf('lane', item)) {
         const isHost = (r.name === l.hostConfigKey || r.name === probeKey) && typeof r.value === 'string' && r.value;
         lines.push(renderSurfaceRow(isHost ? { ...r, value: laneMod.normalizeHost(r.value as string) } : r));
         if (isHost) noteRemovedUserInfo(r.value as string);
@@ -2490,8 +2506,7 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
   // #7971: a caller-built disclosure may carry neither field.
   const gateCommands = disclosure.gateCommands || [];
   const taskResolvers = disclosure.taskResolvers || [];
-  const itemLines = (surface: SurfaceRow['surface'], item: number): string[] =>
-    renderSurfaceItem(rows.filter((r) => r.surface === surface && r.item === item));
+  const itemLines = (surface: SurfaceRow['surface'], item: number): string[] => renderSurfaceItem(rowsOf(surface, item));
   if (gateCommands.length > 0) {
     lines.push(`  gate commands (${gateCommands.length}): run in a shell at a loop point`);
     gateCommands.forEach((_, item) => lines.push(...itemLines('gate', item)));
@@ -2499,6 +2514,11 @@ function summarizeDisclosure(disclosure: Disclosure): string[] {
   if (taskResolvers.length > 0) {
     lines.push(`  task content resolver (${taskResolvers.length}): started once for each task that names its tracker`);
     taskResolvers.forEach((_, item) => lines.push(...itemLines('resolver', item)));
+  }
+  const related = rowsOf('capability', 0);
+  if (related.length > 0) {
+    lines.push('  related settings of the gate commands and the task content resolver:');
+    for (const r of related) lines.push(renderSurfaceRow(r));
   }
   for (const line of instructionLines) lines.push(line);
   if (disclosure.missingArtifacts.length > 0) {
