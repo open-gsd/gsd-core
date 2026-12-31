@@ -10,13 +10,14 @@ unlike planning/research above.
 and writes the record that the isolation guard hooks read:
 
 ```bash
-gsd_run check dispatch-gate --run {run}
+gsd_run check dispatch-gate --single-agent --run {run}
 ```
 
 The answer gives `isolation`, `harness_flag`, `use_worktrees`, `block` and
 `messages`. It holds the project opt-out, a held degrade and a host without an
 isolation primitive. It also holds a worktree fork base that diverged from HEAD (row 38,
-#1941). In that case the batch runs sequentially. See
+#1941). In that case the batch runs sequentially. `--single-agent` also makes an
+`orchestrator-worktree` host run sequentially, because this site uses the host subagent tool. See
 @~/.claude/gsd-core/references/dispatch-isolation-gate.md. Show each message to
 the user. If `block` is true, do not dispatch: print the messages and stop.
 `ISOLATION` is `isolation`. `{harnessFlag}` in the `Agent()` call below is
@@ -45,8 +46,8 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    **Crash-window guard (mirrors `planner-wave.md`'s PLAN.md-existence
    check one layer earlier — #3677):** `quick-batch resume`'s `eligible` is
    purely status/dependency-derived; it does NOT know an item already
-   finished executing. A coordinator crash between this step returning
-   (executor committed, `SUMMARY.md` written) and Step 7's merge leaves
+   finished executing. The coordinator can crash after this step returns and before
+   Step 7 merges (the executor committed and wrote `SUMMARY.md`). Such a crash leaves
    `BATCH.json` at `pending` with no STATE.md row yet (that row is written
    only in Step 9) — so on `--resume`, such an item still comes back
    `eligible` here. Before computing `spawn-plan`, determine which eligible
@@ -88,7 +89,6 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    Before the first round only (skip when `isolation == "none"`), write the
    batch's worktree manifest with your file tool: the file
    `{quick_batches_dir}/{batch_id}/worktrees.json` with the content `{"worktrees":[]}`.
-   Its path is `{batch_worktree_manifest}`.
 
    For each item in `spawn`, in order, get its folder and description:
 
@@ -136,11 +136,15 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    )
    ```
    Record `{agent_id, worktree_path, branch, expected_base, allowed_bases}`
-   from the executor's return into `{batch_worktree_manifest}` with your file tool (the same shape
+   from the executor's return into `{quick_batches_dir}/{batch_id}/worktrees.json` with your file tool (the same shape
    `/gsd:quick`'s own worktree manifest uses).
 
+   The next paragraph is not reached today. The dispatch gate call above passes `--single-agent`, so an
+   `orchestrator-worktree` host gets `isolation` `none`. The paragraph keeps the value of each placeholder
+   for a site that can process-spawn (#5934).
+
    **`isolation == "orchestrator-worktree"`:** GSD creates the worktree
-   (`gsd_run query worktree.create --manifest '{batch_worktree_manifest}' --agent-id ... --path ... --branch ... --base ... --root ... --files '{plan_files}' --deletions '{plan_deletions}'`: the manifest path, and the item PLAN.md's `files_modified` and `files_deleted`, space-separated, each single-quoted, `'` as `'\''`). Then GSD
+   (`gsd_run query worktree.create --manifest "@run:quick_batches_dir/{batch_id}/worktrees.json" --agent-id ... --path ... --branch ... --base ... --root ... --files '{plan_files}' --deletions '{plan_deletions}'`: the manifest path, and the item PLAN.md's `files_modified` and `files_deleted`, space-separated, each single-quoted, `'` as `'\''`). Then GSD
    process-spawns the executor.
    It uses `inspect-dispatch-isolation --json
    --cwd-target --prompt-file` (a read that records nothing), following `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`'s
@@ -150,7 +154,7 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    item has no phase and no phase-plan-index `id`, so each one has a value below
    or is not applicable, and no literal `{...}` placeholder may reach the
    executor prompt or the worker-record summary path:
-   - `{plan_number}` = `${quick_id}`; `{phase_dir}` = `${ITEM_DIR}`;
+   - `{plan_number}` = `${quick_id}`, `{phase_dir}` = `${ITEM_DIR}`,
      `{plan_file}` = `${quick_id}-PLAN.md`.
    - `{plan_padded}` = `${quick_id}`, so the worker-record summary path is
      `${ITEM_DIR}/${quick_id}-SUMMARY.md`.
@@ -177,17 +181,23 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    so `/gsd:quick-batch --resume` expects that HEAD:
 
    ```bash
-   gsd_run quick-batch update --run {run} --head-revision "$(git rev-parse HEAD)"
+   gsd_run quick-batch update --run {run} --record-head
    ```
 
-   **Durable worktree-recovery persistence (#3677 — `harness-worktree`/
-   `orchestrator-worktree` only, skip for `none`):** immediately after
+   **Durable worktree-recovery persistence (#3677 — `harness-worktree`
+   only, skip for `none`):** immediately after
    recording `{agent_id, worktree_path, branch, expected_base}` into the
    worktree manifest above, ALSO persist the same
-   triple durably onto this item in `BATCH.json`.
-   Stop on a value that holds a quote:
+   triple durably onto this item in `BATCH.json`. With your file tool, write this array
+   to the file `{quick_batches_dir}/{batch_id}/dispatch-update.json`, as valid JSON:
+   `[{"quickId":"{quick_id}","dispatchedWorktree":"{worktree_path}","dispatchedBranch":"{branch}","dispatchedBase":"{expected_base}"}]`
+   Never write these values into shell code. Store the update, then remove the file:
    ```bash
-   gsd_run quick-batch update --run {run} --updates '[{"quickId":"{quick_id}","dispatchedWorktree":"{worktree_path}","dispatchedBranch":"{branch}","dispatchedBase":"{expected_base}"}]'
+   gsd_run quick-batch update --run {run} --updates-file "@run:quick_batches_dir/{batch_id}/dispatch-update.json"
+   ```
+   ```bash
+   BATCHES_DIR=$(gsd_run run get quick_batches_dir --run {run} --raw) || exit
+   rm -f -- "$BATCHES_DIR/{batch_id}/dispatch-update.json"
    ```
    A RESUMED coordinator's Step 7
    (`merge-wave.md`) reads this triple from BATCH.json

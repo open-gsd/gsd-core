@@ -149,20 +149,21 @@ in wave 0 before any signal exists).
    `depends_on` and `files_modified`:
 
    ```bash
-   gsd_run query frontmatter.get "{item_dir}/{quick_id}-PLAN.md" depends_on --run {run}
+   gsd_run query frontmatter.get "@run:quick_dir/{quick_id}-{slug}/{quick_id}-PLAN.md" depends_on --run {run}
    ```
    ```bash
-   gsd_run query frontmatter.get "{item_dir}/{quick_id}-PLAN.md" files_modified --run {run}
+   gsd_run query frontmatter.get "@run:quick_dir/{quick_id}-{slug}/{quick_id}-PLAN.md" files_modified --run {run}
    ```
 
    Then write the array described below to the file `{quick_batches_dir}/{batch_id}/layer-updates.json`
-   with the Write tool (never into shell code). That path is `updates_file`:
+   with the Write tool (never into shell code). Store the update, then remove the file:
 
    ```bash
-   gsd_run quick-batch update --run {run} --updates "$(cat "{updates_file}")"
+   gsd_run quick-batch update --run {run} --updates-file "@run:quick_batches_dir/{batch_id}/layer-updates.json"
    ```
    ```bash
-   rm -f -- "{updates_file}"
+   BATCHES_DIR=$(gsd_run run get quick_batches_dir --run {run} --raw) || exit
+   rm -f -- "$BATCHES_DIR/{batch_id}/layer-updates.json"
    ```
    The array holds `{quickId, dependsOn, plannedFiles}`
    objects, one per item planned this round. **If the update call fails**, look for an

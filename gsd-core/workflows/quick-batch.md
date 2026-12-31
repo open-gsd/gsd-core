@@ -90,7 +90,7 @@ Set `RUNTIME` to `runtime`.
 | `VALIDATE_MODE`, `RESEARCH_MODE` | true when `modes` holds `validate`, `research` |
 | `SUBMODULE_PATHS` | `submodule_paths` (the executor's commit-time guard) |
 | `JOBS` | `values.jobs`, or `auto` when it is null |
-| `GSD_WS` | `derived.workstream_args` (empty without a workstream) |
+| `GSD_WS` | `derived.workstream_args` without its first space (`--ws <name>`), or empty |
 | `capacity` in a call | the number `capacity.capacity` |
 
 **If `roadmap_exists` is false:** Error — quick-batch requires an active project with ROADMAP.md. Run `/gsd:new-project` first.

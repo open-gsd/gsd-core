@@ -164,7 +164,7 @@ Worktree isolation with git submodules is unsafe **only when the quick task touc
 **If `branch_name` is set:** Check out the quick-task branch before any planning commits.
 
 ```bash
-gsd_run query git.work-branch "{branch_name}" --run {run}
+gsd_run query git.work-branch "@run:branch_name" --run {run}
 ```
 
 The verb reuses a local branch of that name, so resumed work is not rebased. A new branch starts from the default branch of `origin`, not from HEAD (#2916), and does not track it (#2498).
@@ -181,13 +181,9 @@ All quick-task commits for this run stay on that branch. User handles merge/reba
 
 ---
 
-**Step 3: Create task directory**
+**Step 3: Task directory**
 
-```bash
-mkdir -p "{task_dir}"
-```
-
-Report to user:
+`init.quick` made the task folder. Report to user:
 ```
 Creating quick task ${quick_id}: ${DESCRIPTION}
 Directory: ${QUICK_DIR}
@@ -295,7 +291,7 @@ If `section_manifest` is `null` or `"plan-checker-loop"` is in its `included` li
 One call decides how the executor runs, and writes the record that the isolation guards read (#2584, #2652, #3045):
 
 ```bash
-gsd_run check dispatch-gate --phase "quick-{quick_id}" --single-agent --run {run} --commit-paths "{task_dir}/{quick_id}-PLAN.md" "{task_dir}/{quick_id}-CONTEXT.md" "{task_dir}/{quick_id}-RESEARCH.md"
+gsd_run check dispatch-gate --phase "quick-{quick_id}" --single-agent --run {run} --commit-paths "@run:task_dir/{quick_id}-PLAN.md" "@run:task_dir/{quick_id}-CONTEXT.md" "@run:task_dir/{quick_id}-RESEARCH.md"
 ```
 
 It reads `workflow.use_worktrees`, the isolation that the runtime declares, a degrade that an earlier step holds, and the worktree fork base (#1941). A commit of the listed files that would move HEAD past the fork base also makes the run sequential (#6687). `--single-agent` makes an `orchestrator-worktree` host run sequentially, because this site uses the host subagent tool. `--phase` keys the record to this run (#6596), and the executor prompt opens with the matching marker.
@@ -322,7 +318,7 @@ do not dispatch until the check passes.
 
 **Base of the worktree.** `EXPECTED_BASE` is `plan_commit` from Step 5.6 (HEAD just before the dispatch). `QUICK_PLAN_PARENT` is `plan_parent`.
 
-**Worktree manifest.** When `isolation` is `harness-worktree`, write the file `${QUICK_DIR}/${quick_id}-worktrees.json` with your file tool. Its content is `{"worktrees":[]}`. Its path is `{manifest_path}`.
+**Worktree manifest.** When `isolation` is `harness-worktree`, write the file `${QUICK_DIR}/${quick_id}-worktrees.json` with your file tool. Its content is `{"worktrees":[]}`. A call names it as `@run:task_dir/{quick_id}-worktrees.json`.
 
 **Harness flag.** In the `Agent()` call below, replace `{harnessFlag}` with `harness_flag` and a comma when `isolation` is `harness-worktree`, else with nothing.
 
@@ -345,7 +341,9 @@ FIRST ACTION after the worktree branch check: ensure the quick PLAN.md exists at
 
 \`\`\`bash
 QUICK_PLAN_COMMIT="{plan_commit}"
-QUICK_PLAN_PATH="${QUICK_DIR_REL}/${quick_id}-PLAN.md"
+IFS= read -r QUICK_PLAN_PATH <<'GSD_PATH'
+${QUICK_DIR_REL}/${quick_id}-PLAN.md
+GSD_PATH
 if [ ! -f "$QUICK_PLAN_PATH" ]; then
   mkdir -p "$(dirname "$QUICK_PLAN_PATH")"
   git show "${QUICK_PLAN_COMMIT}:${QUICK_PLAN_PATH}" > "$QUICK_PLAN_PATH" || {
@@ -353,7 +351,9 @@ if [ ! -f "$QUICK_PLAN_PATH" ]; then
     exit 42
   }
 fi
-${DISCUSS_MODE ? `QUICK_CONTEXT_PATH="${QUICK_DIR_REL}/${quick_id}-CONTEXT.md"
+${DISCUSS_MODE ? `IFS= read -r QUICK_CONTEXT_PATH <<'GSD_PATH'
+${QUICK_DIR_REL}/${quick_id}-CONTEXT.md
+GSD_PATH
 if [ ! -f "$QUICK_CONTEXT_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUICK_CONTEXT_PATH" 2>/dev/null; then
   mkdir -p "$(dirname "$QUICK_CONTEXT_PATH")"
   git show "${QUICK_PLAN_COMMIT}:$QUICK_CONTEXT_PATH" > "$QUICK_CONTEXT_PATH" || {
@@ -361,7 +361,9 @@ if [ ! -f "$QUICK_CONTEXT_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUIC
     exit 42
   }
 fi
-` : ''}${RESEARCH_MODE ? `QUICK_RESEARCH_PATH="${QUICK_DIR_REL}/${quick_id}-RESEARCH.md"
+` : ''}${RESEARCH_MODE ? `IFS= read -r QUICK_RESEARCH_PATH <<'GSD_PATH'
+${QUICK_DIR_REL}/${quick_id}-RESEARCH.md
+GSD_PATH
 if [ ! -f "$QUICK_RESEARCH_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUICK_RESEARCH_PATH" 2>/dev/null; then
   mkdir -p "$(dirname "$QUICK_RESEARCH_PATH")"
   git show "${QUICK_PLAN_COMMIT}:$QUICK_RESEARCH_PATH" > "$QUICK_RESEARCH_PATH" || {
@@ -444,11 +446,12 @@ If the executor ran isolated (`isolation` was `harness-worktree` at dispatch), a
 After executor returns:
 1. **Worktree cleanup:** If the executor ran isolated, merge the worktree branch back and clean up with the bounded helper. The helper checks the branch, the expected base, the deletions, the merge and the worktree removal before it deletes the branch. It stops on a missing manifest, and it never discovers worktrees (#3384, #3174). If it blocks, fix the manifest entry it names and run the call again.
    ```bash
-   gsd_run query worktree.cleanup-wave --manifest "{manifest_path}" --run {run}
+   gsd_run query worktree.cleanup-wave --manifest "@run:task_dir/{quick_id}-worktrees.json" --run {run}
    ```
    After a successful cleanup, remove the manifest:
    ```bash
-   rm -f -- "{manifest_path}"
+   TASK_DIR=$(gsd_run run get task_dir --run {run} --raw) || exit
+   rm -f -- "$TASK_DIR/{quick_id}-worktrees.json"
    ```
    If `isolation` was not `harness-worktree` at dispatch (also after a degrade of the gate), skip this step.
 
@@ -565,7 +568,7 @@ gsd_run quick-tasks-append --quick-id "{quick_id}" --slug "{slug}" --task "@run:
 ```
 
 `{status_option}` is `--status "{verification_status}"` when `VALIDATE_MODE` is true or the table has a Status column, else empty. `{verification_status}` is the string that Step 6.5 stored.
-`{branch_option}` is `--require-branch "{branch_name}"` when `branch_name` is set, else empty. On another branch the verb writes nothing and reports `wrong_branch`: run Step 2.5 and call again.
+`{branch_option}` is `--require-branch "@run:branch_name"` when `branch_name` is set, else empty. On another branch the verb writes nothing and reports `wrong_branch`: run Step 2.5 and call again.
 
 The verb takes the date and the commit from the current day and HEAD.
 
@@ -584,14 +587,14 @@ Use the Edit tool for 7a/7b/7d (section creation and the Last activity line). 7c
 
 Stage and commit quick task artifacts. This step MUST always run — even if the executor already committed some files (for example when running without worktree isolation). The `gsd_run query commit` command handles already-committed files gracefully, and it stages no `.planning/` file when `commit_docs` is false (#1783).
 
-The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}` with the quoted paths of those of these files that exist, or with nothing:
+The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}` with those of these files that exist, or with nothing. Write each one in double quotes as `@run:task_dir/<file name>`:
 - `${QUICK_DIR}/${quick_id}-CONTEXT.md` (when `DISCUSS_MODE`)
 - `${QUICK_DIR}/${quick_id}-RESEARCH.md` (when `RESEARCH_MODE`)
 - `${QUICK_DIR}/${quick_id}-VERIFICATION.md` (when `VALIDATE_MODE`)
 - `${QUICK_DIR}/${quick_id}-deferred-items.md`
 
 ```bash
-gsd_run query commit "docs(quick-{quick_id}): @run:{task_key}" --run {run} --files "{task_dir}/{quick_id}-PLAN.md" "{task_dir}/{quick_id}-SUMMARY.md" "{state_path}" {other_files}
+gsd_run query commit "docs(quick-{quick_id}): @run:{task_key}" --run {run} --files "@run:task_dir/{quick_id}-PLAN.md" "@run:task_dir/{quick_id}-SUMMARY.md" "@run:state_path" {other_files}
 ```
 
 The `hash` of the answer is `commit_hash`.

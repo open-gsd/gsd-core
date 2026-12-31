@@ -42,7 +42,7 @@ Check must_haves against actual codebase. Create VERIFICATION.md at ${QUICK_DIR}
 Read verification status via the canonical query (frontmatter-anchored, and total over its input space):
 
 ```bash
-gsd_run query verification.status "{task_dir}" --pick status --run {run}
+gsd_run query verification.status "@run:task_dir" --pick status --run {run}
 ```
 
 The answer is `STATUS`. If the call fails, `verification.status` refused the report of this task: show the message and stop.

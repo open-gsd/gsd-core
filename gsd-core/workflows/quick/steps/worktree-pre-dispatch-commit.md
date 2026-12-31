@@ -14,7 +14,7 @@ are committed in Step 8 as usual). The gate of Step 5.55 already made the run se
 The verb commits only files that exist, so a mode that wrote no file adds nothing. It commits nothing when `commit_docs` is off. It runs the commit hooks unless `workflow.worktree_skip_hooks` is true (#2924). A failed hook gives `plan_commit_failed` and no commit: show the message and stop. Do not dispatch the executor.
 
 ```bash
-gsd_run query git.commit-plan "docs({quick_id}): pre-dispatch artifacts for @run:{task_key}" --plan "{task_dir}/{quick_id}-PLAN.md" --also "{task_dir}/{quick_id}-CONTEXT.md" --also "{task_dir}/{quick_id}-RESEARCH.md" --run {run}
+gsd_run query git.commit-plan "docs({quick_id}): pre-dispatch artifacts for @run:{task_key}" --plan "@run:task_dir/{quick_id}-PLAN.md" --also "@run:task_dir/{quick_id}-CONTEXT.md" --also "@run:task_dir/{quick_id}-RESEARCH.md" --run {run}
 ```
 
 Keep `plan_commit` and `plan_parent` for Step 6. `plan_commit` is HEAD after this step. `plan_parent` is the parent of the commit that holds the plan (#5209). It is empty for a root commit, and when `commit_docs` is off.

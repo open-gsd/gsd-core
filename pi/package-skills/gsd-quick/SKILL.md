@@ -83,7 +83,7 @@ For each directory found:
 - Check whether `PLAN.md` exists.
 - Check whether `SUMMARY.md` exists. If so, read `status` from its frontmatter. Run the call only for a folder name that holds only `[A-Za-z0-9._-]`. Show each other folder with status `incomplete`.
   ```bash
-  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "{planning_root}/quick/{dir}/SUMMARY.md" status --run {run}
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "@run:planning_root/quick/{dir}/SUMMARY.md" status --run {run}
   ```
 - Determine the directory creation date using `stat -f "%SB" -t "%Y-%m-%d"` (macOS) or `stat -c "%w"` (Linux). Fall back to the date prefix in the directory name (format: `YYYYMMDD-` prefix).
 - Derive the display status:
@@ -110,7 +110,7 @@ update-node-deps               2026-04-08  abandoned? (>7 days, no summary)
 
 If no directories are found, print `No quick tasks found.`
 
-Then end the run:
+Then end the run. Do this also when no directory is found:
 
 ```bash
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" run end --run {run}
@@ -127,7 +127,7 @@ Look the task up by its exact slug using the same lookup that `resume` uses (nev
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.quick --resume "{SLUG}" --run {run}
 ```
 
-If the command fails, print its message and stop (no task has that slug, or it names several).
+If the command fails, print its message, end the run with the `run end` call of the LIST subcommand, and stop. No task has that slug, or the slug names several tasks.
 
 Read the plan at `resume.plan_file` and the summary at `resume.summary_file` (each if not null). Display:
 ```

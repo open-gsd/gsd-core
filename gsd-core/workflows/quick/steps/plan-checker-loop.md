@@ -18,7 +18,7 @@ probe takes the directory directly. It never executes command text and never pre
 replacement path.
 
 ```bash
-gsd_run check verify-command-paths --dir "{task_dir}" --raw --run {run}
+gsd_run check verify-command-paths --dir "@run:task_dir" --raw --run {run}
 ```
 
 The answer is `VERIFY_PATHS`. Branch on the exit status (#5170): `0` — the probe looked. `69` (`UNAVAILABLE`) — it could not look: the JSON is still printed with `status: 'unresolvable'`, so hand it to the checker unchanged. Any other non-zero is a command failure: stop and surface it rather than hand the checker an empty value.

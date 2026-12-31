@@ -67,7 +67,7 @@ by `item_count` rounds):
    `/gsd:quick-batch --resume` compares the live HEAD to this recorded value, not
    to the HEAD the batch was created against.
    ```bash
-   gsd_run quick-batch update --run {run} --head-revision "$(git rev-parse HEAD)"
+   gsd_run quick-batch update --run {run} --record-head
    ```
 5. **Route each entry's result:**
    - `status == "merged_removed"`: success. Mark the item's completion pending

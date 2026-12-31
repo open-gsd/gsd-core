@@ -24,11 +24,7 @@ gsd_run quick-batch item --run {run} --quick-id {quick_id}
 
 The answer gives `description`, `item_dir` and `slug`. Skip an item whose
 `{item_dir}/{quick_id}-RESEARCH.md` already exists on disk (idempotent
-— a resumed batch skips items already researched). For each other item, make the folder:
-
-```bash
-mkdir -p "{item_dir}"
-```
+— a resumed batch skips items already researched). The call made the item folder.
 
 Display banner:
 ```

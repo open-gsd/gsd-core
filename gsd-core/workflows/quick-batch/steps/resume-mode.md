@@ -10,8 +10,10 @@ re-parse a task list or re-run `quick-batch create` on resume (row 9/16 of
 the design's behavior table). `init.quick-batch` gave the modes that the batch stores.
 
 ```bash
-gsd_run quick-batch resume --run {run} --current-base-revision "$(git rev-parse HEAD)"
+gsd_run quick-batch resume --run {run}
 ```
+
+The verb checks the batch against the present HEAD.
 
 **If the call fails:** the resume was refused closed — an unknown
 batch id (row 18) or a diverged base revision (row 17, ADR-1239 "Base
@@ -19,7 +21,7 @@ divergence"). Print the CLI's error message verbatim and STOP. Do not dispatch
 anything, do not create a new batch on the user's behalf.
 
 **Otherwise:** read `eligible` (array of quick ids),
-`transitions` (status changes just applied — e.g. a `blocked` item reverting
+`transitions` (status changes just applied — for example a `blocked` item reverting
 to `pending`, or a crash-window STATE-row detection completing an item
 without re-appending, row 45), and `manifest` (the full, current batch
 document). `batch_id` is `manifest.batch_id`, and `item_count` is the number of entries in `manifest.items`.

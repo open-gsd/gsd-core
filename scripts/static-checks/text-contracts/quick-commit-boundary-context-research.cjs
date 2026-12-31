@@ -61,9 +61,9 @@ module.exports = {
     };
     ctx.doc(STEP)
       .has('git.commit-plan', 'the pre-dispatch commit step must call git.commit-plan, which leaves a missing companion file out')
-      .has('--plan "{task_dir}/{quick_id}-PLAN.md"', 'the pre-dispatch commit step must still commit PLAN.md unconditionally')
-      .has('--also "{task_dir}/{quick_id}-CONTEXT.md"', 'the pre-dispatch commit step must hand CONTEXT.md to the commit, so it is staged when the discussion phase ran')
-      .has('--also "{task_dir}/{quick_id}-RESEARCH.md"', 'the pre-dispatch commit step must hand RESEARCH.md to the commit, so it is staged when the research phase ran');
+      .has('--plan "@run:task_dir/{quick_id}-PLAN.md"', 'the pre-dispatch commit step must still commit PLAN.md unconditionally')
+      .has('--also "@run:task_dir/{quick_id}-CONTEXT.md"', 'the pre-dispatch commit step must hand CONTEXT.md to the commit, so it is staged when the discussion phase ran')
+      .has('--also "@run:task_dir/{quick_id}-RESEARCH.md"', 'the pre-dispatch commit step must hand RESEARCH.md to the commit, so it is staged when the research phase ran');
 
     ctx.doc(QUICK)
       .satisfies((text) => {

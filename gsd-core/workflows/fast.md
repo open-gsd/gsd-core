@@ -79,10 +79,16 @@ Do the work directly:
 
 <step name="commit">
 Commit the change atomically. Write the message as a conventional commit: `fix:`, `feat:`, `docs:`, `chore:` or `refactor:`.
-The message must hold no double quote, no backtick, no `$` and no backslash.
+Store the message with the run. Then name it in the commit call:
 
 ```bash
-gsd_run query git.commit-changes "{commit_message}" --run {run}
+gsd_run run set --run {run} --key commit_message --stdin <<'GSD_MESSAGE_{random}'
+{commit_message}
+GSD_MESSAGE_{random}
+```
+
+```bash
+gsd_run query git.commit-changes "@run:commit_message" --run {run}
 ```
 
 The verb stages all changes and commits them. It leaves `.planning/` out when `commit_docs` is false, because fast writes no planning artifacts.

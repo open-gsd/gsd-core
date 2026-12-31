@@ -30,8 +30,9 @@ applicable.
 
 **Final commit.** Commit every artifact produced this run (PLAN.md, SUMMARY.md,
 `--research` RESEARCH.md, `--validate` VERIFICATION.md, per item, plus
-STATE.md at `state_path`). `{artifact_files}` is those paths, one word for each path,
-each in double quotes. The verb stages them, and it commits nothing when `commit_docs` is false:
+STATE.md at `state_path`). `{artifact_files}` is one word for each file, each in double quotes:
+`@run:quick_dir/{quick_id}-{slug}/<file name>` for a file of an item, and `@run:state_path` for STATE.md.
+`quick-batch item` gives the `slug`. The verb stages them, and it commits nothing when `commit_docs` is false:
 
 ```bash
 gsd_run query commit "docs(quick-batch-{batch_id}): {item_count} item(s)" --run {run} --files {artifact_files}
@@ -41,7 +42,7 @@ gsd_run query commit "docs(quick-batch-{batch_id}): {item_count} item(s)" --run 
 batch's own, so a later `/gsd:quick-batch --resume` must expect it:
 
 ```bash
-gsd_run quick-batch update --run {run} --head-revision "$(git rev-parse HEAD)"
+gsd_run quick-batch update --run {run} --record-head
 ```
 
 **Final report.** Re-load the batch and summarize by status. The call changes nothing when nothing changed:

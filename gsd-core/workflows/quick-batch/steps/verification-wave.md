@@ -63,7 +63,7 @@ Read status via the SAME canonical, total query `/gsd:quick` uses (never
 re-derive the status vocabulary inline):
 
 ```bash
-gsd_run query verification.status "{item_dir}" --pick status --run {run}
+gsd_run query verification.status "@run:quick_dir/{quick_id}-{slug}" --pick status --run {run}
 ```
 
 The answer is `STATUS`. If the call fails, the owner refused the item's report (#5118). The report `status` was
