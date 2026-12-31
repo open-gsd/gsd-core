@@ -620,17 +620,22 @@ function fetchEnv(cwd: string): Record<string, string> | undefined {
   return { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 }
 
+/** Whether `name` can be given to git as the name of a new or existing branch. */
+export function isWorkBranchName(cwd: string, name: string): boolean {
+  return !name.startsWith('-') && stepGit(cwd, ['check-ref-format', '--branch', name]).exitCode === 0;
+}
+
 /**
  * Switch to the branch of a run: an existing branch is used as it is, else it starts at origin's default branch, never
  * at the HEAD that happens to be checked out (#2916), and follows no upstream (#2498).
  */
 export function switchToWorkBranch(
   ctx: ProjectContext,
-  cwd: string,
   name: string,
 ): GitStep<{ branch: string; created: boolean; warnings: BranchWarning[] }> {
   requireProjectContext(ctx, 'switchToWorkBranch');
-  if (name.startsWith('-') || stepGit(cwd, ['check-ref-format', '--branch', name]).exitCode !== 0) {
+  const cwd = ctx.worktreeRoot;
+  if (!isWorkBranchName(cwd, name)) {
     return failed('usage', `not a branch name: ${printableArg(name)}`);
   }
   const warnings: BranchWarning[] = [];
@@ -645,8 +650,12 @@ export function switchToWorkBranch(
   if (!verified) {
     return failed('base_branch_unverified', 'git could not report the default branch, so no branch was made');
   }
+  // #7888: the configured name is read as a branch only, never as an option or another ref.
+  if (base.startsWith('-') || stepGit(cwd, ['check-ref-format', `refs/heads/${base}`]).exitCode !== 0) {
+    return failed('base_branch_unverified', `the default branch ${printableArg(base)} is not a branch name, so no branch was made`);
+  }
   const remoteBase = `refs/remotes/origin/${base}`;
-  const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', base], fetchEnv(cwd));
+  const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', `refs/heads/${base}`], fetchEnv(cwd));
   if (stepGit(cwd, ['rev-parse', '--verify', '--quiet', remoteBase]).exitCode !== 0) {
     return failed('branch_base_unavailable', `there is no origin/${base} to start the branch from`, fetch.stderr);
   }
@@ -670,13 +679,16 @@ export function switchToWorkBranch(
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
 export function commitAllChanges(
-  cwd: string,
+  ctx: ProjectContext,
   message: string,
   options: { commitDocs: boolean; planningPath: string },
 ): GitStep<{ committed: boolean; commit: string }> {
+  requireProjectContext(ctx, 'commitAllChanges');
+  const cwd = ctx.worktreeRoot;
   const added = stepGit(cwd, ['add', '-A']);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
-  if (!options.commitDocs) {
+  // A planning folder outside this checkout has nothing staged here.
+  if (!options.commitDocs && !options.planningPath.startsWith('..') && !path.isAbsolute(options.planningPath)) {
     const unstaged = stepGit(cwd, ['reset', '-q', '--', options.planningPath]);
     if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${options.planningPath} out`, unstaged.stderr);
   }
@@ -695,12 +707,14 @@ export function commitAllChanges(
  * commit, and when `commit_docs` is false).
  */
 export function commitPlanFiles(
-  cwd: string,
+  ctx: ProjectContext,
   message: string,
   plan: string,
   also: readonly string[],
   options: { commitDocs: boolean; skipHooks: boolean },
 ): GitStep<{ committed: boolean; plan_commit: string; plan_parent: string }> {
+  requireProjectContext(ctx, 'commitPlanFiles');
+  const cwd = ctx.worktreeRoot;
   const head = () => stepGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
   if (!options.commitDocs) return { ok: true, value: { committed: false, plan_commit: head(), plan_parent: '' } };
 

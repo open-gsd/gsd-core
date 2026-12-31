@@ -853,17 +853,18 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     let step;
     if (subcommand === 'work-branch') {
       if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);
-      step = git.switchToWorkBranch(ctx, cwd, word);
+      step = git.switchToWorkBranch(ctx, word);
     } else if (subcommand === 'commit-changes') {
       if (!word) error('Usage: git commit-changes <message>', ERROR_REASON.USAGE);
       const { planningRoot } = require('./lib/planning-workspace.cjs');
-      step = git.commitAllChanges(cwd, word, {
+      const real = (target) => { try { return require('fs').realpathSync.native(target); } catch { return target; } };
+      step = git.commitAllChanges(ctx, word, {
         commitDocs: config().commit_docs !== false,
-        planningPath: path.relative(cwd, planningRoot(ctx)) || '.planning',
+        planningPath: path.relative(real(ctx.worktreeRoot), real(planningRoot(ctx))) || '.planning',
       });
     } else {
       if (!word || !parsed.plan) error('Usage: git commit-plan <message> --plan <path> [--also <path>]...', ERROR_REASON.USAGE);
-      step = git.commitPlanFiles(cwd, word, parsed.plan, parsed.also || [], {
+      step = git.commitPlanFiles(ctx, word, parsed.plan, parsed.also || [], {
         commitDocs: config().commit_docs !== false,
         skipHooks: skipsWorktreeHooks(ctx),
       });
@@ -2957,7 +2958,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
         // #7876: a failed write keeps the exit status and stdout, so stderr is where it shows.
         if (written.recorded === false) warnUnrecorded(written.error);
-        if (written.keyedFailed) process.stderr.write('warning: dispatch-isolation: the record for this phase or plan was not saved\n');
+        if (written.keyedFailed) {
+          // #7888: the guards read this record for the phase, so the dispatch gate counts it as not written.
+          recordFailure = 'the record for this phase or plan was not saved';
+          process.stderr.write(`warning: dispatch-isolation: ${recordFailure}\n`);
+        }
       } catch (err) {
         // writeDispatchIsolationSentinel already swallows its own errors into
         // a { recorded: false } result; this catch is defense in depth only.
