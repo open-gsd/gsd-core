@@ -672,10 +672,11 @@ describe('regressions', () => {
       // `state prune --keep-recent-quick`'s refusals: 37 -> 39.
       // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 39 -> 41.
       // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 41 -> 48.
-      // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 48 -> 49.
-      // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 49 -> 50.
-      // #7877 adds the thirteen refusals of the run context: 50 -> 63.
-      assert.strictEqual(seen.reasonCount, 63);
+      // #6533 adds the five QUICK_TASK_* refusals of the quick render and quick-tasks-task-json: 48 -> 53.
+      // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 53 -> 54.
+      // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 54 -> 55.
+      // #7877 adds the thirteen refusals of the run context: 55 -> 68.
+      assert.strictEqual(seen.reasonCount, 68);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -690,6 +691,7 @@ describe('regressions', () => {
         'CONFIG_DEFAULTS_LOCK_RELEASE_FAILED', 'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE', 'STATE_PLANS_NO_LINE',
         'STATE_PRUNE_QUICK_BATCH_UNFINISHED', 'STATE_PRUNE_QUICK_TABLE_UNRECOGNIZED',
         'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS', 'LOCK_UNAVAILABLE',
+        'QUICK_TASK_DIR_NOT_FOUND', 'QUICK_TASK_DIR_AMBIGUOUS', 'QUICK_TASK_UNREADABLE', 'QUICK_TASK_FILE_EXISTS', 'QUICK_TASK_WRITE_FAILED',
         'REVIEW_SCOPE_PLAN_NOT_FOUND', 'REVIEW_SCOPE_PLAN_AMBIGUOUS', 'REVIEW_SCOPE_PLAN_NAME_CLASH',
         'REVIEW_SCOPE_EMPTY', 'REVIEW_SCOPE_UNREADABLE', 'REVIEW_SCOPE_APPEND_REFUSED', 'REVIEW_SCOPE_WRITE_FAILED',
         'WRONG_LAUNCHER',
