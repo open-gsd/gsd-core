@@ -249,6 +249,16 @@ describe('#7879: submodule paths of a plan', () => {
   }
 });
 
+describe('#7879: the branch name of a printed command', () => {
+  test('a name with characters that a shell reads stands in quotes', (t) => {
+    const p = project(t);
+    git(p.dir, ['checkout', '-q', '-b', 'worktree-agent-$(a)']);
+    commit(p.dir, 'feat: one');
+    const answer = ok(p.dir, ['check', 'orchestrator-root', '--run', start(p.dir, '01').run]);
+    assert.ok(answer.message.includes("git merge --no-ff 'worktree-agent-$(a)'"), answer.message);
+  });
+});
+
 describe('#7879: the executor prompt file', () => {
   const ask = (p) => gate(p, ['executor-prompt', '--run', p.run, '--plan', '01-01']);
   const create = (p) => gate(p, ['executor-prompt', '--create', '--run', p.run, '--plan', '01-01']).prompt_file;

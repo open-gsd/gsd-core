@@ -40,7 +40,7 @@ import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
 import { resolveProtectedBranchStatus } from './git-base-branch.cjs';
-import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync } from './shell-command-projection.cjs';
+import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync, shellSingleQuote } from './shell-command-projection.cjs';
 import { resolveProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { ERROR_REASON } = io;
@@ -443,6 +443,9 @@ function strandedWork(root: string, branch: string): string {
   const read = (args: string[]): string => {
     const result = git(root, args);
     return result.exitCode === 0 ? result.stdout : '';
+/** A ref name for a printed command: quoted when it has a character that a shell reads. */
+const shellWord = (name: string): string => (/^[A-Za-z0-9._\/-]+$/.test(name) ? name : shellSingleQuote(name));
+
   };
   const listed = (lines: string[], total: number): string[] =>
     [...lines.slice(0, 20).map((line) => `    ${line}`), ...(total > 20 ? [`    … and ${total - 20} more`] : [])];
@@ -464,9 +467,9 @@ function strandedWork(root: string, branch: string): string {
   lines.push('', '  To integrate before continuing:');
   if (dirty.length > 0) lines.push("    1. git add -A && git commit -m 'chore(recover): recover worktree state'   # from THIS worktree");
   lines.push('    2. cd <orchestrator worktree>   # a checkout whose branch is NOT agent-*/worktree-agent-*',
-    `    3. git merge --no-ff ${branch}        # or: git cherry-pick <sha>...  for selected commits`,
+    `    3. git merge --no-ff ${shellWord(branch)}        # or: git cherry-pick <sha>...  for selected commits`,
     '    4. re-run the phase from there',
-    `  Verify with: git log --oneline ${base || 'HEAD'}..${branch}`);
+    `  Verify with: git log --oneline ${shellWord(base || 'HEAD')}..${shellWord(branch)}`);
   return lines.join('\n');
 }
 
