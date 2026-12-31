@@ -93,13 +93,9 @@ describe('#5637 the terminator stamp', () => {
     assert.equal(body[3], CAPTURE[3]);
   });
 
-  test('stamps the quick-batch terminator the same way', () => {
-    const fence = ["gsd_run quick-batch parse-args --raw --stdin <<'GSD_QUICK_BATCH_ARGS_END'", 'text', 'GSD_QUICK_BATCH_ARGS_END'].join('\n');
-    assert.deepEqual(ARGS_TERMINATORS, ['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END', 'GSD_TERM_END']);
-    assert.equal(
-      stampArgsTerminator(fence, NONCE),
-      fence.replace(/GSD_QUICK_BATCH_ARGS_END/g, `GSD_QUICK_BATCH_ARGS_END_${NONCE}`),
-    );
+  // #7888: quick-batch gives its text to `run start`, so it has no terminator of its own.
+  test('the stamped terminators are those of the capture block and of graphify query', () => {
+    assert.deepEqual(ARGS_TERMINATORS, ['GSD_ARGS_END', 'GSD_TERM_END']);
   });
 
   test('a process that is not an installer leaves content canonical', () => {

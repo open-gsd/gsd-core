@@ -141,7 +141,7 @@ describe('executor-state-sections (#6388)', () => {
       swap('- ${STATE_PATH} (Project State)', '- ${STATE_PATH} (Project State, sections only)'), /quick planner's required reading keeps STATE\.md/],
     ['STATE.md back in the quick-batch harness prompt', QUICK_BATCH,
       insertAfter('   - ${ITEM_DIR}/${quick_id}-PLAN.md (Plan)', '   - .planning/STATE.md (State)'), /quick-batch harness executor prompt must not list STATE\.md/],
-    ['a {state_rel} mapping back in quick-batch', QUICK_BATCH, appendLine('`{state_rel}` = `.planning/STATE.md`'), /no \{state_rel\} mapping may be left/],
+    ['a {state_rel} mapping back in quick-batch', QUICK_BATCH, appendLine('`{state_rel}` = `.planning/STATE.md`'), /no \{state_rel\} placeholder may be left in the quick-batch step/],
     // The required-reading block itself: found exactly once, and closed.
     ['the quick-batch required-reading block left open', QUICK_BATCH, swapFirst('   </required_reading>', '   (end)'), /does not close/],
     ['a second executor block in quick.md', QUICK, appendLine('<required_reading>\n- ${QUICK_DIR}/${quick_id}-PLAN.md (Plan)\n</required_reading>'), /2 <required_reading> blocks list/],
