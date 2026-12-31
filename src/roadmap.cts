@@ -38,7 +38,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo, currentMilestoneRawRanges, sameMilestoneVersion, blankCodeAndComments, detailsSummaryText, VERSION_TOKEN } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo, currentMilestoneRawRanges, sameMilestoneVersion, blankCodeAndComments, detailsSummaryText, hasNameableContent, VERSION_TOKEN } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -491,7 +491,7 @@ function phaseList(text: string): Array<[string, string]> {
   const isKeyword = (at: number): boolean => word(at) === 'phase' || word(at) === 'phases';
   const isSeparator = (at: number): boolean => [',', '&', 'and'].includes(word(at));
 
-  const isAlnum = (at: number): boolean => /^[\p{L}\p{N}]/u.test(word(at));
+  const isAlnum = (at: number): boolean => hasNameableContent(word(at));
   // The number before `at` ends there. A dash or "." with a letter or digit glued behind it goes on with the number.
   const ends = (at: number): boolean => {
     if (at >= tokens.length) return true;

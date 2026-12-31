@@ -3722,6 +3722,7 @@ export = {
   milestoneVersionAtOffset,
   // #7877: the reader of a block's summary and of a version, for the per-line walk in `roadmap.cts`.
   detailsSummaryText,
+  hasNameableContent,
   VERSION_TOKEN,
   // #5679: same-length copy with fenced blocks, code spans and HTML comments blanked.
   blankCodeAndComments,
