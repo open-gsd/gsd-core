@@ -296,6 +296,19 @@ describe('#7879 review disposition reads and writes only in a phase folder of th
     skipped(runVerb(side, at), side);
   });
 
+  test('a custom phase id names the review file and the record', (t) => {
+    const side = copy(t);
+    fs.writeFileSync(path.join(side.dir, '.planning', 'config.json'), '{"commit_docs":false,"phase_naming":"custom"}');
+    const phaseDir = path.join(side.dir, '.planning', 'phases', 'AUTH-1-x');
+    fs.mkdirSync(phaseDir);
+    fs.writeFileSync(path.join(phaseDir, 'AUTH-1-REVIEW.md'), FIRST);
+    const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', phaseDir, '--phase-number', 'AUTH-1'], {
+      cwd: side.dir, env: clockEnv(side.dir, at),
+    });
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.ok(fs.existsSync(path.join(phaseDir, 'AUTH-1-REVIEW-DISPOSITION.md')), res.stdout);
+  });
+
   test('a phase number with control characters is printed escaped', (t) => {
     const side = copy(t);
     const res = runNode([TOOLS_PATH, 'review', 'disposition', '--phase-dir', side.phaseDir, '--phase-number', 'x\u001b[2J'], {

@@ -40,8 +40,11 @@ const isCount = (value: string): boolean => /^[0-9]{1,8}$/.test(value);
  * part, as `normalizePhaseName` does it: arithmetic read `08` as octal and changed a run of leading zeros.
  */
 function paddedPhase(phaseDir: string, phaseNumber: string): string {
+  if (!phaseDir) return '';
+  // A custom id or a milestone id is the file part as `init` gives it (#7878). No dot or separator reaches a path.
+  if (/^(?:[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*|[0-9]{2,8}(?:-[0-9]{2,8})+)$/.test(phaseNumber)) return phaseNumber;
   const shape = /^([0-9]+)([A-Z]?)((?:\.[0-9]+[A-Z]?)*)$/.exec(phaseNumber);
-  if (!phaseDir || shape === null) return '';
+  if (shape === null) return '';
   const [, digits = '', letter = '', rest = ''] = shape;
   if (/[A-Z]/.test(rest)) return '';
   if (phaseNumber.split('.').some((segment) => segment.replace(/[A-Z]$/, '').length > 8)) return '';
