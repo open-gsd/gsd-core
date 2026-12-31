@@ -120,94 +120,32 @@ describe('parseCodeReviewFlags', () => {
   });
 });
 
-// #6237: the workflow captured the flag IR under `2>/dev/null` with no check, so a parse
-// stage that failed turned every flag off and the run reported success. The capture block is
-// extracted verbatim from the workflow fence and run against fixture parse stages.
-describe('code-review workflow: the flag IR capture refuses on a failed parse (#6237)', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const { execFileSync } = require('node:child_process');
-  const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
-  const { createTempDir, cleanup } = require('./helpers.cjs');
-  const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+// #6237 (#7878): a parse of the flags that failed once turned every flag off and the run reported success. The
+// workflow no longer captures the flags in shell: `run start` parses them in one process. The cases of the empty
+// capture, of JSON printed before a non-zero exit and of a warning on stderr go away with that capture.
+describe('code-review workflow: a failed parse of the arguments stops the start block (#6237)', () => {
+  const h = require('./helpers/code-review-run-cli.cjs');
 
-  const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
-  const REAL_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const startBlock = (args) => h.block('code-review.md', ['run start code-review'], { random: 'q7x2', arguments: args });
 
-  /** Lines from the stderr temp file through the last line before the per-flag extractions. */
-  function captureBlock() {
-    const fence = extractBashBlockContaining(
-      fs.readFileSync(WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
-      'FLAGS_JSON=$(',
+  test('#6237: arguments that cannot be parsed refuse with a visible error and start no run', { skip: h.BASH_SKIP }, (t) => {
+    const { root } = h.project(t);
+    const result = h.shell(`${startBlock('2 --depth')}\necho REACHED`, root);
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(!result.stdout.includes('REACHED'), 'nothing after the start may run');
+    assert.match(result.stderr, /--depth/);
+    assert.strictEqual(h.exists(root, '.planning/runs'), false);
+  });
+
+  test('#6237: a working parse continues and keeps the values', { skip: h.BASH_SKIP }, (t) => {
+    const { root } = h.project(t);
+    const result = h.shell(startBlock('2 --fix --all --files=a.ts'), root);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const { values } = JSON.parse(result.stdout);
+    assert.deepStrictEqual(
+      { fix: values.fix, all: values.all, auto: values.auto === true, depth: values.depth || '', files: values.files },
+      { fix: true, all: true, auto: false, depth: '', files: 'a.ts' },
     );
-    const lines = fence.split('\n');
-    const start = lines.findIndex((l) => l.startsWith('_gsd_flags_err='));
-    const end = lines.findIndex((l) => l.startsWith('FIX_FLAG=$('));
-    assert.ok(start !== -1 && end > start, 'the capture block and the first extraction must be found');
-    return lines.slice(start, end).join('\n');
-  }
-
-  /** Run the capture block with GSD_LIB_DIR holding `parserSource` as code-review-flags.cjs. */
-  function runCapture(parserSource, args = ['--fix', '--all']) {
-    const dir = createTempDir('gsd-flags-capture-');
-    try {
-      const libDir = path.join(dir, 'lib');
-      fs.mkdirSync(libDir);
-      if (parserSource !== null) fs.writeFileSync(path.join(libDir, 'code-review-flags.cjs'), parserSource);
-      const script = `${captureBlock()}\nprintf 'REACHED:%s\\n' "$FLAGS_JSON"`;
-      try {
-        const stdout = execFileSync('bash', ['-c', script, 'bash', ...args], {
-          encoding: 'utf8',
-          timeout: QUICK_SPAWN_TIMEOUT_MS,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, GSD_LIB_DIR: parserSource === null ? REAL_LIB : libDir },
-        });
-        return { status: 0, stdout, stderr: '' };
-      } catch (err) {
-        return { status: err.status, stdout: String(err.stdout || ''), stderr: String(err.stderr || '') };
-      }
-    } finally {
-      cleanup(dir);
-    }
-  }
-
-  test('#6237: a throwing flag parser refuses and shows its own error', () => {
-    const out = runCapture("throw new Error('flag-parser-exploded');");
-    assert.strictEqual(out.status, 1, 'the refusal is exit 1 (a null status means bash never ran)');
-    assert.ok(!out.stdout.includes('REACHED'), 'nothing after the capture may run');
-    assert.match(out.stderr, /flag-parser-exploded/);
-  });
-
-  test('#6237: an empty flag capture refuses with a visible error', () => {
-    // Exits 0 having written nothing: no parser error to forward, so the refusal must say so itself.
-    const out = runCapture('exports.parseCodeReviewFlags = () => { process.exit(0); };');
-    assert.strictEqual(out.status, 1, 'the refusal is exit 1 (a null status means bash never ran)');
-    assert.ok(!out.stdout.includes('REACHED'));
-    assert.match(out.stderr, /code-review flag/i);
-  });
-
-  test('#6237: a non-zero parser exit refuses even when JSON was printed first', () => {
-    const out = runCapture(
-      "exports.parseCodeReviewFlags = () => { process.stdout.write('{\"fix\":true}'); process.exitCode = 3; return {}; };",
-    );
-    assert.strictEqual(out.status, 1, 'the refusal is exit 1 (a null status means bash never ran)');
-    assert.ok(!out.stdout.includes('REACHED'));
-    assert.match(out.stderr, /exit 3/);
-  });
-
-  test('#6237: a working parse continues and keeps the IR', () => {
-    const out = runCapture(null, ['2', '--fix', '--all', '--files=a.ts']);
-    assert.strictEqual(out.status, 0, out.stderr);
-    const json = out.stdout.split('REACHED:')[1].trim();
-    assert.deepStrictEqual(JSON.parse(json), { fix: true, all: true, auto: false, depth: '', files: 'a.ts' });
-  });
-
-  test('#6237: a parser warning on stderr is not a failure', () => {
-    const out = runCapture(
-      "exports.parseCodeReviewFlags = () => { process.stderr.write('note: deprecated flag'); return { fix: true, all: false, auto: false, depth: '', files: '' }; };",
-    );
-    assert.strictEqual(out.status, 0, out.stderr);
-    assert.match(out.stdout, /REACHED:\{"fix":true/);
   });
 });
 

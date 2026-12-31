@@ -1,94 +1,64 @@
-// #7473: the fences of code-review/steps/structural-pre-pass.md held a literal \" around
-// every expansion, so they did not run as written. They are taken out of the shipped file
-// and run in real bash with a fake fallow binary.
+// #7473 (#7878): the shipped pre-pass block of code-review/steps/structural-pre-pass.md runs as written. It is run in
+// real bash with the run id only, against a fake fallow that records its arguments. The step used to hold shell that
+// did all this itself; the cases now go through the review.structural-findings verb of that block.
 'use strict';
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
-const { runHook, requireExited } = require('./helpers/process-seam.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+
+const h = require('./helpers/code-review-run-cli.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-const STEP = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review', 'steps', 'structural-pre-pass.md');
+const configOf = (scope) => ({ code_quality: { fallow: { enabled: true, scope } } });
 
-/** The shipped fence holding `marker`; the test supplies gsd_run itself. */
-function fence(marker) {
-  const found = shellFences(fs.readFileSync(STEP, 'utf8')).find((f) => f.body.includes(marker));
-  assert.ok(found, `structural-pre-pass.md must have a shell fence holding ${marker}`);
-  return found.body;
-}
-
-const GSD_RUN = [
-  'gsd_run() {',
-  '  case "$1" in',
-  '    check) printf \'{\\n  "rangeBase": "abc123"\\n}\\n\' ;;',
-  '  esac',
-  '}',
-  'gsd_exec() {',
-  '  case "$1" in',
-  '    run-with-timeout) shift 3; "$@" ;;',
-  '  esac',
-  '}',
-].join('\n');
-
-/** Runs the structural pass in a phase directory with a space, against a fallow that runs `fallowBody`. */
+/** Runs the shipped block against a fallow that records its arguments and then runs `fallowBody`. */
 function runPass(t, fallowBody, scope = 'phase') {
-  const dir = createTempDir('gsd-7473-fallow-');
-  t.after(() => cleanup(dir));
-  const phase = path.join(dir, 'phase dir');
-  fs.mkdirSync(phase);
-  const bin = path.join(dir, 'fake fallow');
-  fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${path.join(dir, 'args')}"\n${fallowBody}\n`, { mode: 0o755 });
-  const script = [
-    GSD_RUN,
-    `PHASE_DIR='${phase}'; FALLOW_BIN='${bin}'; FALLOW_SCOPE=${scope}; FALLOW_MAX_CRAP=30; PADDED_PHASE=03`,
-    fence('FALLOW_JSON_PATH='),
-    'printf \'JSON_PATH=%s\\n\' "$FALLOW_JSON_PATH"',
-  ].join('\n');
-  const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...process.env, GSD_WS: '' } });
-  requireExited(result, 'structural pre-pass');
-  // Empty lines stay but the last: an empty argument must show.
+  const { root, phase } = h.project(t, { config: configOf(scope) });
+  const bin = path.join(root, 'node_modules', '.bin', 'fallow');
+  h.write(root, 'node_modules/.bin/.keep', '');
+  fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "\${0%/*}/args"\n${fallowBody}\n`, { mode: 0o755 });
+  const { run } = h.start(root, '2');
+  const source = h.block('code-review/steps/structural-pre-pass.md', ['review.structural-findings'], { run });
+  const result = h.shell(source, root);
   // printf ends every argument with a newline, so the split leaves one empty string after the last.
-  const args = splitLines(fs.readFileSync(path.join(dir, 'args'), 'utf8')).slice(0, -1);
-  return { result, args, json: path.join(phase, 'FALLOW.json') };
+  const args = splitLines(h.read(root, 'node_modules/.bin/args')).slice(0, -1);
+  return { root, phase, result, args, json: `${phase}/FALLOW.json`, all: `${result.stdout}\n${result.stderr}` };
 }
 
-describe('#7473 structural pre-pass fences run as written', { skip: process.platform === 'win32' && 'the fake fallow is a shell script' }, () => {
-  test('a report that parses gives the JSON file, also when fallow exits 1', (t) => {
+const BASE_ARGS = ['audit', '--format', 'json', '--quiet', '--max-crap', '30'];
+
+describe('#7473 the structural pre-pass block runs as written', { skip: h.BASH_SKIP }, () => {
+  test('a report that parses is kept, also when fallow exits 1, and the phase base scopes the audit', (t) => {
     const report = '{"verdict":"fail"}';
-    const { result, args, json } = runPass(t, `echo '${report}'\nexit 1`);
+    const { root, result, args, json } = runPass(t, `echo '${report}'\nexit 1`);
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(fs.readFileSync(json, 'utf8'), `${report}\n`);
-    assert.ok(result.stdout.includes(`JSON_PATH=${json}`), result.stdout);
-    assert.ok(!fs.existsSync(`${json}.tmp`), 'the temporary report is moved');
-    assert.deepEqual(args, ['audit', '--format', 'json', '--quiet', '--max-crap', '30', '--changed-since', 'abc123']);
+    assert.equal(h.read(root, json), `${report}\n`);
+    assert.equal(h.exists(root, `${json}.tmp`), false, 'the temporary report is moved');
+    // The phase base is the parent of the first commit that added the phase folder.
+    const planned = h.git(root, 'log', '--format=%H', '--grep=plan phase').trim();
+    const base = h.git(root, 'rev-parse', `${planned}^`).trim();
+    assert.deepEqual(args, [...BASE_ARGS, '--changed-since', base]);
   });
 
   test('at repository scope no argument is added, not even an empty one', (t) => {
     const { result, args } = runPass(t, `echo '{"verdict":"pass"}'`, 'repo');
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.deepEqual(args, ['audit', '--format', 'json', '--quiet', '--max-crap', '30']);
+    assert.deepEqual(args, BASE_ARGS);
   });
 
   test('a failing run gives the warning and no file', (t) => {
-    const { result, json } = runPass(t, 'echo "bad flag" >&2\nexit 2');
+    const { root, result, json, all } = runPass(t, 'echo "bad flag" >&2\nexit 2');
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.match(result.stdout, /WARNING: fallow structural pre-pass failed \(usage error, exit 2\): bad flag/);
-    assert.match(result.stdout, /^JSON_PATH=$/m);
-    assert.ok(!fs.existsSync(json) && !fs.existsSync(`${json}.tmp`), 'no report file is left');
+    assert.match(all, /WARNING: fallow structural pre-pass failed \(usage error, exit 2\): bad flag/);
+    assert.equal(h.exists(root, json), false);
+    assert.equal(h.exists(root, `${json}.tmp`), false, 'no report file is left');
   });
 
-  test('the missing-binary message names the binary only when there is none', () => {
-    // Named by its variable: the launcher fence before it has an `if [ -z` of its own.
-    const body = fence('if [ -z "$FALLOW_BIN" ]');
-    for (const [bin, printed] of [['', true], ['/x/fallow', false]]) {
-      const result = runHook('-c', [`FALLOW_BIN='${bin}'\n${body}`], { interpreter: 'bash', env: { ...process.env, GSD_WS: '' } });
-      requireExited(result, 'missing-binary check');
-      assert.equal(result.stdout.includes('fallow is enabled but no binary was found'), printed, result.stderr);
-      assert.ok(!result.stdout.includes('"'), `no literal quote reaches the message: ${result.stdout}`);
-    }
+  test('a binary that is there gives no missing-binary message', (t) => {
+    const { result, all } = runPass(t, `echo '{"verdict":"pass"}'`, 'repo');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(!all.includes('fallow is enabled but no binary was found'), all);
   });
 });
