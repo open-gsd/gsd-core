@@ -1876,6 +1876,45 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
+  // A workspace whose root is no repository: the code is in the sub-repo `api`, and `other` is not configured.
+  test('without a repository at the root, a shell in a configured sub-repo reads that sub-repo', (t) => {
+    const project = makeProject(t, { config: { planning: { sub_repos: ['api'] } } });
+    const folders = {};
+    for (const name of ['api', 'other']) {
+      const dir = path.join(project.root, name);
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      gitIn(project, ['init', '-q', '-b', 'main'], dir);
+      gitIn(project, ['config', 'commit.gpgsign', 'false'], dir);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', name], dir);
+      folders[name] = dir;
+    }
+    const head = () => gitIn(project, ['rev-parse', 'HEAD'], folders.api);
+    fs.writeFileSync(path.join(project.planning, 'tasks.md'), '- one\n- two\n');
+    for (const cwd of [folders.api, path.join(folders.api, 'src')]) {
+      const qb = (...args) => runGsdTools(['quick-batch', ...args], cwd);
+      const at = head();
+      const made = qb('create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--raw');
+      assert.ok(made.success, made.error);
+      const { batchId, manifest } = JSON.parse(made.output);
+      assert.equal(manifest.base_revision, at);
+      assert.ok(qb('resume', '--batch', batchId, '--current-base-revision', 'HEAD').success);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'more'], folders.api);
+      const stored = () => JSON.parse(fs.readFileSync(path.join(project.planning, 'quick-batches', batchId, 'BATCH.json'), 'utf-8'));
+      const recorded = qb('update', '--batch', batchId, '--record-head');
+      assert.ok(recorded.success, recorded.error);
+      assert.equal(stored().head_revision, head());
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'and more'], folders.api);
+      const named = qb('update', '--batch', batchId, '--head-revision', 'HEAD');
+      assert.ok(named.success, named.error);
+      assert.equal(stored().head_revision, head());
+    }
+    for (const cwd of [project.root, folders.other]) {
+      const made = runGsdTools(['quick-batch', 'create', '--file', 'tasks.md', '--base-revision', 'HEAD'], cwd);
+      assert.equal(made.success, false, cwd);
+      assert.match(String(made.error), /git knows no commit/);
+    }
+  });
+
   // The remote of the sub-repo writes a file when git contacts it.
   test('a lookup never fetches a missing object of a partial clone', (t) => {
     const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });

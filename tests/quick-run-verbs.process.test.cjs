@@ -543,6 +543,32 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     }
   });
 
+  test('no verb that takes --run shows the control characters of a run id', (t) => {
+    const marks = '\u001b\u009b\u202e';
+    const project = makeProject(t);
+    const id = `r${marks}`;
+    for (const args of [
+      ['run', 'start', 'quick-batch', '--run', id],
+      ['run', 'get', 'task_text', '--run', id],
+      ['run', 'set', '--run', id, '--key', 'task_text', '--value', 'x'],
+      ['run', 'resume-command', '--run', id],
+      ['run', 'end', '--run', id],
+      ['init', 'quick-batch', '--run', id],
+      ['query', 'init.quick', '--run', id],
+      ['quick-batch', 'item', '--run', id, '--quick-id', 'q'],
+      ['quick-batch', 'update', '--run', id, '--record-head'],
+      ['check', 'dispatch-gate', '--run', id],
+      ['quick-tasks-log', '--run', id],
+      ['state', 'load', '--run', id, '@run:task_text'],
+    ]) {
+      for (const json of [[], ['--json-errors']]) {
+        const result = runGsdTools([...json, ...args], project.root, homeSandboxEnv(project.home));
+        assert.equal(result.success, false, args.join(' '));
+        for (const mark of marks) assert.ok(!String(result.error).includes(mark), `${args.join(' ')}: ${JSON.stringify(result.error)}`);
+      }
+    }
+  });
+
   test('a template that gives a branch name is used', (t) => {
     const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{num}-{slug}' } } });
     const init = ok(project, initOfRun(project, 'Fix it'));

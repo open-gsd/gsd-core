@@ -618,6 +618,62 @@ describe('#5867 phase unit across planning.sub_repos', () => {
   });
 });
 
+describe('#7888 a sub-repo that is a partial clone', () => {
+  /**
+   * A workspace whose sub-repo `api` is a clone without file contents (`--filter=blob:none`) of a local folder.
+   * `history` commits in that folder before the clone is made. A lookup in the clone never fetches.
+   */
+  function partialClone(history) {
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-partial-'));
+    dirs.push(source);
+    const origin = initRepo(source);
+    origin.git('config', 'uploadpack.allowFilter', 'true');
+    const shas = history(origin);
+    const ws = makeWorkspace([], { subRepos: ['api'] });
+    gitOrThrow(['clone', '-q', '--filter=blob:none', `file://${source.split(path.sep).join('/')}`, path.join(ws.root, 'api')],
+      { env: { ...process.env, ...IDENTITY } });
+    return { ws, shas };
+  }
+  const lines = (prefix) => Array.from({ length: 7 }, (_, i) => `${prefix}${i}`);
+  const stamp = (repo, message) => { repo.git('add', '-A'); repo.git('commit', '-q', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+
+  test('a commit that renames and edits a file is listed without file contents, with both names', () => {
+    const { ws, shas } = partialClone((origin) => {
+      write(origin.dir, 'a.txt', lines('a').join('\n'));
+      stamp(origin, 'chore: seed');
+      origin.git('mv', 'a.txt', 'b.txt');
+      write(origin.dir, 'b.txt', `${lines('a').join('\n')}\nmore\n`);
+      return [stamp(origin, 'feat(01-01): rename')];
+    });
+    const scope = planScope(ws);
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), shas);
+    assert.deepEqual(scope.files, ['api/b.txt']);
+    assert.deepEqual(scope.missingOnDisk, ['api/a.txt']);
+  });
+
+  test('a listing that needs a missing object says that the object is not in this clone', () => {
+    const { ws } = partialClone((origin) => {
+      const body = lines('m');
+      write(origin.dir, 'm.txt', body.join('\n'));
+      stamp(origin, 'chore: seed');
+      origin.git('checkout', '-q', '-b', 'side');
+      write(origin.dir, 'm.txt', ['first', ...body.slice(1)].join('\n'));
+      stamp(origin, 'chore: side');
+      origin.git('checkout', '-q', 'main');
+      write(origin.dir, 'm.txt', [...body.slice(0, -1), 'last'].join('\n'));
+      stamp(origin, 'chore: main');
+      origin.git('merge', '-q', '--no-ff', '-m', 'feat(01-01): merge', 'side');
+      write(origin.dir, 'm.txt', 'after\n');
+      stamp(origin, 'chore: after');
+      return [];
+    });
+    const scope = planScope(ws);
+    assert.equal(scope.status, 'unresolvable');
+    assert.match(scope.reason, /a needed object is not in this clone/);
+  });
+});
+
 describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
   test('[regression] the verb resolves (outcome pass-shaped, not unavailable) for a sub_repos workspace', () => {
     const ws = makeWorkspace(['app']);
