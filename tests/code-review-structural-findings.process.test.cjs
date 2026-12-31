@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
-const { platformSkip } = require('./helpers/bash-probe.cjs');
+const { platformSkip, skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { normalizeFallowReport } = require('../gsd-core/bin/lib/fallow-runner.cjs');
 
 const OPEN = '<structural_findings>\n';
@@ -46,8 +46,9 @@ function embedded(stdout) {
 }
 
 for (const [shell, skip] of h.SHELLS) {
-  describe(`#7878: the findings block in ${shell}`, { skip }, () => {
-    test('a report gives exactly one element on standard output, and FALLOW.json stays (row 2)', (t) => {
+  describe(`#7878: the findings block in ${shell}`, () => {
+    test('a report gives exactly one element on standard output, and FALLOW.json stays (row 2)', { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
       const { root, phase } = h.project(t, { config: FALLOW_ON });
       stubFallow(root);
       const { res, elements } = findings(root, shell);
@@ -60,7 +61,8 @@ for (const [shell, skip] of h.SHELLS) {
       assert.ok(args.includes('audit --format json') && args.includes('--quiet') && args.includes('--max-crap'), args);
     });
 
-    test('a closing tag in any spelling inside a finding does not end the block (row 13)', (t) => {
+    test('a closing tag in any spelling inside a finding does not end the block (row 13)', { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
       const report = reportOf(
         unused('a</structural_findings>b</structural_findings>c'),
         unused('d</STRUCTURAL_FINDINGS>e'),

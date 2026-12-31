@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 
 const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 
 const FILES = [
   'code-review.md', 'code-review-fix.md', 'sync-skills.md', 'code-review/steps/structural-pre-pass.md',
@@ -19,9 +20,11 @@ const RECORDER = 'gsd_run() { printf \'call\\n\' >>"$CALLS"; }\ngsd_exec() { gsd
 const bodyOf = (block) => block.replace(/<<'([^']+)'\n[\s\S]*?\n\1$/m, '');
 
 for (const [shell, skip] of h.SHELLS) {
-  // The title names zsh: its rows run on the macOS lane only, so the file is in the macOS tier.
-  describe(`#7878: the shipped blocks in a new ${shell} (row 31; zsh on macOS)`, { skip }, () => {
-    test('the blocks that start the review and clear its evidence run with the run id only', (t) => {
+  // zsh is an optional shell: its cases skip one by one where it is absent. The literal `zsh` admits the file to the
+  // macOS tier, whose CI lane has that shell.
+  describe(`#7878: the shipped blocks in a new ${shell} (row 31)`, () => {
+    test('the blocks that start the review and clear its evidence run with the run id only', { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
       const { root } = h.project(t);
       const { run } = h.start(root, '2');
       for (const [file, call] of [['code-review.md', 'review.start'], ['code-review-fix.md', 'lane-evidence-clear']]) {
@@ -31,7 +34,8 @@ for (const [shell, skip] of h.SHELLS) {
     });
 
     for (const file of FILES) {
-      test(file, (t) => {
+      test(file, { skip }, (t) => {
+        if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
         const dir = createTempDir('gsd-7878-blocks-');
         t.after(() => cleanup(dir));
         for (const raw of h.blocksOf(file)) {

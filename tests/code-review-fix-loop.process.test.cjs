@@ -11,7 +11,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { platformSkip } = require('./helpers/bash-probe.cjs');
+const { platformSkip, skipIfNoShell } = require('./helpers/bash-probe.cjs');
 
 const FIX = 'code-review-fix.md';
 const PASSES = 3;
@@ -53,8 +53,9 @@ const step = (answer) => [answer.action, answer.iteration];
 describe('#7878: the shipped blocks of the loop', () => {
   for (const [shell, skip] of h.SHELLS) {
     test(`review, fix, review, fix, done in ${shell}, each block with the run id only (row 3)`, { skip }, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
       const f = fixture(t);
-      const run = (words, without = []) => {
+      const run =(words, without = []) => {
         const res = h.shell(h.block(FIX, words, { run: f.run }, without), f.root, { interpreter: shell });
         assert.equal(res.exitCode, 0, `${words.join(' ')}: ${res.stderr}`);
         return JSON.parse(res.stdout);

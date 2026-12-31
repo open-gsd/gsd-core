@@ -369,7 +369,7 @@ module.exports = {
   "tests/state-write-path-drift-guard.test.cjs",
   "tests/state.platform.test.cjs",
   "tests/state.test.cjs",
-  "tests/structural-pre-pass-fence.test.cjs",
+  "tests/structural-pre-pass-fence.process.test.cjs",
   "tests/sub-repos-evaluation-scope-5867.test.cjs",
   "tests/tdd-gate-model-overrides.test.cjs",
   "tests/template.test.cjs",

@@ -64,7 +64,7 @@ tests/code-review-fix-finish.process.test.cjs	#7878: real git commits of the fix
 tests/code-review-fix-loop.process.test.cjs	#7878: runs the shipped loop blocks with the built CLI, and the loop renames and removes files
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
 tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: every case skips on win32 (the fences are POSIX bash), so the file is admitted for its import and skip path only
-tests/code-review-iteration-backup-name.property.test.cjs	#7878: review.fix-finish removes backup files through the built CLI
+tests/code-review-iteration-backup-name.property.process.test.cjs	#7878: review.fix-finish removes backup files through the built CLI
 tests/code-review-lanes-run.process.test.cjs	#7878: starts a stand-in reviewer on PATH; its cases skip on win32, so it is admitted for its import and skip path
 tests/code-review-necessity.test.cjs	baseline (#6551)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it) and its read-only phase directory row is a POSIX chmod case that carries the win32 skip
@@ -413,7 +413,7 @@ tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file
 tests/state-todos-render.test.cjs	baseline (#6551)
 tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword matches the fs method name in fixture source text; no link is created and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
-tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
+tests/structural-pre-pass-fence.process.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/subject-first-line.platform.test.cjs	baseline (#6551)
 tests/tdd-gate-split-dispatch.test.cjs	#4696: runs the shipped execute-phase split-decision block under a real `bash` (runHook interpreter)

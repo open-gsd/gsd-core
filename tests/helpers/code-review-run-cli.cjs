@@ -10,7 +10,6 @@ const { createTempGitProject, cleanup, TOOLS_PATH } = require('../helpers.cjs');
 const { runNode, runHook, requireExited } = require('./process-seam.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { gitOrThrow } = require('./git-fixture.cjs');
-const { createSkipUnless, platformSkip } = require('./bash-probe.cjs');
 const { posixBashSkip } = require('./posix-bash-gate.cjs');
 const { scanFencedBlocks } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
@@ -18,10 +17,8 @@ const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const ROOT = path.join(__dirname, '..', '..');
 const WORKFLOWS = path.join(ROOT, 'gsd-core', 'workflows');
 const BASH_SKIP = posixBashSkip();
-const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
-  ? platformSkip('zsh behavior tests run on the macOS lane')
-  : createSkipUnless()('zsh'));
-const SHELLS = [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]];
+// zsh is an optional shell: its row has no skip here, each of its tests calls skipIfNoShell first (TESTING-STANDARDS.md).
+const SHELLS = [['bash', BASH_SKIP], ['zsh', false]];
 
 const GIT_ENV = {
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',

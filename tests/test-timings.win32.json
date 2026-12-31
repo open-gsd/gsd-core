@@ -396,7 +396,7 @@
     "state-todos-render.test.cjs": 1359,
     "state-write-path-drift-guard.test.cjs": 21525,
     "state.platform.test.cjs": 1256,
-    "structural-pre-pass-fence.test.cjs": 5,
+    "structural-pre-pass-fence.process.test.cjs": 5,
     "sub-repos-evaluation-scope-5867.test.cjs": 63751,
     "subject-first-line.platform.test.cjs": 5,
     "tdd-gate-split-dispatch.test.cjs": 23618,

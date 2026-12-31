@@ -29,7 +29,7 @@ function runPass(t, fallowBody, scope = 'phase') {
 
 const BASE_ARGS = ['audit', '--format', 'json', '--quiet', '--max-crap', '30'];
 
-describe('#7473 the structural pre-pass block runs as written', { skip: h.BASH_SKIP }, () => {
+describe('#7473 the structural pre-pass block runs as written in a real shell',{ skip: h.BASH_SKIP }, () => {
   test('a report that parses is kept, also when fallow exits 1, and the phase base scopes the audit', (t) => {
     const report = '{"verdict":"fail"}';
     const { root, result, args, json } = runPass(t, `echo '${report}'\nexit 1`);

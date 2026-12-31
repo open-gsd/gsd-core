@@ -29,7 +29,7 @@ function removed(t, names) {
 
 const oracle = (names) => names.filter((n) => BACKUP.test(n)).sort();
 
-describe('#5506 backup name grammar', () => {
+describe('#5506 backup name grammar through the built CLI in a child process', () => {
   test('review.fix-finish removes exactly the .iter<digits>.md names', (t) => {
     // Digit strings of length 0, 1, 2: below, at and above the "at least one digit" limit.
     const digits = fc.array(fc.constantFrom('0', '1', '2', '7', '9'), { maxLength: 2 })

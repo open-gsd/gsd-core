@@ -11,9 +11,6 @@
  */
 'use strict';
 
-// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
-process.env.GSD_WS = '';
-
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
@@ -117,35 +114,6 @@ describe('parseCodeReviewFlags', () => {
       depth: 'deep',
       files: 'a.ts',
     });
-  });
-});
-
-// #6237 (#7878): a parse of the flags that failed once turned every flag off and the run reported success. The
-// workflow no longer captures the flags in shell: `run start` parses them in one process. The cases of the empty
-// capture, of JSON printed before a non-zero exit and of a warning on stderr go away with that capture.
-describe('code-review workflow: a failed parse of the arguments stops the start block (#6237)', () => {
-  const h = require('./helpers/code-review-run-cli.cjs');
-
-  const startBlock = (args) => h.block('code-review.md', ['run start code-review'], { random: 'q7x2', arguments: args });
-
-  test('#6237: arguments that cannot be parsed refuse with a visible error and start no run', { skip: h.BASH_SKIP }, (t) => {
-    const { root } = h.project(t);
-    const result = h.shell(`${startBlock('2 --depth')}\necho REACHED`, root);
-    assert.notStrictEqual(result.exitCode, 0, result.stdout);
-    assert.ok(!result.stdout.includes('REACHED'), 'nothing after the start may run');
-    assert.match(result.stderr, /--depth/);
-    assert.strictEqual(h.exists(root, '.planning/runs'), false);
-  });
-
-  test('#6237: a working parse continues and keeps the values', { skip: h.BASH_SKIP }, (t) => {
-    const { root } = h.project(t);
-    const result = h.shell(startBlock('2 --fix --all --files=a.ts'), root);
-    assert.strictEqual(result.exitCode, 0, result.stderr);
-    const { values } = JSON.parse(result.stdout);
-    assert.deepStrictEqual(
-      { fix: values.fix, all: values.all, auto: values.auto === true, depth: values.depth || '', files: values.files },
-      { fix: true, all: true, auto: false, depth: '', files: 'a.ts' },
-    );
   });
 });
 

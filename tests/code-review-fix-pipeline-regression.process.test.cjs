@@ -17,7 +17,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -33,12 +33,6 @@ const SNIPPET_OPTS = {
 // The snippets are POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
-// zsh runs the same POSIX snippet, so win32 skips first. Only the macOS lane provides zsh (the Linux
-// CI image has none), so other hosts skip by platform; on darwin a missing zsh fails the file at
-// load under CI or GSD_REQUIRE_BASH_TOOLS and skips announced elsewhere.
-const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
-  ? platformSkip('zsh behavior tests run on the macOS lane')
-  : createSkipUnless()('zsh'));
 
 const ROOT = path.resolve(__dirname, '..');
 const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
@@ -78,8 +72,8 @@ describe('#5506 — the disposition step reads the iteration backups', () => {
 
   // The disposition step's backup loop under zsh, whose default NOMATCH aborts an unmatched glob
   // with `no matches found`. No backup is the common case: every non---auto run.
-  test('T6j — the disposition backup loop runs under zsh (real zsh)',
-    { skip: ZSH_SKIP }, (t) => {
+  test('T6j — the disposition backup loop runs under zsh (real zsh)', (t) => {
+    if (skipIfNoShell(t, 'zsh')) return;
     const loop = span(DISP, '_fix_any=0', '[ "$NG_WAS_SET" = true ]').join('\n');
     // The probe exits with `_fix_any` (0 or 1), or 9 when the caller's NULL_GLOB was not restored.
     const fixAny = (name) => {

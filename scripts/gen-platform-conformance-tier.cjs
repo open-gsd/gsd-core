@@ -472,7 +472,7 @@ const ALWAYS_REAL_OS = new Map([
   ],
   // #7878: its process start is in tests/helpers/code-review-run-cli.cjs, so the file carries no token.
   [
-    'tests/code-review-iteration-backup-name.property.test.cjs',
+    'tests/code-review-iteration-backup-name.property.process.test.cjs',
     'review.fix-finish removes backup files through the built CLI, where Windows file name and delete ' +
       'semantics differ.',
   ],
