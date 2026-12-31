@@ -260,7 +260,7 @@ Do these build-time embeds before the spawn, in this order:
    executor, and only an unconfigured non-Claude project gets the full agent file from it (#2454). The child has no host
    subagent machinery, so the role definition must ride the prompt (#3637).
 
-Resolve TDD-applicability for this plan; the block prints `TDD_APPLICABLE`:
+Resolve TDD-applicability for this plan; the block prints `TDD_APPLICABLE`. When `values.tdd` of the run is true, add `--run {run}` to the `phase.tdd-applicable` call of this block, so that the verb sees `--tdd`.
 
 ```bash
 # Resolve TDD-applicability for THIS plan (#4266/#4272) — fail closed on

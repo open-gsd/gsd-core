@@ -6,6 +6,9 @@ that plan's `Agent()` prompt in step 3. Resolves whether this dispatch is TDD
 
 ## Resolution
 
+When `values.tdd` of the run is true, add `--run {run}` to the `phase.tdd-applicable` call of this block, so that the
+verb sees `--tdd`.
+
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
