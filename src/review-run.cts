@@ -207,7 +207,7 @@ function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
   const found = linked ?? listed;
   if (found === '') error(`Phase ${phase} not found. Run ${command('progress')} to see available phases.`, ERROR_REASON.INVALID_ARGUMENT);
   const dir = toPosix(path.resolve(ctx.projectRoot, found));
-  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_padded'))) : phaseLocator.resolvePhaseDirectoryLookup(ctx, phase).normalized;
+  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_file_prefix'))) : phaseLocator.resolvePhaseDirectoryLookup(ctx, phase).normalized;
   return {
     ctx,
     id,
@@ -1039,7 +1039,7 @@ function commitFixReport(run: Run, commitDocs: boolean): string[] {
 /** `--auto`: the backups of a clean end go; those of any other end stay and are committed (#5506). */
 function cleanBackups(run: Run, commitDocs: boolean): string[] {
   const status = reviewStatusOf(readText(run.artifact('REVIEW')));
-  // A backup is exactly <stem>.iter<digits>.md. `padded` holds letters, digits and dots only.
+  // A backup is exactly <stem>.iter<digits>.md. `padded` is the file prefix of the phase, taken as plain text.
   const backups = ['REVIEW', 'REVIEW-FIX'].flatMap((stem) => {
     const prefix = `${run.padded}-${stem}.iter`;
     return fs.readdirSync(run.dir).sort()
