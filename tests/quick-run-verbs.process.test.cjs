@@ -20,7 +20,7 @@ const { commitPlanFiles } = require('../gsd-core/bin/lib/git-base-branch.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
-const at = (ms) => ({ env: { GSD_NOW_MS: String(ms) } });
+const at = (ms) => ({ env: { GSD_TEST_MODE: '1', GSD_NOW_MS: String(ms) } });
 const quickDirs = (project) => (fs.existsSync(path.join(project.planning, 'quick'))
   ? fs.readdirSync(path.join(project.planning, 'quick')) : []);
 const readState = (project) => fs.readFileSync(path.join(project.planning, 'STATE.md'), 'utf8');
@@ -260,7 +260,9 @@ describe('#7888: check dispatch-gate', () => {
     assert.match(verdict.messages.join('\n'), /workflow\.use_worktrees/);
   });
 
-  test('row 28: an answer that cannot be read is blocked with a reason of its own, and does not pass', (t) => {
+  // The mock lives in this process, so a run in which `runGsdTools` starts a process does not see it.
+  const mockSeen = { skip: process.env.GSD_TEST_CLI_MODE === 'process' && 'the mocked resolver is in the test process' };
+  test('row 28: an answer that cannot be read is blocked with a reason of its own, and does not pass', mockSeen, (t) => {
     const project = gateFixture(t);
     // The gate asks the runtime resolver and the capability registry; here the resolver cannot answer.
     t.mock.method(runtimeSlash, 'resolveRuntime', () => { throw new Error('unreadable'); });

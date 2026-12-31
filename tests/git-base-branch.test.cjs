@@ -328,10 +328,11 @@ describe('#1146: git.base-branch resolver', () => {
 
       // #7888: quick.md resolves no base branch itself. `git.work-branch` runs the resolver:
       // tests/quick-branching.test.cjs, "a new branch forks off git.base_branch when it is set" (#1146).
+      const call = name === 'quick.md' ? /gsd_run query git\.work-branch/ : RESOLVER_CALL;
       assert.ok(
-        name === 'quick.md' || RESOLVER_CALL.test(content),
-        `${name} does not call \`gsd_run query git.base-branch\`. ` +
-        'All five affected workflows must delegate to the single resolver (Issue #1146).',
+        call.test(content),
+        `${name} does not call ${call.source}. All five affected workflows must delegate to the single resolver ` +
+        '(Issue #1146).',
       );
     }
   });

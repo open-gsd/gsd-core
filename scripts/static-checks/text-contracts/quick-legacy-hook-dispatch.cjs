@@ -105,7 +105,7 @@ module.exports = {
     }, 'the quick-batch plan:pre snapshot must feed contributions into each planner prompt');
 
     ctx.docs([...quickFiles, ...batchFiles]).satisfies((text) => {
-      const guarded = legacyCalls(text).filter((c) => /RESUME|QUICK_HOOKS/.test(text.slice(text.lastIndexOf('\n', c.index) + 1, c.index)));
+      const guarded = legacyCalls(text).filter((c) => /RESUME|resume_stage|QUICK_HOOKS/.test(text.slice(text.lastIndexOf('\n', c.index) + 1, c.index)));
       return guarded.length === 0 || `resume-guarded: ${pointsOf(guarded)}`;
     }, 'no legacy render call may be skipped on a resumed run');
   },
