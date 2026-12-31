@@ -188,6 +188,8 @@ test('#1856: reporting degrades to the plain refusal when no base ref resolves',
     fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
     git(dir, 'add', '-A');
     git(dir, 'commit', '--quiet', '-m', 'only');
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{}');
     const r = runGuard(dir);
     assert.equal(r.status, 1, 'still refuses with no resolvable base');
     assert.match(r.stderr, /refusing to execute waves/);
