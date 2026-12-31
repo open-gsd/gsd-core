@@ -1084,7 +1084,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeCheck({ args, cwd, raw, error, ctx, workstreamContext }) {
     if (args[1] === 'dispatch-gate') {
-      require('./lib/check-command-router.cjs').refuseQuickFlags(args[1], args);
+      const quickRefusal = require('./lib/gate-args.cjs').quickFlagRefusal(args[1], args);
+      if (quickRefusal !== null) error(quickRefusal, ERROR_REASON.USAGE);
       routeDispatchGate({ args, cwd, raw, ctx });
       return;
     }

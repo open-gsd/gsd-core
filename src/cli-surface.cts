@@ -1403,6 +1403,8 @@ const NEEDS: Record<string, string[][]> = {
   'git.commit-plan': [ONE, ['plan']],
   // The run holds the task text, so the verb takes nothing else.
   'quick-tasks-log': [['run']],
+  // #7888: the run, or both flags. The flag stands first in each group, so that each group is demanded on its own.
+  'quick-tasks-task-json': [['quick-id', 'run'], ['quick-modes', 'run']],
   'quick-batch.verification-routing': each('status'),
   'quick-tasks-append': [['task', '<1>']],
   'record-dispatch-isolation': each('isolation'),

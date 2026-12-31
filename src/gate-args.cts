@@ -25,6 +25,25 @@ export function readGateArgs(verb: string, args: readonly string[]): GateArgs | 
   return { flags: parsed.data, words: projection.positionalWords(argv, spec, 2) };
 }
 
+/** A quick task's flag, in either form. */
+const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
+/**
+ * The `check` verb that may be given one (#6533, ADR-6178 D3: a quick id is never passed as a phase number):
+ * `evaluation-scope` resolves `--quick <id>` itself (and refuses `--quick-modes`). Every other verb answers for a
+ * phase or the whole checkout, so the flag is refused: no verdict is delivered, and the gate follows its
+ * `onError`. A quick task's `predicate` gate is run without the flags.
+ */
+const QUICK_FLAG_VERB = 'evaluation-scope';
+
+/**
+ * The refusal of a quick task's flag, or null. `argv` is `check <verb> <args>`. The `check` router asks, and so does
+ * the launcher for `check dispatch-gate`, which it holds itself (#7888). Each of them reports it as a usage error.
+ */
+export function quickFlagRefusal(verb: unknown, argv: readonly string[]): string | null {
+  if (verb === QUICK_FLAG_VERB || !argv.slice(2).some((a) => QUICK_FLAG_RE.test(a))) return null;
+  return `check ${JSON.stringify(verb)} does not answer for a quick task: --quick and --quick-modes are refused`;
+}
+
 /** The last value of a repeatable value flag; undefined when the flag carries none. */
 export function lastValue(flags: projection.ParsedNamedArgs, name: string): string | undefined {
   return (flags[name] as string[] | undefined)?.at(-1);

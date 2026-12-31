@@ -671,7 +671,12 @@ function stripQuickCellRegions(text) {
 function scanContextKinds(text, expectedInto, context) {
   // A line naming the result of a `--context quick` render (`QUICK_PLAN_PRE_JSON`) is annotated dispatch text even
   // outside a quick-cell region (the planner prompt), so it never credits a legacy call.
-  const annotatedVars = [...text.matchAll(/\b([A-Z][A-Z0-9_]*)=\$\(gsd_run loop render-hooks [^\n]*--context[ =]quick(?=\s|$)/gm)].map((v) => v[1]);
+  // The name is a shell assignment on the call, or (ADR-7874 D8: one verb per shell block) the first
+  // "The answer is `NAME`" after the call's block (#7888).
+  const annotatedVars = [
+    ...text.matchAll(/\b([A-Z][A-Z0-9_]*)=\$\(gsd_run loop render-hooks [^\n]*--context[ =]quick(?=\s|$)/gm),
+    ...text.matchAll(/^[ \t]*gsd_run loop render-hooks [^\n]*--context[ =]quick(?=\s)[^\n]*\n[ \t]*```[ \t]*\r?\n\s*The answer is `([A-Z][A-Z0-9_]*)`/gm),
+  ].map((v) => v[1]);
   const namesAnnotated = (line) => annotatedVars.some((v) => new RegExp(`\\b${v}\\b`).test(line));
   const stripped = stripQuickCellRegions(text).split('\n').map((line) => (namesAnnotated(line) ? '' : line)).join('\n');
   const sites = [];

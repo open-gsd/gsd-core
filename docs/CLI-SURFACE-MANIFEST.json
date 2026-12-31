@@ -3665,7 +3665,16 @@
         "quick-modes": "value"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "quick-id",
+          "run"
+        ],
+        [
+          "quick-modes",
+          "run"
+        ]
+      ],
       "workstreamScoped": true
     },
     {
