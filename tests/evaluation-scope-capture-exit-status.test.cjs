@@ -5,16 +5,19 @@ process.env.GSD_WS = '';
 
 /**
  * #5170 (Phase 8 of epic #5056): `check evaluation-scope` exits UNAVAILABLE (69) with its JSON on
- * stdout when the scope is `unresolvable`. The two workflow captures that keep that JSON (the
+ * stdout when the scope is `unresolvable`. The workflow capture that keeps that JSON (the
  * reason it carries is what the review prints) must survive it under `set -e`, keep the JSON for
  * exit 69, and stop with the status of the call for any other non-zero status (#7876).
  *
- * Each documented capture is extracted from the workflow and run under bash with `set -e` and a
+ * The documented capture is extracted from the workflow and run under bash with `set -e` and a
  * stub `gsd_run` returning each status.
  */
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span: docSpan, runBash } = require('./helpers/doc-bash-span.cjs');
 
@@ -38,13 +41,19 @@ const CAPTURES = [
     probe: 'printf "STATUS=%s\\nREASON=%s\\n" "$SCOPE_STATUS" "$SCOPE_REASON"',
     reads: (r) => ({ status: /^STATUS=(.*)$/m.exec(r.stdout)?.[1], reason: /^REASON=(.*)$/m.exec(r.stdout)?.[1] }),
   },
-  {
-    name: 'quick-task review scope capture',
-    lines: () => span('quick.md', 'QUICK_SCOPE_RC=0', 'QUICK_SCOPE_JSON=$(gsd_run').concat(span('quick.md', 'if [ "$QUICK_SCOPE_RC"', 'if [ "$QUICK_SCOPE_RC"')),
-    probe: 'node -e \'let s=process.argv[1];try{const v=JSON.parse(s);console.log("STATUS="+v.status+"\\nREASON="+v.reason)}catch{console.log("STATUS=\\nREASON=")}\' "$QUICK_SCOPE_JSON"',
-    reads: (r) => ({ status: /^STATUS=(.*)$/m.exec(r.stdout)?.[1], reason: /^REASON=(.*)$/m.exec(r.stdout)?.[1] }),
-  },
 ];
+
+// #7888: quick keeps no capture. Its scope call is the only command of its block, so the status and the JSON
+// that the orchestrator reads are those of the call.
+describe('quick-task review scope call', () => {
+  test('nothing in the block of the call can hide its status', () => {
+    const fences = shellFences(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick.md'), 'utf8'))
+      .filter((fence) => fence.body.includes('check evaluation-scope'));
+    assert.deepEqual(fences.map((fence) => fence.body.trim()), [
+      'gsd_run check evaluation-scope --quick "{quick_id}" --include-files --raw --run {run}',
+    ]);
+  });
+});
 
 for (const capture of CAPTURES) {
   describe(`${capture.name} (bash, set -e, stub gsd_run)`, { skip: SKIP }, () => {
