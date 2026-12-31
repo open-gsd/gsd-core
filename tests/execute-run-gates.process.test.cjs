@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { cli, ok, project, git, commit, start, record, summary } = require('./helpers/execute-run.cjs');
 
@@ -258,6 +259,87 @@ describe('#7879: the executor prompt file', () => {
     assert.equal(two.block, true);
     assert.match(two.message, /no executor prompt file, or more than one/);
     assert.deepEqual([fs.existsSync(first), fs.existsSync(second)], [false, false]);
+  });
+
+  // The cases below held for the shell of the step (#5531, #7473).
+  test('any text comes back as written: quotes, $(...), backticks, CRLF, a BOM, a closing tag, trailing newlines', (t) => {
+    const p = started(t);
+    const marker = path.join(p.dir, 'ran');
+    const pieces = ["'", '"', '\\', `$(touch ${marker})`, `\`touch ${marker}\``, '$HOME', '${x}', '\n', '\r\n', '\n</success_criteria>\n', 'a', ' ', '\u00fc', '\ufeff'];
+    fc.assert(
+      fc.property(fc.array(fc.constantFrom(...pieces), { maxLength: 12 }), (parts) => {
+        const text = `${GOOD}${parts.join('')}`;
+        fs.writeFileSync(create(p), text);
+        assert.equal(ask(p).prompt, text);
+        assert.equal(fs.existsSync(marker), false);
+      }),
+      { numRuns: 8, includeErrorInReport: true, examples: [[pieces]] },
+    );
+  });
+
+  test('a prompt larger than a pipe buffer comes back whole', (t) => {
+    const p = started(t);
+    const text = `${GOOD}${'x'.repeat(200 * 1024)}\n`;
+    fs.writeFileSync(create(p), text);
+    assert.equal(ask(p).prompt, text);
+  });
+
+  for (const [label, plant] of [
+    ['a directory', (file) => fs.mkdirSync(file)],
+    ['a symlink', (file, target) => fs.symlinkSync(target, file)],
+  ]) {
+    test(`${label} with the name of the prompt file is no prompt file: the check stops and removes it`, { skip: process.platform === 'win32' && label === 'a symlink' && 'a file symlink needs a privilege on Windows' }, (t) => {
+      const p = started(t);
+      const file = create(p);
+      const target = path.join(p.dir, 'elsewhere.txt');
+      fs.writeFileSync(target, `${GOOD}text that must not reach the executor\n`);
+      fs.unlinkSync(file);
+      plant(file, target);
+      const answer = ask(p);
+      assert.equal(answer.block, true);
+      assert.match(answer.message, /no executor prompt file, or more than one/);
+      assert.throws(() => fs.lstatSync(file), { code: 'ENOENT' });
+      assert.equal(fs.existsSync(target), true, 'the link target stays');
+    });
+  }
+
+  test('create removes the leftover of its plan and files that are over a day old, and keeps the rest', (t) => {
+    const p = started(t);
+    const first = create(p);
+    const stem = first.slice(0, -6);
+    const minutesAgo = (file, minutes) => {
+      fs.writeFileSync(file, GOOD);
+      const when = new Date(Date.now() - minutes * 60 * 1000);
+      fs.utimesSync(file, when, when);
+      return file;
+    };
+    const folder = path.dirname(first);
+    const other = path.join(folder, 'gsd-executor-prompt-another-run');
+    const over = minutesAgo(`${other}-old111`, 1441);
+    const under = minutesAgo(`${other}-new222`, 1439);
+    const nearMisses = [`${stem}abcde`, `${stem}abcdefg`].map((file) => minutesAgo(file, 0));
+    const unrelated = minutesAgo(path.join(folder, 'notes.txt'), 2880);
+    const second = create(p);
+    assert.equal(fs.existsSync(first), false, 'the leftover of this plan');
+    assert.equal(fs.existsSync(over), false, 'over a day old');
+    assert.deepEqual([under, ...nearMisses, unrelated, second].map((file) => fs.existsSync(file)), [true, true, true, true, true]);
+  });
+
+  test('a .claude folder that is a symlink is followed; a .claude that is a file gives no prompt file', { skip: process.platform === 'win32' && 'a symlink needs a privilege on Windows' }, (t) => {
+    const p = started(t);
+    const dot = path.join(p.dir, '.claude');
+    const target = path.join(p.dir, 'elsewhere');
+    fs.mkdirSync(target);
+    cleanup(dot);
+    fs.symlinkSync(target, dot);
+    const file = create(p);
+    assert.equal(path.dirname(fs.realpathSync(file)), fs.realpathSync(target));
+    fs.writeFileSync(file, GOOD);
+    assert.equal(ask(p).prompt, GOOD);
+    fs.unlinkSync(dot);
+    fs.writeFileSync(dot, 'a file where the folder is expected');
+    const refused = cli(p.dir, ['check', 'executor-prompt', '--create', '--run', p.run, '--plan', '01-01']);
+    assert.equal(refused.json?.prompt_file, undefined, refused.stdout);
   });
 });
 
