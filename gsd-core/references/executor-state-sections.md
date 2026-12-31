@@ -21,6 +21,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 : "${GSD_WS?}"
 # GSD_WS (--ws <name> or empty) is set first in this shell: by init_context inline, by the prompt's <workstream> line in a spawned executor.
 # Each section takes the first heading name that returns text; the names are the ones the state writers accept.
+STATE_STATUS=""
 _state_section() {
   for _name in "$@"; do
     _rc=0
