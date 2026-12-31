@@ -57,7 +57,8 @@ function runTrackShipping({ failPush = false, unsetWs = false, branch = 'fix/shi
       // `query planning.inspect --pick generated_from.planning_root` returns the fixture's absolute
       // `.planning` dir (#5861); every call is recorded.
       'gsd_run() { printf "gsd_run %s\\n" "$*" >> "$CALLS"; if [ "$2" = "planning.inspect" ]; then printf "%s" "$PWD/.planning"; fi; }',
-      'git() { printf "git %s\\n" "$*" >> "$CALLS"; if [ "$1" = push ] && [ -n "$FAIL_PUSH" ]; then return 1; fi; }',
+      // #7976: each block reads the branch from git, so the stand-in answers as git does.
+      'git() { printf "git %s\\n" "$*" >> "$CALLS"; if [ "$1 $2" = "branch --show-current" ]; then printf "%s\\n" "$FIXTURE_BRANCH"; fi; if [ "$1" = push ] && [ -n "$FAIL_PUSH" ]; then return 1; fi; }',
       'gh() { printf "gh %s\\n" "$*" >> "$CALLS"; }',
     ].join('\n');
     const env = {
@@ -66,7 +67,7 @@ function runTrackShipping({ failPush = false, unsetWs = false, branch = 'fix/shi
       GSD_WS: '',
       CALLS: callsPath,
       FAIL_PUSH: failPush ? '1' : '',
-      CURRENT_BRANCH: branch,
+      FIXTURE_BRANCH: branch,
       PHASE_NUMBER: '7',
       PR_NUMBER: '123',
       padded_phase: '07',
