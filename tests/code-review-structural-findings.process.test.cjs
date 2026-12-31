@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { isolatedPath } = require('./helpers/isolated-env.cjs');
 const { normalizeFallowReport } = require('../gsd-core/bin/lib/fallow-runner.cjs');
@@ -198,5 +198,31 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
     assert.equal(res.exitCode, 0, res.stderr);
     assert.equal(elements, 0, res.stdout);
     assert.match(all, /warning/i);
+  });
+
+  test('in a linked worktree without its own .planning, fallow runs there; the main binary is the fallback', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    h.write(root, '.gitignore', '.planning/\nnode_modules/\n');
+    h.git(root, 'rm', '-r', '-q', '--cached', '.planning');
+    h.commit(root, 'chore: planning stays local');
+    const parent = createTempDir('gsd-7878-linked-');
+    t.after(() => cleanup(parent));
+    const linked = path.join(parent, 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    // Each stand-in writes its own name into the folder that it runs in.
+    const stub = (at, name) => {
+      h.write(at, 'node_modules/.bin/fallow', `#!/bin/sh\necho ${name} > ran.txt\necho '${JSON.stringify(reportOf())}'\n`);
+      fs.chmodSync(path.join(at, 'node_modules', '.bin', 'fallow'), 0o755);
+    };
+    stub(root, 'main');
+    stub(linked, 'linked');
+    for (const [name, ran] of [['linked', 'linked'], ['fallback', 'main']]) {
+      if (name === 'fallback') fs.rmSync(path.join(linked, 'node_modules'), { recursive: true });
+      const { res, elements } = findings(linked);
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.equal(elements, 1, `${name}: ${res.stderr}`);
+      assert.equal(h.read(linked, 'ran.txt').trim(), ran, name);
+      assert.equal(h.exists(root, 'ran.txt'), false, `${name}: fallow ran in the main checkout`);
+    }
   });
 });

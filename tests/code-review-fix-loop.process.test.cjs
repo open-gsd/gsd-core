@@ -31,7 +31,7 @@ describe('#7878: the shipped blocks of the loop', () => {
       };
       assert.equal(run(['review.fix-start']).action, 'fix');
       f.fixer();
-      const first = run(['review.fix-loop'], ['--after']);
+      const first = run(['review.fix-loop', '--after fix']);
       assert.deepEqual(step(first), ['review', 2]);
       f.reviewer();
       assert.deepEqual(step(run(['review.fix-loop', '--after review'])), ['fix', 2]);
@@ -279,5 +279,74 @@ describe('#7878: review.fix-loop', () => {
     assert.ok(!answer.message.includes('All issues resolved'), answer.message);
     assert.equal(h.read(f.root, `${f.phase}/02-REVIEW-FIX.iter2.md`), fixReport(2));
     assert.equal(h.exists(f.root, f.paths.fix), false);
+  });
+});
+
+describe('#7878: the step that the run record keeps', () => {
+  // The session ended after the loop, before `review.fix-finish`: the workflow of the resumed run reviews again.
+  test('an ended loop answers ended, and the review that starts again gives its findings a fixer', (t) => {
+    const f = fixture(t);
+    f.fixStart();
+    assert.equal(f.loop().action, 'done');
+    assert.equal(f.fixStart().action, 'ended');
+
+    h.verb(f.root, 'review.start', f.run);
+    f.reviewer();
+    h.verb(f.root, 'review.accept', f.run);
+    assert.deepEqual(step(f.fixStart()), ['fix', 1]);
+  });
+
+  test('a second fix-start repeats the fix, moves no file and says that it is a repeat', (t) => {
+    for (const text of ['2 --fix', '2 --fix --auto']) {
+      const f = fixture(t, { text });
+      const previous = `${f.phase}/02-REVIEW-FIX.previous.md`;
+      h.write(f.root, f.paths.fix, 'EARLIER-RUN\n');
+      assert.equal(f.fixStart().resumed, undefined, text);
+      h.write(f.root, f.paths.fix, 'THIS-RUN\n');
+      const second = f.fixStart();
+      assert.deepEqual([...step(second), second.resumed], ['fix', 1, true], text);
+      assert.equal(h.read(f.root, previous), 'EARLIER-RUN\n', text);
+      assert.equal(h.read(f.root, f.paths.fix), 'THIS-RUN\n', text);
+    }
+  });
+
+  test('a fix-start that could not move the earlier report moves it in the next call', (t) => {
+    const f = fixture(t);
+    const previous = path.join(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`);
+    h.write(f.root, f.paths.fix, 'EARLIER-RUN\n');
+    fs.mkdirSync(previous);
+    assert.notEqual(h.cli(f.root, ['query', 'review.fix-start', '--run', f.run]).exitCode, 0);
+    fs.rmdirSync(previous);
+    assert.equal(f.fixStart().action, 'fix');
+    assert.equal(h.exists(f.root, f.paths.fix), false, 'the earlier report cannot prove this pass');
+  });
+
+  test('a stored review and a stored fix of a later pass repeat with their iteration', (t) => {
+    const f = fixture(t);
+    f.fixStart();
+    f.fixer();
+    f.loop('fix');
+    assert.deepEqual(step(f.fixStart()), ['review', 2]);
+    f.reviewer();
+    f.loop('review');
+    assert.deepEqual(step(f.fixStart()), ['fix', 2]);
+  });
+
+  // The agent of a later pass failed, and the workflow left the loop.
+  test('fix-finish after a loop that stopped early gives a partial result, never success', (t) => {
+    for (const reviewed of [false, true]) {
+      const f = fixture(t);
+      f.fixStart();
+      h.write(f.root, f.paths.fix, fixReport(2).replace('status: partial', 'status: all_fixed'));
+      f.loop('fix');
+      if (reviewed) {
+        f.reviewer();
+        f.loop('review');
+      }
+      const said = h.verb(f.root, 'review.fix-finish', f.run).messages.join('\n');
+      assert.ok(said.includes(`The --auto loop stopped early at iteration 2: the ${reviewed ? 'fixer' : 'reviewer'} did not finish.`), said);
+      assert.ok(!said.includes('All issues resolved'), said);
+      assert.ok(!said.includes('verify-work'), said);
+    }
   });
 });

@@ -253,13 +253,8 @@ describe('#7878: review.scope, the phase commits', () => {
     h.git(root, 'reset', '-q', '--mixed', 'HEAD~1');
     h.write(root, 'src/loose.js', 'x\n');
     const result = h.cli(root, ['query', 'review.scope', '--run', h.start(root, '2').run]);
-    if (result.exitCode === 0) {
-      assert.equal(result.json.action, 'stop');
-      assert.deepEqual(result.json.files, []);
-      assert.ok(!result.json.base, result.json.base);
-    } else {
-      assert.equal(result.exitCode, 69, result.text);
-    }
+    assert.equal(result.exitCode, 69, result.text);
+    assert.ok(result.text.includes('no-summary:no-phase-start-anchor'), result.text);
   });
 });
 
@@ -377,3 +372,67 @@ describe('#7878: review.scope, the names it cannot keep or that lead outside', (
     assert.ok(messagesOf(scope).includes('line break or NUL, skipping: "src/x\\u0000.js"'), messagesOf(scope));
   });
 });
+
+/** A linked worktree whose `.planning` is in the main checkout only, with a file that only the worktree has. */
+function linkedWorktree(t, options) {
+  const { root } = h.project(t, options);
+  h.write(root, '.gitignore', '.planning/\nnode_modules/\n');
+  h.git(root, 'rm', '-r', '-q', '--cached', '.planning');
+  h.commit(root, 'chore: planning stays local');
+  const parent = createTempDir('gsd-7878-linked-');
+  t.after(() => cleanup(parent));
+  const linked = path.join(parent, 'wt');
+  h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+  h.write(linked, 'src/new.js', 'x\n');
+  return { root, linked };
+}
+
+describe('#7878: review.scope, the folder of a name', () => {
+  test('a linked worktree without its own .planning reviews its own files, with --files and from a SUMMARY', (t) => {
+    const { linked } = linkedWorktree(t, { summary: ['src/a.js', 'src/new.js'] });
+    assert.deepEqual(scopeOf(linked, '2 --files src/new.js').files, ['src/new.js']);
+    const listed = scopeOf(linked, '2');
+    assert.ok(listed.files.includes('src/new.js'), messagesOf(listed));
+    assert.ok(!messagesOf(listed).includes('deleted files'), messagesOf(listed));
+    assert.ok(!messagesOf(listed).includes('File outside the repository'), messagesOf(listed));
+  });
+
+  // #8152: the project is a folder of the repository, and the names are relative to the top folder.
+  test('a project in a subfolder takes the names of the repository, with --files and from a SUMMARY', (t) => {
+    const { root } = h.project(t, { sources: [], summary: null });
+    fs.mkdirSync(path.join(root, 'app'));
+    h.git(root, 'mv', '.planning', 'app/.planning');
+    h.write(root, 'app/src/new.js', 'x\n');
+    h.write(root, 'app/.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', '    - app/src/new.js', '---', ''].join('\n'));
+    h.commit(root, 'feat(02-01): work');
+    const app = path.join(root, 'app');
+    assert.deepEqual(scopeOf(app, '2 --files app/src/new.js').files, ['app/src/new.js']);
+    const listed = scopeOf(app, '2');
+    assert.deepEqual(listed.files, ['app/src/new.js'], messagesOf(listed));
+    assert.ok(!messagesOf(listed).includes('deleted files'), messagesOf(listed));
+  });
+
+  test('a Git Bash drive name is stored in the form of the system (#5519)', () => {
+    const { nativeDrive, locateFile } = require('../gsd-core/bin/lib/review-run.cjs');
+    const name = nativeDrive('/c/R/src/a.js', path.win32);
+    assert.equal(name, 'C:/R/src/a.js');
+    const only = (wanted) => (file) => file === wanted;
+    assert.equal(locateFile('/c/R/src/a.js', ['C:\\other'], path.win32, only('C:\\R\\src\\a.js')), 'C:\\R\\src\\a.js');
+    // The first folder that has the file wins, and a name that no folder has stays in the first one.
+    const folders = ['C:\\cur', 'C:\\project', 'C:\\top'];
+    assert.equal(locateFile('src/a.js', folders, path.win32, only('C:\\top\\src\\a.js')), 'C:\\top\\src\\a.js');
+    assert.equal(locateFile('src/a.js', folders, path.win32, () => true), 'C:\\cur\\src\\a.js');
+    assert.equal(locateFile('src/a.js', folders, path.win32, () => false), 'C:\\cur\\src\\a.js');
+  });
+
+  test('on Windows, a --files name in the Git Bash form is reviewed', (t) => {
+    if (process.platform !== 'win32') return t.skip('the Git Bash form of a drive is a Windows name');
+    const { root } = h.project(t);
+    const native = `${root.replace(/\\/g, '/')}/src/a.js`;
+    const typed = native.replace(/^([a-zA-Z]):/, (_match, drive) => `/${drive.toLowerCase()}`);
+    const scope = scopeOf(root, `2 --files="${typed}"`);
+    assert.deepEqual([scope.action, scope.files], ['review', [nativeFirstUpper(native)]], messagesOf(scope));
+  });
+});
+
+const nativeFirstUpper = (file) => file[0].toUpperCase() + file.slice(1);
