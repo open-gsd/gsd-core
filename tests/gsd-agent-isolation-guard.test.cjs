@@ -3229,7 +3229,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
   });
 
   // The per-plan gate's record block as shipped, on the pinned clock.
-  const runPlanRecord = (dir, now, planId, gsdRun) => {
+  const spawnPlanRecord = (dir, now, planId, gsdRun) => {
     const gate = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-worktree-gate.md');
     const lines = splitLines(fs.readFileSync(gate, 'utf8'));
     const marker = lines.findIndex((l) => l.includes('if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then'));
@@ -3246,10 +3246,28 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
     ].join('\n'));
     const childEnv = { ...process.env, ...env(dir, now) };
     delete childEnv.CLAUDE_ENV_FILE;
-    const run = runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    return runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+  };
+  const runPlanRecord = (dir, now, planId, gsdRun) => {
+    const run = spawnPlanRecord(dir, now, planId, gsdRun);
     assert.equal(run.exitCode, 0, run.stderr);
+    return run;
   };
   const noBash = process.platform === 'win32';
+
+  // #7876: when the forced write fails, the older `none` stays in force and the guard can allow a dispatch
+  // without isolation, so the block ends with that status and reports no dispatch.
+  test('a forced record that fails stops the plan with its status, before PLAN_DISPATCH is printed', { skip: noBash }, (t) => {
+    const dir = guardProject(t);
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const stub = (status) => `gsd_run() { case "$*" in *inspect-dispatch-isolation*) printf harness-worktree ;; *--force-isolation*) return ${status} ;; *) node ${JSON.stringify(tools)} "$@" ;; esac; }`;
+
+    const failed = spawnPlanRecord(dir, T0, A.plan, stub(7));
+    assert.equal(failed.exitCode, 7, failed.stderr);
+    assert.doesNotMatch(failed.stdout, /^PLAN_DISPATCH=/m);
+
+    assert.match(runPlanRecord(dir, T0 + 1000, A.plan, stub(0)).stdout, /^PLAN_DISPATCH=/m, 'control: a written record reports the dispatch');
+  });
 
   test('a plan that decides `true` inside its own ten minutes is not held: its gate forces the capability, so the guard demands the flag', { skip: noBash }, (t) => {
     const dir = guardProject(t);
