@@ -1339,7 +1339,7 @@ const NEEDS: Record<string, string[][]> = {
   // #7879: a verb of one run refuses without `--run`.
   ...Object.fromEntries([
     ...['executor-prompt', 'hook-gate', 'orchestrator-root', 'plan-completion', 'plan-isolation', 'plan-progress',
-      'prior-verifications', 'safe-resume', 'sequential-dispatch'].map((word) => `check.${word}`),
+      'prior-verifications', 'safe-resume'].map((word) => `check.${word}`),
     ...['dispatch', 'end', 'get', 'resume-command', 'set', 'test-files', 'wave'].map((word) => `run.${word}`),
   ].map((verb) => [verb, each('run')])),
   'claude-orchestration.emit-workflow': each('waves', 'run-id'),
@@ -1542,6 +1542,7 @@ const HANDLER_PATHS: Record<string, string[]> = {
 
 const reviewLane = (more: string[] = []) => ['repo-root', ...more];
 const READ_PATHS: Record<string, string[]> = {
+  'agent.classify-failure': ['reply-file'],
   'capability.state': ['config-dir'],
   'capability.trust': ['#2'],
   'check.decision-coverage-plan': ['#2', '#3', 'context'],
