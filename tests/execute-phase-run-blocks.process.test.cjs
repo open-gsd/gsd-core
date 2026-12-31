@@ -90,8 +90,8 @@ describe('#7879: the text of every shell block of execute-phase', () => {
       'prompt_file', 'command_file', 'timeout_file', 'candidate_summary', 'error_log',
       // a path that `mktemp` made in the block before; the verb takes only such a file
       'reply_file',
-      // `run dispatch` prints it from the plan file name, which the index refuses outside its grammar
-      'summary_file',
+      // `run dispatch` prints them from the plan file name, which the index refuses outside its grammar
+      'summary_file', 'unit',
       // letters and digits of the orchestrator, in the end word of a heredoc
       'random',
       // the part of the phase number before its first dot
@@ -292,6 +292,12 @@ describe('#7879: a heredoc that takes pasted text', () => {
       assert.deepEqual(words.filter((w) => !w.includes('{random}')), [], path.basename(file));
     }
   });
+
+  // Test paths come from the SUMMARY files of earlier phases.
+  test('the end word of the changed test files of the regression gate is new for each call', () => {
+    const words = fences(step('regression-gate')).flatMap(({ lines }) => lines.map(({ text }) => /<<\s*'(GSD_REGRESSION_FILES[^']*)'/.exec(text)?.[1]).filter(Boolean));
+    assert.deepEqual(words, ['GSD_REGRESSION_FILES_{random}']);
+  });
 });
 
 describe('#7879: the shipped blocks call the verbs', () => {
@@ -381,7 +387,7 @@ describe('#7879: the shipped blocks call the verbs', () => {
     const printed = {
       run, phase: '01', phase_number: '01', phase_dir: '.planning/phases/01-x', plan_padded: '01',
       plan_id: '01-01', plan: '01-01', wave: '1', wave_number: '1', N: '1', phase_num: '01', use_worktrees: 'true',
-      executor_model: 'sonnet', random: 'a1b2c3', summary_file: '01-01-SUMMARY.md',
+      executor_model: 'sonnet', random: 'a1b2c3', summary_file: '01-01-SUMMARY.md', unit: '01-01',
       reply_file: path.join(os.tmpdir(), `gsd-reply-${path.basename(p.dir)}`).replaceAll('\\', '/'),
     };
     fs.writeFileSync(printed.reply_file, 'usage limit reached');
