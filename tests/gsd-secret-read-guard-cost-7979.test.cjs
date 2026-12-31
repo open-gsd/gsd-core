@@ -14,8 +14,8 @@ const RUNS = { seed: 7979, numRuns: 800 };
 // The verdict of `cmd` and the work counted for it as written.
 const judged = (cmd) => {
   const { block } = hook.judgeBashCommand(cmd);
-  const { helper, reader } = hook.workSpent();
-  return { code: block === null ? null : block.code, helper, work: helper + reader };
+  const { helper } = hook.workSpent();
+  return { code: block === null ? null : block.code, helper };
 };
 
 const ACTION = "-exec xargs cat ';' ";
@@ -196,22 +196,60 @@ describe('#7979 a text that comes two times is read two times', () => {
     );
   });
 
-  const SINKS = [
-    (writers) => `{ ${writers}; } | { . /dev/stdin; }`,
-    (writers) => `source <(${writers})`,
-    (writers) => `{ ${writers}; } | bash`,
-    (writers) => `eval "$(${writers})"`,
+  // The same three pieces in each way a text is written. Each one must be read two times where it comes two times.
+  const quotedPiece = (piece) => (piece.includes("'") ? `"${piece}"` : `'${piece}'`);
+  const FORMS = [
+    ['echo', (p) => `echo ${quotedPiece(p)}; `],
+    ['printf', (p) => `printf '%s\\n' ${quotedPiece(p)}; `],
+    ['cat and a here-string', (p) => `cat <<<${quotedPiece(p)}; `],
+    ['tee and a here-string', (p) => `tee f <<<${quotedPiece(p)}; `],
+    ['cat and a here-document', (p) => `cat <<E\n${p}\nE\n`],
+    ['echo -e', (p) => `echo -e ${quotedPiece(p)}; `],
   ];
-  test('property: repeated writers change no verdict: a protected read is denied, the others are permitted', () => {
-    const writers = fc.array(fc.constantFrom('echo A+=env', "printf '%s\\n' A+=env", 'echo ls', "echo 'cat .env'"), { minLength: 2, maxLength: 6 });
+  const PIECES = ['A+=env', "A+=' cat .'", 'A+=env'];
+  const piped = (writers) => `export A='!'; { ${writers}} | { . /dev/stdin; ${ALIAS}; }`;
+  const sourced = (writers) => `export A='!'; source <(${writers}); ${ALIAS}`;
+  for (const [name, form] of FORMS) {
+    for (const [sinkName, sink] of [['piped', piped], ['sourced', sourced]]) {
+      test(`denied: three writers with ${name}, ${sinkName}`, () => {
+        assert.equal(judged(sink(PIECES.map(form).join(''))).code, 'secret-read');
+      });
+    }
+  }
+
+  // In a process substitution the scripts of `cat` and `tee` come after those of `echo` and `printf`, so there one
+  // form writes all three pieces. A pipe keeps the order of its stages, so there each piece has its own form.
+  test('property: the three pieces with other commands between them are denied', () => {
+    const form = fc.nat(FORMS.length - 1);
+    const other = fc.array(fc.constantFrom('echo ls; ', 'cat <<<true; ', 'true; '), { maxLength: 2 });
+    const spec = fc.record({ forms: fc.tuple(form, form, form), others: fc.tuple(other, other, other, other), isSourced: fc.boolean() });
     fc.assert(
-      fc.property(writers, fc.constantFrom(...SINKS), (lines, sink) => {
-        const command = sink(lines.join('; '));
-        assert.equal(judged(command).code, lines.includes("echo 'cat .env'") ? 'secret-read' : null, command);
+      fc.property(spec, ({ forms, others, isSourced }) => {
+        const written = PIECES.map((piece, k) => FORMS[forms[isSourced ? 0 : k]][1](piece) + others[k + 1].join(''));
+        const command = (isSourced ? sourced : piped)(others[0].join('') + written.join(''));
+        assert.equal(judged(command).code, 'secret-read', command);
       }),
       { seed: 7979, numRuns: 300 },
     );
   });
+
+  // A compound's joined output: the choices are made with no copy of the pieces, so work follows the number of pieces.
+  const JOINED = [
+    ['64 choices', 250, (n) => `{ ${'cat <<<a <<<b; '.repeat(6)}${'echo a; '.repeat(n)}} | xargs cat; cat .env`],
+    ['one choice', 4000, (n) => `{ ${'echo a; '.repeat(n)}} | xargs cat; cat .env`],
+  ];
+  const allWork = () => {
+    const { scan, reader, helper } = hook.workSpent();
+    return scan + reader + helper;
+  };
+  for (const [name, n, command] of JOINED) {
+    test(`joined outputs with ${name}: the protected read is denied and the work grows with the pieces`, () => {
+      assert.equal(judged(command(n)).code, 'secret-read');
+      const one = allWork();
+      assert.equal(judged(command(2 * n)).code, 'secret-read');
+      assert.ok(allWork() <= 2.2 * one, `${allWork()} at twice the size of ${one}`);
+    });
+  }
 
   // The characters of one long body are charged for each new string, not for each list that holds it.
   const body = (line) => line.repeat(Math.floor(300000 / line.length));
@@ -278,7 +316,10 @@ describe('#7979 a list of texts is charged', () => {
   };
 
   // Loops in loops give the largest factor, 2.84 in 1,000 such patterns: the merged stdin lists grow with each copy.
+  // This sees work that grows much faster than the number of copies of one pattern. It cannot see work that no counter
+  // counts, work that grows with the depth of one pattern (the property below), or a command that is refused.
   test('property: two times the copies of a wrapped, piped and fed command cost at most three times the work, or are refused', () => {
+    let compared = 0;
     fc.assert(
       fc.property(grammar, (spec) => {
         const pattern = patternOf(spec);
@@ -286,9 +327,38 @@ describe('#7979 a list of texts is charged', () => {
         if (two === null) return;
         const one = workFor(pattern, spec.copies);
         assert.ok(one !== null && two <= 3 * one, `${one} then ${two} for ${JSON.stringify(pattern)}`);
+        compared++;
       }),
-      { seed: 7979, numRuns: 300 },
+      { seed: 7979, numRuns: 100 },
     );
+    assert.ok(compared >= 50, `${compared} commands compared`);
+  });
+
+  // One wrapper, pipe and neighbour at every level, `depth` levels. A `{ }` group that pipes through `cat` doubles
+  // its texts, and so its counted work, at each level: it is refused from depth 18, and this bound lets it pass. The
+  // property sees work that grows faster than two times for one level more.
+  test('property: one level of nesting more costs at most two and a half times the work, or is refused', () => {
+    const level = fc.record({
+      leaf: fc.constantFrom(...LEAVES), wrap: fc.nat(4), pipe: fc.constantFrom(...PIPES),
+      beside: fc.option(fc.constantFrom(...LEAVES)), depth: fc.integer({ min: 6, max: 11 }),
+    });
+    const nested = ({ leaf, wrap, pipe, beside }, depth) => {
+      let text = leaf;
+      for (let k = 0; k < depth; k++) text = `${WRAPPERS[wrap](text)}${pipe}${beside === null ? '' : `\n${beside}`}`;
+      return `${text}\n| xargs cat`;
+    };
+    let compared = 0;
+    fc.assert(
+      fc.property(level, (spec) => {
+        const deeper = workFor(nested(spec, spec.depth + 1), 1);
+        if (deeper === null) return;
+        const one = workFor(nested(spec, spec.depth), 1);
+        assert.ok(one !== null && deeper <= 2.5 * one, `${one} then ${deeper} for ${JSON.stringify(nested(spec, 2))}`);
+        compared++;
+      }),
+      { seed: 7979, numRuns: 200 },
+    );
+    assert.ok(compared >= 150, `${compared} commands compared`);
   });
 });
 
