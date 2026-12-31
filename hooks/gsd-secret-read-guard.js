@@ -10433,13 +10433,15 @@ function stageScripts(stages, ctx) {
 // nothing, so both texts are given, with and without such writers. These forms, for example, are not read in order: a
 // group with its own redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run; a loop body, which
 // is read once; a chain of pipes without a group; `exec` redirects; `printf %d`; `cat -n`; `builtin echo`; an input
-// that is copied from another descriptor. joinsAcrossWriters covers them (#7977). The characters of each text are
+// that is copied from another descriptor. joinsAcrossWriters covers them (#7977). Neither covers: a writer that is not
+// `echo`, `printf`, `cat` or `tee`; pieces in a loop list, variables, arguments or the order of functions; the order of
+// traps and background commands; a file that is written and then run. The characters of each text are
 // charged before the string is made.
 function writtenInOrder(writers) {
   const all = [];
   const kept = [];
   helperSteps += writers.length;
-  if (!unreadWriters.join) unreadWriters.join = joinsAcrossWriters(writers);
+  if (!unreadWriters.join || unreadWriters.substituted) unreadWriters.join = joinsAcrossWriters(writers) || unreadWriters.join;
   for (const { cmdWords, feeds, bodies, segTokens = [], piped = false, after } of writers) {
     if (piped || stdoutGoes(segTokens) === 'away') continue;
     const input = { known: true };
@@ -10462,7 +10464,7 @@ function writtenInOrder(writers) {
 // (literalTexts). A text that ends its line joins nothing after it, and a writer between two others that certainly
 // writes to the reader keeps them apart (reaches). A piece after `=` or `}` counts too, so a variable that is built from
 // pieces is found. judgeBashCommand refuses such a command when it has a command reader and no other refusal.
-const unreadWriters = { join: false, substituted: false };
+const unreadWriters = { join: false, substituted: false, filtered: false, fed: [] };
 const WRITER_BASES = new Set(['echo', 'printf', 'cat', 'tee']);
 const JOIN_HEAD_RE = /(?:^|[=}])["']?([^\s"'=:;,|&<>()`$!{}@\\]+)/g;
 const JOIN_TAIL_RE = /=["']?([^\s"'=:;,|&<>()`$!{}@\\]+)/g;
@@ -10506,30 +10508,24 @@ function literalTexts({ cmdWords, feeds, segTokens = [], bodies = [] }) {
   return { texts: [...hereStringTargets(segTokens), ...feeds.hereStrings, ...gatherTexts([feeds.heredocs])], ends: false, known: false };
 }
 
-// A list with at most one group and no compound command, so each of its writers in turn is run.
-const COMPOUND_WORDS = new Set(['if', 'then', 'elif', 'else', 'for', 'while', 'until', 'case', 'select', 'function', 'do', '!']);
-function plainList(writers) {
-  let groups = 0;
-  for (const { segTokens = [], before } of writers) {
-    if (before === '(') groups++;
-    helperSteps += segTokens.length;
-    for (const t of segTokens) {
-      if (t.kind !== 'word') continue;
-      if (t.text === '{') groups++;
-      else if (COMPOUND_WORDS.has(t.text)) return false;
-    }
-  }
-  return groups <= 1;
-}
-
-// Where a writer between two others certainly gives its text to the reader, so the two do not join.
-const CERTAIN_BEFORE = new Set([undefined, ';', '\n', '(']);
+// Words after which a writer of a list may not run, or may write to another place.
+const UNPLAIN_WORDS = new Set(['if', 'then', 'elif', 'else', 'for', 'while', 'until', 'case', 'select', 'function', 'do',
+  '!', 'exec', 'trap', 'alias', 'exit', 'return', 'break', 'continue']);
 // `>&1`, `>/dev/stdout` and `>/dev/fd/1` leave the output where it is.
 const staysOnStdout = (segTokens) => segTokens.every((t, k) => t.kind !== 'op' || t.read || !STDOUT_REDIRECT_RE.test(t.text)
   || /^1?>&1$/.test(t.text) || /^\/dev\/(?:stdout|fd\/1)$/.test(segTokens[k + 1]?.text ?? ''));
-const reaches = ({ segTokens = [], piped, after, before }) =>
-  !piped && CERTAIN_BEFORE.has(before) && !goesToStderr(segTokens, after)
-  && (stdoutGoes(segTokens) === null || staysOnStdout(segTokens));
+const PLAIN_SEPARATORS = new Set([undefined, ';', '\n']);
+// Whether each writer of the list runs in turn and writes to the reader: writers apart by `;` or a newline, in at most
+// the one group around the list, with no stdout redirect.
+function plainList(writers) {
+  return writers.every(({ segTokens = [], before, piped }, k) => {
+    helperSteps += segTokens.length;
+    // The opener of the one group is before the first writer.
+    if (piped || !(PLAIN_SEPARATORS.has(before) || (k === 0 && (before === '(' || before === '{')))) return false;
+    if (segTokens.some((t) => t.kind === 'word' && UNPLAIN_WORDS.has(t.text))) return false;
+    return stdoutGoes(segTokens) === null || staysOnStdout(segTokens);
+  });
+}
 
 // Of a long text only the two ends are read, where it joins the text before or after it.
 const JOIN_END = 256;
@@ -10547,16 +10543,24 @@ function globNames(tail, head) {
 function joinsAcrossWriters(writers) {
   const earlier = new Set();
   const plain = plainList(writers);
-  for (const writer of writers) {
+  const given = writers.map(literalTexts);
+  // A line end stops a join only where the list goes to its reader with no filter and no text is appended.
+  const stops = !unreadWriters.filtered && !given.some(({ texts }) => texts.some((text) => text.includes('+=')));
+  for (const [k, { texts, ends: endsText, known, fed }] of given.entries()) {
+    // In a substitution, the texts of a here-string or here-document are also judged on their own.
+    if (fed && stdoutGoes(writers[k].segTokens ?? []) !== 'away') for (const text of texts) unreadWriters.fed.push(text);
     const heads = [];
     const tails = [];
-    const { texts, ends: endsLine, known, fed } = literalTexts(writer);
-    // In a substitution that a shell runs, a here-string or here-document with a whole protected name counts too.
-    if (fed && stdoutGoes(writer.segTokens ?? []) !== 'away' && texts.some((text) => mentionedSecret(text) !== null)) return true;
+    let endsLine = endsText && stops;
     let single = texts.length === 1;
     for (const whole of texts) {
-      const literal = ends(whole);
+      let literal = ends(whole);
       chargeReader(literal.length);
+      // A `\` before the line end continues the line.
+      if (/\\\n?$/.test(literal)) {
+        endsLine = false;
+        literal = literal.replace(/\\\n?$/, '');
+      }
       // Blank space before a text that is known as written keeps it apart from the text before it.
       const spaced = literal.replace(/\\[nrt]/g, ' ');
       const text = known ? spaced.trimEnd() : spaced.trim();
@@ -10579,7 +10583,7 @@ function joinsAcrossWriters(writers) {
         if (tail.length <= JOIN_END) tails.push(tail + tails[0]);
       }
     }
-    if (plain && known && texts.length > 0 && texts[0] !== '' && reaches(writer)) earlier.clear();
+    if (plain && known && /\S/.test(texts[0] ?? '')) earlier.clear();
     if (endsLine) continue;
     // Only the last path piece of a tail can begin the name, so few different tails are kept, however long the list is.
     for (const tail of tails) {
@@ -14299,9 +14303,12 @@ const BACKQUOTE_TAG_RE = /(?<!<)<<(?!<)-?[ \t]*(?:[^\s;&|<>()`'"\\]|\\[^\n`]|\\(
 // The escapes of `$'…'` that give a carriage return or a `<`.
 const MADE_BY_ESCAPE_RE = /<<|\\(?:r|x0?[dD]|x3[cC]|x\{0*(?:[dD]|3[cC])\}|0?15|0?74|[uU]0*(?:[dD]|3[cC])|c[mM])/;
 const DUPLICATE_RE = /[<>]&|&>\|/g; // `&>|` is the zsh form that also overwrites
-// `>& word` as the last part of its command, for a plain literal word: no quote, `$`, glob, `~` or `\`. A pipe after it
-// is not such an end: zsh then writes to the file and to the pipe.
-const FILE_WORD_RE = /[ \t]*([A-Za-z0-9_./-]+)(?=[ \t]*(?:$|;|&&|\|\||\)|\n))/y;
+// `>& word` as the last part of its command, for a plain literal word, in quotes or not: no `$`, glob, `~` or `\`. A
+// `2>/dev/null` or `2>&1` may follow it, and a single `&`. A pipe after it is not such an end: zsh then writes to the
+// file and to the pipe.
+const FILE_WORD_RE = /[ \t]*(?:(["'])([A-Za-z0-9_./-]+)\1|([A-Za-z0-9_./-]+))(?=(?:[ \t]*2>(?:\/dev\/null|&1))?[ \t]*(?:$|;|&&|\|\||\)|\n|&(?![&>|])))/y;
+// A device or a process file by a path that starts at `/`, `./` or `../`.
+const DEVICE_PATH_RE = /^\.{0,2}\/(?:.*\/)?(?:dev|proc)\//;
 const DESCRIPTOR_RE = /[ \t]*(?:\d+-?|-)/y;
 const ENTITY_RE = /(?:[A-Za-z][A-Za-z0-9]+|#x?[0-9a-fA-F]+);/y;
 const WORD_END_RE = /$|[\s;&|()<>`}\]]/y;
@@ -14311,8 +14318,10 @@ const QUOTE_RE = /\\?["']/y;
 // Whether `>&` at `at` writes to a plain file name that ends its command and is not protected. Digits are a descriptor.
 const writesPlainFile = (command, at) => {
   FILE_WORD_RE.lastIndex = at;
-  const word = FILE_WORD_RE.exec(command)?.[1];
-  return word !== undefined && !/^\d+-?$/.test(word) && !namesSecretOperand(word);
+  const found = FILE_WORD_RE.exec(command);
+  const word = found?.[2] ?? found?.[3];
+  if (word === undefined || /^\d+-?$/.test(word) || namesSecretOperand(word)) return false;
+  return word === '/dev/null' || !DEVICE_PATH_RE.test(word);
 };
 
 const matchesAt = (re, text, at) => {
@@ -14384,13 +14393,25 @@ function envSplitMakesText(command) {
   return false;
 }
 
-// A `$'…'` word whose escapes make a carriage return or a here-document. The command comes without the text that no
-// shell runs. With a command reader it comes in full, and each `$'` is read, so a script in a script is read too.
+// The places where a single-quoted string closes, as far as the command from its start holds only plain text and
+// plain strings.
+const PLAIN_PART_RE = /'[^']*'|"[^"\\`$]*"|[^'"\\#`<$]+/y;
+function closingQuotes(command) {
+  const closing = new Set();
+  PLAIN_PART_RE.lastIndex = 0;
+  for (let found = PLAIN_PART_RE.exec(command); found !== null; found = PLAIN_PART_RE.exec(command)) {
+    if (found[0][0] === "'") closing.add(PLAIN_PART_RE.lastIndex - 1);
+  }
+  return closing;
+}
+
+// A `$'…'` word whose escapes make a carriage return or a here-document. The command comes without its text where the
+// closed grammar (readStrict) reads it, and else in full, so each `$'` is read.
 function escapesMakeText(command) {
+  const closing = closingQuotes(command);
   for (const found of command.matchAll(/\$'/g)) {
-    // `'^$'` or `'x$'`: the end of a quoted pattern, which starts no word.
-    const before = command[found.index - 1] ?? ' ';
-    if (!/[\s=;|&(<>'"\\]/.test(before) && /[\s;|&)]|^$/.test(command[found.index + 2] ?? '')) continue;
+    // `'^$'`: the quote closes a string that is open there.
+    if (closing.has(found.index + 1)) continue;
     let end = found.index + 2;
     while (end < command.length && command[end] !== "'") end += command[end] === '\\' ? 2 : 1;
     if (MADE_BY_ESCAPE_RE.test(command.slice(found.index + 2, end))) return true;
@@ -14432,183 +14453,189 @@ function heredocInParameter(command) {
   return false;
 }
 
-// The command without the text that no shell runs: comments, single-quoted and double-quoted strings and the bodies of
-// here-documents, but not a substitution between double quotes or in a body without a quoted delimiter. A body whose
-// end line is not found stays. Also given: the body of each substitution as [from, to, length of its opener], and the
-// words of the here-strings inside one. One pass, and one for each body without a quoted delimiter, to a fixed depth.
-const HEREDOC_OPENER_RE = /<<(-?)[ \t]*((?:[^\s;&|<>()`'"\\]|\\.|'[^'\n]*'|"[^"\n]*")+)/y;
-const CASE_WORD_RE = /(?<![\w$.-])(?:case|esac)(?![\w.-])/y;
-const BODY_DEPTH = 4;
-function readShellCode(command, inBody = false, depth = 0, found = { substitutions: [], hereStrings: [] }, offset = 0) {
+// The command without its text, or null. It reads the whole command from its start with a closed grammar: plain words,
+// plain strings, `;`, `&&`, `||`, `|`, newline, redirects with a plain word, and one here-document on a line with a
+// quoted plain delimiter. Any other character or form gives null, and the forms are then looked for in the full text.
+const STRICT_RE = /([ \t]+)|(\n)|(&&|\|\||;|\|)|(2>&1|2>>|2>|>&|>>|>|<<|<)|('[^']*'|"[^"$`\\!]*")|([A-Za-z0-9_./:=,@%+-]+)/y;
+const PLAIN_WORD_RE = /^[A-Za-z0-9_./:=,@%+-]+$/;
+const DELIMITER_RE = /[ \t]*(?:'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)")(?![^ \t\n;&|<>])/y;
+const TEXT_ONLY_COMMANDS = new Set(['echo', 'printf', 'cat', 'grep', 'ls', 'test', 'mkdir', 'touch', 'cp', 'mv', 'cd', 'true']);
+const GIT_TEXT_SUBCOMMANDS = new Set(['add', 'commit', 'tag', 'notes', 'status', 'diff', 'log', 'show', 'push']);
+const GH_TEXT_COMMAND_RE = /^(?:pr|issue|release) (?:create|comment|edit|view|list|merge|close)$/;
+// The options of git and gh that run a program, also as a shortened long option.
+const GIT_PROGRAM_OPTION_RE = /^--(?:ex|rec|textc|edi|int)|^-[A-Za-z]*e|ext::/;
+
+// Whether this command runs no text that it is given.
+function takesText([name, ...rest]) {
+  if (name === 'git') return GIT_TEXT_SUBCOMMANDS.has(rest[0]) && !rest.some((a) => GIT_PROGRAM_OPTION_RE.test(a));
+  if (name === 'gh') return GH_TEXT_COMMAND_RE.test(rest.slice(0, 2).join(' ')) && !rest.some((a) => /^--edi|^-[A-Za-z]*e/.test(a));
+  // `printf -v` and `test -v` evaluate an array subscript.
+  if ((name === 'printf' || name === 'test') && rest.some((a) => a.startsWith('-v') || a === '-R')) return false;
+  return TEXT_ONLY_COMMANDS.has(name);
+}
+
+function readStrict(command) {
   const out = [];
-  const frames = [{ close: inBody ? 'body' : '', parens: 0 }];
-  let pending = [];
-  let lines = null; // the places of each line, under the text of the line
-  const endLine = (tag, tabs, at) => {
-    if (lines === null) {
-      lines = new Map();
-      let from = 0;
-      for (const line of command.split('\n')) {
-        for (const key of new Set([line, `\t${line.replace(/^\t+/, '')}`])) {
-          if (!lines.has(key)) lines.set(key, { places: [], next: 0 });
-          lines.get(key).places.push([from, from + line.length]);
-        }
-        from += line.length + 1;
-      }
-    }
-    const entry = lines.get(tabs ? `\t${tag}` : tag);
-    if (entry === undefined) return null;
-    while (entry.next < entry.places.length && entry.places[entry.next][0] < at) entry.next++;
-    return entry.places[entry.next] ?? null;
-  };
+  const commands = [];
+  let current = null;
+  let redirect = '';
+  let delimiter = null;
+  let glued = false; // the token before is a word or a string
+  let piped = false;
   let i = 0;
   while (i < command.length) {
-    const frame = frames[frames.length - 1];
-    const ch = command[i];
-    const next = command[i + 1];
-    const text = frame.close === '"' || frame.close === 'body';
-    if (ch === '\\') {
-      if (!text) out.push(command.slice(i, i + 2));
-      i += 2;
-    } else if (ch === '`' && frame.close === '`') {
-      found.substitutions.push([frame.from + offset, i + offset, 1]);
-      frames.pop();
-      out.push(ch);
-      i++;
-    } else if (ch === '`' || (ch === '$' && next === '(')) {
-      const opener = ch === '`' ? '`' : '$(';
-      out.push(opener);
-      i += opener.length;
-      frames.push({ close: ch === '`' ? '`' : ')', parens: 0, from: i, math: command[i] === '(' ? 0 : undefined });
-    } else if (text) {
-      if (ch === '"' && frame.close === '"') {
-        frames.pop();
-        out.push(ch);
+    STRICT_RE.lastIndex = i;
+    const found = STRICT_RE.exec(command);
+    if (found === null) return null;
+    i = STRICT_RE.lastIndex;
+    const [token, blank, newline, separator, operator, string, word] = found;
+    const value = string === undefined ? word : string.slice(1, -1);
+    if (glued && value !== undefined) return null;
+    glued = value !== undefined;
+    if (blank !== undefined) {
+      out.push(token);
+    } else if (newline !== undefined || separator !== undefined) {
+      if (redirect !== '') return null;
+      out.push(token);
+      piped = separator === '|';
+      if (piped && current !== null) current.piped = true;
+      current = null;
+      if (newline !== undefined && delimiter !== null) {
+        // The body ends at a line that is exactly the delimiter.
+        const end = `\n${delimiter}`;
+        let at = command.indexOf(`${end}\n`, i - 1);
+        if (at === -1 && command.endsWith(end) && command.length - end.length >= i - 1) at = command.length - end.length;
+        if (at === -1) return null;
+        i = at + end.length + 1;
+        delimiter = null;
       }
-      i++;
-    } else if (ch === '"') {
-      frames.push({ close: '"' });
-      out.push(ch);
-      i++;
-    } else if (ch === "'") {
-      let end = i + 1;
-      const ansi = command[i - 1] === '$';
-      while (end < command.length && command[end] !== "'") end += ansi && command[end] === '\\' ? 2 : 1;
-      if (end >= command.length) {
-        out.push(command.slice(i));
-        break;
+    } else if (operator !== undefined) {
+      if (redirect !== '' || current === null) return null;
+      out.push(token);
+      if (token === '<<') {
+        DELIMITER_RE.lastIndex = i;
+        const tag = DELIMITER_RE.exec(command);
+        if (tag === null || delimiter !== null) return null;
+        delimiter = tag[1] ?? tag[2];
+        current.text = true;
+        out.push(tag[0]);
+        i = DELIMITER_RE.lastIndex;
+      } else if (token !== '2>&1') {
+        redirect = token;
+        if (token === '<') current.input = true;
       }
-      out.push(ansi ? command.slice(i, end + 1) : "''");
-      i = end + 1;
-    } else if (ch === '#' && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) {
-      const newline = command.indexOf('\n', i);
-      i = newline === -1 ? command.length : newline;
-    } else if (ch === '<' && next === '<' && command[i + 2] === '<') {
-      if (frames.some((f) => f.close === ')' || f.close === '`')) found.hereStrings.push(wordAt(command, i + 3)[0].replace(/["'\\]/g, ''));
-      out.push('<<<');
-      i += 3;
-    } else if (ch === '<' && next === '<') {
-      HEREDOC_OPENER_RE.lastIndex = i;
-      const opener = frame.math === undefined ? HEREDOC_OPENER_RE.exec(command) : null;
-      // A backquote after the delimiter is a form of its own, so no body is taken for it.
-      if (opener === null || command[i + opener[0].length] === '`') {
-        out.push('<<');
-        i += 2;
-      } else {
-        pending.push({ tabs: opener[1] === '-', tag: opener[2].replace(/["'\\]/g, ''), quoted: /["'\\]/.test(opener[2]) });
-        out.push(opener[0]);
-        i += opener[0].length;
-      }
-    } else if (ch === '\n' && pending.length > 0) {
-      out.push(ch);
-      i++;
-      for (const { tabs, tag, quoted } of pending) {
-        const end = endLine(tag, tabs, i);
-        if (end === null) break;
-        const body = command.slice(i, end[0]);
-        if (!quoted) out.push(depth < BODY_DEPTH ? readShellCode(body, true, depth + 1, found, offset + i).code : body);
-        out.push(command.slice(end[0], end[1] + 1));
-        i = end[1] + 1;
-      }
-      pending = [];
+    } else if (redirect !== '') {
+      if (!PLAIN_WORD_RE.test(value)) return null;
+      if (redirect !== '<' && value !== '/dev/null' && !/^\d+$/.test(value)) current.toFile = true;
+      out.push(token);
+      redirect = '';
     } else {
-      if ((ch === 'c' || ch === 'e') && matchesAt(CASE_WORD_RE, command, i)) {
-        frame.cases = Math.max(0, (frame.cases ?? 0) + (ch === 'c' ? 1 : -1));
+      if (current === null) {
+        // A command starts with a plain word that is no assignment.
+        if (string !== undefined || word.includes('=')) return null;
+        current = { args: [], text: false, input: false, toFile: false, piped };
+        commands.push(current);
       }
-      if (ch === '(') {
-        if (next === '(') frame.math ??= frame.parens;
-        frame.parens++;
-      } else if (ch === ')') {
-        if (frame.parens === 0 && frame.close === ')' && !(frame.cases > 0)) {
-          found.substitutions.push([frame.from + offset, i + offset, 2]);
-          frames.pop();
-        } else if (frame.parens > 0 && --frame.parens === frame.math) {
-          frame.math = undefined;
-        }
+      current.args.push(value);
+      if (string === undefined) {
+        out.push(token);
+      } else {
+        current.text = true;
+        out.push("''");
       }
-      out.push(ch);
-      i++;
     }
   }
-  // A substitution that is not closed goes to the end.
-  for (const frame of frames) {
-    if (frame.from !== undefined) found.substitutions.push([frame.from + offset, command.length + offset, frame.close === '`' ? 1 : 2]);
-  }
-  return { code: out.join(''), ...found };
+  if (redirect !== '' || delimiter !== null) return null;
+  const others = commands.filter((c) => !takesText(c.args));
+  // Another command may run what it gets: it has plain words only, no pipe and no input, and no text goes to a file.
+  if (others.some((c) => c.text || c.piped || c.input)) return null;
+  if (others.length > 0 && commands.some((c) => c.text && c.toFile)) return null;
+  return out.join('');
 }
 
 const UNREAD_FORMS = [
   ['a function substitution between single quotes in arithmetic', ({ code, joined }) => ARITHMETIC_RE.test(code) && QUOTED_FUNSUB_RE.test(joined)],
   ["'>&' or '<&' before a word that is not a plain descriptor", ({ code }) => duplicatesAWord(code)],
   ["escapes of $'…' or env -S that make a carriage return or a here-document",
-    ({ code, joined, reader }) => escapesMakeText(reader ? joined.replaceAll("'\\''", "'") : code) || envSplitMakesText(joined)],
+    ({ code, joined }) => escapesMakeText(code.replaceAll("'\\''", "'")) || envSplitMakesText(joined)],
   ['a here-document in a substitution inside ${…}', ({ code }) => heredocInParameter(code)],
-  ["a '<<' operator that a continued line splits",
-    ({ command, reader }) => SPLIT_HEREDOC_RE.test(command) && SPLIT_HEREDOC_RE.test(reader ? command : readShellCode(command).code)],
+  ["a '<<' operator that a continued line splits", ({ command }) => SPLIT_HEREDOC_RE.test(command)],
   ['a backquote in the delimiter of a here-document', ({ code }) => BACKQUOTE_TAG_RE.test(code)],
 ];
 
+// A substitution where a command starts: what it prints is run.
+const COMMAND_POSITION_RE = /(?:^|[;&|\n({])[ \t]*["']?(?:\$\(|`)/;
+// A pipe into a command that is not a shell, outside quotes.
+const FILTER_PIPE_RE = /(?<!\|)\|(?!\|)(?!&?[ \t\n]*(?:[A-Za-z_]\w*=[^\s|]*[ \t]+)*(?:(?:bash|sh|zsh|dash|ksh|source)(?![\w.-])|\.[ \t]))/;
+const hasFilter = (command) => FILTER_PIPE_RE.test(command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''"));
+
 // A command that runs the text it is given, looked for in the command without quotes and backslashes.
 const COMMAND_READER_RE = /(?:^|[^\w.-])(?:(?:bash|sh|zsh|dash|ksh|mksh|fish)\d*(?:\.\d+)*|eval)(?![\w.-])|\$\{?SHELL\b|(?:^|[^\w.-])(?:source|\.)[ \t]+(?:<\(|\/dev\/)/;
-// The text before a substitution that a command reader gets as what it runs.
-const READER_ARGUMENT_RE = /(?:^|[^\w.-])(?:eval|(?:(?:bash|sh|zsh|dash|ksh|mksh|fish)\d*|\$\{?SHELL\}?"?)(?:[ \t]+-{1,2}[\w-]+)*[ \t]+(?:-[A-Za-z]*c|<<<))(?:[ \t]+--)?[ \t]*(?:"[^"`$]*|[^;&|\n"'`$]*)$/;
-const READER_ARGUMENT_REACH = 200;
 // A shell that the readings above do not know as the reader of a pipe: a version after its name, or `$SHELL`.
 const OTHER_SHELL_RE = /(\|&?[ \t]*)["']?(?:(?:bash|sh|zsh|dash|ksh)\d+(?:\.\d+)*|\$\{?SHELL\}?)["']?(?![\w.-])/g;
+
+// What a substitution prints is what a command runs, or a word of it. The scans read its body as commands and not as
+// writers, so each body is read here as writers too, on what is left of the budget of the command. A literal text of a
+// writer in it is refused when it is a protected name as a whole, and, where the output is run, when it reads one as
+// the script of a here-document that a shell reads.
+function readSubstitutions(command) {
+  // The command around the substitutions tells whether what they print is run.
+  let around = '';
+  let end = 0;
+  const spans = [];
+  let backquote = false;
+  for (const found of command.matchAll(/\$\(|`/g)) {
+    const from = found.index + found[0].length;
+    if (found[0] === '`') {
+      backquote = !backquote;
+      if (!backquote) continue;
+    }
+    const close = found[0] === '`' ? command.indexOf('`', from) : findParenClose(command, from);
+    const to = close < 0 ? command.length : close;
+    spans.push([from, to]);
+    if (from >= end) {
+      around += command.slice(end, from);
+      end = to;
+    }
+  }
+  around += command.slice(end);
+  const runs = COMMAND_READER_RE.test(around.replace(/["'\\]/g, '')) || COMMAND_POSITION_RE.test(command);
+  for (const [from, to] of spans) {
+    const body = command.slice(from, to);
+    chargeReader(body.length);
+    unreadWriters.fed = [];
+    reconstructedProcsubs(body, undefined, newScanContext());
+    for (const text of unreadWriters.fed) {
+      const word = text.trim(); // a whole name is one word
+      if ((!/\s/.test(word) && namesSecretOperand(word)) || (runs && findSecretReadWithDefaults(text, 1, newScanContext()))) return true;
+    }
+  }
+  return false;
+}
 
 function unreadShellForm(command) {
   const refuse = (text) => ({ code: 'shell-form-unread', text });
   const joined = command.replace(/\\\n/g, '');
   const reader = COMMAND_READER_RE.test(joined.replace(/["'\\]/g, ''));
-  const { code, substitutions, hereStrings } = readShellCode(joined);
-  if (hereStrings.some(namesSecretOperand)) return refuse('a here-string in a substitution that is a protected name');
-  // What a substitution prints is what the reader runs. The scans read the body as commands and not as writers, so
-  // it is read here as writers too, on what is left of the budget of the command.
-  for (const [from, to, opener] of reader ? substitutions : []) {
-    if (!READER_ARGUMENT_RE.test(joined.slice(Math.max(0, from - opener - READER_ARGUMENT_REACH), from - opener))) continue;
-    const body = joined.slice(from, to);
-    unreadWriters.substituted = true;
-    try {
-      chargeReader(body.length);
-      reconstructedProcsubs(body, undefined, newScanContext());
-    } catch (e) {
-      if (!unfinishedBy(e)) throw e;
-      return { code: 'command-too-complex', text: '' };
-    } finally {
+  try {
+    if (reader || joined.includes('<<')) {
+      unreadWriters.substituted = true;
+      if (readSubstitutions(joined)) {
+        return refuse('a here-string or a here-document in a substitution that names a protected file');
+      }
       unreadWriters.substituted = false;
     }
-  }
-  const asBash = reader && !unreadWriters.join ? joined.replace(OTHER_SHELL_RE, '$1bash') : joined;
-  if (asBash !== joined) {
-    try {
-      reconstructedProcsubs(asBash, undefined, newScanContext());
-    } catch (e) {
-      if (!unfinishedBy(e)) throw e;
-      return { code: 'command-too-complex', text: '' };
-    }
+    const asBash = reader && !unreadWriters.join ? joined.replace(OTHER_SHELL_RE, '$1bash') : joined;
+    if (asBash !== joined) reconstructedProcsubs(asBash, undefined, newScanContext());
+  } catch (e) {
+    if (!unfinishedBy(e)) throw e;
+    return { code: 'command-too-complex', text: '' };
+  } finally {
+    unreadWriters.substituted = false;
   }
   if (unreadWriters.join && reader) return refuse('writers that give a shell the pieces of a protected name');
-  const form = UNREAD_FORMS.find(([, found]) => found({ command, joined, code: reader ? joined : code, reader }));
+  const code = readStrict(command) ?? joined;
+  const form = UNREAD_FORMS.find(([, found]) => found({ command, joined, code }));
   if (form === undefined) return null;
   exemption.bashReadOnly = null;
   // The name may be written with quotes or backslashes inside it.
@@ -14627,6 +14654,7 @@ function judgeBashCommand(command) {
   printedSeen = false;
   printedTwoWays = false;
   unreadWriters.join = false;
+  unreadWriters.filtered = hasFilter(command);
   fills = newFills();
   try {
     const { block, threw } = judgeAsWrittenAndFilled(command);

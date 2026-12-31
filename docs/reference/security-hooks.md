@@ -56,24 +56,31 @@ The guard refuses these forms when the command also names a protected file. A na
 
 - A function substitution between single quotes in arithmetic.
 - `>&` or `<&` before a word that is not a number or `-`, and `&>|`. This includes a variable.
-- `>&` before a plain file name is not this form when the name ends its command and is not protected. A plain name has only letters, digits, `_`, `.`, `/` and `-`. A pipe after the name does not end the command for this rule.
 - A `$'…'` word whose escapes make a carriage return or a heredoc.
 - A string that `env -S` or `env --split-string` splits, with such escapes.
 - A heredoc in a substitution inside `${…}`.
 - A `<<` operator that a continued line splits.
 - A backquote in the delimiter of a heredoc.
 
-A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. A version number can follow the name of a shell. When a command has no command reader, the guard does not find these forms in text that no shell runs. This text is a comment, a quoted string, or the body of a heredoc. A substitution between double quotes, or in a heredoc without a quoted delimiter, is not such text.
+`>&` before a plain file name is not one of these forms. A plain name has only letters, digits, `_`, `.`, `/` and `-`, in quotes or not. The name must end its command, and can have `2>/dev/null`, `2>&1` or one `&` after it. It must not be protected. Under `/dev/` and `/proc/`, only `/dev/null` is permitted. A pipe after the name does not end the command.
 
-The guard also refuses a command that gives a command reader the text of two or more writers. The writers are `echo`, `printf`, `cat` and `tee`:
+The guard leaves out the quoted strings and heredoc bodies of a command only when it can read the whole command. It can read plain words, plain strings, `;`, `&&`, `||`, `|`, newlines, redirects with a plain word, and a heredoc with a quoted delimiter. A plain string in double quotes has no `$`, backquote, backslash or `!`. Each command must also be one of these:
+
+- `echo`, `printf`, `cat`, `grep`, `ls`, `test`, `mkdir`, `touch`, `cp`, `mv`, `cd` or `true`.
+- `git add`, `commit`, `tag`, `notes`, `status`, `diff`, `log`, `show` or `push`, or `gh pr`, `issue` or `release`, without an option that runs a program.
+- Another command with plain words only, not in a pipe and without input from a file. Then no text of the line can go to a file.
+
+In all other commands, the guard looks for the forms in the full text. Then some usual commands are refused when they also name a protected file. Examples are `>&$fd`, `tr -d $'\r'`, and an `awk` script with `>&`. To continue, run the part with the protected name as a separate command, or use a number or `-` after `>&`.
+
+The guard also refuses a command that gives a command reader the text of two or more writers. A command reader is `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, `eval`, `$SHELL`, or `source` with a process substitution or `/dev/stdin`. The writers are `echo`, `printf`, `cat` and `tee`:
 
 - The texts of the writers, in their written order, make a protected name. A part of a variable also counts.
-- A text that ends its line joins nothing after it. Examples are `echo` without `-n` and a here-string.
-- A writer between two others that certainly writes to the reader keeps them apart.
+- A text that ends its line joins nothing after it. This is true only when no pipe goes into a command that is not a shell, no text has `+=`, and the text does not end with a backslash. An example of a pipe that joins the lines is `>& log | tee` or `| tr -d '\n'`.
+- A writer between two others keeps them apart only in a plain list. A plain list has writers with `;` or newlines between them, and no inner group, `&&`, `||`, pipe, function, `exec`, `trap`, alias or output redirect.
 - The command does not need to name the protected file.
 - Of a text longer than 512 characters, the guard reads the first 256 and the last 256 characters.
 
-When a command reader gets a substitution, a here-string or heredoc in it does not end a line. A whole protected name in such a text is also refused. A here-string in a substitution whose whole text is a protected name is refused, with or without a command reader.
+In a substitution, a text of a here-string or heredoc is also judged alone. It is refused when the whole text is a protected name. When the output of the substitution is run, it is refused when it reads a protected file as a script.
 
 To continue, write the command in the plain form. Use one command for each step, with plain words, redirects and quotes.
 

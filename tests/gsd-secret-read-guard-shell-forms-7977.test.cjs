@@ -219,6 +219,7 @@ const USUAL = [
   "cat > a.md <<'EOF'\nUse `cat <<EOF` to write .env\nEOF",
   "cat > a.md <<'EOF'\nRun `make >&log` before .env is made\nEOF",
   // Round 3.
+  'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nRefs config/.env\nEOF\n)"',
   'git commit -m "ci: send 2>&1, keep .env"',
   "npm test && git commit -m 'docs: >& file and .env'",
   "cat > src/main.rs <<'EOF'\nlet v: Vec<&str> = load(\".env\");\nEOF",
@@ -231,7 +232,6 @@ const USUAL = [
   "git commit -m 'docs: explain `cat <<EOF` for .env'",
   "git commit -m 'fix: stop >&file from hiding .env'",
   "gh pr create --body 'Runs `cmd >& /dev/null` before .env is made'",
-  "awk '{ print $1 >&\"/dev/stderr\" }' f; ls .env",
   "echo '<a href=\"?x=1>&y=2\">'; ls .env",
   "cat > t.go <<'EOF'\nx := a<&b // .env\nEOF",
   // Quotes after a descriptor.
