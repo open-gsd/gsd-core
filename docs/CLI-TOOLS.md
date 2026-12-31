@@ -63,6 +63,30 @@ These global flags are read once, before the command runs, and are never passed 
 
 ---
 
+### A verb that this version does not have
+
+The installed text can be newer than the tools. The text then calls a verb that the tools do not have. The command exits `1` with the reason `sdk_unknown_command`, and the message ends with this line:
+
+```text
+gsd-core <version> does not have "<verb>". If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest
+```
+
+With `--json-errors` the same line is the last line of `message`. The line omits the version when the tools cannot read it. A call that has a known verb and bad arguments does not get the line.
+
+### A failed call in a script
+
+A shell block must stop when a GSD call fails. Read a setting in this form:
+
+```bash
+X=$(gsd_run query config-get <key> --default <value> --raw) || exit
+```
+
+`--default` gives the value for an absent key. `|| exit` stops the block for each other failure and keeps the status of the call.
+
+Do not use `2>/dev/null || echo <value>`. It hides the error text, and the script continues with a value that the project did not set. In a function that runs inside `$( )`, `exit` ends only the subshell, so the outer assignment also needs `|| exit`.
+
+---
+
 ### Command flags and the CLI surface manifest
 
 Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](adr/4909-shipped-surface-contract-seam.md) D1). [`docs/CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json) is generated from those declarations. For each command it lists:
@@ -134,16 +158,16 @@ always hits `pick_output_not_json`.
 
 **This replaces the previous behavior.** Before #3884, an absent field (or
 non-JSON output) silently printed an empty string at exit `0` — indistinguishable
-from a field that genuinely held `null` or `''`. That coercion is gone. The
-common shell idiom
+from a field that genuinely held `null` or `''`. That coercion is gone. This
+shell form reads a field:
 
 ```bash
-X=$(gsd_run query some.command --pick some_field 2>/dev/null) || X=default
+X=$(gsd_run query some.command --pick some_field) || X=unknown
 ```
 
-now works as written: the `|| X=default` arm fires exactly when the field
-could not be resolved, and never fires merely because the resolved value
-happens to be empty.
+The `|| X=unknown` arm runs when the command fails or the field is absent. It does
+not run only because the value is empty. Use a value that is not a normal answer.
+`--pick` takes no default. See [A failed call in a script](#a-failed-call-in-a-script).
 
 ---
 
