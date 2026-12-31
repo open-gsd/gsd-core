@@ -694,6 +694,21 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
     });
   }
 
+  for (const [verb, call] of VERBS) {
+    test(`${verb}: a .git entry that git does not accept is reported as such`, (t) => {
+      const { root } = makeProject(t, ['sub']);
+      const dotGit = path.join(folders.makePlainFolder(root, 'sub'), '.git');
+      fs.mkdirSync(dotGit);
+      fs.writeFileSync(path.join(dotGit, 'HEAD'), 'x\n');
+      const before = parentState(root);
+      const res = call(root, 'sub');
+      assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+      assert.match(res.error, /git does not accept the `\.git` entry of sub-repo "sub"/);
+      assert.doesNotMatch(res.error, /git init/);
+      assert.deepStrictEqual(parentState(root), before);
+    });
+  }
+
   test('probeOwnRepository tells the four answers apart, and asks git nothing without an own .git entry', (t) => {
     const { probeOwnRepository } = require('../gsd-core/bin/lib/project-context.cjs');
     const base = fs.realpathSync.native(createTempDir('gsd-8113-probe-'));

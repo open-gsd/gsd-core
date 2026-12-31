@@ -81,12 +81,16 @@ describe('detectChildRepos', () => {
     fs.mkdirSync(path.join(tmpDir, 'empty-git', '.git'), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, 'unreadable'));
     fs.writeFileSync(path.join(tmpDir, 'unreadable', '.git'), 'gitdir: /nonexistent\n');
-    const listed = [['unreadable', false]];
+    // git passes over a `.git` folder with an invalid HEAD and answers from the parent; the entry is there.
+    gitOrThrow(['init', '-q'], { cwd: tmpDir });
+    fs.mkdirSync(path.join(tmpDir, 'bad-head', '.git'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'bad-head', '.git', 'HEAD'), 'x\n');
+    const listed = [['bad-head', false], ['unreadable', false]];
     // A `.git` link to itself cannot be read at all.
     if (process.platform !== 'win32') {
       fs.mkdirSync(path.join(tmpDir, 'looped'));
       fs.symlinkSync('.git', path.join(tmpDir, 'looped', '.git'));
-      listed.unshift(['looped', false]);
+      listed.splice(1, 0, ['looped', false]);
     }
 
     const repos = detectChildRepos(stubProjectContext(tmpDir));
