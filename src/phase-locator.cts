@@ -81,7 +81,7 @@ import phaseIdDisplayModule = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { type ProjectContext, requireProjectContext, resolveProjectContext } from './project-context.cjs';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746: security.cts is a leaf module; the CJS build keeps this require.
 import securityMod = require('./security.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: capability-ledger.cts is a leaf module.
@@ -1090,29 +1090,34 @@ const textOrNull = (file: string): string | null => {
   }
 };
 
-/** The current milestone of a ROADMAP, for the STATE.md of the planning folder `base`, with comments and code blanked. */
-function currentMilestoneView(base: string, content: string): string {
-  const view = roadmapParserModule.blankCodeAndComments(content);
-  let top = base;
-  while (path.basename(top) !== '.planning' && path.dirname(top) !== top) top = path.dirname(top);
-  if (path.basename(top) !== '.planning') return view;
-  const ws = path.basename(path.dirname(base)) === 'workstreams' ? path.basename(base) : null;
-  const root = path.dirname(top);
-  const ctx = resolveProjectContext(root, { explicit: root });
-  return roadmapParserModule.extractCurrentMilestoneScoped(view, ctx, ws, 'milestone-prefixed').value;
+/**
+ * A ROADMAP with its comments and fences blanked. Where a comment or a fence that nothing closes would hide the rest
+ * of the file, the rule that ends each at a heading reads it, so no phase below it is lost.
+ */
+function declarationText(content: string): string {
+  const read = roadmapParserModule.blankFencesAndComments(`${content}\nx`);
+  return read.endsWith('x') ? read.slice(0, -2) : roadmapParserModule.blankCodeAndComments(content);
 }
+
+const phaseKeysOf = (text: string): ReadonlySet<string> =>
+  new Set(phaseIdModule.buildPhaseDeclarationScans('milestone-prefixed').flatMap(({ regex, numGroup }) =>
+    [...text.matchAll(regex)].map((found) => phaseIdModule.phaseKeyFromToken(found[numGroup]))));
+
+/** The phase keys of a whole roadmap file, and of its current milestone. */
+type DeclaredKeys = { all: ReadonlySet<string>; current: ReadonlySet<string> };
 
 /**
  * The phase keys of the last ROADMAP and STATE.md that were read. Every call reads both files and compares their text,
  * so a write is seen by the next call; only the scan of the same text is not repeated.
  */
-let lastDeclared: { base: string; state: string | null; content: string; keys: ReadonlySet<string> } | null = null;
+let lastDeclared: { base: string; state: string | null; content: string; keys: DeclaredKeys } | null = null;
 
 /**
- * The phase keys that the ROADMAP beside the folder of phase folders that holds `dir` declares: of the current
- * milestone for a project or a workstream, of the whole roadmap file of its own for an archive. Null without one.
+ * The phase keys that the ROADMAP beside the folder of phase folders that holds `dir` declares. The current milestone
+ * is cut by the STATE.md of the same planning folder; an archive has a roadmap file of its own, read whole. Null
+ * without a ROADMAP.
  */
-function declaredPhaseKeys(dir: string): ReadonlySet<string> | null {
+function declaredPhaseKeys(dir: string): DeclaredKeys | null {
   const phases = path.dirname(path.resolve(dir));
   const base = path.dirname(phases);
   const name = path.basename(phases);
@@ -1124,17 +1129,20 @@ function declaredPhaseKeys(dir: string): ReadonlySet<string> | null {
   if (lastDeclared && lastDeclared.base === base && lastDeclared.state === state && lastDeclared.content === content) {
     return lastDeclared.keys;
   }
-  const view = archived ? roadmapParserModule.blankCodeAndComments(content) : currentMilestoneView(base, content);
-  const keys = new Set(phaseIdModule.buildPhaseDeclarationScans('milestone-prefixed').flatMap(({ regex, numGroup }) =>
-    [...view.matchAll(regex)].map((found) => phaseIdModule.phaseKeyFromToken(found[numGroup]))));
+  const text = declarationText(content);
+  const all = phaseKeysOf(text);
+  const current = archived ? all : phaseKeysOf(
+    roadmapParserModule.extractCurrentMilestoneScoped(text, undefined, null, 'milestone-prefixed', state).value);
+  const keys = { all, current };
   lastDeclared = { base, state, content, keys };
   return keys;
 }
 
 /**
  * #7879: the phase of a folder for a caller that has no query, when the name alone does not say it. `05-10-tests` is
- * phase 5-10, or phase 5 with the slug "10-tests", and the ROADMAP decides: it declares the longer number and no
- * shorter one that the name starts with. Null when the folder says no phase inside a milestone, or the name stays
+ * phase 5-10, or phase 5 with the slug "10-tests", and the ROADMAP decides: it declares the longer number, in any
+ * milestone because the folder of a finished one stays, and its current milestone declares no shorter one that the
+ * name starts with. Null when the folder says no phase inside a milestone, or the name stays
  * ambiguous; a plan name then reads as a name without a phase.
  */
 function planPhaseOfDir(dir: string): PlanPhase | null {
@@ -1142,8 +1150,9 @@ function planPhaseOfDir(dir: string): PlanPhase | null {
   const segments = number.split('-');
   const declared = segments.length < 2 ? null : declaredPhaseKeys(dir);
   if (declared === null) return null;
-  const isDeclared = (count: number): boolean => declared.has(phaseIdModule.phaseKeyFromToken(segments.slice(0, count).join('-')));
-  const onlyWhole = isDeclared(segments.length) && !segments.slice(1).some((_, i) => isDeclared(i + 1));
+  const keyOf = (count: number): string => phaseIdModule.phaseKeyFromToken(segments.slice(0, count).join('-'));
+  const onlyWhole = declared.all.has(keyOf(segments.length))
+    && !segments.slice(1).some((_, i) => declared.current.has(keyOf(i + 1)));
   return onlyWhole ? { dir, number } as PlanPhase : null;
 }
 
