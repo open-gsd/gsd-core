@@ -65,7 +65,7 @@ VERIFY_ERROR=""  # reset per item — a prior item's refusal must not leak into 
 STATUS=$(gsd_run query verification.status "${ITEM_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this item's report — see the error above." >&2; VERIFY_ERROR=1; }
 ```
 
-If `VERIFY_ERROR` is set, the owner refused the item's report (#5118 — a report `status` outside
+If `$VERIFY_ERROR` is set, the owner refused the item's report (#5118 — a report `status` outside
 `passed | gaps_found | human_needed`; the reason is on stderr above): mark the item `failed` with
 that error as its `failureReason` and skip the routing call below for it — never read the refusal
 as a verdict, and never drop the item silently.

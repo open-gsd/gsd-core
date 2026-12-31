@@ -245,6 +245,8 @@ const own = (text) => text.split('\n').filter((line) => line !== FAILED && line 
 function shows({ last }, failing, healthy) {
   const { status, stdout, stderr } = failing;
   if (!`${stdout}${stderr}`.includes(FAILED)) return false;
+  // A block that fails with each `gsd_run` never reads as a normal answer.
+  if (status !== 0 && healthy.status !== 0 && !/^END/m.test(`${stdout}${healthy.stdout}`)) return true;
   if (status === healthy.status && own(stdout) === own(healthy.stdout) && own(stderr) === own(healthy.stderr)) return false;
   if (status !== 0 && !/^END/m.test(stdout)) return true;
   if (last) return false;

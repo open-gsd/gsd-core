@@ -290,6 +290,13 @@ describe('gsd-call-failure (#7876): a form outside the list is a finding', () =>
     ['a redirect of the advisory group', ['gsd_run query a || { echo "skipped" >&2; } 2>/dev/null', 'echo done']],
     ['an expansion that writes the saved status', ['gsd_run query a || { rc=$?; echo "${rc:=0}" >&2; exit "$rc"; }', 'echo done']],
     ['a wrapper before a command of the handler', ['gsd_run query a || { rc=$?; exec true; exit "$rc"; }', 'echo done']],
+    ['a status saved in a loop and read after it', ['for i in 1 2; do gsd_run query a && RC=0 || RC=$?; done', 'echo "$RC"']],
+    ['captured error output that a value replaces', ['X=$(gsd_run query a 2>&1) || X=unknown', 'echo "$X"']],
+    ['a value that nothing reads', ['X=$(gsd_run query a) || X=unknown', 'echo done']],
+    ['a status saved and left in a child shell', ['(gsd_run query a', 'RC=$?', ')', 'echo "$RC"']],
+    ['a function that is a child shell', ['f() ( gsd_run query a || exit )', 'f', 'echo done']],
+    ['a saved status that a for loop writes again', ['gsd_run query a || RC=$?', 'for RC in 0; do :; done', 'echo "$RC"']],
+    ['a call in a doubled parenthesis', ['V=$((gsd_run query a || exit)', ')', 'echo done']],
   ]) {
     test(`${name}: a finding`, () => {
       assert.notDeepEqual(check(...lines).findings, []);

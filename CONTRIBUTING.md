@@ -1529,7 +1529,8 @@ The check accepts only the forms below. It reports each other form.
 | gives a status that the block reads | `gsd_run … && RC=0 \|\| RC=$?`, then use `$RC` |
 | selects a branch | `if ! X=$(gsd_run …); then echo "<what> failed" >&2; exit 1; fi` |
 
-The check finds mistakes in shipped text. Its test runs each accepted form in `bash` with a failing call.
+The check finds mistakes in shipped text. Its test builds a set of blocks that use these forms. It runs each block that
+the check accepts in `bash`, with a failing call and with a healthy call. The test does not prove each possible form.
 
 - `exit` and `return` take no status, `"$?"`, or a number from 1 to 255. A bare `exit` is the only command of its group.
 - Only `echo`, `printf`, `rm` and GSD calls can stand before the `exit` of a group. No `exec`, `command` or `env` can
@@ -1538,8 +1539,16 @@ The check finds mistakes in shipped text. Its test runs each accepted form in `b
 - The `|| echo` form is only for output that nothing takes: no `$( )`, no file, no function. `>/dev/null` is permitted.
 - A group with a redirect is not an accepted handler.
 - A value is a literal that names the failure. It does not use `$`, and `no error` is not such a value. After a
-  `$( )` call, set the captured variable, or a flag such as `VERIFY_ERROR=1` that the block or its text reads.
+  `$( )` call, set the captured variable, or a flag such as `VERIFY_ERROR=1`.
+- When the handler prints no warning, something must read the variable. The reader is the block, or its text with
+  `$VERIFY_ERROR` or `VERIFY_ERROR=1` in backquotes.
 - The status that `RC=$?` saves must keep its value until something reads it. Do not save it in the captured variable.
+- In a loop, read a saved value in the same turn. A read after the loop counts only for `|| RC=$?` or `|| FLAG=1`, when
+  nothing in the loop sets the variable back.
+- A status that a `( )` or `$( )` child shell saves does not count.
+- A captured `2>&1` message, or a `2>file` message, must be printed where a failed call still arrives.
+- A call of `f() ( … )`, or of a function with a child shell inside, needs its own accepted form.
+- Do not write `$((gsd_run`. Put a space between the two parentheses.
 - The next statement can read the status only with `RC=$?`. `if [ $? … ]` and `set -e` do not count.
 - The condition of an `if` is the call alone, or `! call`, with no `elif`. One more shape is accepted:
   `[ … ] && ! call`, also in an `elif` chain, because a failed call there always takes that branch.

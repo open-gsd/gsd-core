@@ -390,11 +390,23 @@ function checkShell(source, after = '') {
 
   const tokens = tokenize(source, { shell: true });
   if (tokens.errors.length && /gsd_(run|exec)|gsd-tools/.test(source)) report(tokens.errors[0].at, 'unreadable_block');
+  // `$((` with a call is read as arithmetic, but bash can run it as two child shells.
+  const doubled = source.search(/\$\(\(\s*gsd_(run|exec)\b/);
+  if (doubled !== -1) report(doubled, 'unreadable_block');
   const tree = parse(tokens);
 
   // Functions of the block that call a launcher: a call of one is a call of the launcher.
   const functions = new Map();
-  for (const cmd of commandsOf(tree.items)) {
+  // A function that a substitution defines counts too.
+  function* everyCommand(items) {
+    for (const cmd of commandsOf(items)) {
+      yield cmd;
+      for (const word of [...(cmd.words ?? []), ...cmd.redirs]) {
+        for (const sub of word.subs ?? []) yield* everyCommand(parse(sub).items);
+      }
+    }
+  }
+  for (const cmd of everyCommand(tree.items)) {
     if (cmd.type !== 'function' || /^gsd_(run|exec)$/.test(cmd.name)) continue;
     const body = source.slice(cmd.body.start, cmd.body.end);
     if (!/(?<![\w-])(gsd_run|gsd_exec|gsd-tools)(?![\w-])/.test(body)) continue;
@@ -402,19 +414,36 @@ function checkShell(source, after = '') {
     const exitsOnFailure = /\|\|\s*(\{[^}]*)?exit\b/;
     const items = cmd.body.body ?? [];
     const last = items.length ? source.slice(items[items.length - 1].start, items[items.length - 1].end) : '';
-    functions.set(cmd.name, { exits: exitsOnFailure.test(body)
+    // In `f() ( … )`, or with a child shell or a function inside, an exit may leave a child shell only.
+    const nested = [...inside(cmd.body)].some((c) => c.type === 'subshell' || c.type === 'function');
+    functions.set(cmd.name, { exits: !nested && exitsOnFailure.test(body)
       && (exitsOnFailure.test(last) || !/(?<![\w-])(gsd_run|gsd_exec|gsd-tools)(?![\w-])/.test(last)) });
   }
 
   const readAt = (name, from) => source.slice(from).search(new RegExp(`\\$\\{?[#!]?${name}(?![A-Za-z0-9_])`));
-  /** Whether a statement writes `name` again, or unsets it, before it is read. After `||` a write keeps a failure. */
+  /** A statement that writes `name` or unsets it. After `||` a write keeps a failure, so it does not count. */
+  const writeOf = (name) => new RegExp('(?<=(?:^|[\\n;{(]|&&|\\bthen|\\bdo|\\belse|\\bif|\\bwhile)[ \\t]*)(?:'
+    + `${name}\\+?=(?!\\$\\{${name}:?-)|unset[ \\t]+${name}\\b|for[ \\t]+${name}\\b`
+    + `|read(?:[ \\t]+[^ \\t\\n;|&<>]+)*?[ \\t]+${name}\\b`
+    + `|(?:local|export|declare|typeset|readonly)\\b[^;\\n]*?[ \\t]${name}\\b)`);
   const rewritten = (name, from) => {
-    const write = `(?<=(?:^|[\\n;{(]|&&|\\bthen|\\bdo|\\belse)[ \\t]*)(?:${name}\\+?=(?!\\$\\{${name}:?-)|unset[ \\t]+${name}\\b)`;
-    const set = source.slice(from).search(new RegExp(write));
+    const set = source.slice(from).search(writeOf(name));
     const read = readAt(name, from);
     return set !== -1 && (read === -1 || set < read);
   };
   const isReadName = (name, from) => readAt(name, from) !== -1 && !rewritten(name, from);
+  /**
+   * In a loop a later turn can write `name` again. Then the read stands in the turn of the save, or the save can
+   * only add a failure and nothing in the loop sets the name back. `null` when the loop leaves it to the caller.
+   */
+  const inTurns = (name, from, loop, adds) => {
+    if (!loop) return null;
+    if (isReadName(name, from) && from + readAt(name, from) < loop.end) return true;
+    return adds && !writeOf(name).test(source.slice(loop.start, loop.end)) ? null : false;
+  };
+  // The text after the block reads a flag when it names it as something to check: `$FLAG` or `FLAG=1` in backquotes.
+  const inText = (name) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])|\`${name}=`).test(after);
+  const readLater = (name, from, loop, adds) => inTurns(name, from, loop, adds) ?? (isReadName(name, from) || inText(name));
 
   /** Whether the branch that a failed condition takes is an accepted one; `scope` is that of the `if`. */
   function acceptedBranch(body, scope, captured) {
@@ -439,28 +468,35 @@ function checkShell(source, after = '') {
       || (target(c) === 'stdout' && c.words.some((word) => NAMES_FAILURE_RE.test(word.value)));
     if (rest.some(warns)) return true;
     return !scope.subshell && rest.every((c) => onlyAssignments(c) && c.words.every(namesFailure))
-      && rest.some((c) => c.words.some((word) => assignedName(word) === captured || isReadName(assignedName(word), last.end)));
+      && rest.some((c) => c.words.some((word) => readLater(assignedName(word), last.end, scope.loop, assignedName(word) !== captured)));
   }
 
   /** Whether the error output of a call at `offset` reaches somebody. */
   function hidden(fds, scope, offset) {
     if (fds.err === '/dev/null' || fds.err === 'closed') return true;
     if (fds.err === 'inherit' || fds.err === 'stdout') return false;
+    // Where a failed call still arrives: the handler that leaves or takes the value, the failure branch, or the rest.
+    const handler = scope.handler?.pipeline?.cmds[0];
+    const form = handler && handlerForm(handler, scope.handler.scope);
+    const branch = scope.status === 'condition'
+      ? (scope.negated ? scope.node.clauses[scope.clause].body : scope.node.otherwise) ?? [] : null;
+    const path = (rest) => {
+      if (branch) return branch.length ? source.slice(branch[0].start, branch[branch.length - 1].end) : '';
+      const takes = form === 'leave' || (form === 'value' && fds.err === 'capture');
+      return takes ? source.slice(handler.start, handler.end) : source.slice(rest);
+    };
     if (fds.err === 'capture') {
-      // The message is in the captured value: it must be printed again, where a failed call still arrives.
+      // The message is in the captured value: it must be printed before the value is replaced.
       const name = scope.captured;
       if (!name) return true;
-      const prints = new RegExp(`(echo|printf)[^\\n]*\\$\\{?${name}(?![A-Za-z0-9_])`);
-      const handler = scope.handler?.pipeline?.cmds[0];
-      if (handler && handlerForm(handler, scope.handler.scope) === 'leave') {
-        return !prints.test(source.slice(handler.start, handler.end));
-      }
-      return !prints.test(source.slice(offset));
+      const text = path(offset);
+      const print = text.search(new RegExp(`(echo|printf)[^\\n]*\\$\\{?${name}(?![A-Za-z0-9_])`));
+      const set = text.search(new RegExp(`(?<![\\w$-])${name}\\+?=`));
+      return print === -1 || (set !== -1 && set < print);
     }
     // A file of its own: the block must name it again, and a removal does not read it.
-    const after = source.slice(source.indexOf(fds.err, offset) + fds.err.length)
-      .replace(/(^|[\n;&|({][ \t]*)rm[ \t][^\n;&|)}]*/g, '$1');
-    return !after.includes(fds.err);
+    const rest = source.indexOf(fds.err, offset) + fds.err.length;
+    return !path(rest).replace(/(^|[\n;&|({][ \t]*)rm[ \t][^\n;&|)}]*/g, '$1').includes(fds.err);
   }
 
   /**
@@ -485,14 +521,18 @@ function checkShell(source, after = '') {
     return scope.captured ? report(offset, 'unchecked_capture') : undefined;
   }
 
-  /** The next statement is a failing way out, or saves `$?` under a name that is read. */
-  function readByNext({ next, inFunction, saved }) {
+  /**
+   * The next statement is a failing way out, or saves `$?` under a name that is read in the same shell. A status
+   * saved in a child shell reaches nobody.
+   */
+  function readByNext({ next, inFunction, saved, nextInChild, loop }) {
     if (!next) return false;
     const cmd = soleCommand(next);
-    if (cmd && wayOut(cmd, inFunction, saved) && cmd.words[1] && cmd.words[1].value !== '$?') return true;
+    const out = cmd && wayOut(cmd, inFunction, saved);
+    if (out === 'saved' || out === 'literal') return true;
     const [first] = next.parts[0].pipeline.cmds;
     const name = savedName(first);
-    return Boolean(name) && isReadName(name, first.end);
+    return Boolean(name) && !nextInChild && (inTurns(name, first.end, loop, false) ?? isReadName(name, first.end));
   }
 
   function judgeCondition(offset, scope) {
@@ -516,11 +556,14 @@ function checkShell(source, after = '') {
   // `RC=$?` is a status read when the block uses RC. With `&& RC=0` before it, the block, or the text after it up to
   // the next heading, may be the reader: it names RC, or `*_SUFFIX` of RC, outside an assignment, or speaks of the
   // exit status or of an exit number. In the block an exit number counts in a comment only: `exit 1` is a command.
-  function isRead(cmd) {
+  function isRead(cmd, loop) {
     const variable = savedName(cmd);
+    const zeroed = new RegExp(`&&\\s*${variable}=0\\s*\\|\\|\\s*$`).test(source.slice(0, cmd.start));
+    const turn = inTurns(variable, cmd.end, loop, !zeroed);
+    if (turn !== null) return turn;
     if (rewritten(variable, cmd.end)) return false;
     if (readAt(variable, cmd.end) !== -1) return true;
-    if (!new RegExp(`&&\\s*${variable}=0\\s*\\|\\|\\s*$`).test(source.slice(0, cmd.start))) return false;
+    if (!zeroed) return false;
     const suffix = variable.includes('_') ? `|\\*${variable.slice(variable.lastIndexOf('_'))}(?![A-Za-z0-9_])` : '';
     const comments = (source.match(/(?<=^|[ \t;])#.*$/gm) ?? []).join('\n');
     return new RegExp(`(?<![A-Za-z0-9_])${variable}(?![A-Za-z0-9_=])${suffix}`).test(`${source}\n${after}`)
@@ -545,14 +588,18 @@ function checkShell(source, after = '') {
     // A value that a child shell gives reaches nobody.
     // It sets the captured variable itself, or a variable that is read later: after a capture, a flag named for it.
     const { captured } = scope;
-    const reaches = (word) => assignedName(word) === captured
-      // The flag is read by the block, or by the text after it up to the next heading.
-      || ((!captured || NAMES_FAILURE_RE.test(assignedName(word))) && (isReadName(assignedName(word), cmd.end)
-        || new RegExp(`(?<![A-Za-z0-9_])${assignedName(word)}(?![A-Za-z0-9_])`).test(after)));
-    const values = () => (cmd.type === 'group' ? [...commandsOf(cmd.body)] : [cmd]).filter(onlyAssignments).flatMap((c) => c.words);
+    const own = () => (cmd.type === 'group' ? [...commandsOf(cmd.body)] : [cmd]);
+    // A warning on stderr shows the failure; without one, the block or the text after it must read the variable.
+    const warns = () => own().some((c) => isPrint(c) && hasText(c) && redirected(scope.fds, c.redirs).out === 'inherit');
+    const reaches = (word) => {
+      const name = assignedName(word);
+      if (captured && name !== captured && !NAMES_FAILURE_RE.test(name)) return false;
+      return warns() || readLater(name, cmd.end, scope.loop, name !== captured);
+    };
+    const values = () => own().filter(onlyAssignments).flatMap((c) => c.words);
     if (form === 'value' && !scope.subshell && values().some(reaches)) return undefined;
     // The status in the captured variable would read as an answer.
-    if (form === 'saved' && !scope.subshell && savedName(cmd) !== captured && isRead(cmd)) return undefined;
+    if (form === 'saved' && !scope.subshell && savedName(cmd) !== captured && isRead(cmd, scope.loop)) return undefined;
     return report(offset, 'status_replaced');
   }
 
@@ -564,7 +611,7 @@ function checkShell(source, after = '') {
       // Nothing reads the status of a statement in the background.
       if (item.background) here = { ...here, background: true };
       // A later statement follows: only it can read this status.
-      else if (next) here = { ...here, status: 'next', next, handler: null };
+      else if (next) here = { ...here, status: 'next', next, nextInChild: scope.subshell, handler: null };
       walkAndOr(item, here);
       const [first] = item.parts[0].pipeline.cmds;
       // `exec` with redirections alone moves the output of each later statement.
@@ -630,7 +677,7 @@ function checkShell(source, after = '') {
     // What reads the status that the child ends with.
     status: parent.status, kind: parent.kind, next: parent.next, node: parent.node, clause: parent.clause,
     negated: parent.negated, handler: parent.handler, background: parent.background, of: parent.of,
-    saved: parent.saved,
+    saved: parent.saved, nextInChild: parent.nextInChild, loop: parent.loop,
   });
 
   // A substitution whose status the outer command does not take.
@@ -649,7 +696,9 @@ function checkShell(source, after = '') {
       if (launcher) calls += 1;
       if (hidden(fds, scope, offset)) report(offset, 'stderr_dropped');
       // A function that exits on failure ends the script, unless it runs in a child shell.
-      if (launcher || !invoked.exits || scope.subshell || scope.status === 'lost') {
+      // A job in the background loses its status, unless the next line keeps its process id for `wait`.
+      const dropped = scope.background && !/^[ \t]*&[ \t]*\n[^\n]*\$!/.test(source.slice(cmd.end));
+      if (launcher || !invoked.exits || scope.subshell || dropped || scope.status === 'lost') {
         settle(cmd, offset, { ...scope, out: fds.out });
       }
     }
@@ -697,7 +746,7 @@ function checkShell(source, after = '') {
       for (const word of cmd.head ?? []) walkSubstitutions(word, dropped(body, fds, 'status_lost_word'));
       walkList(cmd.condition ?? [], { ...body, status: 'loop', handler: null });
       // The status of one turn is replaced by the next turn.
-      walkList(cmd.body, { ...body, status: 'next', next: undefined, inLoop: true });
+      walkList(cmd.body, { ...body, status: 'next', next: undefined, inLoop: true, loop: { start: cmd.start, end: cmd.end } });
     } else if (cmd.type === 'case') {
       for (const word of cmd.head) walkSubstitutions(word, dropped(body, fds, 'status_lost_word'));
       for (const arm of cmd.arms) walkList(arm, body);
