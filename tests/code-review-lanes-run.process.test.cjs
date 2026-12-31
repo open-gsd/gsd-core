@@ -79,4 +79,39 @@ describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
     assert.deepEqual(res.json.results.map((r) => [r.slug, r.ok]), [['codex', true]]);
     assert.ok(fs.existsSync(res.json.results[0].reviewPath));
   });
+
+  test('the evidence element tells the reviewer to verify each claim and names the four prohibitions (row 15)', (t) => {
+    const { root } = h.project(t);
+    const env = stubLane(root);
+    const { run } = h.start(root, '2 --codex');
+    h.verb(root, 'review.scope', run);
+    const { stdout } = h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    for (const words of ['UNVERIFIED', 're-open and re-read', 'no source mutation', 'no test execution', 'no background processes', 'no active polling']) {
+      assert.ok(stdout.includes(words), `${words}: ${stdout}`);
+    }
+  });
+
+  // #5019: the --auto loop reviews again, so the evidence of the first review is kept past review.accept.
+  test('after review.accept the evidence is kept under --auto, and not without it or for a report that is not valid (row 16)', (t) => {
+    for (const [text, report, kept] of [
+      ['2 --codex --fix --auto', '---\nstatus: issues_found\n---\n', true],
+      ['2 --codex', '---\nstatus: issues_found\n---\n', false],
+      ['2 --codex --fix --auto', '---\nphase: 02-b\n---\n', false],
+    ]) {
+      const { root, phase } = h.project(t);
+      const tmp = createTempDir('gsd-7878-tmp-');
+      t.after(() => cleanup(tmp));
+      const env = { ...stubLane(root), TMPDIR: tmp };
+      const { run } = h.start(root, text);
+      const call = (args) => h.ok(root, args, { env });
+      call(['query', 'review.scope', '--run', run]);
+      call(['review-lane', 'dispatch-step', '--run', run]);
+      h.write(root, `${phase}/02-REVIEW.md`, report);
+      call(['query', 'review.accept', '--run', run]);
+      const saved = call(['lane-evidence-read', `${phase}/02-REVIEW.md`]).stdout;
+      assert.equal(saved.includes('<external_reviewer_evidence>'), kept, `${text} ${report}: ${saved}`);
+      const laneDirs = fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lanes-'));
+      assert.equal(laneDirs.length > 0, kept, `${text} ${report}: ${laneDirs.join()}`);
+    }
+  });
 });
