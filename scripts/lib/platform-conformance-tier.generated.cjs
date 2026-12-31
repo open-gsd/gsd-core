@@ -53,6 +53,7 @@ module.exports = {
   "tests/claude-md.test.cjs",
   "tests/claude-orchestration-4747.test.cjs",
   "tests/cleanup-wave-primary-precheck-6917.test.cjs",
+  "tests/cli-shared-pipe.process.test.cjs",
   "tests/cli-surface-host-router-locks.test.cjs",
   "tests/cli-surface-last-verbs.test.cjs",
   "tests/cli-surface-orchestration-gate-locks.test.cjs",

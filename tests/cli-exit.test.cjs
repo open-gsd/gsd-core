@@ -2224,3 +2224,37 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
     }
   });
 });
+
+// #7888: standard error can be a pipe that does not block, so one write can accept only part of a text.
+describe('#7888: the direct writes of cli-exit after a first write that is short or fails', () => {
+  const WRITE_FAULT = path.join(__dirname, 'helpers', 'write-fault.cjs');
+  const writes = [
+    {
+      name: 'the JSON envelope of a throw',
+      script: `c.setJsonErrorMode(true); c.runMain(() => { throw new Error('boom ' + 'x'.repeat(64)); });`,
+    },
+    {
+      name: 'the diagnostic of terminateNow',
+      script: `c.terminateNow('NOT_AN_OUTCOME', {});`,
+    },
+  ];
+
+  for (const modulePath of [BUILT_CLI_EXIT_PATH, SCRIPTS_CLI_EXIT_PATH, HOOKS_CLI_EXIT_PATH]) {
+    for (const { name, script } of writes) {
+      for (const fault of ['short', 'EAGAIN']) {
+        const copy = path.relative(path.resolve(__dirname, '..'), modulePath).split(path.sep).join('/');
+        test(`${copy}: ${name} is written in full one time after ${fault}`, () => {
+          const run = (env) => toLegacyResult(runNode(
+            ['-r', WRITE_FAULT, '-e', `const c = require(${JSON.stringify(modulePath)}); ${script}`],
+            { env: { ...process.env, TEST_WRITE_FAULT_FD: '2', ...env } },
+          ));
+          const expected = run({ TEST_WRITE_FAULT: '' });
+          assert.notStrictEqual(expected.status, 0, expected.stderr);
+          assert.ok(expected.stderr.endsWith('\n'), expected.stderr);
+          const faulted = run({ TEST_WRITE_FAULT: fault });
+          assert.deepStrictEqual([faulted.status, faulted.stderr], [expected.status, expected.stderr]);
+        });
+      }
+    }
+  }
+});
