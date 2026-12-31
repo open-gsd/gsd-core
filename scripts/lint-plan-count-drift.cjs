@@ -170,6 +170,9 @@ const CORE_UTILS_EXEMPT_FUNCTIONS = new Set([
 //     asks whether the folder holds ANY summary-named file that the delete would
 //     destroy, whatever its naming form — a delete guard, not a plan or summary
 //     count, and the counts stay with the owner.
+//   - review-run.cts isPlanningArtifact (#7878): it leaves planning files out of
+//     the source files of a code review. The names come from a SUMMARY, a flag or
+//     git, not from a listing of a phase folder, and nothing is counted or paired.
 const FUNCTION_SCOPED_EXEMPTIONS = new Map([
   [CORE_UTILS_FILE, CORE_UTILS_EXEMPT_FUNCTIONS],
   [path.join('src', 'audit.cts'), new Set(['resolveQuickTaskArtifactFile'])],
@@ -179,6 +182,7 @@ const FUNCTION_SCOPED_EXEMPTIONS = new Map([
   [path.join('src', 'worktree-safety.cts'), new Set(['defaultFindSummaryFiles'])],
   [path.join('src', 'planning-snapshot.cts'), new Set(['buildPerPhasePlanScanFields'])],
   [path.join('src', 'phase.cts'), new Set(['summaryFilesAtRisk'])],
+  [path.join('src', 'review-run.cts'), new Set(['isPlanningArtifact'])],
 ]);
 
 // Optional `export ` modifier: `collectCalibrationSamples` (estimate-cli.cts)

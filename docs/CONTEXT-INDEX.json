@@ -1291,7 +1291,7 @@
     {
       "id": "RUN_CONTEXT.workflows",
       "klass": "RUN_CONTEXT",
-      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase"
+      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,code-review,sync-skills"
     },
     {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",

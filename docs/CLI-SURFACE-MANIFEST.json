@@ -2372,7 +2372,8 @@
       "required": [],
       "needs": [
         [
-          "<1>"
+          "<1>",
+          "run"
         ]
       ],
       "workstreamScoped": false
@@ -4129,6 +4130,15 @@
       "passthroughAfter": "--"
     },
     {
+      "verb": "review.accept",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true
+    },
+    {
       "verb": "review.archive-pass",
       "aliases": [],
       "positionals": 2,
@@ -4160,6 +4170,35 @@
           "phase-dir"
         ]
       ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.fix-finish",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.fix-loop",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "after": "value"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.fix-start",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
       "workstreamScoped": true
     },
     {
@@ -4198,6 +4237,33 @@
           "phase-dir"
         ]
       ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.scope",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.start",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.structural-findings",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
       "workstreamScoped": true
     },
     {
@@ -4504,6 +4570,15 @@
           "<1>"
         ]
       ],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "skills-sync",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "needs": [],
       "workstreamScoped": false
     },
     {

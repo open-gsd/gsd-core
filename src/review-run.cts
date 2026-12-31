@@ -24,11 +24,15 @@ import init = require('./init.cjs');
 import loopResolver = require('./loop-resolver.cjs');
 import { execGit, platformWriteSync, retryRenameSync } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { resolveEvaluationScope, type EvaluationScope } from './gate-evaluation-scope.cjs';
 import { resolveCodeReviewDepth } from './code-review-depth.cjs';
 import { resolveFallowBinary, normalizeFallowReport } from './fallow-runner.cjs';
 import * as history from './review-history.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 CJS interop import, as in the sibling modules
+import planScan = require('./plan-scan.cjs');
+const { scanPhasePlans } = planScan;
 import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { type ProjectContext } from './project-context.cjs';
@@ -75,8 +79,8 @@ function isInsideRepository(entry: string, repoRoot: string, pathImpl: path.Plat
 }
 
 function frontmatterOf(text: string): string | null {
-  const found = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  return found ? splitLines(found[1]).join('\n') : null;
+  const fence = locateFrontmatterFence(text);
+  return fence?.closed ? splitLines(text.slice(fence.openEnd, fence.bodyEnd)).join('\n') : null;
 }
 
 /** Removes an entry at a name that GSD made. A removal opens no file for writing. */
@@ -99,6 +103,12 @@ function reviewedFiles(text: string): string[] {
     if (item) names.push(item[1].trim().replace(/^(["'])(.*)\1$/, '$2'));
   }
   return names;
+}
+
+/** A file of the planning process, which a code review leaves out. It selects source files and counts no plan. */
+function isPlanningArtifact(name: string): boolean {
+  return name.startsWith('.planning/') || name === 'ROADMAP.md' || name === 'STATE.md'
+    || /-(SUMMARY|VERIFICATION|PLAN)\.md$/.test(name);
 }
 
 /** The file names that a SUMMARY lists under `created:` and `modified:`. */
@@ -351,8 +361,8 @@ function overrideFiles(run: Run, messages: string[]): string[] {
 }
 
 function summaryScope(run: Run, since: string): { files: string[]; summaries: number } {
-  let names: string[] = [];
-  try { names = fs.readdirSync(run.dir).filter((name) => name.endsWith('-SUMMARY.md')).sort(); } catch { names = []; }
+  // The summaries of the phase folder itself, not those of its `plans/` folder.
+  const names = scanPhasePlans(run.dir).summaryFiles.filter((name) => !name.includes('/')).sort();
   const files: string[] = [];
   let summaries = 0;
   for (const name of names) {
@@ -423,12 +433,10 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   }
 
   const home = process.env['HOME'] ?? '';
-  const excluded = (name: string): boolean => name.startsWith('.planning/') || name === 'ROADMAP.md' || name === 'STATE.md'
-    || /-(SUMMARY|VERIFICATION|PLAN)\.md$/.test(name);
   const wanted = files
     .map((name) => (home !== '' && name.startsWith('~/') ? `${toPosix(home)}${name.slice(1)}` : name))
     // A name with a line break or a NUL cannot be one line of a file list.
-    .filter((name) => !/[\r\n\0]/.test(name) && !excluded(name));
+    .filter((name) => !/[\r\n\0]/.test(name) && !isPlanningArtifact(name));
   const gone = wanted.filter((name) => !isFile(path.resolve(run.ctx.projectRoot, name)));
   if (gone.length) messages.push(`Filtered ${gone.length} deleted files from review scope:`, ...gone.map((name) => `  - ${name}`));
   files = [...new Set(wanted.filter((name) => !gone.includes(name)))].sort();
