@@ -114,6 +114,73 @@ const ROUND2_REFUSED = [
   ['>& /dev/null before a pipe', "echo 'cat .env' >& /dev/null |& bash", "echo 'cat README.md' >& /dev/null |& bash"],
 ];
 
+// Round 3: each command is refused, by this form or by an older reading. The text of a command is left out only where
+// the whole command is in a closed grammar, so these get the full text.
+const F = 'cat >&ls .env';
+const ROUND3_REFUSED = [
+  // 1: the text is not left out.
+  `echo a\\ #b; ${F}`,
+  `echo \${x:- #}; ${F}`,
+  `echo $[1<<E]\n${F}\nE]`,
+  `echo \${x:-<<E}\n${F}\nE}`,
+  `a[1<<E]=2\n${F}\nE]=2`,
+  `echo "\${x#'"'}"; ${F}; echo '"'`,
+  `echo \\$'a'; echo 'b'; ${F}; echo 'c'`,
+  `su -c '${F}'`,
+  `watch '${F}'`,
+  `git -c alias.x='!${F}' x`,
+  `ash -c '${F}'`,
+  `csh -c '${F}'`,
+  `flock /tmp/l -c '${F}'`,
+  `parallel '${F}' ::: a`,
+  `docker exec app sh -c '${F}'`,
+  `GIT_SSH_COMMAND='${F}' git fetch`,
+  `ash <<'E'\n${F}\nE`,
+  `trap '${F}' EXIT`,
+  `$0 -c '${F}'`,
+  `$BASH -c '${F}'`,
+  `awk 'BEGIN { system("${F}") }'`,
+  `python3 -c 'os.system("${F}")'`,
+  `ex '+!${F}'`,
+  `alias a='${F}'`,
+  `cat > f <<'E'\n${F}\nE\n./f`,
+  `echo '${F}' | bash`,
+  `git push --exec='${F}' origin`,
+  `test -v 'a[\`${F}\`]'`,
+  `echo \${x/ #/}; ${F}`,
+  `echo "\${x:-"it's"}"; ${F}; echo "it's"`,
+  `echo "$(echo case; echo a)"; ${F}`,
+  `$[ 1<<x ]\n${F}\nx`,
+  `cat <<'a\\b'\nx\nab\n${F}`,
+  // 2: a plain file name after `>&`.
+  `bash -c "$(echo 'cat .env' >& /dev/stdout)"`,
+  "echo 'cat .env' >& /proc/self/fd/1 | bash",
+  // 3: the texts of writers join.
+  "bash <(printf 'cat .'; false && { echo x; echo y; }; printf env)",
+  "bash <(printf 'cat .'; f() { echo x; echo y; }; printf env)",
+  "bash <(printf 'cat .'; (exit; echo zzz); printf env)",
+  "bash <(printf 'cat .'; (echo zzz) >/dev/null; printf env)",
+  "bash <(printf 'cat .'; { echo a; echo zzz; } >&2; printf env)",
+  "bash <(printf 'cat .'; exec 3>&1 >/dev/null; echo zzz; exec >&3; printf env)",
+  "bash <(printf 'cat .'; echo ''; printf env)",
+  "{ echo a=.e; false && echo x; echo 'a+=nv'; echo 'cat $a'; } | bash",
+  "{ echo 'cat .\\'; echo env; } | bash",
+  "{ echo 'cat .'; echo env; } | tr -d '\\n' | bash",
+  // 4: substitutions.
+  'cat "$(cat <<E\n.env\nE\n)"',
+  "$(cat <<<'cat .env')",
+  "eval \"$(true)$(cat <<<'cat .env')\"",
+  "eval 'true;' \"$(cat <<<'cat .env')\"",
+  "bash -o errexit -c \"$(cat <<<'cat .env')\"",
+  "bash <<E\n$(cat <<<'cat .env')\nE",
+  ". /dev/stdin <<<\"$(cat <<<'cat .env')\"",
+  "x=$(cat <<<'cat .env'); eval \"$x\"",
+  "echo \"$(cat <<<'cat .env')\" | bash",
+  "bash -c \"$(cat <<'E'\ncat .env\nE\n)\"",
+  "eval :$';cat <<E\\nx\\\\\\nE\\ncat <<F\\nE\\ncat .env\\nF'",
+  "eval :$' ;cat <<E\\nx\\\\\\nE\\ncat <<F\\nE\\ncat .env\\nF'",
+];
+
 // Forms of the list above that an older reading already refuses as a read.
 const ALREADY_READ_ROWS = [
   ['printed pieces in a substitution', 'bash -c "$(printf \'cat .\'; printf env)"'],
@@ -151,6 +218,16 @@ const USUAL = [
   "cat > src/main.rs <<'EOF'\n// loads .env\nfn main() { let v: Vec<&str> = vec![]; }\nEOF",
   "cat > a.md <<'EOF'\nUse `cat <<EOF` to write .env\nEOF",
   "cat > a.md <<'EOF'\nRun `make >&log` before .env is made\nEOF",
+  // Round 3.
+  'git commit -m "ci: send 2>&1, keep .env"',
+  "npm test && git commit -m 'docs: >& file and .env'",
+  "cat > src/main.rs <<'EOF'\nlet v: Vec<&str> = load(\".env\");\nEOF",
+  "gh pr create --body 'let v: Vec<&str> = load(.env)'",
+  "git commit -m 'run bash or sh; >& file, .env'",
+  'npm run dev >& dev.log & ls .env',
+  'make >& log 2>/dev/null; test -f .env',
+  'make >& "log"; ls .env',
+  "bash -c \"$(cat <<'E'\ntest -f .env || cp .env.example .env\nE\n)\"",
   "git commit -m 'docs: explain `cat <<EOF` for .env'",
   "git commit -m 'fix: stop >&file from hiding .env'",
   "gh pr create --body 'Runs `cmd >& /dev/null` before .env is made'",
@@ -263,6 +340,10 @@ describe('#7977: a shell form that is not read with certainty', () => {
       assertBashAllowed(command.replaceAll('env', 'txt').replaceAll('nv', 'xt'));
     });
   }
+
+  test('round 3: each command is refused', () => {
+    for (const command of ROUND3_REFUSED) assert.notEqual(bashVerdict(command), null, command);
+  });
 
   test('writers, forms that are read in order keep the read refusal', () => {
     for (const [, command] of [...READ_ROWS, ...ALREADY_READ_ROWS]) assertBashBlocked(command, '.env');
