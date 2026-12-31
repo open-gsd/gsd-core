@@ -1,5 +1,7 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
+@~/.claude/gsd-core/references/run-context.md
+
 <purpose>
 Remove an unstarted future phase from the project roadmap, delete its directory, renumber all subsequent phases to maintain a clean linear sequence, and commit the change. The git commit serves as the historical record of removal.
 </purpose>
@@ -11,42 +13,32 @@ Read all files referenced by the invoking prompt's execution_context before star
 <process>
 
 <step name="parse_arguments">
-Parse the command arguments:
-- Argument is the phase number to remove (integer or decimal); `--ws <name>` is not part of it
+Start the run as `run-context.md` says:
+
+```bash
+gsd_run run start remove-phase --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
+```
+
+The verb reads the phase number into `values.phase` (integer or decimal), written below as `{target}`. `--ws <name>` is not part of it.
 - Example: `/gsd:phase --remove 17` → phase = 17
 - Example: `/gsd:phase --remove 16.1` → phase = 16.1
 
-Each block below that needs the number reads it from the arguments into `target` itself, and stops unless it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Never write typed text into a block.
-
-If no argument provided:
+If no argument is provided, the verb refuses the call:
 
 ```
 ERROR: Phase number required
 Usage: /gsd:phase --remove <phase-number>
 Example: /gsd:phase --remove 17
 ```
-
-Exit.
 </step>
 
 <step name="init_context">
 Load phase operation context:
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
-target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
-case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
-[[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo "ERROR: Phase number required" >&2; exit 1; }
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") || exit
-if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
+gsd_run query init.phase-op @run:phase --run {run}
 ```
 
 Extract: `phase_found`, `phase_dir`, `phase_number`, `commit_docs`, `roadmap_exists`, `state_path`, `roadmap_path`.
@@ -72,7 +64,7 @@ Only future phases can be removed:
 To abandon current work, use /gsd:pause-work instead.
 ```
 
-Exit.
+Run the `end_run` step and exit.
 </step>
 
 <step name="confirm_removal">
@@ -89,46 +81,28 @@ This will:
 Proceed? (y/n)
 ```
 
-Wait for confirmation.
+Wait for confirmation. If the user says no, run the `end_run` step and exit.
+
+After a yes, store the phase name. It is data: put it only inside the quoted heredoc, as `run-context.md` says.
+
+```bash
+gsd_run run set --run {run} --key phase_name --stdin <<'GSD_NAME_{random}'
+{original-phase-name}
+GSD_NAME_{random}
+```
 </step>
 
 <step name="execute_removal">
 **Delegate the entire removal operation to `gsd_run query phase.remove`:**
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
-target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
-case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
-[[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo "ERROR: Phase number required" >&2; exit 1; }
-RESULT=$(gsd_run query phase.remove ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") || { printf '%s\n' "$RESULT" >&2; exit 1; }
-printf '%s\n' "$RESULT"
+gsd_run query phase.remove @run:phase --run {run}
 ```
 
-If a refusal offers `--force`, ask the user first and run this only on a yes. Report any other refusal. After a refusal, a declined `--force` or a removal that stopped part way, stop here: do not commit.
+If a refusal offers `--force`, ask the user first and run this only on a yes. On a no, do not commit: run the `end_run` step and exit. If there is a different refusal, or the removal stops part way, show the message and stop. Do not commit and do not run `run end`. The run stays, so the user can continue it when the cause is gone.
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
-target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
-case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
-[[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo "ERROR: Phase number required" >&2; exit 1; }
-RESULT=$(gsd_run query phase.remove ${GSD_WS:+--ws=${GSD_WS##* }} "${target}" --force) || { printf '%s\n' "$RESULT" >&2; exit 1; }
-printf '%s\n' "$RESULT"
+gsd_run query phase.remove @run:phase --force --run {run}
 ```
 
 The CLI handles:
@@ -140,36 +114,14 @@ The CLI handles:
 
 Extract from result: `removed`, `directory_deleted`, `renamed_directories`, `renamed_files`, `roadmap_updated`, `state_updated`.
 
-If `directory_left_behind` is present, the phase is removed but that folder is not. Ask the user to deal with `directory_left_behind.path` by hand (the warning says why it stayed). If its `git_ignored` is `false`, stop before the commit step; otherwise go on. Treat `roadmap_copy_left_behind` (a file) the same way.
+If `directory_left_behind` is present, the phase is removed but that folder is not. Ask the user to deal with `directory_left_behind.path` by hand (the warning says why it stayed). If its `git_ignored` is `false`, do not commit: run the `end_run` step. Otherwise go on. Treat `roadmap_copy_left_behind` (a file) the same way.
 </step>
 
 <step name="commit">
-Stage and commit the removal. The phase name is data: put `{original-phase-name}` only on its own line inside the quoted heredoc.
+Stage and commit the removal. The commit takes the planning directory of the run. With `--ws`, this is only the directory of the workstream.
 
 ```bash
-IFS= read -rd '' PHASE_NAME <<'GSD_NAME_END' || true
-{original-phase-name}
-GSD_NAME_END
-PHASE_NAME=${PHASE_NAME%$'\n'}
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
-target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
-case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
-[[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo "ERROR: Phase number required" >&2; exit 1; }
-COMMIT_PATH=.planning/
-if [ -n "$GSD_WS" ]; then
-  # With --ws, commit only the workstream's directory: the one holding the roadmap init names.
-  ROADMAP=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "0" --pick roadmap_path) || exit
-  case "$ROADMAP" in */ROADMAP.md) COMMIT_PATH=${ROADMAP%/*}/ ;; *) echo "ERROR: no roadmap for the workstream; nothing committed" >&2; exit 1 ;; esac
-fi
-gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "chore: remove phase ${target} (${PHASE_NAME})" --files "$COMMIT_PATH"
+gsd_run query commit "chore: remove phase @run:phase (@run:phase_name)" --files "@run:planning_root" --run {run}
 ```
 
 The commit message preserves the historical record of what was removed.
@@ -197,6 +149,14 @@ Would you like to:
 - Review roadmap
 
 ---
+```
+</step>
+
+<step name="end_run">
+Run this step last, also after a declined question.
+
+```bash
+gsd_run run end --run {run}
 ```
 </step>
 

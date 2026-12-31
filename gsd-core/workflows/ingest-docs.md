@@ -190,7 +190,7 @@ Name each classifier's output file once, up front (#6692): a classifier has no t
 node -e '
 const c = require("crypto"), p = require("path");
 const BS = String.fromCharCode(92), NL = String.fromCharCode(10), CR = String.fromCharCode(13), TAB = String.fromCharCode(9);
-for (const line of require("fs").readFileSync(0, "utf8").split(NL)) {
+for (const line of require("fs").readFileSync(0).toString("utf8").split(NL)) {
   const raw = line.split(CR).join("");
   if (!raw) continue;
   const posix = raw.split(BS).join("/");

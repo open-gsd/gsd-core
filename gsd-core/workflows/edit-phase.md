@@ -1,5 +1,7 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
+@~/.claude/gsd-core/references/run-context.md
+
 <purpose>
 Edit any field of an existing phase in ROADMAP.md in place. The phase number and position are always preserved. Guarded against in-progress and completed phases unless --force is passed. Validates depends_on references before writing. Shows a diff and requests confirmation before writing.
 </purpose>
@@ -11,18 +13,24 @@ Read all files referenced by the invoking prompt's execution_context before star
 <process>
 
 <step name="parse_arguments">
-Parse the command arguments:
-- First argument: phase number to edit (integer or decimal)
-- Optional flag: --force (allow editing in_progress/completed phases)
+Start the run as `run-context.md` says:
 
-The first block below takes the first word of the arguments that is not a flag into `target` (so `--force` can come first), prints it, and stops unless it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Write the printed value into each later block that reads it: shell variables do not survive between blocks.
+```bash
+gsd_run run start edit-phase --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
+```
+
+The verb reads the command arguments:
+- First argument: phase number to edit (integer or decimal). `values.phase` holds it, written below as `{target}`.
+- Optional flag: --force (allow editing in_progress/completed phases). `values.force` holds it.
 
 Examples:
   `/gsd:phase --edit 5`       → phase = 5, force = false
   `/gsd:phase --edit 5 --force` → phase = 5, force = true
   `/gsd:phase --edit 12.1`    → phase = 12.1, force = false
 
-If no argument provided:
+If no argument is provided, the verb refuses the call:
 
 ```
 ERROR: Phase number required
@@ -30,28 +38,13 @@ Usage: /gsd:phase --edit <phase-number> [--force]
 Example: /gsd:phase --edit 5
 Example: /gsd:phase --edit 5 --force
 ```
-
-Exit.
 </step>
 
 <step name="init_context">
 Load phase operation context:
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
-target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
-case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
-[[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo 'ERROR: Phase number required. Usage: /gsd:phase --edit <phase-number> [--force]' >&2; exit 1; }
-echo "target=$target"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") || exit
-if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
+gsd_run query init.phase-op @run:phase --run {run}
 ```
 
 Check `roadmap_exists` from init JSON. If false:
@@ -59,17 +52,14 @@ Check `roadmap_exists` from init JSON. If false:
 ERROR: No roadmap found (.planning/ROADMAP.md)
 Run /gsd:new-project to initialize.
 ```
-Exit.
+Run the `end_run` step and exit.
 </step>
 
 <step name="load_phase">
 Read the current phase section from ROADMAP.md:
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
-
 ```bash
-: "${GSD_WS?}"
-PHASE_DATA=$(gsd_run query roadmap get-phase "${target}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query roadmap get-phase @run:phase --run {run}
 ```
 
 Parse the JSON result. If `found` is false:
@@ -80,7 +70,7 @@ ERROR: Phase {target} not found in ROADMAP.md
 Available phases can be seen with /gsd:progress.
 ```
 
-Exit.
+Run the `end_run` step and exit.
 
 Extract from the result:
 - `phase_name` — the phase title
@@ -94,21 +84,15 @@ Also parse the full section text to extract additional fields not in the SDK res
 </step>
 
 <step name="check_phase_status">
-Determine the phase status from disk. Compare against STATE.md current phase:
+The status guard reads the phase status from disk:
 
 ```bash
-: "${GSD_WS?}"
-ANALYZE=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run check phase-not-started @run:phase --run {run}
 ```
 
-Find the phase entry in the `phases` array. Extract `disk_status`.
+The answer holds `block`, `status`, `disk_status`, `forced` and `message`. Here `status` is `completed`, `in_progress` or `not_started`. The gate applies `--force` from the run.
 
-Map disk_status to a user-friendly status:
-- `complete` → status = `completed`
-- `planned`, `partial`, or `executed` → status = `in_progress`
-- `empty`, `no_directory`, `discussed`, `researched` → status = `future`
-
-If status is `in_progress` or `completed` AND `--force` was NOT passed:
+If `block` is true, show `message` and this text:
 
 ```
 ERROR: Cannot edit Phase {target} — status is {status}
@@ -116,12 +100,12 @@ ERROR: Cannot edit Phase {target} — status is {status}
 Editing an in-progress or completed phase may invalidate executed plans.
 
 To edit anyway, run:
-  /gsd:phase --edit {target} --force
+  /gsd:phase --edit {target} --force{workstream_args}
 ```
 
-Exit.
+Run the `end_run` step and exit.
 
-If `--force` was passed and status is `in_progress` or `completed`, continue with a warning printed to the user:
+If `forced` is true and `status` is `in_progress` or `completed`, continue with a warning printed to the user:
 
 ```
 WARNING: Editing Phase {target} which is {status}. Proceeding due to --force.
@@ -161,7 +145,7 @@ Wait for user input.
 
 <step name="collect_edits">
 
-**If user chose [3] Cancel:** Exit cleanly.
+**If user chose [3] Cancel:** Run the `end_run` step and exit cleanly.
 
 **If user chose [1] Edit specific fields:**
 
@@ -200,8 +184,7 @@ Wait for user input. Use the clarified intent to rewrite all fields:
 If `depends_on` is being updated (or preserved as non-empty), validate that every referenced phase number exists in ROADMAP.md:
 
 ```bash
-: "${GSD_WS?}"
-ALL_PHASES=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query roadmap analyze --run {run}
 ```
 
 Parse the `phases` array to get all valid phase numbers.
@@ -221,7 +204,7 @@ Valid phase numbers: {valid_list}
 Fix the depends_on field and try again.
 ```
 
-Exit (do not write).
+Do not write. Run the `end_run` step and exit.
 </step>
 
 <step name="show_diff_and_confirm">
@@ -249,16 +232,17 @@ Proposed changes to Phase {target}:
 Apply these changes? (y/n):
 ```
 
-Wait for confirmation. If the user says `n`, exit without writing.
+Wait for confirmation. If the user says `n`, exit without writing: run the `end_run` step.
 </step>
 
 <step name="write_updated_phase">
 Before writing, capture the current milestone scope (window scope + phase set) so the write can be verified against it:
 
 ```bash
-: "${GSD_WS?}"
-SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query roadmap milestone-scope --run {run}
 ```
+
+Keep the answer as SCOPE_BEFORE.
 
 Write the updated phase back in place in ROADMAP.md.
 
@@ -267,9 +251,10 @@ Read the full ROADMAP.md content, locate the phase section by its header (`## Ph
 After writing, re-derive the milestone scope and compare it to the capture:
 
 ```bash
-: "${GSD_WS?}"
-SCOPE_AFTER=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query roadmap milestone-scope --run {run}
 ```
+
+Keep the answer as SCOPE_AFTER.
 
 If `scope` or `phases` differs from SCOPE_BEFORE, the replacement text introduced a heading that terminates the current milestone window (a level 1-3 heading carrying a version token, a ✅/📋/🚧/🔄 marker, or the word "Milestone"). Restore ROADMAP.md by replacing the new section text with the original section text, then report and stop — do NOT update STATE.md and do NOT retry the write:
 
@@ -280,16 +265,12 @@ ROADMAP.md rolled back to the original section.
 The updated phase text must not introduce a milestone-scoping heading; rewrite the offending line as plain text or a list item.
 ```
 
-Exit.
+Run the `end_run` step and exit.
 
 If the milestone scope is unchanged, update STATE.md Roadmap Evolution:
 
 ```bash
-: "${GSD_WS?}"
-gsd_run query state.add-roadmap-evolution ${GSD_WS:+--ws=${GSD_WS##* }} \
-  --phase {target} \
-  --action edited \
-  --note "edited fields: {changed_field_list}"
+gsd_run query state.add-roadmap-evolution --run {run} --phase @run:phase --action edited --note "edited fields: {changed_field_list}"
 ```
 </step>
 
@@ -306,10 +287,18 @@ Fields changed: {changed_field_list}
 ## What's Next
 
 - `/gsd:progress` — view updated roadmap
-- `/gsd:plan-phase {target}` — re-plan this phase (if needed)
-- `/gsd:discuss-phase {target}` — discuss implementation approach
+- `/gsd:plan-phase {target}{workstream_args}` — re-plan this phase (if needed)
+- `/gsd:discuss-phase {target}{workstream_args}` — discuss implementation approach
 
 ---
+```
+</step>
+
+<step name="end_run">
+Run this step last, also when the workflow itself stops: a refusal in its text, or a question that the user declines. Do not run it after a failed call.
+
+```bash
+gsd_run run end --run {run}
 ```
 </step>
 

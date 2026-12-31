@@ -1,5 +1,7 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
+@~/.claude/gsd-core/references/run-context.md
+
 <purpose>
 Add a new integer phase to the end of the current milestone in the roadmap. Automatically calculates next phase number, creates phase directory, and updates roadmap structure.
 </purpose>
@@ -11,37 +13,28 @@ Read all files referenced by the invoking prompt's execution_context before star
 <process>
 
 <step name="parse_arguments">
-Parse the command arguments:
-- All arguments except `--ws <name>` become the phase description
-- Example: `/gsd:phase "Add authentication"` → description = "Add authentication"
-- Example: `/gsd:phase "Fix critical performance issues"` → description = "Fix critical performance issues"
+Start the run as `run-context.md` says:
 
-If no arguments provided:
+```bash
+gsd_run run start add-phase --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
+```
+
+The verb reads `--ws <name>` and keeps the other words as `values.description`. A missing description is refused:
 
 ```
 ERROR: Phase description required
 Usage: /gsd:phase "<description>"
 Example: /gsd:phase "Add authentication system"
 ```
-
-Exit.
 </step>
 
 <step name="init_context">
 Load phase operation context:
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-case " $GSD_ARGS " in *[[:space:]]--ws=[[:space:]]*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E -e 's/(^|[[:space:]])["'\'']--ws(=[A-Za-z0-9._-]*)?["'\'']([[:space:]]|$)/\1--ws\2\3/g' -e 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "0") || exit
-if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
+gsd_run query init.phase-op 0 --run {run}
 ```
 
 Check `roadmap_exists` from init JSON. If false:
@@ -49,29 +42,14 @@ Check `roadmap_exists` from init JSON. If false:
 ERROR: No roadmap found (.planning/ROADMAP.md)
 Run /gsd:new-project to initialize.
 ```
-Exit.
+Run the `end_run` step and exit.
 </step>
 
 <step name="add_phase">
 **Delegate the phase addition to `gsd_run query phase.add`:**
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-case " $GSD_ARGS " in *[[:space:]]--ws=[[:space:]]*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E -e 's/(^|[[:space:]])["'\'']--ws(=[A-Za-z0-9._-]*)?["'\'']([[:space:]]|$)/\1--ws\2\3/g' -e 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
-# The description is the typed text without --ws <name> and without one pair of enclosing quotes.
-GSD_DESC=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//' -e 's/^"([^"]*)"$/\1/' -e "s/^'([^']*)'\$/\1/")
-# A --ws typed inside enclosing quotes leaves one without its pair: drop it, but only when the typed text had both.
-[ -z "$GSD_WS" ] || case "$GSD_ARGS" in '"'*'"') GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/') ;; "'"*"'") GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/") ;; esac
-[ -n "$GSD_DESC" ] || { echo "ERROR: Phase description required" >&2; exit 1; }
-RESULT=$(gsd_run query phase.add ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_DESC") || { printf '%s\n' "$RESULT" >&2; exit 1; }
-printf '%s\n' "$RESULT"
+gsd_run query phase.add --run {run} @run:description
 ```
 
 The CLI handles:
@@ -92,16 +70,7 @@ If the step exits non-zero, print its error and stop; run no later step. Otherwi
 Append the Roadmap Evolution entry with the handler (never raw `Edit`/`Write` on STATE.md). It creates the section if missing:
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E -e 's/(^|[[:space:]])["'\'']--ws(=[A-Za-z0-9._-]*)?["'\'']([[:space:]]|$)/\1--ws\2\3/g' -e 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-GSD_DESC=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ' | sed -E -e 's/^ //' -e 's/ $//' -e 's/^"([^"]*)"$/\1/' -e "s/^'([^']*)'\$/\1/")
-[ -z "$GSD_WS" ] || case "$GSD_ARGS" in '"'*'"') GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e 's/^"([^"]*)$/\1/' -e 's/^([^"]*)"$/\1/') ;; "'"*"'") GSD_DESC=$(printf '%s\n' "$GSD_DESC" | sed -E -e "s/^'([^']*)\$/\1/" -e "s/^([^']*)'\$/\1/") ;; esac
-gsd_run query state.add-roadmap-evolution ${GSD_WS:+--ws=${GSD_WS##* }} --phase "{phase_number}" --action added --note "$GSD_DESC"
+gsd_run query state.add-roadmap-evolution --run {run} --phase {phase_number} --action added --note @run:description
 ```
 </step>
 
@@ -124,7 +93,7 @@ Roadmap updated: {roadmap_path}
 
 `/clear` then:
 
-`/gsd:plan-phase {N}`
+`/gsd:plan-phase {N}{workstream_args}`
 
 ---
 
@@ -133,6 +102,12 @@ Roadmap updated: {roadmap_path}
 - Review roadmap
 
 ---
+```
+</step>
+
+<step name="end_run">
+```bash
+gsd_run run end --run {run}
 ```
 </step>
 

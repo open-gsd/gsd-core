@@ -211,7 +211,7 @@ function main() {
       if (prerelease === null) {
         throw new Error('--stdin mode requires --prerelease or --latest');
       }
-      generatedBody = fs.readFileSync('/dev/stdin', 'utf8');
+      generatedBody = fs.readFileSync(0).toString('utf8');
     } else {
       // Fetch from gh
       if (!tag) {
