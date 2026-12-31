@@ -7,7 +7,7 @@
  *
  * Unit cases drive the router through its injected stdin seam. The breakout
  * cases run the REAL `gsd-tools` CLI under bash, using the exact bash fence
- * from commands/gsd/quick-batch.md, with hostile text and canary files.
+ * from gsd-core/workflows/quick-batch.md (#7888: `run start`), with hostile text and canary files.
  */
 
 const { describe, test } = require('node:test');
@@ -19,9 +19,11 @@ const path = require('node:path');
 const { routeQuickBatchCommand } = require('../gsd-core/bin/lib/quick-batch-command-router.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-const COMMAND_MD = path.join(__dirname, '..', 'commands', 'gsd', 'quick-batch.md');
+const WORKFLOW_MD = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick-batch.md');
 
 function route(args, readStdin) {
   const calls = [];
@@ -82,30 +84,29 @@ describe('parse-args --stdin: router behavior (injected stdin)', () => {
   });
 });
 
+/** The block of quick-batch.md that reads the typed text: one `run start` call (#7888). */
 function extractTemplateFence() {
-  const text = fs.readFileSync(COMMAND_MD, 'utf8');
-  const start = text.indexOf('```bash\nQUICK_BATCH_PARSE_FILE');
-  assert.ok(start !== -1, 'quick-batch.md must carry the parse-args bash fence');
-  const bodyStart = text.indexOf('\n', start) + 1;
-  const end = text.indexOf('\n```', bodyStart);
-  return text.slice(bodyStart, end);
+  const fences = shellFences(fs.readFileSync(WORKFLOW_MD, 'utf8')).filter((fence) => fence.body.includes('{arguments}'));
+  assert.equal(fences.length, 1, 'quick-batch.md must carry one bash fence that reads the typed text');
+  return fences[0].body.trimEnd();
 }
 
 function runTemplateWithText(typedText, workDir) {
   const fence = extractTemplateFence();
-  const placeholder = /^<the exact contents of the `<arguments>` block, verbatim>$/m;
-  assert.ok(placeholder.test(fence), 'the fence must carry the verbatim-paste placeholder line');
-  const filled = fence.replace(placeholder, () => typedText);
+  const placeholder = /^\{arguments\}$/m;
+  assert.ok(placeholder.test(fence), 'the text must stand alone on its line');
+  const filled = fence.replace(/\{random\}/g, 'f3a19c0d').replace(placeholder, () => typedText);
   const script = [
     `gsd_run() { "${process.execPath}" "${TOOLS}" "$@"; }`,
     `cd "${workDir}"`,
     filled,
-    'printf "RC=%s\\n%s\\n" "$QUICK_BATCH_PARSE_RC" "$QUICK_BATCH_PARSE"',
     '',
   ].join('\n');
   const scriptPath = path.join(workDir, 'run.sh');
   fs.writeFileSync(scriptPath, script);
-  return runHook(scriptPath, [], { interpreter: 'bash', cwd: workDir });
+  return runHook(scriptPath, [], {
+    interpreter: 'bash', cwd: workDir, env: isolatedEnv({ home: workDir, override: { GSD_HOME: workDir } }),
+  });
 }
 
 describe('quick-batch template: hostile typed text cannot break out of the shell', () => {
@@ -140,9 +141,9 @@ describe('quick-batch template: hostile typed text cannot break out of the shell
       for (const canary of [c1, c2, c3, c4]) {
         assert.equal(fs.existsSync(canary), false, `${path.basename(canary)} exists: the text escaped into the shell`);
       }
-      assert.match(r.stdout, /^RC=0$/m);
-      assert.match(r.stdout, /"jobs": 2/);
-      assert.match(r.stdout, /"validate": true/);
+      const { values } = JSON.parse(r.stdout);
+      assert.deepEqual([values.jobs, values.validate], ['2', true]);
+      assert.ok(values.tasks.includes(`$(touch ${c2}) \`touch ${c3}\``), values.tasks);
     });
   });
 
@@ -150,8 +151,7 @@ describe('quick-batch template: hostile typed text cannot break out of the shell
     withWorkDir((dir) => {
       const r = runTemplateWithText(`--jobs 3 "unbalanced\n--validate`, dir);
       assert.equal(r.exitCode, 0, r.stderr);
-      assert.match(r.stdout, /^RC=0$/m);
-      assert.match(r.stdout, /"jobs": 3/);
+      assert.equal(JSON.parse(r.stdout).values.jobs, '3');
     });
   });
 
@@ -159,8 +159,8 @@ describe('quick-batch template: hostile typed text cannot break out of the shell
     withWorkDir((dir) => {
       const r = runTemplateWithText('', dir);
       assert.equal(r.exitCode, 0, r.stderr);
-      assert.match(r.stdout, /^RC=0$/m);
-      assert.match(r.stdout, /"jobs": "auto"/);
+      const { values } = JSON.parse(r.stdout);
+      assert.deepEqual([values.jobs, values.validate, values.research, values.tasks], [null, false, false, null]);
     });
   });
 
