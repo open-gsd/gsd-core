@@ -803,6 +803,32 @@ const holdsQuickTasksHeader = (lines: string[]): boolean =>
   lines.some((line) => isTableHeaderLine(line) && matchTableSchema(splitTableRow(line))?.id === 'QuickTasks');
 
 /**
+ * `selectQuickTasksSection` for the two that take rows out of the table (`resetQuickTaskRows`, `pruneQuickTaskRows`).
+ * The newest table stands on top, so when a Quick Tasks header above the selected section belongs to a table that cannot
+ * be read, the selected one is an older milestone's and its rows are not the ones to take: refused, with both headings
+ * in the reason. One header line is enough, also with no table left below it or as a row of another table.
+ */
+function selectSectionToRemoveRowsFrom(stateContent: string): Result<Section> {
+  const sections = quickTasksSections(stateContent);
+  const section = selectQuickTasksSection(stateContent, sections);
+  if (!section) {
+    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
+  }
+  // Each section above, up to the next one: a parent heading's body also holds the sections nested in it.
+  const passedOver = sections.slice(0, sections.indexOf(section))
+    .map((s, k) => ({ heading: s.heading, lines: visibleLines(stateContent.slice(s.bodyStart, Math.min(s.bodyEnd, sections[k + 1].heading.offset))) }))
+    .find((s) => holdsQuickTasksHeader(s.lines));
+  if (passedOver) {
+    const unread = parseMarkdownTable(passedOver.lines.join('\n'));
+    return {
+      ok: false,
+      reason: `quick-tasks table: the one under "${passedOver.heading.text}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${section.heading.text}", is not the newest`,
+    };
+  }
+  return { ok: true, value: section };
+}
+
+/**
  * #6389: the rows of every recognized Quick Tasks table, an older milestone's section included: what "this task's row
  * is already there" is judged on. The sections are the writers' own, so a pipe row in a later section is no row.
  */
@@ -1146,7 +1172,7 @@ export function migrateQuickTasksTable(
  * directories out from under the table (see `src/milestone.cts`'s
  * `archiveQuickTaskDirectories` / `cmdMilestoneComplete` wiring).
  *
- * Mirrors `appendQuickTaskRow`'s exact contract (same `selectQuickTasksSection` ->
+ * Mirrors `appendQuickTaskRow`'s contract (`selectSectionToRemoveRowsFrom` ->
  * `parseMarkdownTable` of the `visibleLines` -> `matchTableSchema` pipeline, same fail-loud posture,
  * same EOL-detect-before-split handling) rather than inventing a second one:
  *   - no "Quick Tasks Completed" heading -> `{ok:false, reason:
@@ -1157,6 +1183,8 @@ export function migrateQuickTasksTable(
  *     Callers MUST treat this sentinel as silent — never surface it as a
  *     `preservation_warnings` entry).
  *   - the section body doesn't parse as a GFM table -> `{ok:false, reason}`.
+ *   - a Quick Tasks table above the selected one cannot be read ->
+ *     `{ok:false, reason}`: the cleared rows would be an older milestone's.
  *   - the table's header doesn't match a known `TABLE_SCHEMAS.QuickTasks`
  *     variant -> `{ok:false, reason}` and — CRITICAL — no modification at
  *     all. A user-added column means the data can't be safely addressed by
@@ -1171,10 +1199,9 @@ export function resetQuickTaskRows(
     return { ok: false, reason: 'empty or non-string input' };
   }
 
-  const section = selectQuickTasksSection(stateContent);
-  if (!section) {
-    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
-  }
+  const selected = selectSectionToRemoveRowsFrom(stateContent);
+  if (!selected.ok) return selected;
+  const section = selected.value;
 
   const visible = visibleLines(section.body);
   const parsed = parseMarkdownTable(visible.join('\n'));
@@ -1229,7 +1256,7 @@ export function resetQuickTaskRows(
 /**
  * #6389 (`state prune --keep-recent-quick N`): keep the last `keepRecent` data rows of the Quick Tasks table (table
  * order = append order) and remove the older ones; `resetQuickTaskRows` keeps its clear-all contract. The table is
- * `appendQuickTaskRow`'s (`selectQuickTasksSection`), with its fail-loud posture and nothing modified on failure:
+ * `appendQuickTaskRow`'s (`selectSectionToRemoveRowsFrom`), with its fail-loud posture and nothing modified on failure:
  * no section, also in an empty or whitespace-only document -> `QUICK_TASKS_SECTION_ABSENT` (`pruneCore` reads it as
  * nothing to prune); not a table, a ragged row, or rows below a gap (`parseSplitTable`) -> `quick-tasks table: ...`,
  * and so is an unreadable Quick Tasks table above the selected one, which is then an older milestone's (the newest
@@ -1256,22 +1283,9 @@ export function pruneQuickTaskRows(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const sections = quickTasksSections(stateContent);
-  const section = selectQuickTasksSection(stateContent, sections);
-  if (!section) {
-    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
-  }
-  // Each section above, up to the next one: a parent heading's body also holds the sections nested in it.
-  const passedOver = sections.slice(0, sections.indexOf(section))
-    .map((s, k) => ({ heading: s.heading, lines: visibleLines(stateContent.slice(s.bodyStart, Math.min(s.bodyEnd, sections[k + 1].heading.offset))) }))
-    .find((s) => holdsQuickTasksHeader(s.lines));
-  if (passedOver) {
-    const unread = parseMarkdownTable(passedOver.lines.join('\n'));
-    return {
-      ok: false,
-      reason: `quick-tasks table: the one under "${passedOver.heading.text}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${section.heading.text}", is not the newest`,
-    };
-  }
+  const selected = selectSectionToRemoveRowsFrom(stateContent);
+  if (!selected.ok) return selected;
+  const section = selected.value;
   const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
