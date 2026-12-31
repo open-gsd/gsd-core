@@ -71,6 +71,8 @@ interface Flag {
   oneWay?: true;
   /** A value flag that a start must give. */
   required?: true;
+  /** The value can start with "-": it is data, and no command takes it as a flag. */
+  dash?: true;
 }
 /** A first word that takes the next word as its value, in place of the positionals. */
 interface Subcommand { key: string; usage: string; pattern: RegExp }
@@ -205,7 +207,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--all': { ...SWITCH('all'), implies: ['--fix'], oneWay: true },
       '--auto': { ...SWITCH('auto'), implies: ['--fix'], oneWay: true },
       '--depth': { key: 'depth', type: 'value', onResume: 'keep' },
-      '--files': { key: 'files', type: 'value', onResume: 'keep' },
+      '--files': { key: 'files', type: 'value', onResume: 'keep', dash: true },
     },
     laneFlags: true,
     steps: {},
@@ -450,7 +452,7 @@ function flagValues(grammar: Grammar, given: Values): Result<Values> {
     const other = flag.conflicts?.find((f) => Object.hasOwn(given, grammar.flags[f].key));
     if (other !== undefined) return fail(ERROR_REASON.FLAG_CONFLICT, `${name} and ${other} cannot be given together`);
     if (typeof value === 'string') {
-      const checked = textValue(name, value);
+      const checked = textValue(name, value, flag.dash === true);
       if (!checked.ok) return checked;
       if (flag.values !== undefined && !permits(flag.values, value)) {
         return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} does not take "${value.slice(0, 80)}"`);
@@ -739,7 +741,9 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
     const value = values[flag.key];
     const fits = flag.type === 'boolean'
       ? typeof value === 'boolean'
-      : (value === null && !flag.required) || (oneLine(value) && (flag.values === undefined || permits(flag.values, value)));
+      : (value === null && !flag.required) || ((flag.dash
+        ? typeof value === 'string' && !/[\t\r\n]/.test(value) && textValue(flag.key, value, true).ok
+        : oneLine(value)) && (flag.values === undefined || permits(flag.values, value as string)));
     if (!fits) return `its value "${flag.key}" is not valid`;
   }
   for (const sub of subcommands) {
@@ -914,7 +918,10 @@ function resumeArguments(record: RunRecord, cwd: string): string {
     const value = record.values[flag.key];
     if (flag.onResume === 'drop') return [];
     if (typeof value === 'string') {
-      if (!UNCARRIABLE_RE.test(value)) return [name, value.includes(' ') ? `"${value}"` : value];
+      if (!UNCARRIABLE_RE.test(value)) {
+        const word = value.includes(' ') ? `"${value}"` : value;
+        return value.startsWith('-') ? [`${name}=${word}`] : [name, word];
+      }
       left.add(flag.key);
       return [];
     }
