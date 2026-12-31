@@ -2207,9 +2207,9 @@ The verb leaves planning files out of the scope and names each one. It reads the
 
 A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
 
-`review.structural-findings` takes `fallow` from `node_modules/.bin` of the project, then from the same place in the main checkout, then from `PATH`. It never runs a program that is inside a linked worktree of a repository, and it names each one that it does not use.
+`review.structural-findings` takes `fallow` from `node_modules/.bin` of the project, then from the same place in the main checkout, then from `PATH`. It searches the main checkout only when the git folder of that checkout lists the worktree. It never runs a program that is inside a linked worktree of a repository, or that a link in such a worktree leads to. It names each one that it does not use.
 
-`review.fix-start` stores the step of the fix. A second call of the run takes it up, with `resumed` true, and does not run an agent whose result is there. It answers `ended` when the fix has ended. A fix that was started stays owed until `review.fix-finish`. While it is owed, `review.start` refuses and changes nothing. After the finish, `review.start` removes the stored step, because a new review starts a new loop.
+`review.fix-start` stores the step of the fix. A second call of the run takes it up, with `resumed` true, and does not run an agent whose result is there. It answers `ended` when the fix has ended, with `finished` true after the finish. A fix that was started stays owed until `review.fix-finish`. While it is owed, `review.start` refuses and changes nothing. After the finish, `review.start` removes the stored step, because a new review starts a new loop.
 
 `review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. In the first pass, the fixer is the awaited agent also without `--after`. The loop ends after three review passes.
 

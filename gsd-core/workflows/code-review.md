@@ -85,13 +85,11 @@ After an earlier review, only the later changes are in the scope (#3661). A `--f
 
 The verb writes a `~/` name of a `SUMMARY.md` file as a full path. It leaves out planning files. It names each deleted file, because a count can hide the loss of the whole work of the phase.
 
-When `finish_owed` is true, a fix of this run is not finished. Finish it now, before a new review, as step `finish_owed_fix` says. Then do what `action` says.
-
 | `action` | Do this |
 |---|---|
-| `review` | Continue with `structural_pre_pass`. |
-| `stop` | Do not spawn an agent. Run step `end_run` and exit. |
-| `fix` | Go to `dispatch_fix` at once, with the same run (#4665). There is no new review and nothing to commit. |
+| `review` | When `finish_owed` is true, first do step `finish_owed_fix`. Then continue with `structural_pre_pass`. |
+| `stop` | Do not spawn an agent. When `finish_owed` is true, do step `finish_owed_fix`. Then run step `end_run` and exit. |
+| `fix` | Go to `dispatch_fix` at once, with the same run (#4665). There is no new review and nothing to commit. Do not finish an owed fix first: the fix starts again at its step (#7610). |
 
 A refused `--files` list, an unreadable scope and a wrong depth configuration are failed calls. Stop, as `run-context.md` says. Do not spawn an agent.
 </step>

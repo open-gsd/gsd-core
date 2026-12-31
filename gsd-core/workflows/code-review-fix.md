@@ -83,15 +83,14 @@ gsd_run query review.fix-start --run {run}
 
 The verb refuses a review artifact that is a link. A phase without `REVIEW.md` is a failed call. Do not run a review for the user, because the user must ask for it.
 
-A second call of one run takes up the stored step, with `resumed` true. It does not run an agent whose result is there. It does not lower the count (#7610). A fix that was started also needs its finish after a new review.
-
+A second call of one run takes up the stored step, with `resumed` true. It does not run an agent whose result is there. It does not lower the count (#7610).
 Show each line of `messages`. A report with status `clean` or `skipped` can have earlier open findings (#6699). The verb carries them into this pass.
 
 | `action` | Do this |
 |---|---|
 | `fix` | Make the fixer call below, with the `iteration` of the answer. |
 | `review` | Go to step `auto_iteration_loop` and do what this answer says. |
-| `ended` | The fix has ended. Go to step `record_disposition`. |
+| `ended` | The fix has ended. When `finished` is true, run step `end_run` and exit. Else go to step `record_disposition`. |
 | `done` | There is nothing to fix. Run step `end_run` and exit. |
 
 The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_path`, `fix_scope`, `iteration`, `depth`, `files`, `files_note` and `carried_findings_path`. Each placeholder of the fixer prompt is the field of the same name.

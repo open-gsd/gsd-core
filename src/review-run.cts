@@ -837,7 +837,10 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
     // A fix-start that was cut off can have moved the earlier report aside, and no verb of the fix comes back to it.
     const report = run.artifact('REVIEW-FIX');
     const previous = run.artifact('REVIEW-FIX.previous');
-    if (storedLoop(run)?.unmoved && !fs.existsSync(report) && isFile(previous)) retryRenameSync(previous, report);
+    if (storedLoop(run)?.unmoved) {
+      refuseLinkedReports(run);
+      if (!fs.existsSync(report) && isFile(previous)) retryRenameSync(previous, report);
+    }
     const archived = history.archivePass(run.phaseDir);
     if (!archived.ok) error(`${printableArg(archived.error)}\npass not archived; reviewer not spawned.`, ERROR_REASON.UNKNOWN);
     const seed = history.computeIdSeed(run.phaseDir);
@@ -871,7 +874,7 @@ const FALLOW_FAILURES: Record<number, string> = {
   127: 'not found',
 };
 
-/** A linked worktree, and its main checkout when the `.git` file names one. */
+/** A linked worktree, and its main checkout when the git folder of that checkout lists the worktree. */
 interface LinkedCheckout { top: string; main: string | null }
 
 /** The text of a `.git` or `commondir` file, which holds one path. It opens no pipe and reads no large file. */
@@ -884,9 +887,30 @@ function pointerText(file: string): string {
 const isMissing = (failure: unknown): boolean => (failure as NodeJS.ErrnoException).code === 'ENOENT';
 
 /**
+ * The main checkout of the worktree `top`, or null. It counts only when the git folder is in `<common>/worktrees/`, the
+ * common folder has a `HEAD` file and the `gitdir` file of the git folder names the `.git` file of `top`: the `.git`
+ * file alone could name any folder. A moved worktree that git has not repaired gets none.
+ */
+function mainCheckoutOf(top: string, gitDir: string): string | null {
+  try {
+    const realGitDir = fs.realpathSync.native(gitDir);
+    const common = fs.realpathSync.native(path.resolve(realGitDir, pointerText(path.join(realGitDir, 'commondir'))));
+    // The common dir of a bare repository is no `.git`, so it gives no main checkout.
+    if (path.basename(common) !== '.git' || path.dirname(realGitDir) !== path.join(common, 'worktrees')) return null;
+    if (!fs.statSync(path.join(common, 'HEAD')).isFile()) return null;
+    const listed = path.resolve(realGitDir, pointerText(path.join(realGitDir, 'gitdir')));
+    return fs.realpathSync.native(listed) === fs.realpathSync.native(path.join(top, '.git')) ? path.dirname(common) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * What the `.git` entry of `top` says, or null when it marks no linked worktree: a `.git` folder, or a `.git` file of a
- * submodule or of a separate git dir, whose git dir has no `commondir`. A `.git` file that cannot be read, or whose git
- * dir is gone, counts as a linked worktree.
+ * submodule or of a separate git dir. The git folder of such a file has a `HEAD` file, has no `commondir` and no `gitdir`
+ * file, and is not the `.git` folder of another checkout. Each other `.git` file counts as a linked worktree. A deleted
+ * `.git`, or a `.git` link to a folder, cannot be told by the place; who can change that entry can already set hooks in
+ * the git folder.
  */
 function linkedCheckoutAt(top: string): LinkedCheckout | null {
   const entry = path.join(top, '.git');
@@ -902,14 +926,11 @@ function linkedCheckoutAt(top: string): LinkedCheckout | null {
     if (named === undefined) return unknown;
     const gitDir = path.resolve(top, named);
     if (!fs.statSync(gitDir).isDirectory()) return unknown;
-    let common: string;
-    try {
-      common = path.resolve(gitDir, pointerText(path.join(gitDir, 'commondir')));
-    } catch (failure) {
-      return isMissing(failure) ? null : unknown;
-    }
-    // The common dir of a bare repository is no `.git`, so it gives no main checkout.
-    return { top, main: path.basename(common) === '.git' ? path.dirname(common) : null };
+    // A git folder of a linked worktree has these two files; one of them is enough.
+    const marked = ['commondir', 'gitdir'].some((name) => fs.existsSync(path.join(gitDir, name)));
+    if (marked) return { top, main: mainCheckoutOf(top, gitDir) };
+    const own = fs.statSync(path.join(gitDir, 'HEAD')).isFile() && path.basename(fs.realpathSync.native(gitDir)) !== '.git';
+    return own ? null : unknown;
   } catch {
     return unknown;
   }
@@ -924,9 +945,32 @@ function linkedCheckoutAbove(folder: string): LinkedCheckout | null {
 }
 
 /**
+ * Whether `program`, or a link on its way to the file that runs, is inside a linked worktree. Each step counts by its
+ * resolved folder: a committed link to a shell outside would run a committed file of the worktree.
+ */
+function leadsThroughLinkedCheckout(program: string): boolean {
+  let at = program;
+  try {
+    // 40 is the limit of links that a system follows.
+    for (let step = 0; step < 40; step++) {
+      const folder = fs.realpathSync.native(path.dirname(at));
+      if (linkedCheckoutAbove(folder) !== null) return true;
+      const file = path.join(folder, path.basename(at));
+      if (!fs.lstatSync(file).isSymbolicLink()) return false;
+      const target = fs.readlinkSync(file);
+      // Not normalized: the system reads ".." after it has followed the links before it.
+      at = path.isAbsolute(target) ? target : `${folder}${path.sep}${target}`;
+    }
+  } catch {
+    return true;
+  }
+  return true;
+}
+
+/**
  * The first program of this name that may run: of the package folder of the project, of its place in the main checkout,
- * or of an absolute entry of PATH. A reviewed branch can commit a program, so each candidate is judged by the place of
- * its real path, whatever its source: inside a linked worktree of any repository it never runs.
+ * or of an absolute entry of PATH. A reviewed branch can commit a program or a link, so each step of each candidate is
+ * judged by its place, whatever its source.
  */
 function usableProgram(ctx: ProjectContext, name: string): { binary: string | null; refused: string[] } {
   const project = realExisting(ctx.projectRoot);
@@ -934,14 +978,15 @@ function usableProgram(ctx: ProjectContext, name: string): { binary: string | nu
   const packages = [ctx.projectRoot, ...(linked?.main ? [path.join(linked.main, path.relative(linked.top, project))] : [])];
   // An empty or relative entry of PATH means a folder of the shell.
   const entries = (process.env['PATH'] ?? '').split(path.delimiter).filter((entry) => path.isAbsolute(entry));
-  const refused: string[] = [];
+  // By the resolved folder, so that two ways to one folder name a refused program once.
+  const refused = new Map<string, string>();
   for (const folder of [...packages.map((at) => path.join(at, 'node_modules', '.bin')), ...entries]) {
     const program = resolveExecutableBinary(name, { prependPaths: [folder], pathOverride: '', requireExecutable: true });
     if (program === null) continue;
-    if (linkedCheckoutAbove(path.dirname(realExisting(program))) === null) return { binary: program, refused };
-    refused.push(program);
+    if (!leadsThroughLinkedCheckout(program)) return { binary: program, refused: [...refused.values()] };
+    refused.set(path.join(realExisting(path.dirname(program)), path.basename(program)), program);
   }
-  return { binary: null, refused };
+  return { binary: null, refused: [...refused.values()] };
 }
 
 /** Prints the `<structural_findings>` element and nothing else on standard output. */
@@ -954,7 +999,7 @@ function cmdReviewStructuralFindings(ctx: ProjectContext, id: string): void {
   const warn = (line: string): void => { process.stderr.write(`${line}\n`); };
   const { binary, refused } = usableProgram(ctx, 'fallow');
   if (binary === null) {
-    const why = refused.map((file) => `\nNot used, because it is inside a linked worktree: ${printableArg(file)}`).join('');
+    const why = refused.map((file) => `\nNot used, because it is in a linked worktree or leads through one: ${printableArg(file)}`).join('');
     error(`fallow is enabled but no binary was found.\nInstall fallow via \`npm install -D fallow\` or \`cargo install fallow\`.${why}`, ERROR_REASON.UNKNOWN);
   }
 
@@ -1251,9 +1296,10 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
     refuseReportFolders(run);
 
     // `ended` and not `done`, which says that there is nothing to fix: the reports still have to be finished.
-    const ended = (iteration: number, lines: string[]): void => {
-      const messages = [...lines, `The fix of phase ${run.phase} has ended. Finish the fix.`];
-      output({ action: 'ended', iteration, message: messages.join('\n'), messages }, raw);
+    const ended = (iteration: number, lines: string[], finished = false): void => {
+      const said = finished ? 'is finished. A new run starts a new pass.' : 'has ended. Finish the fix.';
+      const messages = [...lines, `The fix of phase ${run.phase} ${said}`];
+      output({ action: 'ended', iteration, finished, message: messages.join('\n'), messages }, raw);
     };
     // A stored loop is taken up where it is: no file moves back, and the count never falls.
     const loop = storedLoop(run);
@@ -1261,7 +1307,7 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
     const state = fixState(loop, owed, storedFinished(run));
     if (loop !== null && state !== 'unmoved') {
       const move = resumeMove(loop, loopFacts(run, loop));
-      if (move === 'ended') return ended(loop.iteration, []);
+      if (move === 'ended') return ended(loop.iteration, [], state === 'finished');
       let step: LoopStep = loop;
       let values: Record<string, unknown>;
       let lines: string[] = [];
@@ -1378,11 +1424,8 @@ function advance(run: Run, after: string | null): { values: Record<string, unkno
       ? `The --auto loop of phase ${run.phase} has ended.`
       : `The loop waits for the ${next.action === 'fix' ? 'fixer' : 'reviewer'} of iteration ${next.iteration}.`);
   } else {
-    // The carried file belongs to one fixer, and a written report replaces the earlier one.
-    if (before.waiting !== 'review') {
-      remove(run.artifact('REVIEW-CARRIED'));
-      if (reportText !== null) remove(run.artifact('REVIEW-FIX.previous'));
-    }
+    // The carried file belongs to one fixer. The earlier report stays until the finish: each pass compares with it.
+    if (before.waiting !== 'review') remove(run.artifact('REVIEW-CARRIED'));
     if (before.waiting === 'review') {
       const ids = history.checkReviewIds(run.dir);
       if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${printableArg(ids.error)}). The review goes on.`);
@@ -1543,18 +1586,19 @@ function restoreEarlierReport(run: Run, done: boolean): string[] {
   const report = run.artifact('REVIEW-FIX');
   const previous = run.artifact('REVIEW-FIX.previous');
   const earlier = [`${report} is from an earlier run.`];
+  const saved = [3, 2].map((n) => run.artifact(`REVIEW-FIX.iter${n}`)).filter(isFile)
+    .reduce((newest, file) => (newest === '' || fs.statSync(file).mtimeMs > fs.statSync(newest).mtimeMs ? file : newest), '');
+  const named = saved === '' ? [] : [`Latest saved report (may be from an earlier run): ${saved}`];
   if (isFile(previous) && !done) {
     try {
       retryRenameSync(previous, report);
-      return earlier;
-    } catch { /* the saved copies are named below */ }
+      return [...earlier, ...named];
+    } catch { /* the saved copy is named */ }
   } else if (!isFile(previous) && isFile(report)) {
-    // An earlier call of this finish put it back.
-    return earlier;
+    // An earlier call of this finish put it back, or a fixer restored it.
+    return [...earlier, ...named];
   }
-  const saved = [3, 2].map((n) => run.artifact(`REVIEW-FIX.iter${n}`)).filter(isFile)
-    .reduce((newest, file) => (newest === '' || fs.statSync(file).mtimeMs > fs.statSync(newest).mtimeMs ? file : newest), '');
-  return saved === '' ? [] : [`Latest saved report (may be from an earlier run): ${saved}`];
+  return named;
 }
 
 /** After a failed fixer: never a summary of success, whatever the report says. */
@@ -1644,7 +1688,8 @@ function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolea
       // Stored before a file changes, and owed until the end of the finish.
       storeState(run, { owed: { stopped, report: own } satisfies Owed, loop: left, finished: { stopped, report: own, failed } satisfies Finished });
       remove(run.artifact('REVIEW-CARRIED'));
-      if (own && isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
+      // A second pass follows only a written report, so this run has replaced the earlier one.
+      if ((loop?.iteration ?? 1) > 1 || (own && isFile(run.artifact('REVIEW-FIX')))) remove(run.artifact('REVIEW-FIX.previous'));
     }
     const commitDocs = !done && run.fields['commit_docs'] === true;
     const messages = failed ? [] : commitFixReport(run, commitDocs, own);

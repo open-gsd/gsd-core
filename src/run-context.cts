@@ -101,7 +101,7 @@ interface Grammar {
   laneFlags?: true;
   /** A check across the fields of `state`, after each field is good by itself. */
   agrees?: (state: Record<string, unknown>) => string | null;
-  project:'required' | 'optional';
+  project: 'required' | 'optional';
   /** The words of the resume command, before the positionals. */
   command: string;
 }
@@ -176,14 +176,15 @@ const FINISHED_STATE: StateField = {
 
 /** Why the fields of a fix, each good by itself, are not a state that a verb writes, or null. */
 function fixDisagreement(state: Record<string, unknown>): string | null {
-  const loop = state['loop'] as { waiting: string } | undefined;
+  const loop = state['loop'] as { waiting: string; unmoved?: boolean } | undefined;
   const owed = state['owed'] as { stopped: unknown; report: boolean } | undefined;
   const finished = state['finished'] as { stopped: unknown; report: boolean } | undefined;
   if (finished && loop && loop.waiting !== 'done') return 'its state "finished" stands beside a loop that is not done';
   if (owed && finished && (owed.report !== finished.report || !isDeepStrictEqual(owed.stopped, finished.stopped))) {
     return 'its states "owed" and "finished" differ';
   }
-  return owed && !loop && !finished ? 'its state "owed" stands without a loop or a finish' : null;
+  if (owed && !loop && !finished) return 'its state "owed" stands without a loop or a finish';
+  return loop && !loop.unmoved && !owed && !finished ? 'its state "loop" stands without an owed or a done finish' : null;
 }
 
 const RUNTIME_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
