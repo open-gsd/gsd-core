@@ -42,6 +42,7 @@ const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
 import { requireProjectContext, probeOwnRepository, type ProjectContext } from './project-context.cjs';
+import { readSubRepoNames } from './gate-evaluation-scope.cjs';
 const { loadConfig } = configLoaderMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -175,11 +176,12 @@ function normalizeRepoPath(raw: string): string | null {
 }
 
 function readSubRepos(ctx: ProjectContext): Set<string> {
-  const config = loadConfig(ctx);
-  const raw = config['sub_repos'];
+  // #8113: the config loader can replace the written list by the detected folders, and writes config.json.
+  // A written name stays configured, so that the repository check judges it, and this verb writes no config.
+  const written = readSubRepoNames(ctx, { tolerant: true });
+  const loaded: unknown = loadConfig(ctx, { persist: false })['sub_repos'];
   const out = new Set<string>();
-  if (!Array.isArray(raw)) return out;
-  for (const item of raw) {
+  for (const item of [...written, ...(Array.isArray(loaded) ? loaded : [])]) {
     if (typeof item !== 'string') continue;
     const n = normalizeRepoPath(item);
     if (n !== null) out.add(n);

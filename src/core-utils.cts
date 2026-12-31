@@ -50,7 +50,7 @@ import shellCommandProjection = require('./shell-command-projection.cjs');
 // header), so importing it here directly cannot introduce a cycle.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, readOwnGitEntry, type ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -129,12 +129,8 @@ function detectSubRepos(ctx: ProjectContext): string[] {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-      const gitPath = path.join(cwd, entry.name, '.git');
-      try {
-        if (fs.existsSync(gitPath)) {
-          results.push(entry.name);
-        }
-      } catch { /* ignore */ }
+      // #8113: a `.git` folder without HEAD is no entry. configuration.cts holds a copy of this rule.
+      if (readOwnGitEntry(path.join(cwd, entry.name)).kind !== 'none') results.push(entry.name);
     }
   } catch { /* ignore */ }
   return results.sort();
