@@ -1448,7 +1448,7 @@ test('#7971: a declared name that overlaps a named key is signed and shown', () 
     const next = { ...base, config: { 'a.run': run, [name]: configEntry(false) } };
     assert.strictEqual(changed(base, next), true, name);
     assert.deepStrictEqual(surfaceRows(next).filter((r) => r.field === 'related'), [
-      row('gate', 'related', false, { name }),
+      row('capability', 'related', false, { name }),
     ]);
   }
   assert.strictEqual(changed(base, { ...base, config: { 'a.run': run, 'a.running': run } }), false);
@@ -1534,9 +1534,10 @@ test('#7971: a default that gives no URL is listed as declared', () => {
     reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 's.host' } },
     config: { 's.host': configEntry(value) },
   });
-  for (const value of ['null', '   ']) {
+  // A default with no normal form shows a fixed text.
+  for (const [value, shown] of [['null', 'null'], ['   ', '(no host)']]) {
     assert.deepStrictEqual(possibleLines(renderLines(lane(value))), [
-      `        possible destination when no value is set: ${value} (default of s.host)`,
+      `        possible destination when no value is set: ${shown} (default of s.host)`,
     ], value);
   }
   assert.deepStrictEqual(possibleLines(renderLines(lane('text'))), [
@@ -1615,8 +1616,8 @@ test('#7971: the overlap search runs again from each name that it takes', () => 
   const config = { 's.c': entry, s: entry, 's.host': entry, t: entry };
   const base = { id: 'x', config, gates: [commandGate('true', { when: 's.c' })] };
   assert.deepStrictEqual(surfaceRows(base).filter((r) => r.field === 'related'), [
-    row('gate', 'related', false, { name: 's' }),
-    row('gate', 'related', false, { name: 's.host' }),
+    row('capability', 'related', false, { name: 's' }),
+    row('capability', 'related', false, { name: 's.host' }),
   ]);
   assert.strictEqual(changed(base, { ...base, config: { ...config, 's.host': configEntry(true) } }), true);
   assert.strictEqual(changed(base, { ...base, config: { ...config, t: configEntry(true) } }), false);
@@ -1638,6 +1639,108 @@ test('#7971: each row of a gate command or a resolver that is not in the header 
   }
   const header = ['point', 'when', 'command', 'trackerPrefix', 'binary', 'args'];
   const items = 3;
-  // The intro line, one line for each of the two parts, one header line for each item.
-  assert.strictEqual(renderLines(manifest).length, 1 + 2 + items + rows.filter((r) => !header.includes(r.field)).length);
+  // The intro line, one line for each of the two parts and for the related settings, one header line
+  // for each item.
+  assert.strictEqual(renderLines(manifest).length, 1 + 3 + items + rows.filter((r) => !header.includes(r.field)).length);
+});
+
+test('#7971: a related setting is shown one time for the capability, not under each gate', () => {
+  const names = ['a', 'a.on.x', 'a.on.y'];
+  const config = Object.fromEntries(['a.on', ...names].map((name) => [name, configEntry(true)]));
+  const gates = Array.from({ length: 5 }, () => commandGate('true', { when: 'a.on' }));
+  const manifest = { id: 'x', activationKey: 'a.on', config, gates, taskContentResolver: resolverBody() };
+  assert.deepStrictEqual(
+    surfaceRows(manifest).filter((r) => r.field === 'related'),
+    names.map((name) => row('capability', 'related', true, { name })),
+  );
+  const lines = renderLines(manifest);
+  const first = lines.indexOf('  related settings of the gate commands and the task content resolver:');
+  assert.ok(first > 0, lines.join('\n'));
+  assert.deepStrictEqual(
+    lines.slice(first + 1, first + 1 + names.length),
+    names.map((name) => `        related setting: ${name} (default: true)`),
+  );
+  assert.strictEqual(lines.filter((line) => line.startsWith('        related setting: ')).length, names.length);
+});
+
+test('#7971: a host key is split one time for the host candidates, whatever the number of prefix entries', (t) => {
+  const splits = (count) => {
+    const parts = Array.from({ length: count }, () => 'a');
+    const hostConfigKey = [...parts, 'tail'].join('.');
+    const config = Object.fromEntries(parts.map((_, i) => [parts.slice(0, i + 1).join('.'), configEntry('x')]));
+    const manifest = { id: 'x', config, reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey } } };
+    const split = t.mock.method(String.prototype, 'split');
+    try {
+      disclose(manifest);
+      return split.mock.calls.filter((call) => String(call.this).endsWith('tail')).length;
+    } finally {
+      split.mock.restore();
+    }
+  };
+  assert.strictEqual(splits(40), splits(10));
+});
+
+test('#7971: a defaultHost that a run cannot use has the refusal line', () => {
+  const refusal = '          a run with this host refuses the lane: the host must be an http or https URL with the host of the request URL';
+  const lane = (defaultHost, config) => ({
+    id: 'x',
+    reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 's.host', defaultHost } },
+    config,
+  });
+  assert.deepStrictEqual(possibleLines(renderLines(lane('null'))), [
+    '        possible destination when no value is set: null (defaultHost)',
+    refusal,
+  ]);
+  // An entry default with the same text is no value for a run, and does not hide the line.
+  assert.deepStrictEqual(possibleLines(renderLines(lane('null', { 's.host': configEntry('null') }))), [
+    '        possible destination when no value is set: null (default of s.host)',
+    '        possible destination when no value is set: null (defaultHost)',
+    refusal,
+  ]);
+});
+
+test('#7971: a default with no normal form shows a fixed text, not the declared text', () => {
+  const reviewer = (defaultHost) => ({ slug: 's', transport: 'openai-http', invoke: { hostConfigKey: 's.host', defaultHost } });
+  for (const manifest of [
+    { id: 'x', reviewer: reviewer('user:pw@') },
+    { id: 'x', reviewer: reviewer(''), config: { 's.host': configEntry('user:pw@') } },
+  ]) {
+    const lines = renderLines(manifest);
+    assert.ok(possibleLines(lines)[0].startsWith('        possible destination when no value is set: (no host) ('), lines.join('\n'));
+    assert.strictEqual(lines.filter((line) => line === USERINFO_NOTE_LINE_7971).length, 1, lines.join('\n'));
+    assert.ok(lines.every((line) => !line.includes('user:pw')), lines.join('\n'));
+  }
+});
+
+test('#7971: a config name of a manifest has at most 256 characters', () => {
+  const { validateCapability } = require('../gsd-core/bin/lib/capability-validator.cjs');
+  const name = (length) => `p.${'n'.repeat(length - 2)}`;
+  const gate = (extra) => commandGate('true', extra);
+  const lane = (body) => ({ id: 'x', role: 'reviewer', reviewer: { slug: 's', ...body } });
+  const fields = {
+    'config key': (n) => ({ id: 'x', role: 'feature', config: { [n]: configEntry('v') } }),
+    'config key of a reviewer role': (n) => ({ ...lane({}), config: { [n]: configEntry('v') } }),
+    activationKey: (n) => ({ id: 'x', role: 'feature', activationKey: n }),
+    'steps[0].when': (n) => ({ id: 'x', role: 'feature', steps: [{ when: n }] }),
+    'steps[0].pointFrom': (n) => ({ id: 'x', role: 'feature', steps: [{ pointFrom: n }] }),
+    'contributions[0].when': (n) => ({ id: 'x', role: 'feature', contributions: [{ when: n }] }),
+    'gates[0].when': (n) => ({ id: 'x', role: 'feature', gates: [gate({ when: n })] }),
+    'gates[0].pointFrom': (n) => ({ id: 'x', role: 'feature', gates: [gate({ pointFrom: n })] }),
+    'reviewer.modelConfigKey': (n) => lane({ modelConfigKey: n }),
+    'reviewer.timeoutConfigKey': (n) => lane({ timeoutConfigKey: n }),
+    'reviewer.effortConfigKey': (n) => lane({ effortConfigKey: n }),
+    'reviewer.contextWindowConfigKey': (n) => lane({ contextWindowConfigKey: n }),
+    'reviewer.promptBudgetKey': (n) => lane({ promptBudgetKey: n }),
+    'reviewer.invoke.hostConfigKey': (n) => lane({ invoke: { hostConfigKey: n } }),
+    'reviewer.probe.hostConfigKey': (n) => lane({ probe: { kind: 'http-reachable', hostConfigKey: n } }),
+  };
+  const tooLong = (manifest) => validateCapability(manifest, 'x').filter((e) => e.includes('longer than 256 characters'));
+  for (const [field, manifest] of Object.entries(fields)) {
+    for (const length of [255, 256]) assert.deepStrictEqual(tooLong(manifest(name(length))), [], `${field} ${length}`);
+    const errors = tooLong(manifest(name(257)));
+    assert.strictEqual(errors.length, 1, field);
+    // The message names the field and shows a shortened name.
+    assert.ok(errors[0].includes(` ${field.replace(' of a reviewer role', '')} is longer`), errors[0]);
+    assert.ok(errors[0].includes('p.nnn') && errors[0].length < 250, errors[0]);
+  }
 });
