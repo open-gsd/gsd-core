@@ -974,7 +974,8 @@ describe('execute-phase wave state without a git repository', () => {
     if (POSIX_ONLY) return t.skip(POSIX_ONLY);
     const made = executeRun.project(t, { git: false });
     const tmp = sharedTmp(t);
-    const env = { ...tmpEnv(tmp), GIT_CEILING_DIRECTORIES: path.dirname(made.dir) };
+    // Node puts its compile cache below the temporary directory; only the files of GSD count here.
+    const env = { ...tmpEnv(tmp), GIT_CEILING_DIRECTORIES: path.dirname(made.dir), NODE_DISABLE_COMPILE_CACHE: '1' };
     const { run } = executeRun.ok(made.dir, ['run', 'start', 'execute-phase', '--stdin'], { input: '01\n', env });
     executeRun.ok(made.dir, ['run', 'wave', '--run', run, '--wave', '1', '--failure', 'build'], { env });
     assert.equal(executeRun.record(made.planning, run) !== undefined, true);
