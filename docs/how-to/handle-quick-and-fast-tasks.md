@@ -77,10 +77,11 @@ lists them instead of picking one; rename or archive all but one, then resume ag
 `YYYYMMDD-{slug}/` or three-digit `NNN-{slug}/` directory can still be resumed.
 
 `resume` never re-plans or re-runs work over the task's files. A task with no summary executes its own
-`{quick_id}-PLAN.md` (a plan task already committed on the branch is not redone); if that plan is missing, empty
-or holds no task (an interrupted plan write), `resume` stops and says so. A task with a summary but no STATE.md
-row only gets its row, on the task's branch; a task with both is reported complete. A task with no plan yet is
-not resumed: start it again.
+`{quick_id}-PLAN.md`. A plan task already committed on the branch is not redone. If that plan is missing, empty
+or holds no task (an interrupted plan write), `resume` stops and says so. A task with a summary but no row
+in `STATE.md` or `STATE-ARCHIVE.md` only gets its row, on the task's branch. A task with both is reported
+complete, also after `state prune` moved its row to the archive. A task with no plan yet is not resumed. Start it
+again.
 `--discuss` and `--research` do nothing on resume, since their stages come before the plan; `--validate` and
 `--full` verify and review the task the resumed run executes: `/gsd-quick resume my-task-slug --validate`.
 
