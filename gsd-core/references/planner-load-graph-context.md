@@ -22,13 +22,15 @@ Query the graph for phase-relevant dependency context (single query per D-06). P
 ```bash
 : "${GSD_WS?}"
 if command -v graphify >/dev/null 2>&1; then
-  GRAPH=$(gsd_run graphify status --pick graph_path ${GSD_WS:+--ws=${GSD_WS##* }})
+  GRAPH=$(gsd_run graphify status --pick graph_path ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   graphify query "<phase-goal-keyword>" --graph "$GRAPH" --budget 2000
   graphify affected "<phase-goal-keyword>" --graph "$GRAPH" --depth 2
 else
   gsd_run graphify query "<phase-goal-keyword>" --budget 2000 ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 ```
+
+If the block stops, report the error and continue without graph context.
 
 Why the CLI is preferred: it ranks seeds (IDF weighting, fuzzy matching) and applies context filters before traversal, where the built-in reader seeds by case-insensitive substring over label and description — so a term like "auth" seeds equally on `author` and `authorize` — and then expands a fixed two hops. `affected` answers "which subsystems may be affected by changes in this phase" directly, by reverse traversal; it has no built-in equivalent, so the fallback path runs the query alone.
 

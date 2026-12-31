@@ -11,8 +11,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-COMPACT_CONTENT=$(gsd_run query config-get workflow.compact_content --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+COMPACT_CONTENT=$(gsd_run query config-get workflow.compact_content --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 ## Stream 1 — spine + detail (top-level, eagerly `@`-included workflows)

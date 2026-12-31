@@ -38,14 +38,14 @@ Set `AFTER_PHASE` to the phase to insert after, only if it matches `^[A-Za-z0-9]
 
 ```bash
 : "${GSD_WS?}"
-DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next)
-BASE_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick base_phase)
+DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next) || exit
+BASE_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick base_phase) || exit
 ```
 
 Or with --raw flag:
 ```bash
 : "${GSD_WS?}"
-DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+DECIMAL_PHASE=$(gsd_run query phase.next-decimal "${AFTER_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # Returns just: 06.1
 ```
 
@@ -64,8 +64,8 @@ Decimal phase directories use the full decimal number. Set `DESCRIPTION` to the 
 
 ```bash
 : "${GSD_WS?}"
-SLUG=$(gsd_run query generate-slug " $DESCRIPTION" --raw)
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+SLUG=$(gsd_run query generate-slug " $DESCRIPTION" --raw) || exit
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 PHASE_DIR="${PLANNING_ROOT}/phases/${DECIMAL_PHASE}-${SLUG}"
 mkdir -p "$PHASE_DIR"

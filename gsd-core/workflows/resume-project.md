@@ -30,7 +30,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -49,10 +49,10 @@ Read and parse STATE.md, then PROJECT.md:
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/STATE.md"
-PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
+PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path) || exit
 cat "${PROJECT_PATH}"
 ```
 
@@ -87,10 +87,10 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1"; else gsd_run state sessions --pick "$1"; fi; }
-SESSION_ID=$(_gsd_sess session_id)
-ROLE_ID=$(_gsd_sess role_id)
-OWN=$(_gsd_sess own_handoff)
+_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1" || exit; else gsd_run state sessions --pick "$1" || exit; fi; }
+SESSION_ID=$(_gsd_sess session_id) || exit
+ROLE_ID=$(_gsd_sess role_id) || exit
+OWN=$(_gsd_sess own_handoff) || exit
 HANDOFF=""
 case "$OWN" in
   HANDOFF.latest.*.json)
@@ -142,7 +142,7 @@ shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 # Scope root: the continue-here files under it are checked in the phase and non-phase layouts
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 
 # Check for continue-here files (phase + non-phase + legacy fallback), three levels below .planning.
@@ -173,6 +173,7 @@ if OPEN_PLANS=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
   if [ -n "$OPEN_PLANS" ]; then printf '%s\n' "$OPEN_PLANS"; fi
 else
   echo "Incomplete-plan check FAILED: open plans are unknown; do not report that nothing is open."
+  OPEN_PLANS=""
 fi
 
 # Check for interrupted agents (use has_interrupted_agent and interrupted_agent_id from init)
@@ -324,7 +325,7 @@ What would you like to do?
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/XX-name/*-CONTEXT.md 2>/dev/null || true
 ```
@@ -346,21 +347,21 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1"; else gsd_run state sessions --pick "$1"; fi; }
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+_gsd_sess() { if [ -n "$ROLE" ]; then gsd_run state sessions --role "$ROLE" --pick "$1" || exit; else gsd_run state sessions --pick "$1" || exit; fi; }
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-SESSION_ID=$(_gsd_sess session_id)
-ROLE_ID=$(_gsd_sess role_id)
-OWN=$(_gsd_sess own_handoff)
-CONTINUE_NAME=$(_gsd_sess pause_files.continue_here)
+SESSION_ID=$(_gsd_sess session_id) || exit
+ROLE_ID=$(_gsd_sess role_id) || exit
+OWN=$(_gsd_sess own_handoff) || exit
+CONTINUE_NAME=$(_gsd_sess pause_files.continue_here) || exit
 CONSUMED=()
 OWNED=""
 if [ -n "$OWN" ]; then
   OWNED=1
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   else
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
   if [ ! -e ".planning/$OWN" ]; then
     # A claimed file was only ever a rename of the committed role slot: record the slot's deletion, not the untracked claim.
@@ -372,9 +373,9 @@ elif [ -z "$SESSION_ID" ] && [ -f .planning/HANDOFF.json ]; then
 elif [ -n "$SESSION_ID" ]; then
   # Nothing of this session's to consume (a checkpoint-only resume): record the resume, remove nothing.
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   else
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
 fi
 # The unkeyed continue-here name is shared by every session without a role: keep it while another such session's handoff remains.

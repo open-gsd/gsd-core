@@ -15,7 +15,8 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-plan_json=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans | jq -c --arg id "$plan_id" '.[] | select(.id == $id)')
+plans=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || exit
+plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
 [ -n "$plan_json" ] || { echo "ERROR: no plan '${plan_id}' in the plan index" >&2; exit 1; }
 # files_modified is an array of strings (repo-relative paths or globs)
 PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
@@ -149,7 +150,7 @@ if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then
   # answer's `decidedAt`, and `--renew-held` keeps it so this plan's record does
   # not restart the hold; the intersection only runs when USE_WORKTREES was not
   # already false, so its own degrade is always a new decision.
-  gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation none ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+  gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation none ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
 elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # No plan-level override — re-resolve normally, still scoped to this plan,
   # so the sentinel's `plan` field always matches the plan about to dispatch.
@@ -160,7 +161,7 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # whatever the phase-level ISOLATION is. Otherwise the plan's isolation is the host's, unchanged.
   # Read only `executorRuntime` and `fallback` from PLAN_DISPATCH: its `isolation` can be a held `none`
   # (#4904) that the force below replaces in the record the guard enforces.
-  PLAN_DISPATCH_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --plan "$plan_id" ${GSD_WS:+--ws=${GSD_WS##* }}) || PLAN_DISPATCH_JSON=""
+  PLAN_DISPATCH_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --plan "$plan_id" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   # #4904: this plan decided `true`, so an earlier `none` of its own must not stand: the plain
   # query above holds it, and the guard would then allow a dispatch that omits the flag, past the
   # hold's ten minutes too (an aged `none` governs its own plan). Re-record with the host's declared
@@ -169,14 +170,15 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # its runtime, and the exec read of executor-isolation-dispatch.md, which a non-`none` record does
   # not hold, records the foreign decision. Only with a plan id: an empty one records at phase level,
   # where the override would reach every plan of the phase. A failed read, or a host that declares
-  # `none`, keeps the plain record.
+  # `none`, keeps the plain record. A failed call for the new record stops this plan: the older `none`
+  # would stay in force. A failed write shows a warning and does not stop the plan.
   _PLAN_CAPABILITY=""
   if [ -n "${plan_id:-}" ]; then
-    _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || _PLAN_CAPABILITY=""
-    [ "$_PLAN_CAPABILITY" = "none" ] && _PLAN_CAPABILITY=""
+    _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ inspect-dispatch-isolation failed; the gate goes on with the plain record" >&2; _PLAN_CAPABILITY=unknown; }
+    case "$_PLAN_CAPABILITY" in none|unknown) _PLAN_CAPABILITY="" ;; esac
   fi
   if [ -n "$_PLAN_CAPABILITY" ]; then
-    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
   printf 'PLAN_DISPATCH=%s\n' "$PLAN_DISPATCH_JSON"
 fi

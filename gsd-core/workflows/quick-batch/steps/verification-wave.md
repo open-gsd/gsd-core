@@ -62,19 +62,19 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 ```bash
 VERIFY_ERROR=""  # reset per item — a prior item's refusal must not leak into this one
 : "${GSD_WS?}"
-STATUS=$(gsd_run query verification.status "${ITEM_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || VERIFY_ERROR=1
+STATUS=$(gsd_run query verification.status "${ITEM_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this item's report — see the error above." >&2; VERIFY_ERROR=1; }
 ```
 
-If `VERIFY_ERROR` is set, the owner refused the item's report (#5118 — a report `status` outside
-`passed | gaps_found | human_needed`; the reason is on stderr above): mark the item `failed` with
-that error as its `failureReason` and skip the routing call below for it — never read the refusal
-as a verdict, and never drop the item silently.
+If `$VERIFY_ERROR` is set, the owner refused the item's report (#5118). The report `status` was
+outside `passed | gaps_found | human_needed`, or the call failed. The reason is on stderr above.
+Mark the item `failed` with that error as its `failureReason`, and skip the routing call below for it.
+Never read the refusal as a verdict, and never drop the item silently.
 
 **Route via `quick-batch verification-routing`** (wraps
 `routeVerificationOutcome`, `src/quick-batch-dispatch.cts` — the single
 source of truth for this routing, never re-derived inline):
 ```bash
-QB_VERIFY_ROUTE_JSON=$(gsd_run quick-batch verification-routing --status "$STATUS" --raw)
+QB_VERIFY_ROUTE_JSON=$(gsd_run quick-batch verification-routing --status "$STATUS" --raw) || exit
 ```
 
 | `action` | Meaning | What this step does |

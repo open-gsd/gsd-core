@@ -24,12 +24,13 @@ if [ "${TEST_EXIT}" -eq 0 ]; then
     # a plan id is the file stem (`01-01-api`) or, for a nested plan, its phase-relative path (`plans/PLAN-2.md`)
     case "$plan_id" in *.md) PLAN_PATH="${PHASE_DIR}/${plan_id}" ;; *) PLAN_PATH="${PHASE_DIR}/${plan_id}-PLAN.md" ;; esac
     [ -f "$PLAN_PATH" ] || continue
-    REQ_IDS=$(gsd_run query frontmatter.get ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" requirements | jq -r '.requirements[]?' | tr '\n' ' ')
+    PLAN_REQS=$(gsd_run query frontmatter.get ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" requirements) || exit
+    REQ_IDS=$(printf '%s' "$PLAN_REQS" | jq -r '.requirements[]?' | tr '\n' ' ')
     [ -n "$(printf '%s' "$REQ_IDS" | tr -d '[:space:]')" ] || continue
-    READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" $(printf '%s' "$REQ_IDS"))
+    READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" $(printf '%s' "$REQ_IDS")) || exit
     READY_IDS=$(printf '%s' "$READY" | jq -r '.ready[]' 2>/dev/null | tr '\n' ' ')
     if [ -n "$(printf '%s' "$READY_IDS" | tr -d '[:space:]')" ]; then
-      gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${GSD_WS##* }} $(printf '%s' "$READY_IDS")
+      gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${GSD_WS##* }} $(printf '%s' "$READY_IDS") || exit
     fi
   done
   if ! git diff --quiet {requirements_path} 2>/dev/null; then

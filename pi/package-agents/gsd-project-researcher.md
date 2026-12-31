@@ -133,7 +133,7 @@ After digesting a source, persist it so future runs can reuse it:
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id>
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> --verified
 ```

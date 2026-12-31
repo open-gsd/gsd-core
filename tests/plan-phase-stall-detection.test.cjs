@@ -312,13 +312,17 @@ describe('stripBashStartupWarning', () => {
   });
 });
 
+// The launcher defines `gsd_run` earlier in the same shell (#6047). For tests of the functions below the config
+// reads, this one answers each read as the CLI does in a project with no setting: status 0 and the --default text.
+const DEFAULTS_GSD_RUN = 'gsd_run() { while [ $# -gt 0 ]; do if [ "$1" = --default ]; then printf \'%s\\n\' "$2"; return 0; fi; shift; done; return 1; }\n';
+
 /**
  * Run gsd_stall_should_recover with the given args inside the extracted
  * script and return its stdout (trimmed). No real sleeping happens — the
  * function is pure and synchronous.
  */
 function runShouldRecover(helpersBash, elapsedSeconds, thresholdMinutes, markerFound, artifactFresh) {
-  const script = `${helpersBash}\ngsd_stall_should_recover "$1" "$2" "$3" "$4"\n`;
+  const script = `${DEFAULTS_GSD_RUN}${helpersBash}\ngsd_stall_should_recover "$1" "$2" "$3" "$4"\n`;
   const result = runBashScript(script,
     [String(elapsedSeconds), String(thresholdMinutes), String(markerFound), String(artifactFresh)]);
   assert.equal(result.status, 0, `gsd_stall_should_recover exited non-zero: ${result.stderr}`);
@@ -405,15 +409,22 @@ describe('bug #2650 plan-phase stall detection — gsd_stall_should_recover (pur
 });
 
 describe('bug #2650 plan-phase stall detection — gsd_stall_watch (real execution, not just the pure classifier)', () => {
-  // extractStallHelpersBash slices the ENTIRE ```bash fence. No `gsd_run` is
-  // defined here, so the `|| echo "<default>"` fallback of each config-get line
-  // fires; runWatch overrides both PLANNER_STALL_* values after the helpers.
+  // extractStallHelpersBash slices the ENTIRE ```bash fence. DEFAULTS_GSD_RUN
+  // answers each config-get line with its default; runWatch overrides both
+  // PLANNER_STALL_* values after the helpers.
   let helpersBash;
   let tmp;
 
   test('loads helpers', () => {
     helpersBash = extractStallHelpersBash();
     assert.ok(helpersBash.includes('gsd_stall_watch()'));
+  });
+
+  test('a failed config read stops the block with the status of the call and shows its message (#7876)', () => {
+    const result = runBashScript(`gsd_run() { echo 'Error: no answer' >&2; return 7; }\n${helpersBash}\necho after\n`);
+    assert.equal(result.status, 7, result.stderr);
+    assert.match(result.stderr, /Error: no answer/);
+    assert.equal(result.stdout, '');
   });
 
   // Routed through the shared runBashScript() helper (#2650 Windows CI —
@@ -426,7 +437,7 @@ describe('bug #2650 plan-phase stall detection — gsd_stall_watch (real executi
     const overrides = `PLANNER_STALL_INTERVAL_MINUTES=${intervalMinutes}\nPLANNER_STALL_THRESHOLD_MINUTES=${thresholdMinutes}\n`;
     const call = `gsd_stall_watch ${JSON.stringify(String(dispatchTs))} ${JSON.stringify(receiptFile)} ${JSON.stringify(artifactGlob)}` +
       markers.map((m) => ` ${JSON.stringify(m)}`).join('');
-    const script = `${helpersBash}\n${overrides}${call}\n`;
+    const script = `${DEFAULTS_GSD_RUN}${helpersBash}\n${overrides}${call}\n`;
     return runBashScript(script, []);
   }
 
@@ -513,7 +524,7 @@ describe('bug #2650 plan-phase stall detection — gsd_stall_watch (real executi
     const overrides = 'sleep() { :; }\nPLANNER_STALL_INTERVAL_MINUTES=1\nPLANNER_STALL_THRESHOLD_MINUTES=99999\n';
     const call = `gsd_stall_watch ${JSON.stringify(String(now))} ${JSON.stringify(missingOutputFile)} ${JSON.stringify(glob)}` +
       ` ${JSON.stringify('## PLANNING COMPLETE')}`;
-    const script = `${helpersBash}\n${overrides}${call}\n`;
+    const script = `${DEFAULTS_GSD_RUN}${helpersBash}\n${overrides}${call}\n`;
     const result = runBashScript(script, []);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'active');

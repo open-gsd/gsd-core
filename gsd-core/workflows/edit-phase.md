@@ -50,7 +50,7 @@ case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
 [[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
 [ -n "$target" ] || { echo 'ERROR: Phase number required. Usage: /gsd:phase --edit <phase-number> [--force]' >&2; exit 1; }
 echo "target=$target"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -69,7 +69,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PHASE_DATA=$(gsd_run query roadmap get-phase "${target}" ${GSD_WS:+--ws=${GSD_WS##* }})
+PHASE_DATA=$(gsd_run query roadmap get-phase "${target}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Parse the JSON result. If `found` is false:
@@ -98,7 +98,7 @@ Determine the phase status from disk. Compare against STATE.md current phase:
 
 ```bash
 : "${GSD_WS?}"
-ANALYZE=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }})
+ANALYZE=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Find the phase entry in the `phases` array. Extract `disk_status`.
@@ -201,7 +201,7 @@ If `depends_on` is being updated (or preserved as non-empty), validate that ever
 
 ```bash
 : "${GSD_WS?}"
-ALL_PHASES=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }})
+ALL_PHASES=$(gsd_run query roadmap analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Parse the `phases` array to get all valid phase numbers.
@@ -257,7 +257,7 @@ Before writing, capture the current milestone scope (window scope + phase set) s
 
 ```bash
 : "${GSD_WS?}"
-SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }})
+SCOPE_BEFORE=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Write the updated phase back in place in ROADMAP.md.
@@ -268,7 +268,7 @@ After writing, re-derive the milestone scope and compare it to the capture:
 
 ```bash
 : "${GSD_WS?}"
-SCOPE_AFTER=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }})
+SCOPE_AFTER=$(gsd_run query roadmap milestone-scope ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 If `scope` or `phases` differs from SCOPE_BEFORE, the replacement text introduced a heading that terminates the current milestone window (a level 1-3 heading carrying a version token, a ✅/📋/🚧/🔄 marker, or the word "Milestone"). Restore ROADMAP.md by replacing the new section text with the original section text, then report and stop — do NOT update STATE.md and do NOT retry the write:

@@ -232,12 +232,13 @@ const sh = (source, cwd, env, interpreter = 'bash') => runHook('-c', [source], {
 });
 
 // One record per call, fields split by US. A `--pick` read answers a number, except init's, which answers empty so
-// that every fallback call of a `${VAR:-$(...)}` chain runs.
+// that every fill-when-empty call runs. A roadmap.get-phase answer read whole names the phase, as for a found phase.
 const STUB = `gsd_run() {
   { printf '%s\\037' "$@"; printf '\\n'; } >> "$ARGV"
   case " $* " in
     *" init."*" --pick "*) ;;
     *" --pick "*) echo 1 ;;
+    *" roadmap.get-phase "*) echo '{"found": true, "phase_name": "a"}' ;;
     *) echo '{}' ;;
   esac
 }
@@ -251,7 +252,7 @@ const SET_BY_SOME = { PHASE_DIR: '.', PHASE_REQ_IDS: 'TBD' };
 const GATE_RE = /gsd_run check \$\{hook\.check\.query\}|gsd_exec check predicate/;
 function bound(source) {
   const { PHASE, ...rest } = BOUND;
-  const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`^${name}=`, 'm').test(source));
+  const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`(^|\\|\\| )${name}=`, 'm').test(source));
   return {
     ...(source.includes('GSD_PHASE_END') ? {} : { PHASE }),
     ...rest,
@@ -511,7 +512,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   });
 
   test('the API surface path is the file the command writes, under --ws foo', () => {
-    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface ${GSD_WS:+--ws=${GSD_WS##* }}'));
+    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface ${GSD_WS:+--ws=${GSD_WS##* }} || exit'));
     assert.equal(blocks.length, 1);
     const dir = createTempDir('gsd-7290-');
     try {
@@ -643,9 +644,9 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'commit docs(): plan  (chunked) --files ./-PLAN.md',
       'commit docs(01): generate context from ADR ingest --files ./01-CONTEXT.md',
       'commit docs(01): generate context from PRD --files ./01-CONTEXT.md',
-      'find-phase 1',
-      'find-phase 1',
       'find-phase 1 --pick plan_count',
+      'find-phase 1 --pick plan_count_all',
+      'find-phase 1 --pick plan_count_all',
       'init.plan-phase 1',
       'init.plan-phase 1 --skip-prior-verify-commands --pick expected_phase_dir',
       'init.plan-phase 1 --skip-prior-verify-commands --pick phase_dir',
@@ -662,8 +663,9 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'phases.list --type summaries --pick count',
       'roadmap.annotate-dependencies 1',
       'roadmap.get-phase 1',
+      'roadmap.get-phase 1',
       'roadmap.get-phase 1 --pick phase_name',
-      'roadmap.get-phase 1 --pick section',
+      'roadmap.get-phase 1 --raw',
       'state.planned-phase --phase 1 --name 1 --plans 1',
       'stubfam stubsub --phase 1 --raw',
       'verify context-drift 1',
@@ -677,11 +679,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   });
 
   test('every documented spelling of --ws selects foo', () => {
-    const source = fenceWith('--pick section');
+    const source = fenceWith('PHASE_DESC=$(gsd_run query roadmap.get-phase');
     for (const args of ['1 --ws foo', '--ws foo 1', '1 --ws "foo"', "1 --ws 'foo'"]) {
       // The same fence renders the plan:pre hooks.
       assert.deepEqual(record(source, args), [
-        ['roadmap.get-phase', '--ws=foo', '1', '--pick', 'section'],
+        ['roadmap.get-phase', '--ws=foo', '1', '--raw'],
         ['loop', 'render-hooks', 'plan:pre', '--ws=foo', '--raw'],
       ], args);
     }
@@ -693,7 +695,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   });
 
   test('property: any valid workstream name is forwarded as one token', () => {
-    const source = fenceWith('--pick section');
+    const source = fenceWith('PHASE_DESC=$(gsd_run query roadmap.get-phase');
     fc.assert(fc.property(fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._-]{0,12}$/), (name) => {
       assert.deepEqual(record(source, `1 --ws ${name}`)[0][1], `--ws=${name}`);
     }), { seed: 7290, numRuns: 20 });
@@ -1087,7 +1089,7 @@ describe('#7474: the files a block hands over are removed after success and kept
         try {
           const env = Object.fromEntries(names.map((name) => [name, path.join(dir, name)]));
           for (const file of Object.values(env)) fs.writeFileSync(file, 'text');
-          const res = sh(`${stub}() { return ${status}; }\n${block(rel, has)}`, dir, env, 'bash');
+          const res = sh(`${stub}() { return ${status}; }\n${block(rel, has)}`, dir, { ...env, GSD_WS: '' }, 'bash');
           assert.equal(res.exitCode, status, `${res.stdout}\n${res.stderr}`);
           assert.deepEqual(names.map((name) => fs.existsSync(env[name])), names.map(() => status !== 0), `status ${status}`);
         } finally {

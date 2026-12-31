@@ -56,12 +56,12 @@ Run the init query:
 
 ```bash
 : "${GSD_WS?}"
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw ${GSD_WS:+--ws=${GSD_WS##* }} --default "" 2>/dev/null || echo "")
-INIT=$(gsd_run init ingest-docs ${GSD_WS:+--ws=${GSD_WS##* }})
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+INIT=$(gsd_run init ingest-docs ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-CLASSIFIER_MODEL=$(gsd_run query resolve-model gsd-doc-classifier --raw ${GSD_WS:+--ws=${GSD_WS##* }})
-SYNTHESIZER_MODEL=$(gsd_run query resolve-model gsd-doc-synthesizer --raw ${GSD_WS:+--ws=${GSD_WS##* }})
-ROADMAPPER_MODEL=$(gsd_run query resolve-model gsd-roadmapper --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+CLASSIFIER_MODEL=$(gsd_run query resolve-model gsd-doc-classifier --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+SYNTHESIZER_MODEL=$(gsd_run query resolve-model gsd-doc-synthesizer --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+ROADMAPPER_MODEL=$(gsd_run query resolve-model gsd-roadmapper --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -384,9 +384,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-PROJECT_MD=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
+PROJECT_MD=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path) || exit
 # Keep the single quotes; write a ' inside the path as '\''.
 SCAN_PATH='{SCAN_PATH}'
 gsd_run commit \

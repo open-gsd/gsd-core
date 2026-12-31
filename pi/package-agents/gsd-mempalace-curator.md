@@ -22,13 +22,12 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-echo "enabled: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "memory_mode: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.memory_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "wing: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "diary_journal: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.diary_journal --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "cross_project_tunnels: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.cross_project_tunnels --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "mirror_kg: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.mirror_kg --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "project_code: $("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+for key in enabled memory_mode wing diary_journal cross_project_tunnels mirror_kg; do
+  value=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get "mempalace.$key" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get mempalace.$key failed" >&2; value=config-get-failed; }
+  echo "$key: $value"
+done
+value=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get project_code failed" >&2; value=config-get-failed; }
+echo "project_code: $value"
 ```
 
 ## Gate

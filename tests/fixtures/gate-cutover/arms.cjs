@@ -766,9 +766,11 @@ function buildFixture(name) {
  * The ONE normaliser used by capture and comparison: every spelling of the temp
  * root (raw, realpath, Windows long/short name, JSON-escaped backslashes) ->
  * <TMP>, and path separators after it -> "/". Goldens stay POSIX text.
+ * The installed version in the missing-verb line (#7876) -> <VERSION>, so that a release changes no golden.
  */
 function normalize(text, root) {
-  return canonicalizeTempText(text, tempRootAliases(root), { token: '<TMP>' });
+  return canonicalizeTempText(text, tempRootAliases(root), { token: '<TMP>' })
+    .replace(/^gsd-core \S+ does not have /gm, 'gsd-core <VERSION> does not have ');
 }
 
 function runArm(spec, root) {

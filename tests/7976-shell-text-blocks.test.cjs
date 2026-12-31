@@ -52,7 +52,7 @@ const RECORD = 'record() { { for a in "$@"; do printf "<%s>" "$a"; done; printf 
 const GSD_RUN = [
   'gsd_run() {',
   '  case "$*" in',
-  '    *"--pick graph_path"*) printf %s "$GRAPH_VALUE" ;;',
+  '    *"--pick graph_path"*) printf %s "$GRAPH_VALUE"; return "${GRAPH_EXIT:-0}" ;;',
   '    *"config-get mempalace.wing "*) printf %s "$WING_VALUE"; return "${CONFIG_EXIT:-0}" ;;',
   '    *"config-get project_code "*) printf %s "$CODE_VALUE"; return "${CODE_EXIT:-0}" ;;',
   '    *"git.base-branch"*) printf %s "$BASE_VALUE"; return "${BASE_EXIT:-0}" ;;',
@@ -205,7 +205,8 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       assert.ok(log.includes('<--wing><a b><--direct>\n'), log);
     });
 
-    for (const [file, marker] of WING_SITES.filter(([site]) => /curator|capture/.test(site))) {
+    // #7876: a failed GSD call stops its block, also in a recall step that the run does without.
+    for (const [file, marker] of WING_SITES) {
       test(`${shell}: ${file}: a failed config-get stops the block`, (t) => {
         const [block] = blocks(file, marker);
         const result = run(t, shell, block, { CONFIG_EXIT: '1' });
@@ -214,7 +215,16 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       });
     }
 
-    for (const [file, marker] of WING_SITES.filter(([site]) => /curator|capture/.test(site))) {
+    for (const file of GRAPH_SITES) {
+      test(`${shell}: ${file}: a failed read of the graph path stops before graphify`, (t) => {
+        const [block] = blocks(file, '--graph');
+        const result = run(t, shell, block, { GRAPH_EXIT: '3' });
+        assert.equal(result.exitCode, 3, result.stderr);
+        assert.equal(result.log, '');
+      });
+    }
+
+    for (const [file, marker] of WING_SITES) {
       test(`${shell}: ${file}: a failed read of project_code stops the block`, (t) => {
         const [block] = blocks(file, marker);
         const result = run(t, shell, block, { CODE_EXIT: '1' });
@@ -224,12 +234,17 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
     }
 
     for (const file of BASE_SITES) {
-      for (const [name, env] of [['a non-zero exit', { BASE_VALUE: 'main', BASE_EXIT: '1' }], ['an empty answer', {}]]) {
+      // A failed call keeps its status (#7876). An empty answer with status 0 stops too (#7976).
+      // The stub prints no error text, so the block itself prints nothing for a failed call.
+      for (const [name, env, exitCode, stderr] of [
+        ['a non-zero exit', { BASE_VALUE: 'main', BASE_EXIT: '3' }, 3, /^(?![\s\S]*gave no base branch)/],
+        ['an empty answer', {}, 1, /git\.base-branch gave no base branch/],
+      ]) {
         test(`${shell}: ${file}: ${name} from git.base-branch stops the block`, (t) => {
           const [block] = blocks(file, 'query git.base-branch');
           const result = run(t, shell, block, env);
-          assert.equal(result.exitCode, 1, result.stderr);
-          assert.match(result.stderr, /git\.base-branch gave no base branch/);
+          assert.equal(result.exitCode, exitCode, result.stderr);
+          assert.match(result.stderr, stderr);
           assert.doesNotMatch(result.log, /<git><(fetch|switch|rev-list)>/);
         });
       }

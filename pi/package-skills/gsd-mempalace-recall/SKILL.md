@@ -79,8 +79,8 @@ All calls in this step are side-effect-free. On any error or timeout, stop retri
    ```bash
    : "${GSD_WS?}"
    # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
-   WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})
-   case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) ;; esac
+   WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+   case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
    case "$WING" in ''|null) WING=${PWD##*/} ;; esac
    mempalace wake-up --wing "$WING"
    mempalace search "<topic>" --wing "$WING"

@@ -118,7 +118,7 @@ function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOption
       run: () => withEscapedPathErrors(() => u.cmdAuditUat(ctx, raw)),
     },
     unknownMessage: (subcommand: string) =>
-      `Unknown audit-uat subcommand: "${subcommand}". audit-uat takes no subcommands.`,
+      `Unknown audit-uat subcommand: "${io.printableArg(subcommand)}". audit-uat takes no subcommands.`,
     error,
     cwd,
     raw,
@@ -169,7 +169,7 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAudi
       acknowledge: () => withEscapedPathErrors(() => a.cmdAuditAcknowledge(ctx, args, raw)),
     },
     unknownMessage: (subcommand: string) =>
-      `Unknown audit-open subcommand: "${subcommand}". Available: run (default, use --json for JSON output), acknowledge.`,
+      `Unknown audit-open subcommand: "${io.printableArg(subcommand)}". Available: run (default, use --json for JSON output), acknowledge.`,
     error,
     cwd,
     raw,

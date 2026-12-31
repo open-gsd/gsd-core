@@ -10,10 +10,14 @@
 ```bash
 GSD_WS="" # "--ws <name>" if your phase directory is .../workstreams/<name>/phases/... and the whole <name> matches ^[A-Za-z0-9][A-Za-z0-9._-]*$ ; else leave empty. Never paste the path.
 for kv in enabled=false recall_on_discuss=true wing= memory_mode=augment mirror_kg=true; do
-  echo "mempalace.${kv%%=*}=$(gsd_run query config-get "mempalace.${kv%%=*}" --raw --default "${kv#*=}" ${GSD_WS:+--ws=${GSD_WS##* }})"
+  value=$(gsd_run query config-get "mempalace.${kv%%=*}" --raw --default "${kv#*=}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+  echo "mempalace.${kv%%=*}=$value"
 done
-echo "project_code=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})"
+value=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+echo "project_code=$value"
 ```
+
+If the block fails, report its message, skip this section, and continue the discussion.
 
 Each line shows the value in effect; an empty value means the key is not set (step 1 then derives the wing). If `mempalace.enabled` is not `true`, or `mempalace.recall_on_discuss` is `false`, **skip this entire section** and continue the discussion unchanged. (This contribution is only injected when the capability is enabled; the `recall_on_discuss` check lets you turn discuss-time recall off without disabling the rest of the capability.)
 
@@ -30,8 +34,8 @@ Otherwise — before gathering new context, surface what you already know. This 
    ```bash
    GSD_WS="" # the same value as in the block above
    # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
-   WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})
-   case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) ;; esac
+   WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+   case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
    case "$WING" in ''|null) WING=${PWD##*/} ;; esac
    mempalace wake-up --wing "$WING"
    mempalace search "<phase topic>" --wing "$WING"

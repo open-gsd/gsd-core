@@ -15,7 +15,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Display the stage banner:
 ```bash
 : "${GSD_WS?}"
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw ${GSD_WS:+--ws=${GSD_WS##* }} --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -88,7 +88,7 @@ Load project context for conflict detection:
 
    ```bash
    : "${GSD_WS?}"
-   PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+   PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
    : "${PLANNING_ROOT:?}"
    (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
    for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md "${PLANNING_ROOT}"/phases/CONTEXT.md "${PLANNING_ROOT}"/phases/*/CONTEXT.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done)
@@ -188,7 +188,7 @@ Determine the target directory by querying `init.phase-op` for the phase number 
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 expected_phase_dir=$(echo "$INIT" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).expected_phase_dir)")
 ```
@@ -214,7 +214,7 @@ Print: "Delegating to gsd-plan-checker (runs in a subagent — no output until i
 
 ```bash
 : "${GSD_WS?}"
-CHECKER_MODEL=$(gsd_run query resolve-model gsd-plan-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+CHECKER_MODEL=$(gsd_run query resolve-model gsd-plan-checker --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 <!-- #2508 runtime-aware-dispatch -->
@@ -274,7 +274,7 @@ if [[ "${THREAT_ID_ISSUES:-}" != "[]" ]]; then
   printf 'BLOCKED: imported plan threat-ID scan did not clear: %s\n' "${THREAT_ID_ISSUES:-missing scan}" >&2
   exit 1
 fi
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs({phase}): import plan from {basename FILEPATH}" --files "${PLANNING_ROOT}/phases/{phase}/{plan}-PLAN.md" "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```

@@ -36,8 +36,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-LIVE_DOM_UAT=$(gsd_run query config-get workflow.live_dom_uat --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+LIVE_DOM_UAT=$(gsd_run query config-get workflow.live_dom_uat --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Treat any value other than `true` as disabled.

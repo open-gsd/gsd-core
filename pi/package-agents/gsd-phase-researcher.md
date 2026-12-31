@@ -184,7 +184,7 @@ After digesting a source, persist it so future runs can reuse it:
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id>
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> --verified
 ```
@@ -572,7 +572,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -621,12 +621,14 @@ Query the graph for each major capability in the phase scope (2-3 queries per D-
 ```bash
 : "${GSD_WS?}"
 if command -v graphify >/dev/null 2>&1; then
-  GRAPH=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify status --pick graph_path ${GSD_WS:+--ws=${GSD_WS##* }})
+  GRAPH=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify status --pick graph_path ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   graphify query "<capability-keyword>" --graph "$GRAPH" --budget 1500
 else
   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" graphify query "<capability-keyword>" --budget 1500 ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 ```
+
+If the block stops, report the error and continue without graph context.
 
 Why the CLI is preferred: it ranks seeds (IDF weighting, fuzzy matching) and applies context filters before traversal, where the built-in reader seeds by case-insensitive substring over label and description — so a term like "auth" seeds equally on `author` and `authorize` — and then expands a fixed two hops.
 
