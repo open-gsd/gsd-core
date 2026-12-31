@@ -476,9 +476,9 @@ type RangeList = { version: string; first: string; last: string };
  *   item   = number [ ("-" | "to" | "through") number ], with number = digits [ "." digits ]
  *
  * An item is valid when its number ends there and no word or number follows it, apart from a separator. A range as the
- * first item is valid whatever follows. A pair makes a range when it runs upward; a second number with a leading zero
- * needs a first number with one (`Phase 1-01` is an id). Else the first number is tried alone. The list ends before an
- * item that is not valid. The first list with a valid item outside brackets counts, else the first inside brackets.
+ * first item after `Phases` is valid whatever follows. A pair makes a range when it runs upward; a second number with a
+ * leading zero needs a first number with one (`Phase 1-01` is an id). Else the first number is tried alone. The list ends
+ * before an item that is not valid. The first list with a valid item outside brackets counts, else the first inside them.
  */
 function phaseList(text: string): Array<[string, string]> {
   const tokens = [...text.matchAll(/\d+(?:\.\d+)?|\p{L}+|--|\S/gu)]
@@ -521,7 +521,7 @@ function phaseList(text: string): Array<[string, string]> {
       const second = word(at + 2);
       const isRange = ['-', '–', '—', 'to', 'through'].includes(word(at + 1)) && isNumber(at + 2) && ends(at + 3)
         && (/^0\d/.test(first) || !/^0\d/.test(second)) && comparePhaseNum(first, second) <= 0
-        && (ranges.length === 0 || isValid(at + 3));
+        && ((ranges.length === 0 && word(opener + 1) === 'phases') || isValid(at + 3));
       if (!isRange && !isValid(at + 1)) break;
       const end = at + (isRange ? 3 : 1);
       ranges.push([first, isRange ? second : first]);
