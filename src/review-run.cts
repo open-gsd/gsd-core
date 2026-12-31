@@ -272,12 +272,31 @@ function clearEvidence(run: RunRef, opts: { keepAuto?: boolean } = {}): void {
   for (const report of new Set([run.artifact('REVIEW'), ...(typeof saved === 'string' ? [saved] : [])])) clearLaneEvidence(report, opts);
 }
 
+/** Removes the lane evidence that the run recorded when it saved, if it saved any. */
+function clearSavedEvidence(record: { state?: Record<string, unknown> }, opts: { keepAuto?: boolean } = {}): void {
+  const saved = record.state?.['evidence'];
+  if (typeof saved === 'string') clearLaneEvidence(saved, opts);
+}
+
+/**
+ * A step that ends with an error when the phase folder was renamed or deleted. The saved evidence goes before that
+ * error: the record is then the one place that still names it.
+ */
+function orClearSaved<T>(record: { state?: Record<string, unknown> }, step: () => T, opts: { keepAuto?: boolean } = {}): T {
+  try {
+    return step();
+  } catch (failure) {
+    clearSavedEvidence(record, opts);
+    throw failure;
+  }
+}
+
 /**
  * The entry of a verb whose failure ends the review or the fix. The lane evidence goes with each failure, whichever
  * step of the entry or of the verb failed (#5019), so no step clears it itself.
  */
 function endingVerb(ctx: ProjectContext, id: string, verb: string, needs: Needs, body: (run: Run) => void): void {
-  const ref = runOf(ctx, id, verb);
+  const ref = orClearSaved(codeReviewRecord(ctx, id, verb), () => runOf(ctx, id, verb));
   try {
     body(enter(ref, needs));
   } catch (failure) {
@@ -596,13 +615,14 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
 /** `lane-evidence-clear --run`: the evidence of the review of this run, also when its phase is not found. */
 function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean): void {
   const record = codeReviewRecord(ctx, id, 'lane-evidence-clear');
-  if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '' && linkedPhaseFolder(ctx, String(record.values['phase'] ?? '')) === undefined) {
-    const saved = record.state?.['evidence'];
-    if (typeof saved === 'string') clearLaneEvidence(saved, { keepAuto });
+  const found = orClearSaved(record, () => String(must(runContext.runValue(ctx, id, 'phase_dir'))) !== ''
+    || linkedPhaseFolder(ctx, String(record.values['phase'] ?? '')) !== undefined, { keepAuto });
+  if (!found) {
+    clearSavedEvidence(record, { keepAuto });
     return;
   }
   // No check of the phase folder: the evidence is in the temporary folder, and its removal follows no link.
-  clearEvidence(runOf(ctx, id, 'lane-evidence-clear'), { keepAuto });
+  clearEvidence(orClearSaved(record, () => runOf(ctx, id, 'lane-evidence-clear'), { keepAuto }), { keepAuto });
 }
 
 // ─── review.structural-findings ──────────────────────────────────────────────
