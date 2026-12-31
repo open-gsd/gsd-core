@@ -879,6 +879,28 @@ export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: Git
   return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
 }
 
+/** The answer of `probeOwnRepository`. */
+export type OwnRepositoryAnswer =
+  | { readonly kind: 'own'; readonly topLevel: string }
+  /** `dir` has no `.git` entry of its own; git was not started. */
+  | { readonly kind: 'no-entry' }
+  | { readonly kind: 'other-top-level'; readonly topLevel: string }
+  /** git did not answer (non-zero exit, time-out, spawn failure); `result` is the runner's own. */
+  | { readonly kind: 'no-answer'; readonly result: SpawnResultOutput };
+
+/**
+ * #8113: is `dir` a repository of its own? A `planning.sub_repos` folder must be one before git
+ * runs there for it. It needs its own `.git` entry (a folder, or the file of a submodule or linked
+ * worktree), and the top level that git reports must be `dir` itself.
+ */
+export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: Omit<GitProbeOptions, 'queries'>): OwnRepositoryAnswer {
+  if (lstatOrNull(path.join(dir, '.git')) === null) return { kind: 'no-entry' };
+  const result = probeGitTopLevel(dir, runner, opts);
+  if (result.exitCode !== 0) return { kind: 'no-answer', result };
+  // `.native` (in `sameRealPath`) expands Windows 8.3 short names the way git's long-form path does.
+  return { kind: sameRealPath(result.stdout, dir) ? 'own' : 'other-top-level', topLevel: result.stdout };
+}
+
 /** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
 export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
   return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));

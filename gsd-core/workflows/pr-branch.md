@@ -140,6 +140,11 @@ node -e "
     let resolved;
     try { resolved = fs.realpathSync(path.resolve(realRoot, r)); } catch (_) { continue; }
     if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) continue;
+    // Skip a folder that is not a repository of its own (it has no .git entry).
+    try { fs.lstatSync(path.join(resolved, '.git')); } catch (_) {
+      console.error('Skipping sub-repo (not a git repository of its own): ' + r);
+      continue;
+    }
     try {
       const res = execFileSync('git', ['-C', resolved, 'status', '--porcelain'],
                                { encoding: 'utf8', timeout: 10_000 });
@@ -220,12 +225,13 @@ if [ -n "$REMOTE_SLUG" ]; then
       const realRoot = fs.realpathSync(process.argv[1]);
       const resolved = fs.realpathSync(path.resolve(realRoot, process.argv[2]));
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
+      fs.lstatSync(path.join(resolved, '.git')); // a repository of its own, or git does not run there
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
   " "$ROOT" "$REPO_REL" 2>/dev/null)
 
   if [ -z "$SUB_REPO_DIR" ]; then
-    echo "Refusing unsafe sub-repo path: $REPO_REL" >&2
+    echo "Refusing sub-repo path (unsafe, or not a git repository of its own): $REPO_REL" >&2
     SUB_TARGET="$PR_BASE"
   else
     # Resolve base branch: use $PR_BASE if it exists in sub-repo, else fall back to
