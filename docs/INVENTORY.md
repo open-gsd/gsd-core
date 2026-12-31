@@ -341,6 +341,7 @@ Full roster at `gsd-core/references/*.md`. References are shared knowledge docum
 
 | Reference | Role |
 |-----------|------|
+| `run-context.md` | How a workflow starts a run, names its values with `@run:<key>` and ends it (#7877, ADR-7874). |
 | `checkpoints.md` | Checkpoint type definitions and interaction patterns. |
 | `gates.md` | 4 canonical gate types (Confirm, Quality, Safety, Transition) wired into plan-checker and verifier. |
 | `model-profiles.md` | Per-agent model tier assignments. |

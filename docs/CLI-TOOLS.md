@@ -57,6 +57,7 @@ The build gates, the test gates and `check predicate` run a command, so Claude C
 | `--raw`             | Machine-readable output (JSON or plain text, no formatting)                  |
 | `--cwd <path>`      | Override working directory (for sandboxed subagents)                         |
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
+| `--run <id>`        | Act on the workstream of a run, and replace `@run:<key>` in the arguments. See [Run Commands](#run-commands). |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
 These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`, `quick-batch parse-args -- <arguments>`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included. Every `--raw` before a bare `--` is read as the flag, also a repeated one and one where a value is expected, except in `run-with-timeout`, whose arguments belong to the command it runs.
@@ -2126,6 +2127,50 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 ---
 
+## Run Commands
+
+A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
+
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase` and `mvp-phase`.
+
+```bash
+# Start a run. The arguments stand after `--`, or come from a quoted heredoc.
+gsd_run run start <workflow> -- <arguments>
+gsd_run run start <workflow> --stdin
+
+# Print one value, or all values
+gsd_run run get --run <id> [<key>]
+
+# Store a value that a step decided
+gsd_run run set --run <id> --key <key> (--value <value> | --stdin)
+
+# Print the command that continues the run
+gsd_run run resume-command --run <id>
+
+# Print the open runs
+gsd_run run list
+
+# End a run and remove its record
+gsd_run run end --run <id>
+```
+
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+
+An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
+
+The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
+
+`--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+```bash
+# Answer if a command may convert a phase
+gsd_run query check phase-not-started <phase> [--force]
+```
+
+The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. A roadmap that cannot be read gives exit status `69`. With `--run`, the `force` value of the run applies.
+
+---
+
 ## Scaffold Commands
 
 Create pre-structured files and directories.
@@ -2142,6 +2187,9 @@ node gsd-tools.cjs scaffold verification --phase N
 
 # Create phase directory
 node gsd-tools.cjs scaffold phase-dir --phase N --name "phase name"
+
+# The same, and also write `.gitkeep` in it
+node gsd-tools.cjs scaffold phase-dir --phase N --name "phase name" --gitkeep
 ```
 
 The verification scaffold omits frontmatter `status` until the verifier writes a verdict
