@@ -42,7 +42,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-discuss-phase` | [COMMANDS.md#gsd-discuss-phase](../COMMANDS.md#gsd-discuss-phase) | Reference | 8/8 | — |
 | `/gsd-docs-update` | [COMMANDS.md#gsd-docs-update](../COMMANDS.md#gsd-docs-update) | Reference | 2/2 | — |
 | `/gsd-eval-review` | [COMMANDS.md#gsd-eval-review](../COMMANDS.md#gsd-eval-review) | Reference | n/a | — |
-| `/gsd-execute-phase` | [COMMANDS.md#gsd-execute-phase](../COMMANDS.md#gsd-execute-phase) | Reference | 5/5 | — |
+| `/gsd-execute-phase` | [COMMANDS.md#gsd-execute-phase](../COMMANDS.md#gsd-execute-phase) | Reference | 10/10 | — |
 | `/gsd-explore` | [COMMANDS.md#gsd-explore](../COMMANDS.md#gsd-explore) | Reference | n/a | — |
 | `/gsd-extract-learnings` | [COMMANDS.md#gsd-extract-learnings](../COMMANDS.md#gsd-extract-learnings) | Reference | n/a | — |
 | `/gsd-fast` | [COMMANDS.md#gsd-fast](../COMMANDS.md#gsd-fast) | Reference | n/a | — |

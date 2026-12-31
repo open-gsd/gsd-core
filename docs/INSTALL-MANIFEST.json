@@ -2170,7 +2170,6 @@
       "paths": [
         "<HOME>/.gemini/config/agents/gsd-advisor-researcher.md",
         "<HOME>/.gemini/config/agents/gsd-assumptions-analyzer.md",
-        "<HOME>/.gemini/config/agents/gsd-code-fixer.md",
         "<HOME>/.gemini/config/agents/gsd-code-reviewer.md",
         "<HOME>/.gemini/config/agents/gsd-codebase-mapper.md",
         "<HOME>/.gemini/config/agents/gsd-debugger.md",
@@ -2205,6 +2204,7 @@
       ],
       "condition": null,
       "paths": [
+        "<HOME>/.gemini/config/agents/gsd-code-fixer.md",
         "<HOME>/.gemini/config/agents/gsd-doc-classifier.md",
         "<HOME>/.gemini/config/agents/gsd-doc-synthesizer.md",
         "<HOME>/.gemini/config/skills/gsd-code-review/SKILL.md",
@@ -2419,7 +2419,6 @@
       "paths": [
         "<CONFIG_DIR>/agents/gsd-advisor-researcher.md",
         "<CONFIG_DIR>/agents/gsd-assumptions-analyzer.md",
-        "<CONFIG_DIR>/agents/gsd-code-fixer.md",
         "<CONFIG_DIR>/agents/gsd-code-reviewer.md",
         "<CONFIG_DIR>/agents/gsd-codebase-mapper.md",
         "<CONFIG_DIR>/agents/gsd-debugger.md",
@@ -2597,6 +2596,7 @@
       ],
       "condition": null,
       "paths": [
+        "<CONFIG_DIR>/agents/gsd-code-fixer.md",
         "<CONFIG_DIR>/agents/gsd-doc-classifier.md",
         "<CONFIG_DIR>/agents/gsd-doc-synthesizer.md"
       ]
@@ -3248,7 +3248,6 @@
         "<PROJECT_ROOT>/.gsd-profile",
         "<PROJECT_ROOT>/agents/gsd-advisor-researcher.md",
         "<PROJECT_ROOT>/agents/gsd-assumptions-analyzer.md",
-        "<PROJECT_ROOT>/agents/gsd-code-fixer.md",
         "<PROJECT_ROOT>/agents/gsd-code-reviewer.md",
         "<PROJECT_ROOT>/agents/gsd-codebase-mapper.md",
         "<PROJECT_ROOT>/agents/gsd-debugger.md",
@@ -4055,6 +4054,7 @@
       ],
       "condition": null,
       "paths": [
+        "<PROJECT_ROOT>/agents/gsd-code-fixer.md",
         "<PROJECT_ROOT>/agents/gsd-doc-classifier.md",
         "<PROJECT_ROOT>/agents/gsd-doc-synthesizer.md"
       ]
@@ -4168,7 +4168,6 @@
       "paths": [
         "<CONFIG_DIR>/agents/gsd-advisor-researcher.toml",
         "<CONFIG_DIR>/agents/gsd-assumptions-analyzer.toml",
-        "<CONFIG_DIR>/agents/gsd-code-fixer.toml",
         "<CONFIG_DIR>/agents/gsd-code-reviewer.toml",
         "<CONFIG_DIR>/agents/gsd-codebase-mapper.toml",
         "<CONFIG_DIR>/agents/gsd-debugger.toml",
@@ -4215,6 +4214,7 @@
       ],
       "condition": null,
       "paths": [
+        "<CONFIG_DIR>/agents/gsd-code-fixer.toml",
         "<CONFIG_DIR>/agents/gsd-doc-classifier.toml",
         "<CONFIG_DIR>/agents/gsd-doc-synthesizer.toml"
       ]
@@ -4351,7 +4351,6 @@
       "paths": [
         "<CONFIG_DIR>/agents/gsd-advisor-researcher.agent.md",
         "<CONFIG_DIR>/agents/gsd-assumptions-analyzer.agent.md",
-        "<CONFIG_DIR>/agents/gsd-code-fixer.agent.md",
         "<CONFIG_DIR>/agents/gsd-code-reviewer.agent.md",
         "<CONFIG_DIR>/agents/gsd-codebase-mapper.agent.md",
         "<CONFIG_DIR>/agents/gsd-debugger.agent.md",
@@ -4381,6 +4380,7 @@
       ],
       "condition": null,
       "paths": [
+        "<CONFIG_DIR>/agents/gsd-code-fixer.agent.md",
         "<CONFIG_DIR>/agents/gsd-doc-classifier.agent.md",
         "<CONFIG_DIR>/agents/gsd-doc-synthesizer.agent.md"
       ]
@@ -4821,8 +4821,6 @@
         "<CONFIG_DIR>/agents/subagents/gsd-advisor-researcher.yaml",
         "<CONFIG_DIR>/agents/subagents/gsd-assumptions-analyzer.md",
         "<CONFIG_DIR>/agents/subagents/gsd-assumptions-analyzer.yaml",
-        "<CONFIG_DIR>/agents/subagents/gsd-code-fixer.md",
-        "<CONFIG_DIR>/agents/subagents/gsd-code-fixer.yaml",
         "<CONFIG_DIR>/agents/subagents/gsd-code-reviewer.md",
         "<CONFIG_DIR>/agents/subagents/gsd-code-reviewer.yaml",
         "<CONFIG_DIR>/agents/subagents/gsd-codebase-mapper.md",
@@ -4920,6 +4918,8 @@
       ],
       "condition": null,
       "paths": [
+        "<CONFIG_DIR>/agents/subagents/gsd-code-fixer.md",
+        "<CONFIG_DIR>/agents/subagents/gsd-code-fixer.yaml",
         "<CONFIG_DIR>/agents/subagents/gsd-doc-classifier.md",
         "<CONFIG_DIR>/agents/subagents/gsd-doc-classifier.yaml",
         "<CONFIG_DIR>/agents/subagents/gsd-doc-synthesizer.md",
