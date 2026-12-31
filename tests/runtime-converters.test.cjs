@@ -3125,3 +3125,32 @@ describe('#5790: Copilot and Codex agent converters read block-list tools', () =
     }
   });
 });
+
+// #7876: a shipped read takes its default from the verb and stops its block on failure. The installer must set the
+// same default for each runtime in that form, with and without the forwarded workstream.
+describe('#7876 installer defaults in the form that stops on failure', () => {
+  const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+  const workstreams = [
+    ['no workstream', ''],
+    ['the workstream', ' ${GSD_WS:+--ws=${GSD_WS##* }}'],
+    ['the workstream, spelled with [[:space:]]', ' ${GSD_WS:+--ws=${GSD_WS##*[[:space:]]}}'],
+  ];
+  const rewrite = (line, runtime) => conversion._stampNonClaudeRuntimeDefaults(line, runtime);
+
+  for (const [name, ws] of workstreams) {
+    test(`runtime read with ${name}: each runtime gets its own name as the default`, () => {
+      const line = (value) => `RUNTIME=$(gsd_run query config-get runtime --default ${value} --raw${ws}) || exit\n`;
+      for (const runtime of ['claude', ...conversion.NON_CLAUDE_RUNTIMES]) {
+        assert.strictEqual(rewrite(line('claude'), runtime), line(runtime), runtime);
+      }
+    });
+
+    test(`use_worktrees read with ${name}: a runtime without isolation gets false, each other keeps true`, () => {
+      const line = (value) => `USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default ${value} --raw${ws}) || exit\n`;
+      for (const runtime of ['claude', ...conversion.NON_CLAUDE_RUNTIMES]) {
+        const isolated = conversion._negotiatedDispatchIsolation(runtime) !== 'none';
+        assert.strictEqual(rewrite(line('true'), runtime), line(isolated ? 'true' : 'false'), runtime);
+      }
+    });
+  }
+});
