@@ -56,7 +56,8 @@
  * codebase map names the folder in `codebase_dir`. Verdicts, stderr and exit codes are unchanged.
  *
  * `check-unknown-verb` was changed by #7876: the refusal of a verb that this version does not have adds a
- * line that says how to update. The normaliser writes the installed version as `<VERSION>`.
+ * line that says how to update. The normaliser writes the installed version as `<VERSION>`. #7888 added
+ * `dispatch-gate` to the verbs that the refusal lists.
  */
 
 const { describe, test, after } = require('node:test');
