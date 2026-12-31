@@ -4,6 +4,7 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { parseArguments } = require('../gsd-core/bin/lib/run-context.cjs');
@@ -93,5 +94,30 @@ describe('#7878: the sync-skills grammar (rows 27 and 29)', () => {
       '--from claude --to claude --dry-run --apply',
       '--from Claude --to claude', '--from claude --to ../x', '--from claude --to claude extra',
     ]) refused(text, 'sync-skills');
+  });
+});
+
+// #5519: Git for Windows reports the root as C:/R and a shell path as /c/R. Both name the same folder.
+describe('#7878: the containment of a --files entry', () => {
+  const inside = (entry, root, pathImpl) => require('../gsd-core/bin/lib/review-run.cjs').isInsideRepository(entry, root, pathImpl);
+
+  test('the path forms of Git Bash are inside the repository they name (row 8)', () => {
+    for (const entry of ['src/a.js', '/c/R/src/a.js', 'C:/R/src/a.js']) {
+      assert.equal(inside(entry, 'C:/R', path.win32), true, entry);
+    }
+  });
+
+  test('a path outside is refused in each form, also a sibling that shares the name prefix (row 8)', () => {
+    for (const entry of ['../../etc/passwd', '/etc/passwd', '../R-other/x', 'C:/R-other/x', '/c/R-other/x', 'C:/R/../../etc/hosts']) {
+      assert.equal(inside(entry, 'C:/R', path.win32), false, entry);
+    }
+    for (const entry of ['../x', '/etc/hosts', '/r/repo-other/x', '/r/repo/../../etc/hosts']) {
+      assert.equal(inside(entry, '/r/repo', path.posix), false, entry);
+    }
+    assert.equal(inside('/r/repo/src/a.js', '/r/repo', path.posix), true);
+  });
+
+  test('without a root nothing is inside (row 8)', () => {
+    for (const entry of ['/etc/hosts', 'src/a.js']) assert.equal(inside(entry, '', path.posix), false, entry);
   });
 });

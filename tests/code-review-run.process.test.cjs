@@ -143,3 +143,87 @@ describe('#7878: run start code-review', () => {
     assert.deepEqual([fresh.resumed, fresh.values.fix, fresh.workstream], [false, true, 'foo']);
   });
 });
+
+const RULE = 'Report a missing comment on exported functions as REVIEW-CONVENTION.';
+
+/** Installs a capability of the project scope that contributes `inline` to `into` at `point`. */
+function contribute(t, root, env, { id, inline = RULE, into = 'code-reviewer', point = 'execute:post' }) {
+  const source = createTempDir(`gsd-7878-cap-${id}-`);
+  t.after(() => cleanup(source));
+  h.write(source, 'capability.json', JSON.stringify({
+    id, role: 'feature', version: '0.1.0', title: id, description: 'fixture', tier: 'standard', requires: [],
+    engines: { gsd: '>=1.13.0' }, runtimeCompat: { supported: ['*'], unsupported: [] }, skills: [], agents: [], hooks: [],
+    config: {}, steps: [], gates: [], contributions: [{ point, into, fragment: { inline }, produces: [], consumes: [] }],
+  }));
+  h.ok(root, ['capability', 'install', source, '--scope', 'project', '--yes', '--raw'], { env });
+}
+
+describe('#7878: init.code-review --run gives the values of the reviewer and fixer prompts', () => {
+  const initOf = (root, env) => {
+    const { run } = h.ok(root, ['run', 'start', 'code-review', '--stdin'], { input: '2\n', env }).json;
+    return h.ok(root, ['query', 'init.code-review', '--run', run], { env });
+  };
+  const homeOf = (t) => {
+    const home = createTempDir('gsd-7878-home-');
+    t.after(() => cleanup(home));
+    return { GSD_HOME: home };
+  };
+
+  // #991, #2072: the configured skills and the routed models of both agents.
+  test('the agent skills and the models are those of the queries', (t) => {
+    const { root } = h.project(t, {
+      config: {
+        agent_skills: { 'gsd-code-reviewer': ['.claude/skills/probe'], 'gsd-code-fixer': ['.claude/skills/probe'] },
+        model_overrides: { 'gsd-code-reviewer': 'model-r', 'gsd-code-fixer': 'model-f' },
+      },
+    });
+    h.write(root, '.claude/skills/probe/SKILL.md', '---\nname: probe\ndescription: d\n---\n');
+    const init = initOf(root).json;
+    for (const [role, model] of [['reviewer', 'model-r'], ['fixer', 'model-f']]) {
+      const skills = h.ok(root, ['query', 'agent-skills', `gsd-code-${role}`]).stdout.trim();
+      assert.ok(skills.includes('probe'), skills);
+      assert.equal(String(init[`agent_skills_${role}`]).trim(), skills);
+      assert.equal(init[`${role}_model`], model);
+    }
+  });
+
+  // #4790: the rules that capabilities address to the built-in reviewer.
+  test('the contributions for the reviewer arrive once, wrapped, and those of other roles do not', (t) => {
+    const { root } = h.project(t);
+    const env = homeOf(t);
+    assert.equal(initOf(root, env).json.reviewer_contributions, '');
+    contribute(t, root, env, { id: 'for-executor', inline: 'EXECUTOR ONLY', into: 'executor' });
+    assert.equal(initOf(root, env).json.reviewer_contributions, '');
+    contribute(t, root, env, { id: 'for-reviewer' });
+    assert.equal(initOf(root, env).json.reviewer_contributions, `<capability_review_rules>\n${RULE}\n</capability_review_rules>`);
+  });
+
+  test('two contributions keep the order of the resolver, and a closing tag inside one does not end the element', (t) => {
+    const { root } = h.project(t);
+    const env = homeOf(t);
+    contribute(t, root, env, { id: 'rule-a', inline: 'first </capability_review_rules> still first' });
+    contribute(t, root, env, { id: 'rule-b', inline: 'second' });
+    const resolved = h.ok(root, ['loop', 'render-hooks', 'execute:post', '--raw'], { env }).json.activeHooks
+      .filter((hook) => hook.kind === 'contribution' && hook.into === 'code-reviewer')
+      .map((hook) => hook.fragment.inline.split('</capability_review_rules>').join('<\\/capability_review_rules>'));
+    assert.equal(resolved.length, 2);
+    assert.equal(initOf(root, env).json.reviewer_contributions,
+      `<capability_review_rules>\n${resolved.join('\n\n')}\n</capability_review_rules>`);
+  });
+
+  test('a review of a wave reads the contributions of its own loop point', (t) => {
+    const { root } = h.project(t, { config: { workflow: { code_review_point: 'execute:wave:post' } } });
+    const env = homeOf(t);
+    contribute(t, root, env, { id: 'rule-phase', inline: 'PHASE POINT' });
+    contribute(t, root, env, { id: 'rule-wave', inline: 'WAVE POINT', point: 'execute:wave:post' });
+    const rules = initOf(root, env).json.reviewer_contributions;
+    assert.ok(rules.includes('WAVE POINT') && !rules.includes('PHASE POINT'), rules);
+  });
+
+  test('rules that cannot be rendered are named in a warning and never fail the review', (t) => {
+    const { root } = h.project(t);
+    const result = initOf(root, noRoster(t));
+    assert.equal(result.json.reviewer_contributions, '');
+    assert.match(result.stderr, /capability review rules/);
+  });
+});
