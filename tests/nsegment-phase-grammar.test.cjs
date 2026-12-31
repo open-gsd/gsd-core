@@ -513,9 +513,10 @@ describe('#4748 — the code-review gate resolves the REVIEW.md path from a lett
     // A `{field}` token is substituted from the init JSON only for fields the workflow tells the
     // model to parse. This one is a property of `execute-phase.md` and the move does not touch it.
     const lines = splitLines(fs.readFileSync(EXECUTE_PHASE, 'utf8'));
-    const [p] = findAnchoredLineIndexes(lines, 'Parse JSON for: `executor_model`', 1);
-    // #7474: the number is named with its shell variable, so words may stand between the two keys.
-    assert.match(lines[p], /`phase_number`(?: as `PHASE_NUMBER`)?, `padded_phase`,/);
+    const [p] = findAnchoredLineIndexes(lines, 'Parse from the init JSON: `executor_model`', 1);
+    // #7879: the list runs over some "Parse also:" lines. #7474: the number is named with its shell variable.
+    assert.match(lines[p + 1], /`phase_number` as `PHASE_NUMBER`/);
+    assert.match(lines[p + 2], /^Parse also: .*`padded_phase`,/);
   });
 });
 
