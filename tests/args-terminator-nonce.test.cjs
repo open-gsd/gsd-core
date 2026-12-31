@@ -311,7 +311,7 @@ describe('#5637 what an install writes', () => {
       const agent = path.join(configDir, 'agents', 'gsd-debugger.md');
       const before = fs.readFileSync(agent, 'utf8');
       assert.match(before, /^GSD_TERM_END_[0-9a-f]{32}\r?$/m);
-      fs.rmSync(agent);
+      fs.unlinkSync(agent);
       restage('claude', root, configDir);
       assert.equal(fs.readFileSync(agent, 'utf8'), before);
     } finally {
