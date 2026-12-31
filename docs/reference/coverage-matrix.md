@@ -433,7 +433,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `worktree.record-agent` | [CLI-TOOLS.md#wave-manifest-recording](../CLI-TOOLS.md#wave-manifest-recording) | Reference | 7/7 | — |
 | `worktree.set-baseref` | [CLI-TOOLS.md#worktree-commands](../CLI-TOOLS.md#worktree-commands) | Reference | n/a | — |
 | `worktree.worker-complete` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 4/4 | — |
-| `worktree.worker-record` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 6/6 | — |
+| `worktree.worker-record` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 7/7 | — |
 | `worktree.worker-status` | [CLI-TOOLS.md#worktree-cleanup-and-workers](../CLI-TOOLS.md#worktree-cleanup-and-workers) | Reference | 2/2 | — |
 | `write-profile` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
 

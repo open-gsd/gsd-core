@@ -6324,7 +6324,8 @@
         "path": "value",
         "pid": "value",
         "plan": "value",
-        "summary-path": "value"
+        "summary-path": "value",
+        "unit": "value"
       },
       "required": [],
       "needs": [
