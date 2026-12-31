@@ -2058,6 +2058,8 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
         assert.notEqual(result.exitCode, 0, args.join(' '));
         assert.match(result.output, /sub-repo-escapes-root/, args.join(' '));
       }
+      // A missing argument is reported before the list, which only a read or a write of the store needs.
+      assert.match(qb('update', '--batch', id).output, /--updates/);
       assert.deepEqual(batches(), [id]);
     });
   }
