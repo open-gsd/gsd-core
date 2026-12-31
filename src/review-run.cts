@@ -32,6 +32,10 @@ import * as history from './review-history.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 CJS interop import, as in the sibling modules
 import planScan = require('./plan-scan.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 phase-id.cjs is an export= CommonJS module
+import phaseId = require('./phase-id.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 planning-workspace.cjs is an export= CommonJS module
+import planningWorkspace = require('./planning-workspace.cjs');
 const { scanPhasePlans } = planScan;
 import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
@@ -166,8 +170,8 @@ interface Run extends RunRef {
   fallow: ReturnType<typeof init.detectFallowConfig> | null;
 }
 
-/** What a verb needs beyond that. `stops`: its failure ends the review or the fix, so the lane evidence goes (#5019). */
-interface Needs { init?: boolean; fallow?: boolean; stops?: boolean }
+/** What a verb needs beyond that. */
+interface Needs { init?: boolean; fallow?: boolean }
 
 function must<T>(result: { ok: true; value: T } | { ok: false; reason: string; message: string }): T {
   if (result.ok) return result.value;
@@ -181,16 +185,31 @@ function codeReviewRecord(ctx: ProjectContext, id: string, verb: string) {
   return record;
 }
 
+/** The folder of the phase when it is a link. The lookup of a phase does not follow one, so it says "not found". */
+function linkedPhaseFolder(ctx: ProjectContext, phase: string): string | undefined {
+  const phases = path.join(planningWorkspace.planningDir(ctx), 'phases');
+  const wanted = phaseId.normalizePhaseName(phase);
+  try {
+    const entry = fs.readdirSync(phases, { withFileTypes: true }).find((e) => e.isSymbolicLink() && phaseId.phaseTokenMatches(e.name, wanted));
+    return entry && path.join(phases, entry.name);
+  } catch {
+    return undefined;
+  }
+}
+
 function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
   const record = codeReviewRecord(ctx, id, verb);
   const value = (key: string): string => (typeof record.values[key] === 'string' ? String(record.values[key]) : '');
   const flag = (key: string): boolean => record.values[key] === true;
   const phase = value('phase');
   const command = (name: string): string => runtimeCommand(ctx.projectRoot, name);
-  const found = String(must(runContext.runValue(ctx, id, 'phase_dir')));
+  const listed = String(must(runContext.runValue(ctx, id, 'phase_dir')));
+  // A linked folder is handed on, so that `checkedPhaseDir` refuses it by name.
+  const linked = listed === '' ? linkedPhaseFolder(ctx, phase) : undefined;
+  const found = linked ?? listed;
   if (found === '') error(`Phase ${phase} not found. Run ${command('progress')} to see available phases.`, ERROR_REASON.INVALID_ARGUMENT);
   const dir = toPosix(path.resolve(ctx.projectRoot, found));
-  const padded = String(must(runContext.runValue(ctx, id, 'phase_padded')));
+  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_padded'))) : phaseId.normalizePhaseName(phase);
   return {
     ctx,
     id,
@@ -213,35 +232,46 @@ function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
 function checkedPhaseDir(run: RunRef): string {
   const checked = checkPhaseDirPath(run.dir, run.ctx.projectRoot);
   if (checked.ok) return checked.path;
-  const phases = path.posix.dirname(run.dir);
-  return error(isLink(phases) ? `${phases} is a link. Replace the link with a folder inside .planning, then run again.` : checked.detail, ERROR_REASON.UNKNOWN);
+  const link = [path.posix.dirname(run.dir), run.dir].find(isLink);
+  return error(link === undefined ? checked.detail : `${link} is a link. Replace the link with a folder inside .planning, then run again.`, ERROR_REASON.UNKNOWN);
 }
 
 /**
  * The one entry of the verbs of a run. In this order, before a verb reads, writes, commits or removes anything: the run,
  * the phase folder, then each value of the configuration that a verb takes.
  */
-function loadRun(ctx: ProjectContext, id: string, verb: string, needs: Needs = {}): Run {
-  const run = runOf(ctx, id, verb);
+function enter(run: RunRef, needs: Needs): Run {
+  const { ctx } = run;
+  const phaseDir = checkedPhaseDir(run);
+  // The config loader answers this key, and it fails for each file of the configuration that cannot be read. So no
+  // later read, `init.code-review` included, takes a default for a broken file.
+  configValue(ctx, 'commit_docs', 'true');
+  const config = {
+    depth: configValue(ctx, 'workflow.code_review_depth'),
+    depthRules: configValue(ctx, 'workflow.code_review_depth_overrides', '[]') ?? [],
+    point: configValue(ctx, 'workflow.code_review_point'),
+  };
+  return {
+    ...run,
+    phaseDir,
+    config,
+    fields: needs.init ? initFields(run) : {},
+    fallow: needs.fallow ? init.detectFallowConfig(ctx) : null,
+  };
+}
+
+const loadRun = (ctx: ProjectContext, id: string, verb: string, needs: Needs = {}): Run => enter(runOf(ctx, id, verb), needs);
+
+/**
+ * The entry of a verb whose failure ends the review or the fix. The lane evidence goes with each failure, whichever
+ * step of the entry or of the verb failed (#5019), so no step clears it itself.
+ */
+function endingVerb(ctx: ProjectContext, id: string, verb: string, needs: Needs, body: (run: Run) => void): void {
+  const ref = runOf(ctx, id, verb);
   try {
-    const phaseDir = checkedPhaseDir(run);
-    // The config loader answers this key, and it fails for each file of the configuration that cannot be read. So no
-    // later read, `init.code-review` included, takes a default for a broken file.
-    configValue(ctx, 'commit_docs', 'true');
-    const config = {
-      depth: configValue(ctx, 'workflow.code_review_depth'),
-      depthRules: configValue(ctx, 'workflow.code_review_depth_overrides', '[]') ?? [],
-      point: configValue(ctx, 'workflow.code_review_point'),
-    };
-    return {
-      ...run,
-      phaseDir,
-      config,
-      fields: needs.init ? initFields(run) : {},
-      fallow: needs.fallow ? init.detectFallowConfig(ctx) : null,
-    };
+    body(enter(ref, needs));
   } catch (failure) {
-    if (needs.stops) clearLaneEvidence(run.artifact('REVIEW'));
+    clearLaneEvidence(ref.artifact('REVIEW'));
     throw failure;
   }
 }
@@ -541,24 +571,21 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
  * is read. A failure clears the lane evidence, so no later run reads it, and no reviewer starts.
  */
 function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id, 'review start', { stops: true });
-  const review = run.artifact('REVIEW');
-  const stop = (message: string): never => {
-    clearLaneEvidence(review);
-    return error(message, ERROR_REASON.UNKNOWN);
-  };
-  if (isLink(review)) stop(linkMessage(review));
-  const archived = history.archivePass(run.phaseDir);
-  if (!archived.ok) stop(`${archived.error}\npass not archived; reviewer not spawned.`);
-  const seed = history.computeIdSeed(run.phaseDir);
-  if ('ok' in seed) return stop(seed.error);
-  output({ id_seed: history.ID_PREFIXES.map((prefix) => `${prefix}=${seed[prefix]}`).join(' '), review_path: review }, raw);
+  endingVerb(ctx, id, 'review start', {}, (run) => {
+    const review = run.artifact('REVIEW');
+    if (isLink(review)) error(linkMessage(review), ERROR_REASON.UNKNOWN);
+    const archived = history.archivePass(run.phaseDir);
+    if (!archived.ok) error(`${archived.error}\npass not archived; reviewer not spawned.`, ERROR_REASON.UNKNOWN);
+    const seed = history.computeIdSeed(run.phaseDir);
+    if ('ok' in seed) return error(seed.error, ERROR_REASON.UNKNOWN);
+    output({ id_seed: history.ID_PREFIXES.map((prefix) => `${prefix}=${seed[prefix]}`).join(' '), review_path: review }, raw);
+  });
 }
 
 /** `lane-evidence-clear --run`: the evidence of the review of this run. A phase that is not found has none. */
 function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean): void {
-  codeReviewRecord(ctx, id, 'lane-evidence-clear');
-  if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '') return;
+  const record = codeReviewRecord(ctx, id, 'lane-evidence-clear');
+  if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '' && linkedPhaseFolder(ctx, String(record.values['phase'] ?? '')) === undefined) return;
   // No check of the phase folder: the evidence is in the temporary folder, and its removal follows no link.
   clearLaneEvidence(runOf(ctx, id, 'lane-evidence-clear').artifact('REVIEW'), { keepAuto });
 }
@@ -749,39 +776,37 @@ function reviewSummary(run: Run, text: string, depth: { depth: string; provenanc
 }
 
 function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id, 'review accept', { init: true, stops: true });
-  const review = run.artifact('REVIEW');
-  if (isLink(review)) {
-    clearLaneEvidence(review);
-    error(linkMessage(review), ERROR_REASON.UNKNOWN);
-  }
-  const text = readText(review);
-  const block = text === null ? null : frontmatterOf(text);
-  const valid = block !== null && /status:/.test(block);
-  const messages: string[] = [];
-  if (text === null) {
-    messages.push(`Warning: Agent completed but REVIEW.md not found at ${review}. This may indicate an agent issue.`,
-      `No REVIEW.md to commit. Please retry with ${followUp(run)}`);
-  } else if (!valid) {
-    messages.push('Warning: REVIEW.md exists but has invalid or missing frontmatter (no status field).',
-      `Agent may have produced malformed output. Not committing. Review manually: ${review}`);
-  } else {
-    messages.push(`REVIEW.md created at ${review}`);
-    const ids = history.checkReviewIds(run.dir);
-    if (!ids.ok) messages.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
-    else if (ids.reused.length) messages.push(history.summarizeReusedIds(ids.reused));
-    // Before the commit: a rule of the configuration that is not valid ends the verb.
-    const depth = resolveDepth(run, (run.state['scope'] as Scope | undefined)?.files ?? []);
-    if (run.fields['commit_docs'] === true) {
-      const prefix = `${run.padded}-REVIEW.pass-`;
-      const passes = fs.readdirSync(run.dir).filter((name) => name.startsWith(prefix) && name.endsWith('.md')).sort();
-      const done = commit(run, `docs(${run.padded}): add code review report`, [review, ...passes.map((name) => `${run.dir}/${name}`)]);
-      if (done.state === 'failed') messages.push(`Warning: the review report was not committed (${done.detail}). The review goes on.`);
+  endingVerb(ctx, id, 'review accept', { init: true }, (run) => {
+    const review = run.artifact('REVIEW');
+    if (isLink(review)) error(linkMessage(review), ERROR_REASON.UNKNOWN);
+    const text = readText(review);
+    const block = text === null ? null : frontmatterOf(text);
+    const valid = block !== null && /status:/.test(block);
+    const messages: string[] = [];
+    if (text === null) {
+      messages.push(`Warning: Agent completed but REVIEW.md not found at ${review}. This may indicate an agent issue.`,
+        `No REVIEW.md to commit. Please retry with ${followUp(run)}`);
+    } else if (!valid) {
+      messages.push('Warning: REVIEW.md exists but has invalid or missing frontmatter (no status field).',
+        `Agent may have produced malformed output. Not committing. Review manually: ${review}`);
+    } else {
+      messages.push(`REVIEW.md created at ${review}`);
+      const ids = history.checkReviewIds(run.dir);
+      if (!ids.ok) messages.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
+      else if (ids.reused.length) messages.push(history.summarizeReusedIds(ids.reused));
+      // Before the commit: a rule of the configuration that is not valid ends the verb.
+      const depth = resolveDepth(run, (run.state['scope'] as Scope | undefined)?.files ?? []);
+      if (run.fields['commit_docs'] === true) {
+        const prefix = `${run.padded}-REVIEW.pass-`;
+        const passes = fs.readdirSync(run.dir).filter((name) => name.startsWith(prefix) && name.endsWith('.md')).sort();
+        const done = commit(run, `docs(${run.padded}): add code review report`, [review, ...passes.map((name) => `${run.dir}/${name}`)]);
+        if (done.state === 'failed') messages.push(`Warning: the review report was not committed (${done.detail}). The review goes on.`);
+      }
+      messages.push(...reviewSummary(run, text, depth));
     }
-    messages.push(...reviewSummary(run, text, depth));
-  }
-  clearLaneEvidence(review, { keepAuto: run.auto && valid });
-  output({ messages }, raw);
+    clearLaneEvidence(review, { keepAuto: run.auto && valid });
+    output({ messages }, raw);
+  });
 }
 
 // ─── The fix pass ────────────────────────────────────────────────────────────
@@ -789,10 +814,9 @@ function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
 const fixScope = (run: Run): 'all' | 'critical_warning' => (run.all ? 'all' : 'critical_warning');
 const fixFlags = (run: Run): string => (run.all ? ' --fix --all' : ' --fix');
 
-/** Ends the fix on a failure: the spent lane evidence and the carried file go first (#5019). */
+/** Ends the fix on a failure: the carried file goes first, and `endingVerb` removes the lane evidence (#5019). */
 function stopFix(run: Run, message: string): never {
   remove(run.artifact('REVIEW-CARRIED'));
-  clearLaneEvidence(run.artifact('REVIEW'));
   return error(message, ERROR_REASON.UNKNOWN);
 }
 
@@ -801,7 +825,6 @@ function refuseLinkedReports(run: Run): void {
   const linked = FIX_ARTIFACTS.map((name) => run.artifact(name)).find(isLink);
   if (linked === undefined) return;
   // The carried findings stay: the repeat after the link is removed needs them.
-  clearLaneEvidence(run.artifact('REVIEW'));
   error(linkMessage(linked), ERROR_REASON.UNKNOWN);
 }
 
@@ -859,46 +882,47 @@ function promptValues(run: Run, action: Waiting | 'fix', iteration: number, file
 }
 
 function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void {
-  const run = loadRun(ctx, id, 'review fix-start', { stops: true });
-  const review = run.artifact('REVIEW');
-  refuseLinkedReports(run);
+  endingVerb(ctx, id, 'review fix-start', {}, (run) => {
+    const review = run.artifact('REVIEW');
+    refuseLinkedReports(run);
 
-  // A second call of one run repeats the step of its loop: it moves no file and never lowers the count.
-  const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
-  if (loop?.waiting) {
-    output({ ...promptValues(run, loop.waiting, loop.iteration, loop.files), message: `The --auto loop of phase ${run.phase} is at iteration ${loop.iteration}.` }, raw);
-    return;
-  }
-  const text = readText(review);
-  if (text === null) stopFix(run, `No REVIEW.md found for Phase ${run.phase}. Run ${followUp(run)} first.`);
-  const status = reviewStatusOf(text);
-  const messages: string[] = [];
-  if (status === 'clean' || status === 'skipped') {
-    const open = history.computeOpenFindings(run.dir, { scope: fixScope(run) });
-    if (!open.ok) stopFix(run, `review history unreadable; not exiting clean. ${open.error}`);
-    else if (open.findings.length === 0) {
-      clearLaneEvidence(review);
-      const message = `No issues to fix in Phase ${run.phase} REVIEW.md (status: ${status}).`;
-      output({ action: 'done', iteration: 1, message, messages: [message] }, raw);
+    // A second call of one run repeats the step of its loop: it moves no file and never lowers the count.
+    const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
+    if (loop?.waiting) {
+      output({ ...promptValues(run, loop.waiting, loop.iteration, loop.files), message: `The --auto loop of phase ${run.phase} is at iteration ${loop.iteration}.` }, raw);
       return;
     }
-  } else if (status === 'unknown') {
-    messages.push('Warning: Could not parse REVIEW.md status. Proceeding with fix attempt.');
-  }
-  const carried = writeCarried(run);
-  // #7304: an older report must not prove this pass.
-  const report = run.artifact('REVIEW-FIX');
-  const previous = run.artifact('REVIEW-FIX.previous');
-  if (isFile(report)) {
-    try {
-      if (isDirectory(previous)) throw new Error('a folder has that name');
-      retryRenameSync(report, previous);
-    } catch {
-      stopFix(run, 'cannot move the earlier REVIEW-FIX.md aside; no fix was attempted.');
+    const text = readText(review);
+    if (text === null) stopFix(run, `No REVIEW.md found for Phase ${run.phase}. Run ${followUp(run)} first.`);
+    const status = reviewStatusOf(text);
+    const messages: string[] = [];
+    if (status === 'clean' || status === 'skipped') {
+      const open = history.computeOpenFindings(run.dir, { scope: fixScope(run) });
+      if (!open.ok) stopFix(run, `review history unreadable; not exiting clean. ${open.error}`);
+      else if (open.findings.length === 0) {
+        clearLaneEvidence(review);
+        const message = `No issues to fix in Phase ${run.phase} REVIEW.md (status: ${status}).`;
+        output({ action: 'done', iteration: 1, message, messages: [message] }, raw);
+        return;
+      }
+    } else if (status === 'unknown') {
+      messages.push('Warning: Could not parse REVIEW.md status. Proceeding with fix attempt.');
     }
-  }
-  messages.push(`Applying fixes from ${review}...`, `Fix scope: ${fixScope(run)}`, `carried_findings_path: ${carried}`);
-  output({ ...promptValues(run, 'fix', 1, reviewedFiles(text ?? '')), message: messages.join('\n'), messages }, raw);
+    const carried = writeCarried(run);
+    // #7304: an older report must not prove this pass.
+    const report = run.artifact('REVIEW-FIX');
+    const previous = run.artifact('REVIEW-FIX.previous');
+    if (isFile(report)) {
+      try {
+        if (isDirectory(previous)) throw new Error('a folder has that name');
+        retryRenameSync(report, previous);
+      } catch {
+        stopFix(run, 'cannot move the earlier REVIEW-FIX.md aside; no fix was attempted.');
+      }
+    }
+    messages.push(`Applying fixes from ${review}...`, `Fix scope: ${fixScope(run)}`, `carried_findings_path: ${carried}`);
+    output({ ...promptValues(run, 'fix', 1, reviewedFiles(text ?? '')), message: messages.join('\n'), messages }, raw);
+  });
 }
 
 /** `findings_in_scope` of a closed frontmatter, or null. */
@@ -909,69 +933,70 @@ function findingsInScope(text: string | null): number | null {
 
 function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null, raw: boolean): void {
   if (after !== null && after !== 'review' && after !== 'fix') error('--after takes "review" or "fix"', ERROR_REASON.INVALID_ARGUMENT);
-  const run = loadRun(ctx, id, 'review fix-loop', { stops: true });
-  // Each call, so also what the re-review or the fix left.
-  refuseLinkedReports(run);
-  const review = run.artifact('REVIEW');
-  const report = run.artifact('REVIEW-FIX');
-  const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
-  const before: LoopStep = loop ? { iteration: loop.iteration, waiting: loop.waiting } : { iteration: 1, waiting: null };
-  const files = loop ? loop.files : reviewedFiles(readText(review) ?? '');
-  const reportText = readText(report);
-  const inScope = findingsInScope(reportText);
-  const next = nextFixStep(before, { after, report: reportText !== null, inScope, status: reviewStatusOf(readText(review)) });
-  const stale = before.waiting !== null && next.waiting === before.waiting;
-  const lines: string[] = [];
+  endingVerb(ctx, id, 'review fix-loop', {}, (run) => {
+    // Each call, so also what the re-review or the fix left.
+    refuseLinkedReports(run);
+    const review = run.artifact('REVIEW');
+    const report = run.artifact('REVIEW-FIX');
+    const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
+    const before: LoopStep = loop ? { iteration: loop.iteration, waiting: loop.waiting } : { iteration: 1, waiting: null };
+    const files = loop ? loop.files : reviewedFiles(readText(review) ?? '');
+    const reportText = readText(report);
+    const inScope = findingsInScope(reportText);
+    const next = nextFixStep(before, { after, report: reportText !== null, inScope, status: reviewStatusOf(readText(review)) });
+    const stale = before.waiting !== null && next.waiting === before.waiting;
+    const lines: string[] = [];
 
-  if (stale) {
-    lines.push(next.action === 'done'
-      ? `The --auto loop of phase ${run.phase} has ended.`
-      : `The loop waits for the ${next.action === 'fix' ? 'fixer' : 'reviewer'} of iteration ${next.iteration}.`);
-  } else {
-    // The carried file belongs to one fixer, and a written report replaces the earlier one.
-    if (before.waiting !== 'review') {
-      remove(run.artifact('REVIEW-CARRIED'));
-      if (reportText !== null) remove(run.artifact('REVIEW-FIX.previous'));
-    }
-    if (before.waiting === 'review') {
-      const ids = history.checkReviewIds(run.dir);
-      if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
-      else if (ids.reused.length) lines.push(history.summarizeReusedIds(ids.reused));
-    }
-    if (next.action === 'review') {
-      // The backup is best effort.
-      const last = readText(review);
-      try { if (last !== null) platformWriteSync(run.artifact(`REVIEW.iter${next.iteration}`), last); } catch { /* no backup */ }
-      lines.push(`  --auto: Starting iteration ${next.iteration}/${PASSES}`, `Re-reviewing phase ${run.phase} at ${reviewDepthOf(readText(review))} depth...`);
-    } else if (next.action === 'fix') {
-      const carried = writeCarried(run);
-      const copy = run.artifact(`REVIEW-FIX.iter${next.iteration}`);
-      // #7304: move the report, so a missing one after the fixer means this pass wrote none.
-      try {
-        if (isDirectory(copy)) throw new Error('a folder has that name');
-        if (reportText !== null) retryRenameSync(report, copy);
-      } catch {
-        stopFix(run, 'cannot move REVIEW-FIX.md aside. Stopping.');
-      }
-      lines.push(`Issues remain. Applying fixes for iteration ${next.iteration}...`, `carried_findings_path: ${carried}`);
-    } else if (before.waiting === 'review') {
-      const earlier = earlierOpen(run);
-      lines.push(earlier === ''
-        ? `✓ All issues resolved after iteration ${next.iteration}.`
-        : `⚠ ${earlier}. Re-run ${followUp(run, fixFlags(run))}.`);
-    } else if (reportText === null) {
-      lines.push(`Warning: Iteration ${next.iteration} fixer failed to produce fix report. Stopping auto-loop.`);
-    } else if (inScope === 0) {
-      lines.push(before.waiting === null
-        ? `No findings in fix scope (${fixScope(run)}) — skipping the re-review loop. Out-of-scope findings remain in ${review}.`
-        : `✓ No in-scope findings remain after iteration ${next.iteration} (scope: ${fixScope(run)}). Out-of-scope findings remain in ${review}.`);
+    if (stale) {
+      lines.push(next.action === 'done'
+        ? `The --auto loop of phase ${run.phase} has ended.`
+        : `The loop waits for the ${next.action === 'fix' ? 'fixer' : 'reviewer'} of iteration ${next.iteration}.`);
     } else {
-      lines.push(`⚠ Reached maximum iterations (${PASSES}). Remaining issues documented in REVIEW-FIX.md.`);
+      // The carried file belongs to one fixer, and a written report replaces the earlier one.
+      if (before.waiting !== 'review') {
+        remove(run.artifact('REVIEW-CARRIED'));
+        if (reportText !== null) remove(run.artifact('REVIEW-FIX.previous'));
+      }
+      if (before.waiting === 'review') {
+        const ids = history.checkReviewIds(run.dir);
+        if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
+        else if (ids.reused.length) lines.push(history.summarizeReusedIds(ids.reused));
+      }
+      if (next.action === 'review') {
+        // The backup is best effort.
+        const last = readText(review);
+        try { if (last !== null) platformWriteSync(run.artifact(`REVIEW.iter${next.iteration}`), last); } catch { /* no backup */ }
+        lines.push(`  --auto: Starting iteration ${next.iteration}/${PASSES}`, `Re-reviewing phase ${run.phase} at ${reviewDepthOf(readText(review))} depth...`);
+      } else if (next.action === 'fix') {
+        const carried = writeCarried(run);
+        const copy = run.artifact(`REVIEW-FIX.iter${next.iteration}`);
+        // #7304: move the report, so a missing one after the fixer means this pass wrote none.
+        try {
+          if (isDirectory(copy)) throw new Error('a folder has that name');
+          if (reportText !== null) retryRenameSync(report, copy);
+        } catch {
+          stopFix(run, 'cannot move REVIEW-FIX.md aside. Stopping.');
+        }
+        lines.push(`Issues remain. Applying fixes for iteration ${next.iteration}...`, `carried_findings_path: ${carried}`);
+      } else if (before.waiting === 'review') {
+        const earlier = earlierOpen(run);
+        lines.push(earlier === ''
+          ? `✓ All issues resolved after iteration ${next.iteration}.`
+          : `⚠ ${earlier}. Re-run ${followUp(run, fixFlags(run))}.`);
+      } else if (reportText === null) {
+        lines.push(`Warning: Iteration ${next.iteration} fixer failed to produce fix report. Stopping auto-loop.`);
+      } else if (inScope === 0) {
+        lines.push(before.waiting === null
+          ? `No findings in fix scope (${fixScope(run)}) — skipping the re-review loop. Out-of-scope findings remain in ${review}.`
+          : `✓ No in-scope findings remain after iteration ${next.iteration} (scope: ${fixScope(run)}). Out-of-scope findings remain in ${review}.`);
+      } else {
+        lines.push(`⚠ Reached maximum iterations (${PASSES}). Remaining issues documented in REVIEW-FIX.md.`);
+      }
     }
-  }
-  const values = promptValues(run, next.action, next.iteration, files);
-  if (!stale) storeState(run, 'loop', { iteration: next.iteration, waiting: next.waiting, files });
-  output({ ...values, message: lines.join('\n') }, raw);
+    const values = promptValues(run, next.action, next.iteration, files);
+    if (!stale) storeState(run, 'loop', { iteration: next.iteration, waiting: next.waiting, files });
+    output({ ...values, message: lines.join('\n') }, raw);
+  });
 }
 
 // ─── review.fix-finish ───────────────────────────────────────────────────────
@@ -1106,16 +1131,17 @@ function fixSummary(run: Run): string[] {
 
 /** After a failed fixer nothing is committed and the `.iterN.md` backups stay. */
 function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolean, raw: boolean): void {
-  const run = loadRun(ctx, id, 'review fix-finish', { init: true, stops: true });
-  refuseLinkedReports(run);
-  const commitDocs = run.fields['commit_docs'] === true;
-  remove(run.artifact('REVIEW-CARRIED'));
-  if (isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
-  const messages = agentFailed ? [] : commitFixReport(run, commitDocs);
-  if (run.auto && !agentFailed) messages.push(...cleanBackups(run, commitDocs));
-  clearLaneEvidence(run.artifact('REVIEW'));
-  messages.push(...(agentFailed ? failedFixSummary(run) : fixSummary(run)));
-  output({ messages }, raw);
+  endingVerb(ctx, id, 'review fix-finish', { init: true }, (run) => {
+    refuseLinkedReports(run);
+    const commitDocs = run.fields['commit_docs'] === true;
+    remove(run.artifact('REVIEW-CARRIED'));
+    if (isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
+    const messages = agentFailed ? [] : commitFixReport(run, commitDocs);
+    if (run.auto && !agentFailed) messages.push(...cleanBackups(run, commitDocs));
+    clearLaneEvidence(run.artifact('REVIEW'));
+    messages.push(...(agentFailed ? failedFixSummary(run) : fixSummary(run)));
+    output({ messages }, raw);
+  });
 }
 
 export = {
