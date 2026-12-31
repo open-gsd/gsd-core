@@ -24,7 +24,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
-  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT, fencedLineFlags, hiddenLineStarts } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, pruneQuickTaskRows, QUICK_TASKS_SECTION_ABSENT, fencedLineFlags, hiddenLineStarts } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { buildHeader, normalize } = require('../scripts/lint-table-schema-drift.cjs');
@@ -1747,6 +1747,65 @@ describe('resetQuickTaskRows (#2142)', () => {
     // The caller-owned content must never be mutated on a refused write.
     assert.equal(garbled, before);
     assert.ok(garbled.includes('| 1 | fix typo | 2026-01-01 |'), 'the original row must still be present — no write occurred');
+  });
+
+  // The reset and the prune take the same table, so they refuse it for the same reason: rows of an older milestone's
+  // table are not to be cleared or moved while the newer one above it cannot be read (#7006 review).
+  describe('a Quick Tasks table above the first readable one', () => {
+    const QT_HEADER = '| # | Description | Date | Commit | Directory |';
+    const QT_DELIM = '|---|-------------|------|--------|-----------|';
+    const qtRow = (n) => `| ${n} | task ${n} | 2026-01-01 | c${n} | — |`;
+    const OTHER = ['| Area | Note | Who | When | Why |', '|---|---|---|---|---|', '| a | b | c | d | e |'];
+    const doc = (above, table, eol = '\n') => ['# STATE', '', ...above, '### Quick Tasks Completed (v1.0)', '', QT_HEADER, QT_DELIM, ...table, '', '## Notes', 'x', ''].join(eol);
+    const live = (lines, heading = '### Quick Tasks Completed (v1.1+)') => [heading, '', ...lines, ''];
+    const OLD = [qtRow(100), qtRow(101)];
+
+    for (const [label, above, why] of [
+      ['a ragged row', live([QT_HEADER, QT_DELIM, qtRow(1), '| 2 | ragged |']), 'cells, expected 5'],
+      ['a row with an unescaped pipe', live([QT_HEADER, QT_DELIM, '| 1 | a | b | 2026-01-01 | c1 | — |']), 'cells, expected 5'],
+      ['no delimiter row', live([QT_HEADER, qtRow(1)]), 'delimiter'],
+      ['a delimiter of another width', live([QT_HEADER, '|---|---|', qtRow(1)]), 'mismatch'],
+      ['another table before it', live([...OTHER, '', QT_HEADER, QT_DELIM, qtRow(1)]), 'another table stands before it'],
+      ['a parent heading that also holds the readable one', live([QT_HEADER, QT_DELIM, '| 1 | ragged |'], '## Quick Tasks Completed'), 'cells, expected 5'],
+      // Nothing but the header is left of the table. It is still the newest table's, so it is not passed over.
+      ['its header line only', live([QT_HEADER]), 'delimiter'],
+      // A row whose cells are the Quick Tasks columns can be a table that lost the blank line above it.
+      ['its header as a row of another table', live([...OTHER, QT_HEADER]), 'another table stands before it'],
+    ]) {
+      test(`with ${label}: the reset and the prune refuse for the same reason`, () => {
+        for (const eol of ['\n', '\r\n']) {
+          const state = doc(above, OLD, eol);
+          const reset = resetQuickTaskRows(state);
+          assert.equal(reset.ok, false, 'the older rows must not be cleared');
+          assert.ok(reset.reason.includes(why), reset.reason);
+          assert.ok(reset.reason.includes(`"${above[0].replace(/^#+ /, '')}"`), reset.reason);
+          assert.ok(reset.reason.includes('"Quick Tasks Completed (v1.0)"'), reset.reason);
+          assert.deepEqual(pruneQuickTaskRows(state, 0), reset);
+        }
+      });
+    }
+
+    for (const [label, above] of [
+      ['none', []],
+      ['a table of an unknown schema', live(OTHER)],
+      ['prose only', live(['none yet'])],
+      ['a ragged example in fenced code', live(['```', QT_HEADER, QT_DELIM, '| 1 | ragged |', '```'])],
+      ['a parent heading that only holds the readable section', live(OTHER, '## Quick Tasks Completed')],
+    ]) {
+      test(`${label}: the reset clears the readable table (control)`, () => {
+        const reset = resetQuickTaskRows(doc(above, OLD));
+        assert.equal(reset.ok, true, reset.reason);
+        assert.equal(reset.value.cleared, 2);
+        assert.equal(reset.value.content, doc(above, []));
+      });
+    }
+
+    test('a ragged table below the readable one does not refuse the reset (control)', () => {
+      const below = ['### Quick Tasks Completed (v0.9)', '', QT_HEADER, QT_DELIM, '| 1 | ragged |', ''].join('\n');
+      const reset = resetQuickTaskRows(doc([], OLD) + below);
+      assert.equal(reset.ok, true, reset.reason);
+      assert.equal(reset.value.content, doc([], []) + below);
+    });
   });
 
   test('empty input and non-string input both return a typed failure, never throw', () => {
