@@ -31,7 +31,8 @@ const isCount = (value: string): boolean => /^[0-9]{1,8}$/.test(value);
 /**
  * The phase number as the file names hold it, or '' when it is not usable. The WHOLE value is checked before any path
  * is built from it: it is digits, at most one uppercase letter (#4744) and dotted digit segments (#4568), each segment
- * of at most 8 digits, so no `..`, separator or empty segment reaches a path. The pad is a string pad of the integer
+ * of at most 8 digits, so no `..`, separator or empty segment reaches a path. The bound is for each segment, not for the
+ * joined name. The folder is only checked for presence: it comes from an init answer, and a parent may be a link. The pad is a string pad of the integer
  * part, as `normalizePhaseName` does it: arithmetic read `08` as octal and changed a run of leading zeros.
  */
 function paddedPhase(phaseDir: string, phaseNumber: string): string {
@@ -176,7 +177,8 @@ function headings(text: string): Heading[] {
   return out;
 }
 
-// Runs of space carry no information. Case and truncation stay strict: they are the shapes of a different finding.
+// Runs of space carry no information. Case and truncation stay strict: they are the shapes of a different finding. The
+// fixer is told to copy the title whole (#7064), so a title that it changed shows as a note, never as `fixed`.
 const sameTitle = (a: string | undefined, b: string | undefined): boolean =>
   String(a ?? '').replace(/\s+/g, ' ').trim() === String(b ?? '').replace(/\s+/g, ' ').trim();
 
@@ -583,6 +585,7 @@ function record(
     return;
   }
   // Read-modify-write without a lock: two writers can lose an update (stated in docs/features/code-review-pipeline.md).
+  // It is the shape of #3780, which #4681 closed with a lock elsewhere; this ledger has not taken that lock.
   platformWriteSync(files.ledger, render(new Date().toISOString()), { verbatim: true });
   say('Code review disposition recorded: ' + open + ' of ' + rows.length + ' finding(s) open' + notes + ' — ' + files.shown);
 }
