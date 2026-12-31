@@ -381,7 +381,6 @@
 | `cjs-command-router-adapter.cjs` | 清单支持的 CJS 命令族路由器的共享兼容性适配器 |
 | `clock.cjs` | 用于确定性锁测试的可注入时钟接缝（now/sleep） |
 | `clusters.cjs` | 运行时 surface 模块的技能集群定义（ADR-0011 阶段 2） |
-| `code-review-flags.cjs` | `/gsd-code-review` 的类型化标志解析器；导出 `parseCodeReviewFlags(argv)`（→ `{ fix, all, auto, depth, files }`）和 `resolveCodeReviewWorkflow(flags)`（→ `'code-review.md' \| 'code-review-fix.md'`）；`--fix`/`--all`/`--auto` 路由的规范分发接缝 |
 | `command-aliases.cjs` | 清单支持的族路由器的别名/子命令元数据 |
 | `command-arg-projection.cjs` | 跨命令族路由器共享的类型化标志和位置参数投影帮助器 |
 | `command-routing-hub.cjs` | 纯结果分发中心，集中了所有命令族路由器的模式决策（SDK vs CJS）、错误分类和无抛出契约（#3788） |

@@ -2149,8 +2149,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // merged first-party+installed-overlay roster this whole function already built above,
     // instead of a workflow re-deriving its own copy of `loadRegistry`/`mergeReviewerLanes` via
     // an inline `node -e` (a rename-only duplicate of the block starting at `mergedLanes =
-    // REVIEWER_LANES` above — `code-review-flags.cjs`'s own header states "this is the canonical
-    // flag-parsing surface — do not replicate inline bash parsing" for exactly this reason).
+    // REVIEWER_LANES` above).
     // Everything after `--` is a candidate flag; matched lane slugs print sorted and comma-joined.
     if (sub === 'explicit-from-argv') {
       const candidateArgs = new Set(parsedFlags['--']);
@@ -2230,9 +2229,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // `supportsReviewerLanes: true`. Wires `dispatchReviewerLanes` (src/reviewer-step-dispatch.cts)
     // to the SAME plan/invoke machinery `plan`/`invoke` above use, so a step opting in gets exact
     // parity with hand-driven `review-lane plan|invoke` rather than a second implementation.
-    // Canonical file paths travel on stdin, never argv (see gsd-core/workflows/code-review.md's
-    // "Files travel on stdin" note) — a 50+-file scope with long paths approaches the Windows
-    // execFileSync argv ceiling, and stdin has no such bound.
+    // Canonical file paths never travel on argv: a 50+-file scope with long paths approaches the
+    // Windows execFileSync argv ceiling. With `--run` they come from the run record and stdin is
+    // not read; without it they travel on stdin.
     //
     // Returns EARLY, like `sections`/`flags` above, rather than falling into the `plans` builder
     // below: that builder spawns one `effortFor` child process PER LANE IN THE ROSTER (chosen

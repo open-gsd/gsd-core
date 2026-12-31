@@ -8,7 +8,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { parseArguments } = require('../gsd-core/bin/lib/run-context.cjs');
-const { parseCodeReviewFlags } = require('../gsd-core/bin/lib/code-review-flags.cjs');
 
 const parse = (text, workflow = 'code-review') => parseArguments(workflow, text);
 const parsed = (text, workflow) => {
@@ -65,16 +64,18 @@ describe('#7878: the code-review grammar', () => {
     refused('2 3');
   });
 
-  test('the module parser and the grammar agree on the known flags (row 32)', () => {
-    const word = fc.constantFrom('--fix', '--all', '--auto', '--depth=quick', '--depth=deep', '--files=a.js', '--files=a.js,b.js');
-    fc.assert(fc.property(fc.uniqueArray(word, { maxLength: 7, selector: (w) => w.split('=')[0] }), fc.nat(7), (words, at) => {
-      const argv = [...words.slice(0, at), '2', ...words.slice(at)];
-      const module = parseCodeReviewFlags(argv);
-      const v = parsed(argv.join(' '));
-      assert.deepEqual(flagsOf(v), { fix: module.fix, all: module.all, auto: module.auto }, argv.join(' '));
-      assert.equal(v.depth || '', module.depth || '', argv.join(' '));
-      assert.equal(v.files || '', module.files || '', argv.join(' '));
-    }));
+  // #6235 / #6240: the command documents `--files <list>` and `--depth <level>` with a space.
+  test('the space form and the = form give one value, and a flag is never that value (#6235, #6240)', () => {
+    fc.assert(fc.property(
+      fc.stringMatching(/^[a-zA-Z0-9_./][a-zA-Z0-9_./,-]{0,20}$/),
+      fc.constantFrom('files', 'depth'),
+      (value, flag) => {
+        assert.deepEqual(parsed(`2 --${flag} ${value}`), parsed(`2 --${flag}=${value}`));
+        assert.equal(parsed(`2 --${flag} ${value}`)[flag], value);
+      },
+    ));
+    for (const text of ['2 --files --fix', '2 --depth --all']) assert.match(refused(text).message, /needs a value/, text);
+    assert.match(refused('2 --files=a --files b').message, /more than one time/);
   });
 });
 

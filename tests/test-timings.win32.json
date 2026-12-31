@@ -71,7 +71,6 @@
     "code-review-cicd.test.cjs": 17,
     "code-review-fix-pipeline-regression.process.test.cjs": 83050,
     "code-review-fix-report-7304.process.test.cjs": 35,
-    "code-review-flags.test.cjs": 819,
     "code-review-necessity.test.cjs": 14,
     "code-review-pass-history-6699.test.cjs": 29128,
     "code-review-pipeline-regression.test.cjs": 52026,

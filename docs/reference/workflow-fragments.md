@@ -71,7 +71,7 @@ into the `--discuss`/`--research`/`--validate` facts before evaluation) and
 | `state:has-prior-phases` | Applicable when prior phases (and their `VERIFICATION.md` files) exist. |
 | `flag:--auto` | Applicable when the workflow runs with `--auto`. |
 | `flag:--discuss` | Applicable when the workflow runs with `--discuss`. |
-| `flag:--fix` | Applicable when the workflow runs with `--fix` (`code-review.md`'s resolved fix decision — `--fix` itself, or `--all`/`--auto` implying it via `code-review-flags.cjs`). |
+| `flag:--fix` | Applicable when the workflow runs with `--fix` (`code-review.md`'s resolved fix decision — `--fix` itself, or `--all`/`--auto` implying it in the `code-review` grammar of `src/run-context.cts`). |
 | `flag:--forensic` | Applicable when the workflow runs with `--forensic`. |
 | `flag:--ingest` | Applicable when the workflow runs with `--ingest <path-or-glob>`. |
 | `flag:--prd` | Applicable when the workflow runs with `--prd <file>`. |
