@@ -85,7 +85,8 @@ const WORKSTREAM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 interface BatchFailure {
   ok: false;
   reason: string;
-  code?: 'invalid_batch_modes' | 'batch_corrupt' | 'batch_modes_conflict' | 'batch_scope_conflict' | 'batch_not_found' | 'batch_exists';
+  code?: 'invalid_batch_modes' | 'batch_corrupt' | 'batch_modes_conflict' | 'batch_scope_conflict' | 'batch_not_found' | 'batch_exists'
+    | 'lock_unavailable';
   /** The id of the batch that is there already (`batch_exists`). */
   batchId?: string;
   field?: string;
@@ -385,7 +386,7 @@ function allocateQuickIds(ctx: ProjectContext, count: number, options: { clock?:
     }, clock);
     return { ok: true, value: ids };
   } catch (err) {
-    return { ok: false, reason: thrownText(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -431,7 +432,7 @@ function readPlanningFile(ctx: ProjectContext, filePath: string, flag: string): 
   try {
     safePath = requireSafePath(typed, root, `quick-batch ${flag}`, PathAcceptance.AbsoluteInsideRoot);
   } catch (err) {
-    return { ok: false, reason: thrownText(err) };
+    return thrownFailure(err);
   }
   let stat: fs.Stats;
   try {
@@ -733,7 +734,7 @@ function createBatch(
       return { ok: true, value: { batchId, manifestPath, manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: thrownText(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -1152,7 +1153,7 @@ function completeQuickItem(
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: thrownText(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -1293,7 +1294,7 @@ function updateBatchItems(
       return { ok: true, value: { manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: thrownText(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -1317,6 +1318,12 @@ function shownValue(value: string): string {
 /** The text of a thrown error, which can quote a path or the content of a file. A path is not cut. */
 function thrownText(err: unknown): string {
   return printableArg(err instanceof Error ? err.message : String(err));
+}
+
+/** A thrown error as a failure. A lock that could not be taken keeps its typed reason (#7888). */
+function thrownFailure(err: unknown): BatchFailure {
+  const failure: BatchFailure = { ok: false, reason: thrownText(err) };
+  return err instanceof planningWorkspace.LockUnavailableError ? { ...failure, code: 'lock_unavailable' } : failure;
 }
 
 /**
@@ -1564,7 +1571,7 @@ function resumeBatch(
     return { ok: true, value: { eligible, transitions, manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: thrownText(err) };
+    return thrownFailure(err);
   }
 }
 
