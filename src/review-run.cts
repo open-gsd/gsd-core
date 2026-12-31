@@ -663,7 +663,6 @@ function overrideFiles(run: Run, messages: string[]): ScopeFile[] {
     process.stderr.write(messages.map((line) => `${line}\n`).join(''));
     error('--files override resolved to no reviewable file inside the repository; not falling back to phase scope.', ERROR_REASON.INVALID_ARGUMENT);
   }
-  messages.push(`File scope: ${found.length} files from --files override`);
   return found;
 }
 
