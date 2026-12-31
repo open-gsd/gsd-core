@@ -10,12 +10,14 @@
  * DELIBERATELY carried forward here — a later commit fixes them behind a
  * failing-first test.
  *
- * Two intentional deviations from the prototype (ADR-1671 open question 4):
- *   - `Duplicate` carries `count`, not `lines: number[]`.
- *   - `ContextIndex.predicates` entries carry `{id, klass, value}` with NO
- *     `line` field — a committed artifact with no line numbers cannot drift
- *     on a line shift. The live parse result (`Predicate`) still carries
- *     `line` and `section`.
+ * One intentional deviation from the prototype (ADR-1671 open question 4):
+ * the `duplicates` that `parsePredicates` returns carry `count` here, and
+ * `lines: number[]` in the prototype.
+ *
+ * `buildIndex` returns the same shape in both. `ContextIndex.predicates`
+ * entries carry `{id, klass, value}` with NO `line` field — a committed
+ * artifact with no line numbers cannot drift on a line shift. The live parse
+ * result (`Predicate`) still carries `line` and `section`.
  *
  * One addition beyond the prototype: `ParseResult.malformed` collects
  * backtick lines that look like a predicate declaration attempt (contains a
