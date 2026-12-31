@@ -17,7 +17,7 @@ Gather project statistics:
 
 ```bash
 : "${GSD_WS?}"
-STATS=$(gsd_run query stats.json ${GSD_WS:+--ws=${GSD_WS##* }})
+STATS=$(gsd_run query stats.json ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$STATS" == @file:* ]]; then STATS=$(cat "${STATS#@file:}"); fi
 ```
 
@@ -61,7 +61,7 @@ If no `.planning/` directory exists, inform the user to run `/gsd:new-project` f
 
 ```bash
 : "${GSD_WS?}"
-ANALYZE=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }})
+ANALYZE=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$ANALYZE" == @file:* ]]; then ANALYZE=$(cat "${ANALYZE#@file:}"); fi
 MVP_COUNT=$(echo "$ANALYZE" | jq '[.phases[] | select(.mode == "mvp")] | length')
 TOTAL_COUNT=$(echo "$ANALYZE" | jq '.phases | length')

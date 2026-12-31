@@ -2033,7 +2033,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   const PARSE_START_RE = /^GSD_WS=\$\(echo -E " \$GSD_ARGS "/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
-  const { FLAG_EXPANSION, unforwardedCalls: unforwardedIn } = require('./helpers/gsd-run-calls.cjs');
+  const { FLAG_EXPANSION, startsRun, unforwardedCalls: unforwardedIn } = require('./helpers/gsd-run-calls.cjs');
 
   // Project / workspace lifecycle workflows: no workstream exists yet, or the
   // workflow manages workspaces themselves. (update.md is root-scoped too but
@@ -2094,7 +2094,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     let seen = 0;
     for (const file of corpus) {
       const text = fs.readFileSync(file, 'utf-8');
-      if (!splitLines(text).some((l) => PARSE_START_RE.test(l))) continue;
+      if (!splitLines(text).some((l) => PARSE_START_RE.test(l)) && !startsRun(fences(text))) continue;
       seen += fences(text).flatMap((f) => f.lines).filter((l) => PHASE_WRITE_RE.test(l.text)).length;
       for (const msg of unforwardedCalls(text, PHASE_WRITE_RE)) failures.push(`${path.relative(REPO_ROOT, file)} ${msg}`);
     }
@@ -2131,6 +2131,32 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const noParse = splitLines(text).filter((l) => !l.startsWith('GSD_WS=')).join('\n');
     assert.notStrictEqual(noParse, text, 'mutation 2 must change the file');
     assert.ok(unforwardedCalls(noParse).length >= 4, 'every call in a fence with no GSD_WS assignment is reported');
+  });
+
+  // #7877: the workflows with a run pass `--run {run}` in place of the flag.
+  test('the parity check can fail in a workflow with a run: a call without --run and without the flag is reported', () => {
+    for (const name of ['add-backlog', 'add-phase', 'insert-phase', 'edit-phase', 'remove-phase', 'mvp-phase']) {
+      const text = fs.readFileSync(path.join(WORKFLOWS_DIR, `${name}.md`), 'utf-8');
+      const anyCall = /\bgsd_run (?:query|check) /;
+      assert.ok(fences(text).flatMap((f) => f.lines).some((l) => anyCall.test(l.text)), `${name} has a call after the start`);
+      assert.deepStrictEqual(unforwardedCalls(text, anyCall), [], name);
+      const noRun = text.replaceAll(' --run {run}', '');
+      assert.notStrictEqual(noRun, text, name);
+      assert.ok(unforwardedCalls(noRun, anyCall).length > 0, `${name}: a call without --run is reported`);
+      const noStart = text.replaceAll('gsd_run run start ', 'gsd_run run list ');
+      assert.ok(unforwardedCalls(noStart, anyCall).length > 0, `${name}: --run without a started run is not accepted`);
+    }
+  });
+
+  test('the parity check reads each command: a neighbour or a comment does not lend its --run', () => {
+    const start = "gsd_run run start add-phase --stdin <<'E'\n{arguments}\nE";
+    const reported = (call) => unforwardedCalls(`\`\`\`bash\n${start}\n\`\`\`\n\n\`\`\`bash\n${call}\n\`\`\`\n`, /\bgsd_run query /).length;
+    assert.strictEqual(reported('gsd_run query init.phase-op 0 --run {run}'), 0);
+    assert.strictEqual(reported('X=$(gsd_run query init.phase-op 0 --run {run}) || exit'), 0);
+    assert.strictEqual(reported('gsd_run query init.phase-op 0; gsd_run query init.phase-op 1 --run {run}'), 1);
+    assert.strictEqual(reported('gsd_run query init.phase-op 0 --run {run} && gsd_run query init.phase-op 1'), 1);
+    assert.strictEqual(reported('gsd_run query init.phase-op 0 # --run {run}'), 1);
+    assert.strictEqual(reported('X=$(gsd_run query init.phase-op 0) && echo --run {run}'), 1);
   });
 
   test('every workflow parses --ws with the byte-identical canonical line (no divergent copies)', () => {

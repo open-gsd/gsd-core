@@ -415,7 +415,7 @@ async function main() {
   let release;
 
   if (opts.stdin) {
-    release = JSON.parse(fs.readFileSync('/dev/stdin', 'utf8'));
+    release = JSON.parse(fs.readFileSync(0).toString('utf8'));
   } else {
     release = fetchRelease(opts);
   }

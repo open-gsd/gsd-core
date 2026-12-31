@@ -196,6 +196,8 @@ interface WebsearchOptions {
 interface ScaffoldOptions {
   phase?: string;
   name?: string;
+  /** `phase-dir` only: also write `.gitkeep` (#7877). */
+  gitkeep?: boolean;
 }
 
 interface CommitToSubrepoRepoResult {
@@ -4027,7 +4029,7 @@ function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions
       const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
         id: phase, slug: slug || '',
         directoryId: scaffoldConfig.phaseNaming === 'custom' && isCustomPhaseId(phase) ? phase : padded,
-      }], {...scaffoldConfig, roadmap}, false);
+      }], {...scaffoldConfig, roadmap}, options.gitkeep === true);
       output({ created: true, directory: toPosixPath(path.relative(cwd, dirPath)), path: dirPath }, raw, dirPath);
       return;
     }

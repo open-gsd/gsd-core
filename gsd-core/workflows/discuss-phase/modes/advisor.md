@@ -42,7 +42,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Resolve advisor model:
 ```bash
 : "${GSD_WS?}"
-ADVISOR_MODEL=$(gsd_run query resolve-model gsd-advisor-researcher --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+ADVISOR_MODEL=$(gsd_run query resolve-model gsd-advisor-researcher --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 ## Non-technical owner detection

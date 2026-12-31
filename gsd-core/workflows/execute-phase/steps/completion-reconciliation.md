@@ -39,12 +39,12 @@ SUMMARY_EXISTS=$(test -f "{phase_dir}/{plan_number}-{plan_padded}-SUMMARY.md" &&
 SUMMARY_IS_NEW=$(node -e 'const [f,t]=process.argv.slice(1);process.stdout.write(String(require("fs").statSync(f).mtimeMs>=Date.parse(t)))' "{phase_dir}/{plan_number}-{plan_padded}-SUMMARY.md" "${DISPATCH_TS}" 2>/dev/null) || SUMMARY_IS_NEW=false
 # A SUMMARY with `status: blocked` is no completion record; the CLI owns that rule. Read this plan's entry in `plans`
 # (an `@file:` answer names the file that holds the JSON).
-gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 # #5164: the plan's commits come from the evaluation-scope resolver — anchored on the SUBJECT,
 # zero-pad tolerant (#4003, #4619, #4748), reachable from THIS branch only (the former
 # any-branch lookup let a commit on another branch satisfy the probe); the 1-hour window stays.
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look": an empty COMMITS_FOUND is then NOT "no commits".
-COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "${EXPECTED_BRANCH}" --commits-only --committed-since "1 hour ago" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
+COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "${EXPECTED_BRANCH}" --commits-only --committed-since "1 hour ago" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
 COMMITS_FOUND=""
 if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMITS_FOUND=$(printf '%s' "$COMMITS_SCOPE" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const c=JSON.parse(s).commits;process.stdout.write(c.length?c[0].sha:'')}catch{}})"); fi
 COMMITS_SINCE_DISPATCH=$(git log "${EXPECTED_BRANCH}" --since="${DISPATCH_TS}" --oneline | head -1)

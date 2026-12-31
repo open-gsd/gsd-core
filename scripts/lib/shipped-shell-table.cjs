@@ -30,8 +30,8 @@ const EXTERNAL = Object.freeze({
   gsd_exec: plain,
   // POSIX and coreutils tools present on Linux, macOS and Git Bash
   ...rows([
-    'awk', 'basename', 'bash', 'cat', 'cksum', 'cmp', 'cp', 'cut', 'date', 'dirname', 'head', 'ls',
-    'mkdir', 'mktemp', 'mv', 'printenv', 'readlink', 'rm', 'rmdir', 'sed', 'sleep', 'sort', 'tail', 'touch',
+    'awk', 'basename', 'bash', 'cat', 'cmp', 'cp', 'cut', 'date', 'dirname', 'head', 'ls',
+    'mkdir', 'mktemp', 'mv', 'printenv', 'readlink', 'rm', 'rmdir', 'sed', 'sleep', 'sort', 'tail',
     'tr', 'uniq', 'wc', 'which', 'xargs',
   ]),
   grep: PERL_REGEXP,

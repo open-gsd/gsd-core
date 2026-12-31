@@ -617,7 +617,7 @@
 - REQ-CTX-08: 모든 훅은 자동으로 실패해야 하며 도구 실행을 차단해서는 안 됩니다.
 
 **아키텍처.** 두 부분으로 구성된 브리지 시스템.
-1. 상태표시줄이 `/tmp/claude-ctx-{session}.json`에 지표를 기록합니다.
+1. 상태표시줄이 `<context folder>/claude-ctx-{session}.json`에 지표를 기록합니다.
 2. 컨텍스트 모니터가 지표를 읽고 `additionalContext` 경고를 주입합니다.
 
 ---

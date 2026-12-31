@@ -377,32 +377,39 @@ process.stdout.write(JSON.stringify({
   });
 
   test('#6053: a read of a stamped setting that the installer does not recognize is a finding', (t) => {
-    const read = (args, fallback) => `X=$(gsd_run query config-get ${args} 2>/dev/null${fallback})`;
+    const read = (args, after = ' || exit') => `X=$(gsd_run query config-get ${args})${after}`;
     const ws = '${GSD_WS:+--ws=${GSD_WS##* }}';
+    const good = 'runtime --default claude --raw';
     const text = [
-      read(`runtime --default claude --raw ${ws}`, ' || echo "claude"'),
-      read('workflow.use_worktrees --raw', ' || echo "true"'),
-      read(`workflow.use_worktrees --raw ${ws}`, ''),
+      read(`runtime --default claude --raw ${ws}`),
+      read('workflow.use_worktrees --default true --raw'),
+      // No --default: the read shows the stored value.
+      read(`workflow.use_worktrees --raw ${ws}`),
       'Run `gsd_run query config-get workflow.use_worktrees`.',
-      read('runtime --raw --default claude', ' || echo "claude"'),
-      read('workflow.use_worktrees --raw --ws a', ' || echo "true"'),
-      // A continued line, a quoted key and an option before the key.
+      read('runtime --raw --default claude'),
+      read('workflow.use_worktrees --raw --default true --ws a'),
+      // A continued line: the installer matches one line, so it does not rewrite this one.
       'X=$(gsd_run query config-get \\',
-      '  runtime --default claude --raw 2>/dev/null || echo "claude")',
-      read('"runtime" --default claude --raw', ' || echo "claude"'),
-      read('--raw runtime', ' || echo "claude"'),
+      '  runtime --default claude --raw) || exit',
+      read('"runtime" --default claude --raw'),
+      read('--raw runtime'),
       // Each read by itself: a recognized one does not cover the next.
-      `${read('runtime --default claude --raw', ' || echo "claude"')}; ${read('runtime --raw', ' || echo "claude"')}`,
-      `${read('workflow.use_worktrees --raw', '')} || true`,
+      `${read(good)}; ${read('runtime --raw')}`,
+      read('workflow.use_worktrees --raw || echo true'),
+      // A redirect or a fallback after the read is not the form the installer rewrites.
+      read(`${good} 2>/dev/null || echo claude`, ''),
+      read('workflow.use_worktrees --default true --raw 2>/dev/null'),
       // No key: with two ways to read each pair, the check would never end.
-      read(`${'--a ${GSD_WS}} '.repeat(60)}x`, ''),
-      read('--raw ${GSD_WS} runtime', ' || echo "claude"'),
+      read(`${'--a ${GSD_WS}} '.repeat(60)}x`),
+      read('--raw ${GSD_WS} runtime'),
+      // An empty default: the read shows the stored value or nothing.
+      read(`workflow.use_worktrees --default "" --raw ${ws}`),
     ].join('\n');
     const result = run(t, installerInBothScopes('.claude', { 'gsd-core/workflows/x.md': text }));
     assert.equal(result.exitCode, 1, result.stderr);
     for (const scope of ['global', 'local']) {
       const lines = [...result.stderr.matchAll(new RegExp(`^claude/${scope} .*/x\\.md:(\\d+): unrecognized_setting_read`, 'gm'))];
-      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '7', '9', '10', '11', '14'], result.stderr);
+      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '7', '9', '10', '11', '12', '13', '14', '16'], result.stderr);
     }
   });
 

@@ -29,7 +29,7 @@ import { platformWriteSync, platformEnsureDir, retryRenameSync, entryTakenByAnot
 import stateMod = require('./state.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningRoot, setActiveWorkstream, getActiveWorkstream } = planningWorkspace;
+const { planningRoot, setActiveWorkstream, getActiveWorkstream, sessionPointerProblem, assertSessionPointerWritable } = planningWorkspace;
 import {
   toWorkstreamSlug,
   assertValidActiveWorkstreamName,
@@ -196,6 +196,9 @@ function cmdWorkstreamCreate(ctx: ProjectContext, name: string | null | undefine
     output({ created: false, error: 'already_exists', workstream: slug, path: toPosixPath(path.relative(cwd, wsDir)) }, raw, undefined);
     return;
   }
+
+  // #7975: create ends with the pointer write; refuse before the first write.
+  assertSessionPointerWritable(ctx);
 
   const isFlatMode = !fs.existsSync(wsRoot);
   let migration: MigrateResult | null = null;
@@ -412,9 +415,14 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
   }
   if (failure !== null) {
     try { fs.rmdirSync(archivePath); } catch { /* not empty, or already gone */ }
-    if (active === name) setActiveWorkstream(ctx, name!);
+    // #7975: a pointer that cannot be written is reported beside the failed archive.
+    const pointerProblem = active === name ? sessionPointerProblem(ctx) : null;
+    if (active === name && pointerProblem === null) setActiveWorkstream(ctx, name!);
     const err = moveFailure(failure, notReturned, toPosixPath(path.relative(cwd, archivePath)), fs.existsSync(archivePath) ? [toPosixPath(path.relative(cwd, archivePath))] : []);
-    output({ completed: false, error: 'archive_failed', message: err.message, workstream: name }, raw, undefined);
+    output({
+      completed: false, error: 'archive_failed', message: err.message, workstream: name,
+      ...(pointerProblem === null ? {} : { pointer_error: pointerProblem }),
+    }, raw, undefined);
     return;
   }
 

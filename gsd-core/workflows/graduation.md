@@ -24,11 +24,10 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
-GRADUATION_ENABLED=$(gsd_run query config-get features.graduation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
-GRADUATION_WINDOW=$(gsd_run query config-get features.graduation_window --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "5")
-GRADUATION_THRESHOLD=$(gsd_run query config-get features.graduation_threshold --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "3")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+GRADUATION_ENABLED=$(gsd_run query config-get features.graduation --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+GRADUATION_WINDOW=$(gsd_run query config-get features.graduation_window --default 5 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+GRADUATION_THRESHOLD=$(gsd_run query config-get features.graduation_threshold --default 3 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -47,7 +46,7 @@ Find LEARNINGS.md files from the last N completed phases (excluding the phase cu
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
 for f in "${PLANNING_ROOT}"/phases/*-LEARNINGS.md "${PLANNING_ROOT}"/phases/*/*-LEARNINGS.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done) | sort | tail -n "$GRADUATION_WINDOW"

@@ -641,7 +641,7 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     script('unread0.js', 'process.exit(0);');
     script('unread2.js', 'process.exit(2);');
     script('echo.js', `${read}process.stdout.write(JSON.stringify({decision:"block",reason:d})));`);
-    script('stdin-kind.js', 'const fs=require("fs");const file=fs.fstatSync(0).isFile();const content=JSON.parse(fs.readFileSync(0,"utf8")).tool_input.content.length;'
+    script('stdin-kind.js', 'const fs=require("fs");const file=fs.fstatSync(0).isFile();const content=JSON.parse(fs.readFileSync(0).toString("utf8")).tool_input.content.length;'
       + 'process.stdout.write(JSON.stringify({decision:"block",reason:JSON.stringify({file,content})}));');
     script('notes.js', 'process.stdout.write(JSON.stringify({systemMessage:"sys",hookSpecificOutput:{additionalContext:"ctx"}}));');
     script('json2err.js', 'process.stderr.write(JSON.stringify({decision:"block",reason:"why"}));process.exit(2);');

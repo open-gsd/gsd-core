@@ -245,8 +245,10 @@ const PROSE_RULES = [
 // In a repeated group, a `$` takes only what no other part of the group can (`$\w`, not `$\w+`): with
 // two ways to match a character, a line that fails at its end is tried 2^n times.
 // A path in quotes: the one command it may run is GSD's own for the path.
-const QUOTED_PATH = /"(?:[^"`$]|\$\{[^{}()`]*\}|\$\w|\$\(gsd_run query config-path(?: --raw)?(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\))*"/.source;
-const ASSIGNS_PATH = new RegExp(`^\\s*(?:export |local |readonly )?[A-Za-z_]\\w*=(?:${QUOTED_PATH}|[^\\s"'\`$();|&<>]+)\\s*$`);
+const PATH_CALL = /\$\(gsd_run query config-path(?: --raw)?(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\)/.source;
+const QUOTED_PATH = `"(?:[^"\`$]|\\$\\{[^{}()\`]*\\}|\\$\\w|${PATH_CALL})*"`;
+// The assignment may stop the block when the path command fails; no other handler is allowed.
+const ASSIGNS_PATH = new RegExp(`^\\s*(?:export |local |readonly )?[A-Za-z_]\\w*=(?:${QUOTED_PATH}|${PATH_CALL}|[^\\s"'\`$();|&<>]+)(?:\\s*\\|\\|\\s*exit)?\\s*$`);
 const TESTS_PATH = new RegExp(`^\\s*(?:if )?\\[\\[? -[znf] ${QUOTED_PATH}\\s*\\]\\]?(?:; then)?\\s*$`);
 // A variable that a command of the block prints the content of, or reads as its input.
 const READ_VARIABLE = /(?<=\b(?:cat|head|tail|jq|grep|sed|awk|less|more)\b[^\n|;&]{0,120}|<\s*"?)\$\{?(\w+)/g;

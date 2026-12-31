@@ -44,6 +44,8 @@ import { evaluateSchemaDriftGate } from './gate-schema-drift.cjs';
 import { evaluateCodebaseDriftGate } from './gate-codebase-drift.cjs';
 import type { ProjectContext } from './gate-codebase-drift.cjs';
 import { evaluateContextDriftGate } from './gate-context-drift.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: gate-phase-not-started.cjs is an export= CommonJS module
+import phaseNotStarted = require('./gate-phase-not-started.cjs');
 import { evaluateProhibitionEnforcementGate } from './gate-prohibition-enforcement.cjs';
 
 type ErrorReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
@@ -148,8 +150,14 @@ function cmdProhibitionEnforcement(ctx: ProjectContext, args: string[], raw: boo
   emitGateResult(evaluateProhibitionEnforcementGate({ ctx, args: args.slice(2) }), raw);
 }
 
+function cmdPhaseNotStarted(ctx: ProjectContext, args: string[], raw: boolean, runValues: RouteCheckCommandOptions['runValues']): void {
+  emitGateResult(phaseNotStarted.evaluatePhaseNotStarted({ ctx: ctx, args: args.slice(2), runValues }), raw);
+}
+
 interface RouteCheckCommandOptions {
   args: string[];
+  /** The stored values of the run that `--run` names (#7877). */
+  runValues?: Readonly<Record<string, unknown>> | null;
   raw: boolean;
   /** The environment the gates' flags are read from; the process environment when absent. */
   env?: NodeJS.ProcessEnv;
@@ -167,7 +175,7 @@ const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
  */
 const QUICK_FLAG_VERB = 'evaluation-scope';
 
-function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckCommandOptions): void {
+function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
   // directly runnable as `gsd_run check ui.plan-gate` — the dot is normalized to
@@ -180,6 +188,9 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
     error(`check ${JSON.stringify(subcommand)} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
   }
   switch (subcommand) {
+    case 'phase-not-started':
+      cmdPhaseNotStarted(ctx, args, raw, runValues);
+      return;
     case 'auto-mode':
       cmdAutoMode(ctx, args, raw);
       return;
@@ -265,7 +276,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

@@ -10,7 +10,7 @@ Cross-phase audit of all UAT and verification files. Finds every outstanding ite
 Run the CLI audit:
 
 ```bash
-AUDIT=$(gsd_run query audit-uat --raw)
+AUDIT=$(gsd_run query audit-uat --raw) || exit
 ```
 
 If the command fails, show its error and stop: this check reports nothing.

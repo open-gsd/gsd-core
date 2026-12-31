@@ -104,7 +104,7 @@ For each **auto-fixable** finding (up to `--max`, ordered by severity desc):
 
 ```bash
 : "${GSD_WS?}"
-EXECUTOR_MODEL=$(gsd_run query resolve-model gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+EXECUTOR_MODEL=$(gsd_run query resolve-model gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 <!-- #2517 model-omit-on-inherit -->
@@ -127,14 +127,14 @@ Agent(
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no test ran" >&2; exit 1; }
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no test ran" >&2; exit 1; }
 : "${GSD_WS?}"
-AUDIT_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+AUDIT_TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ -z "$AUDIT_TEST_CMD" ]; then
   if [ -f "Makefile" ] && grep -q "^test:" Makefile; then
     AUDIT_TEST_CMD="make test"
   elif [ -f "Justfile" ] || [ -f "justfile" ]; then
     AUDIT_TEST_CMD="just test"
   elif [ -f "package.json" ]; then
-    AUDIT_TEST_CMD=$(gsd_run query resolve-package-manager test --cwd . 2>/dev/null || echo "npm test")
+    AUDIT_TEST_CMD=$(gsd_run query resolve-package-manager test --cwd .) || exit
     [ -n "$AUDIT_TEST_CMD" ] || AUDIT_TEST_CMD="npm test"
   elif [ -f "Cargo.toml" ]; then
     AUDIT_TEST_CMD="cargo test"
@@ -148,16 +148,17 @@ if [ -z "$AUDIT_TEST_CMD" ]; then
 fi
 # #1857: normalize to one-shot (defeat vitest/jest watch mode) + bound with a
 # timeout so a watch-mode runner cannot hang the audit gate indefinitely.
-AUDIT_TEST_CMD=$(gsd_run query normalize-test-command "$AUDIT_TEST_CMD" --cwd . 2>/dev/null || echo "$AUDIT_TEST_CMD")
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "600")
-gsd_exec run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$AUDIT_TEST_CMD" 2>&1 | tail -20
-AUDIT_TEST_EXIT=${PIPESTATUS[0]}
+AUDIT_TEST_CMD=$(gsd_run query normalize-test-command "$AUDIT_TEST_CMD" --cwd .) || exit
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+AUDIT_TEST_EXIT=0
+AUDIT_TEST_OUTPUT=$(gsd_exec run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$AUDIT_TEST_CMD" 2>&1) || AUDIT_TEST_EXIT=$?
+printf '%s\n' "$AUDIT_TEST_OUTPUT" | tail -20
 if [ "$AUDIT_TEST_EXIT" -eq 124 ]; then
   echo "✗ Audit test gate timed out after ${TEST_GATE_TIMEOUT}s — likely stuck in watch/dev mode (e.g. vitest without 'run'). Run tests one-shot (e.g. 'vitest run') or raise workflow.test_gate_timeout."
 fi
 ```
 
-**If the test block prints `is not defined here`:** no test ran. Do not revert and do not commit. Stop the pipeline and report the error.
+**If the test block stops before the test command runs** (a GSD call failed, or it prints `is not defined here`): no test ran. Do not revert and do not commit. Stop the pipeline and report the error.
 
 **c. If tests pass** — commit atomically:
 ```bash

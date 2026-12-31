@@ -726,13 +726,13 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
     assert.strictEqual(fs.existsSync(missing), false);
   });
 
-  test('a failing gsd_run is reported and the file is left alone', posixOnly, (t) => {
+  test('a failing gsd_run is reported, stops the fence with its status, and the file is left alone', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
     const before = fs.readFileSync(validationPath, 'utf-8');
 
-    const res = runComplianceBlock(projectDir, phaseDir, { gsdRun: 'return 1' });
+    const res = runComplianceBlock(projectDir, phaseDir, { gsdRun: 'return 7', exitCode: 7 });
 
-    assert.match(res.stderr, NOT_FALSE);
+    assert.match(res.stderr, /ERROR: .*01-VALIDATION\.md was not updated/);
     assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), before);
   });
 
@@ -741,9 +741,10 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
     const broken = '---\nnyquist_compliant: true\nfoo: [unclosed\n---\n';
     fs.writeFileSync(validationPath, broken);
 
-    const res = runComplianceBlock(projectDir, phaseDir);
+    // The set answers 0 and writes nothing; the read-back fails, so the mark cannot be confirmed.
+    const res = runComplianceBlock(projectDir, phaseDir, { exitCode: 1 });
 
-    assert.match(res.stderr, NOT_FALSE);
+    assert.match(res.stderr, /ERROR: cannot read .*01-VALIDATION\.md/);
     assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), broken);
   });
 });
