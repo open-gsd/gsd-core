@@ -570,7 +570,7 @@ function cmdPhaseMvpMode(ctx: ProjectContext, phaseNum: string | undefined, cliF
  * the project-wide `workflow.tdd_mode` config default. Mirrors
  * `cmdPhaseMvpMode`'s precedence-cascade shape immediately above.
  */
-function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined, cliFlagPresent: boolean, raw: boolean): void {
+function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined, cliFlagPresent: boolean, raw: boolean, runTdd = false): void {
   requireProjectContext(ctx, 'cmdPhaseTddApplicable');
   const cwd = ctx.projectRoot;
   if (!planPath) {
@@ -588,7 +588,8 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined
   const planType = doc.type;
   const taskTddAttribute = doc.tasks.some((t) => t.tdd === 'true');
   const config = loadConfig(ctx);
-  const configTddMode = Boolean(config.tdd_mode);
+  // #7879: `--tdd` of the run counts as the configured mode.
+  const configTddMode = runTdd || Boolean(config.tdd_mode);
 
   let applicable = false;
   let source = 'none';

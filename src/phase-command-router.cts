@@ -39,7 +39,7 @@ const { ERROR_REASON } = io;
 
 interface PhaseHandlers {
   cmdPhaseMvpMode: (ctx: unknown, phaseNum: string | undefined, cliFlag: boolean, raw: boolean) => void;
-  cmdPhaseTddApplicable: (ctx: unknown, planPath: string | undefined, cliFlag: boolean, raw: boolean) => void;
+  cmdPhaseTddApplicable: (ctx: unknown, planPath: string | undefined, cliFlag: boolean, raw: boolean, runTdd?: boolean) => void;
   cmdPhaseNextDecimal: (ctx: unknown, arg: string | undefined, raw: boolean) => void;
   cmdPhaseAdd: (ctx: unknown, desc: string, raw: boolean, customId: string | null) => void;
   cmdPhaseAddBatch: (ctx: unknown, descriptions: string[], raw: boolean) => void;
@@ -67,11 +67,13 @@ interface RoutePhaseCommandOptions {
   ctx?: unknown;
   /** When the command started, in ms since the epoch (#7521). */
   commandStartedAt?: number;
+  /** `run` is set when the command took `--run` (#7877). */
+  workstreamContext?: { run?: { record: { values: Record<string, unknown> } } } | null;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routePhaseCommand({ phase, args, cwd, raw, error, ctx, commandStartedAt }: RoutePhaseCommandOptions): void {
+function routePhaseCommand({ phase, args, cwd, raw, error, ctx, commandStartedAt, workstreamContext }: RoutePhaseCommandOptions): void {
   // ── Unsupported subcommands ─────────────────────────────────────────────────
   // Resolved before dispatch so the error message stays deterministic.
   const UNSUPPORTED: Record<string, string> = {
@@ -112,7 +114,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx, commandStartedAt
   // with its own typed JSON result, not routed through the SDK query layer.
   if (subcommand === 'tdd-applicable') {
     const { flags, words } = readVerbArgs(args, 'phase.tdd-applicable', error);
-    phase.cmdPhaseTddApplicable(ctx, words[0], flags['cli-flag'] === true, raw);
+    phase.cmdPhaseTddApplicable(ctx, words[0], flags['cli-flag'] === true, raw, workstreamContext?.run?.record.values['tdd'] === true);
     return;
   }
 

@@ -30,6 +30,9 @@ import loopResolver = require('./loop-resolver.cjs');
 import predicateEvaluator = require('./gate-predicate-evaluator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: roadmap-parser.cjs is an export= CommonJS module
 import roadmapParser = require('./roadmap-parser.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: config.cjs is an export= CommonJS module
+import config = require('./config.cjs');
+import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
 import { gateVerdict, gateUnreadable } from './gate-verdict.cjs';
@@ -584,7 +587,7 @@ function hookGate(ctx: ProjectContext, id: string, point: string, cap: string): 
   if (!run.ok) return run;
   let gates: ReturnType<typeof loopResolver.resolveActiveHooksForPoint>['activeHooks'];
   try {
-    gates = loopResolver.resolveActiveHooksForPoint(ctx, point).activeHooks
+    gates = loopResolver.resolveActiveHooksForPoint(ctx, point, { tdd: run.value.values['tdd'] === true }).activeHooks
       .filter((hook) => hook.kind === 'gate' && hook.capId === cap);
   } catch (error) {
     return fail(ERROR_REASON.INVALID_ARGUMENT, messageOf(error));
@@ -665,7 +668,54 @@ function priorVerifications(ctx: ProjectContext, id: string): Result<{ verificat
   }
 }
 
+// ─── The start of a run ──────────────────────────────────────────────────────
+
+/** A row of a `.continue-here` table with a `blocking` cell. */
+const isBlockingRow = (line: string): boolean => line.trimStart().startsWith('|') && line.split('|').some((cell) => cell.trim() === 'blocking');
+
+/**
+ * What `init execute-phase --run` adds: the values that the workflow read in shell. A run without `--auto` also ends an
+ * auto chain that an earlier session left behind; `auto_advance` is the user's own setting and stays. `--tdd` is a
+ * value of the run and changes no config.
+ */
+function startFacts(
+  ctx: ProjectContext,
+  values: Readonly<Record<string, unknown>>,
+  phaseDir: string | null,
+): Result<Record<string, unknown>> {
+  const submodules = submodulePaths(ctx);
+  if (!submodules.ok) return submodules;
+  const antiPatterns: string[] = [];
+  let hooks: unknown[];
+  try {
+    hooks = loopResolver.resolveActiveHooksForPoint(ctx, 'execute:post', { tdd: values['tdd'] === true }).activeHooks;
+    if (phaseDir !== null) {
+      for (const name of namesIn(phaseDir).filter((n) => /^\.continue-here.*\.md$/.test(n))) {
+        const file = path.join(phaseDir, name);
+        if (splitLines(fs.readFileSync(file, 'utf-8')).some(isBlockingRow)) antiPatterns.push(file.replace(/\\/g, '/'));
+      }
+    }
+  } catch (error) {
+    return fail(ERROR_REASON.INVALID_ARGUMENT, `the start of the run could not be read: ${messageOf(error)}`);
+  }
+  const chain = setting(ctx, 'workflow._auto_chain_active');
+  if (values['auto'] !== true && (chain === true || chain === 'true')) config.setConfigValue(ctx, 'workflow._auto_chain_active', false);
+  const worktrees = setting(ctx, 'workflow.use_worktrees');
+  const runtime = setting(ctx, 'runtime');
+  return good({
+    runtime: typeof runtime === 'string' && runtime !== '' ? runtime : 'claude',
+    use_worktrees: !(worktrees === false || worktrees === 'false'),
+    stall_detect_interval_minutes: numberSetting(ctx, 'executor.stall_detect_interval_minutes', 5),
+    stall_threshold_minutes: numberSetting(ctx, 'executor.stall_threshold_minutes', 10),
+    submodule_paths: submodules.value,
+    context_window: numberSetting(ctx, 'context_window', 200000),
+    execute_post_hooks: hooks,
+    blocking_anti_pattern_files: antiPatterns,
+  });
+}
+
 export = {
+  startFacts,
   recordDispatch,
   waveState,
   setTestFiles,
