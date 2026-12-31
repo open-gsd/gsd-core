@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 327 | 326 | 326 | 1 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 328 | 327 | 327 | 1 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -260,7 +260,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `milestone.release-tags` | [CLI-TOOLS.md#milestone-commands](../CLI-TOOLS.md#milestone-commands) | Reference | 2/2 | — |
 | `normalize-test-command` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | n/a | — |
 | `package-legitimacy.check` | [CLI-TOOLS.md#package-legitimacy](../CLI-TOOLS.md#package-legitimacy) | Reference | 1/1 | — |
-| `phase-plan-index` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
+| `phase-plan-index` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 2/2 | — |
 | `phase.add` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
 | `phase.add-batch` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
 | `phase.complete` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
@@ -344,7 +344,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `run.set` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 3/3 | — |
 | `run.start` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
 | `run.test-files` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
-| `run.wave` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 3/3 | — |
+| `run.wave` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 4/4 | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |
 | `scaffold` | [CLI-TOOLS.md#scaffold-commands](../CLI-TOOLS.md#scaffold-commands) | Reference | 3/3 | — |
 | `scan-sessions` | [CLI-TOOLS.md#session-profiling](../CLI-TOOLS.md#session-profiling) | Reference | 3/3 | — |
@@ -388,6 +388,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `template.select` | [CLI-TOOLS.md#template-commands](../CLI-TOOLS.md#template-commands) | Reference | n/a | — |
 | `todo.complete` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 1/1 | — |
 | `todo.match-phase` | [CLI-TOOLS.md#todo-match-phase-phase](../CLI-TOOLS.md#todo-match-phase-phase) | Reference | n/a | — |
+| `todos.close-phase` | [CLI-TOOLS.md#todos-close-phase---phase-n](../CLI-TOOLS.md#todos-close-phase---phase-n) | Reference | 1/1 | — |
 | `uat.classify-coverage` | [COMMANDS.md#summary-coverage-block](../COMMANDS.md#summary-coverage-block) | Reference | 2/2 | — |
 | `uat.complete-session` | [CLI-TOOLS.md#uat-complete-session-uat-file---message-text](../CLI-TOOLS.md#uat-complete-session-uat-file---message-text) | Reference | 1/1 | — |
 | `uat.render-checkpoint` | [CLI-TOOLS.md#uat-render-checkpoint---file-path](../CLI-TOOLS.md#uat-render-checkpoint---file-path) | Reference | 1/1 | — |

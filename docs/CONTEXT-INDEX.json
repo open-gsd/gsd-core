@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 349,
+  "count": 351,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -21,7 +21,7 @@
     "RELEASE-NOTES": 31,
     "RULESET": 62,
     "RUN_CONTEXT": 4,
-    "SEAM": 64,
+    "SEAM": 66,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -1357,6 +1357,16 @@
       "id": "SEAM.evaluation-scope.owns",
       "klass": "SEAM",
       "value": "resolveEvaluationScope(projectDir, unit, options) (src/gate-evaluation-scope.cts) is the single owner of which commits and files a gate or workflow step evaluates (ADR-5057 §4, #5164)"
+    },
+    {
+      "id": "SEAM.execute-run.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/execute-run-gates.process.test.cjs"
+    },
+    {
+      "id": "SEAM.execute-run.owns",
+      "klass": "SEAM",
+      "value": "dispatch and wave state, completion, progress, resume and dispatch gates of an execute-phase run (src/execute-run.cts)"
     },
     {
       "id": "SEAM.gate-evidence.enforced-by",

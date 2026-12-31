@@ -480,6 +480,9 @@ node gsd-tools.cjs phase uat-passed <phase> [--require-verification]
 # Index plans with waves and status (the output is always JSON; --json is accepted and changes nothing)
 node gsd-tools.cjs phase-plan-index <phase> [--json]
 
+# One line for each plan without a SUMMARY, then the end mark
+node gsd-tools.cjs phase-plan-index <phase> --incomplete
+
 # List phases with filtering
 node gsd-tools.cjs phases list [--type planned|executed|all] [--phase N] [--include-archived]
 
@@ -2193,8 +2196,6 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
 | `check prior-verifications` | `verifications`, the verification reports of every phase but the current one |
 
-`todos close-phase --phase <n>` moves each pending todo with that `resolves_phase` to the completed folder and commits the move, unless `commit_docs` is off. It prints `closed`, the file names.
-
 `phase-plan-index <phase> --incomplete` prints one JSON object on a line for each plan without a SUMMARY, then `END OF INCOMPLETE PLANS`. When the phase cannot be read, the command fails and prints no end mark.
 
 `state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It fails for a phase that has no folder and no entry in `ROADMAP.md`.
@@ -2552,6 +2553,10 @@ The depth is the longest dependency path counted in documents, measured on the g
 An entry of `depends_on` is copied from the classifier's `cross_refs` as written, so it is resolved against the directory of the document that lists it (`0002-b.md` and `../prd/x.md` from `/proj/docs/adr/0001-a.md`), and only if that names no classified document is it read as written, then as a project-root path: the project root is the nearest ancestor of the absolute `--dir` that holds a `.planning` directory, so the command gives the same result from the project root, a subdirectory, the project's parent, `/` or with `--cwd` (a relative `--dir` resolves against the `--project-dir` value when given, else `--cwd`, else the invoking directory); a `--dir` with no `.planning` ancestor uses the dispatcher-resolved project root when that holds a `.planning`, and when neither names a project, the run is refused on stderr (exit 1, no stdout) naming the missing project root, rather than reporting an empty cycle list, whenever a classification with an absolute `source_path` lists a `depends_on` entry that matches no classified document without the root (a dangling entry included; a case-only match counts as a match on a case-insensitive filesystem); `docs/adr/0002-b.md` or `/docs/adr/0002-b.md` is joined to that root, so absolute `source_path` values (which the `/gsd-ingest-docs` pipeline writes) match project-root entries; a leading-slash entry also matches a relative `source_path` with the slash removed, and an entry that climbs above the project root (`/../a.md`) names nothing as a project-root path (read as written it is a filesystem-absolute path, so it matches only an absolute `source_path` spelled that way). An entry is also tried percent-decoded (`my%20doc.md` names `my doc.md`; a malformed escape keeps the raw text). A path that differs only in letter case names the classified document only when no exact match exists and the filesystem holding `--dir` is case-insensitive (probed by an `lstat` of a classification file under the other letter case, when that name is not already a directory entry; a symbolic link, or a hardlink listed under that name, is never taken as proof); on a case-sensitive filesystem such paths are distinct documents. `source_path` may be relative or absolute.
 
 The check is lenient about its input: a classification with no `depends_on`, or one that is not a list, has no edges; a blank or non-string entry, and a path that is not a classified `source_path`, are dropped (except that, with no project root, a dangling entry listed by a classification with an absolute `source_path` exits 1 as above); `./a.md` and `a.md` name the same document, `\` and `/` are the same separator, and a `?query` or `#fragment` is ignored (`specs/a.md?plain=1` names `specs/a.md`). A classification file must be a regular file (a symbolic link is refused; the file is opened with `O_NOFOLLOW`, and where that flag does not exist, as on Windows, an `lstat` before the open and a device/inode check against the opened descriptor refuse a link and a swapped file) of at most 1 MiB, `--dir` may hold at most 5000 `*.json` files, and the files together may hold at most 16 MiB (16777216 bytes; a directory of more is refused, naming the limit, before the cycle search runs). A missing `--dir` flag, an unreadable directory, a refused file or a file that is not valid JSON is refused on stderr with exit 1 and nothing on stdout.
+
+### `todos close-phase --phase <n>`
+
+The command moves each pending todo with that `resolves_phase` to the completed folder. It commits the move, unless `commit_docs` is off. It prints `closed`, the file names.
 
 ### `todo match-phase <phase>`
 
