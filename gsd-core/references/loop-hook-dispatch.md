@@ -204,6 +204,8 @@ For the annotated (`--context quick`) render:
 - What a gate gets depends on the form of its `check`:
   - A `query` gate gets those two flags. No core check answers a gate for a quick task in this
     version: given the flags, each exits non-zero, so the gate follows its `onError`.
+  - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its
+    prompt. It is always advisory.
   - A `predicate` gate gets neither the phase flags nor the quick ones. Run
     `gsd_exec check predicate` with the gate's JSON as the one value of `--predicate`, and `--raw`,
     nothing else. Nothing tells it which task it runs for
@@ -224,8 +226,6 @@ command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined he
 GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$? # gsd-scan-ignore: #7976 -- a quick task has no phase, so no phase flag
 printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
 ```
-  - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its
-    prompt. It is always advisory.
 - A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call. The JSON is the
   whole `args` string and replaces `${GSD_WS}`: `task_dir` already points into the workstream. An
   agent step gets the object as a `<quick_context>` block at the start of its prompt. Contributions go into their
