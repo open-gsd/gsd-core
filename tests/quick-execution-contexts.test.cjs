@@ -377,9 +377,14 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
     const root = path.join(odd, '.planning', 'quick');
     fs.mkdirSync(path.join(root, `${QUICK_ID}-${ODD}`), { recursive: true });
     const mode = fs.statSync(root).mode;
-    t.after(() => fs.chmodSync(root, mode));
     fs.chmodSync(root, 0o400);
-    for (const argv of [RENDER, VERB]) assert.equal(escapedIn(odd, argv, 'quick_task_unreadable').code, 'EACCES', argv[0]);
+    // Restore here, not in t.after: those hooks run in the order of registration, so the removal of the
+    // project by oddProject would run first and fail on this folder.
+    try {
+      for (const argv of [RENDER, VERB]) assert.equal(escapedIn(odd, argv, 'quick_task_unreadable').code, 'EACCES', argv[0]);
+    } finally {
+      fs.chmodSync(root, mode);
+    }
   });
 
   test('a task folder name with a line break and ESC is shown escaped in each message with its path (#7976)', { skip: oddName }, (t) => {
