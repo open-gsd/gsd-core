@@ -16,7 +16,7 @@ const { STATE, makeProject, writeConfig, gitIn, ok, refused, startRun, snapshot 
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { commitPlanFiles } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+const { commitAllChanges, commitPlanFiles } = require('../gsd-core/bin/lib/git-base-branch.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
@@ -306,6 +306,11 @@ describe('#7888: check dispatch-gate', () => {
     fs.writeFileSync(path.join(ignored.root, '.git', 'info', 'exclude'), '*-PLAN.md\n');
     pending(ignored);
     assertMode(ignored, gate(ignored, paths), 'none');
+
+    // A commit path is the name of one file, not a pattern that takes the pending files.
+    const pattern = gateFixture(t);
+    pending(pattern);
+    assertMode(pattern, gate(pattern, ['--commit-paths', '*']), 'harness-worktree');
   });
 });
 
@@ -505,6 +510,51 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     assert.equal(out.ok, true, JSON.stringify(out));
     assert.ok(reads.length > 0);
     for (const args of reads) assert.ok(args.includes('--no-show-signature'), args.join(' '));
+  });
+
+  // git reads these as a pattern, as the whole tree or as an option of a path. None of them names a file here.
+  test('a plan name that is no file is not in a commit', (t) => {
+    const project = gateFixture(t);
+    commitPlanFile(project);
+    const unheld = gateFixture(t, { runtime: 'claude', commit_docs: false });
+    commitPlanFile(unheld);
+    for (const name of [':/', '*', ':!README.md', ':(top)README.md', '.planning']) {
+      refused(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', name], 'plan_commit_failed');
+      assert.equal(ok(unheld, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', name]).plan_in_commit, false, name);
+    }
+  });
+
+  const noColon = process.platform === 'win32' && 'a Windows file name cannot hold a colon';
+
+  test('a file whose name git reads as a pattern is committed by that name only', { skip: noColon }, (t) => {
+    const project = gateFixture(t);
+    writeFile(project, 'zz');
+    writeFile(project, ':(top)zz');
+    const out = ok(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', ':(top)zz']);
+    assert.deepEqual([out.committed, out.plan_in_commit], [true, true]);
+    assert.deepEqual(committed(project), [':(top)zz']);
+  });
+
+  test('the commit of every change reads the planning folder by its name, not as a pattern', (t) => {
+    const project = gateFixture(t);
+    writeFile(project, 'work.txt');
+    const out = commitAllChanges(resolveProjectContext(project.root), 'feat: work', { commitDocs: false, planningPath: '*' });
+    assert.equal(out.ok && out.value.committed, true, JSON.stringify(out));
+  });
+
+  test('a tracked plan in an ignored folder: unchanged it is in a commit, changed or staged it is left out', (t) => {
+    const project = gateFixture(t);
+    const before = headOf(project);
+    commitPlanFile(project);
+    fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/\n');
+    const head = headOf(project);
+    const unchanged = commitPlan(project);
+    assert.deepEqual([unchanged.committed, unchanged.plan_parent, unchanged.plan_in_commit], [false, before, true]);
+    fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
+    notHeld(project);
+    gitIn(project, ['add', '-f', PLAN]);
+    notHeld(project);
+    assert.equal(headOf(project), head);
   });
 
   test('any other failure of git add stays a refusal', (t) => {
