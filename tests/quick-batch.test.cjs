@@ -2183,6 +2183,16 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(fs.existsSync(path.join(folder, 'BATCH.json')), true);
   });
 
+  test('run start refuses a task list beside --resume, as it does beside --file', (t) => {
+    const project = makeProject(t);
+    for (const flag of ['--file .planning/tasks.md', '--resume 261231-abc']) {
+      const result = cli(project, ['run', 'start', 'quick-batch', '--stdin'], { input: `${flag}\n- one\n- two\n` });
+      const error = JSON.parse(result.stderr.trim().split('\n').pop());
+      assert.equal(error.reason, 'flag_conflict', result.output);
+    }
+    assert.equal(fs.existsSync(path.join(project.planning, 'runs')), false);
+  });
+
   /** The one `query commit` block of a shipped workflow file, with `fill` put in. */
   function commitBlock(file, fill) {
     const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', ...file), 'utf-8'));
