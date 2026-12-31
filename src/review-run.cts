@@ -456,14 +456,20 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   }
 
   const home = process.env['HOME'] ?? '';
-  const wanted = files
-    .map((name) => (home !== '' && name.startsWith('~/') ? `${toPosix(home)}${name.slice(1)}` : name))
-    // A name with a line break or a NUL cannot be one line of a file list.
-    .filter((name) => !/[\r\n\0]/.test(name) && !isPlanningArtifact(name));
+  const named = files.map((name) => (home !== '' && name.startsWith('~/') ? `${toPosix(home)}${name.slice(1)}` : name));
+  // A name with a line break or a NUL cannot be one line of a file list.
+  const unlisted = (name: string): boolean => /[\r\n\0]/.test(name);
+  messages.push(...named.filter(unlisted).map((name) => `Warning: File name with a line break or NUL, skipping: ${JSON.stringify(name)}`));
+  const wanted = named.filter((name) => !unlisted(name) && !isPlanningArtifact(name));
   const gone = wanted.filter((name) => !isFile(path.resolve(run.ctx.projectRoot, name)));
   if (gone.length) messages.push(`Filtered ${gone.length} deleted files from review scope:`, ...gone.map((name) => `  - ${name}`));
   files = [...new Set(wanted.filter((name) => !gone.includes(name)))].sort();
   messages.push(`File scope: ${files.length} files from ${source}`);
+  // #2352: a SUMMARY may name a file outside the repository. It stays in the scope, and the user is told.
+  const root = realExisting(run.ctx.worktreeRoot || run.ctx.projectRoot);
+  messages.push(...files
+    .filter((name) => !isInsideRepository(realExisting(path.resolve(run.ctx.projectRoot, name)), root))
+    .map((name) => `File outside the repository is in the scope: ${name}`));
   if (files.length > LARGE_SCOPE) {
     messages.push(`Warning: ${files.length} files is a large review scope.`, 'Consider using --files to narrow scope, or --depth=quick for a faster pass.');
   }
