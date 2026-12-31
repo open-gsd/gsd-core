@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeEol, splitLines } from './text-lines.cjs';
-import { execTool, resolveGsdToolsPath, execGit, GIT_LOCATION_ENV_VARS,platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
+import { execTool, resolveGsdToolsPath, execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';

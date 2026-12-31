@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execTool, platformWriteSync, resolveGsdToolsPath } from './shell-command-projection.cjs';
+import { runtimeCommand } from './runtime-slash.cjs';
 
 type Severity = 'critical' | 'warning' | 'info';
 type Disposition = 'open' | 'fixed' | 'skipped' | 'deferred';
@@ -93,7 +94,7 @@ function reviewCounts(file: string): ReviewCounts {
 }
 
 /** The report lines: the breakdown when all four counts are numbers that add up, else the countless form. */
-function report(counts: ReviewCounts, phaseNumber: string, say: Say): void {
+function report(counts: ReviewCounts, command: string, phaseNumber: string, say: Say): void {
   const { status, critical, warning, info, total } = counts;
   if (status === 'clean' || status === 'skipped') return;
   if (status === '') {
@@ -105,8 +106,7 @@ function report(counts: ReviewCounts, phaseNumber: string, say: Say): void {
   say(consistent
     ? `Code review: ${total} findings — ${critical} critical, ${warning} warning, ${info} info.`
     : 'Code review found issues.');
-  // The text of the replaced step, byte for byte (#7879).
-  say(`Consider running: /gsd:code-review ${phaseNumber} --fix`); // eslint-disable-line local/no-literal-command-form -- #7879: stays until the parity test with the old step is removed
+  say(`Consider running: ${command} ${phaseNumber} --fix`);
 }
 
 /**
@@ -599,7 +599,7 @@ function commitLedger(cwd: string, ledger: string, padded: string): void {
 }
 
 /** The whole step. Returns what goes to standard output: the report lines first, then the lines about the ledger. */
-function disposition(cwd: string, phaseDir: string, phaseNumber: string): string {
+function disposition(cwd: string, projectRoot: string, phaseDir: string, phaseNumber: string): string {
   const lines: string[] = [];
   const say: Say = (line) => { lines.push(line); };
   const printed = (): string => lines.map((line) => `${line}\n`).join('');
@@ -613,7 +613,7 @@ function disposition(cwd: string, phaseDir: string, phaseNumber: string): string
   const review = path.join(dir, `${padded}-REVIEW.md`);
   const ledger = path.join(dir, `${padded}-REVIEW-DISPOSITION.md`);
   const counts = reviewCounts(review);
-  report(counts, phaseNumber, say);
+  report(counts, runtimeCommand(projectRoot, 'code-review'), phaseNumber, say);
 
   const status = counts.status || (counts.read ? 'unparsed' : 'none');
   if (counts.status === '' || counts.status === 'clean' || counts.status === 'skipped') {

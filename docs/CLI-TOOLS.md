@@ -2200,8 +2200,6 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 
 `state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It fails for a phase that has no folder and no entry in `ROADMAP.md`.
 
-`review disposition --phase-dir <dir> --phase-number <n>` prints the code review report of a phase. It also writes the disposition ledger beside the review, and commits it unless `commit_docs` is off. The output is text, and the exit status is always 0. The verb keeps each recorded disposition and each line that a person wrote.
-
 ```bash
 # Answer if a command may convert a phase
 gsd_run query check phase-not-started <phase> [--force]
@@ -2723,7 +2721,10 @@ gsd-tools query review.id-seed (--phase <N> | --phase-dir <dir>) [--raw]
 gsd-tools query review.check-ids (--phase <N> | --phase-dir <dir>) [--raw]
 gsd-tools query review.open-findings (--phase <N> | --phase-dir <dir>) [--scope critical_warning|all] [--fix-report <path>] [--format json|ids|summary|carried [--carried-out <path>]]
 gsd-tools query review.archive-pass (--phase <N> | --phase-dir <dir>) [--raw]
+gsd-tools query review.disposition --phase-dir <dir> --phase-number <n>
 ```
+
+`review disposition --phase-dir <dir> --phase-number <n>` prints the code review report of a phase. It also writes the disposition ledger beside the review, and commits it unless `commit_docs` is off. The output is text, and the exit status is always 0. The verb keeps each recorded disposition and each line that a person wrote.
 
 Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass writes the phase's single `<NN>-REVIEW.md`, and a re-review is narrowed to the files changed since the last one, so without these verbs the earlier findings leave the report, a later pass numbers from `CR-01` again (the disposition ledger keys rows by id, so a reused id drops an earlier decision) and `--fix` reads only the latest pass. Each takes `--phase <N>` (any form `phase-plan-index` takes, such as `7` or `07`) or `--phase-dir <dir>`, which must be a real directory (not a symbolic link) directly inside a `phases` directory of the project's `.planning` directory, else the verb refuses it and touches nothing. Only a file named exactly `<NN>-REVIEW.md` is the review (`<NN>-UI-REVIEW.md` and `<NN>-EVAL-REVIEW.md` are other reports). Every artifact is opened without following a link and read through that one descriptor. A failure under the default JSON output is `{ "ok": false, "error": "…" }` with exit 0, except a usage refusal, checked before the phase directory is resolved: `review.open-findings --carried-out <file>` without `--format carried` prints `Error: --carried-out is only for --format carried` to stderr and exits 1, and so does an unknown `--format`. A failure under `--raw` (`review.id-seed`, `review.check-ids`, `review.archive-pass`) or under `--format ids|summary|carried` (`review.open-findings`) prints nothing on stdout: the error goes to stderr and the exit status is 1. The workflows treat a failed `review.id-seed` or `review.check-ids` as "no history" and carry on, and never write the error into a file they hand to an agent; a failed `review.archive-pass` stops the review, because a pass would otherwise overwrite a report that was not kept, a failed `review.open-findings --format ids` check keeps the `--fix` clean exit from being taken, and a failed `review.open-findings --format carried` stops the `--fix` run.
 

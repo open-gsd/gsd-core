@@ -1739,7 +1739,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (sub === 'disposition') {
       const { disposition } = require('./lib/review-disposition.cjs');
       const last = (name) => options[name]?.at(-1) ?? '';
-      const text = disposition(invokingCwd ?? cwd, last('phase-dir'), last('phase-number'));
+      const text = disposition(invokingCwd ?? cwd, ctx.projectRoot, last('phase-dir'), last('phase-number'));
       output(null, true, text);
       return;
     }
@@ -6143,7 +6143,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, run, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
-  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, todos, uat,update-context, verification, websearch, windows, ' +
+  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, todos, uat, update-context,verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
   'Global flags:\n' +
   '  --raw              Emit raw output without post-processing\n' +

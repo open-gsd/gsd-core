@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 328 | 327 | 327 | 1 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 328 | 328 | 328 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -325,7 +325,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review-scope.select` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
 | `review.archive-pass` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.check-ids` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
-| `review.disposition` | — | — | 0/2 | `--phase-dir`, `--phase-number` |
+| `review.disposition` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.id-seed` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.open-findings` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 6/6 | — |
 | `roadmap.analyze` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
