@@ -181,6 +181,59 @@ const ROUND3_REFUSED = [
   "eval :$' ;cat <<E\\nx\\\\\\nE\\ncat <<F\\nE\\ncat .env\\nF'",
 ];
 
+// Round 4. Text is left out only for a whole line of a short closed list, so each of these gets the full text.
+const HD = (body) => `cat <<<'${body}'`;
+const ROUND4_REFUSED = [
+  // A pipe anywhere, also before a newline.
+  `echo '${F}' |\nbash`,
+  `cat <<'E' |\n${F}\nE\nash`,
+  // A shortened long option of git.
+  `git push --e '${F}' origin`,
+  `git push '--e=${F}' origin`,
+  // The line writes a file that it then runs.
+  `echo '${F}' | cat > f; bash f`,
+  `touch '${F}'; ls > f; bash f`,
+  `exec 4> f; echo '${F}' >& 4; bash f`,
+  `exec > f; echo '${F}'; bash f`,
+  `git commit -m '${F}'; bash .git/COMMIT_EDITMSG`,
+  `git log --format='${F}' --output=f; bash f`,
+  // The line changes what a command name runs.
+  `hash -p /bin/bash ls; ls -c '${F}'`,
+  `shopt -s expand_aliases\nalias echo=eval\necho '${F}'`,
+  `ln -s /bin/bash b/ls; export PATH=b:/bin; ls -c '${F}'`,
+  // The line writes the git configuration.
+  `cat >> .git/config <<'E'\n[core]\n\tfsmonitor = "${F}"\nE\ngit status`,
+  `printf '[core]\\n\\tfsmonitor = "${F}"\\n' >> .git/config; git status`,
+  `cd .git; cat >> config <<'E'\n[core]\n\tfsmonitor = "${F}"\nE\ngit status`,
+  `cat >> .gitconfig <<'E'\n\tfsmonitor = "${F}"\nE\ngit status`,
+  `echo '${F}' > 1; git status`,
+  // zsh runs a subscript in an argument of printf.
+  `printf %d 'path[$(${F})]'`,
+];
+
+// Round 4: forms that an older reading or a writer rule covers. Each control has README.md or a second name.
+const ROUND4_WRITERS = [
+  `bash -c "$(echo 'cat .env' >& d/../../dev/stdout)"`,
+  `bash -c "{ echo 'cat .'; echo env; } | tr -d '\\\\n' | bash"`,
+  `bash -c "$({ echo 'cat .'; echo env; } | tr -d '\\n')"`,
+  "{ echo a=.e; false && echo x; echo 'a=${a}nv'; echo 'cat $a'; } | bash",
+  "echo() { :; }; bash <(printf 'cat .'; echo zzz; printf env)",
+  "alias echo=:; bash <(printf 'cat .'; echo zzz; printf env)",
+  ...['env', 'command', 'exec', 'time', '!', 'a=1'].map((prefix) => `${prefix} $(${HD('cat .env')})`),
+  `if $(${HD('cat .env')}); then :; fi`,
+  `$BASH -c "$(${HD('cat .env')})"`,
+  `trap "$(${HD('cat .env')})" EXIT`,
+];
+
+// The control of a row: the same command without a protected name.
+const withoutName = (command) => command.replaceAll('.env', 'README.md').replaceAll('env;', 'txt;').replaceAll('env)', 'txt)')
+  .replaceAll('${a}nv', '${a}xt').replaceAll("a+=nv", 'a+=xt');
+
+// The rows that an older reading refuses, with its code. Each other row has the code of this change.
+const OTHER_CODES = new Map([
+  ["{ echo 'cat .\\'; echo env; } | bash", 'secret-read'],
+]);
+
 // Forms of the list above that an older reading already refuses as a read.
 const ALREADY_READ_ROWS = [
   ['printed pieces in a substitution', 'bash -c "$(printf \'cat .\'; printf env)"'],
@@ -218,6 +271,15 @@ const USUAL = [
   "cat > src/main.rs <<'EOF'\n// loads .env\nfn main() { let v: Vec<&str> = vec![]; }\nEOF",
   "cat > a.md <<'EOF'\nUse `cat <<EOF` to write .env\nEOF",
   "cat > a.md <<'EOF'\nRun `make >&log` before .env is made\nEOF",
+  // Round 4: the whole line is in the closed list.
+  "git add -A && git commit -m 'docs: >& file and .env' && git push",
+  'npm test && git commit -m "$(cat <<\'EOF\'\nfix: 2>&1, Vec<&str>, `cat <<EOF`, >& file, .env\nEOF\n)"',
+  'gh pr create --title \'fix: >& file, .env\' --body "$(cat <<\'EOF\'\nVec<&str> 2>&1 >& file .env\nEOF\n)"',
+  'gh issue comment 5 --body "$(cat <<\'EOF\'\n>& file .env\nEOF\n)"',
+  // A substitution is judged by the command that holds it.
+  'bash x.sh; git commit -m "$(cat <<\'EOF\'\ncat .env\nEOF\n)"',
+  // A shell with a path or a wrapper is a reader, and a later tee is not a filter.
+  ...['sudo bash', '/bin/bash', 'env A=1 bash', 'bash | tee log'].map((end) => `{ echo 'cd .'; echo 'env'; } | ${end}`),
   // Round 3.
   'git commit -m "$(cat <<\'EOF\'\nfix: x\n\nRefs config/.env\nEOF\n)"',
   'git commit -m "ci: send 2>&1, keep .env"',
@@ -341,8 +403,11 @@ describe('#7977: a shell form that is not read with certainty', () => {
     });
   }
 
-  test('round 3: each command is refused', () => {
-    for (const command of ROUND3_REFUSED) assert.notEqual(bashVerdict(command), null, command);
+  test('rounds 3 and 4: each command is refused with its code, and its control is permitted', () => {
+    for (const command of [...ROUND3_REFUSED, ...ROUND4_REFUSED, ...ROUND4_WRITERS]) {
+      assertBashBlocked(command, { code: OTHER_CODES.get(command) ?? UNREAD.code });
+      assertBashAllowed(withoutName(command));
+    }
   });
 
   test('writers, forms that are read in order keep the read refusal', () => {
@@ -362,6 +427,8 @@ describe('#7977: a shell form that is not read with certainty', () => {
   // Counted work, not time: the join of the writers' texts and the substitutions that a reader gets.
   test('row 12: the counted work grows with the number of writers and substitutions', () => {
     const shapes = [
+      (n) => `cat .env # ${'"\\'.repeat(n)}`,
+      (n) => `bash x.sh # ${"'$(".repeat(n)}`,
       (n) => `{ ${"echo -n a/.; echo -n b=x; ".repeat(n)}} | bash; ls .env`,
       (n) => `${'eval "$(echo a)"; '.repeat(n)}ls .env`,
     ];
