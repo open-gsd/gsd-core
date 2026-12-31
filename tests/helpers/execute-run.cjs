@@ -86,4 +86,33 @@ function summary(phaseDir, name, { status, at } = {}) {
   return file;
 }
 
-module.exports = { cli, ok, environment, project, git, commit, start, record, recordFile, setDispatchTime, summary };
+const waves = new Map();
+
+/**
+ * Wave 1 of a run in `dir`, for the gate blocks that keep their shell (#7881) and take from the record what the
+ * handoff files held. One run per directory. `fill` substitutes the placeholders the way the orchestrator does:
+ * `{run}`, the wave number, and the fields `{head_before_merge}` and `{failures}` of the wave.
+ */
+function waveRun(dir) {
+  if (waves.has(dir)) return waves.get(dir);
+  const planning = path.join(dir, '.planning');
+  const phaseDir = path.join(planning, 'phases', planDirName('01'));
+  fs.mkdirSync(phaseDir, { recursive: true });
+  for (const [file, content] of [
+    [path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: x\n**Goal:** g\n'],
+    [path.join(planning, 'STATE.md'), '# State\n'],
+    [path.join(phaseDir, '01-01-PLAN.md'), '---\nwave: 1\n---\n# Plan\n'],
+  ]) if (!fs.existsSync(file)) fs.writeFileSync(file, content);
+  const { run } = start(dir, '01');
+  const wave = (...args) => ok(dir, ['run', 'wave', '--run', run, '--wave', '1', ...args]);
+  const fill = (body) => {
+    const facts = wave();
+    return body.replaceAll('{run}', run).replace(/\{(?:N|wave|wave_number)\}/g, '1')
+      .replaceAll('{head_before_merge}', facts.head_before_merge ?? '').replaceAll('{failures}', facts.failures.join(' '));
+  };
+  const handle = { run, wave, fill };
+  waves.set(dir, handle);
+  return handle;
+}
+
+module.exports = { cli, ok, environment, project, git, commit, start, record, recordFile, setDispatchTime, summary, waveRun };

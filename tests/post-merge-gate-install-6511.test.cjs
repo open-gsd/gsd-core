@@ -23,10 +23,12 @@ const path = require('node:path');
 const { runGit, runHook } = require('./helpers/process-seam.cjs');
 const fc = require('fast-check');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { waveRun } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GATE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'post-merge-gate.md');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+const GSD_RUN = `gsd_run() { node ${JSON.stringify(GSD_TOOLS)} "$@"; }`;
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
 
 const FROZEN = {
@@ -35,8 +37,6 @@ const FROZEN = {
   yarn: 'yarn install --immutable',
   bun: 'bun install --frozen-lockfile',
 };
-
-const EXECUTE_PHASE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
 
 function extractBlock(name = 'dependency-reconcile', file = GATE) {
   const text = fs.readFileSync(file, 'utf-8');
@@ -101,18 +101,15 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     calls = path.join(dir, '.calls');
     git(dir, 'init', '-q');
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));
-    fs.writeFileSync(path.join(dir, '.gitignore'), '.calls\n');
+    fs.writeFileSync(path.join(dir, '.gitignore'), '.calls\n.planning/\n');
     for (const lockfile of LOCKFILES) fs.writeFileSync(path.join(dir, lockfile), 'v1');
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', 'base');
   });
   afterEach(() => cleanup(dir));
 
-  const handoff = () => path.join(git(dir, 'rev-parse', '--absolute-git-dir'), 'gsd-handoff');
-  const recordPreMergeHead = (value) => {
-    fs.mkdirSync(handoff(), { recursive: true });
-    fs.writeFileSync(path.join(handoff(), 'pre-merge-head'), `${value}\n`);
-  };
+  // #7879: what the handoff files held is in the record of the run.
+  const recordPreMergeHead = () => waveRun(dir).wave('--mark-merge');
   const commitChange = (file) => {
     fs.writeFileSync(path.join(dir, file), `changed ${Math.random()}`);
     git(dir, 'add', '-A');
@@ -120,9 +117,9 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
   };
   const run = (env = {}) => {
     const script = [
-      `gsd_run() { case "$1" in query) shift; node ${JSON.stringify(GSD_TOOLS)} query "$@";; esac; }`,
+      GSD_RUN,
       `gsd_exec() { case "$1" in run-with-timeout) shift 3; printf '%s\\n' "$3" >> ${JSON.stringify(calls)}; return "\${FAKE_PM_EXIT:-0}";; esac; }`,
-      extractBlock(),
+      waveRun(dir).fill(extractBlock()),
       'echo "reconcile-done"',
     ].join('\n');
     const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...GIT_ENV, ...env } });
@@ -130,14 +127,11 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     return result.stdout;
   };
   const installs = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf-8').split(/\r?\n/).filter(Boolean) : []);
-  const wasFlagged = () => fs.existsSync(path.join(handoff(), 'install-failed'));
-  const tally = () => {
-    const file = path.join(handoff(), 'wave-failures');
-    return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8').split(/\r?\n/).filter(Boolean).length : 0;
-  };
+  const wasFlagged = () => waveRun(dir).wave().failures.includes('install');
+  const tally = () => waveRun(dir).wave().failure_count;
 
   test('[happy] a lockfile changed across the merge runs the frozen install and says so', () => {
-    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+    recordPreMergeHead();
     commitChange('package-lock.json');
     const out = run();
     assert.deepEqual(installs(), ['npm ci']);
@@ -148,27 +142,22 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
   });
 
   test('[negative] no lockfile change installs nothing', () => {
-    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+    recordPreMergeHead();
     commitChange('src.txt');
     const out = run();
     assert.deepEqual(installs(), []);
     assert.doesNotMatch(out, /npm ci/);
   });
 
-  test('[negative] an absent or unknown pre-merge head installs nothing', () => {
+  // The head is written by `run wave --mark-merge` only, so it is HEAD or absent.
+  test('[negative] an absent pre-merge head installs nothing', () => {
     commitChange('package-lock.json');
     run();
     assert.deepEqual(installs(), [], 'no recorded head');
-    recordPreMergeHead('0000000000000000000000000000000000000000');
-    run();
-    assert.deepEqual(installs(), [], 'a head that is not a commit');
-    recordPreMergeHead('');
-    run();
-    assert.deepEqual(installs(), [], 'an empty record');
   });
 
   test('[negative] a project without package.json behaves as before', () => {
-    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+    recordPreMergeHead();
     commitChange('package-lock.json');
     git(dir, 'rm', '-q', 'package.json');
     git(dir, 'commit', '-q', '-m', 'drop manifest');
@@ -177,7 +166,7 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
   });
 
   test('[negative] a failed install is its own failure: flagged, tallied once, and says the gates are skipped', () => {
-    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+    recordPreMergeHead();
     commitChange('package-lock.json');
     const out = run({ FAKE_PM_EXIT: '3' });
     assert.match(out, /dependency install failed \(exit code 3\)/);
@@ -186,71 +175,39 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     assert.equal(tally(), 1);
   });
 
-  test('[independence] a later successful run clears the flag a failed one left', () => {
-    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
-    commitChange('package-lock.json');
-    run({ FAKE_PM_EXIT: '3' });
-    assert.equal(wasFlagged(), true);
-    run();
-    assert.equal(wasFlagged(), false);
-  });
-
   test('[independence] the declared manager decides the install command', () => {
     for (const manager of ['pnpm', 'yarn', 'bun']) {
       fs.writeFileSync(calls, '');
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ packageManager: `${manager}@1.0.0` }));
       git(dir, 'add', '-A');
       git(dir, 'commit', '-q', '-m', `manager ${manager}`);
-      recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+      recordPreMergeHead();
       commitChange('package-lock.json');
       run();
       assert.deepEqual(installs(), [FROZEN[manager]], manager);
     }
   });
 
-  test('[independence] the pre-merge head is consumed: a second gate run installs nothing', () => {
-    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
-    commitChange('package-lock.json');
-    run();
-    assert.deepEqual(installs(), ['npm ci']);
-    run();
-    assert.deepEqual(installs(), ['npm ci'], 'the second run found no recorded head');
-  });
-
-  test('[happy] step 5.5 records HEAD before the merge, in the place the gate reads it', () => {
-    const line = fs.readFileSync(EXECUTE_PHASE, 'utf-8').split(/\r?\n/).find((l) => l.includes('/gsd-handoff/pre-merge-head" 2>/dev/null'));
-    assert.ok(line, 'step 5.5 must record the pre-merge HEAD');
-    fs.mkdirSync(handoff(), { recursive: true });
-    const head = git(dir, 'rev-parse', 'HEAD');
-    const result = runHook('-c', [line.trim()], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(fs.readFileSync(path.join(handoff(), 'pre-merge-head'), 'utf-8').trim(), head);
-  });
-
   // The test gate's run-and-report region, with the runner's exit code supplied: a failed install skips the run
   // without borrowing an exit code, so a runner that exits 125 is still reported as the failure it is.
   const runTestGate = (runnerExit) => {
     const script = [
+      GSD_RUN,
       'gsd_exec() { case "$1" in run-with-timeout) shift 3; "$@";; esac; }',
       'TEST_GATE_TIMEOUT=600',
       `TEST_CMD='exit ${runnerExit}'`,
-      extractBlock('test-gate-run'),
+      waveRun(dir).fill(extractBlock('test-gate-run')),
     ].join('\n');
     const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
     assert.equal(result.exitCode, 0, result.stderr);
     return result.stdout;
   };
-  const markInstallFailed = () => {
-    fs.mkdirSync(handoff(), { recursive: true });
-    fs.writeFileSync(path.join(handoff(), 'install-failed'), '');
-  };
-
   test('[happy] a failed install skips the test run and adds nothing to the tally', () => {
-    markInstallFailed();
+    waveRun(dir).wave('--failure', 'install');
     const out = runTestGate(1);
     assert.match(out, /test gate skipped/);
     assert.doesNotMatch(out, /test gate failed/);
-    assert.equal(tally(), 0, 'the install failure was tallied by the reconcile block');
+    assert.equal(tally(), 1, 'only the install failure of the reconcile block');
   });
 
   test('[boundary] a runner exiting 125 is a test failure, tallied once, not a skip', () => {
@@ -271,7 +228,7 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
       fc.subarray([...LOCKFILES, 'README.md', 'notes.txt'], { minLength: 1 }),
       (changed) => {
         fs.writeFileSync(calls, '');
-        recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+        recordPreMergeHead();
         for (const file of changed) fs.writeFileSync(path.join(dir, file), `changed ${Math.random()}`);
         git(dir, 'add', '-A');
         git(dir, 'commit', '-q', '-m', 'change');
