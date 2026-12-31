@@ -3216,6 +3216,47 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
         assert.doesNotMatch(result.stderr, /CALL:requirements\.mark-complete/);
       });
     }
+
+    // #7876: with no temporary file the gate still shows why a call failed.
+    const runWithoutMktemp = (gsdRun) => {
+      const dir = makePhaseDir(tmpDir);
+      const planPath = path.join(dir, '05-01-PLAN.md');
+      fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
+      const bin = path.join(tmpDir, 'stub-bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'mktemp'), '#!/bin/sh\necho called >> "$(dirname "$0")/calls"\nexit 1\n', { mode: 0o755 });
+      const result = runExtractedExecutorBash(tmpDir, {
+        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
+      }, `PATH="$(cd stub-bin && pwd):$PATH"\n${gsdRun}`, shell, 'echo "STATUS=$?"');
+      assertShellExit(result, result.stderr);
+      assert.ok(fs.existsSync(path.join(bin, 'calls')), 'the block used the mktemp stub');
+      return result;
+    };
+
+    test(`with no temporary file, a failed ready-ids query still shows its message under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      const result = runWithoutMktemp("gsd_run() { echo 'ready-ids-boom' >&2; return 3; }");
+      assert.match(result.stderr, /ready-ids-boom/);
+      assert.match(result.stderr, /WARN: No requirement IDs ready to mark complete/);
+      assert.match(result.stdout, /^STATUS=3$/m);
+    });
+
+    test(`with no temporary file, a successful gate reports no failure under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      const result = runWithoutMktemp(`gsd_run() {
+        case "$2" in
+          requirements.ready-ids) printf '%s' '{"ready":["ONLY1-01"]}' ;;
+          requirements.mark-complete) printf '%s\\n' "$3" ;;
+          *) return 1 ;;
+        esac
+      }`);
+      assert.match(result.stdout, /^ONLY1-01$/m);
+      assert.match(result.stdout, /^STATUS=0$/m);
+      assert.doesNotMatch(result.stderr, /WARN|fail|error/i);
+    });
+
     test(`executor resolves plans/ layout when CDPATH is set under ${shell}`, (t) => {
       const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
       if (shell === 'zsh' && skipIfNoZsh(t)) return;
