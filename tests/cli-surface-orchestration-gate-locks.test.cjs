@@ -677,7 +677,8 @@ suite('#6089 row 15a: an optional quick-batch value flag without a value is refu
 suite('#6089 row 15a: an empty quick-batch value is read as before', [
   qb('create --base-revision empty', [...CREATE, '--base-revision', ''], ok({ after: { clean: false } }), { files: BATCH_FILES }),
   qb('create --options empty', [...CREATE, '--options', ''], usageText('--options is not valid JSON'), { files: BATCH_FILES }),
-  qb('resume --current-base-revision empty', [...RESUME, '--current-base-revision', ''], usageText('no BATCH.json found for batch zz')),
+  // #7888: an empty revision is refused; before, the check of the base was skipped without a word.
+  qb('resume --current-base-revision empty', [...RESUME, '--current-base-revision', ''], usageText('--current-base-revision needs a revision')),
   qb('complete --directory empty', [...COMPLETE, '--directory', ''], usageText('no BATCH.json found for batch zz')),
   qb('spawn-plan --refused empty', [...SPAWN, '--refused', ''], usageText('--refused is not valid JSON')),
   qb('cleanup-entry --allowed-bases empty', [...CLEANUP, '--plan-content', 'p', '--allowed-bases', ''], usageText('--allowed-bases is not valid JSON')),
