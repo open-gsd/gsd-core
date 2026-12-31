@@ -79,8 +79,11 @@ const LANE_COSTS = [
     // timestamp is still real elapsed time: >=21 minutes, so 21 is the
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
     measuredMinutes: 21,
-    // Sharded five ways as of #8081 (four as of #7299, three as of #2952), so this is ONE
-    // shard's cost, not the whole unit suite. Shard 1 carries the unsharded aux
+    // Sharded six ways as of #8081 (four as of #7299, three as of #2952), so
+    // this is ONE shard's cost, not the whole unit suite. The six-shard cost is
+    // not measured yet: the figures in this entry come from fewer shards. Five
+    // shards were measured at 1,249 to 1,319 s (runs 52925253807, 52925295566,
+    // 52925306900) and were not enough. Shard 1 carries the unsharded aux
     // suites (integration/security/install/slow) — #4070 fixed the LPT
     // unit-test packer to reserve shard 1's aux-suite cost
     // (RUN_TESTS_SHARD_RESERVE, see .github/workflows/test.yml and
