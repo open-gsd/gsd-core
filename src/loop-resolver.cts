@@ -773,14 +773,28 @@ function validateQuickArgs(quickId: unknown, modes: unknown): void {
 
 const modesArray = (modes: string): string[] => (modes === 'none' ? [] : modes.split(','));
 
+/** The refusal for a failed read of `what`; its message shows the path escaped, never the error's own text. */
+function unreadable(what: string, err: unknown): Error {
+  const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
+  return quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${printableArg(toPosixPath(what))} (${code})`, code);
+}
+
 /** `read()`, or `absent` when the path does not exist; any other failure is thrown with its code (#6533). */
 function readUnlessAbsent<T>(what: string, absent: T, read: () => T): T {
   try {
     return read();
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
-    if (code === 'ENOENT') return absent;
-    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${printableArg(toPosixPath(what))} (${code})`, code);
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return absent;
+    throw unreadable(what, err);
+  }
+}
+
+/** The path of `file` with its links resolved; a failure is thrown as `unreadable`. */
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync(file);
+  } catch (err: unknown) {
+    throw unreadable(file, err);
   }
 }
 
@@ -805,7 +819,7 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
       `quick task ${quickId}: expected exactly one directory ${printableArg(toPosixPath(path.join(quickRoot, prefix)))}*/, found ${matches.length}`);
   }
   const writeDir = path.join(quickRoot, matches[0].name);
-  return { dir: fs.realpathSync(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
+  return { dir: realPath(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
 }
 
 /** The quick context object a D2 call site hands its annotated hooks (built by core, never by the workflow). */
@@ -817,7 +831,7 @@ function buildQuickContext(ctx: ProjectContext, quickId: string, modes: string):
     quick_id: quickId,
     task_dir: toPosixPath(dir),
     task_file: hasTaskFile ? toPosixPath(taskFile) : null,
-    cwd: toPosixPath(fs.realpathSync(ctx.projectRoot)),
+    cwd: toPosixPath(realPath(ctx.projectRoot)),
     modes: modesArray(modes),
     batch_id: null,
     planning: null,
@@ -918,8 +932,12 @@ function cmdQuickTasksTaskJson(
     };
     platformWriteSync(path.join(taskDir.writeDir, path.basename(taskFile)), JSON.stringify(body, null, 2) + '\n', { atomic: true });
   } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    const text = err instanceof Error ? err.message : String(err);
+    // A file system error has a code and holds the path as it is. A refusal of the write guard has no code: it
+    // escapes its own paths, and it has a line break before its command.
     quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_WRITE_FAILED,
-      `could not write ${printableArg(toPosixPath(taskFile))}: ${printableArg(err instanceof Error ? err.message : String(err))}`, (err as NodeJS.ErrnoException | null)?.code));
+      `could not write ${printableArg(toPosixPath(taskFile))}: ${code === undefined ? text : printableArg(text)}`, code));
     return;
   }
   coreOutput({ written: true, task_file: toPosixPath(taskFile), scheduled }, raw);

@@ -211,19 +211,19 @@ For the annotated (`--context quick`) render:
     can check the checkout, not the task.
 
     Run this block. Put the JSON only between the two `GSD_PREDICATE_END` lines, never in quotes on
-    the command line:
-    ```bash
-    IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
-    <hook.check.predicate as compact one-line JSON>
-    GSD_PREDICATE_END
-    PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
-    command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
-    GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
-    printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
-    ```
+    the command line.
     A non-zero `CHECK_EXIT`, empty output or output that is not JSON means that the check failed.
     Then the gate follows its `onError`. A block that prints `is not defined here` stops the task,
     also with `onError: skip`.
+```bash
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
+GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$? # gsd-scan-ignore: #7976 -- a quick task has no phase, so no phase flag
+printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
+```
   - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its
     prompt. It is always advisory.
 - A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call. The JSON is the
