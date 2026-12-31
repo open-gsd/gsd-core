@@ -135,6 +135,8 @@ const SCOPE_STATE: StateField = {
   check: (value) => hasShape(value, { source: isPathText, base: isBase, files: isPathList }),
   onContinue: 'keep',
 };
+/** The report path that the saved lane evidence is keyed by. A folder that became a link no longer gives it. */
+const EVIDENCE_STATE: StateField = { check: isPathText, onContinue: 'keep' };
 /** Where the fix loop stands, and the files of its re-review. */
 const LOOP_STATE: StateField = {
   check: (value) => hasShape(value, {
@@ -211,7 +213,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     },
     laneFlags: true,
     steps: {},
-    state: { scope: SCOPE_STATE, loop: LOOP_STATE },
+    state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE },
     project: 'required',
     command: 'code-review',
   },
