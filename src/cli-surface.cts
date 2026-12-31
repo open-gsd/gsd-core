@@ -83,14 +83,14 @@ function deepFreeze<T>(value: T): T {
 
 /**
  * What `main()` consumes before dispatch (gsd-tools.cjs 5459-5680): `--cwd`,
- * `--project-dir`, `--ws` (the three also in `=`-form), `--pick`, `--default`, `--raw`,
+ * `--project-dir`, `--ws`, `--run` (the four also in `=`-form), `--pick`, `--default`, `--raw`,
  * `--json-errors`, and the `=`-form-only `--exit-contract`. Help tokens are
  * honored at any position; `--version`/`-v` are always rejected.
  */
 export const GLOBAL_FLAGS: GlobalFlags = deepFreeze({
-  valueFlags: ['cwd', 'default', 'pick', 'project-dir', 'ws'],
+  valueFlags: ['cwd', 'default', 'pick', 'project-dir', 'run', 'ws'],
   booleanFlags: ['json-errors', 'raw'],
-  eqFlags: ['cwd', 'exit-contract', 'project-dir', 'ws'],
+  eqFlags: ['cwd', 'exit-contract', 'project-dir', 'run', 'ws'],
   helpTokens: ['-h', '--help', '-?', '--h', '--usage'],
   rejectedTokens: ['--version', '-v'],
 });
@@ -953,6 +953,14 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     passthroughAfter: '--',
   }),
 
+  // The run context (#7877). The words after `--` of `run start` are the user's own text, as is --value.
+  'run.start': { ...RUN, positionals: 3, interleavedPositionals: true, booleanFlags: ['stdin'], passthroughAfter: '--' },
+  'run.get': { ...RUN, positionals: 3, interleavedPositionals: true, valueFlags: ['run'], eqFlags: ['run'] },
+  'run.set': noWord({ ...RUN, booleanFlags: ['stdin'], valueFlags: ['run', 'key', 'value'], eqFlags: ['run'], verbatimFlags: ['value'] }),
+  'run.resume-command': noWord({ ...RUN, valueFlags: ['run'], eqFlags: ['run'] }),
+  'run.list': noWord({ ...RUN }),
+  'run.end': noWord({ ...RUN, valueFlags: ['run'], eqFlags: ['run'] }),
+
   // claude-orchestration. --agent-sdk-version is accepted and unused.
   'claude-orchestration.detect-backend': noWord({
     ...RUN,
@@ -1635,6 +1643,8 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   'quick-batch.merge-routing', 'quick-batch.parse-args', 'quick-batch.spawn-plan',
   'quick-batch.verification-routing', 'record-dispatch-isolation', 'requirements.ready-ids', 'research-plan',
   'research-store.get', 'research-store.put', 'resolve-package-manager', 'restore-custom-files',
+  // The workstream of a run comes from its argument text and its record (#7877).
+  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
   'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'state.sessions',
   'summary-extract', 'task.is-behavior-adding', 'task.resolve-content', 'template.select', 'todo.complete',

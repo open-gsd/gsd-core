@@ -458,6 +458,10 @@ const routeRoadmapCommand = lazyFn('./lib/roadmap-command-router.cjs', 'routeRoa
 // HOST_COMMAND_ROUTERS, not the opt-in capability-registry/`activationKey`
 // path graphify uses.
 const routeQuickBatchCommand = lazyFn('./lib/quick-batch-command-router.cjs', 'routeQuickBatchCommand');
+// #7877: the run context. `--run` and `@run:` load it, and nothing else does.
+const routeRunCommand = lazyFn('./lib/run-command-router.cjs', 'routeRunCommand');
+const readRun = lazyFn('./lib/run-context.cjs', 'readRun');
+const substituteRunRefs = lazyFn('./lib/run-context.cjs', 'substituteRunRefs');
 const routeCapabilityCommand = lazyFn('./lib/capability-command-router.cjs', 'routeCapabilityCommand');
 const agentCommandRouter = lazyModule('./lib/agent-command-router.cjs');
 const routeAgentCommand = lazyFn('./lib/agent-command-router.cjs', 'routeAgentCommand');
@@ -5730,6 +5734,7 @@ const HOST_COMMAND_ROUTERS = {
     'quick-tasks-migrate': routeQuickTasksMigrate,
     // #3676 (Phase 4, epic #3344): quick-batch coordination verbs.
     'quick-batch': routeQuickBatchCommand,
+    run: routeRunCommand,
     'normalize-test-command': routeNormalizeTestCommand,
     'resolve-package-manager': routeResolvePackageManager,
     'dispatch-should-flatten': routeDispatchShouldFlatten,
@@ -6112,7 +6117,7 @@ function runWithTimeout(argv) {
 // this string and HOST_COMMAND_ROUTERS/SKIP_ROOT_RESOLUTION are three
 // independently hand-maintained sites and nothing previously caught them
 // drifting apart when a query command was added to only one or two.
-const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <field>] [--cwd <path>] [--project-dir <path>] [--ws <name>] [--json-errors] [--exit-contract=<v>]\n' +
+const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <field>] [--cwd <path>] [--project-dir <path>] [--ws <name>] [--run <id>] [--json-errors] [--exit-contract=<v>]\n' +
   'The config-ensure-section, config-set-model-profile and migrate-config commands reject --pick and --default.\n' +
   'Commands: agent, agent-skills, assumption-delta, audit-open, audit-uat, check, check-commit, commit, commit-docs-guard, commit-to-subrepo, pr-subrepo, project-context, ' +
   'config-ensure-section, config-get, config-new-project, config-path, config-save-defaults, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
@@ -6120,7 +6125,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
-  'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, runtime-identity, scaffold, smart-entry, state, ' +
+  'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, run, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
   'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
@@ -6130,11 +6135,37 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   '  --cwd <path>       Override working directory for project-root resolution\n' +
   '  --project-dir <path>  Explicit project root; skips the ancestor walk-up entirely (must already contain .planning/)\n' +
   '  --ws <name>        Override active workstream (or set GSD_WORKSTREAM)\n' +
+  '  --run <id>         Act on the workstream of a run, and replace @run:<key> in the arguments with its values\n' +
   '  --json-errors      Emit structured JSON error objects on stderr (or set GSD_JSON_ERRORS=1)\n' +
   '  --exit-contract=<v>  Exit-code contract version: v1 (default) or v2 (or set GSD_EXIT_CONTRACT)\n\n' +
   'For command-specific argument requirements, invoke the command without args ' +
   '(e.g. `gsd-tools phase add`) — the resulting error lists what is required.\n\n' +
   'The verbs that run a command of the caller, or that install executable code, run only through `gsd_exec`; see `gsd_exec --help`.';
+
+/**
+ * #7877 (ADR-7874 D3): takes `--run <id>` out of the arguments of a verb. The family `run` reads its own `--run`,
+ * so its arguments stay as they are.
+ */
+function takeRunFlag(args) {
+  let verbAt = 0;
+  while (verbAt < args.length && (args[verbAt] === 'query' || isFlagToken(args[verbAt]))) {
+    verbAt += GLOBAL_FLAGS.valueFlags.includes(args[verbAt].slice(2)) && isFlagToken(args[verbAt]) ? 2 : 1;
+  }
+  if (String(args[verbAt]).split('.')[0] === 'run') return { args, id: null };
+  const rest = [];
+  let id = null;
+  for (let i = 0; i < args.length; i++) {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #7877: a global flag, declared in GLOBAL_FLAGS (src/cli-surface.cts)
+    const eq = args[i].startsWith('--run=');
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #7877: the same flag
+    if (args[i] !== '--run' && !eq) { rest.push(args[i]); continue; }
+    const value = eq ? args[i].slice('--run='.length) : args[++i];
+    if (!value || value.startsWith('--')) error('Missing value for --run', ERROR_REASON.FLAG_NEEDS_VALUE);
+    if (id !== null) error('--run is given more than one time', ERROR_REASON.FLAG_CONFLICT);
+    id = value;
+  }
+  return { args: rest, id };
+}
 
 // ─── Launchers (#7875, ADR-7874 D7) ───────────────────────────────────────────
 
@@ -6552,9 +6583,27 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
       error(err.message || String(err));
     }
   };
+  // #7877: before --ws, so that `--run` never reaches a handler's own parser.
+  const runFlag = takeRunFlag(args);
+  args = runFlag.args;
   // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
   readWorkstream(args, () => null);
   args = workstreamContext.args;
+
+  // #7877: the record of the run gives the workstream. The environment and the stored pointer are not read.
+  let loadedRun = null;
+  if (runFlag.id !== null) {
+    const found = readRun(ctx, runFlag.id);
+    if (!found.ok) error(found.message, found.reason);
+    loadedRun = found.value;
+    const ws = loadedRun.record.workstream;
+    if (workstreamContext.source === 'cli' && workstreamContext.ws !== ws) {
+      error(`--ws "${workstreamContext.ws}" is not the workstream of the run ${runFlag.id}`, ERROR_REASON.FLAG_CONFLICT);
+    }
+    if (ws === null) delete process.env.GSD_WORKSTREAM;
+    else process.env.GSD_WORKSTREAM = ws;
+    workstreamContext = { ...workstreamContext, ws, source: 'run', run: loadedRun };
+  }
 
   // Every --raw is global and idempotent. The tail after `--` was split off above, so it is not read.
   let raw = false;
@@ -6677,6 +6726,13 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
 
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);
+
+  // #7877: one pass over the typed arguments, before anything reads a path out of them.
+  if (loadedRun !== null) {
+    const replaced = substituteRunRefs(ctx, loadedRun, args);
+    if (!replaced.ok) error(replaced.message, replaced.reason);
+    args = replaced.value;
+  }
 
   // #7875: before any dispatch, so a refused verb runs nothing.
   refuseWrongLauncher(launcher, args);
