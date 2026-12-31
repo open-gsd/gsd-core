@@ -8161,15 +8161,28 @@ function reconstructedProcsubs(inner, reading, ctx) {
   const firstReadings = new Map([...bySeg.keys()].map((seg, k) => [seg, perSeg[k]]));
   // Beside those, what a segment's `cat` or `tee` prints from its heredocs and here-strings (#6182:
   // `bash <(cat <<EOF …)`, `source <(cat <<< '…')`), its redirect targets dropped from its words.
+  const added = { written: new Set(scripts), scripts, again: [] };
+  // What each segment writes, in the order of the segments: the last text of its reading is its whole output.
+  const outputs = [];
+  let echoed = false;
+  let printed = false;
   for (const [seg, toks] of segTokens) {
+    const first = firstReadings.get(seg) || [];
     const feeds = { heredocs: heredocsBySeg.get(seg) || [], hereStrings: hereStringTargets(toks) };
     const cmdWords = commandWords(toks);
-    if (cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length) continue; // read above already
-    // Only what the first reading of this segment gave is left out: the same text from another segment is one more
-    // run of it (`NAME+=`).
-    const given = new Set(firstReadings.get(seg));
-    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) if (!given.has(text)) scripts.push(text);
+    // A segment with no redirect to drop and no here-document is read above already.
+    const readAbove = cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length;
+    const second = readAbove ? [] : gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]);
+    addPrinted(second, first, added);
+    const output = second.length ? second : first;
+    if (output.length) outputs.push(output.slice(-1));
+    if (first.length) echoed = true;
+    else if (second.length) printed = true;
   }
+  for (const text of added.again) scripts.push(text);
+  // The scripts above keep what `echo` and `printf` write apart from what `cat` and `tee` print, so where both kinds
+  // write, one more script holds all of it in the order of the segments.
+  if (echoed && printed) scripts.push(joinTexts(gatherTexts(outputs)));
   return scripts;
 }
 
@@ -10378,16 +10391,35 @@ function pipedScripts(s, bySeg, sepAfter, ctx) {
 // `cat` or a `tee` (#6182).
 function stageScripts(stages, ctx) {
   const scripts = [];
+  // As before #7979, what the second reading of a stage adds is added one time (addPrinted).
+  const written = new Set();
+  const again = [];
   for (const { words, cmdWords, feeds } of stages) {
     const first = gatherTexts([reconstructedScripts(words, ctx)]);
-    for (const text of first) scripts.push(text);
+    for (const text of first) {
+      written.add(text);
+      scripts.push(text);
+    }
     if (cmdWords.length === words.length && !feeds.heredocs.length && !feeds.hereStrings.length) continue; // read above already
-    // Only what the first reading of this stage gave is left out: the same text from another stage is one more run
-    // of it (`NAME+=`).
-    const given = new Set(first);
-    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) if (!given.has(text)) scripts.push(text);
+    addPrinted(gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]), first, { written, scripts, again });
   }
+  for (const text of again) scripts.push(text);
   return scripts;
+}
+
+// Adds what a `cat` or `tee` prints for one segment or stage, whose first reading gave `first`. A text not written
+// before goes to `scripts`, one time. A text that another segment or stage wrote already is one more run of it
+// (`NAME+=`): it goes to `again`, which the caller adds after all the other scripts, so no script before it changes.
+function addPrinted(texts, first, { written, scripts, again }) {
+  const own = new Set(first);
+  for (const text of texts) {
+    if (!written.has(text)) {
+      written.add(text);
+      scripts.push(text);
+    } else if (!own.has(text)) {
+      again.push(text);
+    }
+  }
 }
 
 // The word tokens of the stages piped into segment `s`, as pipeStages finds them through filter stages (#5492);
