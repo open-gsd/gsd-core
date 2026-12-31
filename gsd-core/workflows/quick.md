@@ -343,7 +343,7 @@ read and execute the "Sequential-dispatch check" section of
 On `PROTECTED_SEQUENTIAL_DISPATCH`, ask its one question (plain-text list under TEXT_MODE) and
 do not dispatch until the check passes.
 
-**Base of the worktree.** `EXPECTED_BASE` is `plan_commit` from Step 5.6 (HEAD just before the dispatch). `QUICK_PLAN_PARENT` is `plan_parent`.
+**Base of the worktree.** `EXPECTED_BASE` is `plan_commit` from Step 5.6 (HEAD just before the dispatch). `QUICK_PLAN_PARENT` is `plan_parent`. `plan_in_commit` is the answer of Step 5.6 too.
 
 **Worktree manifest.** When `isolation` is `harness-worktree`, write the file `${QUICK_DIR}/${quick_id}-worktrees.json` with your file tool. Its content is `{"worktrees":[]}`. A call names it as `@run:task_dir/{quick_id}-worktrees.json`.
 
@@ -364,6 +364,7 @@ ${isolation === "harness-worktree" ? `
 ORCHESTRATOR build-time embed (NOT a sub-agent runtime step): before this dispatch, read \`gsd-core/references/worktree-branch-check.md\`, substitute \`{EXPECTED_BASE}\` with \`{plan_commit}\`, substitute \`{EXPECTED_BASE_ALTERNATE}\` with \`{plan_parent}\` when it differs from \`{plan_commit}\` (otherwise empty), and replace this note with that fragment's \`<worktree_branch_check>\` block so the dispatched prompt carries the runnable guard verbatim — do not pass this instruction through in its place.
 </worktree_branch_check>
 
+${plan_in_commit ? `
 FIRST ACTION after the worktree branch check: ensure the quick PLAN.md exists at a worktree-rooted relative path before any Read/Edit/Write path can be primed. If \`${QUICK_DIR_REL}/${quick_id}-PLAN.md\` is absent, materialize it from the shared git object store:
 
 \`\`\`bash
@@ -399,6 +400,7 @@ if [ ! -f "$QUICK_RESEARCH_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUI
   }
 fi
 ` : ''}\`\`\`
+` : 'No commit holds the plan, so this worktree does not have it. Read the plan and its companion files at the absolute paths in <required_reading>. Write nothing to those paths.'}
 ` : `
 <sequential_execution>
 You are running as a SEQUENTIAL executor agent on the main working tree (set SEQUENTIAL=true in your Step 0 commit guard; a linked worktree on the configured branch is allowed, #4799).

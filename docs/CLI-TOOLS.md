@@ -2292,7 +2292,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `check dispatch-gate [--phase <key>] [--single-agent] [--commit-paths <path>...]` | One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
 | `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
 | `git commit-changes <message>` | Commits all changes. `.planning/` stays out when `commit_docs` is false. |
-| `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Prints `committed`, `plan_commit`, `plan_parent`. A failed commit is refused with `plan_commit_failed`. |
+| `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out a file that git cannot add (an ignored file, or a file behind a link). Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
 
 A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found` or `usage`. Without `--run`, `resume`, `update` and `complete`
 report a missing batch as `usage`.
