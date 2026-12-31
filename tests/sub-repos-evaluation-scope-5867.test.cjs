@@ -659,3 +659,67 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     assert.equal(commitIsAncestor(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', known), null);
   });
 });
+
+describe('#8113 a listed folder must be a repository of its own', () => {
+  const folders = require('./helpers/sub-repo-folders.cjs');
+  const KINDS = [
+    ['a plain folder', (root) => folders.makePlainFolder(root, 'sub'), true],
+    ['a folder with repository files and no .git', (root) => folders.makeLooseRepositoryFolder(path.join(root, 'sub')), false],
+  ];
+
+  /** `execGit` that records the directory of every call. */
+  function recordingGit() {
+    const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const cwds = [];
+    const run = (args, opts) => {
+      cwds.push(fs.realpathSync.native(opts.cwd));
+      return execGit(args, opts);
+    };
+    return { run, ranIn: (dir) => cwds.includes(fs.realpathSync.native(dir)) };
+  }
+
+  for (const [kind, make, needsRootRepo] of KINDS) {
+    test(`evaluation scope: ${kind} under a root that is not a repo is not-a-repo-root, with no git call in it`, () => {
+      const ws = makeWorkspace(['api'], { subRepos: ['api', 'sub'] });
+      commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
+      // A tracked plain folder needs a repository to make it in; one in the folder itself stands for it.
+      if (needsRootRepo) fs.mkdirSync(path.join(ws.root, 'sub'));
+      else make(ws.root);
+      const git = recordingGit();
+      const scope = planScope(ws, { commitsOnly: true, execGit: git.run });
+      assert.equal(scope.status, 'unresolvable');
+      assert.equal(scope.reason, 'sub-repo-unreadable:sub:not-a-repo-root');
+      assert.equal(git.ranIn(path.join(ws.root, 'sub')), false);
+    });
+
+    test(`evaluation scope: ${kind} under a root repo is covered by the root source, with no git call in it`, () => {
+      const ws = makeWorkspace(['api'], { rootIsRepo: true, subRepos: ['api', 'sub'] });
+      write(ws.root, '.gitignore', 'api/\nsub/*\n!sub/a.txt\n');
+      ws.rootRepo.git('add', '.gitignore');
+      ws.rootRepo.gitAt({}, 'commit', '-m', 'docs(01): scaffold');
+      const sha = commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
+      const dir = make(ws.root);
+      const git = recordingGit();
+      const scope = planScope(ws, { commitsOnly: true, execGit: git.run });
+      assert.equal(scope.status, 'resolved');
+      assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+      assert.equal(git.ranIn(dir), false);
+    });
+
+    test(`commitIsAncestor: ${kind} gives no answer and the next repository is asked`, () => {
+      const ws = makeWorkspace(['api'], { rootIsRepo: needsRootRepo, subRepos: ['sub', 'api'] });
+      const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
+      const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
+      const dir = make(ws.root);
+      const git = recordingGit();
+      assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, green, git.run), true);
+      assert.equal(git.ranIn(dir), false);
+    });
+  }
+
+  test('commitIsAncestor is null for a listed folder that is missing', () => {
+    const ws = makeWorkspace(['api'], { subRepos: ['ghost', 'api'] });
+    const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, red), null);
+  });
+});

@@ -541,6 +541,173 @@ describe('pr-subrepo', () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// #8113 — a listed sub_repos folder must be a repository of its own
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a repository of its own', () => {
+  const folders = require('./helpers/sub-repo-folders.cjs');
+  const REFUSAL = /not a git repository of its own/;
+
+  /** A parent repository with `.planning/`; `sub_repos` lists `names`. */
+  function makeProject(t, names) {
+    const base = fs.realpathSync.native(createTempDir('gsd-8113-'));
+    t.after(() => cleanup(base));
+    const root = folders.makeRepo(path.join(base, 'root'));
+    fs.mkdirSync(path.join(root, '.planning'));
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ planning: { sub_repos: names } }));
+    return { base, root };
+  }
+
+  const parentState = (root) => ({
+    head: gitOrThrow(['rev-parse', 'HEAD'], { cwd: root }),
+    staged: gitOrThrow(['diff', '--cached', '--name-only'], { cwd: root }),
+    branches: gitOrThrow(['branch', '--format=%(refname)'], { cwd: root }),
+  });
+  const commitTo = (root, ...files) => runGsdTools(['query', 'commit-to-subrepo', 'msg', '--files', ...files], root);
+  const prFor = (root, repo) => runGsdTools(['query', 'pr-subrepo', 'msg', '--repo', repo, '--branch', 'x-pr'], root);
+  const VERBS = [
+    ['commit-to-subrepo', (root, name) => commitTo(root, `${name}/a.txt`)],
+    ['pr-subrepo', prFor],
+  ];
+  const KINDS = [
+    ['plain folder of the parent', (root) => folders.makePlainFolder(root, 'sub')],
+    ['repository files without .git', (root) => folders.makeLooseRepositoryFolder(path.join(root, 'sub'))],
+    ['.git entry that is not valid', (root) => {
+      const dir = folders.makePlainFolder(root, 'sub');
+      fs.mkdirSync(path.join(dir, '.git'));
+      return dir;
+    }],
+  ];
+
+  for (const [verb, call] of VERBS) {
+    for (const [kind, make] of KINDS) {
+      test(`${verb}: ${kind} is refused and nothing is written`, (t) => {
+        const { root } = makeProject(t, ['sub']);
+        const dir = make(root);
+        const before = { parent: parentState(root), folder: folders.snapshotTree(dir) };
+        const res = call(root, 'sub');
+        assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+        assert.match(res.error, REFUSAL);
+        assert.match(res.error, /"sub"/);
+        assert.deepStrictEqual({ parent: parentState(root), folder: folders.snapshotTree(dir) }, before);
+      });
+    }
+  }
+
+  test('commit-to-subrepo: one folder without own repository stops the call before any commit', (t) => {
+    // A nested repository: the config loader rewrites `sub_repos` when it finds a top-level one.
+    const { root } = makeProject(t, ['pkg/api', 'plain']);
+    const api = folders.makeRepo(path.join(root, 'pkg', 'api'));
+    folders.makePlainFolder(root, 'plain');
+    const before = { parent: parentState(root), api: folders.snapshotTree(api) };
+    const res = commitTo(root, 'pkg/api/a.txt', 'plain/a.txt');
+    assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
+    assert.match(res.error, REFUSAL);
+    assert.deepStrictEqual({ parent: parentState(root), api: folders.snapshotTree(api) }, before);
+  });
+
+  test('commit-to-subrepo: a listed folder that no file of the call uses does not stop it', (t) => {
+    const { root } = makeProject(t, ['pkg/api', 'plain']);
+    folders.makeRepo(path.join(root, 'pkg', 'api'));
+    folders.makePlainFolder(root, 'plain');
+    const res = commitTo(root, 'pkg/api/a.txt');
+    assert.ok(res.success, res.error);
+    assert.strictEqual(JSON.parse(res.output).repos['pkg/api'].committed, true);
+  });
+
+  const OWN = [
+    ['a child repository', ({ root }) => folders.makeRepo(path.join(root, 'sub'))],
+    ['a submodule', ({ base, root }) => folders.makeSubmodule(root, 'sub', path.join(base, 'source'))],
+    ['a linked worktree', ({ base, root }) => folders.makeLinkedWorktree(path.join(root, 'sub'), path.join(base, 'main'))],
+  ];
+  for (const [kind, make] of OWN) {
+    test(`commit-to-subrepo: ${kind} is committed to`, (t) => {
+      const project = makeProject(t, ['sub']);
+      const dir = make(project);
+      const res = commitTo(project.root, 'sub/a.txt');
+      assert.ok(res.success, res.error);
+      assert.strictEqual(JSON.parse(res.output).repos.sub.committed, true);
+      assert.strictEqual(gitOrThrow(['log', '-1', '--format=%s'], { cwd: dir }).trim(), 'msg');
+    });
+
+    test(`pr-subrepo: ${kind} gets the branch and the push`, (t) => {
+      const project = makeProject(t, ['sub']);
+      const dir = make(project);
+      const bare = path.join(project.base, 'bare.git');
+      gitOrThrow(['init', '-q', '--bare', bare], { cwd: project.base });
+      const hasOrigin = gitOrThrow(['remote'], { cwd: dir }).split('\n').includes('origin');
+      gitOrThrow(['remote', hasOrigin ? 'set-url' : 'add', 'origin', bare], { cwd: dir });
+      const res = prFor(project.root, 'sub');
+      assert.ok(res.success, res.error);
+      assert.strictEqual(JSON.parse(res.output).committed, true);
+    });
+  }
+
+  test('commit-to-subrepo: a listed link to an own repository inside the project works', (t) => {
+    const { root } = makeProject(t, ['link']);
+    const dir = folders.makeRepo(path.join(root, 'real'));
+    try {
+      fs.symlinkSync(dir, path.join(root, 'link'), 'dir');
+    } catch {
+      t.skip('symlinks unavailable on this platform');
+      return;
+    }
+    const res = commitTo(root, 'link/a.txt');
+    assert.ok(res.success, res.error);
+    assert.strictEqual(JSON.parse(res.output).repos.link.committed, true);
+  });
+
+  test('probeOwnRepository tells the four answers apart, and asks git nothing without an own .git entry', (t) => {
+    const { probeOwnRepository } = require('../gsd-core/bin/lib/project-context.cjs');
+    const base = fs.realpathSync.native(createTempDir('gsd-8113-probe-'));
+    t.after(() => cleanup(base));
+    const dir = path.join(base, 'sub');
+    fs.mkdirSync(dir);
+    const calls = [];
+    const answer = (result) => (args, opts) => { calls.push({ args, opts }); return result; };
+    const ok = (stdout) => ({ exitCode: 0, stdout, stderr: '', signal: null, error: null, timedOut: false });
+    const timedOut = { exitCode: 1, stdout: '', stderr: '', signal: 'SIGTERM', error: new Error('ETIMEDOUT'), timedOut: true };
+
+    assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(dir))), { kind: 'no-entry' });
+    assert.deepStrictEqual(calls, []);
+
+    fs.writeFileSync(path.join(dir, '.git'), 'gitdir: elsewhere\n');
+    // The runner is injected: the bound is only passed through, never waited for.
+    const passedOn = GIT_TIMEOUT_MS;
+    assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(dir)), { leading: ['-c', 'a.b=c'], timeout: passedOn }), { kind: 'own', topLevel: dir });
+    assert.deepStrictEqual(calls, [{ args: ['-c', 'a.b=c', 'rev-parse', '--show-toplevel'], opts: { cwd: dir, timeout: passedOn } }]);
+    assert.deepStrictEqual(probeOwnRepository(dir, answer(ok(base))), { kind: 'other-top-level', topLevel: base });
+    assert.deepStrictEqual(probeOwnRepository(dir, answer(timedOut)), { kind: 'no-answer', result: timedOut });
+  });
+});
+
+describe('#8113 pr-branch.md: the sub-repo scan skips a folder that is not a repository of its own', () => {
+  const folders = require('./helpers/sub-repo-folders.cjs');
+  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+
+  test('only the own repository is listed', (t) => {
+    const workflow = fs.readFileSync(path.resolve(__dirname, '..', 'gsd-core', 'workflows', 'pr-branch.md'), 'utf-8');
+    const match = workflow.match(/node -e "([\s\S]{0,8000}?)"\s{1,8}"\$SUB_REPOS_JSON" "\$ROOT" "\$DIRTY_FILE"/);
+    assert.ok(match, 'could not extract dirty-scan node script from pr-branch.md');
+    const base = fs.realpathSync.native(createTempDir('gsd-8113-scan-'));
+    t.after(() => cleanup(base));
+    const root = folders.makeRepo(path.join(base, 'root'));
+    folders.makePlainFolder(root, 'plain');
+    folders.makeLooseRepositoryFolder(path.join(root, 'loose'));
+    folders.makeRepo(path.join(root, 'api'));
+    const dirtyFile = path.join(base, 'dirty');
+
+    const res = runNode(['-e', match[1], JSON.stringify(['plain', 'loose', 'api']), root, dirtyFile]);
+    throwIfFailed(res, 'node -e <dirty-scan script from pr-branch.md>');
+    assert.deepStrictEqual(splitLines(fs.readFileSync(dirtyFile, 'utf-8')).filter(Boolean), ['api']);
+    assert.deepStrictEqual(splitLines(res.stderr).filter(Boolean), [
+      'Skipping sub-repo (not a git repository of its own): plain',
+      'Skipping sub-repo (not a git repository of its own): loose',
+    ]);
+  });
+});
+
 // ────────────────────────────────────────────────────────────────────────
 // Folded from tests/feat-1754-cli-skew-detection.test.cjs — consolidation epic #1969 (B3 #1972)
 // ────────────────────────────────────────────────────────────────────────
