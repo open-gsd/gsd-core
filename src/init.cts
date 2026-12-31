@@ -112,7 +112,7 @@ import verifyCommandGrounding = require('./verify-command-grounding.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: task-content-resolution.cjs is an export= CommonJS module
 import taskContentResolution = require('./task-content-resolution.cjs');
 
-const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
+const { output, error, ERROR_REASON, formatDiagnosticToken, printableArg } = io;
 const { loadConfig, loadConfigResolved } = configLoader;
 const { resolveModelInternal, resolveGranularityInternal, assertValidGranularityOverride } = modelResolver;
 const {
@@ -1791,8 +1791,8 @@ function cmdInitQuick(
   if (quickBranchName !== null && (isUnsafeFolderName(quickBranchName) || !isWorkBranchName(ctx, quickBranchName))) {
     error(
       settled
-        ? `this run records the branch name ${JSON.stringify(quickBranchName)}, which is not a usable branch name. Start a new run.`
-        : `git.quick_branch_template gives ${JSON.stringify(quickBranchName)}, which is not a usable branch name. `
+        ? `this run records the branch name "${printableArg(quickBranchName)}", which is not a usable branch name. Start a new run.`
+        : `git.quick_branch_template gives "${printableArg(quickBranchName)}", which is not a usable branch name. `
           + 'Change git.quick_branch_template.',
       ERROR_REASON.USAGE,
     );
@@ -1917,7 +1917,7 @@ function runFacts(ctx: ProjectContext, dir: string): Record<string, unknown> {
   const unusable = submodules.find((entry) => isUnsafeFolderName(entry));
   if (unusable !== undefined) {
     error(
-      `.gitmodules names the submodule path ${JSON.stringify(unusable)}, which holds a quote, a backtick, "$", a backslash or a control character. Rename the path.`,
+      `.gitmodules names the submodule path "${printableArg(unusable)}", which holds a quote, a backtick, "$", a backslash or a control character. Rename the path.`,
       ERROR_REASON.USAGE,
     );
   }

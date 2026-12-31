@@ -262,7 +262,7 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
   switch (result.reason) {
     case RESUME_FAILURE.INVALID_SLUG:
       return error(
-        `init.quick --resume: invalid slug ${JSON.stringify(slug)}; a slug is 1-60 characters of a-z, 0-9 and "-", not starting with "-"`,
+        `init.quick --resume: invalid slug "${io.printableArg(slug)}"; a slug is 1-60 characters of a-z, 0-9 and "-", not starting with "-"`,
         ERROR_REASON.USAGE,
       );
     case RESUME_FAILURE.NOT_FOUND:
@@ -270,7 +270,7 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
     case RESUME_FAILURE.AMBIGUOUS: {
       const matches = result.matches ?? [];
       return error(
-        `Quick task slug "${slug}" matches ${matches.length} task directories: ${matches.join(', ')}. ` +
+        `Quick task slug "${slug}" matches ${matches.length} task directories: ${matches.map((match) => io.printableArg(match)).join(', ')}. ` +
           'Rename or archive all but one, then resume again.',
         ERROR_REASON.QUICK_RESUME_AMBIGUOUS,
         { slug, matches },
