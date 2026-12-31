@@ -665,9 +665,7 @@ dispatch the step: the code review, regression gate and verifier have nothing co
 there, so fall through to the completion predicate below, which blocks with the owner's own
 `NEXT_COMMAND` (execute-phase) exactly as before #5118. This workflow never rewrites VERIFICATION.md
 itself (its only write is the canonicalization, #4663).
-The shared step reads its values from a run. Start a run of this workflow, then load the step's inputs through the
-same bundle that execute-phase loads. Add `--ws <name>` before `--stdin` when this run's arguments or your prompt name
-a workstream. `gsd-core/references/run-context.md` gives the rules of a run.
+The shared step reads its values from a run. Start a run of this workflow, then load the step's inputs through the same bundle that execute-phase loads. Add `--ws <name>` before `--stdin` when this run's arguments or your prompt name a workstream. `gsd-core/references/run-context.md` gives the rules of a run.
 
 ```bash
 gsd_run run start verify-work --stdin <<'GSD_RUN_{random}'
@@ -682,19 +680,15 @@ GSD_WS="{workstream_args}"
 gsd_run query init.execute-phase "{phase}" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
-If the output starts with `@file:`, read that file. The step takes `phase_dir`, `phase_number`, `verifier_model`,
-`phase_req_ids`, `requirements_path`, `section_manifest` and `response_language` from this answer.
+If the output starts with `@file:`, read that file. The step takes `phase_dir`, `phase_number`, `verifier_model`, `phase_req_ids`, `requirements_path`, `section_manifest` and `response_language` from this answer.
 
-Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped,
-stop and present its reason. The run stays. Otherwise re-check `verification.status` afterwards: the regenerated
-report is the only authority for the transition, before the completion predicate below:
+Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped, stop and present its reason. The run stays. Otherwise re-check `verification.status` afterwards: the regenerated report is the only authority for the transition, before the completion predicate below:
 
 ```bash
 gsd_run query verification.status "@run:phase_dir" --run {run}
 ```
 
-`PHASE_VERIFICATION_STATUS`, `VERIFICATION_ROUTE` and `NEXT_COMMAND` are `status`, `route` and `next_command` of this
-answer. A failed call refuses the regenerated report: show its message and stop. Then end the run:
+`PHASE_VERIFICATION_STATUS`, `VERIFICATION_ROUTE` and `NEXT_COMMAND` are `status`, `route` and `next_command` of this answer. A failed call refuses the regenerated report: show its message and stop. Then end the run:
 
 ```bash
 gsd_run run end --run {run}
