@@ -29,8 +29,6 @@ const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // `23.1.2 extracts 23.1.2`, took 5007 ms) and failed the base-health gate for every queued PR.
 const TIMEOUT = HOOK_FANOUT_TIMEOUT_MS;
 
-const CODE_REVIEW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
-const CODE_REVIEW_FIX = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review-fix.md');
 const CODE_FIXER = path.join(__dirname, '..', 'agents', 'gsd-code-fixer.md');
 const CODE_FIXER_COMPACT = path.join(__dirname, '..', 'agents', 'gsd-code-fixer.compact.md');
 const EXECUTE_PLAN = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-plan.md');
