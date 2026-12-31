@@ -345,7 +345,7 @@ describe('bug #2924: worktree HEAD attachment + destructive recovery', () => {
     test('the call is alone in its block and names its manifest', () => {
       const holders = blocks.filter((statements) => statements.some((cmd) => cmd.includes('worktree.cleanup-wave')));
       assert.deepEqual(holders, [[
-        ['gsd_run', 'query', 'worktree.cleanup-wave', '--manifest', '"{manifest_path}"', '--run', '{run}'],
+        ['gsd_run', 'query', 'worktree.cleanup-wave', '--manifest', '"@run:task_dir/{quick_id}-worktrees.json"', '--run', '{run}'],
       ]]);
     });
 

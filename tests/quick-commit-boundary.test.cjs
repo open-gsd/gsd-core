@@ -33,7 +33,7 @@ describe('quick workflow commit boundary (#1503)', () => {
   // #7888: the file list reaches the commit verb as arguments (quick-run-verbs.process.test.cjs).
   test('Step 8 includes PLAN.md in file list', () => {
     const step8 = content.slice(content.indexOf('Step 8: Final commit'));
-    assert.match(step8, /\}\/\$?\{quick_id\}-PLAN\.md/, 'Step 8 file list must include PLAN.md');
+    assert.match(step8, /gsd_run query commit [^\n]* --files [^\n]*"@run:task_dir\/\{quick_id\}-PLAN\.md"/, 'Step 8 file list must include PLAN.md');
   });
 
   test('Step 8 runs unconditionally', () => {
@@ -245,7 +245,7 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
     // A bullet of the list whose heading sentence takes only the files that exist, and the bullet names no mode.
     assert.match(
       content,
-      /those of these files that exist, or with nothing:\r?\n(?:- [^\r\n]*\r?\n)*- `\$\{QUICK_DIR\}\/\$\{quick_id\}-deferred-items\.md`\r?\n/,
+      /those of these files that exist, or with nothing\.[^\r\n]*:\r?\n(?:- [^\r\n]*\r?\n)*- `\$\{QUICK_DIR\}\/\$\{quick_id\}-deferred-items\.md`\r?\n/,
       'The deferred-items.md entry must be gated on file existence (not a mode flag). ' +
       'deferred-items.md can be created in any quick-task run, regardless of mode.'
     );
