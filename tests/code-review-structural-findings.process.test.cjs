@@ -475,6 +475,21 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
     assert.equal(said.split('Not used, because').length - 1, 1, said);
   });
 
+  test('a shim of a linked .bin folder finds its package in the main checkout', (t) => {
+    const { root } = h.project(t, { config: FALLOW_ON });
+    const linked = path.join(temp(t), 'wt');
+    h.git(root, 'worktree', 'add', '-q', linked, '-b', 'linked');
+    program(path.join(root, 'node_modules', 'own'), 'main');
+    program(path.join(linked, 'node_modules', 'own'), 'branch');
+    h.git(linked, 'add', '-f', 'node_modules/own');
+    h.git(linked, 'commit', '-qm', 'own package');
+    // The folder above the folder of $0, read as text by `cd`.
+    const shim = h.write(bin(root), 'fallow', '#!/bin/sh\nhere=$PWD\nbase=$(cd "$(dirname "$0")/.." && pwd)\ncd "$here" && exec "$base/own/fallow" "$@"\n');
+    fs.chmodSync(shim, 0o755);
+    fs.symlinkSync(bin(root), bin(linked));
+    assertRuns(linked, cleanPath(t), 'main');
+  });
+
   test('a node_modules folder of a worktree that links to the main checkout is allowed', (t) => {
     const { root } = h.project(t, { config: FALLOW_ON });
     const linked = path.join(temp(t), 'wt');

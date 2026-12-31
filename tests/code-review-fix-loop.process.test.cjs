@@ -779,6 +779,29 @@ describe('#7878: a fix that was started is finished', () => {
     assert.equal(h.stateOf(f.root, f.run).loop, undefined);
   });
 
+  // A stopped review has nothing to finish, so the report must not stay under its copy name.
+  test('a stopped review after a cut fix-start puts the earlier report back', (t) => {
+    for (const stop of ['lane-evidence-clear', 'review.scope']) {
+      const f = fixture(t, { text: '2 --fix --files=src/none.js' });
+      earlierReport(f);
+      const earlier = h.read(f.root, f.paths.fix);
+      fs.renameSync(path.join(f.root, f.paths.fix), path.join(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`));
+      h.setState(f.root, f.run, { loop: { iteration: 1, waiting: 'fix', files: ['src/a.js'], unmoved: true } });
+      if (stop === 'review.scope') {
+        fs.unlinkSync(path.join(f.root, f.paths.review));
+        assert.equal(h.verb(f.root, stop, f.run).action, 'stop');
+      } else {
+        h.ok(f.root, [stop, '--run', f.run]);
+      }
+      assert.equal(h.read(f.root, f.paths.fix), earlier, stop);
+      assert.equal(h.exists(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`), false, stop);
+    }
+    // The gate of the review workflow stops before any other verb.
+    const lines = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md'), 'utf8').split(/\r?\n/);
+    const from = lines.indexOf('<step name="check_config_gate">');
+    assert.ok(lines.slice(from, lines.indexOf('</step>', from)).includes('gsd_run lane-evidence-clear --run {run}'));
+  });
+
   test('a new review does not move a linked copy back to the report', (t) => {
     if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
     const f = fixture(t);

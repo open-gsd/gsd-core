@@ -299,6 +299,8 @@ describe('#7878: the summaries of review.accept and review.fix-finish', () => {
     assert.ok(restored.includes('code-review 2 --fix'), restored);
     assert.equal(h.read(earlier.root, earlier.paths.fix), report());
     assert.equal(h.exists(earlier.root, `${earlier.phase}/02-REVIEW-FIX.previous.md`), false);
+    // One finish never says both that the file is missing and that it is from an earlier run.
+    assert.ok(restored.includes('The fixer wrote no report in this pass') && !restored.includes('REVIEW-FIX.md not found'), restored);
     // #7304: the report that was put back belongs to the earlier run, so no commit touches it.
     assert.equal(h.git(earlier.root, 'log', '--format=%s', '--', earlier.paths.fix).trim(), '');
 
