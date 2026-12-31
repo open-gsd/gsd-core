@@ -128,6 +128,7 @@ const {
   comparePhaseNum,
   phaseDirectoryName,
   isUnsafeFolderName,
+  projectCodeControlMessage,
   customPhaseQuery,
   customDirectoryOwner,
   phaseScanTokenSource,
@@ -378,7 +379,10 @@ function getLatestCompletedMilestone(ctx: ProjectContext): { version: string; na
  * that cannot go into shell text, and names the setting.
  */
 function refuseUnsafeSetting(key: string, value: unknown, what = 'The setting'): void {
-  if (typeof value === 'string') refuseShellUnsafeText(`${what} ${key}`, value, `Change the setting ${key} in .planning/config.json.`);
+  if (typeof value !== 'string') return;
+  const remedy = `Change the setting ${key} in .planning/config.json.`;
+  refuseShellUnsafeText(`${what} ${key}`, value, remedy);
+  if (key === 'project_code' && isUnsafeFolderName(value)) error(projectCodeControlMessage(value, remedy), ERROR_REASON.USAGE);
 }
 
 function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): Record<string, unknown> {
@@ -2367,7 +2371,8 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
     phase_dir: phaseDir ? toPosixPath(path.join(cwd, phaseDir)) : null,
-    // #7877: present only for an existing folder whose name a command cannot use.
+    // #7877: present only for an existing folder whose name holds a control character such as a tab. resolvePhase
+    // refuses the other unsafe names first (#7976).
     ...(phaseDir && isUnsafeFolderName(path.basename(phaseDir)) && { unsafe_phase_dir_name: path.basename(phaseDir) }),
     expected_phase_dir: expectedPhaseDir,
     phase_number: phaseNumber,

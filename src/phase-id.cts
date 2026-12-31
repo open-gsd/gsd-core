@@ -38,7 +38,7 @@ import { escapeRegex } from './pattern.cjs';
 import { tokenizeHeadings } from './markdown-sectionizer.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module (#7976)
 import ioMod = require('./io.cjs');
-const { isShellUnsafeText, shellUnsafeMessage } = ioMod;
+const { isShellUnsafeText, shellUnsafeMessage, formatDiagnosticToken } = ioMod;
 
 // ─── Phase-id helpers ─────────────────────────────────────────────────────────
 
@@ -1760,6 +1760,13 @@ const UNSAFE_COMMAND_NAME_RE = /[`'"$\\\x00-\x1f\x7f]/;
 const isUnsafeFolderName = (name: string): boolean => UNSAFE_COMMAND_NAME_RE.test(name);
 const UNSAFE_NAME_CHARACTERS = 'a quote, a backtick, "$", a backslash or a control character';
 
+/**
+ * #7976: project_code starts a folder name, so a check before a write applies `isUnsafeFolderName` too. This is the
+ * refusal of a value that `isShellUnsafeText` passes and that rule does not, such as a tab.
+ */
+const projectCodeControlMessage = (value: string, remedy: string): string =>
+  `The setting project_code ${formatDiagnosticToken(value)} is not permitted. It must not contain a control character. ${remedy}`;
+
 /** #7976: refuse text that a workflow cannot put into shell text, in a name that is about to be written. */
 function assertWritableNamePart(what: string, value: string, remedy: string): void {
   if (isShellUnsafeText(value)) throw new PhaseDirectoryNameError(shellUnsafeMessage(what, value, remedy));
@@ -2537,6 +2544,7 @@ const phaseIdExports = {
   phaseDirectoryName,
   phaseDirectoryShape,
   isUnsafeFolderName,
+  projectCodeControlMessage,
   samePhaseReference,
   validateCustomPhaseId,
   validateCustomPhaseIds,
