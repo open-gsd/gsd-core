@@ -22,7 +22,7 @@ import commands = require('./commands.cjs');
 import init = require('./init.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 CJS interop import, as in the sibling modules
 import loopResolver = require('./loop-resolver.cjs');
-import { execGit, platformWriteSync, retryRenameSync } from './shell-command-projection.cjs';
+import { execGit, platformRemoveSync, platformWriteSync, retryRenameSync } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { resolveEvaluationScope, type EvaluationScope } from './gate-evaluation-scope.cjs';
@@ -88,7 +88,7 @@ function frontmatterOf(text: string): string | null {
 }
 
 /** Removes an entry at a name that GSD made. A removal opens no file for writing. */
-const remove = (file: string, recursive = false): void => { fs.rmSync(file, { force: true, recursive }); };
+const remove = (file: string, recursive = false): void => { platformRemoveSync(file, { force: true, recursive }); };
 
 const toPosix = (value: string): string => value.split(path.sep).join('/');
 
@@ -404,7 +404,7 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   const run = loadRun(ctx, id, 'review scope');
   const messages: string[] = [];
   const review = run.artifact('REVIEW');
-  if (run.fix) clearLaneEvidence(review);
+  if (run.fix && hasRealPhaseDir(run)) clearLaneEvidence(review);
   const since = git(run, ['log', '--format=%H', '-1', '--', review]).stdout.trim();
   const override = run.files !== '';
   let files = override ? overrideFiles(run, messages) : [];
@@ -500,7 +500,7 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
     clearLaneEvidence(review);
     return error(message, ERROR_REASON.UNKNOWN);
   };
-  if (isLink(review)) stop(`${review} is a link. Remove the link and run again.`);
+  if (isLink(review)) stop(linkMessage(review));
   const checked = checkPhaseDirPath(run.dir, run.ctx.projectRoot);
   if (!checked.ok) return stop(checked.detail);
   const archived = history.archivePass(checked.path);
@@ -514,7 +514,8 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
 function cmdClearRunEvidence(ctx: ProjectContext, id: string, keepAuto: boolean): void {
   codeReviewRecord(ctx, id, 'lane-evidence-clear');
   if (String(must(runContext.runValue(ctx, id, 'phase_dir'))) === '') return;
-  clearLaneEvidence(loadRun(ctx, id, 'lane-evidence-clear').artifact('REVIEW'), { keepAuto });
+  const run = loadRun(ctx, id, 'lane-evidence-clear');
+  if (hasRealPhaseDir(run)) clearLaneEvidence(run.artifact('REVIEW'), { keepAuto });
 }
 
 // ─── review.structural-findings ──────────────────────────────────────────────
@@ -701,7 +702,12 @@ function reviewSummary(run: Run, text: string): string[] {
 
 function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
   const run = loadRun(ctx, id, 'review accept');
+  requirePhaseDir(run);
   const review = run.artifact('REVIEW');
+  if (isLink(review)) {
+    clearLaneEvidence(review);
+    error(linkMessage(review), ERROR_REASON.UNKNOWN);
+  }
   const text = readText(review);
   const block = text === null ? null : frontmatterOf(text);
   const valid = block !== null && /status:/.test(block);
@@ -736,9 +742,17 @@ const fixFlags = (run: Run): string => (run.all ? ' --fix --all' : ' --fix');
 
 /** Ends the fix on a failure: the spent lane evidence and the carried file go first (#5019). */
 function stopFix(run: Run, message: string): never {
-  remove(run.artifact('REVIEW-CARRIED'));
-  clearLaneEvidence(run.artifact('REVIEW'));
+  if (hasRealPhaseDir(run)) {
+    remove(run.artifact('REVIEW-CARRIED'));
+    clearLaneEvidence(run.artifact('REVIEW'));
+  }
   return error(message, ERROR_REASON.UNKNOWN);
+}
+
+/** No report or copy of the fix is read or written through a link. */
+function refuseLinkedReports(run: Run): void {
+  const linked = FIX_ARTIFACTS.map((name) => run.artifact(name)).find(isLink);
+  if (linked !== undefined) stopFix(run, linkMessage(linked));
 }
 
 /** The line that names the findings of earlier passes that stay open; empty when there is none. */
@@ -799,8 +813,7 @@ function promptValues(run: Run, action: Waiting | 'fix', iteration: number, file
 function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void {
   const run = loadRun(ctx, id, 'review fix-start');
   const review = run.artifact('REVIEW');
-  const linked = FIX_ARTIFACTS.map((name) => run.artifact(name)).find(isLink);
-  if (linked !== undefined) stopFix(run, `${linked} is a link. Remove the link and run again.`);
+  refuseLinkedReports(run);
 
   // A second call of one run repeats the step of its loop: it moves no file and never lowers the count.
   const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
@@ -849,6 +862,9 @@ function findingsInScope(text: string | null): number | null {
 function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null, raw: boolean): void {
   if (after !== null && after !== 'review' && after !== 'fix') error('--after takes "review" or "fix"', ERROR_REASON.INVALID_ARGUMENT);
   const run = loadRun(ctx, id, 'review fix-loop');
+  requirePhaseDir(run);
+  // Each call, so also what the re-review or the fix left.
+  refuseLinkedReports(run);
   const review = run.artifact('REVIEW');
   const report = run.artifact('REVIEW-FIX');
   const loop = run.state['loop'] as (LoopStep & { files: string[] }) | undefined;
@@ -1030,6 +1046,8 @@ function fixSummary(run: Run, fields: Record<string, unknown>): string[] {
 /** After a failed fixer nothing is committed and the `.iterN.md` backups stay. */
 function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolean, raw: boolean): void {
   const run = loadRun(ctx, id, 'review fix-finish');
+  requirePhaseDir(run);
+  refuseLinkedReports(run);
   const fields = initFields(run);
   const commitDocs = fields['commit_docs'] === true;
   remove(run.artifact('REVIEW-CARRIED'));
