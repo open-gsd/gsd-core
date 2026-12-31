@@ -97,6 +97,8 @@ describe('#7879: completion of a dispatched plan', () => {
     ok(p.dir, ['run', 'dispatch', '--run', run, '--plan', '01-01']);
     const ask = (plan) => ok(p.dir, ['check', 'plan-completion', '--run', run, '--plan', plan]);
     const noRecord = ask('01-02');
+    // The record is asked before the index (design rows 24 and 25): without a dispatch both would be "no record".
+    ok(p.dir, ['run', 'dispatch', '--run', run, '--plan', '01-09']);
     const notIndexed = ask('01-09');
     // A second folder of the same phase makes the index answer with an error.
     fs.mkdirSync(path.join(p.planning, 'phases', '01-y'));

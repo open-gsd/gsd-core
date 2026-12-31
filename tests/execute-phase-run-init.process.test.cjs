@@ -113,8 +113,9 @@ describe('#7879: the other grammars and verbs without the new options', () => {
 describe('#7879: what the report after a wave decides on', () => {
   test('the plan index marks the plans of a later wave as open, and none after the last wave', (t) => {
     const p = project(t, { plans: [] });
-    for (const [plan, wave] of [['01-01', 1], ['01-02', 2]]) {
-      fs.writeFileSync(path.join(p.phaseDir, `${plan}-PLAN.md`), `---\nwave: ${wave}\n---\n# Plan\n`);
+    // The index takes a plan's wave from depends_on.
+    for (const [plan, wave, dependsOn] of [['01-01', 1, '[]'], ['01-02', 2, '["01-01"]']]) {
+      fs.writeFileSync(path.join(p.phaseDir, `${plan}-PLAN.md`), `---\nwave: ${wave}\ndepends_on: ${dependsOn}\n---\n# Plan\n`);
     }
     const open = () => ok(p.dir, ['query', 'phase-plan-index', '01']).plans
       .filter((plan) => plan.has_summary !== true).map((plan) => [plan.id, plan.wave]);

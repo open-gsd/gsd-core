@@ -34,7 +34,8 @@ function ok(cwd, args, options) {
   return result.json ?? result.text;
 }
 
-const planDirName = (phase) => `${phase}-x`;
+/** The folder of a phase has its padded number, as the phase commands write it. */
+const planDirName = (phase) => `${phase.replace(/^\d+/, (digits) => digits.padStart(2, '0'))}-x`;
 
 /** A committed git project with one phase holding the given plan files, removed when the test ends. */
 function project(t, { phase = '01', plans = ['01-01'], config = {}, git = true, planBody = '---\nwave: 1\n---\n# Plan\n' } = {}) {
@@ -52,13 +53,14 @@ function project(t, { phase = '01', plans = ['01-01'], config = {}, git = true, 
 }
 
 function git(dir, args, env = {}) {
-  return gitOrThrow(args, {
+  const stdout = gitOrThrow(args, {
     cwd: dir,
     env: environment({
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
       GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test', ...env,
     }),
   });
+  return { stdout };
 }
 
 /** An empty commit is allowed: the subject is what the probes read. `date` sets the committer and author time. */

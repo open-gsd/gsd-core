@@ -1580,12 +1580,16 @@ describe('#6089 the spec check of verbatimFlags', () => {
     ['with eqFlags', { ...base, eqFlags: ['a'] }],
     ['with optionalValueFlags', { ...base, optionalValueFlags: ['a'] }],
     ['with singleFlags', { ...base, singleFlags: ['a'] }],
-    ['with repeatableFlags', { ...base, repeatableFlags: ['a'] }],
   ]) {
     test(name, () => {
       assert.throws(() => parseNamedArgs([], spec), { name: 'TypeError', message: /verbatimFlags/ });
     });
   }
+
+  // #7879: run resume-command repeats --without and --with, whose values are flags.
+  test('with repeatableFlags each occurrence gives the next token, whatever it starts with', () => {
+    assert.deepStrictEqual(parseNamedArgs(['--a', '--x', '--a', '-y'], { ...base, repeatableFlags: ['a'] }), { ok: true, data: { a: ['--x', '-y'] } });
+  });
 });
 
 describe('#6089 a repeatable flag may keep an empty occurrence', () => {

@@ -1542,7 +1542,8 @@ function commitOn(proj, branch, subject, iso) {
 }
 
 const epoch = (iso) => Math.floor(Date.parse(iso) / 1000);
-const DISPATCH = '2026-03-10T10:00:00Z';
+// The run record holds the form of toISOString, with milliseconds.
+const DISPATCH = '2026-03-10T10:00:00.000Z';
 const AFTER = '2026-03-10T10:07:00Z';
 const LATER = '2026-03-10T10:09:30Z';
 const BEFORE = '2026-03-10T09:00:00Z';
