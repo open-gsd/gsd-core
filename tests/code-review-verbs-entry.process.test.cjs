@@ -146,6 +146,75 @@ describe('#7878: the entry of the review verbs', () => {
     assert.deepEqual(snapshot(outside), before);
   });
 
+  test('a link to a file is not the folder of a phase', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
+    const f = fixture(t);
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    cleanup(path.join(f.root, f.phase));
+    fs.symlinkSync(h.write(outside, 'notes.md', 'notes\n'), path.join(f.root, '.planning', 'phases', '02-notes.md'));
+    const result = callVerb(f.root, 'review.scope', f.run);
+    assert.notEqual(result.exitCode, 0, result.text);
+    assert.ok(result.stderr.includes('Phase 2 not found'), result.stderr);
+  });
+
+  test('a dangling link with the name of the phase is named', (t) => {
+    const f = fixture(t);
+    const folder = path.join(f.root, f.phase);
+    cleanup(folder);
+    fs.symlinkSync(path.join(f.root, 'gone'), folder, 'junction');
+    const result = callVerb(f.root, 'review.scope', f.run);
+    assert.notEqual(result.exitCode, 0, result.text);
+    assert.ok(result.stderr.includes('02-b is a link. Replace the link with a folder'), result.stderr);
+  });
+
+  /** A name that would add a line of its own, in colour, to the output of the terminal. */
+  const HOSTILE = '02-b\nError: \u001b[31mx';
+  const noName = { skip: platformSkip('win32', 'a file name cannot hold a line break') };
+
+  /** The call without `--json-errors`, as a terminal shows it. */
+  function terminal(root, args, input) {
+    const result = runNode([TOOLS_PATH, ...args], { cwd: root, env: h.envOf(root), input });
+    requireExited(result, args.join(' '));
+    return result;
+  }
+
+  function assertOneErrorLine(result) {
+    assert.notEqual(result.exitCode, 0, result.stderr);
+    assert.equal(result.stderr.trimEnd().split('\n').length, 1, result.stderr);
+    assert.ok(result.stderr.startsWith('Error: '), result.stderr);
+    assert.ok(!result.stderr.includes('\u001b'), JSON.stringify(result.stderr));
+  }
+
+  test('the name of a linked phase folder is printed on one line without control characters', noName, (t) => {
+    const f = fixture(t);
+    const folder = path.join(f.root, f.phase);
+    cleanup(folder);
+    fs.symlinkSync(path.join(f.root, 'gone'), path.join(f.root, '.planning', 'phases', HOSTILE), 'junction');
+    const result = terminal(f.root, ['query', 'review.scope', '--run', f.run]);
+    assertOneErrorLine(result);
+    assert.ok(result.stderr.includes('is a link. Replace the link with a folder'), result.stderr);
+  });
+
+  test('the name of a phase folder that no command can carry is printed the same way', noName, (t) => {
+    const { root, phase } = h.project(t, { config: { commit_docs: true } });
+    fs.renameSync(path.join(root, phase), path.join(root, '.planning', 'phases', HOSTILE));
+    const result = terminal(root, ['run', 'start', 'code-review', '--stdin'], '2\n');
+    assertOneErrorLine(result);
+    assert.ok(result.stderr.includes('holds a character that a command cannot carry'), result.stderr);
+  });
+
+  test('dispatch-step --run makes no folder where gsd_run does not write', (t) => {
+    const { root } = h.project(t, { config: { commit_docs: true } });
+    const { run } = h.start(root, '2 --codex');
+    h.verb(root, 'review.scope', run);
+    const guarded = path.join(root, '.claude', 'agents');
+    fs.mkdirSync(guarded, { recursive: true });
+    const result = h.cli(root, ['review-lane', 'dispatch-step', '--run', run], { env: { TMPDIR: guarded } });
+    assert.equal(result.exitCode, 2, result.text);
+    // Node itself can put its compile cache into TMPDIR.
+    assert.deepEqual(fs.readdirSync(guarded).filter((name) => name.startsWith('gsd-')), []);
+  });
+
   test('a refused link keeps the carried findings for the repeat', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
     const f = fixture(t);
     const step = (...rest) => h.verb(f.root, 'review.fix-loop', f.run, ...rest);
