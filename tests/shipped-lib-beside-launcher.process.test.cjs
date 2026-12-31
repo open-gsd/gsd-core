@@ -25,10 +25,6 @@ const dirIn = (variable, file) => `"\${${variable}:+$${variable}/${file}}"`;
 
 // [text, file, path below the install, the word that holds the file, a miss: 'stop' | 'warn' | 'silent']
 const SITES = [
-  ['gsd-core/workflows/code-review.md', 'code-review-flags.cjs', lib, dirIn('GSD_LIB_DIR', 'code-review-flags.cjs'), 'stop'],
-  ['gsd-core/workflows/code-review.md', 'code-review-depth.cjs', lib, dirIn('GSD_LIB_DIR', 'code-review-depth.cjs'), 'stop'],
-  ['gsd-core/workflows/code-review.md', 'fallow-runner.cjs', lib, dirIn('GSD_LIB_DIR', 'fallow-runner.cjs'), 'warn'],
-  ['gsd-core/workflows/code-review/steps/structural-pre-pass.md', 'fallow-runner.cjs', lib, dirIn('GSD_LIB_DIR', 'fallow-runner.cjs'), 'stop'],
   ['gsd-core/workflows/review.md', 'pattern.cjs', lib, dirIn('GSD_LIB_DIR', 'pattern.cjs'), 'stop'],
   ['gsd-core/workflows/spec-phase.md', 'edge-probe.cjs', lib, '"$EDGE_PROBE_JS"', 'stop'],
   ['gsd-core/workflows/ui-phase.md', 'ui-consideration-probe.cjs', lib, '"$UI_PROBE_JS"', 'stop'],
@@ -158,7 +154,7 @@ describe('#7875 a shipped block loads a GSD file only from beside gsd_run', () =
   test('a gsd_run shell function is not read as a path', (t) => {
     // `command -v` prints the bare name of a function; its folder is ".", the current directory.
     const box = sandbox(t);
-    const [text, file, , word] = SITES[1];
+    const [text, file, , word] = SITES[0];
     const result = run(box, `gsd_run() { :; }\n${lookup(text, file)}${printed(word)}`, '');
     assert.notEqual(result.exitCode, 0);
     assert.equal(result.stdout, '');
@@ -172,9 +168,8 @@ function blockOf(text, words) {
   return block.body;
 }
 
-/** A module that records that it ran. It answers for both libraries that the blocks below load. */
-const planted = (marker) => `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`
-  + 'exports.normalizeFallowReportFile = () => ({});\n';
+/** A module that records that it ran. */
+const planted = (marker) => `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran');\n`;
 
 describe('#7875 a whole block runs no file of the project when the lookup finds nothing', () => {
   const API_COVERAGE = 'capabilities/ai-integration/fragments/api-coverage-plan-pre.md';
@@ -188,15 +183,4 @@ describe('#7875 a whole block runs no file of the project when the lookup finds 
       assert.equal(fs.existsSync(marker), false);
     });
   }
-
-  test('gsd-core/workflows/code-review.md: without the lookup, node_modules of the project is not loaded', (t) => {
-    const box = sandbox(t);
-    const marker = path.join(box.project, 'marker');
-    put(path.join(box.project, 'node_modules', 'fallow-runner.cjs'), planted(marker));
-    put(path.join(box.project, 'FALLOW.json'), '{}');
-    const block = blockOf('gsd-core/workflows/code-review.md', 'FALLOW_NORMALIZED_PATH=');
-    const result = run(box, `FALLOW_JSON_PATH=FALLOW.json\nPHASE_DIR=.\n${block}`, '');
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(fs.existsSync(marker), false);
-  });
 });

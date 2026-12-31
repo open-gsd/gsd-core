@@ -196,48 +196,6 @@ describe('execute-phase codebase-drift gate: exit 69 keeps its payload, a verb t
   });
 });
 
-describe('code-review structural pre-pass: the fallow base is read from a captured status, and a widening is visible (structural-pre-pass.md)', { skip: SKIP }, () => {
-  const FILE = 'gsd-core/workflows/code-review/steps/structural-pre-pass.md';
-  const lines = () => [...span(FILE, 'FALLOW_SCOPE_JSON=$(gsd_run check evaluation-scope', 'echo "NOTE: no phase base commit found'), 'fi'];
-  const probe = 'printf "ARGS=%s\\n" "${FALLOW_SCOPE_ARGS[*]}"; printf "RC=%s\\n" "$FALLOW_SCOPE_RC"';
-  const preamble = ['PADDED_PHASE=01; FALLOW_SCOPE_ARGS=()'];
-  const WITH_BASE = '{\n  "status": "resolved",\n  "rangeBase": "abc1234",\n  "commits": []\n}';
-
-  test('exit 0 with a rangeBase: fallow is scoped with --changed-since, no warning', () => {
-    const r = runBash(lines(), { stdout: WITH_BASE, rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^ARGS=--changed-since abc1234$/m);
-    assert.match(r.stdout, /^RC=0$/m);
-    assert.equal(r.stderr, '');
-  });
-
-  test('exit 0 without a rangeBase: the whole-repository audit is stated, not silent', () => {
-    const r = runBash(lines(), { stdout: '{\n  "status": "resolved",\n  "rangeBase": null\n}', rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^ARGS=$/m);
-    assert.match(r.stderr, /NOTE: no phase base commit found; fallow audits the whole repository/);
-  });
-
-  test('exit 69 (could not look): the widening to repo scope is kept AND named with the status; a base in the payload is never used', () => {
-    const r = runBash(lines(), { stdout: WITH_BASE, rc: 69 }, { preamble, probe });
-    assert.equal(r.status, 0, `the capture must survive set -e: ${r.stderr}`);
-    assert.match(r.stdout, /^ARGS=$/m, 'an unavailable resolver never scopes the audit');
-    assert.match(r.stdout, /^RC=69$/m);
-    assert.match(r.stderr, /WARNING: evaluation-scope could not resolve the phase base \(exit 69\); fallow audits the whole repository/);
-  });
-
-  test('any other non-zero status (limit-1 and limit+1 of UNAVAILABLE, and 1) stops the block with that status, and the message of the call shows', () => {
-    // #7876: only 69 is an answer. The stub says its own error, as the CLI does: the block must not hide it.
-    const failing = [...preamble, 'gsd_run() { echo "evaluation-scope failed" >&2; return "$STUB_RC"; }'];
-    for (const rc of [1, 2, 68, 70]) {
-      const r = runBash(lines(), { stdout: '', rc }, { preamble: failing, probe });
-      assert.equal(r.status, rc, `exit ${rc}: ${r.stderr}`);
-      assert.match(r.stderr, /evaluation-scope failed/);
-      assert.equal(r.stdout, '', `exit ${rc}: nothing after the failed call runs`);
-    }
-  });
-});
-
 describe('plan-phase decision-coverage-plan gate: a gate that could not run stops instead of passing (plan-phase.md)', { skip: SKIP }, () => {
   // Through the end of the block's own verdict guard (the `jq` blocking arm closes with a lone `}`).
   const lines = () => span('gsd-core/workflows/plan-phase.md', 'GATE_RESULT=$(gsd_run query check.decision-coverage-plan', '}');
