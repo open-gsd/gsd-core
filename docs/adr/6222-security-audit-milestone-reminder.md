@@ -37,11 +37,11 @@ The key read keeps the sibling `|| echo "false"` fallback, so a broken `gsd-tool
 
 ### 5. Partition check — the branch stays on the eager spine
 
-`docs/PARTITION-RULES.md` ("Deciding whether a file is worth splitting", lines 126-130 and 142-144) asks for a re-evaluation when a later change gives an already-split workflow a new off-by-default branch: `complete-milestone.md` was split in Phase 5, and this slice adds an off-by-default step to its eager spine (37 lines, +2,562 bytes: 39,607 → 42,169 bytes). The criterion was re-evaluated and the eager spine is still the right home for this branch:
+`docs/PARTITION-RULES.md` ("Deciding whether a file is worth splitting", lines 126-130 and 142-144) asks for a re-evaluation when a later change gives an already-split workflow a new off-by-default branch: `complete-milestone.md` was split in Phase 5, and this slice adds an off-by-default step to its eager spine (37 lines, +2,562 bytes: 36,877 → 39,439 bytes). The criterion was re-evaluated and the eager spine is still the right home for this branch:
 
 - **The gate read has to be eager.** The close must read `workflow.security_audit_phase` and decide to skip before any detail can load, and the read is the same house-pattern scope parse (`GSD_ARGS`/`GSD_WS` + `config-get`) every scoped step uses. Moving the gate into a lazy detail fragment would make the step's decision depend on loading.
-- **Only the optional prose could move, and the saving is not worth a new seam.** The evidence-search prose could move to the existing `complete-milestone/detail/elaboration.md` (23.4 KB), but the optional branch is one 37-line step sharing that gate; cutting it in two would split one step across two files to save ~1 KB on the spine while adding a reference to maintain.
-- **The cost is measured and acknowledged.** +2,562 bytes on a 42.2 KB workflow that already carries a 23.4 KB detail payload is recorded through ADR-3942's `Emitted-Drift-Ack-Growth` trailer and the regenerated compact-content benchmark baseline — the same mechanism the Phase 5 split used (that split's measured return on this file was ~10.4 KB; PARTITION-RULES.md:139-140).
+- **Only the optional prose could move, and the saving is not worth a new seam.** The evidence-search prose could move to the existing `complete-milestone/detail/elaboration.md` (20.6 KB), but the optional branch is one 37-line step sharing that gate; cutting it in two would split one step across two files to save ~1 KB on the spine while adding a reference to maintain.
+- **The cost is measured and acknowledged.** +2,562 bytes on a 39.4 KB workflow that already carries a 20.6 KB detail payload is recorded through ADR-3942's `Emitted-Drift-Ack-Growth` trailer and the regenerated compact-content benchmark baseline — the same mechanism the Phase 5 split used (that split's measured return on this file was ~10.4 KB; PARTITION-RULES.md:139-140).
 
 This disposition is not permanent: if the reminder grows (for example, when the deferred roadmap phase lands here), the evidence-search prose should move to the existing detail fragment first.
 
@@ -49,7 +49,7 @@ This disposition is not permanent: if the reminder grows (for example, when the 
 
 - With the key `false` (default) or absent, nothing changes — zero behavior change for every existing project.
 - With the key on, the close gains one advisory banner; the close proceeds either way.
-- The step adds 672 proxy tokens to `complete-milestone.md`'s eager spine (18138 → 18810 off / 11067 → 11739 on; ADR-4139 boundary; baseline regenerated).
+- The step adds 672 proxy tokens to `complete-milestone.md`'s eager spine (16119 → 16791 off / 10078 → 10750 on; ADR-4139 boundary; baseline regenerated).
 - Audit evidence is the executing model's judgment; the reminder is advisory by design (see Decision 3).
 - Deferred until the reminder proves insufficient: the `/gsd-new-project` / `/gsd-new-milestone` question and the roadmapper-injected final "Security Audit" phase (tracked on #6222, per the owner ruling).
 
