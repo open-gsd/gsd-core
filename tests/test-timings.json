@@ -549,8 +549,6 @@
     "inline-plan-threshold.test.cjs": 130,
     "insert-nest-rule.test.cjs": 13,
     "insert-phase-chain-placeholder.test.cjs": 99,
-    "insert-phase-init-context.test.cjs": 2853,
-    "insert-phase-note-literal.test.cjs": 1462,
     "insert-phase-progress-state-patch-6506.test.cjs": 551,
     "install-fs-adapter-seam.test.cjs": 43,
     "install-manifest-record.process.test.cjs": 692,
