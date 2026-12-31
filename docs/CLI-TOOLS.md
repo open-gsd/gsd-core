@@ -2207,9 +2207,13 @@ A `--files` entry that is outside the repository is not in the scope. When no en
 
 `review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. The loop ends after three review passes.
 
-Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
+Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. It shows no summary of success. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
 
-`skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime.
+`review.accept`, `review.fix-loop` and `review.fix-finish` refuse a report that is a link. A configuration that cannot be read ends a review verb.
+
+`skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime. It fails when the skills folder of the runtime does not exist.
+
+### check phase-not-started
 
 ```bash
 # Answer if a command may convert a phase

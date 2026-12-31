@@ -134,7 +134,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `check.decision-format` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
 | `check.evaluation-scope` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 14/14 | — |
 | `check.gap-analysis-plan-post` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
-| `check.phase-not-started` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 1/1 | — |
+| `check.phase-not-started` | [CLI-TOOLS.md#check-phase-not-started](../CLI-TOOLS.md#check-phase-not-started) | Reference | 1/1 | — |
 | `check.predicate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 4/4 | — |
 | `check.prohibition-enforcement` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
 | `check.tdd-red-evidence` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
