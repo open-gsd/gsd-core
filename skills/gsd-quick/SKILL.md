@@ -81,7 +81,7 @@ Keep `run` and `derived.planning_root`, which is `{planning_root}` below.
 
 When SUBCMD=list:
 
-Search for the files `{planning_root}/quick/*/*` with your Glob tool, one time. Each folder name in the result is a task, and the plan and the summary of a task come from the same result. A folder without a file is not listed.
+Search for the files `{planning_root}/quick/*/*` with your Glob tool, one time. Each folder name in the result is a task, and the plan and the summary of a task come from the same result. A folder without a file is not listed. A search tool can cut a long result. If the result says that it was cut, or if it holds 100 files or more, print `This list can be incomplete: the search result was cut.` after the count.
 
 For each folder in the result:
 - The plan is the file whose name ends with `-PLAN.md`, else `PLAN.md`.
