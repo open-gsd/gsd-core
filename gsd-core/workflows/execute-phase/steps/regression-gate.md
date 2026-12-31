@@ -31,8 +31,8 @@ For each VERIFICATION.md found, look for test file references:
 
 Write all unique test file paths to the handoff file, one path per line (#4915). Each fenced
 `bash` block is dispatched as its own shell, so a shell variable assigned here would never reach
-`regression-gate-run.md` — the file is the hand-off. Replace the example lines with the real paths;
-write none when no test file was found. `{random}` is new letters and digits on each call:
+`regression-gate-run.md` — the file is the hand-off. Replace the example lines with the real paths.
+Write none when no test file was found. `{random}` is new letters and digits on each call:
 
 ```bash
 # gsd-handoff:begin regression-files-write
