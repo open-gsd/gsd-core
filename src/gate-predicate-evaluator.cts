@@ -52,6 +52,12 @@ const PHASE_ENV_NAMES = Object.freeze(Object.keys(PHASE_ENV_KEYS));
 /** `reason` of a thrown phase-value refusal. */
 const PHASE_REFUSAL_REASON = Object.freeze({ UNPROVABLE_PLACEHOLDER: 'unprovable-placeholder', OPTION_LIKE_VALUE: 'option-like-phase-value' });
 
+/**
+ * The kinds that run a manifest-declared command (#7971). The capability trust gate discloses each
+ * gate of these kinds and asks for consent. A new kind that starts a program must be listed here.
+ */
+const COMMAND_KINDS: ReadonlyArray<string> = Object.freeze(['command-exit-zero']);
+
 // ─── Types (internal; runtime API is the `export =` block) ────────────────────
 
 interface PredicateContext {
@@ -330,7 +336,8 @@ function evaluatePredicate(predicate: unknown, context: unknown, deps: unknown):
     }
   }
 
-  const handler = KIND_TABLE[kind];
+  // Own keys only: a kind such as "constructor" names no handler.
+  const handler = Object.prototype.hasOwnProperty.call(KIND_TABLE, kind) ? KIND_TABLE[kind] : undefined;
   if (!handler) {
     throw new Error(`Unknown predicate kind: "${kind}". Known kinds: ${EVALUATOR_KINDS.join(', ')}`);
   }
@@ -349,4 +356,5 @@ export = {
   EVALUATOR_KINDS,
   PHASE_ENV_NAMES,
   PHASE_REFUSAL_REASON,
+  COMMAND_KINDS,
 };

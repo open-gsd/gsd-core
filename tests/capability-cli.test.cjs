@@ -59,7 +59,7 @@ function makeCwdWithStrict(strictValue) {
  * (usable directly as an install <spec>). Declarative by default; pass `hooks`
  * (with materialized scripts) to make it an executable surface requiring consent.
  */
-function writeCapSource(id, { version = '1.0.0', hooks = [], engines, mcp, requires, config, tier = 'standard' } = {}) {
+function writeCapSource(id, { version = '1.0.0', hooks = [], engines, mcp, requires, config, gates, tier = 'standard' } = {}) {
   const src = tmpDir(`cap-cli-src-${id}-`);
   const cap = {
     id,
@@ -76,7 +76,7 @@ function writeCapSource(id, { version = '1.0.0', hooks = [], engines, mcp, requi
     config: config ?? {},
     steps: [],
     contributions: [],
-    gates: [],
+    gates: gates ?? [],
   };
   if (engines) cap.engines = engines;
   if (mcp) cap.mcpServers = mcp; // object map { name: {command, ...} } — an executable surface
@@ -134,6 +134,33 @@ describe('capability install', () => {
     assert.equal(r.success, true, `install failed: ${r.error || r.output}`);
     assert.equal(parse(r.output).status, 'installed');
     assert.ok(readLedgerEntry(home, 'execyes'), 'ledger entry recorded');
+  });
+
+  // #7971: a gate command needs consent at install, and again when an update changes it.
+  test('a command gate needs --yes at install and at an update that changes the command', async () => {
+    const home = tmpDir('cap-cli-home-');
+    const cwd = makeCwd();
+    const gate = (command) => ({
+      point: 'verify:pre', check: { predicate: { kind: 'command-exit-zero', command } }, blocking: true, onError: 'halt',
+    });
+    const src = writeCapSource('gatecap', { gates: [gate('npm run check')] });
+    const refused = await runGsdToolsAsync(['capability', 'install', src, '--scope', 'global'], cwd, scopeEnv(home));
+    assert.equal(refused.success, false, 'a gate command installs only with consent');
+    assert.equal(readLedgerEntry(home, 'gatecap'), null);
+    const installed = await runGsdToolsAsync(['capability', 'install', src, '--scope', 'global', '--yes', '--raw'], cwd, scopeEnv(home));
+    assert.equal(installed.success, true, `install failed: ${installed.error || installed.output}`);
+
+    const file = path.join(src, 'capability.json');
+    const next = JSON.parse(fs.readFileSync(file, 'utf8'));
+    next.version = '2.0.0';
+    next.gates = [gate('npm run other')];
+    fs.writeFileSync(file, JSON.stringify(next, null, 2));
+    const update = await runGsdToolsAsync(['capability', 'update', '--all', '--scope', 'global', '--raw'], cwd, scopeEnv(home));
+    assert.equal(update.success, false, 'a changed gate command updates only with consent');
+    const [row] = parse(update.output).updated;
+    assert.equal(row.status, 'aborted');
+    assert.equal(row.requiresConsent, true);
+    assert.equal(readLedgerEntry(home, 'gatecap').version, '1.0.0');
   });
 
   test('a reserved-namespace id is blocked', async () => {
