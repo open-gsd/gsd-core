@@ -617,7 +617,15 @@ function batchManifestPath(ctx: ProjectContext, batchId: string): string {
 function createBatch(
   ctx: ProjectContext,
   itemsInput: QuickBatchItemInput[],
-  options: { clock?: Clock; batchOptions?: Record<string, unknown>; baseRevision?: string } = {},
+  options: {
+    clock?: Clock;
+    batchOptions?: Record<string, unknown>;
+    baseRevision?: string;
+    /** The id of an earlier call of the same run that wrote no batch (#7888). */
+    batchId?: string;
+    /** Called with the id before the batch is written; a failure it returns stops the write (#7888). */
+    beforeWrite?: (batchId: string) => BatchFailure | null;
+  } = {},
 ): Result<{ batchId: string; manifestPath: string; manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'createBatch');
   if (!Array.isArray(itemsInput) || itemsInput.length === 0) {
@@ -641,9 +649,11 @@ function createBatch(
       collectExistingBatchQuickIds(ctx, used);
 
       const { dateStr, startBlock } = dateAndStartBlock(new Date(clock.now()));
-      const allocated = allocateIdsGivenUsed(dateStr, startBlock, itemsInput.length + 1, used);
-      const batchId = allocated[0];
-      const quickIds = allocated.slice(1);
+      const reserved = options.batchId;
+      if (reserved !== undefined) used.add(reserved);
+      const allocated = allocateIdsGivenUsed(dateStr, startBlock, itemsInput.length + (reserved === undefined ? 1 : 0), used);
+      const batchId = reserved ?? allocated[0];
+      const quickIds = allocated.slice(reserved === undefined ? 1 : 0);
 
       const items: QuickBatchItem[] = itemsInput.map((input, i) => ({
         quick_id: quickIds[i],
@@ -690,6 +700,8 @@ function createBatch(
       const manifestPath = batchManifestPath(ctx, batchId);
       const text = serializeManifest(manifest);
       if (!text.ok) return text;
+      const stopped = options.beforeWrite?.(batchId) ?? null;
+      if (stopped !== null) return stopped;
       platformWriteSync(manifestPath, text.value);
 
       return { ok: true, value: { batchId, manifestPath, manifest } };

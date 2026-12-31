@@ -85,6 +85,8 @@ interface RunInput {
   values: Record<string, unknown>;
   steps: Record<string, string>;
   store(key: string, value: string): void;
+  /** As `store`, but a value that cannot be stored is the returned failure and ends nothing (#7888). */
+  tryStore(key: string, value: string): { ok: false; reason: string; code: string } | null;
 }
 
 interface Failed {
@@ -249,12 +251,18 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
 
   /** `quick-batch create --run`: the tasks and modes of the run. A second call gives the batch of the first. */
   function createFromRun(current: RunInput): void {
+    // The run holds the id before the batch is written. `batch_written` then says that the batch was there, so a
+    // batch that the user removed is reported as missing and is not made again.
     const made = current.steps['batch_id'];
     if (made !== undefined) {
       // A second call resumes the batch, so a HEAD that does not continue the batch is refused (REQ-QB-12).
       const again = resume(made, presentHead() ?? '') as Failed & { ok: boolean; value?: { manifest: LoadedManifest } };
-      emit(again.ok && again.value ? { ok: true, value: { batch_id: made, batchId: made, manifest: again.value.manifest } } : again);
-      return;
+      const neverWritten = !again.ok && again.code === 'batch_not_found' && current.steps['batch_written'] === undefined;
+      if (!neverWritten) {
+        if (again.ok && current.steps['batch_written'] === undefined) current.tryStore('batch_written', 'yes');
+        emit(again.ok && again.value ? { ok: true, value: { batch_id: made, batchId: made, manifest: again.value.manifest } } : again);
+        return;
+      }
     }
     const file = given(current.values['file']);
     const parsed = (file !== undefined
@@ -268,12 +276,15 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
     const created = qb.createBatch(ctx, (parsed.value ?? []).map((it) => ({ description: it.description })), {
       baseRevision: presentHead(),
       batchOptions: { modes },
+      batchId: made,
+      beforeWrite: (batchId: string) => current.tryStore('batch_id', batchId),
     }) as Failed & { ok: boolean; value?: { batchId: string } };
     if (!created.ok || !created.value) {
       refuse(error, created);
       return;
     }
-    current.store('batch_id', created.value.batchId);
+    // The batch is written. A run that cannot store this now stores it at the next call.
+    current.tryStore('batch_written', 'yes');
     output({ batch_id: created.value.batchId, ...created.value }, raw);
   }
 

@@ -144,7 +144,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--full': () => 'quick-batch does not support --full in v1',
     },
     flagsAt: 'edges',
-    steps: { batch_id: PHASE_RE },
+    steps: { batch_id: PHASE_RE, batch_written: /^yes$/ },
     // #7888: a list in the text beside --file is a conflict, as two flags are.
     textConflicts: '--file',
     project: 'required',
