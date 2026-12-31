@@ -1743,6 +1743,8 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * and `config-set-model-profile` are not here: each one can rename the old key `depth` in the defaults file of the
  * user (`src/config.cts`), and that migration takes no value from the caller. The `run` verbs serve the shell blocks
  * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
+ * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
+ * input, which an MCP call does not give.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
@@ -1757,7 +1759,8 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'inspect-dispatch-isolation', 'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read',
   'learnings.copy', 'learnings.delete', 'learnings.list', 'learnings.prune', 'learnings.query',
   'normalize-test-command', 'package-legitimacy.check', 'pr-subrepo', 'profile-questionnaire', 'profile-sample',
-  'quick-batch.cleanup-entry', 'record-dispatch-isolation', 'research-store.get', 'research-store.put',
+  'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
+  'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
   'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
   'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest',
