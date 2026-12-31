@@ -156,6 +156,9 @@ test('tools/call gsd_read_state + gsd_write_state: round-trip through the stateI
 
 // ─── gsd_read_state / gsd_write_state confinement to <cwd>/.planning (#6146) ─
 
+/** True when `text` holds `dir` in one of its two spellings: Windows can give the temp folder an 8.3 name. */
+const showsFolder = (text, dir) => [dir, fs.realpathSync.native(dir)].some((spelled) => text.includes(spelled));
+
 function stateCall(name, args, cwd) {
   return handleMessage({ jsonrpc: '2.0', id: 90, method: 'tools/call', params: { name, arguments: args } }, { cwd }).result;
 }
@@ -250,8 +253,8 @@ test('gsd_read_state / gsd_write_state: a relative path resolves against the ser
 // STATE.md raw and outside the STATE.md lock. The tool's STATE.md write now
 // holds the lock and goes through the write seam (ADR-4629 guard roster).
 test('tools/call gsd_write_state: a STATE.md destination is written under the STATE.md lock, through the seam (#5120)', (t) => {
-  // The adapter writes the confined (real) path, so the fixture is named by its real path too.
-  const dir = fs.realpathSync(createTempDir('mcp-5120-'));
+  // The adapter writes the confined path as the disk spells it (on Windows the long name), so the fixture does too.
+  const dir = createCanonicalTempDir('mcp-5120-');
   t.after(() => cleanup(dir));
   fs.mkdirSync(path.join(dir, '.planning'));
   const file = path.join(dir, '.planning', 'STATE.md');
@@ -278,7 +281,6 @@ test('tools/call gsd_write_state: a STATE.md destination is written under the ST
 // #5120 with #6146: no error of the STATE.md write checks may show the client the resolved root.
 test('tools/call gsd_write_state: a refused STATE.md names it inside .planning, never by an absolute path (#5120)', (t) => {
   const { dir } = makeStateFixture(t);
-  const realDir = fs.realpathSync(dir);
   const nested = path.join(dir, '.planning', 'workstreams', 'a');
   fs.mkdirSync(path.join(nested, 'STATE.md'), { recursive: true });
   const cases = [
@@ -289,7 +291,7 @@ test('tools/call gsd_write_state: a refused STATE.md names it inside .planning, 
     const res = stateCall('gsd_write_state', { path: file, content: 'x' }, dir);
     assert.strictEqual(res.isError, true, file);
     assert.match(res.content[0].text, expected);
-    assert.ok(!res.content[0].text.includes(dir) && !res.content[0].text.includes(realDir), res.content[0].text);
+    assert.ok(!showsFolder(res.content[0].text, dir), res.content[0].text);
   }
 });
 
@@ -538,7 +540,7 @@ test('a project reached through a link and with no .planning names no absolute p
     const text = res.content[0].text;
     assert.strictEqual(res.isError, true, text);
     assert.match(text, /ENOENT/);
-    assert.ok(!text.includes(base) && !text.includes(fs.realpathSync(base)), text);
+    assert.ok(!showsFolder(text, base), text);
   }
 });
 
@@ -562,7 +564,7 @@ function assertUnresolved(res, base) {
   assert.strictEqual(res.isError, true, text);
   assert.match(text, /The \.planning entry of this project does not resolve to a folder\./);
   assert.doesNotMatch(text, /GSD_MCP_PLANNING_STORE/);
-  assert.ok(!text.includes(base) && !text.includes(fs.realpathSync(base)), text);
+  assert.ok(!showsFolder(text, base), text);
 }
 
 test('a .planning link to a folder in the project that is not there gets the same answer (#7949)', (t) => {

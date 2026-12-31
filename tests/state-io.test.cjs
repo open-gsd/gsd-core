@@ -11,8 +11,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createStateIO } = require('../gsd-core/bin/lib/state-io.cjs');
 const { normalizeContent } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+
+/** True when `text` holds `dir` in one of its two spellings: Windows can give the temp folder an 8.3 name. */
+const showsFolder = (text, dir) => [dir, fs.realpathSync.native(dir)].some((spelled) => text.includes(spelled));
 
 test('filesystem stateIO: read/write delegate to fs (today behavior)', () => {
   const dir = createTempDir();
@@ -158,7 +161,7 @@ test('filesystem stateIO with a root: a rejection names the boundary and never d
   let message = '';
   try { io.read(secret); } catch (e) { message = String(e && e.message); }
   assert.match(message, /must be inside \.planning\//);
-  assert.ok(!message.includes(secret) && !message.includes(dir), `message leaked a path: ${message}`);
+  assert.ok(!message.includes(secret) && !showsFolder(message, dir), `message leaked a path: ${message}`);
 });
 
 test('filesystem stateIO with a root that is itself a symlink (a supported .planning layout): in-target paths work, escapes are rejected (#6146)', (t) => {
@@ -189,7 +192,9 @@ test('filesystem stateIO with a root: an absolute path inside the root still rea
 });
 
 test('filesystem stateIO: a failed write of a file other than STATE.md names no absolute path (#7949)', (t) => {
-  const dir = fs.realpathSync(createTempDir('state-io-7949-write-'));
+  // The adapter names the file as the disk spells it (on Windows the long name), so the mock does too.
+  const made = createTempDir('state-io-7949-write-');
+  const dir = fs.realpathSync.native(made);
   t.after(() => cleanup(dir));
   const file = path.join(dir, 'notes.md');
   const realWrite = fs.writeFileSync;
@@ -200,7 +205,7 @@ test('filesystem stateIO: a failed write of a file other than STATE.md names no 
 
   assert.throws(
     () => createStateIO({ io: 'filesystem' }, { root: dir }).write(file, 'x\n'),
-    (err) => err.code === 'EACCES' && err.message.includes('notes.md') && !err.message.includes(dir),
+    (err) => err.code === 'EACCES' && err.message.includes('notes.md') && !showsFolder(err.message, made),
   );
 });
 
@@ -211,8 +216,8 @@ test('filesystem stateIO: a failed write of a file other than STATE.md names no 
 // A STATE.md destination now takes the lock and writes through the seam, the
 // cmdStateMilestoneSwitch shape; every other destination is unchanged.
 test('filesystem stateIO: a STATE.md destination is written through the seam, under the STATE.md lock (#5120)', (t) => {
-  // The adapter writes the confined (real) path, so the fixture is named by its real path too.
-  const dir = fs.realpathSync(createTempDir('state-io-5120-'));
+  // The adapter writes the confined path as the disk spells it (on Windows the long name), so the fixture does too.
+  const dir = createCanonicalTempDir('state-io-5120-');
   t.after(() => cleanup(dir));
   const file = path.join(dir, 'STATE.md');
   const original = '---\r\nstatus: executing\r\n---\r\n# State\r\nline one\r\n\r\n\r\nline two\r\n';
@@ -238,7 +243,7 @@ test('filesystem stateIO: a STATE.md destination is written through the seam, un
 });
 
 test('filesystem stateIO: a STATE.md write that cannot take the lock throws and writes nothing (#5120)', (t) => {
-  const dir = fs.realpathSync(createTempDir('state-io-5120-nolock-'));
+  const dir = createCanonicalTempDir('state-io-5120-nolock-');
   t.after(() => cleanup(dir));
   const file = path.join(dir, 'STATE.md');
   fs.writeFileSync(file, '# before\n');
@@ -257,7 +262,8 @@ test('filesystem stateIO: a STATE.md write that cannot take the lock throws and 
 });
 
 test('filesystem stateIO: a lock error names no absolute path when the linked root is retargeted during the wait (#5120)', (t) => {
-  const dir = fs.realpathSync(createTempDir('state-io-5120-retarget-'));
+  const made = createTempDir('state-io-5120-retarget-');
+  const dir = fs.realpathSync.native(made);
   t.after(() => cleanup(dir));
   const before = path.join(dir, 'private-plans');
   const after = path.join(dir, 'other-plans');
@@ -280,10 +286,10 @@ test('filesystem stateIO: a lock error names no absolute path when the linked ro
 
   assert.throws(
     () => createStateIO({ io: 'filesystem' }, { root }).write(path.join(root, 'STATE.md'), '# new\n'),
-    (err) => err.code === 'EROFS' && err.message.includes('STATE.md.lock') && !err.message.includes(dir),
+    (err) => err.code === 'EROFS' && err.message.includes('STATE.md.lock') && !showsFolder(err.message, made),
   );
   mock.restoreAll();
-  assert.equal(fs.realpathSync(root), after, 'precondition: the root was retargeted');
+  assert.equal(fs.realpathSync.native(root), after, 'precondition: the root was retargeted');
 });
 
 test('filesystem stateIO: a volume where the native real path fails still reads and writes (#7948)', (t) => {
@@ -367,7 +373,6 @@ test('filesystem stateIO: a STATE.md path whose directory cannot hold it fails a
 // #5120 with #6146: confinement runs before the STATE.md checks and the lock.
 test('filesystem stateIO: a STATE.md path outside the root, or a link leaving it, gets the fixed text and takes no lock (#5120)', (t) => {
   const { dir, root, outside } = makeConfinementFixture(t);
-  const realDir = fs.realpathSync(dir);
   const io = createStateIO({ io: 'filesystem' }, { root });
   const outsideState = path.join(outside, 'STATE.md');
   fs.writeFileSync(outsideState, '# outside\n');
@@ -394,7 +399,7 @@ test('filesystem stateIO: a STATE.md path outside the root, or a link leaving it
   assert.throws(
     () => io.write(path.join(root, 'STATE.md'), '# new\n'),
     (err) => err.code === 'ENXIO' && err.message.startsWith('ENXIO: cannot write .planning/STATE.md: ')
-      && !err.message.includes(dir) && !err.message.includes(realDir),
+      && !showsFolder(err.message, dir),
   );
 });
 
@@ -407,7 +412,8 @@ test('filesystem stateIO: a STATE.md directory swapped before the lock is held g
     { label: 'replaced by another directory', swap: (ws) => fs.mkdirSync(ws) },
   ];
   for (const { label, swap } of cases) {
-    const dir = fs.realpathSync(createTempDir('state-io-5120-swap-'));
+    const made = createTempDir('state-io-5120-swap-');
+    const dir = fs.realpathSync.native(made);
     t.after(() => cleanup(dir));
     const root = path.join(dir, '.planning');
     const ws = path.join(root, 'workstreams', 'a');
@@ -430,7 +436,7 @@ test('filesystem stateIO: a STATE.md directory swapped before the lock is held g
 
     assert.throws(
       () => createStateIO({ io: 'filesystem' }, { root }).write(file, '# after\n'),
-      (err) => err.code === 'ESTALE' && !err.message.includes(dir),
+      (err) => err.code === 'ESTALE' && !showsFolder(err.message, made),
       label,
     );
     mock.restoreAll();
@@ -600,8 +606,13 @@ test('filesystem stateIO: state.md through many folder links is refused like the
   fs.symlinkSync(dir, path.join(dir, 'a'), 'junction');
   const long = path.join(dir, ...new Array(100).fill('a'), 'state.md');
 
+  // Windows follows at most 63 reparse points in one path, so it cannot make the real path of this one, and
+  // confinement refuses it before the STATE.md checks.
+  const refusal = process.platform === 'win32'
+    ? (err) => err.message === `state path must be inside ${path.basename(dir)}/`
+    : REFUSAL;
   const io = createStateIO({ io: 'filesystem' }, { root: dir });
-  assert.throws(() => io.write(long, '# new\n'), REFUSAL);
+  assert.throws(() => io.write(long, '# new\n'), refusal);
   assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
 });
 
@@ -668,7 +679,7 @@ test('filesystem stateIO: a missing root below a linked folder is named by no ab
   for (const call of [() => io.read(file), () => io.write(file, 'x\n')]) {
     assert.throws(call, (err) => {
       assert.equal(err.code, 'ENOENT');
-      assert.ok(!err.message.includes(dir) && !err.message.includes(fs.realpathSync(dir)), err.message);
+      assert.ok(!showsFolder(err.message, dir), err.message);
       return true;
     });
   }
