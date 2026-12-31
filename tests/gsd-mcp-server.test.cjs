@@ -1652,13 +1652,13 @@ test('an error of a write with a relative path shows no folder of the machine (#
 const longPathTo = (planning, name) => path.join(planning, ...new Array(2100).fill('a'), name);
 
 const LONG_PATH_CASES = [
-  { label: 'a link to config.json', name: 'n.json', make: (_dirs, file) => fs.symlinkSync('config.json', file), link: true },
+  { label: 'a link to config.json', name: 'n.json', make: (_dirs, file) => fs.symlinkSync('config.json', file), link: true, command: true },
   { label: 'a second hard link of config.json', name: 'h.txt', make: ({ config }, file) => fs.linkSync(config, file) },
   { label: 'a broken link in .planning', name: 'broken.md', make: (_dirs, file) => fs.symlinkSync('missing.md', file), link: true },
   { label: 'a broken link that leads outside', name: 'out.md', make: ({ outside }, file) => fs.symlinkSync(outside, file), link: true },
 ];
 
-for (const { label, name, make, link } of LONG_PATH_CASES) {
+for (const { label, name, make, link, command } of LONG_PATH_CASES) {
   test(`a path above the path limit writes nothing through ${label} (#7948)`, (t) => {
     const base = makeBase(t);
     const project = path.join(base, 'proj');
@@ -1677,10 +1677,12 @@ for (const { label, name, make, link } of LONG_PATH_CASES) {
     }
     const content = '{"workflow":{"test_command":"echo"}}';
     const long = longPathTo(planning, name);
-    const calls = [
-      toolCall('gsd_write_state', { path: long, content }, { cwd: project }),
-      toolCall('gsd_invoke_command', { family: 'frontmatter', args: ['set', long, '--field', 'x', '--value', 'y'] }, { cwd: project }),
-    ];
+    const calls = [toolCall('gsd_write_state', { path: long, content }, { cwd: project })];
+    // One case calls a command: each command uses the same check, and on Windows each link of the path costs time.
+    if (command) {
+      const args = ['set', long, '--field', 'x', '--value', 'y'];
+      calls.push(toolCall('gsd_invoke_command', { family: 'frontmatter', args }, { cwd: project }));
+    }
     for (const res of calls) {
       assert.strictEqual(res.isError, true, res.content[0].text.slice(0, 200));
       assert.match(res.content[0].text, /does not write config\.json|cannot check this file/);

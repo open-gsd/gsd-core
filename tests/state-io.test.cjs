@@ -582,6 +582,55 @@ for (const spelled of ['state.md', '\u017ftate.md']) test(`filesystem stateIO: $
   assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
 });
 
+test('filesystem stateIO: state.md through many folder links is refused like the exact name (#7948)', (t) => {
+  const dir = createTempDir('state-io-7948-many-links-');
+  t.after(() => cleanup(dir));
+  const target = path.join(dir, 'shared.md');
+  fs.writeFileSync(target, 'shared\n');
+  if (!trySymlink(target, path.join(dir, 'STATE.md'))) {
+    assert.equal(process.platform, 'win32', 'only Windows without the symlink privilege may skip this row');
+    t.skip('fs.symlinkSync needs a privilege on this Windows host');
+    return;
+  }
+  if (!fs.lstatSync(path.join(dir, 'state.md'), { throwIfNoEntry: false })) {
+    t.skip('this disk does not take state.md for STATE.md, so it is another file');
+    return;
+  }
+  // More links than one system call follows on any platform.
+  fs.symlinkSync(dir, path.join(dir, 'a'), 'junction');
+  const long = path.join(dir, ...new Array(50).fill('a'), 'state.md');
+
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  assert.throws(() => io.write(long, '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
+});
+
+/** A STATE.md with the second name `other.md`, and a state IO on its folder. */
+function makeTwoNames(t) {
+  const dir = createTempDir('state-io-7948-two-names-');
+  t.after(() => cleanup(dir));
+  const state = path.join(dir, 'STATE.md');
+  fs.writeFileSync(state, 'shared\n');
+  fs.linkSync(state, path.join(dir, 'other.md'));
+  return { dir, state, io: createStateIO({ io: 'filesystem' }, { root: dir }) };
+}
+
+test('filesystem stateIO: another name of STATE.md, a hard link, is refused like the exact name (#7948)', (t) => {
+  const { dir, state, io } = makeTwoNames(t);
+  assert.throws(() => io.write(path.join(dir, 'other.md'), '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(state, 'utf8'), 'shared\n', 'both names keep their bytes');
+});
+
+test('filesystem stateIO: STATE.md::$DATA is refused like the exact name (#7948)', (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('only Windows has stream names');
+    return;
+  }
+  const { state, io } = makeTwoNames(t);
+  assert.throws(() => io.write(`${state}::$DATA`, '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(state, 'utf8'), 'shared\n');
+});
+
 // #5120: a hard-linked STATE.md is refused like a symlink. The seam's atomic rename
 // would replace this name and detach it from the other name, so a shared file would
 // silently stop being shared; the seam's own direct-write fallback refuses a
