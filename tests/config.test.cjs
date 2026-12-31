@@ -3584,27 +3584,32 @@ describe('bug #3212 execute-phase stall detection and safe resume', () => {
     assert.equal(threshold.stdout.trim(), '10');
   });
 
-  test('execute-phase verifies partial-plan drift before dispatch', () => {
+  test('execute-phase verifies partial-plan drift before dispatch', (t) => {
+    const { ok, project, commit, start } = require('./helpers/execute-run.cjs');
     const workflow = read('gsd-core/workflows/execute-phase.md');
 
     assert.match(workflow, /<step name="safe_resume_gate"/, 'execute-phase must define a safe_resume_gate step');
-    // #4003 -> #5164: the gate asks the evaluation-scope resolver, which matches an anchored,
-    // zero-pad-tolerant subject pattern for the current plan id (a bare padded substring matched
-    // other milestones' plans), bounded to the current milestone.
-    assert.match(workflow, /gsd_run check evaluation-scope --plan "\$\{PHASE_NUMBER\}-\{plan_padded\}" --commits-only --milestone-bound/, 'safe resume gate must check commits for the current plan id through the resolver');
-    assert.match(workflow, /SUMMARY.md is missing/, 'safe resume gate must detect production commits with missing SUMMARY.md');
-    assert.match(workflow, /close out manually/, 'safe resume gate must offer manual close-out recovery');
-    assert.match(workflow, /re-execute from scratch/, 'safe resume gate must offer re-execute recovery');
-    assert.match(workflow, /mark-and-skip/, 'safe resume gate must offer mark-and-skip recovery');
+    assert.match(workflow, /^gsd_run check safe-resume --run \{run\} --plan \{plan_id\}$/m, 'the step asks the gate for each plan');
+    // #7879: the gate is one verb. It asks the evaluation-scope resolver for the commits of the plan (#5164) and
+    // writes the recovery options.
+    const { dir } = project(t);
+    commit(dir, 'feat(01-01): production work');
+    const gate = ok(dir, ['check', 'safe-resume', '--run', start(dir, '01').run, '--plan', '01-01']);
+    assert.equal(gate.block, true, JSON.stringify(gate));
+    assert.match(gate.message, /SUMMARY.md is missing/, 'safe resume gate must detect production commits with missing SUMMARY.md');
+    assert.match(gate.message, /close out manually/, 'safe resume gate must offer manual close-out recovery');
+    assert.match(gate.message, /re-execute from scratch/, 'safe resume gate must offer re-execute recovery');
+    assert.match(gate.message, /mark-and-skip/, 'safe resume gate must offer mark-and-skip recovery');
   });
 
   test('execute-phase has configurable executor stall surveillance after dispatch', () => {
     const workflow = read('gsd-core/workflows/execute-phase.md');
 
-    assert.match(workflow, /EXECUTOR_STALL_INTERVAL_MINUTES=.*executor\.stall_detect_interval_minutes/);
-    assert.match(workflow, /EXECUTOR_STALL_THRESHOLD_MINUTES=.*executor\.stall_threshold_minutes/);
-    assert.match(workflow, /DISPATCH_TS=/, 'execute-phase must record dispatch timestamp');
-    assert.match(workflow, /EXPECTED_BRANCH=/, 'execute-phase must record expected branch');
+    // #7879: init.execute-phase reads the two config keys, and `run dispatch` records the time and the branch.
+    assert.match(workflow, /`stall_detect_interval_minutes` is `EXECUTOR_STALL_INTERVAL_MINUTES`/);
+    assert.match(workflow, /`stall_threshold_minutes` is `EXECUTOR_STALL_THRESHOLD_MINUTES`/);
+    assert.match(workflow, /gsd_run run dispatch --plan \{plan_id\} --run \{run\}/, 'execute-phase must record the dispatch');
+    assert.match(workflow, /`at` is `DISPATCH_TS` and `branch` is `EXPECTED_BRANCH`/, 'execute-phase must record dispatch timestamp and expected branch');
     assert.match(workflow, /git log "\$\{EXPECTED_BRANCH\}" --since="\$\{DISPATCH_TS\}"/, 'stall check must inspect branch commits since dispatch');
     assert.match(workflow, /continue waiting/, 'stall warning must offer continue waiting');
     assert.match(workflow, /kill and retry/, 'stall warning must offer kill and retry');
