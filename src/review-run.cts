@@ -41,7 +41,7 @@ const { scanPhasePlans } = planScan;
 const { isDirectory } = runContext;
 import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp, LANE_DIR_PREFIX } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
-import { type ProjectContext } from './project-context.cjs';
+import { probeGitDirs, type ProjectContext } from './project-context.cjs';
 
 const { output, captureStdoutMaybeSync, resolveAtFileOutput, error, ERROR_REASON, printableArg } = io;
 
@@ -75,6 +75,50 @@ function nextFixStep(before: LoopStep, given: LoopInput): LoopResult {
   if (before.waiting === 'review') return to(given.status === 'clean' ? 'done' : 'fix');
   if (!given.report || given.inScope === 0 || before.iteration >= PASSES) return to('done');
   return to('review', before.iteration + 1);
+}
+
+/*
+ * The state of the fix. `loop` in the run record is the pass: `iteration`, the agent it `waiting`s for, its `files`,
+ * and `unmoved` while the earlier report is not aside. `owed` says that a fix was started and not finished, and only
+ * `review.fix-finish` removes it. `report`: REVIEW-FIX.md is there. `changed`: REVIEW.md differs from its copy of before
+ * the re-review. What `review.fix-start` does, and the pass that counts as unfinished:
+ *   none or unmoved:       start pass 1 (nothing to fix: `ended` if owed, else `done`) | that of `owed`
+ *   fix, no report:        `fix` again                                                | the fixer
+ *   fix, report:           --auto as `--after fix`, else `ended`                      | --auto the next reviewer
+ *   review, not changed:   --auto `review` again, else `ended`                        | --auto the reviewer
+ *   review, changed:       --auto as `--after review`, else `ended`                   | --auto the reviewer
+ *   done:                  `ended`                                                    | none
+ */
+interface LoopFacts { auto: boolean; report: boolean; reviewChanged: boolean; inScope: number | null; status: string }
+type Resume = 'repeat' | 'after-fix' | 'after-review' | 'ended';
+interface Pending { iteration: number; waiting: 'fix' | 'review' }
+interface Owed { stopped: Pending | null }
+
+/** How `review.fix-start` takes up a stored loop. No agent whose result is there is run again. */
+function resumeMove(loop: LoopStep, facts: LoopFacts): Resume {
+  if (loop.waiting === 'fix') {
+    if (!facts.report) return 'repeat';
+    return facts.auto ? 'after-fix' : 'ended';
+  }
+  if (loop.waiting !== 'review' || !facts.auto) return 'ended';
+  return facts.reviewChanged ? 'after-review' : 'repeat';
+}
+
+/** The agent that the pass of this loop did not get its result from, or null. */
+function unfinishedPass(loop: LoopStep, facts: LoopFacts): Pending | null {
+  if (loop.waiting === 'fix') {
+    if (!facts.report) return { iteration: loop.iteration, waiting: 'fix' };
+    if (!facts.auto) return null;
+    const next = nextFixStep(loop, { after: 'fix', report: true, inScope: facts.inScope, status: facts.status });
+    return next.waiting === 'review' ? { iteration: next.iteration, waiting: 'review' } : null;
+  }
+  return loop.waiting === 'review' && facts.auto ? { iteration: loop.iteration, waiting: 'review' } : null;
+}
+
+/** What stays owed when a new review removes the loop. */
+function owedAfterReview(owed: Owed | null, loop: LoopStep | null, facts: LoopFacts): Owed | null {
+  if (owed === null) return null;
+  return { stopped: loop === null ? owed.stopped : unfinishedPass(loop, facts) };
 }
 
 /** With the Windows path implementation, the Git Bash form `/c/R` of a drive is `C:/R`. */
@@ -322,9 +366,12 @@ function followUp(run: RunRef, flags = ''): string {
   return `${run.command('code-review')} ${run.phase}${flags}${run.workstream === null ? '' : ` --ws ${run.workstream}`}`;
 }
 
-const storeState = (run: Run, key: string, value: unknown): void => {
-  must(runContext.updateRunState(run.ctx, run.id, (state) => ({ ok: true, value: { ...state, [key]: value } })));
+/** Writes the given fields of the state in one step; a field that is `undefined` goes. */
+const storeState = (run: Run, fields: Record<string, unknown>): void => {
+  must(runContext.updateRunState(run.ctx, run.id, (state) => ({ ok: true, value: { ...state, ...fields } })));
 };
+const storedLoop = (run: { state?: Record<string, unknown> }): StoredLoop | null => (run.state?.['loop'] as StoredLoop | undefined) ?? null;
+const storedOwed = (run: RunRef): Owed | null => (run.state['owed'] as Owed | undefined) ?? null;
 
 const isFile = (file: string): boolean => {
   try { return fs.statSync(file).isFile(); } catch { return false; }
@@ -474,22 +521,81 @@ function phaseScope(run: Run, since: string): EvaluationScope {
 
 /** The top folder of the checkout that the run reviews: the linked worktree, also when the main one has `.planning`. */
 const checkoutOf = ({ ctx }: RunRef): string => ctx.worktreeRoot || ctx.projectRoot;
-const insideCheckout = (run: RunRef, folder: string): boolean => isInsideRepository(realExisting(folder), realExisting(checkoutOf(run)));
+const within = (file: string, folder: string): boolean => isInsideRepository(realExisting(file), realExisting(folder));
+const insideCheckout = (run: RunRef, folder: string): boolean => within(folder, checkoutOf(run));
 
 /**
- * The folders that a name of `--files` or of a SUMMARY is looked up in: the current folder, the project, then the
- * checkout. A folder outside the checkout is not one of them, so the main checkout never answers for a linked one.
+ * The checkout that the user works in. `project` is the project folder where it counts for names: not when it is
+ * another checkout of the same repository, but also when it holds the sub-repo of the shell (planning.sub_repos).
+ * #7888 has `workingCheckout` in gate-evaluation-scope.cts for the same question; it replaces this one after its merge.
  */
-const nameFolders = (run: Run): string[] => [process.cwd(), run.ctx.projectRoot, checkoutOf(run)].filter((folder) => insideCheckout(run, folder));
+function workingCheckout(run: RunRef): { dir: string; project: string | null } {
+  const { projectRoot, gitCommonDir } = run.ctx;
+  const dir = checkoutOf(run);
+  if (insideCheckout(run, projectRoot)) return { dir, project: projectRoot };
+  const found = probeGitDirs(projectRoot, (args, opts) => execGit(args, { ...opts, env: { GIT_TERMINAL_PROMPT: '0' } }));
+  // The second line is the common git folder.
+  const common = found.exitCode === 0 ? found.stdout.trim().split('\n')[1]?.trim() : undefined;
+  const other = common !== undefined && gitCommonDir !== null
+    && realExisting(path.resolve(projectRoot, common)) === realExisting(gitCommonDir);
+  return { dir, project: other ? null : projectRoot };
+}
+
+/** The folders that a name of `--files` or of a SUMMARY is looked up in: the current folder, the project, the checkout. */
+function nameFolders(run: Run): string[] {
+  const { dir, project } = workingCheckout(run);
+  const cwd = process.cwd();
+  return [
+    ...(within(cwd, dir) || (project !== null && within(cwd, project)) ? [cwd] : []),
+    ...(project === null ? [] : [project]),
+    dir,
+  ];
+}
+
+/** The real folder of a file with its own name, so a link stays the link. */
+const placeOf = (file: string): string => path.join(realExisting(path.dirname(file)), path.basename(file));
+
+/**
+ * The stored name of a found file: relative to the top folder of the checkout with `/`, else its full path. The run
+ * record, the answers, the lanes and the depth rules all read this one name.
+ */
+function storedName(run: RunRef, file: string): string {
+  const top = realExisting(checkoutOf(run));
+  const at = placeOf(file);
+  return toPosix(isInsideRepository(at, top) ? path.relative(top, at) : path.resolve(file));
+}
+
+/** Whether the current folder is the top folder, where a stored name opens the tested file. */
+const atTop = (run: RunRef): boolean => realExisting(process.cwd()) === realExisting(checkoutOf(run));
+
+/** The names for an agent: the stored ones at the top folder, else full paths. */
+const agentNames = (run: RunRef, names: string[]): string[] =>
+  (atTop(run) ? names : names.map((name) => toPosix(path.resolve(checkoutOf(run), name))));
+
+/** For the reviewer prompt: no home path goes into the committed report. */
+const filesNote = (run: RunRef): string =>
+  (atTop(run) ? '' : `In files_reviewed_list, write each file relative to ${toPosix(path.resolve(checkoutOf(run)))}, with forward slashes.`);
+
+/** The stored names of the files that a REVIEW.md lists. The top folder comes first: that is how it lists them. */
+function fromReview(run: Run, names: string[]): string[] {
+  const folders = [checkoutOf(run), ...nameFolders(run)];
+  return names.map((name) => {
+    const file = locateFile(name, folders);
+    return isFile(file) ? storedName(run, file) : name;
+  });
+}
 
 function overrideFiles(run: Run, messages: string[]): ScopeFile[] {
-  const root = run.ctx.worktreeRoot === '' ? '' : realExisting(run.ctx.worktreeRoot);
+  const { dir, project } = workingCheckout(run);
+  const roots = run.ctx.worktreeRoot === '' ? [] : [dir, ...(project === null ? [] : [project])];
   const folders = nameFolders(run);
+  // A name that the last report lists is relative to the top folder.
+  const listed = new Set(reviewedFiles(readText(run.artifact('REVIEW')) ?? ''));
   const found: ScopeFile[] = [];
   for (const entry of run.files.split(',').map((name) => name.trim()).filter(Boolean)) {
     const name = nativeDrive(entry);
-    const file = locateFile(name, folders);
-    if (!isInsideRepository(realExisting(file), root)) {
+    const file = locateFile(name, listed.has(name) ? [dir, ...folders] : folders);
+    if (!roots.some((root) => within(file, root))) {
       messages.push(`Error: File path outside repository, skipping: ${printableArg(entry)}`);
     } else if (isFile(file)) {
       found.push({ name, file });
@@ -591,16 +697,18 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
   const wanted = files.filter((entry) => !unlisted(entry) && !isPlanningArtifact(entry.name));
   const gone = wanted.filter((entry) => !isFile(entry.file));
   if (gone.length) messages.push(`Filtered ${gone.length} deleted files from review scope:`, ...gone.map(({ name }) => `  - ${printableArg(name)}`));
-  // One entry for each file, under its first name.
-  const kept = new Map<string, string>();
-  for (const { name, file } of wanted) if (!gone.some((entry) => entry.file === file) && !kept.has(file)) kept.set(file, name);
-  const names = [...kept.values()].sort();
+  // One entry for each file, under its stored name.
+  const kept = new Map<string, ScopeFile & { stored: string }>();
+  for (const entry of wanted) {
+    const at = placeOf(entry.file);
+    if (!gone.includes(entry) && !kept.has(at)) kept.set(at, { ...entry, stored: storedName(run, entry.file) });
+  }
+  const names = [...kept.values()].map((entry) => entry.stored).sort();
   messages.push(`File scope: ${names.length} files from ${source}`);
   // #2352: a SUMMARY may name a file outside the repository. It stays in the scope, and the user is told.
-  const root = realExisting(checkoutOf(run));
-  messages.push(...[...kept]
-    .filter(([file]) => !isInsideRepository(realExisting(file), root))
-    .map(([, name]) => name)
+  messages.push(...[...kept.values()]
+    .filter(({ file }) => !insideCheckout(run, file))
+    .map(({ stored }) => stored)
     .sort()
     .map((name) => `File outside the repository is in the scope: ${printableArg(name)}`));
   if (names.length > LARGE_SCOPE) {
@@ -622,8 +730,8 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
       messages.push(`No source files changed in phase ${run.phase}. Skipping review.`);
     }
   }
-  storeState(run, 'scope', { source, base, files: names } satisfies Scope);
-  output({ action, source, base, files: names, depth: depth.depth, messages }, raw);
+  storeState(run, { scope: { source, base, files: names } satisfies Scope });
+  output({ action, source, base, files: agentNames(run, names), files_note: filesNote(run), depth: depth.depth, messages }, raw);
 }
 
 // ─── review.start and lane-evidence-clear --run ──────────────────────────────
@@ -640,9 +748,11 @@ function cmdReviewStart(ctx: ProjectContext, id: string, raw: boolean): void {
     if (!archived.ok) error(`${printableArg(archived.error)}\npass not archived; reviewer not spawned.`, ERROR_REASON.UNKNOWN);
     const seed = history.computeIdSeed(run.phaseDir);
     if ('ok' in seed) return error(printableArg(seed.error), ERROR_REASON.UNKNOWN);
-    // The reviewer writes a new report, so the loop of the last one is over.
-    storeState(run, 'loop', undefined);
-    output({ id_seed: history.ID_PREFIXES.map((prefix) => `${prefix}=${seed[prefix]}`).join(' '), review_path: review }, raw);
+    // The reviewer writes a new report, so the loop of the last one is over. A fix that was started is still owed.
+    const loop = storedLoop(run);
+    const owed = owedAfterReview(storedOwed(run), loop && !loop.unmoved ? loop : null, loopFacts(run, loop));
+    storeState(run, { loop: undefined, owed: owed ?? undefined });
+    output({ id_seed: history.ID_PREFIXES.map((prefix) => `${prefix}=${seed[prefix]}`).join(' '), review_path: review, finish_owed: owed !== null }, raw);
   });
 }
 
@@ -676,8 +786,8 @@ function cmdReviewStructuralFindings(ctx: ProjectContext, id: string): void {
   if (!fallow?.enabled) return;
   // The project folder, or the linked worktree when the project is the main checkout.
   const cwd = insideCheckout(run, ctx.projectRoot) ? ctx.projectRoot : checkoutOf(run);
-  // The binary of the worktree first; the main checkout and PATH answer only when it has none.
-  const binary = (cwd === ctx.projectRoot ? null : resolveFallowBinary({ cwd, envPath: '' })) ?? resolveFallowBinary({ cwd: ctx.projectRoot });
+  // The program of the project or of PATH: a reviewed branch could commit one into its worktree.
+  const binary = resolveFallowBinary({ cwd: ctx.projectRoot });
   if (binary === null) {
     error('fallow is enabled but no binary was found.\nInstall fallow via `npm install -D fallow` or `cargo install fallow`.', ERROR_REASON.UNKNOWN);
   }
@@ -746,11 +856,17 @@ function laneInputs(ctx: ProjectContext, id: string): LaneInputs | null {
   if (run.reviewers.length === 0) return null;
   const scope = run.state['scope'] as Scope | undefined;
   if (!scope) error(`review-lane dispatch-step --run needs query review.scope --run ${id} first`, ERROR_REASON.INVALID_ARGUMENT);
-  const { base, files } = scope as Scope;
+  const { base, files: stored } = scope as Scope;
   if (base === '') {
     process.stderr.write(`Warning: external reviewer lane(s) requested (${run.reviewers.join(' ')}) but no diff base could be resolved (no phase-start commit or prior review) — skipping external dispatch.\n`);
     return null;
   }
+  // A lane reads inside the checkout only; a file elsewhere keeps its full path and stays with the built-in reviewer.
+  const files = stored.filter((name) => !path.isAbsolute(name));
+  for (const name of stored.filter((entry) => path.isAbsolute(entry))) {
+    process.stderr.write(`Warning: external reviewer lanes do not get a file outside the checkout: ${printableArg(name)}\n`);
+  }
+  if (files.length === 0) return null;
   const { point } = run.config;
   // Before the folder of the lanes exists, so a configuration that cannot be read leaves none.
   const { depth } = resolveDepth(run, files);
@@ -798,7 +914,7 @@ function laneReport(inputs: LaneInputs, dispatched: LaneResults): void {
   try {
     const report = run.artifact('REVIEW');
     // First the record, so that no evidence is saved that the run cannot find again.
-    storeState(run, 'evidence', report);
+    storeState(run, { evidence: report });
     persistLaneEvidence(report, inputs.runDir.slice(-6), run.auto ? 'auto' : 'once', block);
   } catch {
     warn('lane evidence not saved (see the error above) — the review goes on; a later --auto re-review will not see it.');
@@ -948,9 +1064,10 @@ function promptValues(run: Run, action: Waiting | 'fix', iteration: number, file
     fix_report_path: run.artifact('REVIEW-FIX'),
     fix_scope: fixScope(run),
     depth: reviewDepthOf(readText(review)),
-    files,
+    files: agentNames(run, files),
   };
   if (action === 'review') {
+    values['files_note'] = filesNote(run);
     values['id_seed'] = idSeed(run);
     values['lane_evidence'] = readLaneEvidence(review);
   }
@@ -965,17 +1082,31 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
     const review = run.artifact('REVIEW');
     refuseLinkedReports(run);
 
-    // A second call of one run repeats the step of its loop: it moves no file and never lowers the count.
-    const loop = run.state['loop'] as StoredLoop | null | undefined;
-    if (loop?.waiting === 'done') {
-      // Not `done`, which says that there is nothing to fix: the reports of this loop still have to be finished.
-      const message = `The --auto loop of phase ${run.phase} has ended. Finish the fix.`;
-      output({ action: 'ended', iteration: loop.iteration, message, messages: [message] }, raw);
-      return;
-    }
-    if (loop?.waiting && !loop.unmoved) {
-      const message = `The fix of phase ${run.phase} is at iteration ${loop.iteration}: the ${loop.waiting === 'fix' ? 'fixer' : 'reviewer'} is next.`;
-      output({ ...promptValues(run, loop.waiting, loop.iteration, loop.files), resumed: true, message, messages: [message] }, raw);
+    // `ended` and not `done`, which says that there is nothing to fix: the reports still have to be finished.
+    const ended = (iteration: number, lines: string[]): void => {
+      const messages = [...lines, `The fix of phase ${run.phase} has ended. Finish the fix.`];
+      output({ action: 'ended', iteration, message: messages.join('\n'), messages }, raw);
+    };
+    // A stored loop is taken up where it is: no file moves back, and the count never falls.
+    const loop = storedLoop(run);
+    if (loop !== null && !loop.unmoved) {
+      const move = resumeMove(loop, loopFacts(run, loop));
+      if (move === 'ended') return ended(loop.iteration, []);
+      refusePreviousFolder(run);
+      let step: LoopStep = loop;
+      let values: Record<string, unknown>;
+      let lines: string[] = [];
+      if (move === 'repeat') {
+        // A re-review never replaces a report that has no copy.
+        if (loop.waiting === 'review') backupReview(run, loop.iteration, false);
+        values = promptValues(run, loop.waiting as Waiting, loop.iteration, loop.files);
+      } else {
+        const taken = advance(run, move === 'after-fix' ? 'fix' : 'review');
+        ({ values, lines, step } = taken);
+        if (step.waiting === 'done') return ended(step.iteration, lines);
+      }
+      const messages = [...lines, `The fix of phase ${run.phase} is at iteration ${step.iteration}: the ${step.waiting === 'fix' ? 'fixer' : 'reviewer'} is next.`];
+      output({ ...values, resumed: true, message: messages.join('\n'), messages }, raw);
       return;
     }
     const text = readText(review);
@@ -986,6 +1117,7 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
       const open = history.computeOpenFindings(run.dir, { scope: fixScope(run) });
       if (!open.ok) stopFix(run, `review history unreadable; not exiting clean. ${open.error}`);
       else if (open.findings.length === 0) {
+        if (storedOwed(run) !== null) return ended(1, [`No issues to fix in Phase ${run.phase} REVIEW.md (status: ${status}). A fix was started.`]);
         clearEvidence(run);
         const message = `No issues to fix in Phase ${run.phase} REVIEW.md (status: ${status}).`;
         output({ action: 'done', iteration: 1, message, messages: [message] }, raw);
@@ -998,8 +1130,8 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
     // #7304: an older report must not prove this pass.
     const report = run.artifact('REVIEW-FIX');
     const previous = run.artifact('REVIEW-FIX.previous');
-    const step: StoredLoop = { iteration: 1, waiting: 'fix', files: reviewedFiles(text ?? '') };
-    storeState(run, 'loop', { ...step, unmoved: true } satisfies StoredLoop);
+    const step: StoredLoop = { iteration: 1, waiting: 'fix', files: fromReview(run, reviewedFiles(text ?? '')) };
+    storeState(run, { loop: { ...step, unmoved: true } satisfies StoredLoop });
     if (isFile(report)) {
       try {
         if (isDirectory(previous)) throw new Error('a folder has that name');
@@ -1008,7 +1140,8 @@ function cmdReviewFixStart(ctx: ProjectContext, id: string, raw: boolean): void 
         stopFix(run, 'cannot move the earlier REVIEW-FIX.md aside; no fix was attempted.');
       }
     }
-    storeState(run, 'loop', step);
+    // With the first step of the pass, the finish is owed.
+    storeState(run, { loop: step, owed: { stopped: null } satisfies Owed });
     messages.push(`Applying fixes from ${review}...`, `Fix scope: ${fixScope(run)}`, `carried_findings_path: ${carried}`);
     output({ ...promptValues(run, 'fix', 1, step.files), message: messages.join('\n'), messages }, raw);
   });
@@ -1020,75 +1153,119 @@ function findingsInScope(text: string | null): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** The facts of the phase folder for the table of the loop. */
+function loopFacts(run: Run, loop: StoredLoop | null): LoopFacts {
+  const review = readText(run.artifact('REVIEW'));
+  const report = readText(run.artifact('REVIEW-FIX'));
+  const before = loop?.waiting === 'review' ? readText(run.artifact(`REVIEW.iter${loop.iteration}`)) : null;
+  return {
+    auto: run.auto,
+    report: report !== null,
+    reviewChanged: before !== null && review !== null && review !== before,
+    inScope: findingsInScope(report),
+    status: reviewStatusOf(review),
+  };
+}
+
+/** The copy of the report from before the re-review of `iteration`. Best effort. */
+function backupReview(run: Run, iteration: number, replace: boolean): void {
+  const last = readText(run.artifact('REVIEW'));
+  const copy = run.artifact(`REVIEW.iter${iteration}`);
+  try { if (last !== null && (replace || !isFile(copy))) platformWriteSync(copy, last); } catch { /* no backup */ }
+}
+
+/** One step of the loop, after the agent `after`: it keeps the files of the step and stores the new state. */
+function advance(run: Run, after: string | null): { values: Record<string, unknown>; lines: string[]; step: LoopStep } {
+  const review = run.artifact('REVIEW');
+  const report = run.artifact('REVIEW-FIX');
+  const loop = storedLoop(run);
+  const before: LoopStep = loop ? { iteration: loop.iteration, waiting: loop.waiting } : { iteration: 1, waiting: null };
+  const files = loop ? loop.files : fromReview(run, reviewedFiles(readText(review) ?? ''));
+  const reportText = readText(report);
+  const inScope = findingsInScope(reportText);
+  // In the first pass the fixer of `fix-start` is the one agent that can have returned.
+  const returned = after ?? (before.iteration === 1 && before.waiting === 'fix' ? 'fix' : null);
+  const next = nextFixStep(before, { after: returned, report: reportText !== null, inScope, status: reviewStatusOf(readText(review)) });
+  const stale = before.waiting !== null && next.waiting === before.waiting;
+  const lines: string[] = [];
+
+  if (stale) {
+    lines.push(next.action === 'done'
+      ? `The --auto loop of phase ${run.phase} has ended.`
+      : `The loop waits for the ${next.action === 'fix' ? 'fixer' : 'reviewer'} of iteration ${next.iteration}.`);
+  } else {
+    // The carried file belongs to one fixer, and a written report replaces the earlier one.
+    if (before.waiting !== 'review') {
+      remove(run.artifact('REVIEW-CARRIED'));
+      if (reportText !== null) remove(run.artifact('REVIEW-FIX.previous'));
+    }
+    if (before.waiting === 'review') {
+      const ids = history.checkReviewIds(run.dir);
+      if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${printableArg(ids.error)}). The review goes on.`);
+      else if (ids.reused.length) lines.push(history.summarizeReusedIds(ids.reused));
+    }
+    if (next.action === 'review') {
+      backupReview(run, next.iteration, true);
+      lines.push(`  --auto: Starting iteration ${next.iteration}/${PASSES}`, `Re-reviewing phase ${run.phase} at ${reviewDepthOf(readText(review))} depth...`);
+    } else if (next.action === 'fix') {
+      const copy = run.artifact(`REVIEW-FIX.iter${next.iteration}`);
+      const cannotMove = 'cannot move REVIEW-FIX.md aside. Stopping.';
+      // Before the history is read: that read also fails on a folder, and does not name the step.
+      if (isDirectory(copy)) stopFix(run, cannotMove);
+      const carried = writeCarried(run);
+      // #7304: move the report, so a missing one after the fixer means this pass wrote none.
+      try {
+        if (reportText !== null) retryRenameSync(report, copy);
+      } catch {
+        stopFix(run, cannotMove);
+      }
+      lines.push(`Issues remain. Applying fixes for iteration ${next.iteration}...`, `carried_findings_path: ${carried}`);
+    } else if (before.waiting === 'review') {
+      const earlier = earlierOpen(run);
+      lines.push(earlier === ''
+        ? `✓ All issues resolved after iteration ${next.iteration}.`
+        : `⚠ ${earlier}. Re-run ${followUp(run, fixFlags(run))}.`);
+    } else if (reportText === null) {
+      lines.push(`Warning: Iteration ${next.iteration} fixer failed to produce fix report. Stopping auto-loop.`);
+      if (next.iteration >= PASSES) lines.push(`⚠ Reached maximum iterations (${PASSES}).`);
+    } else if (inScope === 0) {
+      lines.push(next.iteration === 1
+        ? `No findings in fix scope (${fixScope(run)}) — skipping the re-review loop. Out-of-scope findings remain in ${review}.`
+        : `✓ No in-scope findings remain after iteration ${next.iteration} (scope: ${fixScope(run)}). Out-of-scope findings remain in ${review}.`);
+    } else {
+      lines.push(`⚠ Reached maximum iterations (${PASSES}). Remaining issues documented in REVIEW-FIX.md.`);
+    }
+  }
+  const values = promptValues(run, next.action, next.iteration, files);
+  const step = { iteration: next.iteration, waiting: next.waiting };
+  if (!stale) {
+    storeState(run, { loop: { ...step, files } satisfies StoredLoop });
+    // Later reads of this verb see the new step.
+    run.state['loop'] = { ...step, files };
+  }
+  return { values, lines, step };
+}
+
+/** Until `review.fix-start` has moved the earlier report aside, no other verb of the fix changes anything. */
+function refuseUnmoved(ctx: ProjectContext, id: string, verb: string): void {
+  if (!storedLoop(codeReviewRecord(ctx, id, verb))?.unmoved) return;
+  error(`${verb}: no fix was attempted, because the earlier REVIEW-FIX.md was not moved aside. Run query review.fix-start --run ${id} first.`, ERROR_REASON.INVALID_ARGUMENT);
+}
+
+/** REVIEW-FIX.previous.md is removed as a file. */
+function refusePreviousFolder(run: Run): void {
+  const previous = run.artifact('REVIEW-FIX.previous');
+  if (isDirectory(previous)) error(`${printableArg(previous)} is a folder. Remove it and run again.`, ERROR_REASON.UNKNOWN);
+}
+
 function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null, raw: boolean): void {
   if (after !== null && after !== 'review' && after !== 'fix') error('--after takes "review" or "fix"', ERROR_REASON.INVALID_ARGUMENT);
+  refuseUnmoved(ctx, id, 'review fix-loop');
   endingVerb(ctx, id, 'review fix-loop', {}, (run) => {
     // Each call, so also what the re-review or the fix left.
     refuseLinkedReports(run);
-    const review = run.artifact('REVIEW');
-    const report = run.artifact('REVIEW-FIX');
-    const loop = run.state['loop'] as StoredLoop | null | undefined;
-    const before: LoopStep = loop ? { iteration: loop.iteration, waiting: loop.waiting } : { iteration: 1, waiting: null };
-    const files = loop ? loop.files : reviewedFiles(readText(review) ?? '');
-    const reportText = readText(report);
-    const inScope = findingsInScope(reportText);
-    // In the first pass the fixer of `fix-start` is the one agent that can have returned.
-    const returned = after ?? (before.iteration === 1 && before.waiting === 'fix' ? 'fix' : null);
-    const next = nextFixStep(before, { after: returned, report: reportText !== null, inScope, status: reviewStatusOf(readText(review)) });
-    const stale = before.waiting !== null && next.waiting === before.waiting;
-    const lines: string[] = [];
-
-    if (stale) {
-      lines.push(next.action === 'done'
-        ? `The --auto loop of phase ${run.phase} has ended.`
-        : `The loop waits for the ${next.action === 'fix' ? 'fixer' : 'reviewer'} of iteration ${next.iteration}.`);
-    } else {
-      // The carried file belongs to one fixer, and a written report replaces the earlier one.
-      if (before.waiting !== 'review') {
-        remove(run.artifact('REVIEW-CARRIED'));
-        if (reportText !== null) remove(run.artifact('REVIEW-FIX.previous'));
-      }
-      if (before.waiting === 'review') {
-        const ids = history.checkReviewIds(run.dir);
-        if (!ids.ok) lines.push(`Warning: the finding ids were not checked (${printableArg(ids.error)}). The review goes on.`);
-        else if (ids.reused.length) lines.push(history.summarizeReusedIds(ids.reused));
-      }
-      if (next.action === 'review') {
-        // The backup is best effort.
-        const last = readText(review);
-        try { if (last !== null) platformWriteSync(run.artifact(`REVIEW.iter${next.iteration}`), last); } catch { /* no backup */ }
-        lines.push(`  --auto: Starting iteration ${next.iteration}/${PASSES}`, `Re-reviewing phase ${run.phase} at ${reviewDepthOf(readText(review))} depth...`);
-      } else if (next.action === 'fix') {
-        const copy = run.artifact(`REVIEW-FIX.iter${next.iteration}`);
-        const cannotMove = 'cannot move REVIEW-FIX.md aside. Stopping.';
-        // Before the history is read: that read also fails on a folder, and does not name the step.
-        if (isDirectory(copy)) stopFix(run, cannotMove);
-        const carried = writeCarried(run);
-        // #7304: move the report, so a missing one after the fixer means this pass wrote none.
-        try {
-          if (reportText !== null) retryRenameSync(report, copy);
-        } catch {
-          stopFix(run, cannotMove);
-        }
-        lines.push(`Issues remain. Applying fixes for iteration ${next.iteration}...`, `carried_findings_path: ${carried}`);
-      } else if (before.waiting === 'review') {
-        const earlier = earlierOpen(run);
-        lines.push(earlier === ''
-          ? `✓ All issues resolved after iteration ${next.iteration}.`
-          : `⚠ ${earlier}. Re-run ${followUp(run, fixFlags(run))}.`);
-      } else if (reportText === null) {
-        lines.push(`Warning: Iteration ${next.iteration} fixer failed to produce fix report. Stopping auto-loop.`);
-        if (next.iteration >= PASSES) lines.push(`⚠ Reached maximum iterations (${PASSES}).`);
-      } else if (inScope === 0) {
-        lines.push(next.iteration === 1
-          ? `No findings in fix scope (${fixScope(run)}) — skipping the re-review loop. Out-of-scope findings remain in ${review}.`
-          : `✓ No in-scope findings remain after iteration ${next.iteration} (scope: ${fixScope(run)}). Out-of-scope findings remain in ${review}.`);
-      } else {
-        lines.push(`⚠ Reached maximum iterations (${PASSES}). Remaining issues documented in REVIEW-FIX.md.`);
-      }
-    }
-    const values = promptValues(run, next.action, next.iteration, files);
-    if (!stale) storeState(run, 'loop', { iteration: next.iteration, waiting: next.waiting, files });
+    refusePreviousFolder(run);
+    const { values, lines } = advance(run, after);
     output({ ...values, message: lines.join('\n') }, raw);
   });
 }
@@ -1185,7 +1362,7 @@ function failedFixSummary(run: Run): string[] {
 }
 
 /** After a loop that ended early: a partial result, never a summary of success. */
-function stoppedSummary(run: Run, stopped: StoredLoop): string[] {
+function stoppedSummary(run: Run, stopped: Pending): string[] {
   const report = run.artifact('REVIEW-FIX');
   return [
     `⚠ The --auto loop stopped early at iteration ${stopped.iteration}: the ${stopped.waiting === 'fix' ? 'fixer' : 'reviewer'} did not finish.`,
@@ -1238,24 +1415,33 @@ function fixSummary(run: Run): string[] {
 
 /** After a failed fixer nothing is committed and the `.iterN.md` backups stay. */
 function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolean, raw: boolean): void {
+  refuseUnmoved(ctx, id, 'review fix-finish');
   endingVerb(ctx, id, 'review fix-finish', { init: true }, (run) => {
     refuseLinkedReports(run);
+    refusePreviousFolder(run);
+    // Before the report moves: a pass that did not finish. The stored loop says it, or the mark that a new review left.
+    const loop = storedLoop(run);
+    const facts = loopFacts(run, loop);
+    let pending = loop ? unfinishedPass(loop, facts) : storedOwed(run)?.stopped ?? null;
+    // A new review that found nothing did the work of the reviewer that did not finish.
+    if (!loop && pending?.waiting === 'review' && facts.status === 'clean') pending = null;
+    const stopped = run.auto ? pending : null;
     const commitDocs = run.fields['commit_docs'] === true;
     remove(run.artifact('REVIEW-CARRIED'));
     if (isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
-    // A loop that still waits for an agent ended early: the step says so, not a flag of the caller.
-    const loop = run.state['loop'] as StoredLoop | null | undefined;
-    const stopped = run.auto && (loop?.waiting === 'review' || loop?.waiting === 'fix') ? loop : null;
     const messages = agentFailed ? [] : commitFixReport(run, commitDocs);
     if (run.auto && !agentFailed) messages.push(...cleanBackups(run, commitDocs, stopped !== null));
     clearEvidence(run);
     messages.push(...(agentFailed ? failedFixSummary(run) : stopped ? stoppedSummary(run, stopped) : fixSummary(run)));
+    storeState(run, { owed: undefined });
     output({ messages }, raw);
   });
 }
 
 export = {
   nextFixStep,
+  resumeMove,
+  owedAfterReview,
   nativeDrive,
   locateFile,
   isInsideRepository,

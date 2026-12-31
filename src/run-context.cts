@@ -151,6 +151,16 @@ const LOOP_STATE: StateField = {
   },
   onContinue: 'keep',
 };
+/** A fix was started and `review.fix-finish` has not run. `stopped` is the pass that a new review cut off. */
+const OWED_STATE: StateField = {
+  check: (value) => hasShape(value, {
+    stopped: (s) => s === null || hasShape(s, {
+      iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
+      waiting: (w) => w === 'review' || w === 'fix',
+    }),
+  }),
+  onContinue: 'keep',
+};
 
 const RUNTIME_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -218,7 +228,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     },
     laneFlags: true,
     steps: {},
-    state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE },
+    state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE, owed: OWED_STATE },
     project: 'required',
     command: 'code-review',
   },

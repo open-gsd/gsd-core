@@ -123,7 +123,7 @@ Right before the reviewer, archive the last pass and read the id seed (#6699).
 gsd_run query review.start --run {run}
 ```
 
-The answer holds `id_seed` and `review_path`. A failed call clears the lane evidence. Stop then, and do not spawn the reviewer.
+The answer holds `id_seed`, `review_path` and `finish_owed`. A failed call clears the lane evidence. Stop then, and do not spawn the reviewer.
 
 Fill each placeholder of the prompt from an answer of a verb:
 
@@ -136,6 +136,7 @@ Fill each placeholder of the prompt from an answer of a verb:
 | `${REVIEW_DEPTH}` | `depth` of `review.scope` |
 | `${PHASE_DIR}` | `phase_dir` of `init.code-review` |
 | `${REVIEW_PATH}` | `review_path` of `review.start` |
+| `{files_note}` | `files_note` of `review.scope`. Omit its line when it is empty. |
 | `{id_seed}` | `id_seed` of `review.start`. Omit its line when it is empty. |
 | `${DIFF_BASE}` | `base` of `review.scope`. Omit its line when it is empty. Do not derive another base (#3191, #3995). |
 | `${CONFIG_FILES}` | one line `  - <file>` for each entry of `files` |
@@ -174,6 +175,7 @@ ${DIFF_BASE:+diff_base: ${DIFF_BASE}}
 files:
 ${CONFIG_FILES}
 </config>
+{files_note}
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Review the listed source files at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
@@ -201,7 +203,15 @@ Then remove the lane evidence of this review:
 gsd_run lane-evidence-clear --run {run}
 ```
 
-Do NOT proceed to `commit_review`. Do NOT create a partial or empty REVIEW.md. Run step `end_run` and exit.
+Do NOT proceed to `commit_review`. Do NOT create a partial or empty REVIEW.md.
+
+When `finish_owed` is true, a fix of this run is not finished. Finish it and show each line of `messages`:
+
+```bash
+gsd_run query review.fix-finish --run {run}
+```
+
+Run step `end_run` and exit.
 </step>
 
 <step name="commit_review">
@@ -217,7 +227,7 @@ With `--fix`, show each line of `messages` and continue with `dispatch_fix`.
 </step>
 
 <!-- gsd:section id="dispatch-fix" when="flag:--fix" -->
-If `section_manifest` is `null` or `"dispatch-fix"` is in its `included` list: read and execute `gsd-core/workflows/code-review/steps/dispatch-fix.md`. Otherwise skip — do not read the file; proceed to `present_results`.
+If `section_manifest` is `null` or `"dispatch-fix"` is in its `included` list: read and execute `gsd-core/workflows/code-review/steps/dispatch-fix.md`. Otherwise skip. Do not read the file, and proceed to `present_results`.
 <!-- /gsd:section -->
 
 <step name="present_results">

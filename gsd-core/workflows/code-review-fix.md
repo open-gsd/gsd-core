@@ -81,7 +81,7 @@ gsd_run query review.fix-start --run {run}
 
 The verb refuses a review artifact that is a link. A phase without `REVIEW.md` is a failed call. Do not run a review for the user, because the user must ask for it.
 
-A second call of one run repeats the stored step, with `resumed` true. It moves no file and does not lower the count (#7610).
+A second call of one run takes up the stored step, with `resumed` true. It does not run an agent whose result is there. It does not lower the count (#7610). A fix that was started also needs its finish after a new review.
 
 Show each line of `messages`. A report with status `clean` or `skipped` can have earlier open findings (#6699). The verb carries them into this pass.
 
@@ -89,7 +89,7 @@ Show each line of `messages`. A report with status `clean` or `skipped` can have
 |---|---|
 | `fix` | Make the fixer call below, with the `iteration` of the answer. |
 | `review` | Go to step `auto_iteration_loop` and do what this answer says. |
-| `ended` | The loop is over. Go to step `record_disposition`. |
+| `ended` | The fix has ended. Go to step `record_disposition`. |
 | `done` | There is nothing to fix. Run step `end_run` and exit. |
 
 The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_path`, `fix_scope`, `iteration`, `depth`, `files` and `carried_findings_path`. Each placeholder of the fixer prompt is the field of the same name.
@@ -196,6 +196,7 @@ A re-review takes its values from the last answer of the loop:
 | `${REVIEW_DEPTH}` | `depth` |
 | `${PHASE_DIR}`, `${REVIEW_PATH}` | `phase_dir`, `review_path` |
 | `{id_seed}` | `id_seed`. Omit its line when it is empty. |
+| `{files_note}` | `files_note`. Omit its line when it is empty. |
 | `${FILES_CONFIG}` | the line `files:` and one line `  - <file>` for each entry of `files`. Nothing when `files` is empty. |
 | `{GSD_WS}` | `{workstream_args}` without its first space |
 | `${AGENT_SKILLS_REVIEWER}` | `agent_skills_reviewer` of `init.code-review` |
@@ -214,6 +215,7 @@ review_path: ${REVIEW_PATH}
 id_seed: {id_seed}
 ${FILES_CONFIG}
 </config>
+{files_note}
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Re-review the phase at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
