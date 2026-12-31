@@ -1677,6 +1677,12 @@ function bracketAwareMilestoneSection(
 }
 
 /**
+ * The longest `milestone:` value that names a milestone. Readers build a regular expression from the value, and a
+ * very long one throws a SyntaxError there; a version such as `v2.0.1-rc.1` is far shorter.
+ */
+const MILESTONE_SCALAR_MAX_LENGTH = 256;
+
+/**
  * #5038: single owner for classifying a `milestone:` scalar as STATE.md spells
  * it. The frontmatter parser (FAILSAFE_SCHEMA) sees YAML null as text, so every
  * reader classifies it here. The input is an already DECODED scalar (both the
@@ -1688,12 +1694,6 @@ function bracketAwareMilestoneSection(
  * `milestone: null # x` decodes to `null` and is an explicit null. A blank value
  * is absent, not null.
  */
-/**
- * The longest `milestone:` value that names a milestone. Readers build a regular expression from the value, and a
- * very long one throws a SyntaxError there; a version such as `v2.0.1-rc.1` is far shorter.
- */
-const MILESTONE_SCALAR_MAX_LENGTH = 256;
-
 function classifyMilestoneScalar(raw: string | null | undefined): { explicitNull: boolean; version: string | null } {
   if (typeof raw !== 'string') return { explicitNull: false, version: null };
   const trimmed = raw.trim();

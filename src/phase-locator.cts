@@ -36,6 +36,7 @@ import ioMod = require('./io.cjs');
 const { error, ERROR_REASON } = ioMod;
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdModule = require('./phase-id.cjs');
 const {
@@ -1091,11 +1092,18 @@ const textOrNull = (file: string): string | null => {
 };
 
 /**
- * A ROADMAP with its comments and fences blanked. Where a comment or a fence that nothing closes would hide the rest
- * of the file, the rule that ends each at a heading reads it, so no phase below it is lost.
+ * A ROADMAP with its inline code, comments and fences blanked: code first, so a `<!--` in backticks opens no comment.
+ * Where a comment or a fence that nothing closes would hide the rest of the file, the rule that ends each at a heading
+ * reads it, so no phase below it is lost.
  */
 function declarationText(content: string): string {
-  const read = roadmapParserModule.blankFencesAndComments(`${content}\nx`);
+  let plain = '';
+  let at = 0;
+  for (const span of scanInlineCodeSpans(content)) {
+    plain += content.slice(at, span.start) + ' '.repeat(span.end - span.start);
+    at = span.end;
+  }
+  const read = roadmapParserModule.blankFencesAndComments(`${plain}${content.slice(at)}\nx`);
   return read.endsWith('x') ? read.slice(0, -2) : roadmapParserModule.blankCodeAndComments(content);
 }
 
