@@ -443,7 +443,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const names = ['.planning/STATE.md', 'src/file.txt'];
         const plain = diverged(t, files, changes('p1'), changes('main'));
         plain.git('checkout', 'main');
-        const failed = runGit(['merge', ...(mode === 'squash' ? ['--squash'] : ['--no-ff', '--no-commit']), 'p1'], { cwd: plain.dir, env: GIT_ENV });
+        const failed = runGit(['merge', ...(mode === 'squash' ? ['--squash'] : ['--no-ff', '--no-commit']), 'refs/heads/p1'], { cwd: plain.dir, env: GIT_ENV });
         assert.equal(failed.exitCode, 1, failed.stderr);
         const run1 = diverged(t, files, changes('p1'), changes('main'));
         const result = merge(shell, run1.cwd, marker, onMain);
@@ -981,7 +981,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const found = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', 'git checkout "${BASE_BRANCH}"');
         assert.equal(found.length, 1);
         for (const block of found) {
-          const log = calls(t, shell, block, { MERGE_STYLE: 'squash', BASE_BRANCH: base, BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'm' });
+          const log = calls(t, shell, block, { MERGE_STYLE: 'squash', BASE_BRANCH: base, BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'm', BRANCH_VALUE: 'work' });
           assert.ok(log.includes(`<git><checkout><${base}><-->\n`), log);
         }
       });
