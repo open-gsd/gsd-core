@@ -3196,21 +3196,26 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       assert.match(result.stdout, /^ONLY1-01$/m);
     });
 
-    test(`a failed ready-ids query preserves an errexit caller under ${shell}`, (t) => {
-      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
-      if (shell === 'zsh' && skipIfNoZsh(t)) return;
-      const dir = makePhaseDir(tmpDir);
-      const planPath = path.join(dir, '05-01-PLAN.md');
-      fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
-      const result = runExtractedExecutorBash(tmpDir, {
-        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
-      }, `set -e
-      gsd_run() { echo "CALL:$2" >&2; return 3; }`, shell, 'echo CALLER_SURVIVED');
-      assertShellExit(result, result.stderr);
-      assert.match(result.stdout, /^CALLER_SURVIVED$/m);
-      assert.match(result.stderr, /CALL:requirements\.ready-ids/);
-      assert.doesNotMatch(result.stderr, /CALL:requirements\.mark-complete/);
-    });
+    // #7876: the gate ends with the status of the failed call. A caller without errexit keeps running and reads
+    // it; an errexit caller stops with it. Neither marks anything, and the message of the call shows.
+    for (const errexit of [false, true]) {
+      test(`a failed ready-ids query gives its status to ${errexit ? 'an errexit' : 'the'} caller under ${shell}`, (t) => {
+        const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+        if (shell === 'zsh' && skipIfNoZsh(t)) return;
+        const dir = makePhaseDir(tmpDir);
+        const planPath = path.join(dir, '05-01-PLAN.md');
+        fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
+        const result = runExtractedExecutorBash(tmpDir, {
+          PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
+        }, `${errexit ? 'set -e\n' : ''}gsd_run() { echo "CALL:$2" >&2; return 3; }`, shell, 'echo "STATUS=$?"');
+        assert.equal(result.outcome, 'exited');
+        assert.equal(result.exitCode, errexit ? 3 : 0, result.stderr);
+        assert.deepEqual(result.stdout.match(/^STATUS=\d+$/gm), errexit ? null : ['STATUS=3']);
+        assert.match(result.stderr, /WARN: No requirement IDs ready to mark complete/);
+        assert.match(result.stderr, /CALL:requirements\.ready-ids/);
+        assert.doesNotMatch(result.stderr, /CALL:requirements\.mark-complete/);
+      });
+    }
     test(`executor resolves plans/ layout when CDPATH is set under ${shell}`, (t) => {
       const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
       if (shell === 'zsh' && skipIfNoZsh(t)) return;
