@@ -455,20 +455,28 @@ describe('#7879: the run dispatch block', { skip: skipUnless('bash', 'node') }, 
   });
 });
 
-describe('#7879: the settings block of the cross-AI step', { skip: skipUnless('bash') }, () => {
-  const block = () => fences(path.join(WORKFLOWS, 'execute-phase', 'detail', 'elaboration.md'))
-    .map((f) => f.body).filter((body) => body.includes('workflow.cross_ai_command '));
+describe('#7879: the settings blocks of the cross-AI step', { skip: skipUnless('bash') }, () => {
+  const blockOf = (key) => {
+    const found = fences(path.join(WORKFLOWS, 'execute-phase', 'detail', 'elaboration.md'))
+      .map((f) => f.body).filter((body) => body.includes(`config-get workflow.${key} `));
+    assert.equal(found.length, 1, `one block reads ${key}`);
+    return found[0];
+  };
+  // Each block can run in a new shell. The second block does not run for an empty command.
   const run = (t, command) => {
     const dir = createTempDir('gsd-7879-cross-');
     t.after(() => cleanup(dir));
-    const found = block();
-    assert.equal(found.length, 1, 'one block reads the command');
     const stub = 'gsd_run() { case "$3" in *command) printf \'%s\' "$CMD";; *) printf 300;; esac; }';
-    const res = runHook('-c', [`${stub}\n${found[0].replaceAll('{run}', 'x')}`], {
-      interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { CMD: command, TMPDIR: dir } }),
-    });
-    assertSeamExit(assert, res, 0, found[0]);
-    return { lines: splitLines(res.stdout).filter(Boolean), files: fs.readdirSync(dir) };
+    const lines = [];
+    for (const block of [blockOf('cross_ai_command'), blockOf('cross_ai_timeout')]) {
+      const res = runHook('-c', [`${stub}\n${block.replaceAll('{run}', 'x')}`], {
+        interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { CMD: command, TMPDIR: dir } }),
+      });
+      assertSeamExit(assert, res, 0, block);
+      lines.push(...splitLines(res.stdout).filter(Boolean));
+      if (lines.includes('cross_ai_command=empty')) break;
+    }
+    return { lines, files: fs.readdirSync(dir) };
   };
 
   test('an empty command prints that it is empty and makes no file', (t) => {
