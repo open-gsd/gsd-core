@@ -74,6 +74,7 @@ module.exports = {
   "tests/code-review-scope-run.process.test.cjs",
   "tests/code-review-shipped-blocks.process.test.cjs",
   "tests/code-review-structural-findings.process.test.cjs",
+  "tests/code-review-verbs-entry.process.test.cjs",
   "tests/code-reviewer-contribution.test.cjs",
   "tests/codex-agentless-dangling-config-5951.test.cjs",
   "tests/codex-config-agents-part-2.test.cjs",
