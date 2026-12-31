@@ -51,6 +51,16 @@ describe('quick workflow commit boundary (#1503)', () => {
       assert.ok(asked >= 0 && asked < step2.indexOf(firstWrite), `${file}: ${asked}`);
     }
   });
+
+  // A resumed task that runs no executor must not stop on such a host.
+  test('a quick run that goes on is asked only when an executor runs (#7888)', () => {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');
+    const step2 = text.slice(text.indexOf('**Step 2: '), text.indexOf('**Step 2.5: '));
+    assert.match(step2, /`resumed` is false and `values\.resume` is `null`/);
+    const route = (stage) => step2.split(/\r?\n/).find((line) => line.startsWith(`- \`${stage}\``)) ?? '';
+    assert.match(route('execute'), /--host-only/);
+    for (const stage of ['unplanned', 'unrunnable', 'record', 'done']) assert.doesNotMatch(route(stage), /--host-only/, stage);
+  });
 });
 
 
