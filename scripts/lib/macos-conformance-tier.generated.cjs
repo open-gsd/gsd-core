@@ -315,6 +315,7 @@ module.exports = {
   "tests/response-language-coverage.test.cjs",
   "tests/retired-artifact-cleanup.test.cjs",
   "tests/review-build-prompt-optional-sections.test.cjs",
+  "tests/review-disposition-verb.process.test.cjs",
   "tests/review-lane-invocation.test.cjs",
   "tests/review-lane-prompt-cap.test.cjs",
   "tests/review-lane-runner.test.cjs",
