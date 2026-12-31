@@ -98,9 +98,9 @@
       "reductionPct": 7.03
     },
     "agents/gsd-mempalace-curator.md": {
-      "offTokens": 1547,
-      "onTokens": 1375,
-      "reductionPct": 11.12
+      "offTokens": 1635,
+      "onTokens": 1462,
+      "reductionPct": 10.58
     },
     "agents/gsd-nyquist-auditor.md": {
       "offTokens": 1700,
