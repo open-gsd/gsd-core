@@ -301,4 +301,30 @@ describe('#7878: the summaries of review.accept and review.fix-finish', () => {
       assert.equal(h.git(f.root, 'ls-files', '--', f.paths.fix).trim(), '');
     }
   });
+
+  test('after a failed fixer a valid partial report is not committed and no backup is removed (rows 24, 33)', (t) => {
+    for (const [auto, text] of [[true, '2 --fix --auto'], [false, '2 --fix']]) {
+      const f = fixture(t, { text });
+      h.write(f.root, f.paths.review, review('issues_found'));
+      h.commit(f.root, 'docs(02): add code review report');
+      // A clean review is what lets a good --auto run remove the backups and commit REVIEW.md.
+      h.write(f.root, f.paths.review, review('clean'));
+      h.write(f.root, f.paths.fix, report('partial'));
+      const backup = `${f.phase}/02-REVIEW.iter2.md`;
+      h.write(f.root, backup, 'b\n');
+      const before = h.lastSubject(f.root);
+      const answer = said(f.call('review.fix-finish', '--agent-failed'));
+      assert.ok(answer.includes('REVIEW-FIX.md created at ') && answer.includes('Some issues could not be fixed'), answer);
+      assert.equal(h.lastSubject(f.root), before, `auto ${auto}`);
+      assert.equal(h.exists(f.root, backup), true, `auto ${auto}`);
+    }
+  });
+
+  test('after a failed fixer without a report the earlier one is put back', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    h.write(f.root, f.paths.review, review('issues_found'));
+    h.write(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`, report());
+    assert.ok(said(f.call('review.fix-finish', '--agent-failed')).includes('is from an earlier run'));
+    assert.equal(h.read(f.root, f.paths.fix), report());
+  });
 });

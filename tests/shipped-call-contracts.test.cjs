@@ -99,6 +99,15 @@ describe('#6053 flags before the verb (rows 4, 5)', () => {
   });
 });
 
+describe('#7878 R3: --run after the verb meets a need for run', () => {
+  test('both forms are accepted, and the call without the flag is missing_required_input', (t) => {
+    assert.deepEqual(lint(t,
+      'gsd_run query review.fix-finish --run code-review-0123456789abcdef',
+      'gsd_run query review.fix-finish --run=code-review-0123456789abcdef'), []);
+    assert.deepEqual(lint(t, 'gsd_run query review.fix-finish'), ['R3 missing_required_input 2']);
+  });
+});
+
 describe('#7875 which launcher a shipped call names (R1)', () => {
   test('a verb that gsd_run always refuses needs gsd_exec', (t) => {
     assert.deepEqual(lint(t, 'gsd_exec commit-docs-guard enable'), []);
