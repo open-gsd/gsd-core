@@ -96,8 +96,6 @@ else
   fi
 fi
 if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:-}" | tr -d '[:space:]')" ]; then
-  # Without a temporary file, the error text of the two commands is not kept.
-  _ef=$(mktemp 2>/dev/null || mktemp -t gsd.XXXXXX 2>/dev/null || echo /dev/null)
   _ready_ws_name=${GSD_WS:-}
   _ready_ws_name=${_ready_ws_name##* }
   # Split requirement lists on standard whitespace regardless of the caller's IFS.
@@ -117,17 +115,15 @@ if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:
     gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${_ready_ws_name}} "${PLAN_PATH}" "$@"
   }
   _mc=0
-  READY=$(_ready_ids ${REQ_IDS} 2>|"$_ef") || _mc=$?
+  READY=$(_ready_ids ${REQ_IDS}) || _mc=$?
   unset -f _ready_ids
-  READY_IDS=$(printf '%s' "$READY" | jq -r '.ready[]' 2>>"$_ef" | tr '\n' ' ' || true)
+  READY_IDS=$(printf '%s' "$READY" | jq -r '.ready[]' | tr '\n' ' ' || true)
   if [ -n "$(printf '%s' "$READY_IDS" | tr -d '[:space:]')" ]; then
     # Keep a mark-complete failure visible, but restore shell options first.
     gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${_ready_ws_name}} ${READY_IDS} || _mc=$?
   else
-    _em=$(tr '\n' ' ' <"$_ef" 2>/dev/null || true)
-    echo "WARN: No requirement IDs ready to mark complete for ${PLAN_PATH} (blocked or query failed, or a gap_closure plan)${_em:+: $_em}" >&2
+    echo "WARN: No requirement IDs ready to mark complete for ${PLAN_PATH} (blocked or query failed, or a gap_closure plan)" >&2
   fi
-  [ "$_ef" = /dev/null ] || rm -f "$_ef"
   if [ "$_ready_ifs_set" = x ]; then IFS=$_ready_ifs; else unset IFS; fi
   unset _ready_ws_name _ready_ifs_set _ready_ifs
   [ -n "${ZSH_VERSION:-}" ] && { [ "$_ws" = 1 ] || unsetopt SH_WORD_SPLIT; }
