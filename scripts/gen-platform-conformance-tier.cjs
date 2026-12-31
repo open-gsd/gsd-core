@@ -16,8 +16,8 @@
  * (`scripts/affected-tests-lib.cjs`'s `PR_EXCLUDED_SUITES`; "PRs must never
  * select or run these"), and this generator's output feeds a `pull_request`-
  * triggered job; (2) `integration`/`security` already run via their own
- * separate, dedicated, unsharded, shard-1-only steps in the `test` job
- * (.github/workflows/test.yml) — folding any of them into
+ * separate, dedicated, unsharded steps in the `test-extra-suites` job
+ * (.github/workflows/test.yml, #8081) — folding any of them into
  * this job's generic `--files-from` + `--shard` invocation is unproven and,
  * per the incident below, unsafe. (3) `qa` (loop-walk-suite files) already
  * runs via its own separate, dedicated `qa-loop-walk` job
