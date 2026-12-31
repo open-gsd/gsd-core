@@ -782,7 +782,7 @@ describe('#7878: a fix that was started is finished', () => {
   // A stopped review has nothing to finish, so the report must not stay under its copy name.
   test('a stopped review after a cut fix-start puts the earlier report back', (t) => {
     for (const stop of ['lane-evidence-clear', 'review.scope']) {
-      const f = fixture(t, { text: '2 --fix --files=src/none.js' });
+      const f = fixture(t, { text: '2 --fix --files=.planning/ROADMAP.md' });
       earlierReport(f);
       const earlier = h.read(f.root, f.paths.fix);
       fs.renameSync(path.join(f.root, f.paths.fix), path.join(f.root, `${f.phase}/02-REVIEW-FIX.previous.md`));
