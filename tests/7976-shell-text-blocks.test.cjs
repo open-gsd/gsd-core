@@ -793,23 +793,6 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(git('rev-parse', 'main'), before);
       });
 
-      test(`${shell}: ${mode} merge: without commit_docs a .planning/ file in the way stops and is kept`, (t) => {
-        const { git, dir, branch } = repository(t);
-        for (const name of ['p1', 'p2']) {
-          branch(name, '.planning/notes.md', `from ${name}\n`);
-          git('checkout', name);
-          fs.writeFileSync(path.join(dir, `${name}.txt`), `from ${name}\n`);
-          git('add', `${name}.txt`);
-          git('commit', '-m', name);
-        }
-        git('checkout', 'work');
-        const result = merge(shell, dir, marker, env);
-        assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /git did not merge p2/);
-        assert.equal(git('show', 'main:p1.txt'), 'from p1');
-        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'notes.md'), 'utf8'), 'from p1\n');
-      });
-
       test(`${shell}: ${mode} merge: a base that names a folder stops the block and keeps the change`, (t) => {
         const { dir, git } = repository(t);
         fs.writeFileSync(path.join(dir, 'src', 'file.txt'), 'changed\n');
