@@ -126,6 +126,8 @@ module.exports = {
   "tests/execute-phase-wave.test.cjs",
   "tests/execute-phase-worktree-guard.test.cjs",
   "tests/execute-plan-update-codebase-map-diff-base.test.cjs",
+  "tests/execute-run-blocks.process.test.cjs",
+  "tests/execute-run-gates.process.test.cjs",
   "tests/executed-plan.test.cjs",
   "tests/execution-target-containment.test.cjs",
   "tests/executor-mvp-tdd-section.test.cjs",

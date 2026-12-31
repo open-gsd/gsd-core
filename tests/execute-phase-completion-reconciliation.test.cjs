@@ -260,13 +260,11 @@ describe('execute-phase completion reconciliation (#4217 — split A of #3754)',
       assert.ok(bytes < 93700, `execute-phase.md must stay below the frozen pre-phase-6 ceiling (93700); got ${bytes}`);
     });
 
-    test('fragment keeps the #4003 anchored commit-scope probe and dispatch bound', () => {
+    // #7879: the probe is one verb; what it computes (commit scope, dispatch bound, SUMMARY) is asserted on the
+    // verb in tests/execute-run-probes.process.test.cjs.
+    test('fragment asks the run for the completion of a plan (#4003, #5164)', () => {
       const fragment = readFragment();
-      // #5164: the anchored, zero-pad-tolerant scope (#4003) is the evaluation-scope resolver's plan
-      // pattern; the probe asks it for this branch's commits within the same 1-hour window.
-      assert.match(fragment, /gsd_run check evaluation-scope --plan "\{phase_number\}-\{plan_padded\}" --ref "\$\{EXPECTED_BRANCH\}" --commits-only --committed-since "1 hour ago"/, 'probe asks the resolver for the plan\'s commits on the expected branch (#4003, #5164)');
-      assert.match(fragment, /--since="\$\{DISPATCH_TS\}"/, 'probe keeps the dispatch-time bound');
-      assert.match(fragment, /SUMMARY_EXISTS/, 'probe keeps the SUMMARY existence check');
+      assert.match(fragment, /gsd_run check plan-completion --run \{run\} --plan /);
     });
   });
 

@@ -1,0 +1,340 @@
+'use strict';
+
+// #7879: the shell verdicts of execute-phase are verbs. Each prints block, reason and message, or its own facts.
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { cli, ok, project, git, commit, start, record, summary } = require('./helpers/execute-run.cjs');
+
+const gate = (p, args) => ok(p.dir, ['check', ...args]);
+const started = (t, options, text) => {
+  const p = project(t, options);
+  return { ...p, run: start(p.dir, text ?? p.phase).run };
+};
+const write = (file, content) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+};
+
+describe('#7879: wave state', () => {
+  test('failures are counted across waves and gates, and the test gate reads only its own wave', (t) => {
+    const p = started(t);
+    const wave = (n, ...args) => ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', String(n), ...args]);
+    assert.equal(wave(1).failure_count, 0);
+    wave(1, '--failure', 'install');
+    wave(1, '--failure', 'build');
+    wave(2, '--failure', 'test');
+    wave(2, '--failure', 'test');
+    assert.equal(wave(1).failure_count, 4);
+    assert.deepEqual(wave(1).failures, ['install', 'build']);
+    assert.deepEqual(wave(2).failures, ['test', 'test']);
+  });
+
+  test('the head before the merge belongs to its wave only', (t) => {
+    const p = started(t);
+    const head = git(p.dir, ['rev-parse', 'HEAD']).stdout.trim();
+    ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', '1', '--mark-merge']);
+    assert.equal(ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', '1']).head_before_merge, head);
+    assert.equal(ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', '2']).head_before_merge, null);
+  });
+
+  test('two runs in one checkout keep their own counts', (t) => {
+    const p = started(t);
+    const other = start(p.dir, '01').run;
+    ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', '1', '--failure', 'build']);
+    assert.equal(ok(p.dir, ['run', 'wave', '--run', other, '--wave', '1']).failure_count, 0);
+  });
+});
+
+describe('#7879: safe resume', () => {
+  const ask = (p) => gate(p, ['safe-resume', '--run', p.run, '--plan', '01-01']);
+
+  test('no commits passes; commits without a SUMMARY block; commits with a SUMMARY pass', (t) => {
+    const p = started(t);
+    assert.equal(ask(p).block, false);
+    commit(p.dir, 'feat(01-01): half done');
+    const blocked = ask(p);
+    assert.equal(blocked.block, true);
+    assert.match(blocked.message, /SUMMARY/);
+    summary(p.phaseDir, '01-01');
+    assert.equal(ask(p).block, false);
+  });
+
+  test('an answer that cannot be read blocks', (t) => {
+    const p = started(t, { git: false });
+    const answer = ask(p);
+    assert.equal(answer.block, true, JSON.stringify(answer));
+    assert.match(answer.message, /could not/i);
+  });
+});
+
+describe('#7879: blocking anti-patterns and phase todos', () => {
+  test('init.execute-phase lists a .continue-here only when it has a blocking row', (t) => {
+    const p = started(t);
+    const file = path.join(p.phaseDir, '.continue-here.md');
+    const table = (severity) => `## Critical Anti-Patterns\n\n| pattern | severity |\n|---|---|\n| x | ${severity} |\n`;
+    const listed = () => ok(p.dir, ['init', 'execute-phase', '--run', p.run]).blocking_anti_pattern_files;
+    assert.deepEqual(listed(), []);
+    write(file, table('advisory'));
+    assert.deepEqual(listed(), []);
+    write(file, table('blocking'));
+    assert.deepEqual(listed().map((f) => path.basename(f)), ['.continue-here.md']);
+  });
+
+  test('todos of this phase move to completed, others stay', (t) => {
+    const p = started(t);
+    const pending = path.join(p.planning, 'todos', 'pending');
+    write(path.join(pending, 'mine.md'), '---\nresolves_phase: 1\n---\nx\n');
+    write(path.join(pending, 'padded.md'), '---\nresolves_phase: "01"\n---\nx\n');
+    write(path.join(pending, 'other.md'), '---\nresolves_phase: 2\n---\nx\n');
+    commit(p.dir, 'chore: todos');
+    const answer = ok(p.dir, ['todos', 'close-phase', '--phase', '01']);
+    assert.deepEqual([...answer.closed].sort(), ['mine.md', 'padded.md']);
+    assert.deepEqual(fs.readdirSync(pending), ['other.md']);
+    assert.deepEqual(fs.readdirSync(path.join(p.planning, 'todos', 'completed')).sort(), ['mine.md', 'padded.md']);
+  });
+});
+
+describe('#7879: the orchestrator root', () => {
+  const ask = (cwd) => ok(cwd, ['check', 'orchestrator-root']);
+
+  test('the main checkout passes, also through a symlinked folder', (t) => {
+    const p = project(t);
+    assert.equal(ask(p.dir).block, false);
+    const holder = createTempDir('gsd-7879-link-');
+    t.after(() => cleanup(holder));
+    const link = path.join(holder, 'link');
+    fs.symlinkSync(p.dir, link, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.equal(ask(link).block, false);
+  });
+
+  test('an agent worktree blocks and reports the stranded commits and changes (#1856)', (t) => {
+    const p = project(t);
+    git(p.dir, ['checkout', '-q', '-b', 'worktree-agent-a1']);
+    commit(p.dir, 'feat: one');
+    commit(p.dir, 'feat: two');
+    write(path.join(p.dir, 'loose.txt'), 'x\n');
+    const answer = ask(p.dir);
+    assert.equal(answer.block, true);
+    assert.match(answer.message, /worktree-agent-a1/);
+    assert.match(answer.message, /2 commit/);
+    assert.match(answer.message, /uncommitted/i);
+    assert.match(answer.message, /cherry-pick|git merge/);
+  });
+});
+
+describe('#7879: sequential dispatch', () => {
+  const ask = (p) => ok(p.dir, ['check', 'sequential-dispatch']);
+
+  test('a protected branch blocks; a phase branch and a detached HEAD do not', (t) => {
+    const p = project(t);
+    git(p.dir, ['checkout', '-q', '-B', 'main']);
+    assert.equal(ask(p).block, true);
+    write(path.join(p.planning, 'config.json'), JSON.stringify({ git: { allow_default_branch_commits: true } }));
+    assert.equal(ask(p).block, false);
+    write(path.join(p.planning, 'config.json'), '{}');
+    git(p.dir, ['checkout', '-q', '-b', 'phase-01-x']);
+    assert.equal(ask(p).block, false);
+    git(p.dir, ['checkout', '-q', '--detach']);
+    assert.equal(ask(p).block, false);
+  });
+});
+
+describe('#7879: submodule paths of a plan', () => {
+  const frontmatter = (files) => `---\nwave: 1\nfiles_modified: [${files.join(', ')}]\n---\n# Plan\n`;
+
+  for (const [label, files, isolated] of [
+    ['inside', ['vendor/foo/a.c'], false],
+    ['the submodule itself', ['./vendor/foo/'], false],
+    ['above', ['vendor'], false],
+    ['a glob above', ['vendor/**/*.c'], false],
+    ['beside', ['vendor/foobar/a.c'], true],
+    ['elsewhere', ['src/a.c'], true],
+    ['unknown paths', [], false],
+  ]) {
+    test(`a plan path ${label} of the submodule: worktree isolation ${isolated ? 'stays' : 'is off'}`, (t) => {
+      const p = started(t, { planBody: frontmatter(files) });
+      write(path.join(p.dir, '.gitmodules'), '[submodule "f"]\n\tpath = vendor/foo\n\turl = ./f\n');
+      assert.equal(gate(p, ['plan-isolation', '--run', p.run, '--plan', '01-01']).use_worktrees, isolated);
+    });
+  }
+});
+
+describe('#7879: the executor prompt file', () => {
+  const ask = (p) => gate(p, ['executor-prompt', '--run', p.run, '--plan', '01-01']);
+  const create = (p) => gate(p, ['executor-prompt', '--create', '--run', p.run, '--plan', '01-01']).prompt_file;
+  const GOOD = '<required_reading>\nx\n</required_reading>\nreport skipped_gitignored\n';
+
+  test('a good file is read and removed', (t) => {
+    const p = started(t);
+    const file = create(p);
+    fs.writeFileSync(file, GOOD);
+    const answer = ask(p);
+    assert.equal(answer.block, false);
+    assert.equal(answer.prompt, GOOD);
+    assert.equal(fs.existsSync(file), false);
+  });
+
+  for (const [label, content, message] of [
+    ['empty', '', /empty/],
+    ['a NUL byte', `${GOOD}\0`, /NUL byte/],
+    ['no required reading', 'skipped_gitignored', /required-reading contract/],
+    ['no skip semantics', '<required_reading>', /gitignored-planning skip semantics/],
+    ['an inline placeholder left', `${GOOD}Inline the actual contents`, /compose-time placeholder/],
+    ['the skills marker left', `${GOOD}\${AGENT_SKILLS}`, /AGENT_SKILLS/],
+    ['the TDD marker left', `${GOOD}\${TDD_APPLICABLE}`, /TDD_APPLICABLE/],
+  ]) {
+    test(`a file with ${label} stops with the message of today and is removed`, (t) => {
+      const p = started(t);
+      const file = create(p);
+      fs.writeFileSync(file, content);
+      const answer = ask(p);
+      assert.equal(answer.block, true);
+      assert.match(answer.message, message);
+      assert.equal(fs.existsSync(file), false);
+    });
+  }
+
+  test('a missing file and two files stop, and both are removed', (t) => {
+    const p = started(t);
+    const file = create(p);
+    fs.unlinkSync(file);
+    const missing = ask(p);
+    assert.equal(missing.block, true);
+    assert.match(missing.message, /no executor prompt file, or more than one/);
+    const first = create(p);
+    const second = first.replace(/.{6}$/, 'zzzzzz');
+    fs.writeFileSync(first, GOOD);
+    fs.writeFileSync(second, GOOD);
+    const two = ask(p);
+    assert.equal(two.block, true);
+    assert.match(two.message, /no executor prompt file, or more than one/);
+    assert.deepEqual([fs.existsSync(first), fs.existsSync(second)], [false, false]);
+  });
+});
+
+describe('#7879: the regression gate', () => {
+  const run = (p) => gate(p, ['regression-gate', '--run', p.run]);
+  const collect = (p, files) => ok(p.dir, ['run', 'test-files', '--run', p.run, '--stdin'], { input: `${files.join('\n')}\n` });
+  const withConfig = (t, workflow) => started(t, { config: { workflow } });
+
+  test('a configured command runs, and its status is the answer', (t) => {
+    const green = run(withConfig(t, { test_command: 'node -e "process.exit(0)"' }));
+    assert.deepEqual([green.block, green.exit_code], [false, 0]);
+    const red = run(withConfig(t, { test_command: 'node -e "process.exit(3)"' }));
+    assert.deepEqual([red.block, red.exit_code], [true, 3]);
+  });
+
+  test('without a command the Makefile test target is detected', (t) => {
+    const p = started(t);
+    write(path.join(p.dir, 'Makefile'), 'test:\n\t@true\n');
+    assert.equal(run(p).command, 'make test');
+  });
+
+  test('a Python project runs pytest on the collected files only, and nothing when none was collected', (t) => {
+    const p = started(t);
+    write(path.join(p.dir, 'pyproject.toml'), '');
+    assert.equal(run(p).command, 'true');
+    collect(p, ['tests/test_a.py', 'tests/my test.py']);
+    assert.equal(run(p).command, 'python -m pytest -q --tb=short -- tests/test_a.py tests/my\\ test.py');
+    assert.deepEqual(record(p.planning, p.run).state.test_files, ['tests/test_a.py', 'tests/my test.py']);
+    // A new collection replaces the list: nothing left of an earlier one is run.
+    collect(p, []);
+    assert.equal(run(p).command, 'true');
+  });
+
+  test('a timeout is reported as aborted', (t) => {
+    const p = withConfig(t, { test_command: 'node -e "process.exit(124)"' });
+    const answer = run(p);
+    assert.deepEqual([answer.block, answer.exit_code], [true, 124]);
+    assert.match(answer.message, /REGRESSION GATE ABORTED/);
+  });
+});
+
+describe('#7879: a predicate hook gate', () => {
+  test('a capability that the registry does not list at the point blocks nothing and is named', (t) => {
+    const p = started(t);
+    const result = cli(p.dir, ['check', 'hook-gate', '--point', 'execute:pre', '--cap', 'no-such-capability', '--run', p.run]);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.match(result.stderr, /no-such-capability/);
+  });
+});
+
+describe('#7879: a predicate of the registry', () => {
+  /** A global overlay capability with one predicate gate at execute:pre. The predicate is not passed by the caller. */
+  function overlay(t) {
+    const home = createTempDir('gsd-7879-home-');
+    t.after(() => cleanup(home));
+    write(path.join(home, '.gsd', 'capabilities', 'beads', 'capability.json'), JSON.stringify({
+      id: 'beads', title: 'Beads', version: '1.0.0', role: 'feature', tier: 'full', description: 'fixture',
+      engines: { gsd: '>=1.7.0' }, requires: [], runtimeCompat: { supported: ['claude'], unsupported: [] },
+      skills: [], agents: [], config: {}, steps: [], contributions: [],
+      gates: [{
+        point: 'execute:pre', blocking: true, onError: 'halt',
+        check: { predicate: { kind: 'artifact-frontmatter-equals', artifact: 'BEADS.md', field: 'blocking_open', equals: 0 } },
+      }],
+    }));
+    return home;
+  }
+
+  for (const [open, block] of [[0, false], [1, true]]) {
+    test(`blocking_open ${open}: block is ${block}`, (t) => {
+      const p = started(t);
+      write(path.join(p.phaseDir, '01-BEADS.md'), `---\nblocking_open: ${open}\n---\n# Beads\n`);
+      const answer = ok(p.dir, ['check', 'hook-gate', '--point', 'execute:pre', '--cap', 'beads', '--run', p.run],
+        { env: { GSD_HOME: overlay(t) } });
+      assert.equal(answer.block, block);
+    });
+  }
+});
+
+describe('#7879: the disposition verb leaves a ledger it cannot use', () => {
+  const REVIEW = '---\nstatus: issues_found\nfindings:\n  critical: 1\n  warning: 0\n  info: 0\n  total: 1\n---\n# Review\n\n## Critical\n\n### CR-01: broken\n';
+
+  function phase(t, review = REVIEW) {
+    const p = project(t);
+    write(path.join(p.phaseDir, '01-REVIEW.md'), review);
+    return { ...p, ledger: path.join(p.phaseDir, '01-REVIEW-DISPOSITION.md') };
+  }
+  const reconcile = (p) => {
+    const result = cli(p.dir, ['review', 'disposition', '--phase-dir', p.phaseDir, '--phase-number', '01']);
+    assert.equal(result.exitCode, 0, result.stderr);
+    return result.stdout;
+  };
+
+  test('a CRLF review is read and recorded', (t) => {
+    const p = phase(t, REVIEW.replace(/\n/g, '\r\n'));
+    assert.match(reconcile(p), /1 of 1 finding\(s\) open/);
+    assert.ok(fs.existsSync(p.ledger));
+  });
+
+  test('a folder in the place of the ledger is refused and kept', (t) => {
+    const p = phase(t);
+    fs.mkdirSync(p.ledger);
+    assert.match(reconcile(p), /is not a regular file; refusing/);
+    assert.deepEqual(fs.readdirSync(p.ledger), []);
+  });
+
+  for (const [label, exists] of [['a link', true], ['a dangling link', false]]) {
+    test(`${label} as the ledger is refused, and its target is not written`, { skip: process.platform === 'win32' && 'a file link needs a privilege on Windows' }, (t) => {
+      const p = phase(t);
+      const target = path.join(p.dir, 'target.md');
+      if (exists) write(target, 'mine\n');
+      fs.symlinkSync(target, p.ledger);
+      assert.match(reconcile(p), /is not a regular file; refusing/);
+      assert.equal(fs.existsSync(target) ? fs.readFileSync(target, 'utf-8') : null, exists ? 'mine\n' : null);
+    });
+  }
+
+  test('a ledger that is not UTF-8 is left as it is', (t) => {
+    const p = phase(t);
+    const bytes = Buffer.from([0xff, 0xfe, 0x41, 0x0a]);
+    fs.writeFileSync(p.ledger, bytes);
+    assert.match(reconcile(p), /is not UTF-8; it is left as it is/);
+    assert.deepEqual(fs.readFileSync(p.ledger), bytes);
+  });
+});
