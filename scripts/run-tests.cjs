@@ -358,7 +358,7 @@ function positiveNumberEnv(raw, fallback) {
 // call site in main() (win32 arithmetic derivation, backstop citations, and
 // the count-floor-vs-weight-ceiling explanation for the conformance pool).
 function defaultMaxFilesPerChunk(platform) {
-  return platform === 'win32' ? 20 : 39;
+  return platform === 'win32' ? 20 : 37;
 }
 
 // Per-chunk UNMEASURED-file-count budget default, by platform. See the
@@ -1996,10 +1996,11 @@ async function main() {
   // Lowered from 90 to 60 after #1575 — macOS Node 22 shard 2/3 chunk 2 (~80 files
   // including state.test.cjs, perf-*, worktree-cleanup) exceeded 600s with 90.
   //
-  // 2026-12-31 (#8081): from 60 to 39. The cap is a number of weight units, and
+  // 2026-12-31 (#8081): from 60 to 37. The cap is a number of weight units, and
   // one unit is the mean of the Linux table. The new table has a mean of 10,243ms
   // (6,433ms before), so 60 units cost 615s, over the backstop when a runner is
-  // slow. 39 units cost 399s, under CHUNK_WORKING_BUDGET_MS.
+  // slow. 37 units cost 379s, and 398s with a mean 5% higher, so the cap holds
+  // CHUNK_WORKING_BUDGET_MS through a small rise of the mean.
   // tests/run-tests-harness.test.cjs holds the cap to the committed table.
   //
   // 2026-09-14: on `next` @ca8d9d4459 a Windows conformance chunk (shard 2/3,
@@ -2273,8 +2274,8 @@ async function main() {
   // RUN_TESTS_CHUNK_TIMEOUT_MS.
   //
   // Correction: this used to be justified as "below the 20m job cap" — that is
-  // stale. The full-test lane is now SHARDED 3x with `timeout-minutes: 45` in
-  // .github/workflows/test.yml, and that budget is asserted by
+  // stale. The full Ubuntu lane now has seven shards with `timeout-minutes: 32`
+  // in .github/workflows/test.yml (#8081), and that budget is asserted by
   // tests/ci-test-job-timeout-budget.test.cjs. Consequence: the 600s
   // per-chunk cap below is now the BINDING constraint, not the job cap.
   // Evidence (measured 2026-08-28): windows shards ran 19m+ while every macos
