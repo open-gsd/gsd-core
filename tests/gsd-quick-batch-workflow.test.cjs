@@ -38,6 +38,7 @@ const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.c
 const { runHook } = require('./helpers/process-seam.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { makeProject, gitIn, ok, refused, startRun } = require('./helpers/quick-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
@@ -498,7 +499,17 @@ describe('quick-batch workflow: the batch records the HEAD it leaves behind (#62
     });
   }
 
-  test('resume-mode.md resumes the batch of the run', () => {
-    assert.ok(callsOf('resume-mode.md').some((words) => has(words, 'quick-batch', 'resume', '--run', '{run}')));
+  // #7888: the call names no base revision, so the verb takes the HEAD of the checkout and refuses a diverged one.
+  test('the resume call of resume-mode.md refuses a batch whose base is not in HEAD', (t) => {
+    const call = callsOf('resume-mode.md').find((words) => has(words, 'quick-batch', 'resume', '--run', '{run}'));
+    assert.ok(call, 'resume-mode.md resumes the batch of the run');
+    const project = makeProject(t, { git: true });
+    const run = startRun(project, 'quick-batch', '- first task\n- second task\n');
+    ok(project, ['quick-batch', 'create', '--run', run]);
+    gitIn(project, ['checkout', '-q', '--orphan', 'other']);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'other']);
+    const args = call.slice(call.indexOf('quick-batch')).map((word) => (word === '{run}' ? run : word));
+    const { error } = refused(project, args, 'usage');
+    assert.ok(error.message.includes(gitIn(project, ['rev-parse', 'HEAD'])), error.message);
   });
 });
