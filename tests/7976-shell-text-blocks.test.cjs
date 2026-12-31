@@ -335,15 +335,93 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(repo.git('show', 'main:.planning/a.md'), 'from main');
       });
 
-      // The file of p1 stays as an untracked file, so git cannot go back to the branch that tracks it.
-      test(`${shell}: ${mode} merge: without commit_docs a .planning/ file that the base deleted stays untracked`, (t) => {
+      test(`${shell}: ${mode} merge: a conflict on a .planning/ path that the base does not have changes nothing`, (t) => {
         const repo = diverged(t, { '.planning/a.md': 'start\n' }, { '.planning/a.md': 'from p1\n', 'p1.txt': 'from p1\n' }, { '.planning/a.md': null });
         const result = merge(shell, repo.cwd, marker, onMain);
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /the merges are committed, but git cannot go back to work/);
-        assert.equal(repo.git('show', 'main:p1.txt'), 'from p1');
-        assert.equal(repo.git('ls-tree', 'main', '.planning'), '');
-        assert.equal(fs.readFileSync(path.join(repo.dir, '.planning', 'a.md'), 'utf8'), 'from p1\n');
+        assert.match(result.stderr, /stopped on a conflict.*You started on work\./);
+        assert.equal(repo.git('status', '--porcelain'), 'DU .planning/a.md\nA  p1.txt');
+      });
+
+      const phases = { ...env, PHASE_BRANCHES: 'p1\np2' };
+
+      test(`${shell}: ${mode} merge: without commit_docs two branches that both change STATE.md both arrive`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('main', '.planning/STATE.md', 'start\n');
+        git('branch', '-f', 'work', 'main');
+        for (const name of ['p1', 'p2']) {
+          branch(name, '.planning/STATE.md', `from ${name}\n`);
+          fs.writeFileSync(path.join(dir, `${name}.txt`), `from ${name}\n`);
+          git('add', `${name}.txt`);
+          git('commit', '-m', name);
+        }
+        git('checkout', 'work');
+        const result = merge(shell, dir, marker, phases);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(git('show', 'main:p2.txt'), 'from p2');
+        assert.equal(git('show', 'main:.planning/STATE.md'), 'start');
+        assert.equal(git('status', '--porcelain'), '');
+      });
+
+      test(`${shell}: ${mode} merge: an ignored .planning/ file that a branch has stops and keeps its text`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', '.planning/notes.md', 'from p1\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.planning/\n');
+        fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(dir, '.planning', 'notes.md'), 'of the user\n');
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /git does not track \.planning\/notes\.md, and p1 has it/);
+        assert.equal(git('branch', '--show-current'), 'work');
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'notes.md'), 'utf8'), 'of the user\n');
+      });
+
+      test(`${shell}: ${mode} merge: a staged file stops the block and stays staged`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'p1.txt', 'from p1\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, 'mine.txt'), 'of the user\n');
+        git('add', 'mine.txt');
+        const before = git('rev-parse', 'main');
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /there are staged changes/);
+        assert.equal(git('rev-parse', 'main'), before);
+        assert.equal(git('status', '--porcelain'), 'A  mine.txt');
+      });
+
+      test(`${shell}: ${mode} merge: a rename into .planning/ with a conflict changes nothing`, (t) => {
+        const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+        const text = (word) => `${lines.map((l, i) => (i === 14 ? word : l)).join('\n')}\n`;
+        const { git, dir } = diverged(t, { 'src/big.txt': text('start') }, { 'src/big.txt': null, '.planning/big.txt': text('p1') }, { 'src/big.txt': text('main') });
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /stopped on a conflict/);
+        assert.match(git('status', '--porcelain'), /^UU \.planning\/big\.txt$/m);
+      });
+
+      test(`${shell}: ${mode} merge: a commit that a hook refuses stops before the next branch`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'p1.txt', 'from p1\n');
+        branch('p2', 'p2.txt', 'from p2\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        const result = merge(shell, dir, marker, phases);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /the commit for p1 failed/);
+        assert.equal(fs.existsSync(path.join(dir, 'p2.txt')), false);
+      });
+
+      // With history, the merge commit is still to be made when the branch changes only .planning/.
+      test(`${shell}: ${mode} merge: a refused commit for a change only in .planning/`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', '.planning/notes.md', 'from p1\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        const result = merge(shell, dir, marker, onMain);
+        // A squash has nothing to commit here, so it goes on.
+        assert.equal(result.exitCode, mode === 'history' ? 1 : 0, result.stderr);
       });
 
       for (const [name, folder] of [['ä.md', '.'], ['a*b.md', '.'], ['STATE.md', 'sub']]) {
@@ -407,7 +485,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const before = git('rev-parse', 'main');
         const result = merge(shell, dir, marker, { ...env, PHASE_BRANCHES: 'p1' });
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /Resolve it and commit it/);
+        assert.match(result.stderr, /run 'git reset -q HEAD -- \.planning\/', then commit/);
         assert.equal(git('rev-parse', 'main'), before);
       });
 

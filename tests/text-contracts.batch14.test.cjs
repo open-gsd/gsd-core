@@ -102,7 +102,7 @@ describe('complete-milestone-acknowledge-read (#7976)', () => {
   });
 
   for (const [name, from, to, expected] of [
-    ['droppingTheRead', 'and run the block of its § 1.', 'if necessary.', /must read the detail file/],
+    ['droppingTheRead', 'and run the block of its § 1.', 'if necessary.', /answer \[A\] must read the detail file/],
     ['aReadOnlyOutsideCompactMode', 'This Read is necessary in each mode, also when `COMPACT_CONTENT` is `"true"`. Never', 'This Read is necessary, also when `COMPACT_CONTENT` is `"true"`. Never', /compact content gate/],
     ['droppingTheMergeRead', 'and run the blocks of its § 2.', 'if necessary.', /merge or delete answer must read/],
     ['droppingTheFailedMergeReadRule', 'If the Read fails, merge nothing, delete nothing and report the failure.', '', /merge and delete nothing/],
