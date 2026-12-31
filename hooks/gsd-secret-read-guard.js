@@ -10535,8 +10535,17 @@ function plainList(writers) {
   });
 }
 
-// A text that appends to a variable, or that assigns, where a command starts, a value that begins with a variable.
-const APPEND_RE = /\+=|(?:^|[;&|\n({])[ \t]*(?:(?:export|declare|typeset|local|readonly)[ \t]+)?[A-Za-z_]\w*=["']?\$\{?[A-Za-z_]/;
+// An assignment whose value has a variable, and a use of a variable. A value is read to the next `=` and an index to
+// the next `[`, so one pass reads them.
+const COPY_RE = /\b([A-Za-z_]\w*)(?:\[[^[\]]*\])?=[^\s;&|=]*\$\{?[A-Za-z_]/g;
+const USE_RE = /\$\{?[!#]?([A-Za-z_]\w*)/g;
+// Whether the texts append to a variable, or give one that a text uses a value with a variable.
+function appends(texts) {
+  const all = texts.join('\n');
+  if (all.includes('+=')) return true;
+  const used = new Set([...all.matchAll(USE_RE)].map((m) => m[1]));
+  return [...all.matchAll(COPY_RE)].some((m) => used.has(m[1]));
+}
 // A quoted string, also one that does not close, or an escaped character. One pass reads them.
 const QUOTED_OR_ESCAPED_RE = /'[^']*(?:'|$)|"[^"\\]*(?:\\[^][^"\\]*)*(?:"|\\?$)|\\[^]/g;
 const STAGE_END_RE = /(\|\||&&|;|\n|(?<!>)\|&?)/;
@@ -10601,7 +10610,7 @@ function joinsAcrossWriters(writers) {
   const plain = !redefined && plainList(writers);
   const given = writers.map(literalTexts);
   // A line end stops a join only where the list goes to its reader with no filter and no text is appended.
-  const stops = !filtered && !redefined && !given.some(({ texts }) => texts.some((text) => APPEND_RE.test(text)));
+  const stops = !filtered && !redefined && !appends(given.flatMap(({ texts }) => texts));
   for (const [k, { texts, ends: endsText, known, fed }] of given.entries()) {
     // In a substitution, the texts of a here-string or here-document are also judged on their own.
     if (fed && stdoutGoes(writers[k].segTokens ?? []) !== 'away') for (const text of texts) unreadWriters.fed.push(text);
@@ -14711,7 +14720,9 @@ function startsCommand(text) {
   const opened = text.replace(/["']?(?:\$\(|`)$/, '');
   // `x=$(` is the value of an assignment and `a$(` a part of a word, so no command starts there.
   if (!/(?:^|[ \t\n;&|({)])$/.test(opened)) return false;
-  const before = opened.replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' ');
+  // The `(` or `{` of an assigned value does not start the command of the substitution.
+  const before = opened.replace(/=(?:\$\{[^ \t\n{}]*\}|\$\([^ \t\n()]*\))/g, '=_')
+    .replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' ');
   return [before, before.replace(QUOTED_OR_ESCAPED_RE, '_')].some((read) => {
     const words = read.slice(Math.max(...[';', '&', '|', '\n', '(', '{'].map((c) => read.lastIndexOf(c))) + 1)
       .split(/[ \t]+/).filter(Boolean);
@@ -14732,7 +14743,6 @@ const MAX_SPAN_DEPTH = 128;
 // A command that runs the text it is given, looked for in the command without quotes and backslashes.
 const COMMAND_READER_RE = new RegExp(String.raw`(?:^|[^\w.-])(?:${SHELL_NAME}|eval)(?![\w.-])|\$\{?SHELL\b|(?:^|[^\w.-])(?:source|\.)[ \t]+(?:<\(|\/dev\/)`);
 // A shell that the readings above do not know as the reader of a pipe: a version after its name, or `$SHELL`.
-// A shell name with a version, the only one that SHELL_NAME matches and a reading does not know.
 const OTHER_SHELL_RE = new RegExp(String.raw`(\|&?[ \t]*)["']?(?:(?=[a-z]+\d)${SHELL_NAME}|\$\{?SHELL\}?)["']?(?![\w.-])`, 'g');
 
 // What a substitution prints is what a command runs, or a word of it. The scans read its body as commands and not as
