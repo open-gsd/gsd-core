@@ -403,28 +403,16 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { delete onlyJob(wf)['timeout-minutes']; }), 'reviewed-or-maintainer-workflow', /30 minute timeout/],
 
         // verifier-gsd-run-all-modes
-        ['the resolver include gone from the verifier (#5004)', 'agents/gsd-verifier.md',
-          eraseAll('references/gsd-run-resolver.md'), 'verifier-gsd-run-all-modes', /the agent must include the shared resolver reference/],
+        ['the CLI section renamed in the verifier (#5004)', 'agents/gsd-verifier.md',
+          swap('## The GSD CLI', '## CLI'), 'verifier-gsd-run-all-modes', /the agent must carry the mode-independent CLI section/],
         ['the Step 0 heading renamed in the verifier (#5004)', 'agents/gsd-verifier.md',
           swap('## Step 0:', '## Stage 0:'), 'verifier-gsd-run-all-modes', /the Step 0 heading must exist/],
-        ['the resolver include moved after Step 0 (#5004)', 'agents/gsd-verifier.md',
-          (text) => text.replace('@~/.claude/gsd-core/references/gsd-run-resolver.md\n', '').replace('## Step 1:', '@~/.claude/gsd-core/references/gsd-run-resolver.md\n## Step 1:'), 'verifier-gsd-run-all-modes', /the resolver include must precede Step 0/],
-        ['a second resolver include in the verifier (#5004)', 'agents/gsd-verifier.md',
-          append('@~/.claude/gsd-core/references/gsd-run-resolver.md'), 'verifier-gsd-run-all-modes', /there must be exactly one resolver include/],
-        ['the resolver include also in Step 1 (#5004)', 'agents/gsd-verifier.md',
-          swap('## Step 1: Load Context (Initial Mode Only)\n', '## Step 1: Load Context (Initial Mode Only)\n@~/.claude/gsd-core/references/gsd-run-resolver.md\n'), 'verifier-gsd-run-all-modes', /Step 1 is initial-mode only and must not be the resolver definition site/],
-        ['a gsd_run call ahead of the resolver include (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap (Every Mode)\n', '## Resolver Bootstrap (Every Mode)\ngsd_run query state\n'), 'verifier-gsd-run-all-modes', /the first gsd_run invocation must come after the resolver include/],
-        ['the Step 1 heading renamed in the verifier (#5004)', 'agents/gsd-verifier.md',
-          swap('## Step 1:', '## Stage 1:'), 'verifier-gsd-run-all-modes', /marker .*Step 1:.* not found/],
-        ['the Resolver Bootstrap heading renamed in the verifier (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap', '## Bootstrap'), 'verifier-gsd-run-all-modes', /marker .*Resolver Bootstrap.* not found/],
-        ['the preamble loses the resolver include (#5004)', 'agents/gsd-verifier.md',
-          within('## Resolver Bootstrap', '\n## ', eraseAll('@~/.claude/gsd-core/references/gsd-run-resolver.md')), 'verifier-gsd-run-all-modes', /the preamble must hold the resolver include/],
-        ['the preamble stops naming the forbidden find / (#5004)', 'agents/gsd-verifier.md',
-          within('## Resolver Bootstrap', '\n## ', eraseAll('find /')), 'verifier-gsd-run-all-modes', /the preamble must name the disk-wide find it forbids/],
-        ['the preamble stops naming the config-dir gsd-tools path (#5004)', 'agents/gsd-verifier.md',
-          within('## Resolver Bootstrap', '\n## ', eraseAll('${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/gsd-tools.cjs')), 'verifier-gsd-run-all-modes', /the preamble must require the resolver per Bash call/],
+        ['the CLI section moved after Step 0 (#5004)', 'agents/gsd-verifier.md',
+          (text) => text.replace('## The GSD CLI', '## CLI').replace('## Step 1:', '## The GSD CLI\ngsd_run find /\n\n## Step 1:'), 'verifier-gsd-run-all-modes', /the CLI section must precede Step 0/],
+        ['the CLI section stops naming gsd_run (#5004)', 'agents/gsd-verifier.md',
+          within('## The GSD CLI', '\n## ', eraseAll('gsd_run')), 'verifier-gsd-run-all-modes', /the section must name the command that the steps call/],
+        ['the CLI section stops naming the forbidden find / (#5004)', 'agents/gsd-verifier.md',
+          within('## The GSD CLI', '\n## ', eraseAll('find /')), 'verifier-gsd-run-all-modes', /the section must name the disk-wide find it forbids/],
 
         // prohibition-probe.docs-fixtures
         ['a tagged fixture block untagged in the doc (#644)', 'gsd-core/references/prohibition-probe.md',
@@ -671,10 +659,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           (text) => yamlEdit((wf) => { wf.jobs.crlf = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' }, steps: [{ run: 'gh pr merge 7 \\\r\n  --auto' }] }; })(text).split('\n').join('\r\n'), 'workflow-token-permissions', /job "crlf" must grant contents: write/],
         ['a comment-only workflow file (#5136)', '.github/workflows/test.yml',
           () => '# nothing here\n', 'workflow-token-permissions', /the workflow is not a mapping/],
-        ['form feed before a gsd_run call ahead of the resolver (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap (Every Mode)\n', '## Resolver Bootstrap (Every Mode)\n\fgsd_run query state\n'), 'verifier-gsd-run-all-modes', /the first gsd_run invocation must come after the resolver include/],
-        ['vertical tab before a gsd_run call ahead of the resolver (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap (Every Mode)\n', '## Resolver Bootstrap (Every Mode)\n\vgsd_run query state\n'), 'verifier-gsd-run-all-modes', /the first gsd_run invocation must come after the resolver include/],
         ['a non-breaking space between git and mv in close_phase_todos (#2415)', 'gsd-core/workflows/execute-phase.md',
           inStepOf('close_phase_todos', (block) => `${block}\ngit\u00a0mv a b\n`), 'close-phase-todos-stage-deletion', /close_phase_todos must NOT use git mv as the move command/],
         ['a line separator between git and mv in close_phase_todos (#2415)', 'gsd-core/workflows/execute-phase.md',
@@ -693,12 +677,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           yamlEdit((wf) => { wf.jobs.second = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' }, steps: [{ run: 'gh pr merge 7 --automatic --auto' }] }; }), 'workflow-token-permissions', /job "second" must grant contents: write/],
         ['--auto-merge as the flag on an under-permissioned job (#5136)', '.github/workflows/test.yml',
           yamlEdit((wf) => { wf.jobs.hyphen = { 'runs-on': 'ubuntu-latest', permissions: { contents: 'read' }, steps: [{ run: 'gh pr merge 7 --auto-merge' }] }; }), 'workflow-token-permissions', /job "hyphen" must grant contents: write/],
-        ['a lone carriage return before a gsd_run call ahead of the resolver (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap (Every Mode)\n', '## Resolver Bootstrap (Every Mode)\rgsd_run query state\n'), 'verifier-gsd-run-all-modes', /the first gsd_run invocation must come after the resolver include/],
-        ['a line separator before a gsd_run call ahead of the resolver (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap (Every Mode)\n', '## Resolver Bootstrap (Every Mode)\u2028gsd_run query state\n'), 'verifier-gsd-run-all-modes', /the first gsd_run invocation must come after the resolver include/],
-        ['a paragraph separator before a gsd_run call ahead of the resolver (#5004)', 'agents/gsd-verifier.md',
-          swap('## Resolver Bootstrap (Every Mode)\n', '## Resolver Bootstrap (Every Mode)\u2029gsd_run query state\n'), 'verifier-gsd-run-all-modes', /the first gsd_run invocation must come after the resolver include/],
         // add-todo
         ['the infer_severity step gone from add-todo (#2337)', 'gsd-core/workflows/add-todo.md', eraseAll('<step name="infer_severity">'), 'add-todo', /add-todo\.md must define an infer_severity step/],
         ['create_file ahead of infer_severity in add-todo (#2337)', 'gsd-core/workflows/add-todo.md', (text) => `<step name="create_file">\n${text}`, 'add-todo', /infer_severity must precede create_file/],
@@ -970,11 +948,11 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           'execute-phase/steps/wave-post-gate-hooks.md',
           'execute-phase/steps/pre-execute-gate-hooks.md',
         ].map((file) => [`every check predicate dispatch gone from ${file} (#4483)`, `gsd-core/workflows/${file}`,
-          eraseAll('gsd_run check predicate'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/]),
+          eraseAll('gsd_exec check predicate'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/]),
         ['the check predicate dispatch of ship.md commented out in its fence (#4483)', 'gsd-core/workflows/ship.md',
-          (text) => text.replace(/^.*gsd_run check predicate.*$/gm, '# $&'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
+          (text) => text.replace(/^.*gsd_exec check predicate.*$/gm, '# $&'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
         ['the check predicate dispatch of ship.md inside an HTML comment (#4483)', 'gsd-core/workflows/ship.md',
-          (text) => text.replace(/^.*gsd_run check predicate.*$/gm, '<!-- $& -->'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
+          (text) => text.replace(/^.*gsd_exec check predicate.*$/gm, '<!-- $& -->'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
         // ---- package-manifest
         ['hooks/dist back in package.json files (#1852)', 'package.json',
           (text) => { const pkg = JSON.parse(text); pkg.files.push('hooks/dist'); return JSON.stringify(pkg, null, 2); }, 'package-manifest', /"hooks\/dist" must not appear alone in package\.json "files"/],
@@ -1370,25 +1348,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
       ]) {
         gapCases(`whitespace between ${label} in the CONFIGURATION default row`, 'docs/CONFIGURATION.md', 'inline-plan-threshold-default',
           (text, gap) => text.replace(from, build(gap)), 20, /docs\/CONFIGURATION\.md must name the inline_plan_threshold default/);
-      }
-
-      // A gsd_run call ahead of the resolver include is found whatever the indent, the upper-case name before =$( or the
-      // whitespace before its argument (a linear scan, no bound), so a long gap cannot hide it.
-      for (const [label, line, sizes] of [
-        ['whitespace before the gsd_run argument', (gap) => `gsd_run${' '.repeat(gap)}query state`, [19, 20, 21, 300]],
-        ['indent before gsd_run', (gap) => `${' '.repeat(gap)}gsd_run query state`, [199, 200, 201, 300]],
-        ['upper-case variable name before =$(', (gap) => `${'A'.repeat(gap)}=$(gsd_run query state)`, [59, 60, 61, 300]],
-      ]) {
-        for (const gap of sizes) {
-          test(`${label} of ${gap} characters ahead of the resolver fails verifier-gsd-run-all-modes`, (t) => {
-            const root = copyOfRepoFiles(t);
-            const abs = path.join(root, 'agents', 'gsd-verifier.md');
-            const text = fs.readFileSync(abs, 'utf8');
-            fs.writeFileSync(abs, text.replace('## Resolver Bootstrap (Every Mode)\n', `## Resolver Bootstrap (Every Mode)\n${line(gap)}\n`));
-            const findings = runShipped(root, ['verifier-gsd-run-all-modes']);
-            assert.ok(findings.some((f) => /the first gsd_run invocation must come after the resolver include/.test(f.message)), JSON.stringify(findings));
-          });
-        }
       }
 
       // The localized INVENTORY heading count pattern: a heading is flagged with up to 500 characters of title, up to 200

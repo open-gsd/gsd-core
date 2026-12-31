@@ -478,11 +478,7 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
     ['the unaffected sentence erased', 'gsd-core/workflows/explore.md', eraseAll('`refute` and `abstain` are unaffected'), 'explore-command', /the floor suppresses unearned confidence only/],
     ['authoritative erased in every case', 'gsd-core/workflows/explore.md', erase(/authoritative/gi), 'explore-command', /refute versus abstain needs a discriminator: source authority for the claim/],
     ['never authoritative erased', 'gsd-core/workflows/explore.md', erase(/never\s+authoritative/g), 'explore-command', /a "strong prior" must be stated as never authoritative alone/],
-    ['the preamble erased', 'gsd-core/workflows/explore.md', eraseAll('_GSD_SHIM_NAME="gsd-tools.cjs"'), 'explore-command', /gsd_run must be bootstrapped before the tier-floor probe runs/],
-    ['a tier probe put before the preamble', 'gsd-core/workflows/explore.md', swap('## Step 1: Open the conversation', 'X=resolve-model gsd-phase-researcher --pick tier\n## Step 1: Open the conversation'), 'explore-command', /gsd_run must be bootstrapped before the tier-floor probe runs/],
-    ['the preamble inlined twice', 'gsd-core/workflows/explore.md', append('_GSD_SHIM_NAME="gsd-tools.cjs"'), 'explore-command', /the launcher preamble must be inlined exactly once/],
-    ['gsd_run used before the preamble', 'gsd-core/workflows/explore.md', swap('## Step 1: Open the conversation', 'gsd_run x\n## Step 1: Open the conversation'), 'explore-command', /the preamble that DEFINES gsd_run must appear before the first USE of gsd_run anywhere in the file/],
-    ['the preamble moved behind Step 3', 'gsd-core/workflows/explore.md', (text) => { const at = text.indexOf('_GSD_SHIM_NAME="gsd-tools.cjs"'); const start = text.lastIndexOf('\n', at) + 1; const end = text.indexOf('\n', at); return text.slice(0, start) + text.slice(end + 1) + '\n' + text.slice(start, end) + '\n'; }, 'explore-command', /the launcher preamble must be bootstrapped before Step 3/],
+    ['the tier probe spelled with a double blank', 'gsd-core/workflows/explore.md', swap('resolve-model gsd-phase-researcher --pick tier', 'resolve-model  gsd-phase-researcher --pick tier'), 'explore-command', /the tier-floor probe is one command/],
     ['unresolved never crystallized erased', 'gsd-core/workflows/explore.md', eraseAll('crystalliz'), 'explore-command', /Steps 4-5 must forbid crystallizing an unresolved-ledger claim as a flat assertion/],
     ['carry disposition erased', 'gsd-core/workflows/explore.md', erase(/carry/gi), 'explore-command', /Steps 4-5 must carry the research disposition into the durable artifact/],
     ['the untrusted-input reference erased from Step 4', 'gsd-core/workflows/explore.md', eraseAll('untrusted-input-boundary'), 'explore-command', /Step 4 must reference @gsd-core\/references\/untrusted-input-boundary\.md/],
@@ -2619,7 +2615,6 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
     oneFinding('a decoy bullet above the Tier floor bullet is a third guard', EXPLORE, swap('- **Tier floor**', '- **Something else** — an unrelated guard bullet.\n- **Tier floor**'), EXPLORE_ID, '(found 3 top-level guard bullets)');
     oneFinding('the Tier floor bullet renamed is one finding', EXPLORE, swap('- **Tier floor**', '- **Tier cap**'), EXPLORE_ID, 'the Tier floor bullet must exist');
     oneFinding('the researcher spawn marker erased is one finding', EXPLORE, eraseAll(MARKER), EXPLORE_ID, 'the researcher spawn must be found');
-    oneFinding('the preamble erased is one finding', EXPLORE, eraseAll('_GSD_SHIM_NAME="gsd-tools.cjs"'), EXPLORE_ID, 'gsd_run must be bootstrapped before the tier-floor probe runs');
     oneFinding('the Step 4 heading renamed is one finding', EXPLORE, swap('## Step 4', '## Stage 4'), EXPLORE_ID, 'the Step 3, Step 4 and Step 6 headings must exist in that order');
     oneFinding('the guard intro erased is one finding', EXPLORE, eraseAll('Two guards ride with it:'), EXPLORE_ID, 'the guard-list intro must read "Two guards ride with it:"');
     test('the guard intro turned into Three guards is the two findings of its two assertions', (t) => {
@@ -3180,7 +3175,7 @@ describe('a gaps_found verdict takes back the compliance mark (#7233)', () => {
 
   for (const [label, rel, edit, expected] of [
     ['the block no longer limited to gaps_found', VERIFIER, eraseAll('only when the final status (Step 9, after 9b) is `gaps_found`'), /the compliance block must be limited to a final gaps_found/],
-    ['the remedies on ERROR gone', VERIFIER, eraseAll('On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first'), /each ERROR must name its remedy/],
+    ['the remedies on ERROR gone', VERIFIER, eraseAll('On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it. Else set `nyquist_compliant: false` by hand first'), /each ERROR must name its remedy/],
     ['the mark no longer read back', VERIFIER, eraseAll('MARK=$(gsd_run query frontmatter.get'), /the mark is set, then read back/],
     ['the fingerprint command ahead of the write', VERIFIER, swap('\n<output>\n', '\n<output>\ngsd_run query verification.fingerprint {phaseDir}\n'), /the write must come before the fingerprint command/],
     ['the commit no longer limited to gaps_found', STEP, swap('[ "$STATUS" = "gaps_found" ] && ', ''), /the status-read fence must end by committing VALIDATION\.md/],

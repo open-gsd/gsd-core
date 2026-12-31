@@ -92,8 +92,6 @@ module.exports = {
     ctx.doc(REFERENCE)
       .has('skill-manifest', 'the listing step must run the skill-manifest command, which emits no skill body')
       .has('--skills-dir <dir>', 'the skill-manifest call must be scoped with --skills-dir <dir>, one project skills directory at a time')
-      .has('gsd-run-resolver.md', 'the reference must name the launcher file that defines gsd_run')
-      .lacks(/@\S*gsd-run-resolver\.md/, 'the reference must not @-include the launcher: 2.8 KB on every spawn, including when no skills dir exists')
       .has(/If the launcher or the command fails, list/, 'the reference needs a fallback that lists the directories when the launcher or command fails')
       .has(/only the (?:YAML )?frontmatter/i, 'the fallback must scope the read to the frontmatter')
       .has('`description`', 'the read must be gated on the skill description')

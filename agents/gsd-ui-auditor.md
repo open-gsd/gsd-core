@@ -76,7 +76,7 @@ If no UI-SPEC exists: audit against abstract 6-pillar standards.
 
 ## Screenshot Storage Safety
 
-**MUST run before any screenshot capture.** Prevents capture output from reaching git history.
+**MUST run before any screenshot capture.**
 
 ```bash
 # Ensure directory exists
@@ -132,16 +132,22 @@ else
 fi
 ```
 
-No dev server: code-review-only audit (Tailwind class audit, string audit for generic labels, state handling check); say screenshots were not captured. The block's last line is its outcome: `captured`, `PARTIAL` or `NOT captured`. Record `captured` only for the first; otherwise name the failed captures and score the visual pillars without them.
+No dev server: code-only audit (Tailwind classes, generic labels, state handling). Say screenshots were not captured. The block's last line is its outcome: `captured`, `PARTIAL` or `NOT captured`. Record `captured` only for the first. Otherwise name the failed captures and score the visual pillars without them.
 
 <!-- gsd:ui-interaction-capture -->
 
 ### Interaction capture (default-off — `workflow.ui_interaction_capture`)
 
-The static captures show only the first paint of `/` (`npx playwright screenshot` has no click, fill, hover, press, snapshot or console verb), yet the Experience Design pillar is scored on interaction. When the `<config>` block carries `interaction_capture: true` (`workflow.ui_interaction_capture`, read by `/gsd:ui-review`) **and** a Chrome binary resolves, the `chrome-devtools` CLI (`chrome-devtools-mcp`) adds post-interaction captures over `Bash` alone: no MCP server, no `tools:` change. Key off, or no Chrome: one status line, then the audit as before.
+The static captures show only the first paint of `/`, yet Experience Design is scored on interaction. With `interaction_capture: true` in `<config>` and a Chrome binary, the `chrome-devtools` CLI (`chrome-devtools-mcp`) adds post-interaction captures over `Bash`. Else: one status line, then the audit as before.
 
 ```bash
 # INTERACTION_CAPTURE: the <config> block's `interaction_capture` (absent = off); SCREENSHOT_DIR/DEV_URL: above.
+# Also for zsh/sh callers: bash (3.2 does) reads the script on fd 3, not stdin; values go by export.
+export INTERACTION_CAPTURE SCREENSHOT_DIR DEV_URL CHROME_BIN CHROME_DEVTOOLS_MCP_VERSION CHROME_DEVTOOLS_START_TIMEOUT CHROME_DEVTOOLS_STEP_TIMEOUT
+if ! command -v bash >/dev/null 2>&1; then
+  echo "Interaction capture: skipped (bash not found)"
+else
+bash /dev/fd/3 3<<'CDT_BASH' </dev/null
 INTERACTION_CAPTURE="${INTERACTION_CAPTURE:-false}"
 INTERACTION_STATUS="off"
 
@@ -159,19 +165,18 @@ if [ -z "$CHROME_BIN" ] && [ -x "${PROGRAMFILES:-/nonexistent}/Google/Chrome/App
   CHROME_BIN="${PROGRAMFILES}/Google/Chrome/Application/chrome.exe"
 fi
 
-# Floor, not a pin (--workspace needs 1.9.0); -y answers npx's prompt. --sessionId (hex/dashes) keys the
-# daemon socket; concurrent audits need their own: BASHPID not $$ (subshells share $$) + $RANDOM.
+# Floor, not a pin (--workspace needs 1.9.0). --sessionId (hex/dashes) keys the daemon socket; each audit has its
+# own: BASHPID not $$ (subshells share $$) + $RANDOM.
 CDT_SESSION="$(date +%s)-${BASHPID:-$$}-$RANDOM"
-CDT="npx -y -p chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION:-^1.9.0} chrome-devtools --sessionId $CDT_SESSION"
-# cdt <ceiling-s> <verb> [args...]: every driver call is bounded (no timeout(1) on macOS) by a watchdog killing the
-# job's process group at the ceiling (TERM, KILL 2 s later; npm forwards SIGTERM only to its direct child). It is an
-# exec'd bash (a subshell keeps the caller's stdio open) polling the GROUP (a child can outlive the leader holding
-# stdout) and standing down once it is empty; never signalled (bash 3.2 may not interrupt `wait`; Git Bash hangs).
+CDT="npx --workspaces=false -y -p chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION:-^1.9.0} chrome-devtools --sessionId $CDT_SESSION"
+# cdt <ceiling-s> <verb> [args...]: bounds each call (macOS has no timeout(1)). A watchdog TERMs, then KILLs, the
+# process GROUP (npm forwards SIGTERM only to its child, which may hold stdout). It is an exec'd bash: a subshell
+# keeps the caller's stdio open, and the call hangs. Never signalled (bash 3.2 may not interrupt `wait`; Git Bash).
 CDT_T_START="${CHROME_DEVTOOLS_START_TIMEOUT:-180}"
 CDT_T_STEP="${CHROME_DEVTOOLS_STEP_TIMEOUT:-60}"
 cdt() {
   local ceiling="$1" pid wd rc=0; shift
-  set -m; $CDT "$@" & pid=$!; set +m   # -m: job = own process group
+  set -m; ( cd "${CDT_DIR:?}" && exec $CDT "$@" ) & pid=$!; set +m
   "${BASH:-bash}" -c 'n=$(($1 * 10)); while kill -0 -- "-$2" 2>/dev/null; do [ "$n" -gt 0 ] || { kill -TERM -- "-$2" 2>/dev/null; sleep 2; kill -0 -- "-$2" 2>/dev/null && kill -KILL -- "-$2" 2>/dev/null; exit 0; }; sleep 0.1 || exit 0; n=$((n - 1)); done' _ "$ceiling" "$pid" >/dev/null 2>&1 & wd=$!
   wait "$pid" || rc=$?
   wait "$wd" 2>/dev/null || true
@@ -179,15 +184,21 @@ cdt() {
 }
 
 if [ "$INTERACTION_CAPTURE" != "true" ]; then
-  echo "Interaction capture: off (workflow.ui_interaction_capture is false)"
+  :
 elif [ -z "${SCREENSHOT_DIR:-}" ] || [ ! -d "$SCREENSHOT_DIR" ]; then
   INTERACTION_STATUS="skipped (no dev server reached)"
-  echo "Interaction capture: skipped — static capture reached no dev server"
 elif [ -z "$CHROME_BIN" ]; then
   INTERACTION_STATUS="skipped (no Chrome binary resolved)"
-  echo "Interaction capture: skipped — no Chrome binary resolved (set CHROME_BIN)"
+  echo "Set CHROME_BIN to an installed Chrome."
 else
   DEV_URL="${DEV_URL:-http://localhost:3000}"
+  # npx's folder: outside the project (.npmrc), the user's own (npm puts node_modules/.bin from above it on PATH;
+  # /tmp is shared). So driver paths are absolute; pwd -W: Git Bash.
+  HERE=$(pwd -W 2>/dev/null || pwd)
+  SHOWN_DIR="$SCREENSHOT_DIR/interaction"
+  case "$SCREENSHOT_DIR" in /*|?:*) ;; *) SCREENSHOT_DIR="$HERE/$SCREENSHOT_DIR" ;; esac
+  case "$CHROME_BIN" in /*|?:*) ;; *) CHROME_BIN="$HERE/$CHROME_BIN" ;; esac
+  CDT_DIR=$(mkdir -p "$HOME/.cache/gsd" && mktemp -d "$HOME/.cache/gsd/npm.XXXXXX") && echo '{}' > "$CDT_DIR/package.json"
   INTERACTION_DIR="$SCREENSHOT_DIR/interaction"
   mkdir -p "$INTERACTION_DIR"
   ICAPTURED=0
@@ -207,13 +218,18 @@ else
     fi
   }
 
-  # cdt_stop: owed once after a successful start; trapped on EXIT, flag-deduped, installing shell only (never a subshell copy).
-  cdt_stop() { [ "$CDT_STARTED" = 1 ] && [ "$(cdt_me)" = "$CDT_SHELL" ] || return 0; CDT_STARTED=0; cdt "$CDT_T_STEP" stop >/dev/null 2>&1 || true; }
+  # cdt_stop: EXIT trap, installing shell only.
+  cdt_stop() {
+    [ "$(cdt_me)" = "$CDT_SHELL" ] || return 0
+    if [ "$CDT_STARTED" = 1 ]; then CDT_STARTED=0; cdt "$CDT_T_STEP" stop >/dev/null 2>&1 || true; fi
+    rm -rf "$CDT_DIR"; CDT_DIR=""
+  }
+  trap cdt_stop EXIT
 
-  # --isolated: throwaway profile. --workspace: writes under the capture dir only (--allowUnrestrictedPaths is deprecated).
+  # --isolated: throwaway profile. --workspace: writes under the capture dir only.
   if cdt "$CDT_T_START" start -e "$CHROME_BIN" --isolated --workspace "$INTERACTION_DIR" --usageStatistics=false >/dev/null 2>&1; then
-    CDT_STARTED=1; trap cdt_stop EXIT
-    # new_page marks the page `[selected]`: the pageId every later verb takes. --timeout (ms) bounds the navigation; tr: CRLF.
+    CDT_STARTED=1
+    # new_page marks the page `[selected]`: the pageId of later verbs. --timeout: ms; tr: CRLF.
     PAGE_ID=""
     if NEW_PAGE_OUT=$(cdt "$CDT_T_STEP" new_page "$DEV_URL" --timeout 30000 2>/dev/null); then
       PAGE_ID=$(printf '%s\n' "$NEW_PAGE_OUT" | tr -d '\r' | sed -n 's/^\([0-9][0-9]*\): .*\[selected\]$/\1/p' | head -1)
@@ -236,7 +252,7 @@ else
         IFAILED=$((IFAILED + 1))
         echo "  interaction step FAILED: press_key Tab"
       fi
-      # --- Drive each interactive component UI-SPEC.md declares (or the snapshot shows): a uid from the latest snapshot, one capture each:
+      # --- Drive each interactive component of UI-SPEC.md or the snapshot (uid from the latest snapshot), one capture each:
       #   cdt "$CDT_T_STEP" hover "$PAGE_ID" <uid>           && ishot hover-<label>
       #   cdt "$CDT_T_STEP" click "$PAGE_ID" <uid>           && ishot <label>-open
       #   cdt "$CDT_T_STEP" fill  "$PAGE_ID" <uid> "<value>" && ishot <label>-filled
@@ -246,23 +262,25 @@ else
     else
       echo "  new_page FAILED: $DEV_URL"
     fi
-    cdt_stop
   else
-    echo "  start FAILED (npx fetch, Chrome at $CHROME_BIN, or the ${CDT_T_START}s ceiling)"
+    echo "  start FAILED (folder in ~/.cache/gsd, npx fetch, Chrome at $CHROME_BIN, or the ${CDT_T_START}s ceiling)"
   fi
+  cdt_stop
 
   if [ "$ICAPTURED" -gt 0 ]; then
-    INTERACTION_STATUS="captured ($ICAPTURED state(s), $IFAILED failed) in $INTERACTION_DIR"
+    INTERACTION_STATUS="captured ($ICAPTURED state(s), $IFAILED failed) in $SHOWN_DIR"
   else
     INTERACTION_STATUS="not captured (driver or capture failure)"
   fi
-  echo "Interaction capture: $INTERACTION_STATUS"
+fi
+echo "Interaction capture: $INTERACTION_STATUS"
+CDT_BASH
 fi
 ```
 
-`wait_for` is MCP-only: where a state needs settling, poll `cdt "$CDT_T_STEP" evaluate_script "() => document.readyState" --pageId "$PAGE_ID"` for `complete`. The driver is Chromium-only; Firefox and WebKit stay on `npx playwright screenshot -b firefox|webkit`.
+`wait_for` is MCP-only: to settle a state, poll `cdt "$CDT_T_STEP" evaluate_script "() => document.readyState" --pageId "$PAGE_ID"` for `complete`. The driver is Chromium-only. Firefox and WebKit stay on `npx playwright screenshot -b firefox|webkit`.
 
-Carry `$INTERACTION_STATUS` into the report's `**Interaction captures:**` field. **Never report an interaction state you did not capture** — key off or section skipped, interaction findings are code-derived and say so.
+Put the text after `Interaction capture:` in the report's `**Interaction captures:**` field. **Never report an interaction state you did not capture** — key off or section skipped, interaction findings are code-derived and say so.
 
 <!-- /gsd:ui-interaction-capture -->
 
@@ -425,7 +443,7 @@ Write to: `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`
 **Audited:** {date}
 **Baseline:** {UI-SPEC.md / abstract standards}
 **Screenshots:** {captured / not captured (no dev server)}
-**Interaction captures:** {$INTERACTION_STATUS — off / skipped (reason) / captured (N states) / not captured (reason)}
+**Interaction captures:** {off / skipped (reason) / captured (N states) / not captured (reason)}
 
 ---
 
@@ -492,7 +510,7 @@ Run the gitignore gate from `<gitignore_gate>`. This MUST happen before step 3.
 
 ## Step 3: Detect Dev Server and Capture Screenshots
 
-Run the screenshot approach from `<screenshot_approach>`; record its outcome line. Then run its interaction-capture section with `INTERACTION_CAPTURE` set from the `<config>` block's `interaction_capture` value, and record `$INTERACTION_STATUS` verbatim — it is `off` unless `workflow.ui_interaction_capture` is on and a Chrome binary resolved.
+Run `<screenshot_approach>`. Record its outcome line. Then run its interaction-capture section with `INTERACTION_CAPTURE` set from `<config>`'s `interaction_capture`, and record its status verbatim.
 
 ## Step 4: Scan Implemented Files
 
@@ -514,11 +532,11 @@ For each of the 6 pillars:
 
 ## Step 6: Registry Safety Audit
 
-Run the registry audit from `<registry_audit>`. Only executes if `components.json` exists AND UI-SPEC.md lists third-party registries.
+Run `<registry_audit>`. It says when it applies.
 
 ## Step 7: Write UI-REVIEW.md
 
-Use output format from `<output_format>`. If registry audit produced flags, add a `## Registry Safety` section before `## Files Audited`. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`. If UI-REVIEW.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
+Use `<output_format>`, plus the registry section if `<registry_audit>` flagged a block. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`. If UI-REVIEW.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ## Step 8: Return Structured Result
 
@@ -534,7 +552,7 @@ Use output format from `<output_format>`. If registry audit produced flags, add 
 **Phase:** {phase_number} - {phase_name}
 **Overall Score:** {total}/24
 **Screenshots:** {captured / not captured}
-**Interaction captures:** {$INTERACTION_STATUS}
+**Interaction captures:** {status}
 
 ### Pillar Summary
 | Pillar | Score |
@@ -569,7 +587,7 @@ UI audit is complete when:
 - [ ] .gitignore gate executed before any screenshot capture
 - [ ] Dev server detection attempted
 - [ ] Screenshots captured (or noted as unavailable)
-- [ ] Interaction-capture outcome recorded from `$INTERACTION_STATUS` (off, skipped with reason, or captured)
+- [ ] Interaction-capture status recorded
 - [ ] All 6 pillars scored with evidence
 - [ ] Registry safety audit executed (if shadcn + third-party registries present)
 - [ ] Top 3 priority fixes identified with concrete solutions

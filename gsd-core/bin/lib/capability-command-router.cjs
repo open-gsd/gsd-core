@@ -19,7 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const io = require('./io.cjs');
-const { output, error, ERROR_REASON, printableArg } = io;
+const { output, error, ERROR_REASON, printableArg, printableMessage } = io;
 const { ExitError } = require('./cli-exit.cjs');
 const capabilityState = require('./capability-state.cjs');
 const capabilityWriter = require('./capability-writer.cjs');
@@ -196,7 +196,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const { flags, words } = readVerbArgs(args, 'capability.install', error);
     const spec = words[0];
     if (!spec) {
-      error('Missing <spec> for: capability install <spec>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error('Missing <spec> for: gsd_exec capability install <spec>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
@@ -254,7 +254,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       );
     } else {
       error(
-        `capability install blocked: ${(res.blockReasons || ['unknown reason']).join('; ')}`,
+        `capability install blocked: ${printableMessage((res.blockReasons || ['unknown reason']).join('; '))}`,
         ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined,
       );
     }
@@ -265,11 +265,11 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const all = flags.all;
     const id = words[0];
     if (!all && !id) {
-      error('capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error('gsd_exec capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     // An empty word (`"$UNSET"`) beside --all is a word all the same.
     if (all && words.length > 0) {
-      error('capability update: pass either <id> or --all, not both', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error('gsd_exec capability update: pass either <id> or --all, not both', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
@@ -296,7 +296,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     try {
       ledger = ledgerMod.readLedgerStrict(runtimeDir);
     } catch (err) {
-      error(`capability update blocked: ${err.message}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability update blocked: ${printableMessage(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
     const entries = (ledger && ledger.entries) || {};
     const upgradeOne = async (capId) => {
@@ -326,6 +326,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         requiresConsent: r.requiresConsent ?? null,
         blockReasons: r.blockReasons ?? null,
         disclosure: r.disclosure ? trust.summarizeDisclosure(r.disclosure) : null,
+        // #7875: the ledger names the source, so it goes out through the filter.
+        ...(r.source === undefined ? {} : { source: printableArg(r.source), sourceAccepted: r.sourceAccepted }),
       };
     };
     if (all) {
@@ -356,19 +358,22 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       if (r.status === 'upgraded') {
         output({ status: 'upgraded', id: r.id, fromVersion: r.fromVersion, toVersion: r.toVersion, scope, disclosure: r.disclosure }, raw);
       } else if (r.status === 'not_installed') {
-        error(`capability "${printableArg(id)}" is not installed in ${scope} scope; use: capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`capability "${printableArg(id)}" is not installed in ${scope} scope; use: gsd_exec capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       } else if (r.status === 'aborted') {
         // 'aborted' always means "needs consent" (see install) — handle it independently of the
         // requiresConsent flag so it never falls through to the generic blocked arm.
         error(
-          [`capability update for "${id}" changes its executable surface and needs your consent:`]
+          [`capability update for "${id}" needs your consent to its executable surface:`]
+            .concat(r.source === undefined ? [] : [
+              `  source: ${r.source}${r.sourceAccepted ? '' : ' (not a source that you accepted on this machine)'}`,
+            ])
             .concat((r.disclosure || []).map((l) => '  ' + l))
             .concat(['Re-run with --yes to grant consent and update.'])
             .join('\n'),
           ERROR_REASON ? ERROR_REASON.USAGE : undefined,
         );
       } else {
-        error(`capability update blocked: ${(r.blockReasons || ['unknown reason']).join('; ')}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+        error(`capability update blocked: ${printableMessage((r.blockReasons || ['unknown reason']).join('; '))}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
       }
     }
   } else if (capSubcommand === 'remove') {
@@ -390,7 +395,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     try {
       removeLedger = ledgerMod.readLedgerStrict(runtimeDir);
     } catch (err) {
-      error(`capability remove blocked: ${err.message}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability remove blocked: ${printableMessage(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
     const inLedger = !!(removeLedger && removeLedger.entries && Object.prototype.hasOwnProperty.call(removeLedger.entries, id));
     if (!inLedger) {
@@ -427,7 +432,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     } else if (res.status === 'not_installed') {
       error(`capability "${printableArg(id)}" is not installed in ${scope} scope`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     } else {
-      error(`capability remove blocked: ${(res.blockReasons || ['unknown reason']).join('; ')}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+      error(`capability remove blocked: ${printableMessage((res.blockReasons || ['unknown reason']).join('; '))}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
   } else if (capSubcommand === 'list') {
     // capability list [--json] [--scope global|project] — emits a JSON array of capability descriptors.
@@ -512,7 +517,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         ledger = ledgerMod.readLedgerStrict(runtimeDir);
       } catch (err) {
         // UX-3: name the offending scope so the user knows WHICH ledger to fix.
-        error(`capability list blocked (${sc} scope): ${err.message}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
+        error(`capability list blocked (${sc} scope): ${printableMessage(err.message)}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
       }
       if (!ledger || !ledger.entries) continue;
       for (const capId of Object.keys(ledger.entries)) {
@@ -629,7 +634,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         return {
           id: r.id, scope: r.scope, projectRoot: r.projectRoot,
           integrity: r.integrity, disclosureSignature: r.disclosureSignature, contentHash: r.contentHash,
-          consentedAt: r.consentedAt,
+          consentedAt: r.consentedAt, source: r.source,
         };
       });
       output(rows, raw || flags.json);

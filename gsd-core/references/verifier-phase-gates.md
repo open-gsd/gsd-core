@@ -5,7 +5,7 @@
 > (#1892 / epic #1891 F7): decision-coverage validation (#2492), the test-quality audit,
 > and infrastructure-phase human-verification scoping (#2504) — plus the backstop-abstention
 > reporting contract (#3206). Run each gate at its named
-> agent step; `gsd_run` is the launcher shim defined in the agent's own Step 1 block.
+> agent step.
 
 ## verify_decisions — Decision Coverage Gate (run after Step 6, requirements coverage)
 
@@ -36,6 +36,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
 if [ "$GATE_CFG" != "false" ]; then
   CONTEXT_PATH=$(ls "${PHASE_DIR}"/*-CONTEXT.md 2>/dev/null | head -1)  # #2962: not a for-glob (zsh aborts)

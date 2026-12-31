@@ -27,7 +27,7 @@ const rows = (names) => Object.fromEntries(names.map((name) => [name, plain]));
 const EXTERNAL = Object.freeze({
   // GSD's own entry points
   gsd_run: plain,
-  'gsd-tools': plain,
+  gsd_exec: plain,
   // POSIX and coreutils tools present on Linux, macOS and Git Bash
   ...rows([
     'awk', 'basename', 'bash', 'cat', 'cksum', 'cmp', 'cp', 'cut', 'date', 'dirname', 'head', 'ls',
@@ -45,7 +45,7 @@ const EXTERNAL = Object.freeze({
   ]),
 });
 
-const NO_TIMEOUT = 'stock macOS has no GNU timeout (#2351); use gsd_run run-with-timeout <secs> -- <cmd>';
+const NO_TIMEOUT = 'stock macOS has no GNU timeout (#2351); use gsd_exec run-with-timeout <secs> -- <cmd>';
 
 const REFUSED = Object.freeze({
   find: 'agent shells refuse it (#4805); use a guarded glob loop for a known shallow directory, '

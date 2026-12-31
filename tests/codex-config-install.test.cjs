@@ -720,6 +720,7 @@ const path = require('path');
 
 const { install, getCodexSkillAdapterHeader } = require('../bin/install.js');
 const { parseFrontmatter, createTempDir, cleanup } = require('./helpers.cjs');
+const { forInstall } = require('./helpers/launcher-path.cjs');
 
 if (previousGsdTestMode === undefined) {
   delete process.env.GSD_TEST_MODE;
@@ -940,8 +941,9 @@ describe('bug-3582: Codex global install materializes the skill surface', { conc
         path.join(skillsDir, name, 'SKILL.md'),
         'utf-8',
       );
+      // #7875: the installed text names the launcher of this install, whose root is the home folder.
       assert.ok(
-        content.includes(expectedAdapter),
+        content.includes(forInstall(expectedAdapter, '$HOME')),
         `${name}/SKILL.md must contain the full adapter block produced by getCodexSkillAdapterHeader(${name}); Codex routes $${name} via this exact body`,
       );
     }

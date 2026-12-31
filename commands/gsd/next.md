@@ -18,7 +18,7 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 <objective>
 Provide the state-aware entry point for GSD. Detect the current state of the project, present a concise menu of appropriate next actions, and dispatch to the selected command.
 
-This command is a launcher and router only. It never performs the underlying work itself. It reads project and workflow state via `gsd-tools smart-entry --json`, displays a situation-appropriate menu, and hands off to an existing GSD command.
+This command is a launcher and router only. It never performs the underlying work itself. It reads project and workflow state via `gsd_run smart-entry --json`, displays a situation-appropriate menu, and hands off to an existing GSD command.
 </objective>
 
 <execution_context>

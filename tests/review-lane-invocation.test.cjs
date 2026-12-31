@@ -21,7 +21,7 @@ const path = require('node:path');
 
 const cp = require('node:child_process');
 
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const {
@@ -971,44 +971,44 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
     test(
       `end-to-end: review-lane invoke --prompt-file hands the ${slug} binary the override`,
       { skip: process.platform === 'win32' ? 'POSIX shim' : false },
-      () => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5049-'));
-        try {
-          const binDir = path.join(dir, 'bin');
-          const runDir = path.join(dir, 'run');
-          const seen = path.join(dir, 'seen.txt');
-          fs.mkdirSync(binDir);
-          fs.mkdirSync(runDir);
-          const trimmed = path.join(runDir, `gsd-review-prompt-${slug}.md`);
-          fs.writeFileSync(path.join(runDir, 'gsd-review-prompt.md'), 'full prompt');
-          fs.writeFileSync(trimmed, 'trimmed prompt');
-          fs.writeFileSync(
-            path.join(binDir, bin),
-            // `kimi` and `agy` are capability-probed through `--help`; answer the probe and keep it
-            // out of the recorded argv so only the real invocation is asserted on.
-            `#!/usr/bin/env bash\nif [ "$1" = "--help" ]; then echo "--output-format --add-dir"; exit 0; fi\n` +
-            `printf '%s\\n' "$@" >> "${seen}"\n` +
-            'echo "a review body long enough to clear the empty-output guard."\n',
-            { mode: 0o755 },
-          );
-          cp.spawnSync(
-            process.execPath,
-            [TOOLS, 'review-lane', 'invoke', '--slug', slug, '--run-dir', runDir,
-              '--repo-root', REPO_ROOT, '--prompt-file', trimmed, '--json'],
-            {
-              encoding: 'utf8',
-              timeout: INVOKE_TIMEOUT_MS,
-              killSignal: 'SIGKILL',
-              env: isolatedEnv({ home: dir, path: `${binDir}${path.delimiter}${process.env.PATH}` }),
-            },
-          );
-          assert.ok(fs.existsSync(seen), `the ${bin} shim never ran`);
-          const argv = fs.readFileSync(seen, 'utf8');
-          assert.ok(argv.includes(trimmed), `${slug}: the binary was not handed the trimmed prompt:\n${argv}`);
-          assert.ok(!argv.includes(path.join(runDir, 'gsd-review-prompt.md')), `${slug}: the binary was still pointed at the untrimmed prompt:\n${argv}`);
-        } finally {
-          cleanup(dir);
-        }
+      (t) => {
+        const dir = createTempDir('gsd-5049-');
+        // Not the folder of the run: `gsd_run` keeps the files of a home below a temp folder out of
+        // the temp exception (#7875).
+        const home = createTempDir('gsd-5049-home-');
+        t.after(() => { cleanup(dir); cleanup(home); });
+        const binDir = path.join(dir, 'bin');
+        const runDir = path.join(dir, 'run');
+        const seen = path.join(dir, 'seen.txt');
+        fs.mkdirSync(binDir);
+        fs.mkdirSync(runDir);
+        const trimmed = path.join(runDir, `gsd-review-prompt-${slug}.md`);
+        fs.writeFileSync(path.join(runDir, 'gsd-review-prompt.md'), 'full prompt');
+        fs.writeFileSync(trimmed, 'trimmed prompt');
+        fs.writeFileSync(
+          path.join(binDir, bin),
+          // `kimi` and `agy` are capability-probed through `--help`; answer the probe and keep it
+          // out of the recorded argv so only the real invocation is asserted on.
+          `#!/usr/bin/env bash\nif [ "$1" = "--help" ]; then echo "--output-format --add-dir"; exit 0; fi\n` +
+          `printf '%s\\n' "$@" >> "${seen}"\n` +
+          'echo "a review body long enough to clear the empty-output guard."\n',
+          { mode: 0o755 },
+        );
+        cp.spawnSync(
+          process.execPath,
+          [TOOLS, 'review-lane', 'invoke', '--slug', slug, '--run-dir', runDir,
+            '--repo-root', REPO_ROOT, '--prompt-file', trimmed, '--json'],
+          {
+            encoding: 'utf8',
+            timeout: INVOKE_TIMEOUT_MS,
+            killSignal: 'SIGKILL',
+            env: isolatedEnv({ home, path: `${binDir}${path.delimiter}${process.env.PATH}` }),
+          },
+        );
+        assert.ok(fs.existsSync(seen), `the ${bin} shim never ran`);
+        const argv = fs.readFileSync(seen, 'utf8');
+        assert.ok(argv.includes(trimmed), `${slug}: the binary was not handed the trimmed prompt:\n${argv}`);
+        assert.ok(!argv.includes(path.join(runDir, 'gsd-review-prompt.md')), `${slug}: the binary was still pointed at the untrimmed prompt:\n${argv}`);
       },
     );
   }

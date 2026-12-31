@@ -52,8 +52,6 @@ function quickHookCallLines() {
   return out;
 }
 
-// The one-line runtime launcher that defines gsd_run; the stub takes its place.
-const LAUNCHER_LINE_RE = /^\s*_GSD_SHIM_NAME=/;
 /** What a fence reads from an earlier one if it does not set it itself: never inherited from the test's own shell. */
 const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'QUICK_DIR', 'DESCRIPTION', 'GSD_ARGS', 'GSD_WS', 'RESUME_SLUG'];
 const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
@@ -82,7 +80,7 @@ function fenceLines(call, args, { whole = false } = {}) {
   assert.ok(open >= 0 && /^\s*```bash\s*$/.test(lines[open]), `${call.file}:${call.line} stands in a bash fence`);
   const end = whole ? lines.findIndex((l, i) => i >= call.line && /^\s*```\s*$/.test(l)) : call.line;
   assert.notEqual(end, -1, `${call.file}:${call.line} stands in a closed fence`);
-  return lines.slice(open + 1, end).filter((l) => !LAUNCHER_LINE_RE.test(l)).map((l) => l.split('$ARGUMENTS').join(args));
+  return lines.slice(open + 1, end).map((l) => l.split('$ARGUMENTS').join(args));
 }
 
 /**

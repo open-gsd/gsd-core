@@ -43,8 +43,6 @@ Before executing, discover project context:
 <step name="load_project_state" priority="first">
 Load execution context:
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.
 ```bash
@@ -275,6 +273,7 @@ Check if auto mode is active at executor start (chain flag or user preference):
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 AUTO_CHAIN=$(gsd_run query config-get workflow._auto_chain_active --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 AUTO_CFG=$(gsd_run query config-get workflow.auto_advance --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
 HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
@@ -751,7 +750,7 @@ Set `PLAN`, `DURATION`, `TASK_COUNT`, `FILE_COUNT` and `DECISIONS` to the plan n
 PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 ```
 
-Then update STATE.md using `gsd-tools query` state handlers (named flags):
+Then update STATE.md using `gsd_run query` state handlers (named flags):
 
 ```bash
 : "${GSD_WS?}"
@@ -810,7 +809,7 @@ gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" ${GSD_WS:
 
 Separate from per-task commits — captures execution results only.
 
-**Handling the SDK return envelope (#3678):** `gsd-tools query commit` returns
+**Handling the SDK return envelope (#3678):** `gsd_run query commit` returns
 one of these shapes:
 
 - `{committed: true, hash, reason: 'committed'}` — commit succeeded; record

@@ -207,3 +207,77 @@ A shipped shell block calls at most one GSD verb. The extractor of ADR-4909 gets
 5. **A committed record.** Each run adds files to commits, and the record names local paths.
 6. **The ledger inside the record.** Parallel executors would then wait for one lock.
 7. **R10 from the start, limited to files that have moved.** The limit is a second rule that must be removed later. The tests of each part protect its files until then.
+
+## Amendment (2026-12-29): the choice of the install on Claude Code (D7 point 3)
+
+The order is: the `.claude` folder of the project folder, then of the folder with the nearest `.git` above it, then of the main checkout; then the configuration folder of the user; then the plugin.
+
+An install in the first three places counts only when the current user owns that folder and its `.claude/gsd-core/bin/gsd_run`. Another user of the computer can write a folder above the session. Windows has no user IDs, and no owner check.
+
+On macOS and Linux, a folder with `:` in its path cannot stand in `PATH`. The PATH hook then uses the next install.
+
+## Amendment (2026-12-29): where `gsd_run` writes, and one allow rule (D7 points 6 and 8)
+
+The maintainer took two decisions on 2026-12-29.
+
+**Point 6.** `gsd_run` and `gsd-tools` write only to the places that GSD needs: the planning folder of the project, the temporary folders, the project instruction file, each `.md` file in the project for `generate-claude-md` and `generate-claude-profile`, `.claude/worktrees` of the project, and the configuration folders that the installer computes. A place that the caller names is never a `.git` folder, a settings file of the runtime, or a `hooks`, `agents`, `commands` or `skills` folder of the runtime. A verb that writes a git hook or a settings file by design (`commit-docs-guard enable` and `disable`, `worktree set-baseref`) is refused. The refusal names `gsd_exec`, which accepts the same verb with each path. Point 5 stays: `gsd_exec` has no allow rule. The CLI surface registry declares each place, and one module (`src/write-target.cts`) makes the decision. Each git child of a `gsd_run` process runs with `safe.bareRepository=explicit` and `core.fsmonitor=false`. Git before 2.38 reads only the second one, so the hooks of a folder that looks like a bare repository can still run there.
+
+**Point 8.** The installer adds `Bash(gsd_run *)` only. It adds no rule for `gsd-tools`, because no install puts a program with that name on `PATH`, and the rule would allow a different program.
+
+Consequence: a user who gave a free path to `gsd_run`, for example to `write-profile --output`, must use `gsd_exec`.
+
+Known limit: the write limit checks the places that a call names. It is not a sandbox for the programs that `gsd_run` starts: `git` with the hooks of the repository, the reviewer tools of the review lanes, `graphify`, `python3`, the resolver program of an installed capability, and `grep` and `git` for `--replay`.
+
+## Amendment (2026-12-30): narrower places for `gsd_run` (D7 point 6)
+
+A third review found places that the rule of 2026-12-29 left open. These limits apply to `gsd_run` only.
+
+- A `.md` file is permitted only in a project with a `.planning` folder. A global runtime configuration folder is no such project. Inside a runtime configuration folder, only the instruction file is permitted.
+- A configuration folder of a project must stay in the project. A link below a configuration folder must not lead out of it.
+- A temporary folder does not cover the files of a home folder below it.
+- A `.planning` link that git tracks is refused.
+- `capability remove` deletes only below the folder of the capability. A removal that changes a settings file needs `gsd_exec`.
+
+## Amendment (2026-12-30): the fourth review (D7 point 6)
+
+The fourth review added these limits.
+
+- A link below a configuration folder must not lead to a protected place or stand for a different file.
+- A `.planning` link is also refused when git gives no answer and a `.git` entry is at or above the project. The name counts in each letter case.
+- A home folder that is a temporary folder keeps only its runtime configuration folders out.
+
+These two limits apply to both launchers.
+
+- `capability remove` refuses a removal through a linked `.gsd`, `capabilities`, capability or data folder.
+- The recovery step of `capability` commands does nothing when `.gsd`, `capabilities` or `.staging` is a link.
+
+## Amendment (2026-12-30): the fifth review (D7 point 6)
+
+The fifth review changed these limits.
+
+- The link checks of the capability store apply to a project only. In the global scope, a link of the user works as before.
+- In a project, `capability install`, `update` and `remove` refuse a link in the capability store. A removal also checks the folders of each recorded path.
+- In a project, the recovery step applies the hooks and MCP servers of a bundle only with the consent of this machine.
+- The recovery step under `gsd_run` changes no settings file of a runtime.
+- A root in a configuration folder of its checkout is no project for free Markdown. A worktree below `.claude/worktrees` is an exception.
+
+## Amendment (2026-12-30): the sixth review (D7 point 6)
+
+The sixth review changed these limits.
+
+- In a project, `capability update` asks for consent when this machine has no record of the installed bundle.
+- Each `capability` operation reads all shared files that a ledger entry names, also those of an uncommitted operation.
+- No operation writes a `.git` entry or a file below one. No operation replaces a shared file that holds no JSON object.
+- `gsd_run` writes no shared file in a protected place.
+- A root in a configuration folder is no project for free Markdown. Without a `.git` entry, the check reads the whole path.
+- A `.claude/worktrees/<name>` part of a path does not count, at each depth.
+- A removal in a project refuses a linked store, also for an unknown id.
+
+## Amendment (2026-12-30): the seventh review (D7 point 6)
+
+The seventh review changed these limits.
+
+- `gsd_exec` runs each `gsd_run` verb, with any path.
+- The settings files and MCP server files that `docs/explanation/security-model.md` lists are protected places. The `plugins` and `extensions` folders and each folder that the installer fills for a runtime are too.
+- `uat complete-session` takes only a UAT file.
+- Under `gsd_run`, `review-lane invoke` and `review-lane dispatch-step` need `--run-dir`.

@@ -21,6 +21,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -87,7 +88,7 @@ function checkBlock(file) {
   return blocks[0];
 }
 
-/** The block minus its launcher-preamble line(s): everything from CURRENT_BRANCH= on. */
+/** The block without its launcher guard: everything from CURRENT_BRANCH= on. */
 function blockBody(block) {
   const at = block.findIndex((l) => l.startsWith('CURRENT_BRANCH='));
   assert.notEqual(at, -1, 'block queries the current branch');
@@ -144,9 +145,9 @@ function launcherlessEnv() {
   };
 }
 
-/** Runs the whole block, launcher preamble included, from the fixture repo. */
+/** Runs the whole block from the fixture repo, with `gsd_run` supplied by this checkout. */
 function runCheck(block, repo) {
-  return runBash(block.join('\n'), repo);
+  return runBash(`${gsdRunPrelude()}${block.join('\n')}`, repo);
 }
 
 function halts(r) {
@@ -247,7 +248,7 @@ describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: 
       const r = runBash(block.join('\n'), repo, bare.env);
       assert.notEqual(r.exitCode, 0);
       assert.equal(halts(r), false);
-      assert.ok(r.stderr.includes('gsd-tools.cjs not found'), r.stderr);
+      assert.ok(r.stderr.includes('gsd_run is not defined here'), r.stderr);
       const prose = checkSection(SEQUENTIAL_STEP_MD).join('\n');
       assert.ok(prose.includes('non-zero exit WITHOUT the marker'));
     } finally { cleanup(repo); bare.cleanupDirs.forEach(cleanup); }

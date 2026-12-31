@@ -52,6 +52,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, createTempProject, readFileNormalized, readWorkflowCombined, runGsdTools } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -236,13 +237,10 @@ function runBashScript(script, args = [], opts = {}) {
     // things that buys, both of which the raw call lacked:
     //
     //   1. HOOK_FANOUT_TIMEOUT_MS — the class norm for a bash invocation that FANS OUT
-    //      to nested subprocesses. This script does exactly that: the extracted fence
-    //      opens with the runtime-launcher preamble, which resolves gsd-tools.cjs and
-    //      really runs two `gsd_run query config-get` lines, i.e. two Node spawns
-    //      (measured 236ms vs 2ms for the fallback shape). The old hard-coded 10000ms
-    //      was sized for a cheap probe and was exceeded at 10006ms on
-    //      `full test (windows-latest, 24, shard 1/3)`. timeouts.cjs records the same
-    //      failure mode on PR #3285: a bound sized for the wrong class, not a slow machine.
+    //      to nested subprocesses (with `gsd_run` defined, the helpers fence runs two
+    //      `gsd_run query config-get` lines, i.e. two Node spawns). The old hard-coded
+    //      10000ms was exceeded at 10006ms on `full test (windows-latest, 24, shard 1/3)`.
+    //      timeouts.cjs records the same failure mode on PR #3285.
     //
     //   2. A typed `outcome`. spawnSync reports a kill as `status: null`, so an exceeded
     //      bound reached the call sites as `null !== 0` — naming neither the timeout nor
@@ -407,19 +405,9 @@ describe('bug #2650 plan-phase stall detection — gsd_stall_should_recover (pur
 });
 
 describe('bug #2650 plan-phase stall detection — gsd_stall_watch (real execution, not just the pure classifier)', () => {
-  // CORRECTION (#2650 follow-up): an earlier version of this comment claimed the
-  // extracted script runs WITHOUT `gsd_run` defined, so the `|| echo "<default>"`
-  // fallback in the config-get lines fires. That is false, and it is why the spawn
-  // bound below was mis-sized. extractStallHelpersBash slices the ENTIRE ```bash
-  // fence, which opens with the runtime-launcher preamble; that preamble finds
-  // gsd-core/bin/gsd-tools.cjs from the repo root and DEFINES gsd_run, so both
-  // config-get lines really spawn Node. Verified: `gsd_run defined: function`,
-  // GSD_TOOLS=<repo>/gsd-core/bin/gsd-tools.cjs. The resolved values are then
-  // discarded anyway — runWatch overrides both PLANNER_STALL_* vars right after the
-  // helpers, and runShouldRecover passes them as arguments — so the two spawns are
-  // dead cost that the bound must nonetheless accommodate. They are deliberately NOT
-  // removed here: dropping them would change what the extracted script executes and
-  // weaken the "the shipped fence is runnable end to end" property these tests carry.
+  // extractStallHelpersBash slices the ENTIRE ```bash fence. No `gsd_run` is
+  // defined here, so the `|| echo "<default>"` fallback of each config-get line
+  // fires; runWatch overrides both PLANNER_STALL_* values after the helpers.
   let helpersBash;
   let tmp;
 
@@ -782,7 +770,7 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
       const config = stored === undefined ? {} : { planner: { stall_detection_enabled: stored } };
       fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), `${JSON.stringify(config)}\n`);
       const result = runBashScript(
-        `${helpersBash}\nprintf '%s\\n' "$PLANNER_STALL_DETECTION_ENABLED"\n`,
+        `${gsdRunPrelude()}${helpersBash}\nprintf '%s\\n' "$PLANNER_STALL_DETECTION_ENABLED"\n`,
         [],
         {
           cwd: tmp,
@@ -820,7 +808,7 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
         : { planner: { stall_detect_interval_minutes: stored, stall_threshold_minutes: stored } };
       fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), `${JSON.stringify(config)}\n`);
       const result = runBashScript(
-        `${helpersBash}\nprintf '%s %s\\n' "$PLANNER_STALL_INTERVAL_MINUTES" "$PLANNER_STALL_THRESHOLD_MINUTES"\n`,
+        `${gsdRunPrelude()}${helpersBash}\nprintf '%s %s\\n' "$PLANNER_STALL_INTERVAL_MINUTES" "$PLANNER_STALL_THRESHOLD_MINUTES"\n`,
         [],
         {
           cwd: tmp,

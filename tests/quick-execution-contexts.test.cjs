@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempProject, createTempDir, cleanup, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
+const { createTempProject, createTempDir, cleanup, runGsdToolsCaptured, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell } = require('./helpers/quick-render-calls.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
@@ -29,6 +29,7 @@ const registryGenerator = require('../scripts/gen-capability-registry.cjs');
 const contractGenerator = require('../scripts/gen-loop-host-contract.cjs');
 const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions.cjs');
 const loopResolver = require('../gsd-core/bin/lib/loop-resolver.cjs');
+const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /** The first version of the shipped quick cells, from their table. */
@@ -342,7 +343,8 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
 
 describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
   const QUICK_FLAGS = ['--quick', QUICK_ID, '--quick-modes', 'none'];
-  const check = (query, ...rest) => cli(['check', query, ...rest, '--raw'], { home: homeUnannotated });
+  // The launcher that owns the verb (ADR-7874 D7): the other one refuses it before it reads a flag.
+  const check = (query, ...rest) => withHost(() => runGsdToolsCaptured(['check', query, ...rest, '--raw'], project, { GSD_HOME: homeUnannotated }));
   // Every core check verb but `evaluation-scope`, which resolves --quick itself, and `predicate`, below.
   const QUERIES = [
     'api-coverage.verify-pre', 'auto-mode', 'decision-coverage-plan', 'decision-coverage-verify', 'gap-analysis.plan-post',
@@ -370,6 +372,12 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
     const refused = check('predicate', '--predicate', predicate, ...QUICK_FLAGS);
     assert.notEqual(refused.exitCode, 0);
     assert.equal(refused.stdout, '');
+  });
+
+  test('the dispatch reference names the launcher that runs a predicate check', () => {
+    const reference = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'references', 'loop-hook-dispatch.md'), 'utf8');
+    const named = [...reference.split(/^## Quick tasks$/m)[1].matchAll(/`(\w+) check predicate`/g)].map((m) => m[1]);
+    assert.deepEqual(named, [CLI_SURFACE['check.predicate'].launcher]);
   });
 });
 

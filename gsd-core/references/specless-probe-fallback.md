@@ -30,13 +30,21 @@ SPECLESS_FALLBACK=true; [[ "$SPECLESS_CFG" == "false" ]] && SPECLESS_FALLBACK=fa
 # source of truth for the canonical SPEC headings (suffix-tolerant) and table-row counting, replacing
 # ad-hoc awk (contract pinned by tests/spec-section.test.cjs). Resolve via the edge-probe install-dir
 # idiom; build only in a source checkout, else fail loud (never silently mis-detect).
-_GSD_RT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-_gsd_lib() { for _d in "$_GSD_RT/gsd-core/bin/lib" "$_GSD_RT/bin/lib" "$_GSD_RT/.claude/bin/lib" "$HOME/.claude/gsd-core/bin/lib" "$HOME/.claude/bin/lib"; do [ -f "$_d/$1" ] && { echo "$_d/$1"; return; }; done; }
-SPEC_SECTION_JS=$(_gsd_lib spec-section.cjs)
-if [ -z "$SPEC_SECTION_JS" ] && [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/spec-section.cts" ]; then
-  npm --prefix "$_GSD_RT" run build:lib 2>/dev/null || true; SPEC_SECTION_JS=$(_gsd_lib spec-section.cjs)
+# gsd-resolve-lib begin spec-section.cjs (#7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
+_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_bin=""
+[ -n "$_gsd_gr" ] && _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+# The root of the install that holds gsd_run; a GSD source checkout can build there.
+_GSD_RT="${_gsd_bin:+$_gsd_bin/../..}"
+SPEC_SECTION_JS=""
+[ -n "$_gsd_bin" ] && [ -f "$_gsd_bin/lib/spec-section.cjs" ] && SPEC_SECTION_JS="$_gsd_bin/lib/spec-section.cjs"
+if [ -z "$SPEC_SECTION_JS" ] && [ -n "$_GSD_RT" ] && [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/spec-section.cts" ]; then
+  npm --prefix "$_GSD_RT" run build:lib 2>/dev/null || true
+  [ -f "$_gsd_bin/lib/spec-section.cjs" ] && SPEC_SECTION_JS="$_gsd_bin/lib/spec-section.cjs"
 fi
-[ -n "$SPEC_SECTION_JS" ] || { echo "ERROR: spec-section.cjs not found - reinstall GSD or run build:lib." >&2; exit 1; }
+[ -n "$SPEC_SECTION_JS" ] || { echo "ERROR: spec-section.cjs not found in the lib folder beside gsd_run (${_gsd_bin:-gsd_run is not on PATH}) - reinstall GSD or run build:lib." >&2; exit 1; }
+# gsd-resolve-lib end
 # supplied => header present AND >=1 row; missing $SPEC_FILE => supplied:false => fallback fires.
 EDGE_ABSENT=1;   node "$SPEC_SECTION_JS" "$SPEC_FILE" edges       2>/dev/null | grep -q '"supplied":true' && EDGE_ABSENT=0
 PROHIB_ABSENT=1; node "$SPEC_SECTION_JS" "$SPEC_FILE" prohibitions 2>/dev/null | grep -q '"supplied":true' && PROHIB_ABSENT=0
@@ -69,25 +77,25 @@ phase requirement IDs (`{phase_req_ids}`) instead of a SPEC interview. Leave `$C
 `EDGE_ABSENT=0` — a SPEC-supplied section is never re-run (section-level precedence).
 
 ```bash
-# Resolve the compiled edge-probe.cjs against the GSD install dir via RUNTIME_DIR (#448) — NOT the
-# consuming project's git root — falling back to git toplevel / $HOME/.claude (spec-phase.md:198 idiom).
-_GSD_RT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-EDGE_PROBE_JS=$(for _c in \
-  "$_GSD_RT/gsd-core/bin/lib/edge-probe.cjs" "$_GSD_RT/bin/lib/edge-probe.cjs" \
-  "$_GSD_RT/.claude/bin/lib/edge-probe.cjs" "$HOME/.claude/gsd-core/bin/lib/edge-probe.cjs" \
-  "$HOME/.claude/bin/lib/edge-probe.cjs"; do [ -f "$_c" ] && { echo "$_c"; break; }; done)
+# gsd-resolve-lib begin edge-probe.cjs (#7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
+_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_bin=""
+[ -n "$_gsd_gr" ] && _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+# The root of the install that holds gsd_run; a GSD source checkout can build there.
+_GSD_RT="${_gsd_bin:+$_gsd_bin/../..}"
+EDGE_PROBE_JS=""
+[ -n "$_gsd_bin" ] && [ -f "$_gsd_bin/lib/edge-probe.cjs" ] && EDGE_PROBE_JS="$_gsd_bin/lib/edge-probe.cjs"
 # Build ONLY inside a verified GSD source checkout; --prefix pins npm so we never trigger the
 # consuming project's build:lib. Never silent-skip (RR-04) — fail loud if unresolvable.
 if [ -z "$EDGE_PROBE_JS" ]; then
-  if [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/edge-probe.cts" ]; then
+  if [ -n "$_GSD_RT" ] && [ -f "$_GSD_RT/tsconfig.build.json" ] && [ -f "$_GSD_RT/src/edge-probe.cts" ]; then
     npm --prefix "$_GSD_RT" run build:lib 2>/dev/null || true
-    EDGE_PROBE_JS=$(for _c in \
-      "$_GSD_RT/gsd-core/bin/lib/edge-probe.cjs" "$_GSD_RT/bin/lib/edge-probe.cjs" \
-      "$_GSD_RT/.claude/bin/lib/edge-probe.cjs" "$HOME/.claude/gsd-core/bin/lib/edge-probe.cjs" \
-      "$HOME/.claude/bin/lib/edge-probe.cjs"; do [ -f "$_c" ] && { echo "$_c"; break; }; done)
+    [ -f "$_gsd_bin/lib/edge-probe.cjs" ] && EDGE_PROBE_JS="$_gsd_bin/lib/edge-probe.cjs"
   fi
-  [ -n "$EDGE_PROBE_JS" ] || { echo "ERROR: edge-probe.cjs not found — reinstall GSD or run \`npm run build:lib\`." >&2; exit 1; }
+  [ -n "$EDGE_PROBE_JS" ] || { echo "ERROR: edge-probe.cjs not found in the lib folder beside gsd_run (${_gsd_bin:-gsd_run is not on PATH}) — reinstall GSD or run \`npm run build:lib\`." >&2; exit 1; }
 fi
+# gsd-resolve-lib end
 
 # THE ONE DIVERGENCE (D-02): source requirements from THIS phase. Populate the heredoc from
 # {phase_req_ids}, pulling each requirement's text from REQUIREMENTS.md: {"id","text","shapes"?}.

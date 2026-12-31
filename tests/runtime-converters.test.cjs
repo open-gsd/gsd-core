@@ -1063,10 +1063,11 @@ test('codex emit leaves workflow.use_worktrees at the true default — isolation
     'orchestrator-worktree',
     'codex must declare orchestrator-worktree for this expectation to hold',
   );
+  // #7875: the launcher word names the install; the default and the rest of the read do not change.
   assert.strictEqual(
     out,
-    line,
-    `Expected the use_worktrees read to survive codex emit untouched; got:\n${out}`,
+    require('./helpers/launcher-path.cjs').forInstall(line, '$HOME/.codex'),
+    `Expected codex emit to change only the launcher word of the use_worktrees read; got:\n${out}`,
   );
 });
 
@@ -1810,8 +1811,8 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
           const src = readWorkflow(wf);
           const out = conversion._applyRuntimeRewrites(src, rt, `$HOME/.${rt}/`, true, undefined);
           assert.ok(
-            out.includes(src.match(ISOLATION_LINE)[0]),
-            `${rt}/${wf}: the inspect-dispatch-isolation read must not be rewritten by per-runtime stamping`,
+            out.includes(require('./helpers/launcher-path.cjs').forInstall(src.match(ISOLATION_LINE)[0], `$HOME/.${rt}`)),
+            `${rt}/${wf}: only the launcher word of the inspect-dispatch-isolation read may differ per runtime`,
           );
         }
         // The settings tri-state read must survive stamping too: if
@@ -1820,8 +1821,8 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
         // pre-selection rule would go dead on that runtime.
         const settingsOut = conversion._applyRuntimeRewrites(readWorkflow('settings.md'), rt, `$HOME/.${rt}/`, true, undefined);
         assert.ok(
-          settingsOut.includes(SETTINGS_WT_READ),
-          `${rt}/settings.md: the bare tri-state worktrees read must survive per-runtime stamping byte-identical`,
+          settingsOut.includes(require('./helpers/launcher-path.cjs').forInstall(SETTINGS_WT_READ, `$HOME/.${rt}`)),
+          `${rt}/settings.md: only the launcher word of the tri-state worktrees read may differ per runtime`,
         );
       }
     });
