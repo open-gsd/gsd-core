@@ -71,10 +71,20 @@ All calls in this step are side-effect-free. On any error or timeout, stop retri
 
 1. **Wake up** (low token cost, approximately 600–900 tokens):
    - Interactive: read the wing identity or summary, then call `mempalace_search`.
-   - Headless: run `mempalace wake-up --wing <wing>`.
+   - Headless: run `mempalace wake-up` as the block below shows.
 2. **Targeted search:**
    - Interactive: call `mempalace_search(query=<topic>, wing=<wing>)`.
-   - Headless: run `mempalace search "<topic>" --wing <wing>`.
+   - Headless: run `mempalace search` as the block below shows.
+
+   ```bash
+   : "${GSD_WS?}"
+   # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
+   WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})
+   case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) ;; esac
+   case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+   mempalace wake-up --wing "$WING"
+   mempalace search "<topic>" --wing "$WING"
+   ```
 3. **Knowledge-graph facts** (when `config.mempalace.mirror_kg !== false`): The registry default is true, so an absent key means enabled. Call `mempalace_kg_query` or `mempalace_kg_timeline` for relevant decisions and validity windows. Under `augment`, the palace KG *supplements* GSD's native `.planning/graphs/`. Combine both rather than treating the palace as the sole source. Under `kg_backend` or `replace`, the palace KG is the *primary* graph source. Query it first and use `.planning/graphs/` only as a fallback when the palace is unreachable.
 4. **Deduplicate** the returned drawers and facts, and keep the top results.
 

@@ -41,13 +41,24 @@ secret, and MemPalace is a cross-session, cross-project store.
 
 ## Invocation (the agent has no MCP tools — use the CLI)
 
-The `gsd-debugger` `tools:` frontmatter grants no MCP tools, so query and index
-via the **Bash CLI** (the headless/autonomous path): `mempalace search
-"<symptoms>" --wing <wing>` to recall, and the matching index command on
-archive. If an `mempalace_search(query, wing)` MCP tool is registered in the
-runtime, prefer it. **Resolve the wing** from `config.mempalace.wing` → else the
-project's `project_code` → else the project directory name (the same precedence
-every other MemPalace integration uses).
+The `gsd-debugger` `tools:` frontmatter grants no MCP tools. Query and index
+through the **Bash CLI** (the headless or autonomous path). Use `mempalace search`
+to recall, and the matching index command on archive. If an
+`mempalace_search(query, wing)` MCP tool is registered in the runtime, prefer it.
+**Resolve the wing** from `config.mempalace.wing`. If it is not set, use the
+`project_code` of the project. If that is not set, use the project directory name.
+Each other MemPalace integration uses the same order. The block reads the wing
+into a variable.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+```bash
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) ;; esac
+case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+mempalace search "<symptoms>" --wing "$WING"
+```
 
 ## Read — query MemPalace at Phase 0
 

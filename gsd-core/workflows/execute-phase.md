@@ -309,9 +309,8 @@ Fork the new phase branch off `origin/HEAD` (the project's default branch), not 
 
 ```bash
 : "${GSD_WS?}"
-DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null \
-  || git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' \
-  || echo main)
+DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) && [ -n "$DEFAULT_BRANCH" ] \
+  || { echo "ERROR: git.base-branch gave no base branch. Correct the error above." >&2; exit 1; }
 
 if git show-ref --verify --quiet "refs/heads/$BRANCH_NAME"; then
   git switch "$BRANCH_NAME" || { echo "ERROR: Could not switch to existing branch '$BRANCH_NAME'." >&2; exit 1; }

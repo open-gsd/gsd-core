@@ -261,14 +261,14 @@ AskUserQuestion with options: Squash merge (Recommended), Merge with history, De
 
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
-git checkout ${BASE_BRANCH}
+[ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
 
 if [ "$BRANCHING_STRATEGY" = "phase" ]; then
   # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
   # `$VAR` word-splits under bash but not zsh, collapsing every element onto
   # one iteration there.
   for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    git merge --squash "$branch"
+    git merge --squash "$branch" || { echo "ERROR: the merge of $branch failed; resolve it, then start again" >&2; exit 1; }
     # Strip .planning/ from staging if commit_docs is false
     if [ "$COMMIT_DOCS" = "false" ]; then
       git reset HEAD .planning/ 2>/dev/null || true
@@ -278,7 +278,7 @@ if [ "$BRANCHING_STRATEGY" = "phase" ]; then
 fi
 
 if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  git merge --squash "$MILESTONE_BRANCH"
+  git merge --squash "$MILESTONE_BRANCH" || { echo "ERROR: the merge of $MILESTONE_BRANCH failed; resolve it, then start again" >&2; exit 1; }
   # Strip .planning/ from staging if commit_docs is false
   if [ "$COMMIT_DOCS" = "false" ]; then
     git reset HEAD .planning/ 2>/dev/null || true
@@ -293,14 +293,14 @@ git checkout "$CURRENT_BRANCH"
 
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
-git checkout ${BASE_BRANCH}
+[ -n "${BASE_BRANCH}" ] && git checkout "${BASE_BRANCH}" -- || exit 1
 
 if [ "$BRANCHING_STRATEGY" = "phase" ]; then
   # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
   # `$VAR` word-splits under bash but not zsh, collapsing every element onto
   # one iteration there.
   for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    git merge --no-ff --no-commit "$branch"
+    git merge --no-ff --no-commit "$branch" || { echo "ERROR: the merge of $branch failed; resolve it, then start again" >&2; exit 1; }
     # Strip .planning/ from staging if commit_docs is false
     if [ "$COMMIT_DOCS" = "false" ]; then
       git reset HEAD .planning/ 2>/dev/null || true
@@ -310,7 +310,7 @@ if [ "$BRANCHING_STRATEGY" = "phase" ]; then
 fi
 
 if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  git merge --no-ff --no-commit "$MILESTONE_BRANCH"
+  git merge --no-ff --no-commit "$MILESTONE_BRANCH" || { echo "ERROR: the merge of $MILESTONE_BRANCH failed; resolve it, then start again" >&2; exit 1; }
   # Strip .planning/ from staging if commit_docs is false
   if [ "$COMMIT_DOCS" = "false" ]; then
     git reset HEAD .planning/ 2>/dev/null || true

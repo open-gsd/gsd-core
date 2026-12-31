@@ -107,14 +107,19 @@ On any error or timeout, stop and let the phase continue. Capture is best-effort
    # reported. Exit 2 from the probe is a CLI without the daemon subcommand
    # (and without --direct): a plain mine. The probe-to-mine window is small
    # and accepted: a daemon that stops in it is restarted by --daemon.
+   # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
+   : "${GSD_WS?}"
+   WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
+   case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+   case "$WING" in ''|null) WING=${PWD##*/} ;; esac
    mempalace daemon status >/dev/null 2>&1; PROBE=$?
    if [ "$PROBE" = 0 ]; then
-     mempalace mine "$STAGE" --wing <wing> --daemon --background
+     mempalace mine "$STAGE" --wing "$WING" --daemon --background
    else
      DIRECT=1; [ "$PROBE" = 2 ] && DIRECT=
      MINED=0
      for DELAY in 1 2 4; do
-       mempalace mine "$STAGE" --wing <wing> ${DIRECT:+--direct} && { MINED=1; break; }
+       mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} && { MINED=1; break; }
        MRC=$?
        [ "$MRC" = 1 ] || break
        [ "$DELAY" = 4 ] || sleep "$DELAY"
@@ -122,6 +127,7 @@ On any error or timeout, stop and let the phase continue. Capture is best-effort
      [ "$MINED" = 1 ] || { [ "$MRC" = 1 ] && echo "MemPalace capture skipped — palace locked" || echo "MemPalace capture skipped — mine failed (exit $MRC)"; }
    fi
    ```
+   If a `config-get` command fails, the block stops and files nothing. Report the skipped capture.
 3. **Mirror KG facts** unless `config.mempalace.mirror_kg === false` (the registry default is true, so an absent key means enabled). Extract decision or delivery facts and call `mempalace_kg_add` with `valid_from` set to the phase date. Under `augment`, these facts are an *additive* mirror of GSD's native `.planning/graphs/`. Under `kg_backend` or `replace`, the palace KG is the *authoritative* fact store. GSD still produces `.planning/graphs/` through its normal graphify step, so an unreachable palace never loses a fact.
 4. Re-running a phase MUST NOT create duplicate drawers (enforced by deterministic IDs and `check_duplicate`).
 

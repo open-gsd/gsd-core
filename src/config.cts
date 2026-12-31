@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON, serializeForOutput } = io;
+const { output, error, ERROR_REASON, serializeForOutput, refuseShellUnsafeText } = io;
 type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
@@ -1801,6 +1801,15 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   // to string.
   if (kp === 'project_code' && typeof parsedValue !== 'string') {
     error(`Invalid project_code '${val}'. Must be a string identifier, e.g. "PROJ".`);
+  }
+
+  // #7976: these values go into shell text in workflows.
+  const SHELL_TEXT_KEYS = ['git.base_branch', 'git.phase_branch_template', 'git.milestone_branch_template', 'git.quick_branch_template', 'project_code'];
+  if (SHELL_TEXT_KEYS.includes(kp) && typeof parsedValue === 'string') {
+    refuseShellUnsafeText(`The setting ${kp}`, parsedValue, 'Use a value without these characters.');
+    if (kp === 'git.base_branch' && parsedValue.trim().startsWith('-')) {
+      error(`The setting git.base_branch must not start with "-". Use the name of a branch.`, ERROR_REASON.USAGE);
+    }
   }
 
   // #7525: the refusals below quote the value, which must not show a key held in it.

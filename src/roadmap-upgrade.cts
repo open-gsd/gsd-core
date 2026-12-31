@@ -42,6 +42,9 @@ import { parsePlanningDoc, replaceProse } from './planning-document.cjs';
 import { splitLines } from './text-lines.cjs';
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { planningDir } = planningWorkspace;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module (#7976)
+import ioMod = require('./io.cjs');
+const { isShellUnsafeText, shellUnsafeMessage } = ioMod;
 const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 const { listAllPhaseDirs } = phaseLocatorMod;
 const { SCOPE } = planningScopeMod;
@@ -1739,6 +1742,8 @@ function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
 
     const newDir = buildBracketDirName(code, hit.mapping, matchedSlug, dirName);
     if (newDir !== dirName) {
+      // #7976: the new name keeps the rest of the old one. Refuse before any change.
+      if (isShellUnsafeText(dirName)) throw new Error(shellUnsafeMessage('Folder of a phase', dirName, 'Rename the folder.'));
       const oldDirPath = path.join(phasesDir, dirName);
       // #4698 Blocker 3: rename this directory's own phase-qualified
       // artifacts (computed against the OLD path — nothing has moved yet,
@@ -2172,6 +2177,12 @@ function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unkno
 
     const newDirName = buildNewDirName(dirName, found.newId, projectCode);
     if (newDirName !== dirName) {
+      // #7976: the new name takes project_code and keeps the rest of the old one. Refuse before any change.
+      if (isShellUnsafeText(projectCode ?? '')) {
+        throw new Error(shellUnsafeMessage('The setting project_code', projectCode as string, 'Change the setting project_code in .planning/config.json.'));
+      }
+      if (isShellUnsafeText(dirName)) throw new Error(shellUnsafeMessage('Folder of a phase', dirName, 'Rename the folder.'));
+
       phases.push({
         oldId: phaseNum,
         newId: found.newId,

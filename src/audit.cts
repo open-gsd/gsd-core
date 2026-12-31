@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLeftOut, warnLinkedOutside, warnLinkedEntries, listFolder } = phaseLocator;
+const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLeftOut, warnLinkedOutside, warnLinkedEntries, listFolder, refuseUnsafePhaseFolder } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync, normalizeContent } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1515,6 +1515,8 @@ function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
   assertActiveScopeInside(ctx);
   const planDir = planningDir(ctx);
   warnLinkedFlatArtifacts(ctx, planDir);
+  // #7976: here, because each scan below turns a throw into a `scan_error` entry.
+  for (const target of listAuditPhaseTargets(planDir, ctx).targets) refuseUnsafePhaseFolder(ctx, target.fullPath);
 
   const debugSessions = (() => {
     // #5042: debug sessions are shared project state; workflow writers use

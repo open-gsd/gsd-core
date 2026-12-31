@@ -29,7 +29,8 @@ default branch via the single resolver (#1146).
 
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
-TARGET=${1:-$(gsd_run query git.base-branch)}
+TARGET=${1:-$(gsd_run query git.base-branch)} && [ -n "$TARGET" ] \
+  || { echo "ERROR: git.base-branch gave no base branch. Correct the error above." >&2; exit 1; }
 # #5972: `gh --base` takes the bare branch name; git operations keep the full ref in $TARGET.
 PR_BASE=$(git remote 2>/dev/null | T="$TARGET" awk 'index(ENVIRON["T"], $0 "/") == 1 && length($0) > best { best = length($0) } END { t = ENVIRON["T"]; b = (best && length(t) > best + 1) ? substr(t, best + 2) : t; if (substr(b, 1, 1) == "-") b = t; print b }')
 ```
@@ -623,7 +624,7 @@ Planning paths in diff: {PLANNING_TOTAL} (allowed {ALLOWED}, forbidden {FORBIDDE
 Planning deletions: {PLANNING_DELETIONS} (must be 0 — #3679)
 
 Next steps:
-  git push origin {PR_BRANCH}
+  git push origin 'refs/heads/{PR_BRANCH}'
   gh pr create --base '{PR_BASE}' --head '{PR_BRANCH}'
 
 Or use /gsd:ship to create the PR automatically.

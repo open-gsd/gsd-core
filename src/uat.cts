@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries, listFolder } = phaseLocator;
+const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries, listFolder, refuseUnsafePhaseFolder } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -213,6 +213,9 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
       milestone: archived.milestone,
     });
   }
+
+  // #7976: every folder name this command gives out goes into shell text in workflows.
+  for (const { phaseDir } of scanTargets) refuseUnsafePhaseFolder(ctx, phaseDir);
 
   for (const { dir, phaseDir, milestone } of scanTargets) {
     const phaseMatch = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));

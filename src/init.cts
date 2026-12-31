@@ -18,6 +18,9 @@ import { isDelimiterRow } from './markdown-table.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- cli-exit.cjs is an export= CommonJS module (#7976)
+import cliExitMod = require('./cli-exit.cjs');
+const { ExitError } = cliExitMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6030 config-value-resolver.cjs is an export= CommonJS module
@@ -109,11 +112,11 @@ import verifyCommandGrounding = require('./verify-command-grounding.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: task-content-resolution.cjs is an export= CommonJS module
 import taskContentResolution = require('./task-content-resolution.cjs');
 
-const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
+const { output, error, ERROR_REASON, formatDiagnosticToken, refuseShellUnsafeText } = io;
 const { loadConfig, loadConfigResolved } = configLoader;
 const { resolveModelInternal, resolveGranularityInternal, assertValidGranularityOverride } = modelResolver;
 const {
-  phaseDirectoryOptions, findPhaseInternal, resolvePhase, listMilestonePhaseDirs, listAllPhaseDirs,
+  phaseDirectoryOptions, findPhaseInternal, resolvePhase, listMilestonePhaseDirs, listAllPhaseDirs, refuseUnsafePhaseFolder,
 } = phaseLocator;
 const {
   getMilestoneInfo,
@@ -341,6 +344,14 @@ function getLatestCompletedMilestone(ctx: ProjectContext): { version: string; na
     version: match[1],
     name: match[2].trim(),
   };
+}
+
+/**
+ * #7976: a command that gives project_code, a branch template or a branch name to a workflow refuses text
+ * that cannot go into shell text, and names the setting.
+ */
+function refuseUnsafeSetting(key: string, value: unknown, what = 'The setting'): void {
+  if (typeof value === 'string') refuseShellUnsafeText(`${what} ${key}`, value, `Change the setting ${key} in .planning/config.json.`);
 }
 
 function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): Record<string, unknown> {
@@ -1042,6 +1053,10 @@ function cmdInitExecutePhase(
   // #4683: computed once — see the threat_id_duplicates fields in the payload.
   const threatIdDuplicates = findDuplicateThreatIds(ctx, phaseInfo?.['directory'] as string | undefined);
 
+  refuseUnsafeSetting('project_code', config.project_code);
+  refuseUnsafeSetting('git.phase_branch_template', config.phase_branch_template);
+  refuseUnsafeSetting('git.milestone_branch_template', config.milestone_branch_template);
+
   const result: Record<string, unknown> = {
     executor_model: resolveModelInternal(ctx, 'gsd-executor'),
     verifier_model: resolveModelInternal(ctx, 'gsd-verifier'),
@@ -1151,6 +1166,13 @@ function cmdInitExecutePhase(
     requirements_path: fs.existsSync(requirementsPath) ? toPosixPath(requirementsPath) : null,
   };
 
+  // #7976: the template is checked above; the milestone version of ROADMAP.md goes into the name too.
+  refuseUnsafeSetting(
+    config.branching_strategy === 'phase' ? 'git.phase_branch_template' : 'git.milestone_branch_template',
+    result['branch_name'],
+    'The branch name from the setting',
+  );
+
   if (options['validate']) {
     try {
       const statePath = path.join(planningDir(ctx), 'STATE.md');
@@ -1222,6 +1244,8 @@ function cmdInitPlanPhase(
     const expectedName = (roadmapPhase?.['phase_name'] as string | undefined) || phaseNamePlan;
     const slug = (generateSlugInternal(expectedName) || '').substring(0, 60);
     if (slug) {
+      refuseUnsafeSetting('project_code', rawProjectCodePlan);
+      refuseShellUnsafeText('Phase id', phaseNumberPlan, 'Change the phase id in ROADMAP.md.');
       const dirName = phaseDirectoryName(
         customPhaseQuery(phaseNumberPlan, namingContextPlan) ? phaseNumberPlan : paddedNum, slug, rawProjectCodePlan,
       );
@@ -1761,6 +1785,9 @@ function cmdInitQuick(
         .replace('{quick}', branchId)
         .replace('{slug}', branchSlug)
     : null;
+  refuseUnsafeSetting('project_code', config.project_code);
+  refuseUnsafeSetting('git.quick_branch_template', config.quick_branch_template);
+  refuseUnsafeSetting('git.quick_branch_template', quickBranchName, 'The branch name from the setting');
 
   const result: Record<string, unknown> = {
     planner_model: resolveModelInternal(ctx, 'gsd-planner'),
@@ -1845,6 +1872,7 @@ function cmdInitQuickBatch(
 ): void {
   requireProjectContext(ctx, 'cmdInitQuickBatch');
   const config = loadConfig(ctx);
+  refuseUnsafeSetting('project_code', config.project_code);
 
   const result: Record<string, unknown> = {
     planner_model: resolveModelInternal(ctx, 'gsd-planner'),
@@ -2310,6 +2338,8 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
     const paddedNum = normalizePhaseName(phaseNumber);
     const slug = (generateSlugInternal(phaseName) || '').substring(0, 60);
     if (slug) {
+      refuseUnsafeSetting('project_code', rawProjectCode);
+      refuseShellUnsafeText('Phase id', phaseNumber, 'Change the phase id in ROADMAP.md.');
       const prefix = rawProjectCode ? `${rawProjectCode}-` : '';
       const dirName = `${prefix}${paddedNum}-${slug}`;
       // #2376: absolute — see comment on phase_dir below.
@@ -2983,6 +3013,8 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
       phaseIdConvention,
     );
 
+    // #7976: the lookup is outside the block below, which drops a failure. A refused folder name ends the command.
+    let located: Record<string, unknown> | null = null;
     try {
       // #4801: resolve through the canonical locator instead of a private
       // current-milestone-only scan. findPhaseInternal searches the live
@@ -2994,7 +3026,12 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
       // of reporting no_directory/phase_complete:false. Five other init
       // commands already route through this same primitive; this was the
       // holdout private copy (#4793-family declared-owner drift).
-      const located = findPhaseInternal(ctx, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
+      located = findPhaseInternal(ctx, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
+    } catch (err) {
+      if (err instanceof ExitError) throw err;
+    }
+
+    try {
       const dirMatch = located && located['found']
         ? path.posix.basename(String(located['directory']))
         : null;
@@ -3902,6 +3939,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   }
 
   const seenPhaseNums = new Set<string>();
+  const listedFolders: string[] = [];
 
   try {
     // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
@@ -3921,6 +3959,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
       seenPhaseNums.add((phaseKeyFromToken(phaseNumber, directoryContext) ?? phaseNumber).toLowerCase());
 
       const phasePath = path.join(phasesDir, dir);
+      listedFolders.push(phasePath);
       const phaseFiles = fs.readdirSync(phasePath);
 
       // #5060: Phase Status Module — the single owner of "what state is
@@ -3978,6 +4017,8 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
     if (err instanceof VerificationStatusError) throw err;
     /* otherwise intentionally empty */
   }
+  // #7976: outside the block above, which would drop the refusal.
+  for (const folder of listedFolders) refuseUnsafePhaseFolder(ctx, folder);
 
   for (const [num, name] of roadmapPhaseNames) {
     const stripped = (phaseKeyFromToken(num, directoryContext) ?? num).toLowerCase();

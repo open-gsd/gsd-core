@@ -3328,9 +3328,10 @@ function cmdPrSubrepo(
   //    Do NOT rollback on push failure — the commit already exists on the local branch.
   //    Deleting the branch here would destroy the only ref holding the user's work.
   //    Leave the branch in place so the user can retry the push.
-  const pushResult = execGit(['push', '--set-upstream', 'origin', branch], { cwd: repoCwd, timeout: 60_000 });
+  //    The full ref: a leading `+` in a branch name means a force push in a refspec.
+  const pushResult = execGit(['push', '--set-upstream', 'origin', `refs/heads/${branch}`], { cwd: repoCwd, timeout: 60_000 });
   if (pushResult.exitCode !== 0) {
-    error(`Failed to push ${branch} in ${repo}: ${pushResult.stderr}\nBranch ${branch} was created locally — retry with: git -C ${repo} push --set-upstream origin ${branch}`);
+    error(`Failed to push ${branch} in ${repo}: ${pushResult.stderr}\nBranch ${branch} was created locally — retry with: git -C ${repo} push --set-upstream origin 'refs/heads/${branch}'`);
   }
 
   const result = {

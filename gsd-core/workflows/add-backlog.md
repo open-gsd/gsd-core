@@ -28,7 +28,11 @@ cat "${PLANNING_ROOT}/ROADMAP.md"
 ```bash
 : "${GSD_WS?}"
 NEXT=$(gsd_run query phase.next-decimal 999 --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+# #7976: `init.quick-batch` refuses a project_code that is not permitted, and writes no file.
+gsd_run query init.quick-batch ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit 1
 ```
+
+If the block gives an error, stop and write nothing.
 
 If no 999.x phases exist yet, `phase.next-decimal` returns `999.1`. Sparse numbering
 is fine (e.g. 999.1, 999.3) — always use `phase.next-decimal`, never guess.

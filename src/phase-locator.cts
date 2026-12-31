@@ -33,7 +33,7 @@ import path from 'node:path';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { error, ERROR_REASON } = ioMod;
+const { error, ERROR_REASON, refuseShellUnsafeText } = ioMod;
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -534,7 +534,7 @@ function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unkn
         const count = fs.readSync(identityFd, buffer, 0, buffer.length, 0);
         const id = buffer.toString('utf8', 0, count).trim();
         if (id) {
-          phaseIdModule.phaseDirectoryName(id, '');
+          phaseIdModule.phaseDirectoryShape(id, '');
           ids[dir] = id;
         }
       } catch { /* An absent or unusable marker supplies no ownership proof. */ }
@@ -910,6 +910,16 @@ function notYetCreatedPhase(entry: RoadmapPhaseEntry): NotYetCreatedPhase {
   };
 }
 
+/**
+ * #7976 (ADR-7874 D3 point 8): refuse a phase folder, or a folder that contains it, whose name cannot go
+ * into shell text. Only the names below the planning folder are checked, never the path of the project.
+ */
+function refuseUnsafePhaseFolder(ctx: ProjectContext, folderPath: string): void {
+  for (const name of path.relative(planningRoot(ctx), folderPath).split(path.sep)) {
+    refuseShellUnsafeText('Folder of a phase', name, 'Rename the folder.');
+  }
+}
+
 function resolvePhaseRecord(
   ctx: ProjectContext,
   phase: unknown,
@@ -1005,6 +1015,9 @@ function resolvePhaseRecord(
   } else {
     status = foreignRejected ? 'foreign_prefix' : 'absent';
   }
+
+  // #7976: the selected folder goes into shell text in workflows. Candidates and other phases are not checked.
+  if (status === 'directory' && selected) refuseUnsafePhaseFolder(ctx, path.join(cwd, selected.directory));
 
   const diskName = status === 'directory' && selected ? selected.phase_name : null;
   const roadmapName = roadmap && typeof roadmap.phase_name === 'string' && roadmap.phase_name !== ''
@@ -1676,6 +1689,7 @@ export = {
   removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
   unfinishedRemovalAdvice,
   createPhaseDirectories,
+  refuseUnsafePhaseFolder,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,
   customPhaseNamingUsage,

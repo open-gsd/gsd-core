@@ -46,7 +46,17 @@ A line reading `config-get-failed` means the setting could not be read (unset pr
 
 3. **Cross-project tunnels** (when `mempalace.cross_project_tunnels === true`). `mempalace_find_tunnels` to surface related wings, then `mempalace_create_tunnel(label=…)` only for justifiable connections. **Idempotency:** check `find_tunnels` result first, skip if `(source-wing, target-wing, label)` exists. Never mass-create.
 
-4. **Wing-scoped prune** (optional). `mempalace sync --wing <wing> --apply` to prune drawers whose source artifacts were archived/deleted. **Never** run a global sync/prune — always pass `--wing`.
+4. **Wing-scoped prune** (optional). Prune drawers whose source artifacts were archived/deleted. **Never** run a global sync/prune — always pass `--wing`.
+
+```bash
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+mempalace sync --wing "$WING" --apply
+```
+
+If a `config-get` command fails, the block stops. Prune nothing then, and report the failure.
 
 ## Hard rules
 - Best-effort only: catch/report every MemPalace failure; never propagate an error that fails `ship:post`.

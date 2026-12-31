@@ -21,11 +21,21 @@ Otherwise — before gathering new context, surface what you already know. This 
 
 1. **Resolve the wing.** Use `mempalace.wing` if set; otherwise derive it from the `project_code` printed above (fall back to the project directory name).
 2. **Wake up (cheap, ~600–900 tokens).**
-   - Interactive run → call `mempalace_search` after a wake-up read of the wing.
-   - Headless/cron run (no MCP server) → run `mempalace wake-up --wing <wing>` via the CLI.
+   - In an interactive run, call `mempalace_search` after a wake-up read of the wing.
+   - In a headless or cron run (no MCP server), run `mempalace wake-up` as the block below shows.
 3. **Targeted recall.** Search the palace for prior work on this phase's topic:
    - Interactive → `mempalace_search(query=<phase topic>, wing=<wing>)` and, when `mempalace.mirror_kg` is on, `mempalace_kg_query` / `mempalace_kg_timeline` for decision facts and their validity windows.
-   - Headless → `mempalace search "<phase topic>" --wing <wing>`.
+   - In a headless run, use `mempalace search` as the block below shows.
+
+   ```bash
+   GSD_WS="" # the same value as in the block above
+   # The wing is read into a variable: mempalace.wing, else project_code, else the folder name.
+   WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }})
+   case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) ;; esac
+   case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+   mempalace wake-up --wing "$WING"
+   mempalace search "<phase topic>" --wing "$WING"
+   ```
 4. **Mode awareness** (`mempalace.memory_mode`). `augment` (default): the palace is an *additional* layer — never skip `.planning/graphs/` or STATE. `kg_backend`: query the palace's temporal KG as the *primary* graph source, with `.planning/graphs/` as fallback. `replace`: resolve recall *through the palace as the source of truth*, native memory as fallback. In every mode an unreachable palace falls back to native memory — recall never blocks.
 5. **Surface, don't dump.** Fold the top relevant drawers, decisions, patterns, and *surprises* into the discussion as prior context — cite drawer/fact provenance. Do not paste raw search output.
 

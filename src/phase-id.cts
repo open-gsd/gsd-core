@@ -36,6 +36,9 @@
 import { isBoxCharChecked, phaseEntryRegExp } from './phase-entry-grammar.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { tokenizeHeadings } from './markdown-sectionizer.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module (#7976)
+import ioMod = require('./io.cjs');
+const { isShellUnsafeText, shellUnsafeMessage } = ioMod;
 
 // ─── Phase-id helpers ─────────────────────────────────────────────────────────
 
@@ -1738,11 +1741,26 @@ const UNSAFE_PHASE_DIRECTORY_PART_RE = /[/\\\0]|\.\./;
 class PhaseDirectoryNameError extends Error {
   constructor(message: string, readonly kind: 'invalid' | 'collision' = 'invalid') { super(message); }
 }
-function phaseDirectoryName(id: string, slug: string, projectCode?: string | null): string {
+/** The name shape a reader compares with what is on disk; it refuses paths only. */
+function phaseDirectoryShape(id: string, slug: string, projectCode?: string | null): string {
   if (!id || [id, slug, projectCode ?? ''].some(part => UNSAFE_PHASE_DIRECTORY_PART_RE.test(part))) {
     throw new PhaseDirectoryNameError('Invalid phase id or directory component: paths, .. and NUL are not allowed');
   }
   return `${projectCode ? `${projectCode}-` : ''}${id}-${slug}`;
+}
+
+/** #7976: refuse text that a workflow cannot put into shell text, in a name that is about to be written. */
+function assertWritableNamePart(what: string, value: string, remedy: string): void {
+  if (isShellUnsafeText(value)) throw new PhaseDirectoryNameError(shellUnsafeMessage(what, value, remedy));
+}
+
+/** The name of a phase folder that a writer creates. */
+function phaseDirectoryName(id: string, slug: string, projectCode?: string | null): string {
+  const name = phaseDirectoryShape(id, slug, projectCode);
+  assertWritableNamePart('The setting project_code', projectCode ?? '', 'Change the setting project_code in .planning/config.json.');
+  assertWritableNamePart('Phase id', id, 'Choose a phase id without these characters.');
+  assertWritableNamePart('Phase slug', slug, 'Choose a title without these characters.');
+  return name;
 }
 
 /** Grammar required only when writing an arbitrary custom identity. */
@@ -1750,6 +1768,7 @@ function validateCustomPhaseId(id: string): void {
   if (!id || id !== id.trim() || /[\s:]/.test(id) || id.startsWith('[')) {
     throw new PhaseDirectoryNameError('Invalid custom phase id: empty IDs, whitespace, colons and a leading [ are not allowed');
   }
+  assertWritableNamePart('Custom phase id', id, 'Choose an id without these characters.');
 }
 
 /** Keep numeric, letter-suffixed and bracket queries on their legacy path. */
@@ -1815,7 +1834,7 @@ function customIdentityIndex(options: PhaseDirectoryContext): CustomIdentityInde
       hasCustom: recorded.size > 0 || [...ids].some(isCustomPhaseId),
       prefixes: [...ids].filter(token => token && !UNSAFE_PHASE_DIRECTORY_PART_RE.test(token))
         .sort((a, b) => b.length - a.length)
-        .map(token => ({id: token, prefix: phaseDirectoryName(token, '')})),
+        .map(token => ({id: token, prefix: phaseDirectoryShape(token, '')})),
     };
     customIdentityIndexes.set(options, index);
   }
@@ -1893,7 +1912,7 @@ function customPhaseQuery(id: string, options: PhaseDirectoryContext): CustomPha
   // Listed identities outrank the query; a directory's slug never invents an ID.
   return {
     id, listed: listed, recordedId: recorded, projectCode: options.projectCode, directoryIds: options.directoryIds,
-    prefixes: listed ? index.prefixes : [...index.prefixes, {id, prefix: phaseDirectoryName(id, '')}],
+    prefixes: listed ? index.prefixes : [...index.prefixes, {id, prefix: phaseDirectoryShape(id, '')}],
   };
 }
 
@@ -1915,11 +1934,11 @@ function customDirectoryOwner(dir: string, query: CustomPhaseQuery): { id: strin
   const recordedId = query.directoryIds?.[dir];
   if (recordedId !== undefined) {
     if (UNSAFE_PHASE_DIRECTORY_PART_RE.test(recordedId)) return null;
-    const prefixes = [phaseDirectoryName(recordedId, '')];
+    const prefixes = [phaseDirectoryShape(recordedId, '')];
     // Scaffold retains legacy numeric directory padding while recording the
     // requested ID. Resolve its directory shape independently of the query
     // normalization above; a digit-leading custom ID still owns its full token.
-    if (LEGACY_PHASE_ID_RE.test(recordedId)) prefixes.push(phaseDirectoryName(normalizePhaseName(recordedId), ''));
+    if (LEGACY_PHASE_ID_RE.test(recordedId)) prefixes.push(phaseDirectoryShape(normalizePhaseName(recordedId), ''));
     for (const prefix of prefixes) {
       const body = customDirectoryBodies(dir, query.projectCode).find(body => body.startsWith(prefix));
       if (body) return { id: recordedId, slug: body.slice(prefix.length) };
@@ -2489,6 +2508,7 @@ const phaseIdExports = {
   phaseDirectoryContext,
   phaseScanTokenSource,
   phaseDirectoryName,
+  phaseDirectoryShape,
   validateCustomPhaseId,
   validateCustomPhaseIds,
   PhaseDirectoryNameError,

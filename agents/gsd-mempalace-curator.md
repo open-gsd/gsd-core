@@ -49,7 +49,17 @@ If `mempalace.enabled !== true`, do nothing and report `MemPalace disabled — c
 
 3. **Cross-project tunnels** (when `mempalace.cross_project_tunnels` is true). Use `mempalace_find_tunnels` to surface related wings, then `mempalace_create_tunnel(label=…)` only for connections you (or the user) can justify. **Idempotency:** check the `find_tunnels` result first and skip creation if a tunnel with that `(source-wing, target-wing, label)` already exists. Do not mass-create tunnels.
 
-4. **Wing-scoped prune** (optional). Run `mempalace sync --wing <wing> --apply` to prune drawers whose source artifacts were archived/deleted. **Never** run a global sync/prune; always pass `--wing`.
+4. **Wing-scoped prune** (optional). Prune drawers whose source artifacts were archived/deleted. **Never** run a global sync/prune. Always pass `--wing`.
+
+```bash
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) WING=${PWD##*/} ;; esac
+mempalace sync --wing "$WING" --apply
+```
+
+If a `config-get` command fails, the block stops. Prune nothing then, and report the failure.
 
 ## Hard rules
 
