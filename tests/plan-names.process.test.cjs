@@ -295,7 +295,7 @@ describe('#7879: two open plans with one commit unit or one SUMMARY', () => {
     writeFiles(p.phaseDir, [finished]);
     finish(p, [finished]);
     const refused = cli(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', open]);
-    assert.ok(refused.stderr.includes('05-01-\\u202e') && !refused.stderr.includes('\u202e'), refused.stderr);
+    assert.ok(refused.json.message.includes('05-01-\\u202e') && !refused.stderr.includes('\u202e'), refused.stderr);
     commit(p.dir, 'feat(05-01): work');
     for (const verb of ['safe-resume', 'plan-completion']) {
       const answer = ok(p.dir, ['check', verb, '--run', p.run, '--plan', open]);
