@@ -131,8 +131,8 @@ node -e "
   // safe.bareRepository makes git answer from a .git entry or not at all.
   const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'safe.bareRepository=explicit', ...args],
                                              { encoding: 'utf8', timeout: 10_000 });
-  // The rule of probeOwnRepository (project-context): an own .git entry (a file, or a folder
-  // that holds HEAD), and the folder is the top of its repository (the prefix is empty).
+  // An own .git entry (a file, or a folder that holds HEAD) and an empty prefix.
+  // pr-subrepo makes the full check (probeOwnRepository) before it writes.
   const isOwnRepository = (dir) => {
     try {
       const dotGit = path.join(dir, '.git');

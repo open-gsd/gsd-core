@@ -891,14 +891,17 @@ export type OwnRepositoryAnswer =
 
 /**
  * A `.git` file (a submodule or linked worktree), or a `.git` folder (or a link to one) that holds a
- * `HEAD` entry. git passes over a `.git` folder without one.
+ * `HEAD` entry. git passes over a `.git` folder without one. Only a missing path (ENOENT, ENOTDIR)
+ * means no entry: an entry that cannot be read counts, so that git answers for it.
  */
 export function hasOwnGitEntry(dir: string): boolean {
   const dotGit = path.join(dir, '.git');
   try {
-    return fs.statSync(dotGit).isFile() || mightBeGitDir(dotGit);
-  } catch {
-    return false;
+    if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
   }
 }
 

@@ -43,7 +43,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
-import { requireProjectContext, probeGitTopLevel, probeOwnRepository, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, probeOwnRepository, hasOwnGitEntry, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -657,12 +657,15 @@ function holdsRef(git: Git, dir: string, ref: string): boolean {
   return false;
 }
 
-/** The first folder from `start` up to `stop` that holds a `.git` entry, or null. Both paths are real paths. */
+/**
+ * The first folder from `start` up to `stop` with its own `.git` entry (`hasOwnGitEntry`), or null. An entry
+ * that git passes over does not count. Both paths are real paths.
+ */
 function nearestGitEntryDir(name: string, start: string, stop: string): string | null {
   for (let dir = start; ; dir = path.dirname(dir)) {
     const entry = lstatEvidence(path.join(dir, '.git'));
     if (entry.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${entry.reason}`);
-    if (entry.kind === 'found') return dir;
+    if (entry.kind === 'found' && hasOwnGitEntry(dir)) return dir;
     if (dir === stop || path.dirname(dir) === dir) return null;
   }
 }

@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**GSD uses a `sub_repos` folder only when it is its own git repository** — git answered for other folders from the parent project. Thus `commit-to-subrepo` committed into the parent. `commit-to-subrepo` and `pr-subrepo` now stop with an error that names the folder. `/gsd-pr-branch`, release tagging and the gates do not use it. Run `git init` in the folder or remove it from `planning.sub_repos`. (#8113)
+**GSD uses a `sub_repos` folder only when it is its own git repository** — git answered for other folders from the parent project. Thus `commit-to-subrepo` committed into the parent. `commit-to-subrepo` and `pr-subrepo` now stop with an error that names the folder. `/gsd-pr-branch`, release tagging and the gates do not use it. `/gsd-new-workspace` does not list such a folder. Run `git init` in the folder or remove it from `planning.sub_repos`. (#8113)
