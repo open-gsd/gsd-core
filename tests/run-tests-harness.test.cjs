@@ -3653,6 +3653,14 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
 
 const { defaultMaxFilesPerChunk } = require('../scripts/run-tests.cjs');
 
+// What one weight unit costs on Windows, by the two committed timing tables.
+function win32MsPerWeight() {
+  const win = loadTestTimings(platformTimingsPath('win32'));
+  const weigh = makeFileWeigher(loadTestTimings(DEFAULT_TIMINGS_PATH), 'win32', win);
+  const probe = Object.keys(win.timings).find((f) => win.timings[f] > 0);
+  return win.timings[probe] / weigh(probe);
+}
+
 describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s backstop', () => {
   const CHUNK_TIMEOUT_MS = 600000;
   const MEASURED_WORST_MS_PER_FILE = 18122; // 525548ms / 29 files, windows conformance shard 2/3
@@ -3688,10 +3696,10 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
   // above, together with the row that prices it from the committed win32 table
   // ('the win32 chunk budget, priced by the committed win32 table, ...').
   //
-  // The lower bound leaves one unit of slack on purpose: that table prices a unit
-  // a little above or below the rate here, so the cap may sit one under
-  // floor(TARGET_MS / rate). Without the slack, a routine update of either
-  // timing table could fail this row with nothing wrong.
+  // The lower bound uses the dearer of the two prices, the rate here and that
+  // table's, because the cap has to satisfy both. It leaves one unit of slack on
+  // purpose. Without the slack, a routine update of either timing table could
+  // fail this row with nothing wrong.
   describe('the derived cap is within one unit of the largest value that clears the target', () => {
     test('the shipped cap stays under the target (safety)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
@@ -3704,10 +3712,11 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
 
     test('two files over the shipped cap WOULD exceed the target (no needless slack)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
-      const product = (cap + 2) * MEASURED_WORST_MS_PER_FILE;
+      const dearest = Math.max(MEASURED_WORST_MS_PER_FILE, win32MsPerWeight());
+      const product = (cap + 2) * dearest;
       assert.ok(
         product > TARGET_MS,
-        `win32 cap+2=${cap + 2} x ${MEASURED_WORST_MS_PER_FILE}ms/file = ${product}ms must be > ${TARGET_MS}ms ` +
+        `win32 cap+2=${cap + 2} x ${dearest.toFixed(0)}ms/file = ${product.toFixed(0)}ms must be > ${TARGET_MS}ms ` +
           `(if this fails, the shipped cap has slack and could safely be raised)`,
       );
     });
@@ -4400,11 +4409,7 @@ test('boom', () => { throw new Error('intentional'); });
     // the per-file spawn cost no table measures (~0.95s/file, fitted from the
     // #5071 measurement run). Regenerating the table re-checks this.
     test('the win32 chunk budget, priced by the committed win32 table, fits the working budget', () => {
-      const base = loadTestTimings(DEFAULT_TIMINGS_PATH);
-      const win = loadTestTimings(platformTimingsPath('win32'));
-      const weigh = makeFileWeigher(base, 'win32', win);
-      const probe = Object.keys(win.timings).find((f) => win.timings[f] > 0);
-      const msPerWeight = win.timings[probe] / weigh(probe);
+      const msPerWeight = win32MsPerWeight();
       const budgetMs = defaultMaxFilesPerChunk5071('win32') * msPerWeight;
       assert.ok(
         budgetMs <= CHUNK_WORKING_BUDGET_MS_5071,
