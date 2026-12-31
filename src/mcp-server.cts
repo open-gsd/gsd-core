@@ -360,6 +360,10 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
         store: (folder) => linkedStore([root, resolveProjectContext(folder).projectRoot], ctx.planningStore),
       });
       if (!call.ok) {
+        // A store that is not permitted comes first, because its refusal names the setting that corrects the problem.
+        // Only for the folder of the server: the answer tells a client nothing about a folder that the call names.
+        const store = named.folder === null ? storeRefusal(() => root) : null;
+        if (store) return store;
         // With no answer from git, `root` is only the start folder, so a named main checkout reads as outside it. The
         // message then names that cause too.
         const unknown = named.folder !== null && !isContainedIn(named.folder, root)

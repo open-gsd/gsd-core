@@ -1126,6 +1126,10 @@ test('a command and a file argument work in the configured planning store (#7949
   assert.notStrictEqual(set.isError, true, set.content[0].text);
   assert.match(fs.readFileSync(inStore, 'utf-8'), /status: done/);
   assertStoreRefused(invoke(['frontmatter', 'get', PLAN], { cwd: project }));
+  // A folder that the call names, outside the project, gets the usual refusal and no word about the store.
+  const outside = invoke(['frontmatter', 'get', PLAN, '--project-dir', store], { cwd: project });
+  assert.strictEqual(outside.isError, true, outside.content[0].text);
+  assert.strictEqual(outside.content[0].text, '--project-dir must name the project root or a folder in it.');
 });
 
 test('a setting that .planning does not link to gives a file argument no access (#7948)', (t) => {
