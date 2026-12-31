@@ -102,6 +102,13 @@ const ROUND2_REFUSED = [
   ...['mksh', 'fish', 'bash5', '"$SHELL"', "b''ash"].map((reader) => ['reader', `${SHORT_LIST} | ${reader}`, `${SHORT_LIST.replace('env', 'txt')} | ${reader}`]),
   ['env -S with a path', '/usr/bin/env -S \'sh -c "\\r#;cat .env"\'', '/usr/bin/env -S \'sh -c "\\r#;cat README.md"\''],
   ['>& /dev/null before words', "bash >&/dev/null -c 'cat .env'", "bash >&/dev/null -c 'cat README.md'"],
+  // `>& word` is certain only for a plain file name at the end of its command.
+  ['>& word before words', "bash >& f -c 'cat .env'", "bash >& f -c 'cat README.md'"],
+  ['<& word', 'cat <&log; ls .env', 'cat <&log; ls README.md'],
+  ['>& variable', 'cmd >&$fd; ls .env', 'cmd >&$fd; ls README.md'],
+  ['>& protected name', 'cmd >& .env', 'cmd >& README.md'],
+  ['>& glob', 'cmd >& *.log; ls .env', 'cmd >& *.log; ls README.md'],
+  ['>& home path', 'cmd >& ~/x.log; ls .env', 'cmd >& ~/x.log; ls README.md'],
 ];
 
 // Forms of the list above that an older reading already refuses as a read.
@@ -123,6 +130,12 @@ const USUAL = [
   "{ echo 'code .'; echo 'env'; echo 'bash'; } | tee steps.txt",
   "cmd >& /dev/null; test -f .env",
   "ls .env >& /dev/null && echo yes",
+  'npm ci >& build.log; cp .env.example .env',
+  'docker compose --env-file .env up >& up.log',
+  'npm run build >&out/build.log || cat out/build.log; ls .env',
+  '(make >& log) && ls .env',
+  'make >&log | tail -1; test -f .env',
+  'make >& log\ntest -f .env',
   'eval "$(echo \'export A=.\'; echo \'export B=1\')"',
   "echo \"see 2>&1, then .env\"",
   "python3 - <<'EOF'\nprint('a' if x<<2 else `b`)\n# .env\nEOF",
