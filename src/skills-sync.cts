@@ -7,6 +7,7 @@
  * be reached and is not here.
  */
 
+import fs from 'node:fs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 io.cjs is a CommonJS module
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 CJS interop import, as in the sibling modules
@@ -23,6 +24,10 @@ const ALL_RUNTIMES = [
 ];
 
 const RUNTIME_ID = /^[a-z0-9][a-z0-9-]*$/;
+
+const isDirectory = (file: string): boolean => {
+  try { return fs.statSync(file).isDirectory(); } catch { return false; }
+};
 
 /** The refusal of #3025, word for word. */
 function refusal(from: string, to: string): string {
@@ -68,6 +73,17 @@ function cmdSkillsSync(ctx: ProjectContext, id: string): void {
     if (!isRegisteredRuntimeId(runtime) || getGlobalSkillsBase(runtime) === null) {
       return error(`failed to resolve skills root for runtime '${runtime}' (gsd_run query skills-root ${runtime} --raw)`, ERROR_REASON.INVALID_ARGUMENT);
     }
+  }
+  const source = getGlobalSkillsBase(from) as string;
+  if (!isDirectory(source)) {
+    process.stderr.write([
+      `error: source skills root not found: ${source}`,
+      `       Is GSD installed globally for the '${from}' runtime?`,
+      '       Run: npx -y @opengsd/gsd-core@latest --global --<runtime>',
+      '',
+    ].join('\n'));
+    process.exitCode = 1;
+    return;
   }
   const message = 'All destinations are up to date. No changes needed.';
   output({ from, to, message }, true, message);
