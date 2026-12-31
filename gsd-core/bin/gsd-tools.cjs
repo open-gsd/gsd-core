@@ -1686,6 +1686,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         const stored = require('./lib/run-context.cjs').setRunValue(ctx, id, key, value);
         return stored.ok ? null : { ok: false, reason: stored.message, code: stored.reason };
       },
+      stored(key) {
+        const now = require('./lib/run-context.cjs').readRun(ctx, id);
+        return now.ok ? now.value.record.steps[key] : undefined;
+      },
     };
   }
 

@@ -42,13 +42,12 @@ import {
   ensureQuickTasksSection,
   parseMarkdownTable,
   matchTableSchema,
+  shownQuickTasksSections,
 } from './markdown-table.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import coreUtils = require('./core-utils.cjs');
 const { generateSlugInternal } = coreUtils;
 import type { Result } from './write-set.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
 import {
   checkoutRepository, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
@@ -86,7 +85,9 @@ const WORKSTREAM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 interface BatchFailure {
   ok: false;
   reason: string;
-  code?: 'invalid_batch_modes' | 'batch_corrupt' | 'batch_modes_conflict' | 'batch_scope_conflict' | 'batch_not_found';
+  code?: 'invalid_batch_modes' | 'batch_corrupt' | 'batch_modes_conflict' | 'batch_scope_conflict' | 'batch_not_found' | 'batch_exists';
+  /** The id of the batch that is there already (`batch_exists`). */
+  batchId?: string;
   field?: string;
   modes?: string[];
   places?: string[];
@@ -603,6 +604,20 @@ function batchManifestPath(ctx: ProjectContext, batchId: string): string {
   return path.join(planningDir(ctx), 'quick-batches', batchId, 'BATCH.json');
 }
 
+/** The first folder on the way from the planning folder of the project down to `folder` that is a link, or null. */
+function linkBelowPlanning(ctx: ProjectContext, folder: string): string | null {
+  let at = ctx.planningRoot;
+  for (const part of path.relative(ctx.planningRoot, folder).split(path.sep)) {
+    at = path.join(at, part);
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return at;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 /**
  * Create a new quick-batch: validates the dependency DAG, allocates N+1
  * collision-free quick ids (one for the batch itself, one per item) and
@@ -618,8 +633,11 @@ function createBatch(
     clock?: Clock;
     batchOptions?: Record<string, unknown>;
     baseRevision?: string;
-    /** The id of an earlier call of the same run that wrote no batch (#7888). */
-    batchId?: string;
+    /**
+     * The id that the run of the call holds, read inside the planning lock: a batch that is there under it is never
+     * replaced, and a run that wrote none yet writes it under that id (#7888).
+     */
+    reserved?: () => string | undefined;
     /** Called with the id before the batch is written; a failure it returns stops the write (#7888). */
     beforeWrite?: (batchId: string) => BatchFailure | null;
   } = {},
@@ -646,8 +664,17 @@ function createBatch(
       collectExistingBatchQuickIds(ctx, used);
 
       const { dateStr, startBlock } = dateAndStartBlock(new Date(clock.now()));
-      const reserved = options.batchId;
-      if (reserved !== undefined) used.add(reserved);
+      const reserved = options.reserved?.();
+      if (reserved !== undefined) {
+        // A run record is not trusted input, and the id names a folder.
+        if (!QUICK_ID_RE.test(reserved)) {
+          return { ok: false, reason: `the run holds a batch id that is not a quick id: ${shownValue(reserved)}` };
+        }
+        if (fs.existsSync(batchManifestPath(ctx, reserved))) {
+          return { ok: false, code: 'batch_exists', batchId: reserved, reason: `batch ${reserved} is there already` } as BatchFailure;
+        }
+        used.add(reserved);
+      }
       const allocated = allocateIdsGivenUsed(dateStr, startBlock, itemsInput.length + (reserved === undefined ? 1 : 0), used);
       const batchId = reserved ?? allocated[0];
       const quickIds = allocated.slice(reserved === undefined ? 1 : 0);
@@ -695,6 +722,8 @@ function createBatch(
       };
 
       const manifestPath = batchManifestPath(ctx, batchId);
+      const linked = linkBelowPlanning(ctx, path.dirname(manifestPath));
+      if (linked !== null) return { ok: false, reason: `${linked} is a link, so no batch is written through it` };
       const text = serializeManifest(manifest);
       if (!text.ok) return text;
       const stopped = options.beforeWrite?.(batchId) ?? null;
@@ -1004,20 +1033,15 @@ function loadBatchHere(ctx: ProjectContext, batchId: string): { ok: true; value:
 
 // ─── Exactly-once STATE.md completion ───────────────────────────────────────────
 
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * Idempotency check backing exactly-once STATE completion: does a "Quick
  * Tasks Completed" table row already carry this `quickId` in its `#` column?
- * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
- * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
- * can never silently diverge on what counts as "the" Quick Tasks table.
+ * It reads the sections that the writers of the rows take.
  */
 function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
+  for (const section of shownQuickTasksSections(stateContent)) {
+    const parsed = parseMarkdownTable(section.shown);
     if (!parsed.ok) continue;
     const match = matchTableSchema(parsed.value.columns);
     if (!match || match.id !== 'QuickTasks') continue;

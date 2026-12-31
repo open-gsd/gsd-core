@@ -15,9 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isFlagToken } from './command-arg-projection.cjs';
 import { specFor } from './cli-surface.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, matchTableSchema } from './markdown-table.cjs';
+import { parseMarkdownTable, matchTableSchema, shownQuickTasksSections } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -116,13 +114,6 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
   return null;
 }
 
-// A copy of src/quick-batch.cts's heading rule: that module is frozen for a
-// branch that also edits the quick command and workflow (row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs), so the lookup cannot move
-// there in this change. A parity property in tests/quick-resume.test.cjs fails
-// if this copy and hasQuickTaskRow disagree on any generated STATE.md.
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * `hasQuickTaskRow` (src/quick-batch.cts) for one task directory: the same
  * section and table resolution, and the row must also name `dirName` in its
@@ -134,9 +125,8 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  */
 function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
+  for (const section of shownQuickTasksSections(stateContent)) {
+    const parsed = parseMarkdownTable(section.shown);
     if (!parsed.ok) continue;
     const schema = matchTableSchema(parsed.value.columns);
     if (!schema || schema.id !== 'QuickTasks') continue;

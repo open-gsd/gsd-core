@@ -89,6 +89,8 @@ interface RunInput {
   store(key: string, value: string): void;
   /** As `store`, but a value that cannot be stored is the returned failure and ends nothing (#7888). */
   tryStore(key: string, value: string): { ok: false; reason: string; code: string } | null;
+  /** The step value as the record holds it now, which another call of the run can have written (#7888). */
+  stored?(key: string): string | undefined;
 }
 
 interface Failed {
@@ -97,11 +99,14 @@ interface Failed {
   field?: string;
   modes?: string[];
   places?: string[];
+  batchId?: string;
 }
 
 interface LoadedManifest {
+  options?: { modes?: string[] };
   items: Array<{
     quick_id: string;
+    description?: string;
     dispatched_worktree: string | null;
     dispatched_branch: string | null;
     dispatched_base: string | null;
@@ -199,6 +204,11 @@ function mergeManifest(
   const file = runFile === undefined
     ? nodePath.join(nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'gsd-qb-merge.')), 'manifest.json')
     : runFile.replace(/\.json$/, '-merge.json');
+  if (runFile !== undefined) {
+    // Made private while it is empty: the replace below keeps the mode of the file that it replaces.
+    platformWriteSync(file, '');
+    nodeFs.chmodSync(file, 0o600);
+  }
   platformWriteSync(file, `${JSON.stringify({ worktrees })}\n`);
   return { manifest_path: file, missing };
 }
@@ -256,6 +266,24 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
     return qb.resumeBatch(ctx, batchId, base !== undefined ? { currentBaseRevision: base } : {});
   }
 
+  /** The batch that another call wrote under the id of the run, when it is the batch of these tasks and modes. */
+  function answerWritten(current: RunInput, batchId: string, asked: { descriptions: string[]; modes: readonly string[] }): void {
+    const again = resume(batchId, presentHead() ?? '') as Failed & { ok: boolean; value?: { manifest: LoadedManifest } };
+    if (!again.ok || !again.value) {
+      emit(again);
+      return;
+    }
+    const { manifest } = again.value;
+    const same = JSON.stringify([manifest.items.map((item) => item.description), manifest.options?.modes ?? []])
+      === JSON.stringify([asked.descriptions, asked.modes]);
+    if (!same) {
+      error(`batch ${batchId} is there with other tasks or modes than those of this run; nothing was written`, ERROR_REASON.USAGE);
+      return;
+    }
+    current.tryStore('batch_written', 'yes');
+    output({ batch_id: batchId, batchId, manifest }, raw);
+  }
+
   /** `quick-batch create --run`: the tasks and modes of the run. A second call gives the batch of the first. */
   function createFromRun(current: RunInput): void {
     // The run holds the id before the batch is written. `batch_written` then says that the batch was there, so a
@@ -280,12 +308,17 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
       return;
     }
     const modes = quickBatch.QUICK_BATCH_MODES.filter((mode) => current.values[mode] === true);
-    const created = qb.createBatch(ctx, (parsed.value ?? []).map((it) => ({ description: it.description })), {
+    const descriptions = (parsed.value ?? []).map((it) => it.description);
+    const created = qb.createBatch(ctx, descriptions.map((description) => ({ description })), {
       baseRevision: presentHead(),
       batchOptions: { modes },
-      batchId: made,
+      reserved: () => current.stored?.('batch_id') ?? made,
       beforeWrite: (batchId: string) => current.tryStore('batch_id', batchId),
     }) as Failed & { ok: boolean; value?: { batchId: string } };
+    if (created.code === 'batch_exists' && created.batchId !== undefined) {
+      answerWritten(current, created.batchId, { descriptions, modes });
+      return;
+    }
     if (!created.ok || !created.value) {
       refuse(error, created);
       return;

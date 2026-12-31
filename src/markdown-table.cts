@@ -772,25 +772,26 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
  */
 function selectQuickTasksSection(stateContent: string): Section | null {
   const candidates = shownQuickTasksSections(stateContent);
-  if (candidates.length === 0) return null;
-
-  const boundedOf = (cand: Section): Section | null =>
-    collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset);
-
-  const firstBounded = boundedOf(candidates[0]);
-  for (const cand of candidates) {
-    const bounded = boundedOf(cand);
-    if (!bounded) continue;
-    const parsed = parseMarkdownTable(shownText(bounded.body));
-    if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
-  }
-  return firstBounded;
+  const usable = candidates.find((section) => {
+    const parsed = parseMarkdownTable(section.shown);
+    return parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks';
+  });
+  return usable ?? candidates[0] ?? null;
 }
 
-/** The Quick Tasks sections whose heading is outside a comment and a code fence (#7888). */
-function shownQuickTasksSections(stateContent: string): Section[] {
+/**
+ * The Quick Tasks sections of `stateContent`, as every reader and writer of their rows takes them (#7888): only one
+ * whose heading is outside a comment and a code fence, bounded at the next heading of its level, and with `shown`, its
+ * body without the hidden lines.
+ */
+export function shownQuickTasksSections(stateContent: string): Array<Section & { shown: string }> {
   const hidden = hiddenLineStarts(stateContent);
-  return collectSections(stateContent, isQuickTasksHeading).filter((section) => !hidden.has(section.heading.offset));
+  return collectSections(stateContent, isQuickTasksHeading)
+    .filter((section) => !hidden.has(section.heading.offset))
+    .flatMap((section) => {
+      const bounded = collectSection(stateContent, (h: HeadingToken) => h.offset === section.heading.offset);
+      return bounded ? [{ ...bounded, shown: shownText(bounded.body) }] : [];
+    });
 }
 
 /** `body` with each line inside a comment or a code fence emptied, so line numbers stay those of `body`. */

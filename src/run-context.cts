@@ -962,10 +962,14 @@ function newRunFolder(ctx: ProjectContext, grammar: Grammar, ws: string | null, 
   return good({ dir: path.join(planning, 'runs'), ws });
 }
 
+/** The file that `quick-batch merge-manifest` writes beside the record of a run. It goes when the record goes. */
+const mergeFileOf = (record: string): string => record.replace(/\.json$/, '-merge.json');
+
 function removeOldRuns(folder: RunsFolder, now: number): void {
   for (const { record, file } of usableRuns([folder])) {
     if (now - Date.parse(record.changed) <= RETENTION_MS) continue;
     try {
+      platformRemoveSync(mergeFileOf(file), { force: true });
       platformRemoveSync(file, {});
     } catch { /* another process removed it */ }
   }
@@ -1124,6 +1128,7 @@ function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: t
   const loaded = readRun(ctx, id);
   if (!loaded.ok) return loaded;
   try {
+    platformRemoveSync(mergeFileOf(loaded.value.file), { force: true });
     platformRemoveSync(loaded.value.file, {});
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(loaded.value.file, messageOf(error));
