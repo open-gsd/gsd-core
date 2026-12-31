@@ -31,9 +31,6 @@ const PRODUCER_SITES = Object.freeze([
   'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
   'gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md',
   'gsd-core/workflows/execute-plan.md',
-  'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md',
-  'gsd-core/workflows/quick.md',
-  'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
 ]);
 
 const MARKDOWN_ROOTS = ['gsd-core/workflows', 'gsd-core/references'];
