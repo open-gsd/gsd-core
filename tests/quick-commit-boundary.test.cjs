@@ -298,3 +298,15 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
     });
   });
 }
+
+// The Glob tool returns files, so a pattern that ends with a folder finds no task.
+describe('#7888: quick list searches for the files of the tasks', () => {
+  const command = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'quick.md'), 'utf8');
+  const list = command.slice(command.indexOf('## LIST subcommand'), command.indexOf('## STATUS subcommand'));
+
+  test('one search for the files, and the prefixed artifact names before the bare ones', () => {
+    assert.ok(list.includes('{planning_root}/quick/*/*`'), 'the pattern must match files');
+    assert.ok(!list.includes('{planning_root}/quick/*/`'), 'a folder pattern matches nothing');
+    for (const name of ['-PLAN.md', '-SUMMARY.md']) assert.ok(list.includes(name), `${name} is not looked for`);
+  });
+});
