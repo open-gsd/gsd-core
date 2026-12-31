@@ -22,7 +22,7 @@ Not sure where to start? `/gsd:next` reads your project state and routes you to 
 **`/gsd:next`**
 The state-aware front door. Detects your current situation and presents a short menu of the right next actions.
 
-- Reads `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`), git state, and verification signals via `gsd-tools smart-entry`
+- Reads `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`), git state, and verification signals via `gsd_run smart-entry`
 - Classifies your situation (no-project, paused, blocked, planning, executing, needs-verify, idle, complete, …)
 - Shows a situation-appropriate menu with one recommended action, then dispatches
 - Launcher/router only — it never does the work itself; falls back to `/gsd:progress` if detection is unavailable

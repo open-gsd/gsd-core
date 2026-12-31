@@ -552,8 +552,6 @@ Orchestrator provides:
 
 Read the two project settings with `config-get`; the config file holds API keys.
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
 : "${GSD_WS?}"
@@ -712,7 +710,7 @@ When files are written and returning to orchestrator:
 
 ### Files Ready for Review
 
-User can review actual files in the editor or via SDK queries (e.g. `gsd-tools query roadmap.analyze` and `gsd-tools query state.load`) instead of ad-hoc shell `cat`.
+User can review actual files in the editor or via SDK queries (e.g. `gsd_run query roadmap.analyze` and `gsd_run query state.load`) instead of ad-hoc shell `cat`.
 
 {If gaps found during creation:}
 

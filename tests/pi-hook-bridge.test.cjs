@@ -27,7 +27,8 @@ const ext = require('../pi/gsd.cjs');
 const {
   mapPiToolInput, interpretHookResult, createHookBridge, PI_TOOL_NAME_MAP, PI_HOOK_DISPOSITIONS,
   PI_PRE_TOOL_HOOKS, PI_POST_TOOL_HOOKS, PI_ADVISORY_QUEUE_MAX, PI_ADVISORY_MAX_CHARS, PI_FIELD_MAX_CHARS,
-  sanitizeAdvisory, resolvePiPath, resolveWinExe, hookSpawnFailure,
+  sanitizeAdvisory, resolvePiPath, resolveWinExe, resolveHookProgram,
+  runHook: runPiHook,
 } = ext._internals;
 
 const ok = (stdout = '', exitCode = 0) => ({ stdout, exitCode, timedOut: false });
@@ -298,29 +299,24 @@ describe('#5560 review hardening', () => {
     assert.equal(calls.length, 0);
   });
 
-  test('a hook whose output overflowed its buffer is refused, not allowed; other spawn errors fail open once', () => {
-    const overflow = hookSpawnFailure({ error: Object.assign(new Error('x'), { code: 'ENOBUFS' }), status: null }, 'gsd-x.js');
-    assert.equal(overflow.exitCode, 2);
-    assert.equal(interpretHookResult(overflow).block, true);
-    assert.equal(hookSpawnFailure({ status: 0 }, 'gsd-x.js'), null);
-    assert.equal(hookSpawnFailure({ error: Object.assign(new Error('t'), { code: 'ETIMEDOUT' }) }, 'gsd-x.js'), null);
-    const lines = [];
-    const orig = console.error; console.error = (m) => lines.push(m);
-    try {
-      const a = hookSpawnFailure({ error: Object.assign(new Error('no node'), { code: 'ENOENT' }) }, 'gsd-warn-once.js');
-      hookSpawnFailure({ error: Object.assign(new Error('no node'), { code: 'ENOENT' }) }, 'gsd-warn-once.js');
-      assert.equal(a.exitCode, 0);
-    } finally { console.error = orig; }
-    assert.equal(lines.filter((l) => /gsd-warn-once\.js/.test(l)).length, 1);
+  test('#7966 a status of 2 beside the time limit still blocks, with the reason of the hook', () => {
+    for (const [file, tool, input] of [['gsd-prompt-guard.js', 'write', { path: '/f', content: '' }], ['gsd-secret-read-guard.js', 'read', { path: '/f' }]]) {
+      const { bridge } = bridgeWith({ [file]: { stdout: '{"reason":"denied by the hook"}', exitCode: 2, timedOut: true } });
+      assert.deepEqual(bridge.onToolCall(callEvent(tool, input), CTX), { block: true, reason: 'denied by the hook' });
+      const printed = bridgeWith({ [file]: { stdout: '{"decision":"block","reason":"printed"}', exitCode: 0, timedOut: true } });
+      assert.deepEqual(printed.bridge.onToolCall(callEvent(tool, input), CTX), { block: true, reason: 'printed' });
+    }
   });
 
   test('a real hook with output beyond the buffer is blocked end to end', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-pi-big-'));
     try {
-      const bridge = createHookBridge();
-      const huge = `${'x/../'.repeat(400000)}.env`; // the secret guard echoes the offending path
-      const out = bridge.onToolCall(callEvent('read', { path: huge }), { cwd: dir });
+      // The secret guard prints the offending path two times, so a path of half the buffer is too much output.
+      const huge = `${'x/../'.repeat(Math.ceil(ext._internals.HOOK_MAX_BUFFER / 10))}.env`;
+      const raw = runPiHook('gsd-secret-read-guard.js', { hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Read', tool_input: { file_path: huge } }, { cwd: dir });
+      const out = interpretHookResult(raw);
       assert.equal(out && out.block, true, 'a payload sized to overflow the hook output must not read as an allow');
+      assert.match(out.reason, /more output than GSD will read/);
     } finally { cleanup(dir); }
   });
 
@@ -354,12 +350,6 @@ describe('#5560 review hardening', () => {
     assert.equal(bridge.onToolCall(callEvent('read', { path: '/f' }), CTX).reason, 'bad name');
   });
 
-  for (const [label, n, len] of [['limit-1', PI_FIELD_MAX_CHARS - 1, PI_FIELD_MAX_CHARS - 1], ['limit', PI_FIELD_MAX_CHARS, PI_FIELD_MAX_CHARS], ['limit+1', PI_FIELD_MAX_CHARS + 1, PI_FIELD_MAX_CHARS]]) {
-    test(`a forwarded write body of ${label} around the field cap is cut to the cap`, () => {
-      assert.equal(mapPiToolInput('write', { path: '/f', content: 'z'.repeat(n) }).content.length, len);
-    });
-  }
-
   test('paths reach the hooks the way Claude sends them: absolute, with ~ and a leading @ resolved', () => {
     assert.equal(resolvePiPath('/a/b', '/proj'), path.resolve('/a/b'));
     assert.equal(resolvePiPath('rel/f.txt', '/proj'), path.resolve('/proj', 'rel/f.txt'));
@@ -390,6 +380,280 @@ describe('#5560 review hardening', () => {
       assert.equal(first.message.customType, 'gsd-session-state');
       assert.equal(await handlers.before_agent_start({}, { cwd: dir }), undefined, 'only once');
     } finally { cleanup(dir); }
+  });
+});
+
+/** `[Pi tool, field named in the reason, input with a value of the field, key in tool_input]` */
+const PI_FORWARDED_FIELDS = [
+  ['read', 'path', (v) => ({ path: v }), 'file_path'],
+  ['write', 'path', (v) => ({ path: v, content: 'c' }), 'file_path'],
+  ['edit', 'path', (v) => ({ path: v, edits: [] }), 'file_path'],
+  ['grep', 'path', (v) => ({ path: v, pattern: 'p' }), 'file_path'],
+  ['find', 'path', (v) => ({ path: v, pattern: '*' }), 'file_path'],
+  ['write', 'content', (v) => ({ path: '/f', content: v }), 'content'],
+  ['bash', 'command', (v) => ({ command: v }), 'command'],
+  ['powershell', 'command', (v) => ({ command: v }), 'command'],
+  ['grep', 'pattern', (v) => ({ pattern: v }), 'pattern'],
+  ['find', 'pattern', (v) => ({ pattern: v }), 'glob'],
+  ['grep', 'glob', (v) => ({ pattern: 'p', glob: v }), 'glob'],
+  ['edit', 'edits[].oldText', (v) => ({ path: '/f', edits: [{ oldText: v, newText: 'n' }] }), 'old_string'],
+  ['edit', 'edits[].newText', (v) => ({ path: '/f', edits: [{ oldText: 'o', newText: v }] }), 'new_string'],
+];
+const SIZES = [['limit-1', PI_FIELD_MAX_CHARS - 1, false], ['limit', PI_FIELD_MAX_CHARS, false], ['limit+1', PI_FIELD_MAX_CHARS + 1, true]];
+const textOf = (field, n) => (field === 'path' ? `/${'a'.repeat(n - 1)}` : 'z'.repeat(n));
+
+function assertRefused(out, tool, field) {
+  assert.equal(out && out.block, true);
+  assert.ok(out.reason.includes(`Pi ${tool} `), out.reason);
+  assert.ok(out.reason.includes(field), out.reason);
+  assert.ok(out.reason.includes(`${PI_FIELD_MAX_CHARS} characters`), out.reason);
+  assert.match(out.reason, /[Ss]plit/);
+}
+
+describe('#7966 the bridge refuses a field that is longer than the limit', () => {
+  test('a bash command of limit+1 characters does not start and no hook runs', () => {
+    const { bridge, calls } = bridgeWith();
+    const out = bridge.onToolCall(callEvent('bash', { command: 'z'.repeat(PI_FIELD_MAX_CHARS + 1) }), CTX);
+    assertRefused(out, 'bash', 'command');
+    assert.equal(calls.length, 0);
+  });
+
+  for (const [tool, field, inputOf, key] of PI_FORWARDED_FIELDS) {
+    for (const [label, n, refused] of SIZES) {
+      test(`${tool} ${field} of ${label} characters ${refused ? 'is refused' : 'reaches the hooks complete'}`, () => {
+        const { bridge, calls } = bridgeWith();
+        const value = textOf(field, n);
+        const out = bridge.onToolCall(callEvent(tool, inputOf(value)), CTX);
+        if (refused) {
+          assertRefused(out, tool, field);
+          assert.equal(calls.length, 0);
+          return;
+        }
+        assert.equal(out, undefined);
+        const want = field === 'path' ? path.resolve(CTX.cwd, value) : value;
+        assert.equal(mapPiToolInput(tool, inputOf(value), CTX.cwd)[key], want);
+        // `find` has no hook before the call
+        if (tool !== 'find') assert.equal(calls[0].payload.tool_input[key], want);
+      });
+    }
+  }
+
+  for (const [field, key] of [['oldText', 'old_string'], ['newText', 'new_string']]) {
+    for (const [label, n, refused] of SIZES) {
+      test(`edit: joined ${field} of ${label} characters ${refused ? 'is refused' : 'reaches the hooks complete'}`, () => {
+        const { bridge, calls } = bridgeWith();
+        const first = 'a'.repeat(Math.floor(n / 2));
+        const second = 'b'.repeat(n - first.length - 1); // one line break joins the two parts
+        const out = bridge.onToolCall(callEvent('edit', { path: '/f', edits: [{ [field]: first }, { [field]: second }] }), CTX);
+        if (refused) {
+          assertRefused(out, 'edit', `edits[].${field}`);
+          assert.equal(calls.length, 0);
+          return;
+        }
+        assert.equal(out, undefined);
+        assert.equal(calls[0].payload.tool_input[key], `${first}\n${second}`);
+      });
+    }
+  }
+
+  test('property: an edit is refused exactly when a joined text is longer than the limit', () => {
+    const L = PI_FIELD_MAX_CHARS;
+    const lengths = [0, 1, Math.floor(L / 3), Math.floor(L / 2) - 1, Math.floor(L / 2), L - 1, L];
+    const texts = new Map(lengths.map((n) => [n, 'q'.repeat(n)]));
+    const part = fc.option(fc.constantFrom(...lengths), { nil: undefined });
+    fc.assert(fc.property(fc.array(fc.record({ o: part, n: part }), { maxLength: 4 }), (spec) => {
+      const edits = spec.map((e) => ({ oldText: texts.get(e.o), newText: texts.get(e.n) }));
+      const joined = (key) => {
+        const parts = edits.map((e) => e[key]).filter((v) => v !== undefined);
+        return parts.length > 0 ? parts.join('\n') : undefined;
+      };
+      const want = { old_string: joined('oldText'), new_string: joined('newText') };
+      const tooLong = Object.values(want).some((v) => v !== undefined && v.length > L);
+      const { bridge, calls } = bridgeWith();
+      const out = bridge.onToolCall(callEvent('edit', { path: '/f', edits }), CTX);
+      assert.equal(!!(out && out.block), tooLong);
+      if (tooLong) return assert.equal(calls.length, 0);
+      assert.equal(calls[0].payload.tool_input.old_string, want.old_string);
+      assert.equal(calls[0].payload.tool_input.new_string, want.new_string);
+    }), { seed: 7966, numRuns: 40 });
+  });
+
+  test('several fields that are each at the limit start the call', () => {
+    const full = 'z'.repeat(PI_FIELD_MAX_CHARS);
+    const { bridge, calls } = bridgeWith();
+    assert.equal(bridge.onToolCall(callEvent('grep', { path: textOf('path', PI_FIELD_MAX_CHARS), pattern: full, glob: full }), CTX), undefined);
+    assert.equal(bridge.onToolCall(callEvent('edit', { path: '/f', edits: [{ oldText: full, newText: full }] }), CTX), undefined);
+    assert.ok(calls.length > 0);
+  });
+
+  test('a field that is not forwarded has no limit: non-string values and tools with no hook', () => {
+    const long = 'z'.repeat(PI_FIELD_MAX_CHARS + 1);
+    const { bridge } = bridgeWith();
+    assert.equal(bridge.onToolCall(callEvent('write', { path: '/f', content: [long] }), CTX), undefined);
+    assert.equal(bridge.onToolCall(callEvent('read', { path: '/f', content: long, command: long }), CTX), undefined);
+    for (const tool of ['ls', 'gsd_dispatch']) assert.equal(bridge.onToolCall(callEvent(tool, { path: long, command: long }), CTX), undefined);
+  });
+
+  test('a refused call drops the advisories that are queued for its id', () => {
+    const { bridge } = bridgeWith({ 'gsd-read-guard.js': advisory('a') });
+    bridge.onToolCall(callEvent('write', { path: '/f', content: '' }, 'o1'), CTX);
+    assert.equal(bridge.pending.has('o1'), true);
+    assert.equal(bridge.onToolCall(callEvent('write', { path: '/f', content: 'z'.repeat(PI_FIELD_MAX_CHARS + 1) }, 'o1'), CTX).block, true);
+    assert.equal(bridge.pending.has('o1'), false);
+  });
+
+  test('an input that the check cannot read is refused, and no error leaves the handler', () => {
+    const { bridge, calls } = bridgeWith();
+    const input = { get command() { throw new Error('unreadable'); } };
+    const out = bridge.onToolCall(callEvent('bash', input), CTX);
+    assert.equal(out && out.block, true);
+    assert.ok(out.reason.includes('Pi bash '), out.reason);
+    assert.equal(calls.length, 0);
+  });
+
+  test('tool_result refuses nothing: the hook gets an input above the limit complete', () => {
+    const { bridge, calls } = bridgeWith({}, { hooks: { community: true } });
+    const long = 'z'.repeat(PI_FIELD_MAX_CHARS + 1);
+    assert.equal(bridge.onToolResult(resultEvent('write', { path: '/f', content: long }), CTX), undefined);
+    assert.equal(calls[0].payload.tool_input.content, long);
+  });
+});
+
+/** Set platform, environment values (undefined removes one) and console.error for one test. */
+function inject(t, platform, env) {
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  const set = (values) => {
+    for (const [k, v] of Object.entries(values)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  const lines = [];
+  const realError = console.error;
+  t.after(() => {
+    Object.defineProperty(process, 'platform', realPlatform);
+    set(saved);
+    console.error = realError;
+  });
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
+  set(env);
+  console.error = (...args) => { lines.push(args.join(' ')); };
+  return lines;
+}
+
+describe('#7966 on Windows a hook starts only by a full program path', () => {
+  const onPath = new Set(['C:\\node\\node.exe', 'D:\\Git\\bin\\bash.exe', '\\\\srv\\bin\\node.exe', 'rel\\node.exe']);
+  const exists = (f) => onPath.has(f);
+  const env = { Path: '\\\\srv\\bin;rel;.;C:\\node;D:\\Git\\bin' };
+  const win = (value, e = env) => resolveHookProgram(value, e, 'win32', exists);
+
+  test('a name is taken from a drive-letter PATH entry, and .exe is not added twice', () => {
+    assert.equal(win('node'), 'C:\\node\\node.exe');
+    assert.equal(win('node.exe'), 'C:\\node\\node.exe');
+    assert.equal(win('bash.EXE'), 'D:\\Git\\bin\\bash.exe');
+  });
+
+  test('a PATH entry in quotation marks is one entry, and the marks are not part of the folder', () => {
+    const present = new Set(['C:\\Program Files\\nodejs\\node.exe', 'C:\\a;b\\node.exe', 'rel\\node.exe', 'C:\\node\\node.exe']);
+    const find = (Path) => resolveWinExe('node', { Path }, 'win32', (f) => present.has(f));
+    assert.equal(find('"C:\\Program Files\\nodejs"'), 'C:\\Program Files\\nodejs\\node.exe');
+    assert.equal(find('rel;"C:\\a;b";C:\\node'), 'C:\\a;b\\node.exe');
+    assert.equal(find('"rel"'), null);
+    assert.equal(find('"C:\\node'), null);
+    assert.equal(find('"C:\\open;C:\\node'), 'C:\\node\\node.exe');
+  });
+
+  test('a name with no program on PATH gives null', () => {
+    assert.equal(win('node', {}), null);
+    assert.equal(win('bun'), null);
+  });
+
+  test('a full drive path or a UNC path is used as given', () => {
+    for (const p of ['C:\\tools\\node.exe', 'c:/tools/node.exe', '\\\\srv\\share\\node.exe', '//srv/share/node.exe']) {
+      assert.equal(win(p, {}), p);
+    }
+  });
+
+  test('a path that is not full gives null', () => {
+    for (const p of ['\\x\\node.exe', '/x/node.exe', 'C:node.exe', '.\\node.exe', './node', 'sub\\node.exe', 'sub/node']) {
+      assert.equal(win(p), null, p);
+    }
+  });
+
+  test('on Linux and macOS a value is used as given', () => {
+    for (const platform of ['linux', 'darwin']) {
+      for (const value of ['node', 'bash', 'node.exe', './node', 'sub/node', '/usr/bin/node']) {
+        assert.equal(resolveHookProgram(value, {}, platform, () => false), value);
+      }
+    }
+  });
+
+  test('with no node on PATH the guard does not start, is reported once, and the call continues', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-pi-noprog-'));
+    t.after(() => cleanup(dir));
+    const lines = inject(t, 'win32', { PATH: '', Path: undefined, GSD_HOOK_RUNTIME: 'node' });
+    const bridge = createHookBridge();
+    for (const id of ['n1', 'n2']) {
+      assert.equal(bridge.onToolCall(callEvent('read', { path: path.join(dir, '.env') }, id), { cwd: dir }), undefined);
+    }
+    const reports = lines.filter((l) => l.includes('gsd-secret-read-guard.js'));
+    assert.equal(reports.length, 1, lines.join('\n'));
+    assert.match(reports[0], /no full program path was found/);
+  });
+
+  /** A fresh copy of the extension whose spawnSync answers `result`. */
+  function extensionWithSpawn(t, result) {
+    const cp = require('node:child_process');
+    const real = cp.spawnSync;
+    const file = require.resolve('../pi/gsd.cjs');
+    const cached = require.cache[file];
+    t.after(() => { require.cache[file] = cached; });
+    try {
+      cp.spawnSync = () => result;
+      delete require.cache[file];
+      const extension = require(file);
+      return { ...extension._internals, extension };
+    } finally { cp.spawnSync = real; }
+  }
+
+  test('#7966 a hook outside tool_call that reaches the time limit is reported one time', async (t) => {
+    const { extension } = extensionWithSpawn(t, { error: Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }), pid: 42, status: null, signal: 'SIGTERM', stdout: '' });
+    const handlers = {};
+    extension({ registerCommand() {}, registerTool() {}, on(n, fn) { handlers[n] = fn; } }, { engineRoot: REPO });
+    const lines = inject(t, process.platform, {});
+    for (let i = 0; i < 2; i += 1) await handlers.session_before_compact({}, { cwd: REPO });
+    assert.deepEqual(lines, ['[gsd-core] hook gsd-context-monitor.js did not finish (the time limit), so its check is not complete.']);
+  });
+
+  test('#7966 a time limit in tool_call is shown to the model and has no second report', (t) => {
+    const internals = extensionWithSpawn(t, { error: Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }), pid: 42, status: null, signal: 'SIGTERM', stdout: '' });
+    const bridge = internals.createHookBridge({ runHook: internals.runHook, runShellHook: internals.runShellHook, readConfig: () => ({}) });
+    const lines = inject(t, process.platform, {});
+    assert.match(bridge.onToolCall(callEvent('read', { path: '/f' }), CTX).reason, /gsd-secret-read-guard\.js timed out/);
+    assert.deepEqual(lines.filter((l) => l.includes('did not finish')), []);
+  });
+
+  for (const [runner, hook, remedy] of [
+    ['runHook', 'gsd-prompt-guard.js', 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.'],
+    ['runShellHook', 'gsd-phase-boundary.sh', 'Install bash or set GSD_HOOK_SHELL to a full path.'],
+  ]) {
+    test(`${runner}: the report for a missing program names the remedy`, (t) => {
+      const internals = extensionWithSpawn(t, { error: Object.assign(new Error('none'), { code: 'ENOENT' }), status: null, signal: null });
+      const lines = inject(t, process.platform, {});
+      internals[runner](hook, {});
+      assert.equal(lines.length, 1, lines.join('\n'));
+      assert.ok(lines[0].includes(`cannot run hook ${hook}`) && lines[0].endsWith(remedy), lines[0]);
+    });
+  }
+
+  test('a shell hook with a relative GSD_HOOK_SHELL does not start and is reported once', (t) => {
+    const lines = inject(t, 'win32', { GSD_HOOK_SHELL: 'sub\\bash.exe' });
+    for (let i = 0; i < 2; i += 1) {
+      assert.deepEqual(ext._internals.runShellHook('gsd-validate-commit.sh', {}), { stdout: '', exitCode: 0, timedOut: false });
+    }
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0], /gsd-validate-commit\.sh.*no full program path was found/);
   });
 });
 

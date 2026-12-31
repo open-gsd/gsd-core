@@ -60,6 +60,7 @@ import {
   powerShellRunnerArg,
   NODE_CHAIN_HEAD,
   NODE_CHAIN_TAIL,
+  withCurrentNodeChain,
   PS_RUNNER_HEAD,
   PS_RUNNER_MIDDLE,
   PS_RUNNER_TAIL,
@@ -626,34 +627,32 @@ function resolveNodeRunner(opts?: NodeNormOpts): string | null {
  * This token is a POSIX `sh` command substitution that resolves node at
  * hook-fire time, trying IN ORDER:
  *
- *   1. the baked installer path (absolute — keeps the #2979/#3002/#3017/#3022
+ *   1. the baked installer path (keeps the #2979/#3002/#3017/#3022
  *      minimal-PATH guarantee: where the baked path exists it still wins,
  *      under any PATH, GUI launch included);
- *   2. `command -v node` (quoted — one word even with spaces in the result);
- *   3. the well-known stable layouts (`/usr/local/bin/node`, `/usr/bin/node`).
+ *   2. the first `node` in an absolute PATH entry (PATH is walked only when the
+ *      baked path fails);
+ *   3. the mise and volta shims under `$HOME`, the Homebrew path,
+ *      `/usr/local/bin/node` and `/usr/bin/node`.
  *
- * The FIRST executable candidate wins; if none resolves the substitution
- * yields an empty word and the hook fails exactly as a stale absolute path
- * does today — no bare `node` token is ever emitted or depended on.
+ * The first candidate that is an absolute, executable regular file wins (a
+ * drive-letter path only when `./<path>` is not a file, so that on Linux and
+ * macOS it is never read below the start folder); if none resolves the
+ * substitution yields an empty word and the hook fails exactly as a stale
+ * absolute path does — no bare `node` token is ever emitted or depended on.
  *
  * One shape for every platform: emitted hook commands execute via POSIX `sh`
  * (Claude-on-win32 runs Git Bash per #166/#580; `hookCommandNeedsPowerShellCallOperator`
  * is an unused opt-in), and the baked path is posixNormalize'd before escaping
  * (escapePosixDoubleQuoted — the Shell Command Projection seam owns quoting).
- * The portable resolver script (hooks/gsd-node-runner.sh) resolves through a
- * SUPERSET of this candidate list — keep the two lists consistent.
+ * The portable resolver script (hooks/gsd-node-runner.sh) has the same rule; a
+ * test compares the two (#7974). The text of the chain is in gsd-hook-call.cts.
  */
 function buildNodeRunnerChainToken(opts?: NodeNormOpts): string | null {
   const execPath = (opts && opts.execPath) || (typeof process.execPath === 'string' ? process.execPath : '');
   if (!execPath) return null;
   const stablePath = shellCmdProjection.posixNormalize(normalizeNodePath(execPath, opts));
   const baked = escapePosixDoubleQuoted(stablePath);
-  // Absolute candidates only (leading / or a win32 drive letter): a relative
-  // `command -v node` hit (legal under a relative PATH entry) must never
-  // promote repo-cwd content into the runner slot. The gate uses parameter
-  // expansion + [ ] — deliberately NO `case` (its `)` terminates the command
-  // substitution under macOS's stock bash 3.2 /bin/sh, breaking the hook).
-  // \${…} below stays a literal shell parameter expansion, not TS interpolation.
   return `${NODE_CHAIN_HEAD}${baked}${NODE_CHAIN_TAIL}`;
 }
 
@@ -677,7 +676,7 @@ function buildBakedNodeToken(opts?: NodeNormOpts): string | null {
  * through it (`bash "<hooks>/gsd-node-runner.sh" "<baked-node>" "<script>.js"`)
  * so the SAME staged file works for every install: the install-time node path
  * travels as the resolver's first argument (tried first — the minimal-PATH
- * guarantee), ahead of `command -v node` and the well-known fallback list.
+ * guarantee), ahead of the absolute PATH entries and the fixed places.
  */
 const NODE_RUNNER_RESOLVER_HOOK = 'gsd-node-runner.sh';
 
@@ -1066,7 +1065,7 @@ function standsInFor(installDir: string | undefined, isGlobal: boolean, host: Ho
 }
 
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
-  if (!settings || !settings.hooks || !runnerToken) return false;
+  if (!settings || !runnerToken) return false;
   if (!opts) opts = {};
   const platform = opts.platform || process.platform;
   const usePowerShell = usesPowerShellHookShell({ platform, runtime: opts.runtime });
@@ -1076,7 +1075,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
   // chain when a PowerShell statusLine reaches a POSIX host (shared config root).
   const statusLine = (settings as { statusLine?: HookEntry }).statusLine;
   const statusLineGroups: HookGroup[] = statusLine && typeof statusLine.command === 'string'
-    && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command))
+    && (usePowerShell || POWERSHELL_STATUSLINE_COMMAND.test(statusLine.command) || withCurrentNodeChain(statusLine.command) !== null)
     ? [{ hooks: [statusLine] }]
     : [];
   const toPowerShell = (h: HookEntry, scriptPath: string): string | null => {
@@ -1105,7 +1104,7 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
     if (h.shell === 'powershell' && !usePowerShell) delete h.shell;
     changed = true;
   };
-  for (const entries of [...Object.values(settings.hooks), statusLineGroups]) {
+  for (const entries of [...Object.values(settings.hooks || {}), statusLineGroups]) {
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
@@ -1118,6 +1117,15 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         // #7539: a team's script, another install's and a path that cannot be resolved here keep their runner.
         if (opts.installDir && !isThisInstallsHook(h, opts.installDir, Boolean(opts.isGlobal))) continue;
         if (isGoneCall(h, opts.installDir, Boolean(opts.isGlobal))) continue;
+
+        // #7974: a chain of an older release gets the current one, its baked path and script as written. This takes
+        // every managed call, also those that no row of applySettingsJsonHooks writes (a local statusLine, the update
+        // banner). A conditional hook stays. The PowerShell path converts a chain below.
+        const rechained = usePowerShell || !runsEveryTime(h) ? null : withCurrentNodeChain(h.command);
+        if (rechained !== null) {
+          assign(h, rechained);
+          continue;
+        }
 
         if (!usePowerShell && platform !== 'win32') {
           // #5850: a PowerShell entry on a POSIX host (a config root shared with
@@ -2187,8 +2195,8 @@ function buildHookCommand(configDir: string, hookName: string, opts?: BuildHookC
   if (opts.portableHooks) {
     // Portable installs route through the staged resolver: the baked absolute
     // path travels as the resolver's FIRST argument (tried first, so the
-    // minimal-PATH guarantee holds), then `command -v node`, then the
-    // well-known list — one staged file, no per-install templating. The
+    // minimal-PATH guarantee holds), then the absolute PATH entries and the
+    // fixed places — one staged file, no per-install templating. The
     // token is shell-escaped like the chain (the host shell expands the
     // argument before bash sees argv), not merely JSON-quoted.
     const bakedToken = buildBakedNodeToken(opts);

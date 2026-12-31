@@ -36,7 +36,9 @@ const shellSeam = require('./shell-command-projection.cjs') as {
   execGit: (args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
   execNpm: (args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
   execTool: (program: string, args: string[], opts?: { cwd?: string; timeout?: number }) => SpawnResult;
+  platformWriteSync: (filePath: string, content: string) => void;
   retryRenameSync: (fromPath: string, toPath: string) => void;
+  inNpmFolder: <T>(use: (cwd: string) => T) => T;
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -510,10 +512,45 @@ function assertSafeId(id: string): void {
 // never valid in a real npm package spec (scope/name@version|tag|^range|~range).
 const SHELL_METACHAR_RE = /[;&|$`()<>!"'\\%\s]/;
 
-/** Reject an npm package spec that could break out of the (Windows) shell. */
+/**
+ * True for a spec that npm reads as a folder or file relative to its own folder. npm runs in a new
+ * folder (`inNpmFolder`), so such a spec would not name what the user means. The order of the tests
+ * is the one of `npm-package-arg`: a URL, then a path, then `name@spec`; `user/repo` is GitHub.
+ */
+function namesRelativeFile(pkgSpec: string): boolean {
+  const url = /^(?:git\+)?[a-z]+:/i;
+  const pathLike = /[\\/]|\.(?:tgz|tar\.gz|tar)$/i;
+  const at = pkgSpec.indexOf('@', 1);
+  const name = at > 0 ? pkgSpec.slice(0, at) : pkgSpec;
+  let spec = '';
+  // `git@host:owner/repo.git` is the short form of git for an ssh address.
+  if (!url.test(pkgSpec) && /^[^@]+@[^:.]+\.[^:]+:.+$/.test(pkgSpec)) return false;
+  if (url.test(pkgSpec)) spec = pkgSpec;
+  else if (!name.startsWith('@') && pathLike.test(name)) spec = pkgSpec;
+  else if (at > 0) spec = pkgSpec.slice(at + 1);
+  else if (name.startsWith('.') || (pathLike.test(name) && !/^@[^\\/]+[\\/][^\\/]+$/.test(name))) spec = pkgSpec;
+  const rooted = /^(?:[\\/]|~[\\/]|[a-z]:[\\/])/i;
+  if (/^file:/i.test(spec)) {
+    const rest = spec.slice('file:'.length);
+    // npm reads `file://x` as `file:///x`, and a `.` or `..` part right after the slashes from its folder.
+    return !rooted.test(rest) || /^\/{1,3}\.\.?(?:\/|$)/.test(rest.replace(/^\/\/(?=[^/])/, '///'));
+  }
+  if (rooted.test(spec)) return false;
+  if (/^(?:\.|[a-z]:)/i.test(spec)) return true;
+  if (url.test(spec) || /^[^./@:#][^/@:#]*\/[^/@:#]+(?:#.*)?$/.test(spec)) return false;
+  return pathLike.test(spec);
+}
+
+/** Reject an npm package spec that could break out of the (Windows) shell, or that names a relative path. */
 function assertSafeNpmSpec(pkgSpec: string): void {
   if (SHELL_METACHAR_RE.test(pkgSpec)) {
     throw new Error(`Unsafe npm package spec (shell metacharacters not allowed): "${pkgSpec}"`);
+  }
+  if (namesRelativeFile(pkgSpec)) {
+    throw new Error(
+      `An npm package spec cannot name a relative folder or file: "${pkgSpec}". Give the folder as a local ` +
+      'source instead: a path that starts with ./ or ../, or an absolute path.'
+    );
   }
 }
 
@@ -1158,10 +1195,10 @@ function resolveNpm(
     // npm pack — creates a tarball. CRITICAL: `npm pack` runs prepack/prepare
     // lifecycle scripts by default, which would EXECUTE fetched code — so we pass
     // --ignore-scripts to guarantee copy-only. NEVER npm install.
-    const packResult = execNpm(
-      ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmpPackDir, '--', parsed.target],
-      { timeout: 60_000 }
-    );
+    const packResult = shellSeam.inNpmFolder((cwd) => execNpm(
+      ['pack', '--ignore-scripts', '--silent', '--pack-destination', tmpPackDir, '--workspaces=false', '--', parsed.target],
+      { cwd, timeout: 60_000 }
+    ));
     if (packResult.exitCode !== 0) {
       throw new Error(`npm pack failed (exit ${packResult.exitCode}): ${packResult.stderr}`);
     }
@@ -1564,7 +1601,7 @@ function classifyBareGitRefRemote(
 function peekLatestVersion(
   source: string,
   opts: {
-    execOverrides?: { git?: (args: string[], o?: { timeout?: number }) => SpawnResult; npm?: (args: string[], o?: { timeout?: number }) => SpawnResult };
+    execOverrides?: { git?: (args: string[], o?: { timeout?: number }) => SpawnResult; npm?: (args: string[], o?: { cwd?: string; timeout?: number }) => SpawnResult };
   } = {},
 ): PeekResult {
   let parsed: ParsedSpec;
@@ -1637,8 +1674,9 @@ function peekLatestVersion(
         // Mirrors scripts/check-latest-version.cjs (checkLatestVersion): `npm view <spec> version` reports
         // the matching version(s). parsed.target is the npm package spec (parseSpec asserted it is free of
         // shell metacharacters) and is passed UNCHANGED — for a range npm prints every matching version,
-        // for a bare name the single latest. `--` terminates options.
-        r = execNpm(['view', '--', parsed.target, 'version'], { timeout: PEEK_NPM_TIMEOUT_MS });
+        // for a bare name the single latest. `--` terminates options. `--workspaces=false` keeps a
+        // parent `package.json` with `workspaces` from becoming the project of npm (as for `npm pack`).
+        r = shellSeam.inNpmFolder((cwd) => execNpm(['view', '--workspaces=false', '--', parsed.target, 'version'], { cwd, timeout: PEEK_NPM_TIMEOUT_MS }));
       } catch (err) {
         return { status: 'unknown', version: null, reason: `npm view error: ${(err as Error).message}` };
       }
@@ -1684,6 +1722,19 @@ function peekLatestVersion(
   }
 }
 
+/**
+ * The identity of a source, as a consent record holds it. A relative local path names another folder
+ * from another place, so it is made absolute. The ledger keeps the text as given.
+ */
+function sourceIdentity(source: string): string {
+  try {
+    const parsed = parseSpec(source);
+    return parsed.kind === 'local' ? path.resolve(parsed.target) : source;
+  } catch {
+    return source; // a text that is no spec is compared as it is
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -1691,6 +1742,7 @@ function peekLatestVersion(
 export = {
   resolveCapabilitySource,
   parseSpec,
+  sourceIdentity,
   _setCapabilitySourceHttpGet,
   _setHttpsGetImpl,
   // #1461 finding 3 test seam: the exact bounded reader stageValidated uses on the COPIED manifest, so

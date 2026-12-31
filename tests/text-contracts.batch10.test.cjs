@@ -142,7 +142,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     'gsd-core/references/artifact-types.md',
     'gsd-core/references/common-bug-patterns.md',
     'gsd-core/references/continuation-format.md',
-    'gsd-core/references/gsd-run-resolver.md',
     'gsd-core/references/planner-gap-closure.md',
     'gsd-core/references/planner-guidance.md',
     'gsd-core/references/planner-reviews.md',
@@ -807,9 +806,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['stderr hidden on the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})', '<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)'), 'agent-skills-bootstrap', /stderr and the exit status must stay visible/],
         ['a swallowed exit status on the query command line', 'gsd-core/references/agent-skills-bootstrap.md', swap('<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }})', '<your-agent-type> --skills-only ${GSD_WS:+--ws=${GSD_WS##* }} || true)'), 'agent-skills-bootstrap', /stderr and the exit status must stay visible/],
         ['"agent type" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', erase(/agent type/gi), 'agent-skills-bootstrap', /use the type stated in its own file[^]{0,60}expected \/agent type\/i/],
-        ['the resolver pointer gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', eraseAll('gsd-run-resolver.md'), 'agent-skills-bootstrap', /must point at the shared resolver reference/],
-        ['the assumed-launcher claim added', 'gsd-core/references/agent-skills-bootstrap.md', append('Your own init already defines gsd_run.'), 'agent-skills-bootstrap', /gsd_run is not defined by every agent init/],
-        ['gsd_run no longer defined by the resolver', 'gsd-core/references/gsd-run-resolver.md', eraseAll('gsd_run() {'), 'agent-skills-bootstrap', /the referenced resolver must define gsd_run/],
         ['--skills-only gone from the whole bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', eraseAll('--skills-only'), 'agent-skills-bootstrap', /the self-load query must pass --skills-only/],
         ['"non-Claude" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', eraseAll('non-Claude'), 'agent-skills-bootstrap', /non-Claude runtime returns the agent persona[^]{0,60}\(missing non-Claude\)/],
         ['"persona" gone from the bootstrap', 'gsd-core/references/agent-skills-bootstrap.md', erase(/persona/gi), 'agent-skills-bootstrap', /non-Claude runtime returns the agent persona[^]{0,60}\(missing persona\)/],
@@ -2869,7 +2865,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         fs.writeFileSync(abs, after);
       };
       const OWN_FILES = {
-        'agent-skills-bootstrap': ['gsd-core/references/agent-skills-bootstrap.md', 'gsd-core/references/gsd-run-resolver.md', 'agents/gsd-planner.md'],
+        'agent-skills-bootstrap': ['gsd-core/references/agent-skills-bootstrap.md', 'agents/gsd-planner.md'],
         'agent-required-reading-consistency': ['gsd-core/references/common-bug-patterns.md', 'agents/gsd-debugger.md'],
         'planner-decomposition': ['agents/gsd-planner.md', 'gsd-core/references/planner-gap-closure.md', 'gsd-core/references/planner-revision.md',
           'gsd-core/references/planner-reviews.md', 'gsd-core/references/planner-guidance.md', 'gsd-core/workflows/plan-phase.md'],
@@ -3540,10 +3536,14 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     }
 
     // no-hardcoded-home-gsd-tools: shapes the old patterns did not match stay unmatched; the per-directory bash-block floor.
+    // #7875: no shipped block holds the launcher preamble, so its two markers exempt no line.
+    for (const [title, line] of [
+      ['a line with GSD_TOOLS=', 'GSD_TOOLS="x"; node ~/x/gsd-tools.cjs'],
+      ['a line with [ -f', '[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs'],
+    ]) {
+      findsOne(`${title} is a hardcoded call`, 'agents/gsd-verifier.md', append(`\`\`\`bash\n${line}\n\`\`\``), 'no-hardcoded-home-gsd-tools', 'hardcoded invocation(s)');
+    }
     for (const [title, text, rel] of [
-      ['the preamble marker _GSD_SHIM_NAME on the line', '```bash\nnode ~/x/gsd-tools.cjs # _GSD_SHIM_NAME\n```', 'agents/gsd-verifier.md'],
-      ['the preamble marker GSD_TOOLS= on the line', '```bash\nGSD_TOOLS="x"; node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
-      ['the preamble marker [ -f on the line', '```bash\n[ -f ~/x/gsd-tools.cjs ] && node ~/x/gsd-tools.cjs\n```', 'agents/gsd-verifier.md'],
       ['the same call in prose outside a fence', 'node ~/x/gsd-tools.cjs state', 'agents/gsd-verifier.md'],
       ['the same call in a text block', '```text\nnode ~/x/gsd-tools.cjs state\n```', 'agents/gsd-verifier.md'],
       ['the same call in a tilde block', '~~~bash\nnode ~/x/gsd-tools.cjs state\n~~~', 'agents/gsd-verifier.md'],
@@ -4460,7 +4460,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     ['gsd-core/workflows/resume-project.md', 'next-up-clear-order'],
     ['gsd-core/workflows/plan-phase.md', 'next-up-clear-order'],
     ['gsd-core/references/agent-skills-bootstrap.md', 'agent-skills-bootstrap'],
-    ['gsd-core/references/gsd-run-resolver.md', 'agent-skills-bootstrap'],
     ['agents/gsd-planner.md', 'agent-skills-bootstrap'],
     ['gsd-core/workflows/spike.md', 'spike-manifest-scoping'],
     ['gsd-core/workflows/spike-wrap-up.md', 'spike-manifest-scoping'],

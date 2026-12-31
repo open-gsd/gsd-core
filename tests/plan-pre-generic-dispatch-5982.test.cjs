@@ -117,7 +117,7 @@ describe('#5982 plan:pre dispatches every active step and gate', () => {
   test('gates dispatch by check shape: query and predicate', () => {
     const t = stepText();
     assert.ok(t.includes('gsd_run check ${hook.check.query}'), 'named-query gate arm missing');
-    assert.ok(t.includes('gsd_run check predicate --predicate'), 'predicate gate arm missing');
+    assert.ok(t.includes('gsd_exec check predicate --predicate'), 'predicate gate arm missing');
   });
 
   test('the step file validates third-party ref.command and check before shell use', () => {

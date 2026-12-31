@@ -9,6 +9,7 @@ const path = require('node:path');
 
 const retiredArtifactCleanup = require('../gsd-core/bin/lib/retired-artifact-cleanup.cjs');
 const capabilityRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
+const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const cursorBehaviors = capabilityRegistry.runtimes.cursor.runtime.hostBehaviors;
 
@@ -152,4 +153,41 @@ test('reports a managed-pristine file as preserved when unlinkSync fails', (t) =
 
   assert.deepEqual(result, { removed: [], preserved: [relPath] });
   assert.ok(fs.existsSync(filePath), 'a failed unlink must leave the file in place');
+});
+
+// The check of `gsd_run` (#7875): one row for each of the two calls of the guarded seam.
+
+/** A managed file in `commands`, and a check of the seam that refuses the path `barred(filePath)`. */
+function guardedFixture(t, barred) {
+  const { configDir } = createFixture(t);
+  const relPath = 'commands/gsd-help.md';
+  const content = '# generated\n';
+  const filePath = writeFile(configDir, relPath, content);
+  writeManifest(configDir, { [relPath]: sha256(content) });
+  setDeclarations(t, [{ destSubpath: 'commands', prefix: 'gsd-', suffix: '.md' }]);
+  const refused = path.resolve(barred(filePath));
+  projection.setWriteLinkGuard((candidate) => {
+    if (path.resolve(candidate) === refused) throw new Error('refused by the check');
+  });
+  t.after(() => projection.setWriteLinkGuard(null));
+  return { configDir, relPath, filePath };
+}
+
+test('a file that the check refuses is preserved', (t) => {
+  const { configDir, relPath, filePath } = guardedFixture(t, (file) => file);
+
+  const result = retiredArtifactCleanup.pruneRetiredRuntimeArtifacts('cursor', configDir);
+
+  assert.deepEqual(result, { removed: [], preserved: [relPath] });
+  assert.ok(fs.existsSync(filePath));
+});
+
+test('an empty directory that the check refuses stays', (t) => {
+  const { configDir, relPath, filePath } = guardedFixture(t, (file) => path.dirname(file));
+
+  const result = retiredArtifactCleanup.pruneRetiredRuntimeArtifacts('cursor', configDir);
+
+  assert.deepEqual(result, { removed: [relPath], preserved: [] });
+  assert.ok(!fs.existsSync(filePath));
+  assert.ok(fs.existsSync(path.dirname(filePath)));
 });

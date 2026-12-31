@@ -43,7 +43,6 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 _GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
@@ -66,6 +65,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # MVP mode detection via the centralized phase.mvp-mode resolver.
 # No --mvp flag here, so no --cli-flag: roadmap → config → false.
 MVP_MODE=$(gsd_run query phase.mvp-mode "${phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick active)
@@ -103,17 +103,32 @@ Record the union of `produces` artefact names declared by the active step entrie
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. Set `hook_check_query` to that validated value in the block below.
 
 Resolve active gate hooks from `VERIFY_PRE_HOOKS_JSON` where `kind == "gate"`.
-For each active gate hook, run its declared check (a `check.query` gate runs
-`gsd_run check ${hook.check.query} "${PHASE_DIR}" --raw`; a `predicate` gate
-runs `gsd_run check predicate --predicate '<hook.check.predicate as JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --raw`):
+For each active gate hook, run its declared check. A `check.query` gate runs `gsd_run check ${hook.check.query}`:
 
 ```bash
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
 GATE_RESULT=$(gsd_run check "${hook_check_query}" "${PHASE_DIR}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
+```
+
+A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase`; empty when null):
+
+```bash
+: "${GSD_WS?}"
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
+PHASE_REQ_IDS=$(gsd_run query init.execute-phase "${PHASE_NUMBER}" --pick phase_req_ids ${GSD_WS:+--ws=${GSD_WS##* }}) &&
+GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
 ```
 
 **Two-step gate contract (same as execute:wave:post / execute:post):**
 
+- A gate block that prints `is not defined here` HALTs, also with `onError: skip`.
 - **Step 1 — command failure:** if the `gsd_run check ...` invocation itself
   fails (non-zero `CHECK_EXIT`, empty output, or unparseable JSON — `69` `UNAVAILABLE` included), route by the gate's `onError`. An `onError:
   halt` gate HALTs; an `onError: skip` gate logs a warning and continues.
@@ -124,10 +139,7 @@ GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null ||
   `⚠ {hook.capId} advisory: {GATE_RESULT.message}` and continue. For any gate
   with `block == false`: continue silently.
 
-Example — the `ai-integration` capability's `api-coverage.verify-pre` gate
-(when `workflow.api_coverage_gate` is on) blocks here if the phase integrates an
-external API without a decided COVERAGE.md matrix. Present its `message` and
-point the user at producing COVERAGE.md before re-running verification.
+E.g. `api-coverage.verify-pre` (`workflow.api_coverage_gate`) blocks here on an external API with no decided COVERAGE.md matrix: point the user at producing COVERAGE.md.
 </step>
 
 <step name="check_active_session">
@@ -262,12 +274,10 @@ The cold-start smoke test injection below still applies in `coverage` mode.
 Otherwise, for each artefact name in it, locate the artefact the producing step wrote under
 `$PHASE_DIR` and merge its checkpoints into the test list **additively**.
 
-**The artefact contract.** A consumable artefact is a Markdown file holding a list of checkpoint
-entries in the **same shape `extract_tests` already emits and `create_uat_file` already consumes** —
-each entry a `name` (brief test name) and an `expected` (specific, user-observable outcome).
-Nothing else is read: extra fields are ignored, not an error. There is no new schema and no new
-parser — a producing step writes what a checkpoint already looks like. An artefact that yields zero
-parseable entries is treated exactly like an absent one (see below).
+**The artefact contract.** A consumable artefact is a Markdown file of checkpoint entries in the
+**shape `extract_tests` emits and `create_uat_file` consumes**: each a `name` (brief test name) and
+an `expected` (specific, user-observable outcome). There is no other schema; extra fields are
+ignored. An artefact with zero parseable entries counts as absent (see below).
 
 Merge rules:
 
@@ -282,7 +292,7 @@ Merge rules:
   user and derive normally — **never drop a deliverable and never block UAT over it.**
 - Merged entries are added to, never subtracted from, what `coverage:` classification and the
   prose fallback produce. An `auto_passed[]` entry stays un-presented; a `present[]` entry stays a
-  human checkpoint. This seam can deepen UAT, not suppress it.
+  human checkpoint.
 - Deduplicate against already-derived checkpoints by `name`, keeping the earlier entry's
   `expected` text so a produced artefact cannot silently rewrite a criterion.
 
@@ -318,7 +328,7 @@ Then **prepend** this test to the test list:
 - name: "Cold Start Smoke Test"
 - expected: "Kill any running server/service. Clear ephemeral state (temp DBs, caches, lock files). Start the application from scratch. Server boots without errors, any seed/migration completes, and a primary query (health check, homepage load, or basic API call) returns live data."
 
-This catches bugs that only manifest on fresh start — race conditions in startup sequences, silent seed failures, missing environment setup — which pass against warm state but break in production.
+This catches startup-only bugs that warm state hides.
 </step>
 
 <step name="create_uat_file">
@@ -492,7 +502,7 @@ Exact resume-announcement wording: `gsd-core/workflows/verify-work/detail/elabor
 <step name="complete_session">
 **Complete testing:**
 
-**Count results** (for routing below — the completion verb computes the persisted `status` itself, #5105 R1):
+**Count results** (for routing; the verb below computes `status`, #5105 R1):
 - `pending_count`: tests with `result: [pending]`
 - `blocked_count`: tests with `result: blocked`
 - `skipped_no_reason`: tests with `result: skipped` and no `reason` field
@@ -509,7 +519,7 @@ gsd_run query uat.complete-session "$uat_path" --message "test({phase_num}): com
 
 `changed: false` → announce that the session was already complete and nothing was written or committed. `changed: true` → the UAT file (frontmatter `status`, `updated`, `## Current Test`) was written and committed in one step.
 
-**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
+**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546):
 
 ```
 Deferred follow-ups recorded: {N}
@@ -728,8 +738,6 @@ All tests passed. Phase {phase} marked complete.
 
 <step name="scan_phase_artifacts">
 Run phase artifact scan to surface any open items before marking phase verified:
-
-`audit-open` is CJS-only until registered on `gsd_run query`:
 
 ```bash
 : "${GSD_WS?}"

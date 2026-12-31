@@ -1,21 +1,31 @@
 'use strict';
 
 /**
- * Judges the `gsd_run` calls of shipped shell fences against the CLI registry:
- * lint-shipped-contract R1, R2, R3 and R3b (ADR-4909 D4, #6053).
+ * Judges the `gsd_run` calls of shipped texts against the CLI registry: R1, R2,
+ * R3 and R3b (ADR-4909 D4, #6053). The CLI's own parser judges the words; an
+ * undeclared flag is a finding also where the CLI ignores it.
  *
- * Limits: a verb built at run time is not judged, a bundle such as `"$@"` or
- * `$ARGS` hides the inputs of a call from R3 (a flag variable such as
- * `$WAVE_PARAM` hides only its flags), and only tagged shell fences are read.
+ * Limits: a call with a lone ellipsis has only its flags judged, as has one with
+ * a word the lint cannot read, which may pass any number of words. A variable
+ * takes each literal the file assigns, one at a time; unquoted it is split as
+ * bash splits it, while zsh passes one word. Silent: a flag that is the value of
+ * `--default`, or that `config-set <key>` stores, also after a bundle. R1 reads
+ * the name after `query` anywhere; else only shell fences and launcher code
+ * spans are read, and a verb with call-site flags on every line.
  */
 
 const { buildManifest } = require('./gen-cli-surface-manifest.cjs');
+const { CLI_SURFACE, withoutIgnoredFlags } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { isFlagToken, parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 const { fencedBlocks, shellFences, logicalLines, readFence } = require('./lib/shipped-markdown.cjs');
+const { tokenize, verbOfArgv } = require('./lib/shipped-command-scan.cjs');
 const { BINDING_FORMS, MAX_PROSE_LINE, WORKSTREAM_SENTENCE } = require('./lib/shipped-bindings.cjs');
 
-const LAUNCHERS = new Set(['gsd_run', 'gsd-tools', 'gsd-tools.cjs']);
-const LAUNCHER_PATH_RE = /(?:^|\/)gsd-tools(?:\.cjs)?$|GSD_TOOLS\}?$/;
+const LAUNCHERS = new Set(['gsd_run', 'gsd_exec', 'gsd-tools', 'gsd-tools.cjs', 'gsd-exec.cjs']);
+const LAUNCHER_PATH_RE = /(?:^|\/)gsd-(?:tools|exec)(?:\.cjs)?$|GSD_TOOLS\}?$/;
+/** A name or path that runs the launcher of `gsd_exec`. */
+const EXEC_PATH_RE = /(?:^|\/)gsd[-_]exec(?:\.cjs)?$/;
 const DYNAMIC_RE = /[$`{<]/;
 /** `${X:+…}` and `${X+…}`: the words the shell passes only when X is set. */
 const CONDITIONAL_RE = /^\$\{[A-Za-z_]\w*:?\+([\s\S]*)\}$/;
@@ -83,6 +93,9 @@ function launcherArgs({ name, args }) {
   if (name === 'node' && LAUNCHER_PATH_RE.test(args[0] ?? '')) return args.slice(1);
   return null;
 }
+
+/** The launcher that `call` runs: `gsd_exec` in any of its spellings, else `gsd_run`. */
+const launcherOf = ({ name, args }) => (EXEC_PATH_RE.test(name === 'node' ? args[0] ?? '' : name) ? 'gsd_exec' : 'gsd_run');
 
 /** `--ws x`, `--ws=x` or a conditional expansion that passes one of them. */
 const isWsFlag = (token) =>
@@ -226,6 +239,9 @@ function workstreamOf({ args, pos }, reaching, written) {
   return { words, reads, forwards, unsplit, unstripped, conditions: [...conditions] };
 }
 
+/** The one global flag that takes its value only after `=`. */
+const EXIT_CONTRACT_RE = /^--exit-contract=/;
+
 /**
  * `words` is `args` from the verb on; `flags` holds the names of the flags that
  * stand before it, beside `query` and the workstream forwards.
@@ -236,9 +252,9 @@ function beforeVerb(args, global) {
   let at = 0;
   while (at < args.length) {
     const token = args[at];
-    if (token.startsWith('--')) {
+    if (isFlagToken(token)) {
       const name = token.slice(2).split('=')[0];
-      flags.push(name);
+      if (!EXIT_CONTRACT_RE.test(token)) flags.push(name);
       at += global[name] === 'value' && !token.includes('=') ? 2 : 1;
     } else if (token === PLACEHOLDER || CONDITIONAL_RE.test(token) || wholeName(token) === 'GSD_WS') {
       at += 1;
@@ -250,16 +266,20 @@ function beforeVerb(args, global) {
   return { words: args.slice(at), flags };
 }
 
-/** `{ entry, used }` for the verb at the start of `words`, `{ unknown }`, or null when it is not judged. */
+/** The word `text` starts with, as a verb name is written, without trailing `.` and `-`; or null. */
+const nameWord = (text) => /^[A-Za-z0-9][\w.-]*/.exec(text)?.[0].replace(/[.-]+$/, '') ?? null;
+
+/** The second word of a call that names `first`: null after a dotted name, and where it is built at run time. */
+const secondWord = (first, word) => (word === undefined || first.includes('.') || DYNAMIC_RE.test(word) ? null : nameWord(word));
+
+/** `{ entry, used, head? }` for the verb at the start of `words`, `{ unknown }`, or null when it is not judged. */
 function resolveVerb(words) {
   const { verbs, families } = loadSurface();
   const [first, second] = words;
   if (first === undefined || DYNAMIC_RE.test(first) || first.startsWith('-')) return null;
   const spelled = first === 'check' && second !== undefined ? [first, second.replace(/\./g, '-'), ...words.slice(2)] : words;
-  for (let used = Math.min(3, spelled.length); used > 0; used -= 1) {
-    const entry = verbs.get(spelled.slice(0, used).join('.'));
-    if (entry) return { entry, used };
-  }
+  const verb = verbOfArgv(spelled, (key) => verbs.has(key));
+  if (verb) return { entry: verbs.get(verb.key), used: verb.used, head: verb.head };
   if (second !== undefined && families.has(first) && DYNAMIC_RE.test(second)) return null;
   // `state` with no subcommand loads the state.
   if (first === 'state' && (second === undefined || second.startsWith('-'))) return { entry: verbs.get('state.load'), used: 1 };
@@ -270,23 +290,35 @@ function resolveVerb(words) {
  * What the words after the verb pass: flag names, the number of positionals, and
  * whether a bundle hides more. `skip` tells which words pass the workstream.
  */
-function readInputs(entry, args, skip) {
+function readInputs(entry, args, skip, raws) {
   const { global } = loadSurface();
   const passed = new Set();
+  /** Flag name to the value it takes, where one is written: `{ value, raw }`, `raw` with its quotes. */
+  const values = new Map();
+  const given = (i) => ({ value: args[i], raw: raws[i] ?? '' });
+  // `--flag="$X"`, and `"--flag=$X"` as a whole quoted word.
+  const inlineGiven = (i) => {
+    const raw = raws[i] ?? '';
+    const tail = raw.slice(raw.indexOf('=') + 1);
+    return { value: args[i].slice(args[i].indexOf('=') + 1), raw: raw.startsWith('"') ? `"${tail}` : tail };
+  };
+  /** The flags that the verb does not declare, also where its router takes them without a word. */
   const unknown = [];
   let positionals = 0;
   let bundle = false;
   let flagBundle = false;
   if (entry.verb === 'run-with-timeout') {
     // Every word belongs to the command it runs.
-    return { passed, unknown, positionals: args.filter((t, i) => t !== '--' && !skip(i)).length, bundle, flagBundle };
+    return { passed, values, unknown, positionals: args.filter((t, i) => t !== '--' && !skip(i)).length, bundle, flagBundle };
   }
+  // The flags of these verbs are fields of the caller or of a third party.
   const judged = !entry.openFields && !entry.thirdParty;
   const known = (name) => Object.hasOwn(entry.flags, name) || (entry.ignored ?? []).includes(name) || Object.hasOwn(global, name);
   const take = (flag) => {
     const name = flag.slice(2).split('=')[0];
     passed.add(name);
-    if (judged && !known(name)) unknown.push(name);
+    values.delete(name);
+    if (judged && !known(name) && !EXIT_CONTRACT_RE.test(flag)) unknown.push(name);
     return { name, kind: entry.flags[name] ?? global[name], inline: flag.includes('=') };
   };
   const consumes = (kind) => kind !== undefined && kind !== 'boolean';
@@ -306,12 +338,16 @@ function readInputs(entry, args, skip) {
       else if (!flags.length) positionals += 1;
       continue;
     }
-    if (token.startsWith('--')) {
+    // `config-set <key> <value>` stores the word after the key, also one that starts with `--`.
+    const storedValue = entry.verb === 'config-set' && positionals === 1 && !known(token.slice(2).split('=')[0]);
+    if (isFlagToken(token) && !storedValue) {
       const { name, kind, inline } = take(token);
+      if (inline) values.set(name, inlineGiven(i));
       if (inline || !consumes(kind)) continue;
       const verbatim = (entry.verbatim ?? []).includes(name);
       const many = kind === 'list' || kind === 'multiword';
-      while (i + 1 < args.length && (verbatim || !args[i + 1].startsWith('--'))) {
+      if (i + 1 < args.length && (verbatim || !isFlagToken(args[i + 1]))) values.set(name, given(i + 1));
+      while (i + 1 < args.length && (verbatim || !isFlagToken(args[i + 1]))) {
         if (isBundle(args[i + 1])) bundle = true;
         if (isFlagBundle(args[i + 1])) flagBundle = true;
         i += 1;
@@ -321,41 +357,337 @@ function readInputs(entry, args, skip) {
     }
     positionals += 1;
   }
-  return { passed, unknown, positionals, bundle, flagBundle };
+  return { passed, values, unknown: [...new Set(unknown)], positionals, bundle, flagBundle };
+}
+
+/** A word that stands for what is left out of a command. */
+const ELLIPSIS = new Set(['...', '…']);
+/** One whole `{phase_dir}` or `<phase_dir>`. */
+const PLACEHOLDER_VALUE_RE = /^(?:\{[^{}$]+\}|<[^<>$]+>)$/;
+
+/** Whether `value` is one command substitution and nothing else. */
+function isSubstitution(value) {
+  if (/^`[^`]*`$/.test(value)) return true;
+  if (!value.startsWith('$(') || value.startsWith('$((')) return false;
+  let depth = 0;
+  let quote = null;
+  for (let i = 1; i < value.length; i += 1) {
+    const char = value[i];
+    if (char === '\\' && quote !== "'") i += 1;
+    else if (quote) quote = char === quote ? null : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === '(') depth += 1;
+    else if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return i === value.length - 1;
+    }
+  }
+  return false;
+}
+
+/**
+ * What is wrong with what a call gives a call-site flag (`given` as readInputs
+ * keeps it). It takes the variable named like the flag in double quotes, a
+ * placeholder, a command substitution or, where `elidable` (no shell runs the
+ * text), an ellipsis, and nothing else. Single quotes and `\$` make literal text.
+ */
+function callSiteValueProblem(flag, given, elidable) {
+  const name = flag.toUpperCase().replace(/-/g, '_');
+  const ask = `pass --${flag} "\${${name}}", a placeholder or a command substitution`;
+  if (!given) return `--${flag} gets no value: ${ask}`;
+  const { value, raw } = given;
+  if (PLACEHOLDER_VALUE_RE.test(value) || (elidable && ELLIPSIS.has(value))) return null;
+  if (isSubstitution(value) && !/^(?:\$?'|\\)/.test(raw)) return null;
+  if (raw === `"$${name}"` || raw === `"\${${name}}"`) return null;
+  return value.trim() === '' ? `--${flag} gets an empty value: ${ask}` : `--${flag} gets ${raw}: ${ask}`;
+}
+
+/** Whether an ellipsis among `args` leaves words out: one that is not the value of a flag before it. */
+function leavesOut(args) {
+  if (!args.some((word) => ELLIPSIS.has(word))) return false;
+  const { global } = loadSurface();
+  const kinds = { ...global, ...resolveVerb(beforeVerb(args, global).words)?.entry?.flags };
+  const valueOf = (flag) => flag !== undefined && isFlagToken(flag) && !flag.includes('=') && kinds[flag.slice(2)] !== 'boolean';
+  return args.some((word, i) => ELLIPSIS.has(word) && !valueOf(args[i - 1]));
 }
 
 const countOf = (member) => Number(/^<(\d+)>$/.exec(member)?.[1] ?? 0);
 const describeMember = (member) =>
   (countOf(member) ? `${countOf(member)} positional argument(s)` : `--${member}`);
 
-/** The R1, R2 and R3 findings of one launcher call, and the verb it names; `skip` as in readInputs. */
-function judgeCall(args, skip) {
+/** A word whose text the lint cannot know; any word the parser takes for a value. */
+const NEUTRAL = '3';
+const neutral = (word) =>
+  word.replace(/\$\([^()]*\)|`[^`]*`|\$\{[^{}]*\}|\$\w+|\$[@*#?!$-]|\{[^{}]*\}|<[A-Za-z][^<>]*>/g, NEUTRAL);
+/** A word the lint replaced ends with this mark and a number; no word of a source holds it. */
+const MARK = '\u0001';
+/** One word of an unquoted text: an expansion or a placeholder holds its blanks. */
+const WORD_RE = /(?:\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\{[^{}]*\}|<[^<>]*>|\S)+/g;
+/** A variable or a command substitution; `$((…))` is one number. */
+const EXPANSION_WORD_RE = /\$(?!\(\()[\w{(@*#?!$-]|`/;
+/** Whether the shell may split what `text`, as written, expands to: an expansion outside quotes. */
+const unread = (text) => EXPANSION_WORD_RE.test(text.replace(/'[^']*'|"[^"]*"/g, ''));
+/** The commands a substitution may hold beside `echo` and still pass only what its echoes put out. */
+const QUIET = new Set(['[', '[[', 'test', 'true', ':']);
+const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'fi', '!', 'esac', 'in']);
+/** Words that may stand before an `echo`, but hide how often it runs. */
+const BLOCK_WORDS = new Set(['{', '}', 'do', 'done']);
+const ASSIGNS_RE = /^[A-Za-z_]\w*\+?=/;
+
+/**
+ * The words that the `echo` commands of a substitution body put out, one string
+ * each; not those of an `echo` in a pipe or redirected. `open` tells that another
+ * command stands in the body, so it may put out anything.
+ */
+function echoesOf(body) {
+  // `&>` is one redirection; the lexer would read its `&` as the end of the command.
+  const text = body.replace(/\n/g, ';').replace(/&(?=>)/g, ' ');
+  const commands = [{ tokens: [], piped: false }];
+  const tokens = tokenize(text);
+  const branches = tokens.some((token) => token.value === 'case');
+  for (const token of tokens) {
+    // The `a)` of a `case` branch: what follows it is a command.
+    if (branches && !token.op && /^\(?[^()]*\)$/.test(token.value)) commands.push({ tokens: [], piped: false });
+    else if (!token.op) commands.at(-1).tokens.push(token);
+    else {
+      const piped = token.value === '|' || token.value === '|&';
+      commands.at(-1).piped ||= piped;
+      commands.push({ tokens: [], piped });
+    }
+  }
+  const written = commands.filter((command) => command.tokens.length);
+  const put = new Set();
+  let open = false;
+  for (const { tokens, piped } of written) {
+    const words = tokens.filter((token) => !token.redir);
+    let at = 0;
+    for (; at < words.length; at += 1) {
+      const { value } = words[at];
+      if (BLOCK_WORDS.has(value)) open = true;
+      else if (!SHELL_KEYWORDS.has(value) && !ASSIGNS_RE.test(value)) break;
+    }
+    const name = words[at]?.value;
+    if (name === undefined || QUIET.has(name)) continue;
+    // Any other command may put out anything; `case` is one, since its branch is not read.
+    if (name !== 'echo') { open = true; continue; }
+    // A redirection of stderr (`2>`) leaves the output where it is.
+    const redirected = tokens.filter((token) => token.redir && text[token.start - 1] !== '2');
+    // `>&2` sends the words to stderr: nothing is put out.
+    if (redirected.some((token) => token.value === '>&2')) continue;
+    if (piped || redirected.length) { open = true; continue; }
+    const said = words.slice(at + 1).map((w) => text.slice(w.start, w.end)).join(' ');
+    put.add(said.replace(/^(?:-[neE]+\s+)+/, ''));
+  }
+  return { put: [...put], open, conditional: written.length > 1 };
+}
+
+/** The flags that an assigned value writes out, outside its expansions. */
+function writtenFlags(value) {
+  let text = value;
+  let before;
+  do { before = text; text = text.replace(INNER_EXPANSION_RE, NEUTRAL); } while (text !== before);
+  return text.split(/\$\(|`/)[0].split(/\s+/).map((word) => word.replace(/["']/g, '')).filter((word) => /^--[A-Za-z]/.test(word));
+}
+
+/**
+ * What one word of a call can pass to the CLI: `options`, each a list of argv
+ * words; words with the same `key` choose the same option. `open`: the shell may
+ * pass any number of words here. `shown` takes the written text of each word
+ * that is not passed as written.
+ */
+function choicesOf({ value, raw }, at, assigned, elidable, shown) {
+  const quoted = /^\$?["']/.test(raw);
+  const single = /^\$?'/.test(raw);
+  const mark = (source, text) => {
+    const word = source.replaceAll(MARK, '\uFFFD');
+    const plain = neutral(word);
+    if (plain === word || word.startsWith('-')) return plain;
+    const marked = `${plain}${MARK}${shown.size}`;
+    shown.set(marked, text);
+    return marked;
+  };
+  const split = (text) => (text.match(WORD_RE) ?? []).map((word) => mark(word.replace(/["']/g, ''), word));
+  const name = wholeName(value);
+  const conditional = single ? null : CONDITIONAL_RE.exec(value);
+  // A quoted word is one word; only `"$@"` and an array may be several.
+  const several = (isBundle(value) || isFlagBundle(value)) && value.includes('@');
+  if (name !== null && !quoted) {
+    const values = assigned(name);
+    const filled = values.filter((text) => text !== '');
+    const given = filled.length ? filled : values;
+    const word = [mark(value, raw)];
+    const options = given.map((text) => {
+      if (!/[$`]/.test(text)) return split(text);
+      // What the value starts with stays a word, so a flag after it is not its value.
+      const passed = [...(/^[$`]/.test(text) ? word : []), ...writtenFlags(text)];
+      return passed.length ? passed : word;
+    });
+    if (!options.length) options.push(word, ...(conditional ? [[]] : []));
+    return { key: name, options, open: !given.length || given.some((text) => /[$`]/.test(text)) };
+  }
+  if (conditional) {
+    const key = /^\$\{(\w+)/.exec(value)[1];
+    // Quoted, the expansion is one word: what it holds, or the empty word.
+    const options = quoted ? [[mark(conditional[1].replace(/["']/g, ''), raw)], ['']] : [split(conditional[1]), []];
+    return { key, options, open: several || (!quoted && unread(conditional[1])) };
+  }
+  if (!quoted && /^(?:\$\((?!\()|`)/.test(value) && isSubstitution(value)) {
+    const echoed = echoesOf(value.slice(value[0] === '`' ? 1 : 2, -1));
+    const options = echoed.put.map(split);
+    if (!options.length) options.push(echoed.open ? [mark(value, raw)] : []);
+    else if (echoed.conditional) options.push([]);
+    return { key: `echo ${at}`, options, open: echoed.open || echoed.put.some(unread) };
+  }
+  const text = elidable && !quoted ? value.replace(/^\[+|\]+$/g, '').replace(/(?:\.\.\.|…)$/, '') : value;
+  return { key: at, options: [text === '' && !quoted ? [] : [mark(text, raw)]], open: several || (!quoted && unread(raw)) };
+}
+
+/** `words` as the router gets them: without the global flags that main() takes first. */
+function withoutGlobals(words) {
+  const { global } = loadSurface();
+  const kept = [];
+  for (let i = 0; i < words.length; i += 1) {
+    if (words[i] === '--') return [...kept, ...words.slice(i)];
+    const name = isFlagToken(words[i]) ? words[i].slice(2).split('=')[0] : null;
+    if (EXIT_CONTRACT_RE.test(words[i])) continue;
+    if (name === null || !Object.hasOwn(global, name)) kept.push(words[i]);
+    else if (global[name] === 'value' && !words[i].includes('=')) i += 1;
+  }
+  return kept;
+}
+
+/** The finding of one refusal of the parser. */
+function refusalOf(entry, { arg, reason }, shown) {
+  if (reason.startsWith('unexpected positional')) {
+    const word = shown.get(arg) ?? arg;
+    return { rule: 'R2', reason: 'surplus_word', detail: `${entry.verb} takes no further word: ${word || '""'}` };
+  }
+  const flag = arg.slice(2).split('=')[0];
+  const declared = Object.hasOwn(entry.flags, flag) || entry.ignored?.includes(flag);
+  if (arg !== `--${flag}` || !declared) {
+    const detail = declared ? `${entry.verb} does not take --${flag}=value: write --${flag} value`
+      : `${entry.verb} has no flag --${flag}`;
+    return { rule: 'R2', reason: 'unknown_flag', detail };
+  }
+  if (reason.endsWith('more than once')) return { rule: 'R2', reason: 'refused_call', detail: `${entry.verb}: ${reason}` };
+  return { rule: 'R3', reason: 'missing_required_input', flag, detail: `${entry.verb}: ${reason}` };
+}
+
+/**
+ * The flags of `argv` that the verb does not declare: the router of some verbs
+ * takes them without a word.
+ */
+function undeclared(entry, argv, head) {
+  const names = readInputs(entry, argv.slice(head.length), () => false, []).unknown;
+  // `progress --json` names a format in its second word.
+  return argv[0] === 'progress' && argv[1] === '--json' ? names.filter((name) => name !== 'json') : names;
+}
+
+/**
+ * What the CLI refuses or ignores in the words after the verb, over every argv
+ * they can make: each unknown flag, else the first refusal. `words` is
+ * `{ value, raw }` each, `assigned(name)` the values the file gives a variable,
+ * `head` the verb words of the argv.
+ */
+function cliRefusal(entry, words, assigned, elidable, head = entry.verb.split('.')) {
+  // A lone ellipsis leaves words out, so only the flags of the call are judged.
+  const elided = words.some(({ value }, i) => ELLIPSIS.has(value) && !(i > 0 && isFlagToken(words[i - 1].value)));
+  const spec = CLI_SURFACE[entry.verb];
+  /** A marked word of an argv to the text that it replaces. */
+  const shown = new Map();
+  const choices = words.map((word, at) => choicesOf(word, at, assigned, elidable, shown));
+  const open = choices.some((choice) => choice.open);
+  // Each option of each key once, the other keys at their first.
+  const variants = [[null, 0]];
+  for (const { key, options } of choices) {
+    for (let i = 1; i < options.length; i += 1) variants.push([key, i]);
+  }
+  const found = new Map();
+  for (const [varied, option] of variants) {
+    const passed = choices.flatMap(({ key, options }) => (key === varied ? options[option] ?? options[0] : options[0]));
+    // A call that passes an input in one of its cases has it, so an option that passes nothing misses none.
+    const emptied = varied !== null && choices.some(({ key, options }) => key === varied && options[option]?.every((w) => w === ''));
+    const argv = withoutIgnoredFlags([...head, ...withoutGlobals(passed)]);
+    for (const name of undeclared(entry, argv, head)) {
+      const detail = `${entry.verb} has no flag --${name}`;
+      found.set(detail, { rule: 'R2', reason: 'unknown_flag', detail });
+    }
+    // After an unknown flag, or beside a word that may pass any number of words, only further unknown
+    // flags count, and a flag given twice.
+    let flagsOnly = open;
+    while (!elided) {
+      const result = parseNamedArgs(argv, spec);
+      if (result.ok) break;
+      const refusal = refusalOf(entry, result, shown);
+      const unknown = refusal.reason === 'unknown_flag';
+      const skipped = emptied && refusal.reason === 'missing_required_input';
+      if (unknown || refusal.reason === 'refused_call' || (!flagsOnly && !skipped)) found.set(refusal.detail, refusal);
+      if (!unknown && !flagsOnly) break;
+      flagsOnly = true;
+      const at = isFlagToken(result.arg) ? argv.indexOf(result.arg) : argv.lastIndexOf(result.arg);
+      if (at === -1) break;
+      argv.splice(at, 1);
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * The R1, R2 and R3 findings of one launcher call, and the verb it names; `skip`
+ * as in readInputs, `assigned` and `elidable` as in cliRefusal. `verbOnly` tells
+ * that no argument follows the verb, `tail` holds those that do. `by` is the
+ * launcher that runs the call: the registry names the one of each verb (#7875).
+ */
+function judgeCall(args, skip, raws, assigned, elidable = false, by = 'gsd_run') {
   const { global } = loadSurface();
   const { words, flags } = beforeVerb(args, global);
   const stray = flags.filter((name) => !Object.hasOwn(global, name))
     .map((name) => ({ rule: 'R2', reason: 'unknown_flag', detail: `gsd-tools has no flag --${name} before the verb` }));
   const resolved = resolveVerb(words);
-  if (!resolved) return { found: stray, entry: null };
+  const name = words[0];
+  const second = secondWord(name, words[1]);
+  if (!resolved) return { found: stray, entry: null, name, second, verbOnly: words.length <= 1 };
   if (resolved.unknown) {
-    return { found: [...stray, { rule: 'R1', reason: 'unknown_verb', detail: `gsd-tools has no verb ${resolved.unknown}` }], entry: null };
+    return { found: [...stray, { rule: 'R1', reason: 'unknown_verb', detail: `gsd-tools has no verb ${resolved.unknown}` }],
+      entry: null, name, second, verbOnly: words.length <= resolved.unknown.split(' ').length };
   }
   const { entry, used } = resolved;
   const offset = args.length - words.length + used;
-  const { passed, unknown, positionals, bundle, flagBundle } = readInputs(entry, words.slice(used), (i) => skip(i + offset));
+  const tail = words.slice(used);
+  const { passed, values, positionals, bundle, flagBundle } = readInputs(entry, tail, (i) => skip(i + offset), raws.slice(offset));
   // Global flags before the verb count as passed.
   for (const name of flags) if (Object.hasOwn(global, name)) passed.add(name);
-  const found = [...stray,
-    ...unknown.map((name) => ({ rule: 'R2', reason: 'unknown_flag', detail: `${entry.verb} has no flag --${name}` }))];
+  const found = [...stray];
+  const declared = CLI_SURFACE[entry.verb.replace(/ /g, '.')];
+  // A shipped text does not write through `gsd_run` what a verb may never write.
+  const never = declared?.writeTargets?.some((target) => target.kind === 'never');
+  const wanted = never ? 'gsd_exec' : declared?.launcher;
+  // `gsd_exec` may also run a verb whose write targets the registry declares.
+  const allowed = wanted === by || (by === 'gsd_exec' && declared?.writeTargets !== undefined);
+  if (wanted && !allowed) {
+    found.push({ rule: 'R1', reason: 'wrong_launcher', detail: `${entry.verb} runs through ${wanted}, not ${by}` });
+  }
+  /** The flags a finding already names. */
+  const named = new Set();
   const groups = [...entry.needs, ...(entry.callSiteFlags ?? []).map((flag) => [flag])];
   const met = (member) => (countOf(member) ? positionals >= countOf(member) : passed.has(member));
   for (const group of bundle ? [] : groups) {
     // A flag variable may hold any flag, so a group of flags only is not judged.
     if (flagBundle && !group.some(countOf)) continue;
     if (!group.some(met)) {
+      for (const member of group) named.add(member);
       found.push({ rule: 'R3', reason: 'missing_required_input', detail: `${entry.verb} needs ${group.map(describeMember).join(' or ')}` });
     }
   }
-  return { found, entry };
+  for (const flag of entry.callSiteFlags ?? []) {
+    const problem = passed.has(flag) && callSiteValueProblem(flag, values.get(flag), elidable);
+    if (!problem) continue;
+    named.add(flag);
+    found.push({ rule: 'R3', reason: 'missing_required_input', detail: `${entry.verb}: ${problem}` });
+  }
+  const after = tail.map((value, i) => ({ value, raw: raws[i + offset] ?? '' })).filter((word, i) => !skip(i + offset));
+  found.push(...cliRefusal(entry, after, assigned, elidable, resolved.head).filter((finding) => !named.has(finding.flag)));
+  return { found, entry, name, second, verbOnly: words.length <= used, tail };
 }
 
 /** Whether the file holds a workstream: it binds GSD_WS, reads --ws from its arguments, passes or writes it anywhere. */
@@ -554,7 +886,7 @@ function choosesWorkstream(call) {
 
 /** A code span of prose, which may wrap but holds no blank line. */
 const SPAN_RE = /(?<!`)(`+)(?!`)((?:(?!\n[^\S\n]*\n)[\s\S])+?)(?<!`)\1(?!`)/g;
-const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd-tools(?:\.cjs)?["']?)\s/;
+const SPAN_LAUNCHER_RE = /\b(?:gsd_run|gsd_exec|gsd-(?:tools|exec)(?:\.cjs)?["']?)\s/;
 /** The guard first, or an assignment that is a command of its own. */
 const SPAN_GUARD_RE = /^\s*: "\$\{GSD_WS\?\}"\s*(?:;|&&)/;
 const SPAN_ASSIGNMENT_RE = /(?:^|[;&(]\s*|\bexport\s+)GSD_WS=(?:"[^"]*"|'[^']*'|[^\s;&|]*)\s*(?:;|&&)/;
@@ -582,14 +914,177 @@ function expandsUnguarded(command) {
   return !assigned || assigned.index >= use;
 }
 
+/** A command of prose read as a script of one line. */
+function readSpan(command) {
+  // A code span that wraps is one command, and `<phase>` stands for an argument, not a redirection.
+  const body = command.replace(/\s*\n\s*(?:>\s*)?/g, ' ').replace(/<[A-Za-z][^<>]*>/g, '{x}');
+  return readFence({ body, startLine: 1 });
+}
+
+/** The arguments that launcherArgs keeps of `call`, as written. */
+const rawsOf = (call, args) => call.raws.slice(call.args.length - args.length);
+
+/**
+ * The commands of prose that state a launcher call, each `{ line, end, reading }`: not one in which an ellipsis
+ * leaves words out, which only names a call. R1 to R4 read these.
+ */
+function statedSpans(text) {
+  return launcherSpans(text)
+    .map(({ line, command }) => ({ line, end: line + command.split('\n').length - 1, reading: readSpan(command) }))
+    .filter(({ reading }) => {
+      const stated = reading.calls.map(launcherArgs).filter(Boolean);
+      return stated.length > 0 && !stated.some(leavesOut);
+    });
+}
+
+/** `assigned(name)`: the values that any of `readings` gives the variable. */
+const assignedIn = (readings) => (name) => readings.flatMap((reading) => reading.assignments)
+  .filter((a) => a.name === name && a.value !== undefined).map((a) => a.value);
+
+/**
+ * R1, R2 and R3 of one command of prose: none for a bare verb, which only names it.
+ * `file` holds the readings of the text's shell fences.
+ */
+function judgeStated(call, args, reading, file) {
+  const ws = workstreamOf({ args, pos: call.pos }, reading.assignments, reading.assignments);
+  const { found, entry, name, second, verbOnly, tail } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args),
+    assignedIn([...file, reading]), true, launcherOf(call));
+  return { found: verbOnly ? [] : found, entry, name, second, verbOnly, tail };
+}
+
+/** The R1, R2 and R3 findings of the commands in code spans; `read` gets each call that was read. */
+function judgeSpans(text, lines, file, read) {
+  return statedSpans(text).flatMap(({ line, end, reading }) => reading.calls.flatMap((call) => {
+    const args = launcherArgs(call);
+    if (!args) return [];
+    const { found, name, second, verbOnly } = judgeStated(call, args, reading, file);
+    // A bare verb in prose is not judged here, so judgeWritten still reads it.
+    if (!verbOnly) read.push({ by: 'span', line, last: Math.max(end, lastLine(lines, line)), name, second });
+    return found.map((finding) => ({ ...finding, line, last: lastLine(lines, line) }));
+  }));
+}
+
+/**
+ * The `lines` of `text` without its shell fences and its launcher code spans (what neither reader above reads), and
+ * in `fenced` the indexes of all lines that a fence holds.
+ */
+function looseLines(text) {
+  const lines = text.split(/\r\n?|\n/);
+  const blocks = fencedBlocks(text);
+  const range = (block) => [block.startLine - 1,
+    block.closed ? block.startLine + block.body.split('\n').length : lines.length - 1];
+  const prose = [...lines];
+  for (const [from, to] of blocks.map(range)) prose.fill('', from, to + 1);
+  const loose = prose.join('\n')
+    .replace(SPAN_RE, (span, ticks, command) => (SPAN_LAUNCHER_RE.test(command) ? span.replace(/[^\n]/g, ' ') : span))
+    .split('\n');
+  const shell = new Set(shellFences(text).map((block) => block.startLine));
+  const fenced = new Set();
+  for (const block of blocks) {
+    const [from, to] = range(block);
+    for (let at = from; at <= to; at += 1) {
+      fenced.add(at);
+      if (!shell.has(block.startLine)) loose[at] = lines[at];
+    }
+  }
+  return { loose, fenced };
+}
+
+/** A line that goes on the sentence of the line before it: it opens no block and writes no call of its own. */
+const wraps = (line) => line.trim() !== '' && !/^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||```|~~~|<\/?[A-Za-z])/.test(line)
+  && !SPAN_LAUNCHER_RE.test(`${line} `);
+
+/**
+ * The command text that starts on line `at`: with the lines a `\` joins to it
+ * and, in prose, the lines that wrap its paragraph. `next` is the last line the
+ * `\` joined.
+ */
+function wholeLine({ loose, fenced }, at) {
+  const parts = [loose[at]];
+  let next = at;
+  while (next + 1 < loose.length && loose[next].endsWith('\\')) {
+    parts[parts.length - 1] = parts.at(-1).slice(0, -1);
+    next += 1;
+    parts.push(loose[next]);
+  }
+  if (!fenced.has(at) && !/^\s*(?:#|\|)/.test(loose[at])) {
+    for (let i = next + 1; i < loose.length && !fenced.has(i); i += 1) {
+      const line = loose[i].replace(/^\s*>\s?/, '');
+      if (!wraps(line)) break;
+      parts.push(line);
+    }
+  }
+  return { line: parts.join(' '), next };
+}
+
+// Where a sentence ends: its mark before a new sentence or the end of the text, and a comma or colon after a word.
+const SENTENCE_STOP_RE = /(?<![\s.])[.!?](?=\s+[A-Z`(]|\s*$)|(?<=["'}>)\w])[,:](?=\s|$)/g;
+
+/** `rest` up to the end of its sentence, outside quotes: the mark is no part of the last word. */
+function firstSentence(rest) {
+  const open = { "'": false, '"': false };
+  let from = 0;
+  for (const stop of rest.matchAll(SENTENCE_STOP_RE)) {
+    for (; from < stop.index; from += 1) {
+      if (Object.hasOwn(open, rest[from])) open[rest[from]] = !open[rest[from]];
+    }
+    if (!open["'"] && !open['"']) return rest.slice(0, stop.index);
+  }
+  return rest;
+}
+
+const LAUNCHER_AT_RE = new RegExp(SPAN_LAUNCHER_RE.source, 'g');
+
+/** Each command `line` writes, from a launcher to the next one, a closing tag or the backtick that opened it. */
+function writtenCommands(line) {
+  const matches = [...line.matchAll(LAUNCHER_AT_RE)];
+  return matches.map((match, i) => {
+    let rest = line.slice(match.index + match[0].length, matches[i + 1]?.index).split(/<\/[A-Za-z]/)[0];
+    if (line[match.index - 1] === '`') rest = rest.split('`')[0];
+    return `${/^gsd[-_]exec/.test(match[0]) ? 'gsd_exec' : 'gsd_run'} ${firstSentence(rest)}`;
+  });
+}
+
+/** Whether what follows the verb is an argument of a command: words alone are a sentence about a verb of flags. */
+function statesArguments(entry, tail) {
+  if (entry.needs.some((group) => group.some(countOf))) return tail.length > 0;
+  return tail.some((word) => isFlagToken(word) || word.startsWith('$'));
+}
+
+/**
+ * A verb with call-site flags is judged wherever a text writes its call: also
+ * in a fence of another language, in prose without backticks and in `<code>`.
+ */
+function judgeLoose(text, lines, file, read) {
+  const written = looseLines(text);
+  const found = [];
+  for (let at = 0; at < written.loose.length; at += 1) {
+    if (!SPAN_LAUNCHER_RE.test(`${written.loose[at]} `)) continue;
+    const { line, next } = wholeLine(written, at);
+    for (const command of writtenCommands(line)) {
+      const reading = readSpan(command);
+      for (const call of reading.calls) {
+        const args = launcherArgs(call);
+        if (!args || leavesOut(args)) continue;
+        const stated = judgeStated(call, args, reading, file);
+        if (!stated.entry?.callSiteFlags || !statesArguments(stated.entry, stated.tail)) continue;
+        read.push({ by: 'loose', line: at + 1, last: lastLine(lines, at + 1), name: stated.name, second: stated.second });
+        // A sentence that goes on after a call adds words to it, so a surplus word is not judged here.
+        found.push(...stated.found.filter((finding) => finding.reason !== 'surplus_word')
+          .map((finding) => ({ ...finding, line: at + 1, last: lastLine(lines, at + 1) })));
+      }
+    }
+    at = next;
+  }
+  return found;
+}
+
 /**
  * How each launcher call of a command in prose passes the workstream. `missing` is the entry of a
  * verb that depends on it, gets none and has an argument of its own: a bare verb only names it.
  */
 function spanForwards(command) {
-  // A code span that wraps is one command, and `<phase>` stands for an argument, not a redirection.
-  const body = command.replace(/\s*\n\s*(?:>\s*)?/g, ' ').replace(/<[A-Za-z][^<>]*>/g, 'X');
-  const { calls, assignments } = readFence({ body, startLine: 1 });
+  const { calls, assignments } = readSpan(command);
   return calls.flatMap((call) => {
     const args = launcherArgs(call);
     if (!args) return [];
@@ -605,6 +1100,81 @@ function spanForwards(command) {
 const UNSPLIT = 'zsh passes this as one word: write ${GSD_WS:+--ws=${GSD_WS##* }}';
 const UNSTRIPPED = 'GSD_WS holds "--ws <name>", so this passes all of it as the name: write ${GSD_WS:+--ws=${GSD_WS##* }}';
 
+/** `<launcher> query <name>` wherever a text writes it; the name is the last group. */
+const WRITTEN_NAME_RE = /(?:\bgsd_run|\bgsd_exec|\bgsd-(?:tools|exec)(?:\.cjs)?["']?|\bGSD_TOOLS\}?["']?)[ \t]+(?:--[\w-]+(?:=\S+)?[ \t]+)*query(?:[ \t]|\\\r?\n)+([A-Za-z0-9][\w.-]*)/g;
+/** What fills a name that a text leaves open. */
+const OPEN_NAME_RE = /^(?:[<{$*[]|…|\.\.)/;
+/** The second word of a name: a subcommand, where the name has no dot. */
+const SECOND_WORD_RE = /^(?:[ \t]|\\\n)+([A-Za-z0-9][\w.-]*)/;
+/** What continues a word: not `</code>`, a closing quote or backtick, or an escaped line end or quote of a string. */
+const GOES_ON_RE = /^(?:[${]|<(?!\/)|["'`](?=[\w$-])|\\(?![nrt"'`]))/;
+const CODE_TAG_RE =/<code\b[^>]*>[\s\S]*?<\/code>/g;
+
+/** `inCode(offset)`: whether a fence, a code span or `<code>` holds it. `text` has \n line ends. */
+function codeIn(text) {
+  const lines = text.split('\n');
+  const starts = [];
+  lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
+  const ranges = [];
+  const prose = [...lines];
+  for (const block of fencedBlocks(text)) {
+    const from = block.startLine - 1;
+    const to = Math.min(lines.length - 1, block.closed ? block.startLine + block.body.split('\n').length : lines.length - 1);
+    ranges.push([starts[from], starts[to] + lines[to].length]);
+    for (let at = from; at <= to; at += 1) prose[at] = ' '.repeat(lines[at].length);
+  }
+  for (const pattern of [SPAN_RE, CODE_TAG_RE]) {
+    for (const match of prose.join('\n').matchAll(pattern)) ranges.push([match.index, match.index + match[0].length]);
+  }
+  return (offset) => ranges.some(([from, to]) => from <= offset && offset < to);
+}
+
+/**
+ * R1 for the written command names that no command reader read (`read`, as judgeText
+ * collects it): every name in code, in plain prose one with a dot.
+ */
+function judgeWritten(source, read) {
+  const text = source.replace(/\r\n?/g, '\n');
+  const inCode = codeIn(text);
+  const taken = new Set();
+  /**
+   * Whether a reader read this site: each of its calls answers for one site. A second
+   * word has to agree where the site writes one (`second`); else the first word does.
+   */
+  const readAt = (line, name, second) => {
+    const here = read.filter((call) => !taken.has(call) && call.line <= line && line <= call.last
+      && nameWord(call.name ?? '') === name && (second === null || call.second === second));
+    // A site without a readable second word leaves the calls that have one to their sites.
+    if (second === null) here.sort((a, b) => (a.second === null ? 0 : 1) - (b.second === null ? 0 : 1));
+    const mine = new Map();
+    for (const call of here) if (!mine.has(call.by)) mine.set(call.by, call);
+    for (const call of mine.values()) taken.add(call);
+    return mine.size > 0;
+  };
+  return [...text.matchAll(WRITTEN_NAME_RE)].flatMap((match) => {
+    const end = match.index + match[0].length;
+    const after = text.slice(end);
+    const line = text.slice(0, match.index).split('\n').length;
+    const name = match[1].replace(/[.-]+$/, '');
+    const word = name === match[1] && !name.includes('.') ? SECOND_WORD_RE.exec(after) : null;
+    // What goes on as a variable, a placeholder, a brace list or a glued quote is not the word as written.
+    const rest = word ? after.slice(word[0].length) : '';
+    const open = GOES_ON_RE.test(rest) ||(/[._-]$/.test(word?.[1] ?? '') && OPEN_NAME_RE.test(rest));
+    const second = word && !open ? nameWord(word[1]) : null;
+    if (readAt(line, name, second)) return [];
+    // `<verb>` never matches; `init.<workflow>`, `init.*` and `init...` name no verb either.
+    if (/\.\.|…$/.test(match[1]) || (/[._-]$/.test(match[1]) && OPEN_NAME_RE.test(after))) return [];
+    if (!name.includes('.') && !inCode(match.index)) return [];
+    const written = word ? nameWord(word[1]) : null;
+    // A family with no subcommand written is known.
+    if (written === null && loadSurface().families.has(name)) return [];
+    const unknown = resolveVerb(written === null ? [name] : [name, written])?.unknown;
+    if (!unknown) return [];
+    const at = text.slice(0, end).split('\n').length;
+    return [{ rule: 'R1', reason: 'unknown_verb', line: at, last: at, detail: `gsd-tools has no verb ${unknown}` }];
+  });
+}
+
 /** The findings of one file: `{ rule, reason, line, last, detail }`. */
 function judgeText(text) {
   const fences = shellFences(text);
@@ -612,6 +1182,8 @@ function judgeText(text) {
   const held = holdsWorkstream(text, readings);
   const lines = text.split(/\r\n?|\n/);
   const guardedAt = [];
+  /** The calls a command reader read, each `{ by, line, last, name, second }`. */
+  const read = [];
   const found = readings.flatMap((reading, fenceAt) => {
     const fence = readTop(fences[fenceAt]);
     // `read` and `unset` take a value away; a guard after `unset` can still stop the block.
@@ -641,7 +1213,8 @@ function judgeText(text) {
       const args = launcherArgs(call);
       if (!args) return [];
       const ws = workstreamOf({ args, pos: call.pos }, reaching, written);
-      const { found, entry } = judgeCall(args, (i) => ws.words.has(i));
+      const { found, entry, name, second } = judgeCall(args, (i) => ws.words.has(i), rawsOf(call, args), assignedIn(readings), false, launcherOf(call));
+      read.push({ by: 'fence', line: call.line, last: lastLine(lines, call.line), name, second });
       // A variable of another name is set when the fence takes it from a `GSD_WS` that is set.
       const taken = ws.conditions.map((name) => [name, derivation(reaching, name, call.pos)]);
       const untaken = taken.find(([, from]) => !from)?.[0];
@@ -690,7 +1263,8 @@ function judgeText(text) {
     found.push({ rule: 'R3b', reason: 'workstream_sentence_missing', line, last: lastLine(lines, line),
       detail: 'the file guards GSD_WS without saying what to put in it: add the sentence of CONTRIBUTING.md' });
   }
-  return found;
+  const all = found.concat(judgeSpans(text, lines, readings, read), judgeLoose(text, lines, readings, read));
+  return all.concat(judgeWritten(text, read));
 }
 
 const judged = new WeakMap();
@@ -703,4 +1277,4 @@ function callFindings(id, corpus) {
   return judged.get(corpus).filter((finding) => finding.rule === id);
 }
 
-module.exports = { callFindings };
+module.exports = { callFindings, statedSpans };

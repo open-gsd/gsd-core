@@ -834,3 +834,310 @@ describe('bug #3631 — SDK family routers forward --raw to output()', () => {
     });
   });
 }
+
+// ────────────────────────────────────────────────────────────────────────
+// Regression for #7452 / #7891: the audit opt-in and the audit trail belong to
+// the project of the command (`--cwd`, or the project root above the current
+// folder), not to the folder the process started in. GSD_AUDIT_ARGS=1 records
+// the words after the subcommand.
+// ────────────────────────────────────────────────────────────────────────
+{
+  const { describe, test } = require('node:test');
+  const assert = require('node:assert/strict');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { cleanup, createTempDir, runGsdTools, runGsdToolsCaptured } = require('./helpers.cjs');
+  const { routeAuditOpen } = require('../gsd-core/bin/lib/audit-command-router.cjs');
+
+  // Routers that routeCjsCommandFamily serves: each one dropped the project folder.
+  const DROPPED = [
+    ['eval', 'score'],
+    ['init', 'progress'],
+    ['phases', 'list'],
+    ['planning', 'inspect'],
+    ['roadmap', 'analyze'],
+    ['validate', 'consistency'],
+    ['verification', 'status', '1'],
+    ['verify', 'phase-completeness', '1'],
+  ];
+  // These already gave the folder to the logger. They must stay correct.
+  const KEPT = [
+    ['state', 'json'],
+    ['audit-open'],
+    ['phase', 'next-decimal', '1'],
+    ['intel', 'status'],
+    ['quick-batch', 'status'],
+  ];
+
+  /** Remove every GSD_* variable of the caller for the duration of the test. */
+  function pinEnv(t) {
+    const saved = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_'));
+    for (const [key] of saved) delete process.env[key];
+    t.after(() => {
+      for (const key of Object.keys(process.env)) {
+        if (key.startsWith('GSD_')) delete process.env[key];
+      }
+      for (const [key, value] of saved) process.env[key] = value;
+    });
+  }
+
+  function makeDir(t) {
+    const dir = createTempDir('gsd-7891-');
+    t.after(() => cleanup(dir));
+    return dir;
+  }
+
+  function writeConfig(dir, enabled) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ audit: { enabled } }));
+  }
+
+  function makeProject(t, enabled) {
+    const dir = makeDir(t);
+    const planning = path.join(dir, '.planning');
+    writeConfig(planning, enabled);
+    fs.mkdirSync(path.join(planning, 'phases', '01-a'), { recursive: true });
+    fs.writeFileSync(
+      path.join(planning, 'ROADMAP.md'),
+      '# Roadmap\n\n## Phases\n\n- [ ] **Phase 1: A**\n\n### Phase 1: A\n**Goal**: x\n',
+    );
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
+    return dir;
+  }
+
+  function readTrail(dir) {
+    const trail = path.join(dir, '.planning', '.gsd-trace.jsonl');
+    if (!fs.existsSync(trail)) return [];
+    return fs.readFileSync(trail, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  }
+
+  describe('command families write the audit trail of the command project (#7891)', () => {
+    for (const command of [...DROPPED, ...KEPT]) {
+      const name = command.join(' ');
+
+      test(`${name}: --cwd from another folder records one line in that project`, (t) => {
+        pinEnv(t);
+        const project = makeProject(t, true);
+        const elsewhere = makeDir(t);
+
+        runGsdTools([...command, '--cwd', project], elsewhere);
+
+        assert.equal(readTrail(project).length, 1);
+        assert.deepEqual(fs.readdirSync(elsewhere), [], 'nothing is written in the start folder');
+      });
+
+      test(`${name}: an audited start folder does not record for a --cwd project with audit off`, (t) => {
+        pinEnv(t);
+        const start = makeProject(t, true);
+        const target = makeProject(t, false);
+
+        runGsdTools([...command, '--cwd', target], start);
+
+        assert.equal(readTrail(start).length, 0);
+        assert.equal(readTrail(target).length, 0);
+      });
+
+      test(`${name}: an audited --cwd project records although the start folder has audit off`, (t) => {
+        pinEnv(t);
+        const start = makeProject(t, false);
+        const target = makeProject(t, true);
+
+        runGsdTools([...command, '--cwd', target], start);
+
+        assert.equal(readTrail(start).length, 0);
+        assert.equal(readTrail(target).length, 1);
+      });
+
+      test(`${name}: a run from a subfolder records in the project root`, (t) => {
+        pinEnv(t);
+        const project = makeProject(t, true);
+        const sub = path.join(project, 'sub', 'deep');
+        fs.mkdirSync(sub, { recursive: true });
+
+        runGsdTools(command, sub);
+
+        assert.equal(readTrail(project).length, 1);
+        assert.equal(fs.existsSync(path.join(sub, '.planning')), false, 'no stray .planning folder');
+      });
+    }
+
+    for (const [rootEnabled, scopedEnabled, lines] of [[false, true, 1], [true, false, 0]]) {
+      test(`--ws with --cwd: the workstream audit.enabled ${scopedEnabled} decides over the root ${rootEnabled}`, (t) => {
+        pinEnv(t);
+        const project = makeProject(t, rootEnabled);
+        const workstream = path.join(project, '.planning', 'workstreams', 'alpha');
+        writeConfig(workstream, scopedEnabled);
+        fs.mkdirSync(path.join(workstream, 'phases'), { recursive: true });
+
+        runGsdTools(['phases', 'list', '--ws', 'alpha', '--cwd', project], makeDir(t));
+
+        assert.equal(readTrail(project).length, lines);
+      });
+    }
+  });
+
+  describe('the audit record names the command (#7891)', () => {
+    for (const command of [...DROPPED, ...KEPT]) {
+      const [family, sub = 'run'] = command;
+      test(`${command.join(' ')}: command is "${family} ${sub}"`, (t) => {
+        pinEnv(t);
+        const project = makeProject(t, true);
+
+        runGsdTools(command, project);
+
+        assert.deepEqual(readTrail(project).map((event) => event.command), [`${family} ${sub}`]);
+      });
+    }
+  });
+
+  describe('audit-open records all words except the subcommand word (#7891)', () => {
+    test('audit-open --json records the flag', (t) => {
+      pinEnv(t);
+      const project = makeProject(t, true);
+
+      runGsdTools(['audit-open', '--json'], project, { GSD_AUDIT_ARGS: '1' });
+
+      assert.deepEqual(readTrail(project).map((event) => event.args), [['--json']]);
+    });
+
+    // The router with a mock audit module: a real `acknowledge` with these values stops before the record.
+    const cases = [
+      [['acknowledge', '--category', 'x', '--milestone', 'y'], ['--category', 'x', '--milestone', 'y']],
+      [['--category', 'acknowledge', 'acknowledge', '--milestone', 'y'], ['--category', 'acknowledge', '--milestone', 'y']],
+    ];
+    for (const [given, recorded] of cases) {
+      test(`audit-open ${given.join(' ')}`, (t) => {
+        pinEnv(t);
+        process.env.GSD_AUDIT_ARGS = '1';
+        const project = makeProject(t, true);
+        const acknowledged = [];
+
+        routeAuditOpen({
+          args: ['audit-open', ...given],
+          cwd: project,
+          raw: false,
+          error: (message) => assert.fail(message),
+          _audit: { cmdAuditAcknowledge: (_ctx, args) => acknowledged.push(args) },
+        });
+
+        assert.deepEqual(acknowledged, [['audit-open', ...given]], 'the verb still reads the whole argv');
+        assert.deepEqual(readTrail(project).map((event) => event.args), [recorded]);
+      });
+    }
+  });
+
+  describe('GSD_AUDIT_ARGS decides whether the record holds the arguments (#7891)', () => {
+    const verbs = [
+      [['phases', 'list', '--type', 'plans'], ['--type', 'plans']],
+      [['state', 'get', 'Status'], ['Status']],
+    ];
+
+    for (const [command, words] of verbs) {
+      const name = command.join(' ');
+
+      test(`${name}: GSD_AUDIT_ARGS=1 records the words after the subcommand`, (t) => {
+        pinEnv(t);
+        const project = makeProject(t, true);
+
+        runGsdTools(command, project, { GSD_AUDIT_ARGS: '1' });
+
+        assert.deepEqual(readTrail(project).map((event) => event.args), [words]);
+      });
+
+      for (const value of [undefined, '', '0', 'true']) {
+        test(`${name}: GSD_AUDIT_ARGS=${JSON.stringify(value)} records no args`, (t) => {
+          pinEnv(t);
+          const project = makeProject(t, true);
+
+          runGsdTools(command, project, value === undefined ? {} : { GSD_AUDIT_ARGS: value });
+
+          const trail = readTrail(project);
+          assert.equal(trail.length, 1);
+          assert.equal('args' in trail[0], false);
+        });
+      }
+    }
+
+    test('a dispatch error puts the same args in the stderr line and in the trail', (t) => {
+      pinEnv(t);
+      const project = makeProject(t, true);
+
+      const result = runGsdToolsCaptured(['phases', 'bogus', 'word'], project, { GSD_AUDIT_ARGS: '1' });
+
+      const records = result.stderr.split(/\r?\n/).filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+      assert.deepEqual(records.map((record) => record.args), [['word']]);
+      assert.deepEqual(readTrail(project).map((event) => event.args), [['word']]);
+    });
+
+    test('with audit off GSD_AUDIT_ARGS=1 changes no output and writes no file', (t) => {
+      pinEnv(t);
+      const project = makeProject(t, false);
+
+      const without = runGsdToolsCaptured(['phases', 'list'], project);
+      const withArgs = runGsdToolsCaptured(['phases', 'list'], project, { GSD_AUDIT_ARGS: '1' });
+
+      assert.deepEqual(withArgs, without);
+      assert.equal(fs.existsSync(path.join(project, '.planning', '.gsd-trace.jsonl')), false);
+    });
+  });
+}
+
+// ─── #7891 row 10: a router that gives no project folder does not compile ────
+//
+// The oracle is the TypeScript compiler driven in-process against the repo's REAL
+// tsconfig.build.json strictness (the method of tests/gate-evidence.test.cjs).
+{
+  const { describe, test, before } = require('node:test');
+  const assert = require('node:assert/strict');
+  const path = require('node:path');
+  const ts = require('typescript');
+
+  const REPO_ROOT = path.join(__dirname, '..');
+  const FIXTURE_DIR = path.join(__dirname, 'fixtures', 'router-cwd-typing');
+  const CONTROL = 'ok-router-with-cwd.cts';
+  const MISSING_CWD = ['bad-cjs-router-without-cwd.cts', 'bad-hub-router-without-cwd.cts'];
+  const NO_ARGUMENT = 'bad-logger-without-cwd.cts';
+  /** TS2345: "Argument of type ... is not assignable to parameter of type ...". */
+  const TS_ARGUMENT_NOT_ASSIGNABLE = 2345;
+  /** TS2554: "Expected {0} arguments, but got {1}". */
+  const TS_ARGUMENT_COUNT = 2554;
+
+  describe('cjs-command-router-adapter: the project folder is required by the type (#7891)', () => {
+    const byFixture = new Map([CONTROL, ...MISSING_CWD, NO_ARGUMENT].map((name) => [name, []]));
+    const foreign = [];
+
+    before(() => {
+      const readConfig = ts.readConfigFile(path.join(REPO_ROOT, 'tsconfig.build.json'), ts.sys.readFile);
+      assert.equal(readConfig.error, undefined, 'tsconfig.build.json must parse');
+      const parsed = ts.parseJsonConfigFileContent(readConfig.config, ts.sys, REPO_ROOT);
+      assert.deepEqual(parsed.errors, [], 'tsconfig.build.json must yield usable compiler options');
+      const options = { ...parsed.options, noEmit: true, rootDir: undefined, outDir: undefined, incremental: false, tsBuildInfoFile: undefined };
+      const program = ts.createProgram([...byFixture.keys()].map((name) => path.join(FIXTURE_DIR, name)), options);
+      for (const diagnostic of ts.getPreEmitDiagnostics(program)) {
+        const name = diagnostic.file === undefined ? null : path.basename(diagnostic.file.fileName);
+        if (name !== null && byFixture.has(name)) byFixture.get(name).push(diagnostic);
+        else foreign.push(`${name}:${diagnostic.code}`);
+      }
+    });
+
+    test('the control, with cwd, compiles clean', () => {
+      assert.deepEqual(byFixture.get(CONTROL).map((d) => d.code), []);
+    });
+
+    for (const fixture of MISSING_CWD) {
+      test(`${fixture} fails with one type error that names cwd`, () => {
+        const diagnostics = byFixture.get(fixture);
+        assert.deepEqual(diagnostics.map((d) => d.code), [TS_ARGUMENT_NOT_ASSIGNABLE]);
+        assert.match(ts.flattenDiagnosticMessageText(diagnostics[0].messageText, '\n'), /'cwd'/);
+      });
+    }
+
+    test(`${NO_ARGUMENT} fails: the logger has no default folder`, () => {
+      assert.deepEqual(byFixture.get(NO_ARGUMENT).map((d) => d.code), [TS_ARGUMENT_COUNT]);
+    });
+
+    test('no diagnostic originates outside the fixtures', () => {
+      assert.deepEqual(foreign, []);
+    });
+  });
+}

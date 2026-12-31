@@ -49,6 +49,7 @@ namespace):
   acting, and keep it current as work progresses.
 - Prefer the smallest change that satisfies the phase's verification criteria.
 - Run the project's tests and linters before declaring a phase done.
+- Write all English Markdown and all skill file updates (`commands/gsd/*.md` and regenerated `skills/` and `pi/package-skills/`) in ASD-STE100 Simplified Technical English (Issue 9, 2025-01-15). Verify with `npm run lint:ste`.
 - When unsure what to do next, and the gsd commands are installed, `/gsd-progress`
   is the situational entry point.
 

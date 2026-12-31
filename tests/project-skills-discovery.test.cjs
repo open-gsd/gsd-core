@@ -270,13 +270,6 @@ describe('#4649: the shared reference states the scoped read', () => {
     assert.ok(found.some((line) => line.includes('fallback')), found.join('\n'));
   });
 
-  test('a reference that @-includes the launcher is named', (t) => {
-    const root = copyOfFiles(t);
-    edit(root, REFERENCE, (text) => `${text}\n@~/.claude/gsd-core/references/gsd-run-resolver.md\n`);
-    const found = messages(root);
-    assert.ok(found.some((line) => line.includes('launcher')), found.join('\n'));
-  });
-
   // The cap: at limit - 1 and at the limit the reference passes; one byte over it is a finding.
   for (const [delta, passes] of [[-1, true], [0, true], [1, false]]) {
     test(`a reference of ${CAP + delta} bytes ${passes ? 'passes' : 'fails'} the cap (limit ${delta >= 0 ? '+' : '-'} ${Math.abs(delta)})`, (t) => {

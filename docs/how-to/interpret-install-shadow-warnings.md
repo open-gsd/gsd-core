@@ -43,6 +43,34 @@ An optional `Note:` line after the trigger list means one scope's own manifest d
 
 ---
 
+## Which install supplies `gsd_run`
+
+On Claude Code, the shell command `gsd_run` can come from a different install than a `/gsd-<name>` trigger. A hook sets it at the start of the session. Each GSD PATH hook of the session makes the same choice. The order of the hooks has no effect.
+
+The session uses the first install in this list that has the file `gsd-core/bin/gsd_run`:
+
+1. The `.claude` folder of the project folder of the session.
+2. The `.claude` folder of the nearest folder above it that contains `.git`.
+3. The `.claude` folder of the main checkout, when the project folder is in a linked git worktree.
+4. Your configuration folder: `CLAUDE_CONFIG_DIR`, or `~/.claude`.
+5. The plugin.
+
+An install in items 1 to 3 counts only when your user owns that folder and its file `.claude/gsd-core/bin/gsd_run`. Another user of the computer can then not supply `gsd_run` from a folder above your project. Windows has no user IDs, and no owner check. The configuration folder and the plugin have no owner check.
+
+On macOS and Linux, `PATH` cannot hold a folder with `:` in its path. The hook uses the next install.
+
+An install for a different runtime does not count. The folder `gsd-core/bin` of a source checkout does not count.
+
+To see which install the session uses, run this command in the session:
+
+```bash
+command -v gsd_run
+```
+
+The choice does not change when you go into a different repository during the session. To make the choice again, start a new session. An old install whose hook also runs in the session can put its own folder first. Update that install.
+
+---
+
 ## What to do about it
 
 The warning never changes the install's exit code — a shadowed install is a warning, not a failure, and the install itself is not broken. Your options, in order of how much they cost:

@@ -30,7 +30,7 @@ const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { withHome } = require('./helpers/isolated-env.cjs');
-const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
+const { shippedVerbCalls, registryKey } = require('./helpers/shipped-verb-calls.cjs');
 
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
@@ -933,16 +933,14 @@ describe('#6088 --json on the verbs of the families', () => {
   }
 });
 
-// ─── every shipped call of the #6088 families parses ───────────────────────
+// ─── every call that docs/ and capabilities/ write parses ──────────────────
 
 /**
- * A scan that finds fewer calls than this has gone blind. It sits below the 836 found when it was
- * set (shipped files and docs), so that removing a documented call or two does not turn the test red.
+ * A scan that finds fewer calls under docs/ than this has gone blind. It sits below the 895 found
+ * when it was set, so that removing a documented call or two does not turn the test red.
+ * lint-shipped-contract holds its own floors for the other shipped files.
  */
-const SHIPPED_CALL_FLOOR = 780;
-// The same for the calls read from docs/ alone (482 when set), which the shipped files would
-// otherwise make up for.
-const DOCS_CALL_FLOOR = 450;
+const DOCS_CALL_FLOOR = 840;
 // `file variable` pairs whose flags the scan cannot know: a flag bundle the document never
 // assigns a literal value. A new pair fails the test, so its flags get checked by hand.
 const UNRESOLVED_BUNDLES = [];
@@ -951,14 +949,8 @@ const CODE_CALLS = [
   ['state', 'record-session', '--stopped-at', 'here', '--session', 's', '--role', 'r', '--role-id', 'r1'],
   ['state', 'session-resume', '--handoff', 'h.md', '--session', 's', '--role-id', 'r1', '--action', 'resume'],
 ];
-// Prose that names the verb without its two required flags; the handler refused a flagless call before too.
 // `intel bogus-sub` is the unknown-subcommand example of docs/json-errors.md.
-const NAMED_NOT_CALLED = ['validate context', 'intel bogus-sub'];
-
-/** The registry key of a call: `capability trust list` has three words, most verbs two or one. */
-function registryKey(argv) {
-  return [3, 2, 1].map((n) => argv.slice(0, n).join('.')).find((key) => Object.hasOwn(CLI_SURFACE, key));
-}
+const NAMED_NOT_CALLED = ['intel bogus-sub'];
 
 function refusal(argv) {
   const verb = registryKey(argv);
@@ -976,15 +968,10 @@ function unknownFlags(argv) {
   return argv.filter((t) => t.startsWith('--') && !declared.includes(t.slice(2).split('=')[0]));
 }
 
-describe('#6088 shipped calls of the declared families', () => {
+describe('#6088 the calls of docs/ and capabilities/', () => {
   const { calls, unresolved } = shippedVerbCalls(path.join(__dirname, '..'));
 
-  test(`the scan finds at least ${SHIPPED_CALL_FLOOR} calls`, () => {
-    const written = calls.filter((c) => !c.variant && !c.mention).length;
-    assert.ok(written >= SHIPPED_CALL_FLOOR, `found ${written}`);
-  });
-
-  test(`the scan finds at least ${DOCS_CALL_FLOOR} of them under docs/`, () => {
+  test(`the scan finds at least ${DOCS_CALL_FLOOR} calls under docs/`, () => {
     const written = calls.filter((c) => !c.variant && !c.mention && c.file.startsWith('docs/')).length;
     assert.ok(written >= DOCS_CALL_FLOOR, `found ${written}`);
   });
@@ -1018,8 +1005,8 @@ describe('#6088 shipped calls of the declared families', () => {
 function scanOf(lines) {
   const root = createTempProject();
   try {
-    fs.mkdirSync(path.join(root, 'gsd-core'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'gsd-core', 'a.md'), ['```bash', ...lines, '```', ''].join('\n'));
+    fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'docs', 'a.md'), ['```bash', ...lines, '```', ''].join('\n'));
     const { calls, unresolved } = shippedVerbCalls(root);
     return { variants: calls.filter((c) => c.variant).map((c) => c.argv.join(' ')), unresolved };
   } finally {
@@ -1033,8 +1020,8 @@ describe('#6088 the shipped-call scan', () => {
     ['a bundle that closes a substitution', ['X_PARAM="--wave 2"', `INIT=$(${CALL} $X_PARAM)`], ['init execute-phase 1 --wave 2'], []],
     ['a bundle in a quoted substitution', ['X_FLAG="--tdd"', `INIT="$(${CALL} $X_FLAG)"`], ['init execute-phase 1 --tdd'], []],
     ['a bundle built with +=', ['X_FLAGS=""', 'X_FLAGS+=" --tdd"', `${CALL} $X_FLAGS`], ['init execute-phase 1 --tdd'], []],
-    ['a computed value beside a literal', ['X_FLAG="--tdd"', 'X_FLAG=$(pick)', `${CALL} $X_FLAG`], ['init execute-phase 1 --tdd'], ['gsd-core/a.md X_FLAG']],
-    ['a bundle never assigned', [`${CALL} $Y_FLAG`], [], ['gsd-core/a.md Y_FLAG']],
+    ['a computed value beside a literal', ['X_FLAG="--tdd"', 'X_FLAG=$(pick)', `${CALL} $X_FLAG`], ['init execute-phase 1 --tdd'], ['docs/a.md X_FLAG']],
+    ['a bundle never assigned', [`${CALL} $Y_FLAG`], [], ['docs/a.md Y_FLAG']],
     ['a quoted ${X:+"--flag"}', [`${CALL} \${X:+"--tdd"}`], ['init execute-phase 1 --tdd'], []],
     ['two echoes in one substitution', [`${CALL} $([ a ] && echo --tdd || echo --validate)`], ['init execute-phase 1 --tdd', 'init execute-phase 1 --validate'], []],
     ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
@@ -1062,6 +1049,45 @@ describe('#6088 the shipped-call scan', () => {
     } finally {
       cleanup(root);
     }
+  });
+
+  /** The scan of one fenced document at `file`. */
+  function scanAt(file, ...lines) {
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), ['```bash', ...lines, '```', ''].join('\n'));
+      return shippedVerbCalls(root).calls;
+    } finally {
+      cleanup(root);
+    }
+  }
+  const argvOf = (calls) => calls.map((c) => c.argv.join(' '));
+
+  test('reads capabilities/, and no file that lint-shipped-contract reads', () => {
+    const line = 'gsd_run query roadmap.analyze --nope # gsd-scan-ignore: #7854';
+    for (const root of ['gsd-core', 'agents', 'commands', 'skills']) assert.deepEqual(argvOf(scanAt(`${root}/a.md`, line)), [], root);
+    assert.deepEqual(argvOf(scanAt('capabilities/a.md', line)), ['roadmap analyze --nope']);
+  });
+
+  test('reads every verb of the registry', () => {
+    const verbs = Object.keys(CLI_SURFACE).map((verb) => `${verb.replaceAll('.', ' ')} --zz`);
+    assert.deepEqual(argvOf(scanAt('docs/a.md', ...verbs.map((verb) => `gsd-tools ${verb}`))), verbs);
+  });
+
+  test('progress is read with the spec of progress bar, in each form', () => {
+    const calls = scanAt('docs/a.md', 'gsd-tools progress json', 'gsd-tools progress --json');
+    assert.deepEqual(calls.map((c) => [registryKey(c.argv), c.mention]), [['progress.bar', false], ['progress.bar', false]]);
+  });
+
+  test('a verb with nothing after it is a mention, also in a diagram', () => {
+    const calls = scanAt('docs/a.md', 'gsd-tools query research-plan   ← the plan', 'gsd-tools query research-store (put)');
+    assert.deepEqual(calls.map((c) => c.mention), [true, true]);
+  });
+
+  test('a flag that no verb has, such as commit --respect-staged, is refused', () => {
+    const [call] = scanAt('docs/a.md', 'gsd-tools commit <message> [--amend] [--respect-staged]');
+    assert.match(refusal(call.argv), /--respect-staged/);
   });
 
   test('a usage form passes both of two bracketed flags, and every flag after a choice of values', () => {
@@ -1422,12 +1448,17 @@ describe('#6090 state patch reads field and value pairs through the seam', () =>
 });
 
 describe('#6090 shipped calls of the last declared commands', () => {
-  const { calls } = shippedVerbCalls(path.join(__dirname, '..'));
+  // Whether a command is called at all: this asks the shipped texts too, and judges no call.
+  const { calls } = shippedVerbCalls(path.join(__dirname, '..'),
+    ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'docs']);
   // No shipped file or doc calls these.
   const UNCALLED = ['estimate-calibration', 'extract-messages'];
 
   test('the scan finds a call of each command', () => {
-    const heads = new Set(calls.filter((c) => !c.mention).map((c) => c.argv[0]));
+    // A call of a verb with no argument is marked as a mention for the judging tests; it is still a
+    // call of the command. A mention without the binary carries a flag, so it is not one of these.
+    const made = calls.filter((c) => !c.mention || registryKey(c.argv) === c.argv.join('.'));
+    const heads = new Set(made.map((c) => c.argv[0]));
     const expected = [...new Set(Object.keys(LAST_VERBS).map((v) => v.split('.')[0]))];
     assert.deepEqual(expected.filter((h) => !heads.has(h) && !UNCALLED.includes(h)), []);
   });

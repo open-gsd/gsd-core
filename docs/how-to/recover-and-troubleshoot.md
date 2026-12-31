@@ -172,7 +172,7 @@ This happens when your current branch is ahead of the repository's default branc
 Since the fix landed, GSD automatically degrades to sequential execution on the main working tree and prints a one-line warning — the phase will complete without any action from you. To restore parallel execution permanently, run:
 
 ```bash
-node "$HOME/.claude/gsd-core/bin/gsd-tools.cjs" worktree set-baseref
+node "$HOME/.claude/gsd-core/bin/gsd-exec.cjs" worktree set-baseref
 ```
 
 For a full explanation and all available options, see [Fix the worktree base-mismatch (exit 42) error](fix-worktree-base-mismatch.md).

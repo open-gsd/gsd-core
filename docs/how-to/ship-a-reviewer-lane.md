@@ -79,7 +79,7 @@ Most lanes are `transport: "spawn"` — GSD runs a binary and reads its output. 
 Four fields decide whether the lane works at all, so get these right first:
 
 - **`invoke.args`** carries the `{{model}}`, `{{prompt}}`, `{{effort}}`, and `{{output}}` placeholders. GSD substitutes them; anything else is passed through literally.
-- **`promptChannel`** says how GSD's review prompt reaches the tool — `stdin` when it reads a pipe, `argv` or `argv-file-ref` when it takes the prompt path as an argument, `none` when the tool reads the working tree itself (as CodeRabbit does); `/gsd-code-review` refuses `none`, so an installed lane needs one of the other channels.
+- **`promptChannel`** says how GSD's review prompt reaches the tool. Use `stdin` when the tool reads its standard input. GSD connects the prompt file itself, so the tool must not require a pipe. Use `argv` or `argv-file-ref` when the tool takes the prompt path as an argument. Use `none` when the tool reads the working tree itself, as CodeRabbit does. `/gsd-code-review` refuses `none`, so an installed lane needs one of the other channels.
 - **`outputChannel`** is `stdout`, or `file-arg` when the tool writes to a path you name (then also declare `invoke.outputArg`, as `codex` does with `-o`).
 - **`timeoutFloorMs`** is the measured wall-clock floor for *your* tool. Lane divergence here is expected and correct — the descriptor exists to declare divergence in one place, not to impose one number on every lane.
 
@@ -164,10 +164,10 @@ npm run lint:generated-sync
 If you are shipping out-of-tree, package and install it like any other capability:
 
 ```bash
-gsd capability install <url>
+gsd_exec capability install <url>
 ```
 
-Uniqueness is checked across the merged first-party ∪ overlay set — a duplicate `slug`, a duplicate entry in `flags`, or a duplicate `reviewsSection` collides. **Expect that collision to be quiet.** `gsd capability install` does not run the cross-capability check; it runs at *load* time, and a colliding overlay is dropped from the active set with a warning rather than failing the install. First-party always wins.
+Uniqueness is checked across the merged first-party ∪ overlay set — a duplicate `slug`, a duplicate entry in `flags`, or a duplicate `reviewsSection` collides. **Expect that collision to be quiet.** `gsd_exec capability install` does not run the cross-capability check. That check runs at *load* time. A colliding overlay is then dropped from the active set with a warning, and the install does not fail. First-party always wins.
 
 That failure mode is worth internalizing before you debug it: the install command reports success, and your lane simply never appears. If a lane you just installed is missing from `gsd-tools review-lane sections`, suspect a name collision before you suspect the probe. Malformed values inside the body — a `slug` outside `^[a-z0-9][a-z0-9_-]*$`, an enum member that does not exist, an `outputArg` without `outputChannel: "file-arg"` — are ordinary validation errors and are reported directly.
 

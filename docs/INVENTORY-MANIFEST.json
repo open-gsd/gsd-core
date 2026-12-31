@@ -279,7 +279,6 @@
       "gates.md",
       "git-integration.md",
       "git-planning-commit.md",
-      "gsd-run-resolver.md",
       "honest-verifier.md",
       "ios-scaffold.md",
       "loop-hook-dispatch.md",
@@ -535,6 +534,7 @@
       "io.cjs",
       "jsonc-edit.cjs",
       "lane-evidence.cjs",
+      "launcher-text.cjs",
       "learnings.cjs",
       "legacy-cleanup.cjs",
       "loop-host-contract.cjs",
@@ -684,7 +684,8 @@
       "workstream.cjs",
       "worktree-base-ref.cjs",
       "worktree-safety.cjs",
-      "write-set.cjs"
+      "write-set.cjs",
+      "write-target.cjs"
     ],
     "hooks": [
       "gsd-agent-isolation-guard.js",

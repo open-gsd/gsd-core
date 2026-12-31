@@ -27,10 +27,12 @@
  *   7. Reverse direction: a workflow/command matching a quoted `## TOKEN`
  *      no agent declares or emits is dispatch-on-phantom
  *      (unmatched_consumer_token) — F9's shape from the consumer side.
- *   8. Every reference pointer an agent file carries either resolves to
- *      exactly the regular file it names, contained under
- *      gsd-core/references/, or is reported (unresolved_reference_include) —
- *      a pointer the follower declines is never silently dropped (#4930).
+ *
+ * The marker checks read an agent together with the reference files it points
+ * at. A pointer that does not name one regular file whole, contained under
+ * gsd-core/references/, adds no text and no finding here. Rule R5, run by
+ * lint-install-rewrite (`npm run lint:installs`), reports a pointer only when
+ * its target is missing from an install.
  *
  * Exit 0 = clean. Exit 1 = violations (with diagnostics on stderr).
  */
@@ -40,7 +42,7 @@
 const fs   = require('fs');
 const path = require('path');
 // The repo's ONE containment decision (ADR-4650, src/security.cts) — realpath-resolved, so an
-// intermediate component referring outside the root is refused before this loop reads the file.
+// intermediate component referring outside the root is refused before the file is read.
 const { tryWithinRoot } = require('../gsd-core/bin/lib/security.cjs');
 
 function resolveRoot(argv) {
@@ -113,18 +115,14 @@ function toRepoRelative(absPath) {
  * lives in `gsd-core/references/planner-guidance.md`, which the agent only
  * `@`-includes -- so the producer scan below must follow these includes to
  * see markers an agent's contract legitimately delegates to a reference doc.
- * Returns `{ includes, declined }`: `includes` are ROOT-relative paths
- * (`gsd-core/references/foo.md`), de-duplicated; `declined` are the pointers
- * this scan refused to follow, as written, each with its reason (#4930).
+ * Returns ROOT-relative paths (`gsd-core/references/foo.md`), de-duplicated.
  */
 function referenceIncludes(content) {
   const seen = new Set();
-  const declined = new Map();
   // Both spellings the agent corpus has carried: the installed-path form the
   // installer rewrites per profile, and the bare repo-relative `@gsd-core/…`
-  // form (#4841) that it does not. The bare form is now refused in agents/ by
-  // tests/shipped-reference-cites.test.cjs; it is followed here so a pointer
-  // that slips past that gate is still scanned rather than silently dropped.
+  // form (#4841) that it does not. Rule R5 reports the bare form in agents/; it
+  // is followed here too, so its reference is still scanned.
   //
   // THE TOKEN IS CAPTURED WHOLE AND THE NAME GRAMMAR IS ANCHORED AT BOTH ENDS.
   // Nested names are allowed (`few-shot-examples/verifier.md`); every segment
@@ -134,7 +132,7 @@ function referenceIncludes(content) {
   // than about its first few segments: an earlier form of this pattern ended
   // at `\.md` with no following boundary, so `…/references/tdd.md/xx/yy` was
   // followed as `tdd.md`, and THIS FUNCTION'S CALLER READS THE PATH IT
-  // RETURNS — `fs.readFileSync` in main()'s agent loop — so a truncated prefix
+  // RETURNS — `includeText`, below — so a truncated prefix
   // folded the wrong file's text into the scanned corpus. Matching the whole
   // whitespace-delimited token and requiring it to satisfy the grammar end to
   // end closes that by construction, and for any separator spelling rather
@@ -144,16 +142,12 @@ function referenceIncludes(content) {
   // comment said it did. The grammar's refusal of `.`/`..` segments covers the
   // TEXTUAL half only: an intermediate component that refers outside the tree
   // is resolved transparently on the way to the file. Containment is decided
-  // separately, below, by `tryWithinRoot` — and it has to be, because this
-  // loop READS what it resolves.
+  // separately, by `tryWithinRoot` in `includeText` — and it has to be, because
+  // what resolves there is READ.
   //
-  // A token that does not parse WHOLE is declined rather than truncated — the
-  // conservative half of the same rule — and the decline is RETURNED, not
-  // dropped (#4930): main() reports it as unresolved_reference_include. A
-  // skipped pointer is a scan this tool did not perform, and the verdict it
-  // prints depends on that scan, so the skip has to be visible in the tool's
-  // own output. tests/shipped-reference-cites.test.cjs reports the same token
-  // for the shipped agents/ tree; this is the half that holds for any --root.
+  // A token that does not parse WHOLE is not followed rather than truncated —
+  // the conservative half of the same rule. tests/shipped-reference-cites.test.cjs
+  // reports such a token for the shipped agents/ tree.
   // FOUR spellings. `@$HOME/.claude/` is a second installed-path form the installer rewrites
   // explicitly (applyAgentPathRewritesInner's `/\$HOME\/\.claude\//g` replace, beside the `~/.claude/`
   // one). The fourth is a FAMILY rather than a string: `--relative-includes` (#4377) makes a local
@@ -188,19 +182,31 @@ function referenceIncludes(content) {
       if (cut > 0 && !trailingProseOnly.test(raw.slice(raw.length - cut))) break;
       if (name.test(probe)) { candidate = probe; break; }
     }
-    if (candidate === null) {
-      declined.set(m[0], 'does not name a reference whole — the text continues past the name, so nothing is followed');
-      continue;
-    }
-    // AMBIGUITY, mirrored from the gate. If the UNSTRIPPED token also names something, the strip would
-    // pick one of two readings — and this loop READS what it picks, so it declines rather than guess.
-    if (candidate !== raw && fs.existsSync(path.join(ROOT, 'gsd-core', 'references', raw))) {
-      declined.set(m[0], `is ambiguous — \`${raw}\` itself names something on disk, so stripping it to \`${candidate}\` would pick one of two readings; neither is followed`);
-      continue;
-    }
+    if (candidate === null) continue;
+    // AMBIGUITY. If the UNSTRIPPED token also names something, the strip would pick one of two
+    // readings — and what is picked is READ, so neither is followed.
+    if (candidate !== raw && fs.existsSync(path.join(ROOT, 'gsd-core', 'references', raw))) continue;
     seen.add('gsd-core/references/' + candidate);
   }
-  return { includes: [...seen], declined: [...declined].map(([pointer, reason]) => ({ pointer, reason })) };
+  return [...seen];
+}
+
+/** The text of an included reference, or null where the pointer is not followed. */
+function includeText(refRelPath) {
+  // CONTAIN BEFORE READ. The name grammar refuses `.`/`..` segments, which covers the TEXTUAL
+  // half of containment and nothing else: an intermediate path component that refers outside
+  // the tree is resolved transparently on the way to the file, so a textually-clean name can
+  // still address something outside `references/`. What is read is folded into the scanned
+  // corpus, so the real path is what has to be checked.
+  const refsDir = path.join(ROOT, 'gsd-core', 'references');
+  const contained = tryWithinRoot(refRelPath.slice('gsd-core/references/'.length), refsDir);
+  if (contained === null) return null;
+  try {
+    // Read the ContainedPath the predicate returned, never a re-joined path (ADR-4650).
+    return fs.lstatSync(contained).isFile() ? fs.readFileSync(contained, 'utf-8') : null;
+  } catch {
+    return null;
+  }
 }
 
 function remedyFor(kind) {
@@ -243,7 +249,6 @@ function main() {
   const candidateMarkers = new Map();
   const agentTexts = new Map();
   const unclosedFenceViolations = [];
-  const includeViolations = [];
 
   // #4407: .compact.md variant siblings are an alternate rendering of their
   // canonical agent's SAME contract, not a distinct one — excluded so they
@@ -259,43 +264,7 @@ function main() {
     // Single pass over the agent's @-included references: each file is read
     // once and feeds BOTH the read-tag fold (agentTexts) and marker
     // extraction (producer/candidate attribution).
-    // #4930: every include this loop does NOT fold in is reported, never
-    // swallowed. An unfollowed include is text the marker verdict below was
-    // computed without, so a decline that leaves no trace in the output makes
-    // that verdict unexplainable. (lint-command-contract's @-ref existence rule
-    // covers commands' <execution_context> only, not agents.)
-    const includeTexts = [];
-    const reportInclude = (pointer, reason) => includeViolations.push({
-      kind: 'unresolved_reference_include',
-      agent,
-      marker: null,
-      detail: `${toRepoRelative(abs)}: ${pointer} ${reason}`,
-    });
-    const { includes, declined } = referenceIncludes(content);
-    for (const { pointer, reason } of declined) reportInclude(pointer, reason);
-    for (const refRelPath of includes) {
-      // CONTAIN BEFORE READ. The name grammar refuses `.`/`..` segments, which covers the TEXTUAL
-      // half of containment and nothing else: an intermediate path component that refers outside
-      // the tree is resolved transparently on the way to the file, so a textually-clean name can
-      // still address something outside `references/`. This loop READS what it resolves and folds
-      // the text into the scanned corpus, so the real path is what has to be checked.
-      const refsDir = path.join(ROOT, 'gsd-core', 'references');
-      const contained = tryWithinRoot(refRelPath.slice('gsd-core/references/'.length), refsDir);
-      if (contained === null) {
-        reportInclude(refRelPath, 'does not resolve inside gsd-core/references/');
-        continue;
-      }
-      try {
-        // Read the ContainedPath the predicate returned, never a re-joined path (ADR-4650).
-        if (!fs.lstatSync(contained).isFile()) {
-          reportInclude(refRelPath, 'is not a regular file');
-          continue;
-        }
-        includeTexts.push(fs.readFileSync(contained, 'utf-8'));
-      } catch (e) {
-        reportInclude(refRelPath, e && e.code === 'ENOENT' ? 'does not exist' : `could not be read (${e && e.code})`);
-      }
-    }
+    const includeTexts = referenceIncludes(content).map(includeText).filter((text) => text !== null);
     agentTexts.set(agent, [content, ...includeTexts].join('\n'));
     const { markers, candidates, unclosedFence } = extractMarkers(agentTexts.get(agent), knownMarkers);
     const inFenceMarkers = markers.filter(m => m.inFence).map(m => m.marker);
@@ -352,7 +321,6 @@ function main() {
   const allViolations = [
     ...parseViolations,
     ...unclosedFenceViolations,
-    ...includeViolations,
     ...contractViolationsList,
     ...readTagViolationsList,
     ...reverseViolationsList,
