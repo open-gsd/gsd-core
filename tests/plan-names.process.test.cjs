@@ -430,11 +430,11 @@ describe('#7879: the SUMMARY files of a plan with a three-part id', () => {
       ['02-01', true], ['2-01', true], ['03A-01', true], ['68', false], ['03A', false], ['05.1', false], ['AUTH-1', false],
     ];
     const plan = fc.tuple(fc.integer({ min: 1, max: 1200 }), fc.constantFrom('', '-a', '-setup', '-2024', '-24-hour', '-02-refactor'));
-    fc.assert(fc.property(fc.constantFrom(...PHASES_OF_FILES), fc.uniqueArray(plan, { minLength: 2, maxLength: 4, selector: ([n]) => n }),
+    // Distinct modulo 99, so the two-digit numbers below are distinct too.
+    fc.assert(fc.property(fc.constantFrom(...PHASES_OF_FILES), fc.uniqueArray(plan, { minLength: 2, maxLength: 4, selector: ([n]) => n % 99 }),
       ([phase, inMilestone], drawn) => {
         // A two-part id of the release has at most two digits in its plan number.
         const numbers = drawn.map(([n]) => String(inMilestone ? n : (n % 99) + 1).padStart(2, '0'));
-        if (new Set(numbers).size !== numbers.length) return;
         const plans = drawn.map(([, slug], i) => `${phase}-${numbers[i]}${slug}-PLAN.md`);
         for (const [i, name] of plans.entries()) {
           assert.equal(extractCanonicalPlanId(name, phaseNumbered(phase)),
@@ -488,6 +488,64 @@ describe('#7879: the SUMMARY files of a plan with a three-part id', () => {
       assert.deepStrictEqual(ok(root, ['phase-plan-index', typed]).plans.map((plan) => plan.has_summary), expected);
     });
   }
+});
+
+describe('#7879: which ROADMAP entries decide the phase of a folder', () => {
+  const { planPhaseOfDir } = require('../gsd-core/bin/lib/phase-locator.cjs');
+
+  const state = '---\nmilestone: v2.0\n---\n# State\n';
+  const current = '## v2.0 Now\n\n### Phase 2-01: x\n**Goal:** g\n';
+  const roadmapOf = (before, after = '') => `# Roadmap\n\n${before}\n${current}\n${after}`;
+  const shipped = '<details>\n<summary>v1.0 Shipped</summary>\n\n- [x] Phase 2: Billing\n\n### Phase 2: Billing\n\n</details>\n';
+
+  /** The planning folder of a new project with this ROADMAP, and the number read for `folder` under `phases`. */
+  function read(t, files, folder = path.join('phases', '02-01-m')) {
+    const root = createTempDir('gsd-7879-window-');
+    t.after(() => cleanup(root));
+    const planning = path.join(root, '.planning');
+    for (const [name, content] of Object.entries(files)) writeFiles(planning, [name], content);
+    const dir = path.join(planning, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    return { planning, number: () => planPhaseOfDir(dir)?.number ?? null };
+  }
+
+  for (const [title, before, after] of [
+    ['a heading in an HTML comment', '<!-- ### Phase 2: Y -->\n', ''],
+    ['a heading in a comment of several lines', '<!--\n### Phase 2: Y\n-->\n', ''],
+    ['a heading in a code fence', '```\n### Phase 2: Y\n```\n', ''],
+    ['a shipped entry in the details block of an earlier milestone', shipped, ''],
+    ['a phase of a later milestone', '', '## v3.0 Later\n\n### Phase 2: Y\n'],
+  ]) {
+    test(`${title} does not declare phase 2`, (t) => {
+      const p = read(t, { 'ROADMAP.md': roadmapOf(before, after), 'STATE.md': state });
+      assert.equal(p.number(), '02-01');
+    });
+  }
+
+  test('phase 2 of the current milestone leaves the name ambiguous, and a write is read by the next call', (t) => {
+    const p = read(t, { 'ROADMAP.md': roadmapOf(''), 'STATE.md': state });
+    assert.equal(p.number(), '02-01');
+    writeFiles(p.planning, ['ROADMAP.md'], `${roadmapOf('')}\n### Phase 2: Y\n`);
+    assert.equal(p.number(), null);
+    writeFiles(p.planning, ['ROADMAP.md'], roadmapOf(''));
+    assert.equal(p.number(), '02-01');
+  });
+
+  test('a new milestone in STATE.md is read by the next call', (t) => {
+    const p = read(t, { 'ROADMAP.md': roadmapOf('', '## v3.0 Later\n\n### Phase 3-01: z\n'), 'STATE.md': state });
+    assert.equal(p.number(), '02-01');
+    writeFiles(p.planning, ['STATE.md'], '---\nmilestone: v3.0\n---\n# State\n');
+    assert.equal(p.number(), null);
+  });
+
+  test('an archived folder is read with the roadmap file of its archive', (t) => {
+    const p = read(t, {
+      'ROADMAP.md': '# Roadmap\n\n## v2.0 Now\n\n### Phase 3: z\n',
+      'STATE.md': state,
+      'milestones/v1.0-ROADMAP.md': '# Roadmap\n\n<!-- ### Phase 2: Y -->\n\n### Phase 2-01: x\n',
+    }, path.join('milestones', 'v1.0-phases', '02-01-m'));
+    assert.equal(p.number(), '02-01');
+  });
 });
 
 describe('#7879: the number that a rename message proposes', () => {
