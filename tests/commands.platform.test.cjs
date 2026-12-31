@@ -703,7 +703,7 @@ describe('#8113 commit-to-subrepo and pr-subrepo: a listed folder that is not a 
       const before = parentState(root);
       const res = call(root, 'sub');
       assert.ok(!res.success, `expected a refusal, got: ${res.output}`);
-      assert.match(res.error, /git does not accept the `\.git` entry of sub-repo "sub"/);
+      assert.match(res.error, /Sub-repo "sub" has a `\.git` entry, but git uses a different folder as its top level/);
       assert.doesNotMatch(res.error, /git init/);
       assert.deepStrictEqual(parentState(root), before);
     });
