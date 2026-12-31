@@ -17,7 +17,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PHASE_INFO=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+PHASE_INFO=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Returns JSON with:
@@ -51,7 +51,7 @@ Use `roadmap get-phase` to validate phase exists:
 
 ```bash
 : "${GSD_WS?}"
-PHASE_CHECK=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick found)
+PHASE_CHECK=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick found) || exit
 if [ "$PHASE_CHECK" = "false" ]; then
   echo "ERROR: Phase ${PHASE} not found in roadmap"
   exit 1
@@ -64,5 +64,5 @@ Use `find-phase` for directory lookup:
 
 ```bash
 : "${GSD_WS?}"
-PHASE_DIR=$(gsd_run query find-phase "${PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+PHASE_DIR=$(gsd_run query find-phase "${PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```

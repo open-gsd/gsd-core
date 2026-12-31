@@ -147,7 +147,7 @@ When patches were found, write the `PATCHES_DIR` value Step 1 settled on into th
 
 ```bash
 CONFIG_DIR=$(dirname "$PATCHES_DIR")
-gsd_run runtime-identity --raw >/dev/null 2>&1 || true
+gsd_run runtime-identity --raw >/dev/null || exit
 # The verifier is the one that ships beside the launcher (symlinks followed).
 VERIFIER=""
 GSD_BIN=$(command -v gsd_run 2>/dev/null || true)

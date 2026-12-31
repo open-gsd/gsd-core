@@ -12,7 +12,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -35,7 +35,7 @@ Wait for response before continuing.
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
+INIT=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Track whether `.planning/` exists — some routes require it, others don't.

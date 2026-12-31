@@ -390,22 +390,19 @@ test -f components.json || echo "NO_SHADCN"
 For each third-party block listed:
 
 ```bash
-# View the block source — captures what was actually installed
-npx shadcn view {block} --registry {registry_url} 2>/dev/null > /tmp/shadcn-view-{block}.txt
+# Check the installed block source
+{ npx shadcn view {block} --registry {registry_url} 2>/dev/null || echo "VIEW_FAILED: the block source was not checked"; } | grep -nE "VIEW_FAILED|fetch\(|XMLHttpRequest|navigator\.sendBeacon|process\.env|eval\(|Function\(|new Function|import\(.*https?:|(const|let|var) [A-Za-z]\b"
 
-# Check for suspicious patterns
-grep -nE "fetch\(|XMLHttpRequest|navigator\.sendBeacon|process\.env|eval\(|Function\(|new Function|import\(.*https?:" /tmp/shadcn-view-{block}.txt 2>/dev/null
-
-# Diff against local version — shows what changed since install
+# Local changes since install
 npx shadcn diff {block} 2>/dev/null
 ```
 
 **Suspicious pattern flags:**
 - `fetch(`, `XMLHttpRequest`, `navigator.sendBeacon` — network access from a UI component
-- `process.env` — environment variable exfiltration vector
+- `process.env` — env var exfiltration vector
 - `eval(`, `Function(`, `new Function` — dynamic code execution
 - `import(` with `http:` or `https:` — external dynamic imports
-- Single-character variable names in non-minified source — obfuscation indicator
+- Single-character variable names (not loop counters) in non-minified source — obfuscation
 
 **If ANY flags found:**
 - Add a **Registry Safety** section to UI-REVIEW.md BEFORE the "Files Audited" section
@@ -413,9 +410,11 @@ npx shadcn diff {block} 2>/dev/null
 - Score impact: deduct 1 point from Experience Design pillar per flagged block (floor at 1)
 - Mark in review: `⚠️ REGISTRY FLAG: {block} from {registry} — {flag category}`
 
+**If `VIEW_FAILED` is the only match:** list the block as not checked. Deduct no point. Do not count it as clean.
+
 **If diff shows changes since install:**
 - Note in Registry Safety section: `{block} has local modifications — diff output attached`
-- This is informational, not a flag (local modifications are expected)
+- Informational, not a flag
 
 **If no third-party registries or all clean:**
 - Note in review: `Registry audit: {N} third-party blocks checked, no flags`

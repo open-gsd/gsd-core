@@ -13,9 +13,9 @@ Read all files referenced by the invoking prompt's execution_context before star
 Extract workspace name from $ARGUMENTS. Set `WORKSPACE_NAME` to it in each block below that reads it, single-quoted, each `'` written `'\''`. Init takes only the name of a folder directly inside the workspace folder; stop when it refuses.
 
 ```bash
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw) || exit
 [ -z "$WORKSPACE_NAME" ] || case "$WORKSPACE_NAME" in .|..|*/*|*\\*) echo "ERROR: not a workspace name: $WORKSPACE_NAME" >&2; exit 1;; esac
-INIT=$(gsd_run query init.remove-workspace "$WORKSPACE_NAME")
+INIT=$(gsd_run query init.remove-workspace "$WORKSPACE_NAME") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -97,9 +97,8 @@ Resolve the failed worktree removal manually, then rerun remove-workspace.
 Set `WORKSPACE_NAME` again, as in Setup. The block asks init again, for uncommitted changes and then for the path. A linked worktree has a `.git` file, a clone a `.git` folder:
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the workspace is not checked" >&2; exit 1; }
 case "$WORKSPACE_NAME" in ''|.|..|*/*|*\\*) echo "ERROR: not a workspace name: $WORKSPACE_NAME" >&2; exit 1;; esac
-DIRTY=$(gsd_run query init.remove-workspace "$WORKSPACE_NAME" --pick has_dirty_repos) || DIRTY=
+DIRTY=$(gsd_run query init.remove-workspace "$WORKSPACE_NAME" --pick has_dirty_repos) || { echo "ERROR: no answer from init; not deleted" >&2; exit 1; }
 case "$DIRTY" in
   false) ;;
   true) echo "ERROR: repositories in the workspace have uncommitted changes, or git status failed or took too long there; not deleted. Run git status in the folder. In a worktree, commit or stash; in a clone, commit and push or copy the changes out. Remove a folder that is no repository by hand." >&2; exit 1;;

@@ -15,13 +15,13 @@ Ensure config exists and load current state:
 
 ```bash
 : "${GSD_WS?}"
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
-gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
-INIT=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }})
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+INIT=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # `state.load` returns STATE frontmatter JSON from the SDK — it does not include `config_path`. Orchestrators may set `GSD_CONFIG_PATH` from init phase-op JSON; otherwise resolve the same path gsd-tools uses for flat vs active workstream (#2282).
 if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
-  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})"
+  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})" || exit
 fi
 ```
 
@@ -88,7 +88,7 @@ the user can configure `model_overrides` manually in .planning/config.json to ta
 models per agent.
 ```
 
-**Isolation resolution for the Worktrees question (#2486):** resolve the runtime's declared executor-isolation primitive and the current worktrees value before presenting the questions. Use `inspect-dispatch-isolation`, the **sentinel-free** inspection verb — never `dispatch-isolation`, whose #3045 contract records the resolved decision to the executor-dispatch sentinel as an unconditional side effect; a settings menu must not be able to stamp a sentinel the isolation guards then enforce against real dispatches. Sentinel-free is the exact claim: the shared CLI bootstrap still runs, but nothing it does can block a dispatch. The worktrees read deliberately carries no `--default`/fallback: an absent key must stay distinguishable from an explicit `false` (empty output = key absent), which the pre-selection rule below depends on.
+**Isolation resolution for the Worktrees question (#2486):** resolve the runtime's declared executor-isolation primitive and the current worktrees value before presenting the questions. Use `inspect-dispatch-isolation`, the **sentinel-free** inspection verb. Never use `dispatch-isolation` here. Its #3045 contract always records the resolved decision in the executor-dispatch sentinel. The isolation guards enforce that sentinel against real dispatches, so a settings menu must not write it. Sentinel-free is the exact claim: the shared CLI bootstrap still runs, but nothing it does can block a dispatch. The worktrees read carries no value fallback. Its `--default ""` prints empty output for an absent key, and a failed read stops the block. An absent key must stay distinguishable from an explicit `false`, which the pre-selection rule below depends on.
 
 A failed query is not a capability verdict, so track the two apart: settings still fails closed, but
 says so instead of claiming the runtime declares no primitive. The verb fail-closes an unknown runtime — or an
@@ -97,7 +97,7 @@ internal resolution error — to `none` and exits 0, so `INSPECTED_RESOLVED=fals
 
 ```bash
 : "${GSD_WS?}"
-_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
+_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 _ISOLATION_RC=$?
 if [ $_ISOLATION_RC -ne 0 ] || [ -z "$_INSPECTED_RAW" ]; then
   INSPECTED_ISOLATION=none
@@ -110,7 +110,7 @@ case "$INSPECTED_ISOLATION" in
   harness-worktree|orchestrator-worktree|none) ;;
   *) INSPECTED_ISOLATION=none; INSPECTED_RESOLVED=false ;;   # out of vocabulary is not a verdict either
 esac
-USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
+USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Use AskUserQuestion with current values pre-selected. Questions are grouped into six visual sections; the first question in each section carries the section-denoting `header` field (AskUserQuestion renders abbreviated section tags for grouping, max 12 chars).

@@ -24,16 +24,18 @@ in wave 0 before any signal exists).
    current layer, `$LAYER_ITEMS`.
 
 3. **Capability gate** (mirrors `/gsd:quick`'s own):
-   ```bash
+
+```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-   # #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-   GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-   [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-   PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
-   ```
+# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
+```
+
    In registry order, inject only active entries with `kind == "contribution"`
    and `into == "planner"` into each planner prompt below, using
    `fragment.inline` verbatim plus resolved `configValues`. Reuse this
@@ -43,7 +45,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    `mutating=false` (row 12's rule applies to any non-mutating wave, not just
    research). Set `LAYER_ITEMS` to this layer's quick ids, as a shell array, in this block:
    ```bash
-   QB_PLAN_CONC_JSON=$(gsd_run quick-batch effective-concurrency --jobs "$JOBS" --task-count "${#LAYER_ITEMS[@]}" --capacity "$CAPACITY" --isolation "$ISOLATION" --raw)
+   QB_PLAN_CONC_JSON=$(gsd_run quick-batch effective-concurrency --jobs "$JOBS" --task-count "${#LAYER_ITEMS[@]}" --capacity "$CAPACITY" --isolation "$ISOLATION" --raw) || exit
    PLAN_CONCURRENCY=$(printf '%s' "$QB_PLAN_CONC_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(String(j.concurrency))}catch{process.stdout.write("1")}})')
    ```
 
@@ -157,7 +159,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    ```bash
    : "${GSD_WS?}"
    LAYER_UPDATES_JSON=$(cat "$LAYER_UPDATES_FILE"); rm -f -- "$LAYER_UPDATES_FILE"
-   QB_UPDATE_JSON=$(gsd_run quick-batch update --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+   QB_UPDATE_JSON=$(gsd_run quick-batch update --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
    ```
    `$LAYER_UPDATES_JSON` is a JSON array of `{quickId, dependsOn, plannedFiles}`
    objects, one per item planned this round. **If this call fails** (an

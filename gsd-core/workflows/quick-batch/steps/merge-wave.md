@@ -22,7 +22,7 @@ by `$ITEM_COUNT` rounds):
    an out-of-order finisher waits). Set `WAVE_ORDER_JSON` and `READY_JSON` to
    those JSON arrays of quick ids in the block:
    ```bash
-   QB_MERGE_ELIG_JSON=$(gsd_run quick-batch merge-eligible --wave-order "$WAVE_ORDER_JSON" --ready "$READY_JSON" --raw)
+   QB_MERGE_ELIG_JSON=$(gsd_run quick-batch merge-eligible --wave-order "$WAVE_ORDER_JSON" --ready "$READY_JSON" --raw) || exit
    ```
    Parse `mergeable` — the PREFIX of `$WAVE_ORDER_JSON` currently mergeable.
    If empty, skip this wave this round (its first item hasn't finished yet).
@@ -49,16 +49,16 @@ by `$ITEM_COUNT` rounds):
        echo "NO_WORKTREE_RECORD quick_id=$quick_id"
        continue
      fi
-     SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw)
+     SLUG=$(gsd_run query generate-slug " $(item_field "$quick_id" description)" --raw) || { rc=$?; rm -f "$MERGE_MANIFEST_PATH"; exit "$rc"; }
      ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
      PLAN_CONTENT=$(cat "${ITEM_DIR}/${quick_id}-PLAN.md") || { echo "NO_PLAN quick_id=$quick_id"; continue; }
-     ENTRY_JSON=$(gsd_run quick-batch cleanup-entry \
+     if ! ENTRY_JSON=$(gsd_run quick-batch cleanup-entry \
        --agent-id "agent-${quick_id}" \
        --worktree-path "$WT_PATH" \
        --branch "$WT_BRANCH" \
        --expected-base "$EXPECTED_BASE" \
        --allowed-bases '["'"$EXPECTED_BASE"'"]' \
-       --plan-content "$PLAN_CONTENT" --raw) || { echo "NO_ENTRY quick_id=$quick_id"; continue; }
+       --plan-content "$PLAN_CONTENT" --raw); then echo "NO_ENTRY quick_id=$quick_id"; continue; fi
      # Append the entry to the manifest's "worktrees" array, in order.
      printf '%s' "$ENTRY_JSON" | node -e 'const fs=require("fs");const p=process.argv[1];const m=JSON.parse(fs.readFileSync(p,"utf8"));m.worktrees.push(JSON.parse(fs.readFileSync(0,"utf8")));fs.writeFileSync(p,JSON.stringify(m))' "$MERGE_MANIFEST_PATH"
    done

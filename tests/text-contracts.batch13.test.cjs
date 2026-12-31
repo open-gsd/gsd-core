@@ -390,7 +390,7 @@ describe('config-printout-masked (#7417)', () => {
   const dropArg = (command) => (text) => text.replace(`${command} ${WS_ARG}`, command);
   MUTATIONS.push(
     [INTEGRATIONS, 'one config-set loses the workstream argument', dropArg('config-set brave_search "<value>"')],
-    [SETTINGS, 'one config-get loses the workstream argument', dropArg('config-get workflow.use_worktrees --raw')],
+    [SETTINGS, 'one config-get loses the workstream argument', dropArg('config-get workflow.use_worktrees --default "" --raw')],
     [ADVANCED, '$WS is used in a fence that does not define it', (text) => text.replace(`WS="${WS_ARG}"\n`, () => '')],
     [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value>')],
     [SETTINGS, 'config-path loses the workstream argument', dropArg('config-path --raw')],

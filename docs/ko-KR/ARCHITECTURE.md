@@ -616,10 +616,10 @@ UI-SPEC.md (단계별) ───────────────────
     │
     ├── statusLine 이벤트 ──► gsd-statusline.js
     │   읽기: stdin (세션 JSON)
-    │   쓰기: stdout (형식화된 상태), /tmp/claude-ctx-{session}.json (브리지)
+    │   쓰기: stdout (형식화된 상태), <context folder>/claude-ctx-{session}.json (브리지)
     │
     ├── PostToolUse 이벤트 ──► gsd-context-monitor.js
-    │   읽기: stdin (도구 이벤트 JSON), /tmp/claude-ctx-{session}.json (브리지)
+    │   읽기: stdin (도구 이벤트 JSON), <context folder>/claude-ctx-{session}.json (브리지)
     │   쓰기: stdout (additionalContext 경고가 있는 hookSpecificOutput)
     │
     └── SessionStart 이벤트 ──► gsd-check-update.js

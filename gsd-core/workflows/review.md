@@ -178,7 +178,7 @@ for _f in phase ws; do
     exit 1
   fi
 done
-INIT=$(gsd_run query init.review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
+INIT=$(gsd_run query init.review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 
 # #2358: ONE run-scoped temp dir (portable via ${TMPDIR:-/tmp}) so overlapping
@@ -330,7 +330,10 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 RUN_DIR="{run_dir}"   # from gather_context
-REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEW_HOOKS_JSON=""
+if ! REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw); then
+  echo "Warning: cannot render the review:pre capability rules (see the error above) — the review goes on without them." >&2
+  REVIEW_HOOKS_JSON=""
+fi
 if [[ "$REVIEW_HOOKS_JSON" == @file:* ]]; then REVIEW_HOOKS_JSON=$(cat "${REVIEW_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
 REVIEWER_RULES=$(printf '%s' "$REVIEW_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="reviewer"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.replace(/<(\s{0,20}\/\s{0,20}capability_reviewer_rules)/gi,(m,g)=>"<"+String.fromCharCode(92)+g));if(h.length)process.stdout.write("<capability_reviewer_rules>\n"+h.join("\n\n")+"\n</capability_reviewer_rules>")}catch(e){}})' 2>/dev/null || true)
@@ -401,12 +404,11 @@ cycles stay sequential either way — only the lanes *within* one pass overlap.
 Set `SELECTED_REVIEWERS` to the slugs reviewer selection chose, comma-separated, in each block that reads it. It and `{explicit_slugs}` hold only slugs of known reviewers, never the typed text.
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 RUN_DIR="{run_dir}"
-REPO_ROOT="$(gsd_run query project-context --raw 2>/dev/null || pwd)"
+REPO_ROOT="$(gsd_run query project-context --raw)" || exit
 # SELECTED_REVIEWERS: comma-separated result of reviewer selection (ADR-0011 precedence:
 # explicit flags > --all > review.default_reviewers > all detected). Unchanged by this phase.
 # The slugs the user named with a reviewer flag, comma-separated; empty for --all or the defaults.
@@ -414,15 +416,13 @@ EXPLICIT_SLUGS="{explicit_slugs}"
 
 # #3034: opt-in concurrent lane dispatch. STRICT equality on "true" is deliberate — "1", "yes" and
 # "TRUE" must NOT opt in, so a mistyped config gets the conservative behaviour rather than firing
-# concurrent requests at a rate-limited provider. Note the `|| echo "false"` fallback is the
-# OPPOSITE polarity from the commit_docs guard, which fails OPEN: there, failing open preserves the
-# user's intent; here it would fire exactly the requests the default exists to prevent.
+# concurrent requests at a rate-limited provider.
 : "${GSD_WS?}"
-PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 
 gsd_run query review-lane plan \
   --selected "$SELECTED_REVIEWERS" --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \
-  > "$RUN_DIR/gsd-review-lanes.json"
+  > "$RUN_DIR/gsd-review-lanes.json" || exit
 
 # One lane, start to finish. Hoisted into a function so the sequential and concurrent paths share
 # ONE body: two dispatch bodies kept in sync by hand is the generative-fix divergence ADR-2782 spent
@@ -450,7 +450,7 @@ run_review_lane() {
   case ",$EXPLICIT_SLUGS," in *",$SLUG,"*) EXPLICIT_FLAG=--explicit ;; esac
   gsd_run query review-lane invoke --slug "$SLUG" \
     --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" $EXPLICIT_FLAG --json ${GSD_WS:+--ws=${GSD_WS##* }} \
-    > "$RUN_DIR/gsd-review-lane-result-$SLUG.json"
+    > "$RUN_DIR/gsd-review-lane-result-$SLUG.json" || exit
 }
 
 # Split ONCE, de-duplicated, and reuse for both loops below. Two reasons, and the second is
@@ -478,19 +478,26 @@ done
 # Unquoted `$(...)` re-splits identically under both shells regardless of
 # `SH_WORD_SPLIT` — same reason the accumulator-building loop above already
 # works under both.
+LANE_PIDS=""
+LANE_RC=0
 for SLUG in $(printf '%s' "$DISPATCH_SLUGS"); do
   if [ "$PARALLEL_LANES" = "true" ]; then
     run_review_lane "$SLUG" &
+    LANE_PIDS="$LANE_PIDS $!"
   else
-    run_review_lane "$SLUG"
+    ( run_review_lane "$SLUG" ) || LANE_RC=$?
   fi
 done
 
-# Join every dispatched lane. A bare `wait` with no background jobs returns 0, so the sequential
-# path needs no guard around it. NOTHING below this line may run before every lane has finished —
-# write_reviews renders REVIEWS.md and the consensus summary from the aggregate below, and a review
-# assembled from a partial set looks complete while silently missing a reviewer.
-wait
+# Join every dispatched lane, one process id at a time: a bare `wait` drops the status of each
+# lane. The sequential path has no id to join. NOTHING below this line may run before every lane
+# has finished — write_reviews renders REVIEWS.md and the consensus summary from the aggregate
+# below, and a review assembled from a partial set looks complete while silently missing a reviewer.
+# A lane that ran and failed exits 0; a non-zero status means `review-lane invoke` did not run.
+for LANE_PID in $(printf '%s' "$LANE_PIDS"); do
+  wait "$LANE_PID" || LANE_RC=$?
+done
+[ "$LANE_RC" -eq 0 ] || exit "$LANE_RC"
 
 # Aggregate in SELECTED_REVIEWERS order, NOT completion order, so the JSONL a concurrent run
 # produces is byte-identical to the one a sequential run produces. This is post-join and therefore

@@ -3196,21 +3196,86 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       assert.match(result.stdout, /^ONLY1-01$/m);
     });
 
-    test(`a failed ready-ids query preserves an errexit caller under ${shell}`, (t) => {
-      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
-      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+    // #7876: the gate ends with the status of the failed call. A caller without errexit keeps running and reads
+    // it; an errexit caller stops with it. Neither marks anything, and the message of the call shows.
+    for (const errexit of [false, true]) {
+      test(`a failed ready-ids query gives its status to ${errexit ? 'an errexit' : 'the'} caller under ${shell}`, (t) => {
+        const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+        if (shell === 'zsh' && skipIfNoZsh(t)) return;
+        const dir = makePhaseDir(tmpDir);
+        const planPath = path.join(dir, '05-01-PLAN.md');
+        fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
+        const result = runExtractedExecutorBash(tmpDir, {
+          PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
+        }, `${errexit ? 'set -e\n' : ''}gsd_run() { echo "CALL:$2" >&2; return 3; }`, shell, 'echo "STATUS=$?"');
+        assert.equal(result.outcome, 'exited');
+        assert.equal(result.exitCode, errexit ? 3 : 0, result.stderr);
+        assert.deepEqual(result.stdout.match(/^STATUS=\d+$/gm), errexit ? null : ['STATUS=3']);
+        assert.match(result.stderr, /WARN: No requirement IDs ready to mark complete/);
+        assert.match(result.stderr, /CALL:requirements\.ready-ids/);
+        assert.doesNotMatch(result.stderr, /CALL:requirements\.mark-complete/);
+      });
+    }
+
+    // #7876: with no temporary file the gate still shows why a call failed.
+    const runWithoutMktemp = (gsdRun, reqIds = 'ONLY1-01') => {
       const dir = makePhaseDir(tmpDir);
       const planPath = path.join(dir, '05-01-PLAN.md');
       fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
+      const bin = path.join(tmpDir, 'stub-bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'mktemp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
       const result = runExtractedExecutorBash(tmpDir, {
-        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
-      }, `set -e
-      gsd_run() { echo "CALL:$2" >&2; return 3; }`, shell, 'echo CALLER_SURVIVED');
+        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: reqIds,
+      }, `PATH="$(cd stub-bin && pwd):$PATH"\n${gsdRun}`, shell, 'echo "STATUS=$?"');
       assertShellExit(result, result.stderr);
-      assert.match(result.stdout, /^CALLER_SURVIVED$/m);
+      return result;
+    };
+
+    test(`with no temporary file, a failed ready-ids query still shows its message under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      const result = runWithoutMktemp("gsd_run() { echo 'ready-ids-boom' >&2; return 3; }");
+      assert.match(result.stderr, /ready-ids-boom/);
+      assert.match(result.stderr, /WARN: No requirement IDs ready to mark complete/);
+      assert.match(result.stdout, /^STATUS=3$/m);
+    });
+
+    test(`with no temporary file, a successful gate reports no failure under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      const result = runWithoutMktemp(`gsd_run() {
+        case "$2" in
+          requirements.ready-ids) printf '%s' '{"ready":["ONLY1-01"]}' ;;
+          requirements.mark-complete) printf '%s\\n' "$3" ;;
+          *) return 1 ;;
+        esac
+      }`);
+      assert.match(result.stdout, /^ONLY1-01$/m);
+      assert.match(result.stdout, /^STATUS=0$/m);
+      assert.doesNotMatch(result.stderr, /WARN|fail|error/i);
+    });
+
+    test(`a ready-ids query that prints IDs and then fails marks nothing under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      const result = runWithoutMktemp(`gsd_run() { echo "CALL:$2" >&2; printf '%s' '{"ready":["ONLY1-01"]}'; return 3; }`);
       assert.match(result.stderr, /CALL:requirements\.ready-ids/);
       assert.doesNotMatch(result.stderr, /CALL:requirements\.mark-complete/);
+      assert.match(result.stderr, /WARN: No requirement IDs ready to mark complete/);
+      assert.match(result.stdout, /^STATUS=3$/m);
     });
+
+    test(`a refused requirement ID is printed as it is written under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      // Backslash sequences as text: a shell that expands them would let an ID write its own lines.
+      const result = runWithoutMktemp('gsd_run() { return 0; }', 'ONLY1-01\\nWARN:\\033[31mred');
+      // The gate drops brackets from the list before it reads the IDs.
+      assert.ok(result.stderr.includes('Invalid requirement ID: ONLY1-01\\nWARN:\\03331mred\n'), result.stderr);
+      assert.match(result.stdout, /^STATUS=1$/m);
+    });
+
     test(`executor resolves plans/ layout when CDPATH is set under ${shell}`, (t) => {
       const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
       if (shell === 'zsh' && skipIfNoZsh(t)) return;
@@ -3843,7 +3908,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     }
   });
 
-  test('a failed ready-ids lookup includes the underlying error in the warning (#4944)', (t) => {
+  test('a failed ready-ids lookup shows the underlying error and the warning (#4944)', (t) => {
     const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
     writeRequirements(tmpDir, REQUIREMENTS);
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-feature');

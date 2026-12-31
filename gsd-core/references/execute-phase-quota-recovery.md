@@ -13,7 +13,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-ESC_JSON=$(gsd_run query resolve-execution gsd-executor --attempt "${QUOTA_ATTEMPT:-1}" --failure-class quota-exceeded ${GSD_WS:+--ws=${GSD_WS##* }})
+ESC_JSON=$(gsd_run query resolve-execution gsd-executor --attempt "${QUOTA_ATTEMPT:-1}" --failure-class quota-exceeded ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ESCALATED=$(echo "$ESC_JSON" | jq -r '.escalation.escalated')
 EXHAUSTED=$(echo "$ESC_JSON" | jq -r '.escalation.exhausted')
 ESC_FROM=$(echo "$ESC_JSON" | jq -r '.escalation.from')
