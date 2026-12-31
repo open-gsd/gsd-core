@@ -663,8 +663,12 @@ function laneReport(ctx: ProjectContext, id: string, inputs: LaneInputs, dispatc
 
 // ─── review.accept ───────────────────────────────────────────────────────────
 
+/** `Phase <n> (<name>)` of the fields of `init.code-review`. */
+const phaseTitle = (run: Run, fields: Record<string, unknown>): string =>
+  `Phase ${(fields['phase_number'] as string | null) ?? run.phase} (${(fields['phase_name'] as string | null) ?? ''})`;
+
 /** The inline summary of a committed REVIEW.md. */
-function reviewSummary(run: Run, text: string): string[] {
+function reviewSummary(run: Run, text: string, fields: Record<string, unknown>): string[] {
   const block = frontmatterOf(text) ?? '';
   const field = (pattern: RegExp): string => {
     const line = block.split('\n').find((entry) => pattern.test(entry));
@@ -679,7 +683,7 @@ function reviewSummary(run: Run, text: string): string[] {
   const depth = resolveDepth(run, scope?.files ?? []);
   const review = run.artifact('REVIEW');
   const lines = [
-    `Code Review Complete: Phase ${run.phase}`,
+    `Code Review Complete: ${phaseTitle(run, fields)}`,
     `  Depth:           ${depth.depth} (${depth.provenance})`,
     `  Files Reviewed:  ${reviewed}`,
     '  Findings:',
@@ -729,13 +733,14 @@ function cmdReviewAccept(ctx: ProjectContext, id: string, raw: boolean): void {
     const ids = history.checkReviewIds(run.dir);
     if (!ids.ok) messages.push(`Warning: the finding ids were not checked (${ids.error}). The review goes on.`);
     else if (ids.reused.length) messages.push(history.summarizeReusedIds(ids.reused));
-    if (initFields(run)['commit_docs'] === true) {
+    const fields = initFields(run);
+    if (fields['commit_docs'] === true) {
       const prefix = `${run.padded}-REVIEW.pass-`;
       const passes = fs.readdirSync(run.dir).filter((name) => name.startsWith(prefix) && name.endsWith('.md')).sort();
       const done = commit(run, `docs(${run.padded}): add code review report`, [review, ...passes.map((name) => `${run.dir}/${name}`)]);
       if (done.state === 'failed') messages.push(`Warning: the review report was not committed (${done.detail}). The review goes on.`);
     }
-    messages.push(...reviewSummary(run, text));
+    messages.push(...reviewSummary(run, text, fields));
   }
   clearLaneEvidence(review, { keepAuto: run.auto && valid });
   output({ messages }, raw);
@@ -998,32 +1003,45 @@ function cleanBackups(run: Run, commitDocs: boolean): string[] {
   return lines;
 }
 
+/** Without a report of this run: the earlier one is put back, or the newest saved one is named. */
+function restoreEarlierReport(run: Run): string[] {
+  const report = run.artifact('REVIEW-FIX');
+  const previous = run.artifact('REVIEW-FIX.previous');
+  if (isFile(previous)) {
+    try {
+      retryRenameSync(previous, report);
+      return [`${report} is from an earlier run.`];
+    } catch { /* the saved copies are named below */ }
+  }
+  const saved = [3, 2].map((n) => run.artifact(`REVIEW-FIX.iter${n}`)).filter(isFile)
+    .reduce((newest, file) => (newest === '' || fs.statSync(file).mtimeMs > fs.statSync(newest).mtimeMs ? file : newest), '');
+  return saved === '' ? [] : [`Latest saved report (may be from an earlier run): ${saved}`];
+}
+
+/** After a failed fixer: never a summary of success, whatever the report says. */
+function failedFixSummary(run: Run): string[] {
+  const found = isFile(run.artifact('REVIEW-FIX'));
+  return [
+    found ? 'Partial success — some fixes may have been committed.' : 'No fixes applied.',
+    `Some fix commits may already exist in git history — check git log for fix(${run.padded}) commits.`,
+    ...(found ? [] : restoreEarlierReport(run)),
+    `You can retry with ${followUp(run, ' --fix')}.`,
+  ];
+}
+
 function fixSummary(run: Run, fields: Record<string, unknown>): string[] {
   const report = run.artifact('REVIEW-FIX');
   const text = readText(report);
   if (text === null) {
-    const lines = ['⚠ No fix report generated', 'The fixer agent may have failed before completing.', `Check git log for any fix(${run.padded}) commits.`];
-    const previous = run.artifact('REVIEW-FIX.previous');
-    let restored = false;
-    if (isFile(previous)) {
-      try { retryRenameSync(previous, report); restored = true; } catch { restored = false; }
-    }
-    if (restored) {
-      lines.push(`${report} is from an earlier run.`);
-    } else {
-      const saved = [3, 2].map((n) => run.artifact(`REVIEW-FIX.iter${n}`)).filter(isFile)
-        .reduce((newest, file) => (newest === '' || fs.statSync(file).mtimeMs > fs.statSync(newest).mtimeMs ? file : newest), '');
-      if (saved !== '') lines.push(`Latest saved report (may be from an earlier run): ${saved}`);
-    }
-    lines.push(`Retry: ${followUp(run, ' --fix')}`);
-    return lines;
+    return ['⚠ No fix report generated', 'The fixer agent may have failed before completing.', `Check git log for any fix(${run.padded}) commits.`,
+      ...restoreEarlierReport(run), `Retry: ${followUp(run, ' --fix')}`];
   }
   const block = frontmatterOf(text) ?? '';
   const field = (name: string): string => new RegExp(`^${name}:(.*)$`, 'm').exec(block)?.[1].trim().replace(/^(["'])(.*)\1$/, '$2') ?? '';
   const status = field('status');
   const inScope = field('findings_in_scope');
   const lines = [
-    `Code Review Fix Complete: Phase ${(fields['phase_number'] as string | null) ?? run.phase} (${(fields['phase_name'] as string | null) ?? ''})`,
+    `Code Review Fix Complete: ${phaseTitle(run, fields)}`,
     `  Fix Scope:       ${fixScope(run)}`,
     `  Findings:        ${inScope}`,
     `  Fixed:           ${field('fixed')}`,
@@ -1031,7 +1049,8 @@ function fixSummary(run: Run, fields: Record<string, unknown>): string[] {
     ...(run.auto ? [`  Iterations:      ${field('iteration')}`] : []),
     `  Status:          ${status}`,
   ];
-  if (inScope === '0') {
+  // #4100: nothing was in scope, so `all_fixed` does not mean that the review is resolved.
+  if (inScope === '0' && status === 'all_fixed') {
     lines.push(`○ No findings were in fix scope (${fixScope(run)}). Out-of-scope findings (Info, and necessity unless --all) remain in ${run.artifact('REVIEW')}.`);
     if (!run.all) lines.push('Next step:', `  ${followUp(run, ' --fix --all')}  — Include them in the fix scope`);
   } else if (status === 'all_fixed') {
@@ -1058,10 +1077,10 @@ function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolea
   const commitDocs = fields['commit_docs'] === true;
   remove(run.artifact('REVIEW-CARRIED'));
   if (isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
-  const messages = commitFixReport(run, commitDocs && !agentFailed);
+  const messages = agentFailed ? [] : commitFixReport(run, commitDocs);
   if (run.auto && !agentFailed) messages.push(...cleanBackups(run, commitDocs));
   clearLaneEvidence(run.artifact('REVIEW'));
-  messages.push(...fixSummary(run, fields));
+  messages.push(...(agentFailed ? failedFixSummary(run) : fixSummary(run, fields)));
   output({ messages }, raw);
 }
 

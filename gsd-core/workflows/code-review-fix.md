@@ -55,6 +55,8 @@ This check runs before the config gate, so a user sees a wrong phase first.
 gsd_run query config-get workflow.code_review --default true --raw --run {run} || exit
 ```
 
+If the call fails, show its message and make the `lane-evidence-clear` call of this step, so that no later run reads the evidence (#5019). Then stop. Do not run `run end`.
+
 If the answer is not `true`, show this line:
 
 ```text
@@ -138,12 +140,7 @@ If Agent() fails, show this error:
 
 ```text
 Error: Code fix agent failed: {error_message}
-
-Some fix commits may already exist in git history. Check git log for fix({padded_phase}) commits.
-You can retry with /gsd:code-review {phase} --fix{workstream_args}.
 ```
-
-If the file at `fix_report_path` exists, say `Partial success — some fixes may have been committed.` If it does not exist, say `No fixes applied.`
 
 Do not start the loop. Do not run step `record_disposition`. Run the finishing call with `--agent-failed`:
 
@@ -151,7 +148,7 @@ Do not start the loop. Do not run step `record_disposition`. Run the finishing c
 gsd_run query review.fix-finish --run {run} --agent-failed
 ```
 
-It makes no commit and removes no `.iterN.md` backup. It removes the carried file and the lane evidence. With no report, it restores the report of an earlier run. Then run step `present_results`.
+It makes no commit and removes no `.iterN.md` backup. It removes the carried file and the lane evidence. With no report, it restores the report of an earlier run. Its messages say what may be committed and give the retry command. Then run step `present_results`.
 </step>
 
 <step name="auto_iteration_loop">
@@ -185,7 +182,7 @@ After the fixer returns:
 gsd_run query review.fix-loop --run {run} --after fix
 ```
 
-Read each answer the same way, until `action` is `done`. The verb copies the review and the fix report to `.iterN.md` backups, carries the earlier findings and checks the finding ids. Out-of-scope findings never reach `clean`, so only `findings_in_scope` 0 proves that no work is left (#4100).
+Read each answer the same way, until `action` is `done`. The verb copies the review to an `.iterN.md` backup, moves the fix report to one, carries the earlier findings and checks the finding ids. Out-of-scope findings never reach `clean`, so only `findings_in_scope` 0 proves that no work is left (#4100).
 
 ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task. Wait for the result of the subagent. Read no more files, edit no code and run no related tests.
 
