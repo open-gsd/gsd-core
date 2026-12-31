@@ -64,8 +64,7 @@ const PHASES = [
   ]],
   ['02-01-x', '2-01', [
     ['02-01-01-PLAN.md', '02-01-01', '02-01-01-SUMMARY.md'],
-    // With a three-part id the index pairs no SUMMARY named by the unit alone with a plan that has more words.
-    ['02-01-02-setup-PLAN.md', '02-01-02', '02-01-02-setup-SUMMARY.md'],
+    ['02-01-02-setup-PLAN.md', '02-01-02', '02-01-02-SUMMARY.md'],
     ['plans/PLAN-03-n.md', '02-01-03', 'plans/SUMMARY-03-n.md'],
   ]],
   ['AUTH-1-x', 'AUTH-1', [
@@ -375,6 +374,44 @@ describe('#7879: the plans of a phase inside a milestone', () => {
     assert.strictEqual(ok(p.dir, ['check', 'plan-completion', '--run', p.run, '--plan', '02-01-01']).state, 'complete');
     assert.deepStrictEqual(indexed(p, '2-01').map((plan) => plan.has_summary), [true, false]);
     assert.strictEqual(ok(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', '02-01-02']).unit, '02-01-02');
+  });
+});
+
+// A plan of a phase inside a milestone has a three-part id: `02-01-02`. Read as `02-01`, its id is the phase, so one
+// `02-01-SUMMARY.md` finished every plan of the phase and `02-01-02-SUMMARY.md` did not finish a plan with a slug.
+describe('#7879: the SUMMARY files of a plan with a three-part id', () => {
+  const { extractCanonicalPlanId, findUnsummarizedPlans } = coreUtils;
+
+  test('a two-part id is read as before, and a three-part id keeps its plan number', () => {
+    for (const [name, id] of [
+      ['68-01-PLAN.md', '68-01'], ['68-01-scaffolding-PLAN.md', '68-01'], ['14-06-2026-photos-PLAN.md', '14-06'],
+      ['03-01-24-hour-cache-PLAN.md', '03-01'], ['10-01A-auth-setup-PLAN.md', '10-01A'], ['3A-01-PLAN.md', '3A-01'],
+      ['02.1-01-setup-PLAN.md', '02.1-01'], ['46-6-rs-PLAN.md', '46-6-rs'], ['PRJ-03-02-setup-PLAN.md', '03-02'],
+      ['05-100-PLAN.md', '05-100'],
+      ['02-01-02-PLAN.md', '02-01-02'], ['02-01-02-setup-PLAN.md', '02-01-02'], ['02-01-12-PLAN.md', '02-01-12'],
+      ['02-01-02A-PLAN.md', '02-01-02A'], ['PRJ-02-01-03-api-PLAN.md', '02-01-03'],
+    ]) assert.equal(extractCanonicalPlanId(name), id, name);
+  });
+
+  test('02-01-02-SUMMARY.md finishes the plan 02-01-02 with a slug, and 02-01-SUMMARY.md finishes no plan', () => {
+    const plans = ['02-01-02-setup-PLAN.md', '02-01-03-api-PLAN.md'];
+    assert.deepStrictEqual(findUnsummarizedPlans(plans, ['02-01-02-SUMMARY.md']), [plans[1]]);
+    assert.deepStrictEqual(findUnsummarizedPlans(plans, ['02-01-SUMMARY.md']), plans);
+  });
+
+  test('one SUMMARY never finishes two plans with different numbers', () => {
+    // A plan number of 10 or more with a slug reads as before: `03-01-24-hour-cache` is the plan 03-01.
+    const planFile = fc.oneof(
+      fc.tuple(fc.integer({ min: 1, max: 9 }), fc.constantFrom('', '-a', '-setup', '-2024', '-24-hour'))
+        .map(([number, slug]) => `02-01-0${number}${slug}-PLAN.md`),
+      fc.integer({ min: 10, max: 99 }).map((number) => `02-01-${number}-PLAN.md`));
+    fc.assert(fc.property(fc.uniqueArray(planFile, { minLength: 2, maxLength: 4, selector: (file) => file.split(/-(?=PLAN)|\./)[0].slice(0, 8) }),
+      (plans) => {
+        const summaries = ['02-01-SUMMARY.md', ...plans.flatMap((plan) => [plan.replace('-PLAN', '-SUMMARY'), `${plan.slice(0, 8)}-SUMMARY.md`])];
+        for (const summary of summaries) {
+          assert.ok(plans.length - findUnsummarizedPlans(plans, [summary]).length <= 1, `${summary} beside ${plans.join(', ')}`);
+        }
+      }));
   });
 });
 
