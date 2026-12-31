@@ -14299,13 +14299,21 @@ const BACKQUOTE_TAG_RE = /(?<!<)<<(?!<)-?[ \t]*(?:[^\s;&|<>()`'"\\]|\\[^\n`]|\\(
 // The escapes of `$'…'` that give a carriage return or a `<`.
 const MADE_BY_ESCAPE_RE = /<<|\\(?:r|x0?[dD]|x3[cC]|x\{0*(?:[dD]|3[cC])\}|0?15|0?74|[uU]0*(?:[dD]|3[cC])|c[mM])/;
 const DUPLICATE_RE = /[<>]&|&>\|/g; // `&>|` is the zsh form that also overwrites
-// `>& /dev/null` as the last part of its command is read with certainty.
-const DISCARD_RE = /[ \t]*\/dev\/null(?=[ \t]*(?:$|;|&&|\||\)|\n))/y;
+// `>& word` as the last part of its command, for a plain literal word: no quote, `$`, glob, `~` or `\`. A pipe after it
+// is not such an end: zsh then writes to the file and to the pipe.
+const FILE_WORD_RE = /[ \t]*([A-Za-z0-9_./-]+)(?=[ \t]*(?:$|;|&&|\|\||\)|\n))/y;
 const DESCRIPTOR_RE = /[ \t]*(?:\d+-?|-)/y;
 const ENTITY_RE = /(?:[A-Za-z][A-Za-z0-9]+|#x?[0-9a-fA-F]+);/y;
 const WORD_END_RE = /$|[\s;&|()<>`}\]]/y;
 const POINT_BEFORE_QUOTE_RE = /(?:[,.:]+(?=\\?["']))?/y;
 const QUOTE_RE = /\\?["']/y;
+
+// Whether `>&` at `at` writes to a plain file name that ends its command and is not protected. Digits are a descriptor.
+const writesPlainFile = (command, at) => {
+  FILE_WORD_RE.lastIndex = at;
+  const word = FILE_WORD_RE.exec(command)?.[1];
+  return word !== undefined && !/^\d+-?$/.test(word) && !namesSecretOperand(word);
+};
 
 const matchesAt = (re, text, at) => {
   re.lastIndex = at;
@@ -14320,7 +14328,7 @@ function duplicatesAWord(written) {
   for (const found of command.matchAll(DUPLICATE_RE)) {
     if (found[0] === '&>|') return true;
     const at = found.index + 2;
-    if (found[0] === '>&' && (matchesAt(ENTITY_RE, command, at) || matchesAt(DISCARD_RE, command, at))) continue;
+    if (found[0] === '>&' && (matchesAt(ENTITY_RE, command, at) || writesPlainFile(command, at))) continue;
     if (!matchesAt(DESCRIPTOR_RE, command, at)) return true;
     let end = DESCRIPTOR_RE.lastIndex;
     if (matchesAt(POINT_BEFORE_QUOTE_RE, command, end)) end = POINT_BEFORE_QUOTE_RE.lastIndex;
