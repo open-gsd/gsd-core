@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { STATE, makeProject, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
+const { STATE, makeProject, gitIn, ok, refused,startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
 const runContext = require('../gsd-core/bin/lib/run-context.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -466,5 +466,78 @@ describe('#7888: the tasks and the run reach the batch', () => {
     const sections = require('../gsd-core/workflows/section-manifest.json');
     const entries = (sections.workflows ?? sections)['quick-batch'];
     assert.deepEqual(entries.map((entry) => entry.when.replace(/^flag:--/, '')).sort(), modes);
+  });
+});
+
+/** A batch of a run in a repository whose HEAD is the base of the batch. */
+function batchInRepository(t) {
+  const project = makeProject(t, { git: true });
+  const run = startRun(project, 'quick-batch', TASKS);
+  const id = ok(project, ['quick-batch', 'create', '--run', run]).batch_id;
+  return { project, run, id };
+}
+
+describe('#7888: a run is checked against the HEAD of the checkout (REQ-QB-12)', () => {
+  for (const verb of ['create', 'resume']) {
+    test(`${verb} --run of a batch whose base diverged is refused`, (t) => {
+      const { project, run } = batchInRepository(t);
+      gitIn(project, ['checkout', '-q', '--orphan', 'other']);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'other']);
+      const { error } = refused(project, ['quick-batch', verb, '--run', run], 'usage');
+      assert.ok(error.message.includes(gitIn(project, ['rev-parse', 'HEAD'])), error.message);
+    });
+  }
+
+  test('a HEAD that the batch recorded itself is accepted by create and resume', (t) => {
+    const { project, run, id } = batchInRepository(t);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'of the batch']);
+    ok(project, ['quick-batch', 'update', '--run', run, '--record-head']);
+    assert.equal(ok(project, ['quick-batch', 'create', '--run', run]).batch_id, id);
+    assert.equal(ok(project, ['quick-batch', 'resume', '--run', run]).manifest.batch_id, id);
+  });
+
+  test('an empty base revision is refused', (t) => {
+    const { project, run } = batchInRepository(t);
+    refused(project, ['quick-batch', 'resume', '--run', run, '--current-base-revision', ''], 'usage');
+  });
+});
+
+describe('#7888: quick-batch update takes its updates from a file in .planning', () => {
+  const statusAfter = (t, place) => {
+    const project = makeProject(t);
+    const run = startRun(project, 'quick-batch', TASKS);
+    const id = ok(project, ['quick-batch', 'create', '--run', run]).batch_id;
+    const quickId = manifest(project.planning, id).items[0].quick_id;
+    const file = path.join(project.root, place, 'updates.json');
+    fs.writeFileSync(file, JSON.stringify([{ quickId, status: 'failed' }]));
+    return { project, run, file, read: () => manifest(project.planning, id).items[0].status };
+  };
+
+  test('a file in .planning changes the items', (t) => {
+    const { project, run, file, read } = statusAfter(t, '.planning');
+    ok(project, ['quick-batch', 'update', '--run', run, '--updates-file', file]);
+    assert.equal(read(), 'failed');
+  });
+
+  test('a file outside .planning is refused and changes nothing', (t) => {
+    const { project, run, file, read } = statusAfter(t, '.');
+    const before = read();
+    refused(project, ['quick-batch', 'update', '--run', run, '--updates-file', file], 'usage');
+    assert.equal(read(), before);
+  });
+
+  test('an empty file is refused', (t) => {
+    const { project, run, file } = statusAfter(t, '.planning');
+    fs.writeFileSync(file, '');
+    const { error } = refused(project, ['quick-batch', 'update', '--run', run, '--updates-file', file], 'usage');
+    assert.ok(error.message.includes('--updates'), error.message);
+  });
+});
+
+describe('#7888: a task list has one source', () => {
+  test('--file beside a list in the text is refused', (t) => {
+    const project = makeProject(t);
+    taskFile(project);
+    refused(project, ['run', 'start', 'quick-batch', '--stdin'], 'flag_conflict', { input: `--file .planning/tasks.md\n${TASKS}` });
   });
 });
