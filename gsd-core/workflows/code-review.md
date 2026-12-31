@@ -37,7 +37,7 @@ Then read the values of the phase.
 gsd_run query init.code-review --run {run}
 ```
 
-If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir`, `commit_docs`, `fallow_enabled`, `fallow_mcp` and `section_manifest`.
+If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir`, `phase_number`, `commit_docs`, `fallow_enabled`, `fallow_mcp` and `section_manifest`.
 
 Parse JSON for: `reviewer_model`, `agent_skills_reviewer`, `reviewer_contributions` and `finish_owed`. The model is the one that `resolve-model gsd-code-reviewer` gives, so `model_overrides` apply (#2072).
 
@@ -65,7 +65,7 @@ Code review skipped (code-review capability inactive)
 
 When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Finish it as step `finish_owed_fix` says.
 
-Without an owed finish, run step `end_run` and exit.
+Then run step `end_run` and exit.
 
 The default is active. Skip the review only when the configuration turns it off.
 </step>
@@ -85,10 +85,12 @@ After an earlier review, only the later changes are in the scope (#3661). A `--f
 
 The verb writes a `~/` name of a `SUMMARY.md` file as a full path. It leaves out planning files. It names each deleted file, because a count can hide the loss of the whole work of the phase.
 
+When `finish_owed` is true, a fix of this run is not finished. Finish it now, before a new review, as step `finish_owed_fix` says. Then do what `action` says.
+
 | `action` | Do this |
 |---|---|
 | `review` | Continue with `structural_pre_pass`. |
-| `stop` | Do not spawn an agent. With `finish_owed` true, go to step `finish_owed_fix`. Else run step `end_run` and exit. |
+| `stop` | Do not spawn an agent. Run step `end_run` and exit. |
 | `fix` | Go to `dispatch_fix` at once, with the same run (#4665). There is no new review and nothing to commit. |
 
 A refused `--files` list, an unreadable scope and a wrong depth configuration are failed calls. Stop, as `run-context.md` says. Do not spawn an agent.
@@ -127,7 +129,7 @@ Right before the reviewer, archive the last pass and read the id seed (#6699).
 gsd_run query review.start --run {run}
 ```
 
-The answer holds `id_seed`, `review_path` and `finish_owed`. A failed call clears the lane evidence. Stop then, and do not spawn the reviewer.
+The answer holds `id_seed` and `review_path`. The verb refuses while a finish is owed. Stop after each failed call, and do not spawn the reviewer.
 
 Fill each placeholder of the prompt from an answer of a verb:
 
@@ -209,7 +211,7 @@ gsd_run lane-evidence-clear --run {run}
 
 Do NOT proceed to `commit_review`. Do NOT create a partial or empty REVIEW.md.
 
-With `finish_owed` true, go to step `finish_owed_fix`. Else run step `end_run` and exit.
+Run step `end_run` and exit.
 </step>
 
 <step name="commit_review">
@@ -237,9 +239,9 @@ Then run step `end_run`.
 <step name="finish_owed_fix">
 This step runs only when another step sends you here, because a fix of this run is not finished.
 
-Read `gsd-core/workflows/code-review-fix.md`. Do its step `record_disposition` with this run, and then each later step. Do not run another step of that file.
+Read `gsd-core/workflows/code-review-fix.md`. Do its steps `record_disposition` and `cleanup_iteration_backups` with this run. Show each line of `messages` of the finishing call. Do not run another step of that file.
 
-The disposition ledger comes first, because the finishing call removes reports that the ledger reads. The later steps end the run.
+The disposition ledger comes first, because the finishing call removes reports that the ledger reads. Then go back to the step that sent you here.
 </step>
 
 <step name="end_run">

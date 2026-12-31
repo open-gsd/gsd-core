@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: planning-workspace.cjs is an export= CommonJS module
@@ -98,7 +99,9 @@ interface Grammar {
   state?: Readonly<Record<string, StateField>>;
   /** A flag that the grammar does not know is a reviewer lane flag; the slugs are stored in `reviewers`. */
   laneFlags?: true;
-  project: 'required' | 'optional';
+  /** A check across the fields of `state`, after each field is good by itself. */
+  agrees?: (state: Record<string, unknown>) => string | null;
+  project:'required' | 'optional';
   /** The words of the resume command, before the positionals. */
   command: string;
 }
@@ -171,6 +174,18 @@ const FINISHED_STATE: StateField = {
   onContinue: 'keep',
 };
 
+/** Why the fields of a fix, each good by itself, are not a state that a verb writes, or null. */
+function fixDisagreement(state: Record<string, unknown>): string | null {
+  const loop = state['loop'] as { waiting: string } | undefined;
+  const owed = state['owed'] as { stopped: unknown; report: boolean } | undefined;
+  const finished = state['finished'] as { stopped: unknown; report: boolean } | undefined;
+  if (finished && loop && loop.waiting !== 'done') return 'its state "finished" stands beside a loop that is not done';
+  if (owed && finished && (owed.report !== finished.report || !isDeepStrictEqual(owed.stopped, finished.stopped))) {
+    return 'its states "owed" and "finished" differ';
+  }
+  return owed && !loop && !finished ? 'its state "owed" stands without a loop or a finish' : null;
+}
+
 const RUNTIME_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
@@ -238,6 +253,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     laneFlags: true,
     steps: {},
     state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE, owed: OWED_STATE, finished: FINISHED_STATE },
+    agrees: fixDisagreement,
     project: 'required',
     command: 'code-review',
   },
@@ -731,7 +747,7 @@ function stateFault(grammar: Grammar, state: unknown): string | null {
   if (!isPlainObject(state)) return 'its state is not an object';
   const fields = grammar.state ?? {};
   const bad = Object.keys(state).find((key) => !Object.hasOwn(fields, key) || !fields[key].check(state[key]));
-  return bad === undefined ? null : `its state "${bad.slice(0, 80)}" is not valid`;
+  return bad === undefined ? grammar.agrees?.(state) ?? null : `its state "${bad.slice(0, 80)}" is not valid`;
 }
 
 /** Why `raw` is not the record of `id` in the folder of `ws`, or null when it is. */
