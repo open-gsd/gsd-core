@@ -18,7 +18,7 @@ import {
 import type { VerbSpec } from './cli-surface.cjs';
 import { isFlagToken, positionalWords } from './command-arg-projection.cjs';
 import { COMMAND_CONFIG_KEYS, isCommandConfigKey } from './configuration.cjs';
-import { PathAcceptance, tryWithinRoot } from './security.cjs';
+import { realPathOf, validatePath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: the store is an `export =` module
 import workstreamStore = require('./active-workstream-store.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: config-file-read exports through `export =`
@@ -137,9 +137,12 @@ function pathCandidates(token: string): string[] {
     .filter((value) => value !== '');
 }
 
-/** Whether `target` is one of `folders` or is in one of them, by real path. */
+/**
+ * Whether `target` is one of `folders` or is in one of them, by real path. On Windows the folder of the call can have a
+ * short name (`RUNNER~1`) where git gives the long one, so the real path is the one of `realPathOf`.
+ */
 function isInside(target: string, folders: string[]): boolean {
-  return folders.some((folder) => tryWithinRoot(target, folder, PathAcceptance.AbsoluteInsideRoot) !== null);
+  return folders.some((folder) => validatePath(target, folder, { allowAbsolute: true, realpath: (file) => realPathOf(file) }).safe);
 }
 
 /**

@@ -1069,11 +1069,15 @@ test('a refused command is a tool error and the CLI does not start, in each spel
   assert.strictEqual(fs.existsSync(effect), true);
 });
 
-/** The text of an output or of a file, without the folder of its project and without times. */
+/**
+ * The text of an output or of a file, without the folder of its project and without times. On Windows an output can
+ * have the folder with `\\` (JSON), with `\`, or with `/`.
+ */
 function comparable(text, project) {
   return text
     .replaceAll(JSON.stringify(project).slice(1, -1), '<project>')
     .replaceAll(project, '<project>')
+    .replaceAll(project.replaceAll('\\', '/'), '<project>')
     .replace(/\d{4}-\d{2}-\d{2}(T[0-9:.]+Z)?/g, '<time>')
     .trim();
 }
