@@ -68,8 +68,77 @@ const READ_ROWS = [
   ['a variable built from pieces', "{ { printf 'a=.e\\n'; printf 'b=nv\\n' >&2; } 2>&1; echo 'cat $a$b'; } | bash"],
 ];
 
+// Each row is `[point, command, control]`: forms that the first change did not find.
+const SHORT_LIST = "{ printf 'cat .'; false && echo x; printf env; }";
+const SUBSTITUTED = "cat <<<'cat .'; echo x >&2; cat <<<env";
+const CONTROL_SUBSTITUTED = "cat <<<'cat .'; echo x >&2; cat <<<txt";
+const substituted = (head, tail = '') => [`${head}${SUBSTITUTED}${tail}`, `${head}${CONTROL_SUBSTITUTED}${tail}`];
+const NESTED = `bash -c "bash -c \\$'${BODY_JOIN.replace(/\\/g, '\\\\')}'"`;
+const ROUND2_REFUSED = [
+  ['name without quotes', "bash >&f -c 'cat .e\"\"nv'", "bash >&f -c 'cat READ\"\"ME'"],
+  ['name without quotes', "cat >&ls .e''nv", "cat >&ls READ''ME"],
+  ['name without backslashes', "bash >&f -c 'cat .e\\nv'", "bash >&f -c 'cat READ\\ME'"],
+  ['name without quotes', "echo $(( ' ${ cat .e''nv; } ' ))", "echo $(( ' ${ cat READ''ME; } ' ))"],
+  ['second eval', ...substituted('eval "$(ssh-agent)"; eval "$(', ')"')],
+  ['eval --', ...substituted('eval -- "$(', ')"')],
+  ['eval of a list', ...substituted('eval "true; $(', ')"')],
+  ['eval of backquotes', ...substituted('eval `', '`')],
+  ['shell -c of a substitution', ...substituted('bash -c "$(', ')"')],
+  ['shell here-string of a substitution', ...substituted('bash <<< "$(', ')"')],
+  ['printed pieces in a substitution', 'bash -c "$(printf \'cat .\'; printf env)"', 'bash -c "$(printf \'cat .\'; printf txt)"'],
+  ['here-string that is a name', 'cat "$(cat <<<.env)"', 'cat "$(cat <<<README.md)"'],
+  ['upper-case escape', "eval $'cat \\x3C\\x3CE\\nE\\ncat .env'", "eval $'cat \\x3C\\x3CE\\nE\\ncat README.md'"],
+  ['braced escape', "eval $'\\x{d}#;cat .env'", "eval $'\\x{d}#;cat README.md'"],
+  ['after an apostrophe', `cat <<Z\ndon't\nZ\nbash -c $'${BODY_JOIN}'`, "cat <<Z\ndon't\nZ\nbash -c $'ls README.md'"],
+  ['escaped $ quote', NESTED, NESTED.replace('.env', 'README.md')],
+  ['continued line in >&', "cat >\\\n&ls .env", "cat >\\\n&ls README.md"],
+  ['continued line in <&', "sh <\\\n&\"0\" -c 'cat .env'", "sh <\\\n&\"0\" -c 'cat README.md'"],
+  ['zsh &>|', "zsh -c 'bash &>|f -c \"cat .env\"'", "zsh -c 'bash &>|f -c \"cat README.md\"'"],
+  ['continued line in a tag', 'echo hi <<\\\n`E \\`x`cat .env`', 'echo hi <<\\\n`E \\`x`cat README.md`'],
+  ['quoted blank before a backquote', 'echo hi <<"E "`x`\ncat .env', 'echo hi <<"E "`x`\ncat README.md'],
+  ['escaped blank before a backquote', 'echo hi <<E\\ `x`\ncat .env', 'echo hi <<E\\ `x`\ncat README.md'],
+  ['three pieces', "{ printf 'cat .'; false && echo x; printf e; printf nv; } | bash", "{ printf 'cat .'; false && echo x; printf t; printf xt; } | bash"],
+  ['octal escape and %s', "{ printf 'cat %s' '.'; false && echo x; printf '\\145nv'; } | bash", "{ printf 'cat %s' '.'; false && echo x; printf '\\164xt'; } | bash"],
+  ['echo with \\c', "{ echo -en 'cat .\\c'; false && echo x; echo env; } | bash", "{ echo -en 'cat .\\c'; false && echo x; echo txt; } | bash"],
+  ['glob in the last piece', "{ printf 'cat .e'; false && echo x; printf 'n?'; } | bash", "{ printf 'cat .t'; false && echo x; printf 'x?'; } | bash"],
+  ...['mksh', 'fish', 'bash5', '"$SHELL"', "b''ash"].map((reader) => ['reader', `${SHORT_LIST} | ${reader}`, `${SHORT_LIST.replace('env', 'txt')} | ${reader}`]),
+  ['env -S with a path', '/usr/bin/env -S \'sh -c "\\r#;cat .env"\'', '/usr/bin/env -S \'sh -c "\\r#;cat README.md"\''],
+  ['>& /dev/null before words', "bash >&/dev/null -c 'cat .env'", "bash >&/dev/null -c 'cat README.md'"],
+];
+
 // Commands that a developer writes and that name `.env` without a read of it.
 const USUAL = [
+  // `env -S` is the option of the command `env` only.
+  "curl -sSf https://example.com | tr -d '\\r' > x; ls .env",
+  'git commit -S -m x; printf \'a\\r\\n\'; ls .env',
+  "printf 'A=1\\r\\n' >> .env; git log --stat",
+  // Text that no shell runs.
+  "cat > src/main.rs <<'EOF'\n// loads .env\nfn main() { let v: Vec<&str> = vec![]; }\nEOF",
+  "cat > a.md <<'EOF'\nUse `cat <<EOF` to write .env\nEOF",
+  "cat > a.md <<'EOF'\nRun `make >&log` before .env is made\nEOF",
+  "git commit -m 'docs: explain `cat <<EOF` for .env'",
+  "git commit -m 'fix: stop >&file from hiding .env'",
+  "gh pr create --body 'Runs `cmd >& /dev/null` before .env is made'",
+  "awk '{ print $1 >&\"/dev/stderr\" }' f; ls .env",
+  "echo '<a href=\"?x=1>&y=2\">'; ls .env",
+  "cat > t.go <<'EOF'\nx := a<&b // .env\nEOF",
+  // Quotes after a descriptor.
+  "echo \"it's\" >&2; echo \"don't\" >&2; ls .env",
+  "echo \"${x:-it's}\" >&2; ls .env",
+  "echo 'a' 2>&1; echo \"b's\" 2>&1 | tee x; ls .env",
+  'echo "usage: x 2>&1."; bash x.sh; ls .env',
+  // `>& /dev/null` as the last part of its command.
+  'cmd >& /dev/null; bash x.sh; test -f .env',
+  'make >&/dev/null && cp .env.example .env; sh x.sh',
+  // A text that ends its line joins nothing after it.
+  "{ echo 'cd .'; echo 'env'; } | bash",
+  "source <(echo 'DIR=.'; echo 'MODE=env')",
+  'echo .; echo env; bash x.sh',
+  "{ echo 'docker build -t app .'; echo 'env FOO=1 make'; } | bash",
+  "{ echo A=1; echo B=2; echo 'source .'; } | bash",
+  "printf 'cd .\\n' | bash; printf 'env\\n'",
+  'eval "$(ssh-agent -s)"; echo \'cd .\'; echo \'env ok (yes)\'',
+  'git commit -m "$(cat <<\'EOF\'\nfix: bash reads .env\nEOF\n)"',
   'npm test 2>&1 | tee log; ls .env',
   'bash -c "npm test 2>&1" && test -f .env',
   "bash -c 'npm test 2>&1' && test -f .env",
@@ -174,14 +243,30 @@ describe('#7977: a shell form that is not read with certainty', () => {
     assertBashBlocked('xargs cat <<< "$(printf .env)" >&f', { code: 'xargs-input-unseen' });
   });
 
-  test('row 12: long runs of the text that each form starts with are judged', () => {
-    const runs = ['${', "'${ ", '<<', '<\\\n', "$'\\", '-a', 'env ', '>&1"', '((', '<<`', '${$(', '>&'];
-    for (const run of runs) {
-      const command = `: .env.example ${run.repeat(Math.ceil(20000 / run.length))}`;
-      const block = bashVerdict(command);
-      assert.ok(block === null || typeof block.code === 'string', run);
+  // Counted work, not time: the join of the writers' texts and the substitutions that a reader gets.
+  test('row 12: the counted work grows with the number of writers and substitutions', () => {
+    const shapes = [
+      (n) => `{ ${"echo -n a/.; echo -n b=x; ".repeat(n)}} | bash; : .env`,
+      (n) => `${'eval "$(echo a)"; '.repeat(n)}: .env`,
+    ];
+    for (const shape of shapes) {
+      const work = (n) => {
+        bashVerdict(shape(n));
+        const { scan, reader, helper } = hookApi.workSpent();
+        return scan + reader + helper;
+      };
+      const one = work(500);
+      const two = work(1000);
+      assert.ok(two <= 2.2 * one + 100, `${two} at twice the size of ${one}`);
     }
   });
+
+  for (const [point, command, control] of ROUND2_REFUSED) {
+    test(`${point}: refused: ${JSON.stringify(command)}`, () => {
+      assertBashBlocked(command, UNREAD);
+      assertBashAllowed(control);
+    });
+  }
 
   test('row 12: random shell text gives no error', () => {
     const piece = fc.constantFrom('$', '{', '}', '(', ')', "'", '"', '\\', '\n', '<', '>', '&', '`', ' ', '.env', 'env', '-S', 'bash', 'echo');
