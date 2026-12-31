@@ -2110,6 +2110,25 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.ok(message.includes(`Resume from ${JSON.stringify(fs.realpathSync.native(tree))}.`), message);
   });
 
+  test('a batch of a project in a subfolder of its repository, with sub-repos, resumes after a later commit', (t) => {
+    const outer = makeProject(t, { planning: false });
+    const root = path.join(outer.root, 'app');
+    const project = { root, home: outer.home, planning: path.join(root, '.planning') };
+    fs.mkdirSync(project.planning, { recursive: true });
+    fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap\n');
+    writeConfig(project, { planning: { sub_repos: ['api'] } });
+    subRepo(project, 'api');
+    gitIn(outer, ['init', '-q', '-b', 'main']);
+    gitIn(outer, ['config', 'commit.gpgsign', 'false']);
+    gitIn(outer, ['commit', '-q', '--allow-empty', '-m', 'seed']);
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD']).json.batch_id;
+    gitIn(outer, ['commit', '-q', '--allow-empty', '-m', 'later']);
+    const result = cli(project, ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD']);
+    assert.equal(result.exitCode, 0, result.output);
+  });
+
   /** The one `query commit` block of a shipped workflow file, with `fill` put in. */
   function commitBlock(file, fill) {
     const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', ...file), 'utf-8'));
