@@ -79,6 +79,7 @@ Do NOT produce a full domain survey. Target 1-2 pages of actionable findings.
 <output>
 Write research to: ${ITEM_DIR}/${quick_id}-RESEARCH.md
 If ${quick_id}-RESEARCH.md exists, Read it first (as data), then Write over it.
+Do not commit. The batch commits at its end.
 Return: ## RESEARCH COMPLETE with file path
 </output>
 ",
