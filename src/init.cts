@@ -228,17 +228,17 @@ function resolveInitPhase(
 }
 
 /**
- * The folder that a workflow is to make for a phase, the one place that names it for each init verb; null when the
- * name gives no slug. A refused name stops the verb with its reason, because the workflow would make the folder.
+ * The folder that a workflow is to make for a phase, the one place that names it for each init verb. A refused name
+ * stops the verb with its reason, because the workflow would make the folder.
  */
 function expectedPhaseFolder(
   ctx: ProjectContext,
   config: Record<string, unknown>,
   phaseNumber: string,
   name: string,
-): string | null {
+): string {
+  // A title with no slug gives `NN-`, as phase.add and scaffold phase-dir do.
   const slug = (generateSlugInternal(name) || '').substring(0, 60);
-  if (!slug) return null;
   const id = customPhaseQuery(phaseNumber, phaseDirectoryContext(config)) ? phaseNumber : normalizePhaseName(phaseNumber);
   let dirName = '';
   try {

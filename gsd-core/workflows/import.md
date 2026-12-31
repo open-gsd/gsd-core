@@ -191,7 +191,7 @@ Determine the target directory by querying `init.phase-op` for the phase number 
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 phase_dir=$(printf '%s' "$INIT" | node -e "const p=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));process.stdout.write(p.phase_dir||p.expected_phase_dir||'')")
-[ -n "$phase_dir" ] || { echo "ERROR: phase {NN} has no folder and no folder name. Add it to ROADMAP.md, or make its number unique." >&2; exit 1; }
+[ -n "$phase_dir" ] || { echo "ERROR: phase {NN} has no folder and no folder name. Add it to ROADMAP.md with a name, or make its number unique." >&2; exit 1; }
 mkdir -p "$phase_dir"
 printf '%s\n' "$phase_dir"
 ```
