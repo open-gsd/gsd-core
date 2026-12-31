@@ -695,6 +695,14 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     refused(project, ['run', 'get', 'task_dir_name', '--run', run]);
   });
 
+  test('without a ROADMAP.md a template with no usable name is refused all the same', (t) => {
+    const project = makeProject(t, { config: { git: { quick_branch_template: '-x{slug}' } } });
+    fs.unlinkSync(path.join(project.planning, 'ROADMAP.md'));
+    const { error } = refused(project, initOfRun(project, 'Fix it'), 'usage');
+    assert.ok(error.message.includes('git.quick_branch_template'), error.message);
+    assert.deepEqual(quickDirs(project), []);
+  });
+
   test('a status lookup of a task answers although git.quick_branch_template gives no usable name', (t) => {
     const project = makeProject(t, { git: true, config: { git: { quick_branch_template: '-x{slug}' } } });
     fs.mkdirSync(path.join(project.planning, 'quick', '260101-abc-my-task'), { recursive: true });

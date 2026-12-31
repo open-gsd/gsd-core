@@ -98,6 +98,8 @@ function withRecord({ args }, fn) {
   const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
   try {
     fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+    // quick.md stops without a ROADMAP.md, so init.quick then stores no task folder for the run.
+    fs.writeFileSync(path.join(project, '.planning', 'ROADMAP.md'), '# Roadmap\n');
     divergeFromForkBase(project);
     const env = { ...homeSandboxEnv(project), GSD_TEST_MODE: '1', GSD_NOW_MS: String(WRITTEN_AT) };
     // #7888: the gate call names the run of the command and files of its task folder, so the run is

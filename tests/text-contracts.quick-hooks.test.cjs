@@ -259,8 +259,11 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
     [QUICK]: withLine(new RegExp(`^- \`${stage}\` [^\\n]*$`, 'm'), (l) => l.replace('Steps 2.5, 3 and 4', 'Steps 2.5 and 3')),
   }, new RegExp(`must run Step 4, which shows the note \\(skips Step 4: ${stage}\\)`)]),
   ['theGapsRerunUndefined', {
-    [VERIFICATION]: replaceOnce('run Step 6 again under the same isolation', 'run the executor again'),
-  }, /the gaps_found re-run must be Step 6 again/],
+    [VERIFICATION]: replaceOnce('and Step 6 again', 'and the executor again'),
+  }, /the gaps_found re-run must run the gate, the plan commit and Step 6 again/],
+  ['theGapsRerunWithoutTheGate', {
+    [VERIFICATION]: replaceOnce('run Step 5.55, Step 5.6', 'run Step 5.6'),
+  }, /the gaps_found re-run must run the gate, the plan commit and Step 6 again/],
   ['anEmptyScopeIsAFailure', {
     [DISPATCH_REFERENCE]: replaceOnce('nothing to evaluate', 'a failure'),
   }, /an empty resolved scope is nothing to evaluate.* \(missing: nothing to evaluate\)/],

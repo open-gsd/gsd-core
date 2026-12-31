@@ -2151,7 +2151,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const refusals = [];
     const failure = () => ({ reason: 'the run record is locked', code: 'lock_unavailable' });
     routeQuickBatchCommand({
-      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      args: ['quick-batch', 'create'],
       cwd: project.root,
       raw: false,
       ctx: resolveProjectContext(project.root),
@@ -3161,7 +3161,7 @@ describe('quick-batch create --run: the stored id and a second call (#7888)', ()
     const refusals = [];
     const snapshot = { ...record };
     routeQuickBatchCommand({
-      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      args: ['quick-batch', 'create'],
       cwd: project.root,
       raw: false,
       ctx: resolveProjectContext(project.root),
@@ -3221,7 +3221,7 @@ describe('quick-batch create --run: the stored id and a second call (#7888)', ()
     delete stale.batch_written;
     const refusals = [];
     routeQuickBatchCommand({
-      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      args: ['quick-batch', 'create'],
       cwd: project.root,
       raw: false,
       ctx: resolveProjectContext(project.root),
@@ -3240,7 +3240,7 @@ describe('quick-batch create --run: the stored id and a second call (#7888)', ()
     const before = fs.readFileSync(file, 'utf8');
     const refusals = [];
     routeQuickBatchCommand({
-      args: ['quick-batch', 'create', '--run', 'quick-batch-0000000000000000'],
+      args: ['quick-batch', 'create'],
       cwd: project.root,
       raw: false,
       ctx: resolveProjectContext(project.root),
