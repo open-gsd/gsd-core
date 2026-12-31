@@ -2179,7 +2179,7 @@ The verb answers three questions in this order:
 2. **Which folders?** Only a folder that belongs to this phase counts.
    - A regular file never counts.
    - A live folder that matches the number counts. A folder whose own id is the id of another section belongs to that section.
-   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current.
+   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them.
    - Archives count only for a section of another milestone. With a known version, the archive of that version counts. Without one, all archives count, the dated and the workstream archives included.
    - Archives do not count for a section of the current milestone, in a roadmap without a milestone section or list, or without a section.
 3. **Which status?** The disk status of each folder that counts. The most advanced status wins. Without a folder, `disk_status` is `no_directory`.

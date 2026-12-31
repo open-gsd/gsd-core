@@ -438,6 +438,27 @@ function listingMilestones(content: string, names: (entry: string) => boolean): 
   return [...new Set(versions)];
 }
 
+type RangeList = { version: string; first: number; last: number };
+
+/** The milestone lists with a range, such as `- v1.0 MVP - Phases 1-4`: a bullet, heading or summary of a version. */
+function rangeLists(content: string): RangeList[] {
+  return splitLines(blankFencesAndComments(content)).flatMap((line) => {
+    if (!/^\s{0,10}(?:[-*+]\s|#{1,3}\s|<summary)/.test(line)) return [];
+    const text = line
+      .replace(/^\s{0,10}(?:[-*+]|#{1,3})?\s{0,10}(?:\[[ xX]\]\s{0,10})?(?:<summary>\s{0,10})?/, '')
+      .replace(/\*/g, '');
+    const range = text.match(/\bPhases\s{1,4}(\d{1,6})\s{0,4}[-–]\s{0,4}(\d{1,6})(?![\w-]|\.\d)/i);
+    const version = range ? listMilestoneHeadings(`## ${text}`)[0]?.version : undefined;
+    return range && version ? [{ version, first: Number(range[1]), last: Number(range[2]) }] : [];
+  });
+}
+
+/** A range lists each whole phase from its first to its last number, and the decimal phases between them. */
+function rangeHolds({ first, last }: RangeList, number: string): boolean {
+  const [, whole, decimal] = number.match(/^(\d+)((?:\.\d+)*)$/) ?? [];
+  return whole !== undefined && Number(whole) >= first && (Number(whole) < last || (Number(whole) === last && !decimal));
+}
+
 /**
  * The section that `roadmap get-phase` finds for `phaseNum`: the id that its heading (or table row) gives, and the
  * milestone that it belongs to. Null without a section. Throws when ROADMAP.md is missing or cannot be read.
@@ -461,7 +482,10 @@ function phaseSection(ctx: ProjectContext, phaseNum: string): PhaseSection | nul
 
   const ranges = currentMilestoneRawRanges(raw, ctx, convention);
   const inRange = [ranges?.primary, ranges?.details].some((range) => !!range && raw.slice(range.start, range.end).includes(section));
-  const currentVersion = ranges ? listMilestoneHeadings(splitLines(raw.slice(ranges.primary.start))[0])[0]?.version : undefined;
+  const headingVersion = ranges ? listMilestoneHeadings(splitLines(raw.slice(ranges.primary.start))[0])[0]?.version : undefined;
+  // A roadmap that has only milestone bullets has no heading of the current milestone.
+  const info = getMilestoneInfo(ctx);
+  const currentVersion = headingVersion ?? (info.scope === SCOPE.COMPLETE ? info.value?.version : undefined);
   const isCurrent = (version: string): boolean => currentVersion === undefined ? inRange : sameMilestoneVersion(version, currentVersion);
   const belongsTo = (versions: string[], current: boolean): PhaseSection => ({ number, bracket, versions: current ? [] : versions, current });
 
@@ -471,10 +495,14 @@ function phaseSection(ctx: ProjectContext, phaseNum: string): PhaseSection | nul
   // Shared details: the lists of the milestones decide.
   const names = (entry: string): boolean => (!bracket || entry.includes(`${bracket.project}.${bracket.milestone}`))
     && [...scanMilestonePhaseIds(entry, convention)].some((id) => samePhaseReference(id, number));
-  const listed = listingMilestones(raw, names);
+  const withRange = rangeLists(raw);
+  const listed = [...new Set([
+    ...listingMilestones(raw, names),
+    ...withRange.filter((list) => !bracket && rangeHolds(list, number)).map((list) => list.version),
+  ])];
   if (listed.length > 0) return belongsTo(listed, listed.some(isCurrent));
   // A roadmap without any milestone section or list has only current sections, as `roadmap analyze` reads it.
-  const located = listMilestoneHeadings(raw).length > 0 || /<summary[^>]{0,200}>[^<]{0,200}v\d+\.\d+/i.test(raw);
+  const located = withRange.length > 0 || listMilestoneHeadings(raw).length > 0 || /<summary[^>]{0,200}>[^<]{0,200}v\d+\.\d+/i.test(raw);
   return belongsTo([], inRange || !located);
 }
 
