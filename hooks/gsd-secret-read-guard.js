@@ -3093,7 +3093,7 @@ function consumeHeredocBodies(str, i, tags) {
       body += line + '\n';
       if (heredocJoinsLines && !t.quoted) joinsNext = oddTrailingBackslashes(line);
     }
-    bodies.push({ body, quoted: t.quoted, seg: t.seg, fd: t.fd });
+    bodies.push({ body, quoted: t.quoted, seg: t.seg, fd: t.fd, ...(t.stripTabs && { stripTabs: true }) });
     if (!terminated) break;
   }
   return { bodies, end: i };
@@ -3135,7 +3135,7 @@ function consumeHeredocBodiesPrefix(str, i, tags, from = 0) {
         // A line equal to the delimiter ends as it always did, past its newline.
         const rest = line.length > lead + t.tag.length;
         if (rest) {
-          bodies.push({ body, quoted: t.quoted, seg: t.seg });
+          bodies.push({ body, quoted: t.quoted, seg: t.seg, ...(t.stripTabs && { stripTabs: true }) });
           return { bodies, end: i + lead + t.tag.length, next: k + 1 };
         }
         end = next;
@@ -4009,7 +4009,7 @@ function tokenize(str, reading) {
   // runs, kept out of `words`. Returns the index just past the last terminator line.
   const emitHeredocBodies = (r) => {
     for (const b of r.bodies) {
-      tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg, fd: b.fd });
+      tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg, fd: b.fd, ...(b.stripTabs && { stripTabs: true }) });
       if (!b.quoted) {
         const body = funsubs === null ? b.body : funsubsAsSubstitutions(b.body, true);
         if (shellSpans || heredocLinesJoined) collectShellSpans(body, nested); else collectSubstitutions(body, nested, reading); // bash expands $( ) here
@@ -8186,13 +8186,13 @@ function reconstructedProcsubs(inner, reading, ctx) {
     const second = readAbove ? [] : gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)]);
     addPrinted(second, first, added);
     const piped = pipedOn(seg, sepAfter, segTokens.get(seg + 1), heredocsBySeg.get(seg + 1));
-    writers.push({ cmdWords: pastReserved(cmdWords), feeds, bodies: bodiesBySeg.get(seg), segTokens: toks, piped });
+    const after = sepAfter.get(seg) === '&' ? segTokens.get(seg + 1)?.[0] : undefined;
+    writers.push({ cmdWords: pastReserved(cmdWords), feeds, bodies: bodiesBySeg.get(seg), segTokens: toks, piped, after });
   }
   for (const text of added.again) scripts.push(text);
   // The scripts above hold each write apart, and those of `cat` and `tee` after those of `echo` and `printf`; one more
   // holds all of them as the reader gets them.
-  const whole = writtenInOrder(writers);
-  if (whole !== null) scripts.push(whole);
+  for (const text of writtenInOrder(writers)) scripts.push(text);
   return scripts;
 }
 
@@ -10415,55 +10415,63 @@ function stageScripts(stages, ctx) {
   }
   for (const text of again) scripts.push(text);
   // The stages come nearest first, so the written order is the reverse.
-  const whole = writtenInOrder([...stages].reverse());
-  if (whole !== null) scripts.push(whole);
+  for (const text of writtenInOrder([...stages].reverse())) scripts.push(text);
   return scripts;
 }
 
-// What `writers`, one segment or stage each and in written order, are read to give to their reader, or null where fewer
-// than two of them write. A writer whose output goes into the next command of a pipe (`piped`), to another place or to
-// standard error writes none of it. These forms are not read in order and belong to #7977: a group with its own
-// redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run; `exec` redirects; `printf %d`;
-// `cat -n`; `builtin echo`. The characters are charged before the string is made.
+// The scripts of what `writers`, one segment or stage each and in written order, are read to give to their reader, each
+// made of two writes or more. A writer whose output goes into the next command of a pipe (`piped`) or to another place
+// writes none of it. A writer to standard error may still reach the reader, and one whose input is not known may write
+// nothing, so both texts are given, with and without such writers. These forms, for example, are not read in order and belong to #7977: a group with its own redirect,
+// feed or pipe; `&&`, `||`, conditions and functions that do not run; a loop body, which is read once; a chain of pipes
+// without a group; `exec` redirects; `printf %d`; `cat -n`; `builtin echo`. The characters of each text are charged
+// before the string is made.
 function writtenInOrder(writers) {
-  const parts = [];
-  let size = 0;
+  const all = [];
+  const kept = [];
   helperSteps += writers.length;
-  for (const { cmdWords, feeds, bodies, segTokens = [], piped = false } of writers) {
-    if (piped || stdoutGoes(segTokens) === 'away' || goesToStderr(segTokens)) continue;
-    const text = writerBytes(cmdWords, feeds, segTokens, bodies);
+  for (const { cmdWords, feeds, bodies, segTokens = [], piped = false, after } of writers) {
+    if (piped || stdoutGoes(segTokens) === 'away') continue;
+    const input = { known: true };
+    const text = writerBytes(cmdWords, feeds, segTokens, bodies, input);
     if (!text) continue;
-    parts.push(text);
-    size += text.length;
+    all.push(text);
+    if (input.known && !goesToStderr(segTokens, after)) kept.push(text);
   }
-  if (parts.length < 2) return null;
-  chargeReader(size);
-  return parts.join('');
+  const texts = [];
+  for (const parts of kept.length < all.length ? [all, kept] : [all]) {
+    if (parts.length < 2) continue;
+    chargeReader(parts.reduce((n, part) => n + part.length, 0));
+    texts.push(parts.join(''));
+  }
+  return texts;
 }
 
-// Whether the one redirect of the segment's output is certainly to standard error. With another one beside it
-// (`2>&1 >&2`), standard error may be the reader.
-function goesToStderr(segTokens) {
-  const at = [];
+// Whether the last redirect of the segment's stdout names standard error. `>& 2` is split at its `&`: the segment ends
+// with `>` and `after` is the first token of the next one. writtenInOrder reads the text with such a writer too, so a
+// wrong answer here (`2>&1 >&2`, a group with `2>&1`) can only add a script.
+function goesToStderr(segTokens, after) {
+  let last = -1;
   for (let k = 0; k < segTokens.length; k++) {
     const t = segTokens[k];
-    if (t.kind === 'op' && !t.read && !t.text.endsWith('<<<')) at.push(k);
+    if (t.kind === 'op' && !t.read && STDOUT_REDIRECT_RE.test(t.text)) last = k;
   }
-  if (at.length !== 1) return false;
-  const { text } = segTokens[at[0]];
-  if (text === '>&2' || text === '1>&2') return true;
-  const target = segTokens[at[0] + 1];
-  return /^1?>>?$/.test(text) && target !== undefined && (target.text === '/dev/stderr' || target.text === '/dev/fd/2');
+  if (last < 0) return false;
+  const { text } = segTokens[last];
+  if (/^1?>&2-?$/.test(text)) return true;
+  const target = segTokens[last + 1];
+  if (target === undefined) return /^1?>$/.test(text) && after?.text === '2';
+  return target.text === '/dev/stderr' || target.text === '/dev/fd/2';
 }
 
 // What an `echo`, `printf`, `cat` or `tee` is read to write, or null. `echo` and a here-string end with a line break,
 // `printf` only where its format has one, and `\c` ends the output of `echo -e` with none.
-function writerBytes(cmdWords, feeds, segTokens, bodies) {
+function writerBytes(cmdWords, feeds, segTokens, bodies, input) {
   const [cmd] = commandReadings(cmdWords);
   if (cmd === undefined) return null;
   if (cmd.base === 'cat' || cmd.base === 'tee') {
     if (cmd.base === 'cat' && catReadsFilesOnly(cmd.operands)) return null;
-    return stdinText(segTokens, bodies, feeds);
+    return stdinText(segTokens, bodies, feeds, input);
   }
   if (cmd.base !== 'echo' && cmd.base !== 'printf') return null;
   const texts = writtenBy(cmd);
@@ -10484,30 +10492,71 @@ function writerBytes(cmdWords, feeds, segTokens, bodies) {
   return cmd.base === 'echo' && !hasEchoNoNewline(cmd.operands) ? `${text}\n` : text;
 }
 
-// The text a `cat` or `tee` reads on its stdin, or null. Of the redirects of file descriptor 0 the last one counts:
-// a here-string, a here-document (`bodies`, its tokens) or a file. A here-document has its delivered body last
-// (heredocTexts). With none of its own, the command reads what a group around it is given (`feeds`).
+// The text a `cat` or `tee` reads on its stdin, or null where it reads a file or nothing. Of the redirects of file
+// descriptor 0 the last one counts: a here-string, a here-document (`bodies`, its tokens), a file or a copy of another
+// descriptor. `<&0` and a file that is stdin keep the input found before. With none of its own, or one that is not
+// known (`input.known` is then false), the command is read as given `feeds` (anyFeed).
 const STDIN_REDIRECT_RE = /^0?(?:<<<|<>|<|<&[\d-]*)$/;
-function stdinText(segTokens, bodies = [], feeds) {
+const KEEPS_STDIN_RE = /^\/dev\/(?:stdin|fd\/0)$/;
+function stdinText(segTokens, bodies = [], feeds, input) {
   let last = -1;
   for (let k = 0; k < segTokens.length; k++) {
     const t = segTokens[k];
-    if (t.kind === 'op' && !t.namedFd && STDIN_REDIRECT_RE.test(t.text)) last = k;
+    if (t.kind !== 'op' || t.namedFd || !STDIN_REDIRECT_RE.test(t.text)) continue;
+    if (/^0?<&0-?$/.test(t.text) || (/^0?<>?$/.test(t.text) && KEEPS_STDIN_RE.test(segTokens[k + 1]?.text))) continue;
+    last = k;
   }
   let body = null;
   for (const h of bodies) if (!h.fd || h.fd === '0') body = h; // one kind of heredoc token has no `fd`
   helperSteps += segTokens.length + bodies.length;
-  if (body !== null && (last < 0 || BEFORE_HEREDOC.has(segTokens[last]))) {
-    const read = heredocTexts(body);
-    return read[read.length - 1];
+  if (body !== null && (last < 0 || BEFORE_HEREDOC.has(segTokens[last]))) return deliveredBody(body);
+  if (last < 0) return anyFeed(feeds);
+  const { text } = segTokens[last];
+  const target = segTokens[last + 1];
+  if (text.endsWith('<<<')) return target?.kind === 'word' ? `${target.text}\n` : null;
+  const copy = /^0?<&(\d+)-?$/.exec(text);
+  if (copy) return descriptorText(copy[1], segTokens, last, bodies, feeds, input);
+  if (text.includes('<&')) return null; // `<&-` closes stdin
+  // `<& 3` and `<&$n` are split at the `&`, and an expansion may name stdin: not known.
+  if (target?.kind !== 'word' || expands(target)) return unknownInput(feeds, input);
+  const named = /^\/dev\/fd\/(\d+)$/.exec(target.text);
+  return named ? descriptorText(named[1], segTokens, last, bodies, feeds, input) : null;
+}
+
+function unknownInput(feeds, input) {
+  input.known = false;
+  return anyFeed(feeds);
+}
+
+// What descriptor `n` holds at token `at`, where a redirect of the same command gave it; else unknownInput.
+function descriptorText(n, segTokens, at, bodies, feeds, input) {
+  const redirect = new RegExp(`^${n}[<>]`);
+  for (let k = at - 1; k >= 0; k--) {
+    const t = segTokens[k];
+    if (t.kind !== 'op' || !redirect.test(t.text)) continue;
+    const target = segTokens[k + 1];
+    if (target?.kind !== 'word' || expands(target)) break;
+    if (t.text === `${n}<<<`) return `${target.text}\n`;
+    if ((t.text === `${n}<` || t.text === `${n}<>`) && !target.text.startsWith('/dev/')) return null; // a file
+    break;
   }
-  if (last >= 0) {
-    const target = segTokens[last + 1];
-    return segTokens[last].text.endsWith('<<<') && target?.kind === 'word' ? `${target.text}\n` : null;
-  }
-  if (bodies.length > 0 || hereStringTargets(segTokens).length > 0) return null;
-  if (feeds.hereStrings.length > 0) return `${feeds.hereStrings[feeds.hereStrings.length - 1]}\n`;
-  return feeds.heredocs.length > 0 ? feeds.heredocs[feeds.heredocs.length - 1] : null;
+  const body = bodies.findLast((h) => h.fd === n);
+  return body === undefined ? unknownInput(feeds, input) : deliveredBody(body);
+}
+
+// The last here-string, or else the last here-document, that the command or a group around it is given, or null.
+function anyFeed({ hereStrings, heredocs }) {
+  if (hereStrings.length > 0) return `${hereStrings[hereStrings.length - 1]}\n`;
+  return heredocs.length > 0 ? heredocs[heredocs.length - 1] : null;
+}
+
+// The body of heredoc token `h` as the command reads it (heredocTexts has it last); `<<-` removes the leading tabs.
+function deliveredBody(h) {
+  const read = heredocTexts(h);
+  const text = read[read.length - 1];
+  if (!h.stripTabs) return text;
+  chargeReader(text.length);
+  return text.replace(/^\t+/gm, '');
 }
 
 // Whether what segment `seg` writes goes into the next command and not on to the reader of the whole list: a pipe
@@ -10521,8 +10570,8 @@ function pipedOn(seg, sepAfter, nextTokens = [], nextBodies = []) {
 // Adds what a `cat` or `tee` prints for one segment or stage, whose first reading gave `first`. A text not written
 // before goes to `scripts`, one time. A text that another segment or stage wrote already is one more run of it
 // (`NAME+=`): it goes to `again`, which the caller adds after all the other scripts, so no script before it changes.
-// The script of writtenInOrder holds the repeats too; `again` helps where that script lacks a writer or holds one that
-// does not run.
+// The scripts of writtenInOrder hold the repeats too; `again` helps where such a script lacks a writer or holds one
+// that does not run.
 function addPrinted(texts, first, { written, scripts, again }) {
   const own = new Set(first);
   for (const text of texts) {
@@ -10576,7 +10625,8 @@ function pipeStages(s, bySeg, sepAfter, ctx, throughFilters = false) {
     const moved = fdMoved(seg, (bodies && bodies.get(segIdx)) || []);
     const piped = pipedOn(segIdx, sepAfter, bySeg.get(segIdx + 1), bodies && bodies.get(segIdx + 1));
     const feeds = { heredocs, hereStrings: hereStringTargets(seg), moved };
-    const stage = { words, cmdWords, segTokens: seg, bodies: bodies && bodies.get(segIdx), piped, feeds, filtered };
+    const after = sepAfter.get(segIdx) === '&' ? bySeg.get(segIdx + 1)?.[0] : undefined;
+    const stage = { words, cmdWords, segTokens: seg, after, bodies: bodies && bodies.get(segIdx), piped, feeds, filtered };
     stages.push(stage);
     return stage;
   };
