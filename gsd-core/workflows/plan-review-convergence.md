@@ -221,8 +221,8 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-FOUND_JSON=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
-PLAN_COUNT=$(printf '%s' "$FOUND_JSON" | jq -r '.plan_count_all // 0')
+PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick plan_count_all) || exit
+PLAN_COUNT="${PLAN_COUNT:-0}"
 ```
 
 If PLAN_COUNT == 0: Error — initial planning failed. Exit.
@@ -475,11 +475,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-FOUND_JSON=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-LIVE_PLAN_COUNT=$(printf '%s' "$FOUND_JSON" | jq -r '.plan_count // 0')
-ROADMAP_JSON=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
-PHASE_NAME=$(printf '%s' "$ROADMAP_JSON" | jq -r '.phase_name // empty')
-[ -n "$PHASE_NAME" ] || PHASE_NAME=$(printf '%s' "$FOUND_JSON" | jq -r '.phase_name // empty')
+LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count) || exit
+LIVE_PLAN_COUNT="${LIVE_PLAN_COUNT:-0}"
+PHASE_NAME=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name) || exit
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${PHASE_NAME}" --plans "${LIVE_PLAN_COUNT}"
 ```
 

@@ -700,17 +700,17 @@ Check for auto-advance trigger:
 
 1. Parse `--auto` flag from $ARGUMENTS
 2. Sync chain flag:
-   ```bash
+```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-   if [[ ! "$GSD_ARGS" =~ --auto ]]; then
-     gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }} || exit
-   fi
-   ```
+if [[ ! "$GSD_ARGS" =~ --auto ]]; then
+  gsd_run query config-set workflow._auto_chain_active false ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+fi
+```
 3. Read consolidated auto-mode (`active` = chain flag OR user preference):
    ```bash
    : "${GSD_WS?}"

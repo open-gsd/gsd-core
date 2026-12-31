@@ -19,6 +19,7 @@ IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
 GSD_PHASE_END
 PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
 PLANS_JSON=$(gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}") || { echo "Could not read the plans" >&2; exit 1; }
+if [[ "$PLANS_JSON" == @file:* ]]; then PLANS_JSON=$(cat "${PLANS_JSON#@file:}") || exit 1; fi
 PLAN_LIST=$(printf '%s\n' "$PLANS_JSON" | jq -r '.plans[]') || { echo "Could not read the plans" >&2; exit 1; }
 PLAN_LIST=$(printf '%s\n' "$PLAN_LIST" | tr -d '\r')
 CLAIMS=""

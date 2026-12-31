@@ -67,9 +67,7 @@ case "$PHASE" in \"*\"|\'*\') PHASE=${PHASE#?}; PHASE=${PHASE%?} ;; esac
 INIT=$(gsd_run init phase-op "${PHASE}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # The phase name comes from the roadmap: handed over in a file.
-PHASE_JSON=$(gsd_run query roadmap.get-phase "${PHASE}") || exit
-PHASE_NAME=$(printf '%s' "$PHASE_JSON" | jq -r '.phase_name // empty')
-[ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase "${PHASE}" --pick phase_name) || exit
+PHASE_NAME=$(gsd_run query init.phase-op "${PHASE}" --pick phase_name) || exit
 PHASE_NAME_FILE=$(mktemp "${TMPDIR:-/tmp}/gsd-phase-name-XXXXXX") && printf '%s' "$PHASE_NAME" > "$PHASE_NAME_FILE" && echo "PHASE_NAME_FILE=$PHASE_NAME_FILE" || exit 1
 ```
 

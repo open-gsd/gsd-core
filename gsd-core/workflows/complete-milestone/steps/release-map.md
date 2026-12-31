@@ -23,19 +23,19 @@ Set `RELEASE_MAP_DIR` to the working directory for the two JSON files: `RELEASE_
 
 3. **Validate everything before anything is written:**
 
-   ```bash
-   # Read-loaded file: write the command's original argument string in place of $ARGUMENTS
+```bash
+# Read-loaded file: write the command's original argument string in place of $ARGUMENTS
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-   GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-   [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-   gsd_run query milestone release-tags ${GSD_WS:+--ws=${GSD_WS##* }} --map "$RELEASE_MAP_DIR/tags.json" --dry-run || exit
-   gsd_run query milestone.complete ${GSD_WS:+--ws=${GSD_WS##* }} "v[X.Y]" --dry-run --release-map "$RELEASE_MAP_DIR/release-map.json"
-   ```
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+gsd_run query milestone release-tags ${GSD_WS:+--ws=${GSD_WS##* }} --map "$RELEASE_MAP_DIR/tags.json" --dry-run || exit
+gsd_run query milestone.complete ${GSD_WS:+--ws=${GSD_WS##* }} "v[X.Y]" --dry-run --release-map "$RELEASE_MAP_DIR/release-map.json"
+```
 
-   If the first reports `ok: false`, show each error with its repository and `reason`; a `tag_conflict` means the tag already exists at a different commit and is never overwritten. A first check that fails stops the block, so the second check does not run. If the second fails, it lists every release map problem. Let the user correct the entries or abort, and repeat. Do not continue while either check fails.
+   If the first reports `ok: false`, show each error with its repository and `reason`. A `tag_conflict` means the tag already exists at a different commit and is never overwritten. A first check that fails stops the block, so the second check does not run. If the second fails, it lists every release map problem. Let the user correct the entries or abort, and repeat. Do not continue while either check fails.
 
 4. **One consolidated confirmation.** Show a single table and ask once (AskUserQuestion: "Create these tags? Nothing is pushed." — Create / Edit / Cancel). Include the commit each tag will be placed on (`commit`, shortened, from the dry-run result) and say so when the tag lands on the repository's current `HEAD` rather than a given SHA or when the result reports `detached_head`:
 
