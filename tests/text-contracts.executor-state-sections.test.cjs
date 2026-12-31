@@ -127,7 +127,6 @@ describe('executor-state-sections (#6388)', () => {
       swap('Prompt: `' + WS_LINE + '`, task range,', 'Prompt: task range,'), /segment executors' prompt must carry the workstream line/],
     ['the workstream line gone from the quick executor prompt', QUICK, swap(`${WS_LINE}\n`, ''), /quick executor prompt must carry the workstream line/],
     ['the workstream line with a hard-coded name in quick-batch', QUICK_BATCH, swap(WS_LINE, '<workstream>GSD_WS="--ws main"</workstream>'), /quick-batch harness executor prompt must carry the workstream line/],
-    ['the {GSD_WS} mapping gone from quick-batch', QUICK_BATCH, swap("   - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).\n", ''), /quick-batch must map \{GSD_WS\}/],
     // No STATE.md in the four executor required-reading blocks.
     ['STATE.md back in the execute-phase harness prompt', EXECUTE_PHASE,
       insertAfter('       - ${PROJECT_ROOT}/{phase_dir}/{plan_file} (Plan)', '       - ${PROJECT_ROOT}/{state_rel} (State)'), /harness executor prompt must not list STATE\.md/],

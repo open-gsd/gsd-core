@@ -174,10 +174,10 @@ describe('quick-batch leaf prompts: DATA_START/DATA_END boundary on every raw ta
 // ─── Isolation model coverage (rows 20-22) ──────────────────────────────────
 
 describe('quick-batch workflow: isolation model coverage (rows 20-22)', () => {
-  test('worktree-dispatch.md covers harness-worktree, orchestrator-worktree, and none', () => {
+  // #7888: the gate call passes --single-agent, so an orchestrator-worktree host gets `none`.
+  test('worktree-dispatch.md covers harness-worktree and none', () => {
     const content = readStep('worktree-dispatch.md');
     assert.match(content, /isolation == "harness-worktree"/);
-    assert.match(content, /isolation == "orchestrator-worktree"/);
     assert.match(content, /isolation == "none"/);
   });
 
