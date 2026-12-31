@@ -13,6 +13,7 @@ const path = require('node:path');
 const { createTempDir, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { makeProject, ok, startRun } = require('./helpers/quick-run-cli.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // Workflows plus the shipped references they splice into their own fences.
@@ -29,7 +30,10 @@ const markdownFiles = () => SCAN_DIRS.flatMap(walk).filter((f) => f.endsWith('.m
 // Shell assignment lines only: reference prose also names `gsd_run loop render-hooks <point>`.
 // The assignment may follow `if !` (the step goes on after a failed call) or `[ -n "${NAME:-}" ] ||` (only when
 // the value is not set yet).
-const CALL_LINE = /^\s*(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
+// #7888: quick and quick-batch call the verb on its own line with `--run {run}`, and keep no shell value.
+const CALL_LINE = /^\s*(?:(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks|gsd_run loop render-hooks \S+ --run \{run\})/;
+// Such a call passes no --ws: the run holds the workstream it was started with.
+const carriesRun = (argv) => argv.includes('[--run][{run}]');
 /** Every shell line that invokes `gsd_run loop render-hooks`, as { file, line }. */
 function renderHookCalls() {
   return markdownFiles().flatMap(({ file, lines }) => lines
@@ -133,6 +137,10 @@ function judge(blocks, { expected, ...run }) {
       const seen = got.get(site) || [];
       if (!seen.length) failures.push(`${site} did not invoke loop render-hooks`);
       for (const argv of seen) {
+        if (carriesRun(argv)) {
+          if (argv.includes('--ws')) failures.push(`${site} passes --ws beside --run: ${argv}`);
+          continue;
+        }
         if (expected === null && argv.includes('--ws')) failures.push(`${site} passes --ws with no workstream: ${argv}`);
         if (expected !== null && !argv.includes(`[--ws=${expected}]`)) failures.push(`${site} omits --ws=${expected}: ${argv}`);
       }
@@ -200,6 +208,17 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
     assert.deepEqual(inBlocks.sort(), calls.map((c) => `${c.file}:${c.line}`).sort());
   });
 
+  test('#7888: a call with --run renders the hooks of the workstream the run was started with', (t) => {
+    const project = makeProject(t, { config: {}, workstreams: ['B'] });
+    fs.writeFileSync(path.join(project.planning, 'workstreams', 'B', 'config.json'), JSON.stringify({ workflow: { research: false } }));
+    const run = startRun(project, 'quick', '--ws B fix it');
+    const hooks = (...more) => ok(project, ['loop', 'render-hooks', 'plan:pre', ...more, '--raw'])
+      .activeHooks.map((hook) => `${hook.capId}:${hook.kind}`);
+    const named = hooks('--ws=B');
+    assert.notDeepEqual(named, hooks(), 'the two configs must give different hooks, or the case proves nothing');
+    assert.deepEqual(hooks('--run', run), named);
+  });
+
   test('#7292: every block of a Read file that parses $ARGUMENTS says what to write there (#4772)', () => {
     const read = markdownFiles().filter(({ file, lines }) => isReadFile(file) && renderHookFences(file, lines).length);
     assert.ok(read.some(({ file }) => file.endsWith('execute-phase/steps/verify-phase-goal.md')), 'the step files are checked');
@@ -228,8 +247,9 @@ describe('#7292 shipped blocks parse --ws before they render hooks', { skip: ski
         assert.ok(seen.length >= 1, `${site} did not invoke loop render-hooks`);
         const own = seen.map((argv) => {
           const all = [...argv.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]).slice(2);
-          assert.equal(all.filter((a) => a.startsWith('--ws=')).length, 1, `${site} must pass --ws= once: ${argv}`);
-          return JSON.stringify(all.filter((a) => !a.startsWith('--ws=')));
+          const run = carriesRun(argv);
+          assert.equal(all.filter((a) => a.startsWith('--ws=')).length, run ? 0 : 1, `${site} must pass the workstream once: ${argv}`);
+          return JSON.stringify(all.filter((a) => !a.startsWith('--ws=') && !(run && (a === '--run' || a === '{run}'))));
         });
         (passed[block.file] ||= []).push(...[...new Set(own)].map((a) => JSON.parse(a)));
       }
