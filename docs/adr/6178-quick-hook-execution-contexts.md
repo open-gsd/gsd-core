@@ -981,6 +981,11 @@ accepted here. This section does both. It also accepts Departures 5, 7, 11 and 1
 implements, and records four points that its implementation (PR #7237) raised. Issue:
 [#7355](https://github.com/open-gsd/gsd-core/issues/7355). Nothing above is rewritten.
 
+**Dates.** The heading has the date on which #7355 approved the text, with Departures 1, 8, 9 and 10.
+The maintainer accepted Departures 5, 7, 11 and 12 on 2026-12-31
+([ruling](https://github.com/open-gsd/gsd-core/pull/7409#issuecomment-8239278548)). Points 2 to 6 also
+have corrections from the reviews of PR #7409, the first of 2026-12-24 and the last of 2026-12-31.
+
 **1. Names.** The "Names" open question is closed for increment 1. These names are the contract, as
 D1, D3 and D5 use them:
 
@@ -1003,26 +1008,31 @@ whichever of increments 2 (#6534) and 3 (#6535) first adds a `verify:*` cell, De
 to 12 with increment 1. The other departures belong to increment 3 and are not ruled here.
 
 **3. `quick-tasks-task-json` looks at the task directory only when a hook is scheduled.** D3 says the
-verb refuses a task directory that does not exist. It does so only when at least one annotated hook
-is scheduled; with none it returns `{ "written": false, "task_file": null, "scheduled": 0 }` without
-the lookup, as the render does at a point with no annotated hook. Otherwise two directories with the
-same quick id would stop a task in a project that has no annotated hook, which v1.21.0 does not do.
-The id and the mode set are validated in both cases.
+verb refuses a task directory that does not exist, and does not say what it does with more than one.
+This replaces that sentence. When at least one annotated hook is scheduled, the verb finds the one
+directory `<planning_root>/quick/<quick_id>-*/` as the render does (D3), and refuses when no directory
+matches or more than one does. With no such hook it returns
+`{ "written": false, "task_file": null, "scheduled": 0 }` without the lookup, as the render does at a
+point with no annotated hook. If it looked there too, two directories with the same quick id would
+stop a task in a project that has no annotated hook, which v1.21.0 does not do. The id and the mode
+set are validated in both cases.
 
 **4. A `query` gate cannot pass for a quick task yet.** D3 gives query gates the `--quick` and
 `--quick-modes` arguments, but no core `check` verb gives a gate verdict for a quick task. A verb
 that does not know the flags must refuse them rather than read one as its phase, so such a gate errors
 and follows its `onError`; under `halt` it stops every quick task. The validator accepts the shape,
-because the contract allows it and a later core check can answer it, and it warns about it.
+because the contract allows it and a later core check can answer it, and it warns about it. D3 stands
+here: the gate gets the arguments.
 
-**5. A `predicate` gate gets no task context.** D3 says gates receive the quick context object. A
-`predicate` gate gets neither that object nor the `--quick` and `--quick-modes` arguments.
-`check predicate` can take a phase context: it hands `--phase-dir` to a command predicate as
-environment data and searches that directory for an artifact predicate
+**5. A `predicate` gate gets no task context.** D3 says gates receive the quick context object. For a
+`predicate` gate this point replaces that sentence: the gate gets neither the object nor the `--quick`
+and `--quick-modes` arguments. For the other gates D3 stands: a `query` gate gets the arguments, and an
+`agentVerdict` gate gets the object. `check predicate` can take a phase context: it hands `--phase-dir`
+to a command predicate as environment data and searches that directory for an artifact predicate
 ([ADR-2008](2008-command-exit-zero-gate.md)). The quick host passes it no context for the task. The gate
 runs and may block, but it cannot check the task. A command predicate sees the whole checkout. An
-artifact predicate searches only the project root and its `.planning/` directory, and it blocks when
-it finds no match. An `agentVerdict` gate gets the object as D3 says.
+artifact predicate searches only the project root and its `.planning/` directory, and it blocks when it
+finds no match.
 
 **6. A quick host's own artifacts count by the mode that writes them.** D5 checks `produces` and
 `consumes` against the points a host schedules and the modes that gate them. That covers the
