@@ -1901,6 +1901,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       return cur;
     };
 
+    // #7971: the host in the consent record of the lane's capability, for both run paths. The record
+    // has the capability id from the registry; a first-party lane has none and is not consent-gated.
+    const consentedHostOf = (lane) => {
+      if (!lane.capabilityId) return undefined;
+      try {
+        const consent = require('./lib/capability-consent.cjs');
+        const projectRoot = require('./lib/project-root.cjs').consentProjectRoot(cwd);
+        return consent.readConsentedReviewerHost({ projectRoot, id: lane.capabilityId });
+      } catch { return undefined; }
+    };
+
     // Shared by `invoke` and `dispatch-step` (#4209) — both need the SAME bounded
     // spawn/http/fs seam `runLane` requires (RunnerDeps). Factored out so the two
     // callers can never disagree about how a lane's binary is resolved or how its
@@ -2216,19 +2227,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
       const runnerDeps = buildLaneRunnerDeps();
       const invokeFn = async (lane, plan) => {
-        let consentedHost;
-        if (plan.transport === 'openai-http') {
-          try {
-            const consent = require('./lib/capability-consent.cjs');
-            const projectRoot = require('./lib/project-root.cjs').consentProjectRoot(cwd);
-            const capId = String(lane.slug).replace(/_/g, '-');
-            consentedHost = consent.readConsentedReviewerHost({ projectRoot, id: capId });
-          } catch { consentedHost = undefined; }
-        }
+        const consentedHost = consentedHostOf(lane);
         // DISP-04/05: every selected lane is invoked through this SAME `runner.runLane` seam
         // `invoke` uses, exactly once (the interpreter's own for-loop over `selection.selected`
         // never revisits a slug).
-        return runner.runLane(plan, runnerDeps, { consentedHost, explicitlyRequested: true, repoRoot });
+        return runner.runLane(plan, runnerDeps, { consentedHost, capabilityId: lane.capabilityId, explicitlyRequested: true, repoRoot });
       };
 
       // `resolveReviewerSelection` only selects an explicit flag present in `detected`
@@ -2469,19 +2472,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // consent record, or a record predating rule 1) means "nothing to compare" and ALLOWS — a
     // first-party lane ships inside the SHA-pinned distribution and is never consent-gated, so
     // denying on absence would break every existing local-model user.
-    let consentedHost;
-    if (entry.plan.transport === 'openai-http') {
-      try {
-        const consent = require('./lib/capability-consent.cjs');
-        const projectRoot = require('./lib/project-root.cjs').consentProjectRoot(cwd);
-        // The capability id is kebab; the lane slug may be snake (lm_studio / lm-studio).
-        const capId = String(entry.slug).replace(/_/g, '-');
-        consentedHost = consent.readConsentedReviewerHost({ projectRoot, id: capId });
-      } catch { consentedHost = undefined; }
-    }
+    const chosenLane = laneBySlug.get(entry.slug);
+    const consentedHost = consentedHostOf(chosenLane);
 
     const result = await runner.runLane(entry.plan, deps, {
       consentedHost,
+      capabilityId: chosenLane.capabilityId,
       explicitlyRequested: parsedFlags.explicit,
       repoRoot,
     });

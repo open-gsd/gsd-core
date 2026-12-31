@@ -2074,6 +2074,12 @@ Reviewers reached through `--all` or `review.default_reviewers` behave different
 
 **Changed egress destination:** a reviewer lane is sent your plan text, requirements, research findings, and `CONTEXT.md` decisions. For the local-server lanes (`--ollama`, `--lm-studio`, `--llama-cpp`) the destination comes from a config key such as `review.ollama_host`, which is an ordinary editable value — including by a pull request. If you installed such a lane as a capability and its host has changed since you consented to it, GSD **blocks that lane and tells you both destinations** rather than sending your plans somewhere you did not approve. Re-consent to allow the new host. First-party lanes shipped with GSD are unaffected, and a lane you never consented to is not blocked — there is nothing to compare it against.
 
+To see the new host, run `gsd_exec capability update <id> --scope project`.
+The command stops and records nothing.
+To allow the host, run `gsd_exec capability update <id> --scope project --yes`.
+This rule also covers the HTTP probe of a lane that starts a program.
+That probe sends no plan data.
+
 **Default reviewer behavior (no flags):**
 - If `review.default_reviewers` is **unset**, `/gsd-review` runs all detected reviewers (current default behavior).
 - If `review.default_reviewers` is **set**, `/gsd-review` runs only that subset (for example `["codex","claude"]`).
