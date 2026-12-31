@@ -22,7 +22,7 @@ The secret-read guard also applies these rules (#7978):
 - The guard fills the spans two times. The first fill follows the quotes, comments and heredocs of the command.
 - The second fill does not read the text before a span. It also fills a span in single quotes, in a comment or in a heredoc. Thus `cat '$(echo .env)'` is blocked, as `cat '.env'` is.
 - The second fill writes a printed text as an unquoted word.
-- A span directly after `NAME=` is one word in the second fill. `_` replaces each character that is not a letter, a digit or one of `_ . / @ : = , % + -`.
+- A span directly after `NAME=` is one word in the second fill. `_` replaces each character that is not a letter, a digit or one of `_ . / @ : = , % + -`. A span that is later in such a word, after text, quotes or an expansion, is also one word.
 - An escaped `\$(` is text in the command where it stands. The second fill does not read it as a span.
 - A shell that gets the text of an unquoted heredoc reads it one escape level later. The guard reads that text too, so `cat \$(echo .env)` there is blocked.
 - The guard checks the second text when it is different from the first.
@@ -45,7 +45,8 @@ The guard does not follow these forms:
 - The decompressors that `rg -z` starts under an exemption.
 - A zsh group that is only a part of a span body. Only zsh runs this form.
 - Some forms that only zsh runs, after a quoted expansion that bash and dash reject. Examples are a `case` pattern or a heredoc in a span body. Others are a span after an argument with `=` and a backtick body that starts on its next line.
-- One form is the exception to "only zsh", because bash also runs it. In a span, `case` or `esac` can be a pattern or a function name. A span can also hold an empty `case ... in esac`. Such a span can hide the start of the next argument with `=`. The guard then reads this argument as an assignment.
+- One form is the exception to "only zsh", because bash also runs it. In a span, `case` or `esac` can be a pattern or a function name. A span can also hold an empty `case ... in esac`. Such a span can hide the start of the next argument with `=`. The guard then reads this argument as an assignment. This also occurs, for example, with `for i do case ...` and after `time --` or `coproc N`. It also occurs in dash, which does not know `$'…'` and pairs those quotes differently.
+- An assigned value that is more than 200 characters long before the span, or has quoted text with a newline there. The guard refuses the span if it prints a message that names a protected file. Put the span inside the double quotes.
 
 Git configuration and the commands Git and other launchers run get the same bounded shell analysis (#5045, #5492), also behind a shell keyword, a wrapper such as `noglob` or a subscripted assignment (#5779):
 
