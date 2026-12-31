@@ -870,7 +870,9 @@ function buildPlanRows(
   if (!isPathContained(phaseDir, planningRoot)) {
     return { rows: [], scope: SCOPE.UNREADABLE, counts: null };
   }
-  const scan = planScan(phaseDir);
+  // #7879: the phase of the folder is resolved once and handed to each reader of its plan files.
+  const phaseOfPlans = planScan.pairingPhase(phaseDir);
+  const scan = planScan(phaseDir, phaseOfPlans);
   const supersededSet = new Set(
     scan.allPlanFiles.filter((f: string) => !scan.planFiles.includes(f)),
   );
@@ -886,10 +888,9 @@ function buildPlanRows(
   // `01-06-SUMMARY.md`), and `halted` must agree with `phase-plan-index`
   // while `hasSummary` keeps its meaning (#2830's back-compat rule).
   const { completionSummaries: countableSummaryFiles, incompletePlans } = planScan.planCompletion(
-    phaseDir, scan.allPlanFiles, scan.summaryFiles,
+    phaseDir, scan.allPlanFiles, scan.summaryFiles, phaseOfPlans,
   );
   const unsummarizedPlanFiles = new Set(incompletePlans);
-  const phaseOfPlans = planScan.pairingPhase(phaseDir);
   const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
   const summaryFileByPlanId = buildSummaryFileIndex(scan.summaryFiles, canonicalIdOf);
 

@@ -36,7 +36,6 @@ import ioMod = require('./io.cjs');
 const { error, ERROR_REASON } = ioMod;
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { blankFencedCode } from './markdown-table.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdModule = require('./phase-id.cjs');
 const {
@@ -82,7 +81,7 @@ import phaseIdDisplayModule = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { type ProjectContext, requireProjectContext, resolveProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746: security.cts is a leaf module; the CJS build keeps this require.
 import securityMod = require('./security.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: capability-ledger.cts is a leaf module.
@@ -1083,12 +1082,53 @@ function planPhaseAt(ctx: ProjectContext, dir: string, query: string): PlanPhase
   return { dir, number: found?.phase_number ?? normalizePhaseName(query) } as PlanPhase;
 }
 
-/** The ROADMAP beside the folder of phase folders that holds `dir`: of the project, a workstream or an archive. */
-function roadmapBeside(dir: string): string | null {
+const textOrNull = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
+
+/** The current milestone of a ROADMAP, for the STATE.md of the planning folder `base`, with comments and code blanked. */
+function currentMilestoneView(base: string, content: string): string {
+  const view = roadmapParserModule.blankCodeAndComments(content);
+  let top = base;
+  while (path.basename(top) !== '.planning' && path.dirname(top) !== top) top = path.dirname(top);
+  if (path.basename(top) !== '.planning') return view;
+  const ws = path.basename(path.dirname(base)) === 'workstreams' ? path.basename(base) : null;
+  const root = path.dirname(top);
+  const ctx = resolveProjectContext(root, { explicit: root });
+  return roadmapParserModule.extractCurrentMilestoneScoped(view, ctx, ws, 'milestone-prefixed').value;
+}
+
+/**
+ * The phase keys of the last ROADMAP and STATE.md that were read. Every call reads both files and compares their text,
+ * so a write is seen by the next call; only the scan of the same text is not repeated.
+ */
+let lastDeclared: { base: string; state: string | null; content: string; keys: ReadonlySet<string> } | null = null;
+
+/**
+ * The phase keys that the ROADMAP beside the folder of phase folders that holds `dir` declares: of the current
+ * milestone for a project or a workstream, of the whole roadmap file of its own for an archive. Null without one.
+ */
+function declaredPhaseKeys(dir: string): ReadonlySet<string> | null {
   const phases = path.dirname(path.resolve(dir));
+  const base = path.dirname(phases);
   const name = path.basename(phases);
-  if (name === 'phases') return path.join(path.dirname(phases), 'ROADMAP.md');
-  return name.endsWith('-phases') ? path.join(path.dirname(phases), name.replace(/-phases$/, '-ROADMAP.md')) : null;
+  const archived = name.endsWith('-phases');
+  if (name !== 'phases' && !archived) return null;
+  const content = textOrNull(path.join(base, archived ? name.replace(/-phases$/, '-ROADMAP.md') : 'ROADMAP.md'));
+  if (content === null) return null;
+  const state = archived ? null : textOrNull(path.join(base, 'STATE.md'));
+  if (lastDeclared && lastDeclared.base === base && lastDeclared.state === state && lastDeclared.content === content) {
+    return lastDeclared.keys;
+  }
+  const view = archived ? roadmapParserModule.blankCodeAndComments(content) : currentMilestoneView(base, content);
+  const keys = new Set(phaseIdModule.buildPhaseDeclarationScans('milestone-prefixed').flatMap(({ regex, numGroup }) =>
+    [...view.matchAll(regex)].map((found) => phaseIdModule.phaseKeyFromToken(found[numGroup]))));
+  lastDeclared = { base, state, content, keys };
+  return keys;
 }
 
 /**
@@ -1100,17 +1140,8 @@ function roadmapBeside(dir: string): string | null {
 function planPhaseOfDir(dir: string): PlanPhase | null {
   const number = phaseIdModule.stripProjectCodePrefix(phaseIdModule.extractPhaseToken(path.basename(dir)));
   const segments = number.split('-');
-  const roadmap = segments.length < 2 ? null : roadmapBeside(dir);
-  if (roadmap === null) return null;
-  let content: string;
-  try {
-    content = fs.readFileSync(roadmap, 'utf8');
-  } catch {
-    return null;
-  }
-  const view = blankFencedCode(content);
-  const declared = new Set(phaseIdModule.buildPhaseDeclarationScans('milestone-prefixed').flatMap(({ regex, numGroup }) =>
-    [...view.matchAll(regex)].map((found) => phaseIdModule.phaseKeyFromToken(found[numGroup]))));
+  const declared = segments.length < 2 ? null : declaredPhaseKeys(dir);
+  if (declared === null) return null;
   const isDeclared = (count: number): boolean => declared.has(phaseIdModule.phaseKeyFromToken(segments.slice(0, count).join('-')));
   const onlyWhole = isDeclared(segments.length) && !segments.slice(1).some((_, i) => isDeclared(i + 1));
   return onlyWhole ? { dir, number } as PlanPhase : null;

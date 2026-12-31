@@ -1170,7 +1170,8 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   // here and defeated this command's #2893 naming-convention diagnostic (no
   // warning). Restores the pre-#3183, tested behavior: only canonical
   // root/nested filenames are ever counted or scheduled by this command.
-  const phaseScan = scanPhasePlans(phaseDir);
+  const phaseOfPlans = planScanMod.pairingPhase(phaseDir);
+  const phaseScan = scanPhasePlans(phaseDir, phaseOfPlans);
   const planFiles = scheduledPlanFiles(phaseScan);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
@@ -1200,7 +1201,7 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   //
   // Paired over every live plan, the set `phase complete` gates on, so `completion` also sees a loosely
   // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
-  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
+  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles, phaseOfPlans);
   const unsummarizedPlanFiles = new Set(incompletePlans);
   // #7879: a run hands each open plan out for dispatch, so their names are checked. Each other reader takes them as given.
   const refusedName = dispatch ? planScanMod.planNameRefusal(phaseLocatorMod.planPhaseAt(ctx, phaseDir, phase)) : null;
@@ -1216,7 +1217,6 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   // belongs to which plan. This is a FILE resolution for reading halted
   // status, not a completion-count pairing rule, so it is unaffected by the
   // #3183 pairing migration above.
-  const phaseOfPlans = planScanMod.pairingPhase(phaseDir);
   const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
   const summaryFileByPlanId = buildSummaryFileIndex(summaryFiles, canonicalIdOf);
 

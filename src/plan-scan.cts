@@ -183,7 +183,7 @@ interface PhaseScanResult {
   scope: planningScopeMod.Scope;
 }
 
-function scanPhasePlans(phaseDir: string): PhaseScanResult {
+function scanPhasePlans(phaseDir: string, resolved?: PlanPhase | null): PhaseScanResult {
   let rootFiles: string[];
   try {
     rootFiles = readdirSync(phaseDir);
@@ -253,7 +253,8 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   const countableSummaryFiles = summaryFiles.filter(
     (f) => !isSummaryFileBlocked(join(phaseDir, f)),
   );
-  const summaryCount = countMatchedSummaries(planFiles, countableSummaryFiles, pairingPhase(phaseDir));
+  const summaryCount = countMatchedSummaries(planFiles, countableSummaryFiles,
+    resolved === undefined ? pairingPhase(phaseDir) : resolved);
 
   return {
     planCount,
@@ -585,13 +586,14 @@ function planCompletion(
   phaseDir: string,
   planFiles: string[],
   summaryFiles: string[],
+  resolved?: PlanPhase | null,
 ): { completionSummaries: string[]; incompletePlans: string[]; blockedPlans: string[] } {
   const completionSummaries: string[] = [];
   const blockedSummaries: string[] = [];
   for (const file of summaryFiles) {
     (isSummaryFileBlocked(join(phaseDir, file)) ? blockedSummaries : completionSummaries).push(file);
   }
-  const phase = pairingPhase(phaseDir);
+  const phase = resolved === undefined ? pairingPhase(phaseDir) : resolved;
   const incompletePlans = coreUtils.findUnsummarizedPlans(planFiles, completionSummaries, phase);
   const withoutSummary = new Set(coreUtils.findUnsummarizedPlans(incompletePlans, blockedSummaries, phase));
   const blockedPlans = incompletePlans.filter((plan) => !withoutSummary.has(plan));
