@@ -757,6 +757,17 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
   });
 });
 
+describe('#7888: quick-tasks-append reports the commit of the row', () => {
+  test('a new row and a row that is there both answer with the commit of HEAD', (t) => {
+    const project = makeProject(t, { git: true });
+    const head = gitIn(project, ['rev-parse', '--short', 'HEAD']);
+    const append = ['quick-tasks-append', '--quick-id', '260101-ab1', '--slug', 'fix-it', '--task', 'fix it'];
+    assert.equal(ok(project, append).commit, head);
+    const again = ok(project, append);
+    assert.deepEqual([again.skipped, again.commit], [true, head]);
+  });
+});
+
 describe('#7888: a task whose description has no slug letters', () => {
   test('gets the folder <id>-quick, and a second call gives the same task', (t) => {
     const project = makeProject(t);
