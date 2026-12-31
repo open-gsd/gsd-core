@@ -446,7 +446,13 @@ function extractCanonicalPlanId(filename: string): string {
   );
   const phaseIdx = parts.findIndex(p => tokenRe.test(p));
   if (phaseIdx >= 0 && phaseIdx + 1 < parts.length && planTokenRe.test(parts[phaseIdx + 1])) {
-    return `${parts[phaseIdx]}-${parts[phaseIdx + 1]}`;
+    // #7879: a plan of a phase inside a milestone has a third segment, its plan number (`02-01-02`). Without it the id
+    // is the phase, so one `02-01-SUMMARY.md` finished every plan of the phase. The name alone does not tell this
+    // number from a slug word of digits, so it is read as the number when nothing follows it or when it starts with
+    // 0: `03-01-24-hour-cache` stays the plan 03-01.
+    const third = parts[phaseIdx + 2];
+    const milestonePlan = third !== undefined && planTokenRe.test(third) && (third.startsWith('0') || phaseIdx + 3 === parts.length);
+    return parts.slice(phaseIdx, phaseIdx + (milestonePlan ? 3 : 2)).join('-');
   }
   return base;
 }
