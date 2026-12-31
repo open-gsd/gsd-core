@@ -221,9 +221,10 @@ describe('#7979 a text that comes two times is read two times', () => {
   }
 
   // The writes of all segments are read in written order: the pieces differ and do not read the same backwards, so a
-  // reading in any other order does not give the same file name. These forms are not read in order and belong to #7977:
-  // a group with its own redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run; `exec`
-  // redirects; `printf %d`; `cat -n`; `builtin echo`.
+  // reading in any other order does not give the same file name. These forms, for example, are not read in order and
+  // belong to #7977: a group with its own redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run;
+  // a loop body, which is read once; a chain of pipes without a group; `exec` redirects; `printf %d`; `cat -n`;
+  // `builtin echo`.
   const WRITTEN = [
     ['three pieces', ["A+='cat '", 'A+=.', 'A+=env']],
     ['a repeat before a later new text', ["A+='cat '", 'A+=.', 'A+=/', 'A+=.', 'A+=env']],
@@ -270,6 +271,36 @@ describe('#7979 a text that comes two times is read two times', () => {
     ['a reserved word before a writer', 'for i in 1; do printf env; done', 'for i in 1; do printf zzz; done'],
   ];
   for (const [name, writer, control] of NEXT_WRITER) {
+    const commandFor = (next) => `bash <(printf 'cat .'; ${next})`;
+    test(`denied: ${name}`, () => assert.equal(judged(commandFor(writer)).code, 'secret-read'));
+    test(`permitted: the control for "${name}"`, () => assert.equal(judged(commandFor(control)).code, null));
+  }
+
+  // A writer to standard error can still reach the reader, so both texts are judged: each command gives the reader
+  // `env` from its second writer, and its control gives `zzz`.
+  const TO_STDERR = [
+    ['a group with `2>&1`', (w) => `{ printf 'cat .'; printf ${w} >&2; } 2>&1 | bash`],
+    ['a subshell with `2>&1`', (w) => `(printf 'cat .'; printf ${w} >&2) 2>&1 | bash`],
+    ['a group piped with `|&`', (w) => `{ printf 'cat .'; printf ${w} >&2; } |& bash`],
+    ['after `exec 2>&1`', (w) => `exec 2>&1; bash <(printf 'cat .'; printf ${w} >&2)`],
+    ['a group with `2>&1` in a process substitution', (w) => `bash <({ printf 'cat .'; printf ${w} >&2; } 2>&1)`],
+  ];
+  for (const [name, commandFor] of TO_STDERR) {
+    test(`denied: standard error reaches the reader, ${name}`, () => assert.equal(judged(commandFor('env')).code, 'secret-read'));
+    test(`permitted: the control for ${name}`, () => assert.equal(judged(commandFor('zzz')).code, null));
+  }
+
+  const INPUT_AND_OUTPUT = [
+    ['`>& 2` is standard error', 'echo zzz >& 2; printf env', 'echo zzz; printf env'],
+    ['`>&2` before `2>/dev/null`', 'echo zzz >&2 2>/dev/null; printf env', 'echo zzz 2>/dev/null; printf env'],
+    ['`>&2` after `2>/dev/null`', 'echo zzz 2>/dev/null >&2; printf env', 'echo zzz 2>/dev/null; printf env'],
+    ['`<<-` removes the leading tabs', 'cat <<-E\n\tenv\nE\n', 'cat <<E\n\tenv\nE\n'],
+    ['`<&0` keeps the input', 'cat <<<env <&0', 'cat <<<zzz <&0'],
+    ['`<&3` takes the input of descriptor 3', 'cat 3<<<env <&3', 'cat <<<env 3<<<zzz <&3'],
+    ['a descriptor that is not known keeps the input', 'cat <<<env <&3', 'cat <<<zzz <&3'],
+    ['a `cat` with an input that is not known may write nothing', "echo -e 'env\\c'; cat <<<zzz <&3", "echo -e 'zzz\\c'; cat <<<env <&3"],
+  ];
+  for (const [name, writer, control] of INPUT_AND_OUTPUT) {
     const commandFor = (next) => `bash <(printf 'cat .'; ${next})`;
     test(`denied: ${name}`, () => assert.equal(judged(commandFor(writer)).code, 'secret-read'));
     test(`permitted: the control for "${name}"`, () => assert.equal(judged(commandFor(control)).code, null));
