@@ -21,7 +21,9 @@ Check the managed `gsd-*` skills of one runtime. The command supports identity s
 | `--dry-run` | No | *on by default* | Preview. It cannot be used together with `--apply`. |
 | `--apply` | No | *off* | Apply |
 
-**Supported runtime names:** `antigravity`, `augment`, `claude`, `cline`, `codebuddy`, `codex`, `copilot`, `cursor`, `grok`, `hermes`, `kilo`, `kimi`, `kimi-code`, `opencode`, `pi`, `qwen`, `trae`, `windsurf`, `zcode` — the full capability registry runtime set (`gsd-core/bin/lib/capability-registry.cjs`'s `runtimes`) plus `grok`. `grok` is a live `~/.agents`-layout branch of `getGlobalConfigDir`, and `GROK_AGENTS_HOME` overrides it. The list excludes `vscode`, which has no skills root (#2103).
+**Supported runtime names:** `antigravity`, `augment`, `claude`, `cline`, `codebuddy`, `codex`, `copilot`, `cursor`, `grok`, `hermes`, `kilo`, `kimi`, `kimi-code`, `opencode`, `pi`, `qwen`, `trae`, `windsurf`, `zcode`.
+
+The list is the runtime set of the capability registry (`gsd-core/bin/lib/capability-registry.cjs`) plus `grok`. `grok` is a live `~/.agents`-layout branch of `getGlobalConfigDir`, and `GROK_AGENTS_HOME` overrides it. The list excludes `vscode`, which has no skills root (#2103).
 
 ---
 

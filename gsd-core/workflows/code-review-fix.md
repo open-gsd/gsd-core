@@ -181,7 +181,7 @@ gsd_run query review.fix-loop --run {run} --after fix
 
 Read each answer the same way, until `action` is `done`. The verb copies the review and the fix report to `.iterN.md` backups, carries the earlier findings and checks the finding ids. Out-of-scope findings never reach `clean`, so only `findings_in_scope` 0 proves that no work is left (#4100).
 
-ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task until the subagent returns its result: read no more files, edit no code, run no related tests.
+ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task. Wait for the result of the subagent. Read no more files, edit no code and run no related tests.
 
 Each agent runs about 1 to 5 minutes with no output. This is expected, not a freeze. If an agent fails, go to step `cleanup_iteration_backups`.
 

@@ -149,7 +149,7 @@ Print: `◆ Spawning code reviewer... (runs in a subagent — no output until it
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508):** resolve the role first with `gsd_run query resolve-dispatch-type --requested <role> --raw --run {run}`; see @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508):** resolve the role first with `gsd_run query resolve-dispatch-type --requested <role> --raw --run {run}`. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
