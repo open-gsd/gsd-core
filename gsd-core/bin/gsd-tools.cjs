@@ -316,7 +316,7 @@ try {
 
 const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
-const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput } = io;
+const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput, printableArg, setMissingVerb } = io;
 const { resolveProjectContext } = require('./lib/project-context.cjs');
 
 // The file-path verbs in SKIP_ROOT_RESOLUTION (template, frontmatter, verify-path-exists) keep the invoking directory as the base
@@ -346,7 +346,7 @@ function warnOnCliSkew(ctx) {
 }
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS, CLI_SURFACE, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
+const { specFor, GLOBAL_FLAGS, CLI_SURFACE, REFUSED_VERBS, isCovered, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -832,7 +832,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const subcommand = args[1];
     if (subcommand !== 'base-branch') {
       error(
-        `Unknown git subcommand: ${subcommand || '(none)'}. Available: base-branch`,
+        `Unknown git subcommand: ${printableArg(String(subcommand || '(none)'))}. Available: base-branch`,
         ERROR_REASON.SDK_UNKNOWN_COMMAND,
       );
       return;
@@ -2198,7 +2198,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const { activeHooks } = resolveActiveHooksForPoint(ctx, point);
           trait = activeHooks.some((h) => h && h.capId === capId && h.supportsReviewerLanes === true);
         } catch (e) {
-          process.stderr.write(`Warning: reviewer-lane trait resolution failed for --cap-id ${capId} --point ${point}: ${e && e.message ? e.message : String(e)} — treating as not enabled.\n`);
+          process.stderr.write(`Warning: reviewer-lane trait resolution failed for --cap-id ${capId} --point ${point}: ${printableArg(e && e.message ? e.message : String(e))} — treating as not enabled.\n`);
           trait = false;
         }
       } else if (capId || point) {
@@ -2677,6 +2677,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // following a held degrade rather than deciding a new one, and carries the
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
+    // #7876: it shows as one warning line on stderr.
     readPromptFileArg(parsed, cwd, ctx.worktreeRoot, 'dispatch-isolation');
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
@@ -2769,6 +2770,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       truncatedRecord = true;
       process.stderr.write(`warning: dispatch-isolation phase ${phaseArg}: executor_types capped at 64 names or did not fit the record; names left out: ${dropped.join(', ')} (#6213)\n`);
     };
+    const warnUnrecorded = (error) => {
+      // The text of a file system error holds paths: show control characters escaped, on one line.
+      process.stderr.write(`warning: dispatch-isolation: the decision was not recorded${error ? ` (${printableArg(String(error))})` : ''}; an older record can stay in force\n`);
+    };
     if (heldDegrade !== null) {
       const identity = writeExecutorIdentityRecord(cwd, {
         phase: phaseArg, plan: planArg,
@@ -2835,9 +2840,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           executorTypes: planArg ? null : deriveRecordedExecutorTypes(ctx, phaseArg, planArg),
         });
         if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
-      } catch {
+        // #7876: a failed write keeps the exit status and stdout, so stderr is where it shows.
+        if (written.recorded === false) warnUnrecorded(written.error);
+        if (written.keyedFailed) process.stderr.write('warning: dispatch-isolation: the record for this phase or plan was not saved\n');
+      } catch (err) {
         // writeDispatchIsolationSentinel already swallows its own errors into
         // a { recorded: false } result; this catch is defense in depth only.
+        warnUnrecorded(err && err.message);
       }
     }
 
@@ -3754,6 +3763,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         recorded: true,
         path: '.gsd/dispatch-isolation-sentinel.json',
         ...(droppedExecutorTypes.length > 0 ? { droppedExecutorTypes } : {}),
+        // #7876: present only after a failed keyed write, so a healthy answer is unchanged.
+        ...(keyed === 'failed' ? { keyedFailed: true } : {}),
       };
     } catch (err) {
       return { recorded: false, path: '.gsd/dispatch-isolation-sentinel.json', error: err && err.message };
@@ -4149,7 +4160,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             output(result, raw);
             return;
           }
-          error(`Unknown assumption-delta subcommand: ${sub}. Available: scan`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
+          error(`Unknown assumption-delta subcommand: ${printableArg(String(sub))}. Available: scan`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 
   function routeRequirements({ args, raw, error, ctx }) {
@@ -4337,7 +4348,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             });
           } else {
             error(
-              `Unknown loop subcommand: ${loopSubcommand}. Available: render-hooks`,
+              `Unknown loop subcommand: ${printableArg(String(loopSubcommand))}. Available: render-hooks`,
               ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
             );
           }
@@ -4499,7 +4510,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         brokenWindows.cmdWindowsMarkFixed(ctx, rest, { raw });
       } else {
         error(
-          `Unknown windows subcommand: ${subcommand || '(none)'}. Available: status, append, waive, fixed`,
+          `Unknown windows subcommand: ${printableArg(String(subcommand || '(none)'))}. Available: status, append, waive, fixed`,
           ERROR_REASON.SDK_UNKNOWN_COMMAND,
         );
       }
@@ -5335,7 +5346,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   function routeUserStory({ args, cwd, raw, error }) {
     const subcommand = args[1];
           if (subcommand !== 'validate') {
-            error(`Unknown user-story subcommand: ${subcommand || '(none)'}. Available: validate`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
+            error(`Unknown user-story subcommand: ${printableArg(String(subcommand || '(none)'))}. Available: validate`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
             return;
           }
 
@@ -5586,7 +5597,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
 
           error(
-            `Unknown drift-guard subcommand: ${subcommand || '(none)'}. Available: authority, severity, phase-status`,
+            `Unknown drift-guard subcommand: ${printableArg(String(subcommand || '(none)'))}. Available: authority, severity, phase-status`,
             ERROR_REASON.SDK_UNKNOWN_COMMAND,
           );
   }
@@ -6204,8 +6215,29 @@ function guardWrites(launcher, args, roots) {
   }
 }
 
-/** Ends the guard of an in-process call, so that the calling process is as it was. */
+/**
+ * The words of `args` that name a verb this version does not have, or null (#7876): the call names one that
+ * it has, or one that is refused on purpose, or it names no subcommand. An unknown family is named by the
+ * unknown-command path.
+ */
+function missingVerbOf([family, sub, third]) {
+  if (typeof sub !== 'string' || sub === '' || sub.startsWith('-')) return null;
+  const verb = `${family}.${family === 'check' ? sub.replace(/\./g, '-') : sub}`;
+  if (REFUSED_VERBS.includes(verb)) return null;
+  if (!isCovered(verb)) return `${family} ${sub}`;
+  // A subcommand with subcommands of its own (`capability trust`).
+  if (typeof third !== 'string' || third === '' || third.startsWith('-') || isCovered(`${verb}.${third}`)) return null;
+  return Object.keys(CLI_SURFACE).some((key) => key.startsWith(`${verb}.`)) ? `${family} ${sub} ${third}` : null;
+}
+
+/** States to `error()` the missing verb of this call. */
+function noteMissingVerb(verb) {
+  setMissingVerb(verb === null ? null : { verb, readVersion: installedVersion });
+}
+
+/** Ends what a call set for itself (the write guard, the missing verb), so that the calling process is as it was. */
 function endWriteGuard() {
+  setMissingVerb(null);
   if (loadedLibModules.has('./lib/write-target.cjs')) loadLib('./lib/write-target.cjs').setWriteGuard(null);
 }
 
@@ -6664,6 +6696,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   }
 
   guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir, worktree: ctx.worktreeRoot });
+  noteMissingVerb(missingVerbOf(args));
 
   // When --pick is active, capture stdout and extract the requested field.
   // ADR-3473 §8.4 (#3365, #3358): an absent field or non-JSON command output
@@ -6836,8 +6869,9 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
             const rest = originalCommand.slice(dotIdx + 1);
             suggestion = ` — did you mean: "${head} ${rest}"?`;
           }
+          noteMissingVerb(originalCommand);
           error(
-            `Unknown command: ${command}${suggestion} (gsd-core ${installedVersion()})`,
+            printableArg(`Unknown command: ${command}${suggestion} (gsd-core ${installedVersion()})`),
             ERROR_REASON.SDK_UNKNOWN_COMMAND,
           );
         },

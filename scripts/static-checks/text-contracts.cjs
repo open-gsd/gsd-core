@@ -15,7 +15,7 @@
  *   doc.before(a, b, why)     the first a precedes the first b; doc.followedBy(a, b, why): b after a
  *   doc.shorterThan(n, why)   the text is under n characters
  *   doc.satisfies(fn, why)    fn(text) returns true, or a string naming the violation (a count, a loop)
- *   ctx.fail(rel, why)        a finding of its own
+ *   ctx.fail(rel, why, line)  a finding of its own, at a line when one is known
  * A failed assertion is one finding naming the file and the contract. A contract that throws is
  * a finding too, and a directory with no contracts fails the run, so nothing passes by absence.
  */
@@ -26,7 +26,7 @@ const path = require('node:path');
 const CONTRACT_DIR = path.join(__dirname, 'text-contracts');
 // The number of shipped contracts. A test pins it to the directory's count, so deleting a contract
 // file (or adding one without raising this) fails instead of passing by absence.
-const MIN_CONTRACTS = 181;
+const MIN_CONTRACTS = 182;
 
 const lf = (text) => text.replace(/\r\n/g, '\n');
 const describePattern = (pattern) => (pattern instanceof RegExp ? String(pattern) : JSON.stringify(pattern));
@@ -37,7 +37,7 @@ const found = (text, pattern) => {
 };
 
 function makeContext(root, id, findings) {
-  const report = (file, message) => findings.push({ file, line: 0, message: `${id}: ${message}` });
+  const report = (file, message, line = 0) => findings.push({ file, line, message: `${id}: ${message}` });
   let assertions = 0;
 
   // `dead` is a document a slice failed to produce: the failure is already one finding, so its
@@ -179,9 +179,9 @@ function makeContext(root, id, findings) {
   }
 
   return {
-    fail(file, message) {
+    fail(file, message, line) {
       assertions += 1;
-      report(file, message);
+      report(file, message, line);
     },
     assertionCount: () => assertions,
     doc(rel) {

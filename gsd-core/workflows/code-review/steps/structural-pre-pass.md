@@ -64,7 +64,9 @@ if [ "$FALLOW_SCOPE" = "phase" ]; then
   # parent of the first commit that added anything under the phase's directory.
   # #5170: capture the resolver's status first. Exit 69 (UNAVAILABLE) is "could not look": its JSON
   # carries no base, and a pipe into sed would hide that status and widen the audit silently.
-  FALLOW_SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && FALLOW_SCOPE_RC=0 || FALLOW_SCOPE_RC=$?
+  # Any other non-zero status means the command did not run: stop.
+  FALLOW_SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && FALLOW_SCOPE_RC=0 || FALLOW_SCOPE_RC=$?
+  if [ "$FALLOW_SCOPE_RC" -ne 0 ] && [ "$FALLOW_SCOPE_RC" -ne 69 ]; then exit "$FALLOW_SCOPE_RC"; fi
   FALLOW_BASE=""
   if [ "$FALLOW_SCOPE_RC" -eq 0 ]; then
     FALLOW_BASE=$(printf '%s' "$FALLOW_SCOPE_JSON" | sed -n 's/^ *"rangeBase": *"\([^"]*\)".*$/\1/p')

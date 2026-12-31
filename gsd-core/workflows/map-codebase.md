@@ -80,9 +80,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.map-codebase ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.map-codebase ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_MAPPER=$(gsd_run query agent-skills gsd-codebase-mapper ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_MAPPER=$(gsd_run query agent-skills gsd-codebase-mapper ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Extract from init JSON: `mapper_model`, `commit_docs`, `codebase_dir`, `existing_maps`, `has_maps`, `codebase_dir_exists`, `subagent_timeout`, `date`.
@@ -503,7 +503,7 @@ if [ -z "$RUNTIME" ]; then
   elif [ -n "$TRAE_CONFIG_DIR" ]; then RUNTIME="trae"
   else RUNTIME="claude"; fi
 fi
-INSTRUCTION_FILE=$(gsd_run query project-instruction-file --runtime "$RUNTIME")
+INSTRUCTION_FILE=$(gsd_run query project-instruction-file --runtime "$RUNTIME") || exit
 # stale <document> <section> <heading> <fallback> [<earlier fallback>]
 stale() {
   [ -s ".planning/codebase/$1.md" ] && [ -f "$INSTRUCTION_FILE" ] && awk -v name="$2" -v heading="$3" -v now="$4" -v old="$5" '
@@ -532,7 +532,7 @@ If yes:
 ```bash
 : "${GSD_WS?}"
 INSTRUCTION_FILE="<instruction file>"
-gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 gsd_run query commit "docs: refresh project instruction file" --files "$INSTRUCTION_FILE" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 

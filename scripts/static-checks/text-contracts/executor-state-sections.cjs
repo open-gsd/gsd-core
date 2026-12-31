@@ -112,13 +112,20 @@ module.exports = {
       .satisfies((text) => readBlock(text).error || true, 'the reference must carry the read block exactly once')
       .satisfies(onBlock((block) => {
         for (const [variable, names] of SECTION_NAMES) {
-          const call = new RegExp(`^\\s*${variable}=\\$\\(_state_section ((?:"[^"]+" ?)+)\\)$`, 'm').exec(block);
+          const call = new RegExp(`^\\s*${variable}=\\$\\(_state_section ((?:"[^"]+" ?)+)\\)(?: \\|\\| exit)?$`, 'm').exec(block);
           if (!call) return `${variable} is not assigned from _state_section`;
           const read = [...call[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
           if (JSON.stringify(read) !== JSON.stringify(names)) return `${variable} reads ${JSON.stringify(read)}, expected ${JSON.stringify(names)}`;
         }
         return true;
       }), 'the block must read exactly the writer-accepted names, grouped and ordered per section')
+      // #7876: `exit` in `_state_section` ends its subshell only, so each assignment needs `|| exit` too.
+      .satisfies(onBlock((block) => {
+        const open = SECTION_NAMES.map(([variable]) => variable)
+          .filter((variable) => !new RegExp(`^\\s*${variable}=\\$\\(_state_section [^\\n]*\\) \\|\\| exit$`, 'm').test(block));
+        if (open.length) return `${open.join(', ')} goes on after a failed read`;
+        return /\|\| exit "\$_rc"$/m.test(block) || '_state_section does not exit with the status of a failed read';
+      }), 'a failed section read must stop the block')
       .satisfies(onBlock((block) => {
         const reads = block.split('\n').filter((line) => line.includes('gsd_run query state.'));
         const commands = reads.map((line) => (/gsd_run query (state\.[a-z]+)/.exec(line) || [])[1]).sort();
@@ -148,7 +155,7 @@ module.exports = {
       .satisfies(hasLine(INCLUDE, 'the include'), 'init_context must include the read block on its own line')
       .before(WS_PARSE, INCLUDE, 'init_context must include the read block after GSD_WS is set');
     plan.slice('<step name="parse_segments">', '</step>')
-      .satisfies(routeCarriesWorkstream('**Pattern A:** init_agent_tracking'), "Pattern A's executor prompt must carry the workstream line");
+      .satisfies(routeCarriesWorkstream('**Pattern A:** Run init_agent_tracking'), "Pattern A's executor prompt must carry the workstream line");
     plan.step('segment_execution')
       .satisfies(routeCarriesWorkstream('Subagent route: spawn gsd-executor', true), "the segment executors' prompt must carry the workstream line");
     plan.step('execute').satisfies((text) => {

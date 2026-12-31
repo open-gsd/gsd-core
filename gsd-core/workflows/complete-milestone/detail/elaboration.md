@@ -199,9 +199,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p') # Read-loaded file: write the command's original argument string in place of $GSD_ARGS
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-INIT_CM=$(gsd_run query init.complete-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_CM=$(gsd_run query init.complete-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_CM" == @file:* ]]; then INIT_CM=$(cat "${INIT_CM#@file:}"); fi
 ```
 
@@ -220,7 +220,8 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick phase_branch_template | sed 's/{.*//')
+BRANCH_TEMPLATE=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick phase_branch_template) || exit
+BRANCH_PREFIX=$(printf '%s\n' "$BRANCH_TEMPLATE" | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
 PHASE_BRANCHES=$(git branch --list "${BRANCH_PREFIX}*" 2>/dev/null | sed 's/^\*//' | tr -d ' ')
 ```
@@ -234,7 +235,8 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick milestone_branch_template | sed 's/{.*//')
+BRANCH_TEMPLATE=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick milestone_branch_template) || exit
+BRANCH_PREFIX=$(printf '%s\n' "$BRANCH_TEMPLATE" | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
 MILESTONE_BRANCH=$(git branch --list "${BRANCH_PREFIX}*" 2>/dev/null | sed 's/^\*//' | tr -d ' ' | head -1)
 ```

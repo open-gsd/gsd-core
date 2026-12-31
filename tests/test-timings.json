@@ -4,9 +4,10 @@
   "unit": "ms",
   "sources": [
     "ci-calibrated: per-file test:summary durations from the unit shards of merge_group run 50716807840 on next (83604648b; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) replace the prior Docker/ci-calibrated entries for the unit files they cover (#7299). Aux-suite (integration/install/security/slow) entries keep their prior measurements; 69 entries for files no longer on disk are dropped.",
-    "manual: gsd-hook-call.test.cjs (#7539) is measured, about 53.8 s for the file in a gsd-test run of 0160cf0ae4 (Linux, Node 24); the next CI-calibrated refresh replaces it."
+    "manual: gsd-hook-call.test.cjs (#7539) is measured, about 53.8 s for the file in a gsd-test run of 0160cf0ae4 (Linux, Node 24); the next CI-calibrated refresh replaces it.",
+    "ci-calibrated: orphaned-hooks.test.cjs (20 -> 188659 ms) is measured on push run 52885527003 on next, and text-contracts.gsd-call-failure.test.cjs on pull request run 52892275479 (GitHub ubuntu-latest, node 24, c8-instrumented) (#7876). The old price put a file of three minutes on the fullest shard as if it cost nothing."
   ],
-  "file_count": 1226,
+  "file_count": 1221,
   "timings": {
     "4213-progress-helpers.property.test.cjs": 30,
     "4779-opencode-claude-only-rewrites.test.cjs": 2406,
@@ -760,7 +761,7 @@
     "opencode-uninstall-symlinked-settings-5948.test.cjs": 6728,
     "opencode-version.test.cjs": 24,
     "orphan-worktree-detection.test.cjs": 282,
-    "orphaned-hooks.test.cjs": 20,
+    "orphaned-hooks.test.cjs": 188659,
     "overlay-repo-helpers.test.cjs": 515,
     "pack-file-list-npm-parity-7259.test.cjs": 4472,
     "package-identity.test.cjs": 170,
@@ -1138,6 +1139,7 @@
     "text-contracts.batch8.test.cjs": 47307,
     "text-contracts.batch9.test.cjs": 42161,
     "text-contracts.executor-state-sections.test.cjs": 1259,
+    "text-contracts.gsd-call-failure.test.cjs": 13890,
     "text-contracts.test.cjs": 14805,
     "text-lines.test.cjs": 58,
     "thinking-partner.test.cjs": 101,

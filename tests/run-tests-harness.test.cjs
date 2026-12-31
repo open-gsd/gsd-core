@@ -3486,11 +3486,16 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // — just under the bar. hooks-crash-policy.test.cjs, priced 17843ms in the
   // stale table, actually runs ~161s (161377ms) and crosses it. The pin follows
   // the measurement, the same discipline #5805 and #7102 applied.
+  //
+  // #7876: orphaned-hooks.test.cjs was priced 20ms and runs ~189s (push run
+  // 52885527003). As a free file it landed on the fullest shard, and shard 2/4
+  // of run 52892275479 was cancelled at the cap with no failing test.
   const EXPECTED_ISOLATED_UNIT_FILES = [
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
     'hooks-crash-policy.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
+    'orphaned-hooks.test.cjs',
     'run-tests-harness.test.cjs',
   ].sort();
 

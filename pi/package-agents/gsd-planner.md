@@ -572,7 +572,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Set `PHASE` to your prompt's phase number (`^[A-Za-z0-9][A-Za-z0-9._-]*$` only).
 ```bash
 : "${GSD_WS?}"
-INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -580,7 +580,7 @@ Extract from init JSON: `planner_model`, `researcher_model`, `checker_model`, `c
 
 ```bash
 : "${GSD_WS?}"
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query state.load ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 If `state.load` finds STATE.md missing but .planning/ exists, offer to reconstruct or continue without.
@@ -622,7 +622,7 @@ without graph context.
 <step name="identify_phase">
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/ROADMAP.md"
 ls "${PLANNING_ROOT}/phases/"
@@ -657,7 +657,7 @@ Skip phases with no relevance signal.
 **Step 3 — Read full SUMMARYs for selected phases:**
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 _SUMMARIES=( "${PLANNING_ROOT}"/phases/{selected-phase}/*-SUMMARY.md )
 if [ -e "${_SUMMARIES[0]}" ]; then cat "${_SUMMARIES[@]}"; fi
@@ -844,7 +844,7 @@ Include all frontmatter fields.
 Set `PLAN_PATH` and `SCHEMA`: quoted path; `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
 
 ```bash
-VALID=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.validate "$PLAN_PATH" --schema "$SCHEMA")
+VALID=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.validate "$PLAN_PATH" --schema "$SCHEMA") || exit
 ```
 
 Returns JSON: `{ valid, missing, present, invalidValue, schema }`

@@ -21,7 +21,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-AGENT_MODEL=$(gsd_run query resolve-model "<agent-type>" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_MODEL=$(gsd_run query resolve-model "<agent-type>" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Both surfaces return the same thing: a model string for the active runtime, or the **empty

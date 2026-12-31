@@ -397,7 +397,10 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       const root = fs.realpathSync(dir);
       const taskDir = path.join(root, '.planning', 'quick', '261016-abc-x');
       fs.mkdirSync(taskDir, { recursive: true });
-      const run = (quickDir) => runHook('-c', [`QUICK_DIR="$1"\n${block}\nprintf '%s' "$QUICK_DIR_REL"`, 'sh', quickDir], {
+      // The block asks the CLI for both roots, so the shell binds gsd_run to this checkout's CLI.
+      const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs').replace(/\\/g, '/');
+      const gsdRun = `gsd_run() { "${process.execPath.replace(/\\/g, '/')}" "${tools}" "$@"; }`;
+      const run = (quickDir) => runHook('-c', [`${gsdRun}\nQUICK_DIR="$1"\n${block}\nprintf '%s' "$QUICK_DIR_REL"`, 'sh', quickDir], {
         interpreter: 'bash', cwd: root,
       });
       assert.strictEqual(run(taskDir).stdout, '.planning/quick/261016-abc-x', 'plain spelling');
@@ -408,7 +411,15 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
         t.after(() => cleanup(link));
         assert.strictEqual(run(path.join(link, '.planning', 'quick', '261016-abc-x')).stdout, '.planning/quick/261016-abc-x', 'symlinked spelling');
       }
-      assert.strictEqual(run('/elsewhere/.planning/quick/x').stdout, '/elsewhere/.planning/quick/x', 'not under the checkout -> unchanged');
+      const outside = fs.mkdtempSync(path.join(path.dirname(root), 'gsd-5085-outside-'));
+      t.after(() => cleanup(outside));
+      assert.strictEqual(run(outside).stdout, outside, 'not under the checkout -> unchanged');
+      // #7876: a root query that fails stops the block with its status, before any path is derived.
+      const failed = runHook('-c', [`gsd_run() { return 7; }\nQUICK_DIR="$1"\n${block}\necho PAST`, 'sh', taskDir], {
+        interpreter: 'bash', cwd: root,
+      });
+      assert.strictEqual(failed.exitCode, 7);
+      assert.strictEqual(failed.stdout, '');
     });
 
     test('the executor SUMMARY target is the relative path when isolated, the absolute one otherwise', () => {
@@ -628,12 +639,10 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
     return r;
   }
 
-  function run(dir, { baseCheckBroken = false, ...gate } = {}) {
+  function run(dir, gate = {}) {
     const before = git(dir, 'rev-parse', 'HEAD');
     const r = shell(dir, [
-      baseCheckBroken
-        ? 'gsd_run() { case "$*" in *worktree.base-check*) return 1;; esac; "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }'
-        : GSD_RUN,
+      GSD_RUN,
       preDispatchFence(),
       step6Fence(),
       'printf "PARENT=%s\\nPLAN=%s\\nUSE=%s\\nISO=%s\\n" "$QUICK_PLAN_PARENT" "$QUICK_PLAN_COMMIT" "$USE_WORKTREES" "$ISOLATION"',
@@ -775,8 +784,35 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
       });
     });
 
-    test('a failing base-check leaves the commit as it was', (t) => {
-      assert.equal(run(project(t, { baseRefHead: true }), { baseCheckBroken: true }).commits, 1);
+    test('a failing base-check stops the step with its status before any commit (#7876)', (t) => {
+      const dir = project(t, { baseRefHead: true });
+      const before = git(dir, 'rev-parse', 'HEAD');
+      const r = runHook('-c', [[
+        'gsd_run() { case "$*" in *worktree.base-check*) return 7;; esac; "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }',
+        preDispatchFence(),
+        'echo PAST',
+      ].join('\n')], {
+        interpreter: 'bash',
+        cwd: dir,
+        env: {
+          ...process.env,
+          ...TEST_ENV_BASE,
+          ...homeSandboxEnv(dir),
+          CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user'),
+          NODE_BIN: process.execPath,
+          GSD_TOOLS_BIN: GSD_TOOLS,
+          USE_WORKTREES: 'true',
+          ISOLATION: 'harness-worktree',
+          QUICK_DIR: '.planning/quick',
+          quick_id: '261021-abc',
+          DISCUSS_MODE: 'false',
+          RESEARCH_MODE: 'false',
+          DESCRIPTION: 'fix thing',
+        },
+      });
+      assert.equal(r.exitCode, 7, r.stderr);
+      assert.doesNotMatch(r.stdout, /PAST/);
+      assert.equal(git(dir, 'rev-parse', 'HEAD'), before, 'no commit');
     });
 
     test('the degraded run still re-records isolation none over an earlier harness-worktree record', (t) => {

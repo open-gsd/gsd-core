@@ -289,6 +289,35 @@ describe('bug #3381: verify-work forwards workstream context', () => {
   });
 }
 
+// ── #7876 — the user-story guard keeps its hint for a phase outside the roadmap ──
+describe('verify-work MVP user-story guard, run as shipped (#7876)', () => {
+  const { runHook } = require('./helpers/process-seam.cjs');
+  const { createTempDir, cleanup } = require('./helpers.cjs');
+  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+  const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work', 'steps', 'mvp-uat-framing.md'), 'utf-8'));
+  const open = lines.indexOf('```bash');
+  const fence = lines.slice(open + 1, lines.indexOf('```', open + 1)).join('\n').replace('$ARGUMENTS', '9');
+  const slash = (p) => p.replace(/\\/g, '/');
+  const cli = `"${slash(process.execPath)}" "${slash(path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'))}"`;
+
+  test('a phase that is not in ROADMAP.md reaches the /gsd:mvp-phase hint', (t) => {
+    const dir = createTempDir('gsd-7876-mvp-');
+    t.after(() => cleanup(dir));
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: A\n**Goal:** x\n');
+    const r = runHook('-c', [`gsd_run() { ${cli} "$@"; }\nphase_number=9\n${fence}\necho PAST`], { interpreter: 'bash', cwd: dir });
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.match(r.stdout, /Run \/gsd:mvp-phase 9 to set a user-story goal/);
+    assert.doesNotMatch(r.stdout, /PAST/);
+  });
+
+  test('a failed roadmap query stops with its status and prints no hint', () => {
+    const r = runHook('-c', [`gsd_run() { return 7; }\nphase_number=9\n${fence}\necho PAST`], { interpreter: 'bash' });
+    assert.equal(r.exitCode, 7, r.stderr);
+    assert.equal(r.stdout, '');
+  });
+});
+
 // ── #4682 — the stale stop routes to the verifier, not to itself ─────────────
 // A stale report means covered source files changed after the verifier ran;
 // the only remedy is re-running the verifier. /gsd-verify-work never rewrites
@@ -339,8 +368,22 @@ describe('verify-work.md — the regeneration arm is guarded on a phase that can
 describe('verify-phase-goal.md — the ROADMAP goal is loaded explicitly (#5118)', () => {
   const step = fs.readFileSync(SHARED_STEP, 'utf-8');
 
-  test('PHASE_GOAL is resolved by roadmap.get-phase --pick goal', () => {
-    assert.match(step, /PHASE_GOAL=\$\(gsd_run query roadmap\.get-phase "\$\{PHASE_NUMBER\}"[^\n]*--pick goal\)/);
+  test('PHASE_GOAL is the roadmap goal, empty for a phase outside the roadmap, and a failed query stops the block', () => {
+    // #7876: the shipped lines run. As the CLI, the stub answers `--pick goal` with status 1 for an absent phase.
+    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+    const lines = span('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'PHASE_FOUND=$(', 'if [ "$PHASE_FOUND" = true ]');
+    const run = (found, goal) => runBash(lines, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: ['PHASE_NUMBER=9', 'GSD_WS=', `gsd_run() { case "$*" in *"get-phase 9 --pick found") ${found} ;; *"get-phase 9 --pick goal") ${goal} ;; *) return 9 ;; esac; }`],
+      probe: 'printf "goal=<%s>" "$PHASE_GOAL"',
+    });
+    const known = run('echo true', 'echo "make x"');
+    assert.deepEqual([known.status, known.stdout], [0, 'goal=<make x>'], known.stderr);
+    const absent = run('echo false', 'return 1');
+    assert.deepEqual([absent.status, absent.stdout], [0, 'goal=<>'], absent.stderr);
+    for (const failed of [run('return 7', 'echo x'), run('echo true', 'return 7')]) {
+      assert.deepEqual([failed.status, failed.stdout], [7, ''], failed.stderr);
+    }
   });
 
   test('the verifier prompt names {PHASE_GOAL}, not a goal the model must resolve', () => {

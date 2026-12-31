@@ -76,9 +76,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 ```bash
 : "${GSD_WS?}"
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the cross-AI settings were not read" >&2; exit 1; }
-CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
-CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
-CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "300")
+CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If no plans are marked for cross-AI:** Skip to execute_waves.
@@ -109,8 +109,9 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw ${GS
    ERROR_LOG=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-errors.XXXXXX")
    echo "CANDIDATE_SUMMARY=$CANDIDATE_SUMMARY ERROR_LOG=$ERROR_LOG"
    TASK_PROMPT=$(cat "$TASK_PROMPT_FILE")
-   echo "$TASK_PROMPT" | gsd_exec run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG"
-   EXIT_CODE=$?
+   EXIT_CODE=0
+   echo "$TASK_PROMPT" | gsd_exec run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG" || EXIT_CODE=$?
+   [ "$EXIT_CODE" -eq 0 ] || { echo "cross-AI command exit ${EXIT_CODE}; the step goes on to the evaluation" >&2; cat "$ERROR_LOG" >&2; }
    ```
    The printed paths name the two files the next step reads.
 

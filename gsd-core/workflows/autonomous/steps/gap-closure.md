@@ -26,7 +26,7 @@ VERIFY_ERROR=""  # reset every loop iteration — a prior phase's refusal must n
 VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || VERIFY_ERROR=1
 ```
 
-If `VERIFY_ERROR` is set: handle_blocker with the error printed above (#5118).
+If `$VERIFY_ERROR` is set: handle_blocker with the error printed above (#5118).
 
 If `passed` or `human_needed`: route normally.
 

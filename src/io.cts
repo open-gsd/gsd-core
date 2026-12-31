@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { platformWriteSync } from './shell-command-projection.cjs';
+import { PACKAGE_NAME } from './package-identity.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7975: export= module
 import privateTemp = require('./private-temp.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -762,17 +763,48 @@ function writeUsageRefusal(write: (s: string) => void, text: string): void {
   write(getJsonErrorMode() ? formatJsonErrorEnvelope(ERROR_REASON.USAGE, text) : text);
 }
 
+/** A verb that the call names and this version does not have, and how to read the installed version. */
+interface MissingVerb {
+  verb: string;
+  readVersion: () => string;
+}
+
+let missingVerb: MissingVerb | null = null;
+
+/**
+ * #7876: the dispatcher states, per call and before it dispatches, the verb that this version does not have;
+ * null when the call names one that it has. `error()` adds a line about it to an `SDK_UNKNOWN_COMMAND`
+ * message. This module does not find a version: it calls `readVersion` only when it writes that message.
+ */
+function setMissingVerb(missing: MissingVerb | null): void {
+  missingVerb = missing;
+}
+
+/** The added line, with its leading newline; empty when the dispatcher stated no missing verb. */
+function missingVerbLine(): string {
+  if (missingVerb === null) return '';
+  let version = '';
+  try {
+    const read = missingVerb.readVersion();
+    // '0.0.0' is the reader's answer for a version that it cannot read.
+    if (read !== '0.0.0') version = ` ${read}`;
+  } catch { /* the line goes without a version: the original error must still come out */ }
+  return `\ngsd-core${version} does not have ${formatDiagnosticToken(missingVerb.verb)}. `
+    + `If the installed text is newer than the tools, update: npx -y ${PACKAGE_NAME}@latest`;
+}
+
 function error(
   message: string,
   reason: ErrorReasonValue = ERROR_REASON.UNKNOWN,
   extra?: Record<string, unknown>,
   exitStatus?: number,
 ): never {
+  const text = reason === ERROR_REASON.SDK_UNKNOWN_COMMAND ? message + missingVerbLine() : message;
   if (getJsonErrorMode()) {
-    const payload = JSON.stringify({ ok: false, reason, message, ...(extra || {}) }) + '\n';
+    const payload = JSON.stringify({ ok: false, reason, message: text, ...(extra || {}) }) + '\n';
     writeAllSync(2, payload);
   } else {
-    writeAllSync(2, 'Error: ' + message + '\n');
+    writeAllSync(2, 'Error: ' + text + '\n');
   }
   // A refusal with a status of its own has it in each contract version (WRONG_LAUNCHER exits 2).
   if (exitStatus !== undefined) throw new ExitError(exitStatus);
@@ -804,6 +836,7 @@ export = {
   setJsonErrorMode,
   getJsonErrorMode,
   error,
+  setMissingVerb,
   writeUsageRefusal,
   formatDiagnosticToken,
   printableArg,
