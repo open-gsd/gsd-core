@@ -591,3 +591,37 @@ describe('evaluatePredicate — phase transport properties (fast-check)', () => 
     ), { numRuns: 100 });
   });
 });
+
+describe('predicate kinds (#7971)', () => {
+  const { COMMAND_KINDS } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
+  // A new kind must join one of the two lists: the trust gate discloses each command kind.
+  const READ_ONLY_KINDS = ['artifact-frontmatter-equals'];
+
+  test('each evaluator kind is classified as command or read-only', () => {
+    assert.ok(Object.isFrozen(COMMAND_KINDS));
+    assert.deepEqual([...COMMAND_KINDS], ['command-exit-zero']);
+    assert.deepEqual([...COMMAND_KINDS, ...READ_ONLY_KINDS].sort(), [...EVALUATOR_KINDS].sort());
+  });
+
+  test('a kind starts the shell only when it is a command kind', () => {
+    for (const kind of EVALUATOR_KINDS) {
+      const shell = fakeShell({ exitCode: 0 });
+      evaluatePredicate(
+        { kind, command: 'true', artifact: 'X.md', field: 'status', equals: 'ok' },
+        baseCtx,
+        { runBoundedShell: shell.run, findPhaseArtifact: () => [], readFrontmatter: () => ({}) },
+      );
+      assert.equal(shell.calls.length > 0, COMMAND_KINDS.includes(kind), kind);
+    }
+  });
+
+  test('a kind that names an inherited object property is an unknown kind', () => {
+    for (const kind of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
+      assert.throws(
+        () => evaluatePredicate({ kind }, baseCtx, { runBoundedShell: fakeShell({}).run }),
+        /Unknown predicate kind/,
+        kind,
+      );
+    }
+  });
+});

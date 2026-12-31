@@ -6,6 +6,7 @@ tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6420-plan-document-linear.test.cjs	#6420: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its symlinked `.planning` store and symlinked covered inputs are real macOS signal for the realpath containment
+tests/active-workstream-store.platform.test.cjs	#7975: the session pointer rules use mode bits, file links and owner checks
 tests/active-workstream-store.unit.test.cjs	baseline (#6551)
 tests/add-remove-phase-workstream.test.cjs	#7117: runs the shipped add-phase and remove-phase shell fences against real git and workstream paths
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
@@ -166,6 +167,7 @@ tests/gsd-secret-read-guard-part-2.test.cjs	#7102: carries a describe block spli
 tests/gsd-secret-read-guard-part-3.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-part-4.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
 tests/gsd-secret-read-guard-part-5.test.cjs	#7102: carries a describe block split out of tests/gsd-secret-read-guard.test.cjs, which was already in the tier (the hook spawns real subprocesses and reads real paths, shell and path behavior only a real macOS lane proves)
+tests/gsd-secret-read-guard-program-names-7978.test.cjs	#7978: spawns the shipped hook for every row and a real git repo through the process seam, process and git behavior only a real macOS lane proves
 tests/gsd-secret-read-guard.test.cjs	baseline (#6551)
 tests/gsd-statusline.test.cjs	baseline (#6551)
 tests/gsd-tool-dir.platform.test.cjs	baseline (#6551)
@@ -282,6 +284,7 @@ tests/pr-branch-gh-base.test.cjs	baseline (#6551)
 tests/pr-branch-planning-filter.test.cjs	#7150: joins the tier: runs the pr-branch fences from a subdirectory against real git fixtures, resolving the project root under the symlinked macOS tmpdir
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
+tests/private-temp.test.cjs	#7975: joins the tier: owner, mode and link rules under the symlinked macOS temporary directory
 tests/process-seam.process.test.cjs	baseline (#6551)
 tests/profile-output.test.cjs	#7472: joins the tier: its linked capability-marker case creates a real symlink, checks that the link is removed and its target kept
 tests/profile-pipeline.test.cjs	baseline (#6551)

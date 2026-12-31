@@ -520,7 +520,7 @@ A lane that will not run reports a typed reason rather than an empty file — `m
 `egress_host_changed`, `unknown_handler`, `prompt_exceeds_context` (the prompt is over
 the lane's cap — refused, never trimmed; its review file carries a `review did not run: prompt exceeds` stub).
 **`egress_host_changed` means the lane
-was consented to send plans to one destination and another one is now configured; it is
+was consented for one destination and another one is now configured. It is
 blocked, not silently redirected** (ADR-2782 D5).
 
 Display progress:

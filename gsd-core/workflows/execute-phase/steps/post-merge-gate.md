@@ -37,7 +37,7 @@ else
 # changed between the pre-merge HEAD recorded by step 5.5 and HEAD, install from it first; a failed install is its own
 # failure and the build and test gates are skipped, since their results would describe the environment, not the merge.
 # gsd-handoff:begin dependency-reconcile
-_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
+_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
 rm -f "$_GSD_HANDOFF/install-failed"
 PRE_MERGE_HEAD=$(cat "$_GSD_HANDOFF/pre-merge-head" 2>/dev/null || true)
 : > "$_GSD_HANDOFF/pre-merge-head"   # consumed: a later wave records its own, a retry must not reinstall from a stale one
@@ -129,7 +129,7 @@ elif [ -n "$BUILD_CMD" ]; then
   else
     echo "✗ Post-merge build gate failed (exit code ${BUILD_EXIT})"
     # gsd-handoff:begin wave-failure-record
-    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
+    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
     printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate; a variable would not survive the next block (#4915)
     # gsd-handoff:end wave-failure-record
   fi
@@ -214,7 +214,7 @@ fi
 TEST_CMD=$(gsd_run query normalize-test-command "$TEST_CMD" --cwd . 2>/dev/null || echo "$TEST_CMD")
 TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "600")
 # gsd-handoff:begin test-gate-run
-_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"
+_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"
 TEST_EXIT=0
 if [ -f "$_GSD_HANDOFF/install-failed" ]; then
   # The dependency install failed (already tallied): running the tests would only describe the environment (#6511).
@@ -231,7 +231,7 @@ else
   else
     echo "✗ Post-merge test gate failed (exit code ${TEST_EXIT})"
     # gsd-handoff:begin wave-failure-record
-    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
+    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
     printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate; a variable would not survive the next block (#4915)
     # gsd-handoff:end wave-failure-record
   fi
