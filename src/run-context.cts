@@ -70,8 +70,8 @@ interface Grammar {
   refused?: Readonly<Record<string, () => string>>;
   /** `edges`: flags count only before the text and at its end. */
   flagsAt?: 'edges';
-  /** A value flag that cannot stand beside a text in the positionals. */
-  textConflicts?: string;
+  /** Value flags that cannot stand beside a text in the positionals. */
+  textConflicts?: readonly string[];
   /** The flag of the command that leads to this workflow; dropped when it is the first token. */
   entryFlag?: string;
   /** Values that a step of the workflow stores with `run set`, each with the pattern it has, if any. */
@@ -145,8 +145,8 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     },
     flagsAt: 'edges',
     steps: { batch_id: PHASE_RE, batch_written: /^yes$/ },
-    // #7888: a list in the text beside --file is a conflict, as two flags are.
-    textConflicts: '--file',
+    // #7888: a list in the text beside --file or --resume is a conflict, as two flags are.
+    textConflicts: ['--file', '--resume'],
     project: 'required',
     command: 'quick-batch',
   },
@@ -485,9 +485,8 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
     if (extra.plain.startsWith('--')) return unknownFlag(extra.plain);
     return fail(ERROR_REASON.UNEXPECTED_ARGUMENT, `unexpected argument "${extra.plain}". ${usageOf(workflow, grammar)}`);
   }
-  const beside = grammar.textConflicts;
-  if (beside !== undefined && typeof values[grammar.flags[beside].key] === 'string'
-    && grammar.positionals.some((p) => typeof values[p.key] === 'string')) {
+  const beside = grammar.textConflicts?.find((flag) => typeof values[grammar.flags[flag].key] === 'string');
+  if (beside !== undefined && grammar.positionals.some((p) => typeof values[p.key] === 'string')) {
     return fail(ERROR_REASON.FLAG_CONFLICT, `${beside} cannot stand beside a task list. ${usageOf(workflow, grammar)}`);
   }
   return good({ values, ws, run });
