@@ -708,9 +708,31 @@ export function commitAllChanges(
 }
 
 /**
+ * True for an existing file that git cannot take into the index of `cwd`: it is ignored, or a link leads to it (a
+ * folder of its path is a link, or the project's planning folder is outside the checkout).
+ */
+function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string): boolean {
+  const full = path.resolve(cwd, file);
+  if (!fs.existsSync(full)) return false;
+  const outside = (relative: string) => relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  const real = fs.realpathSync.native(full);
+  if (outside(path.relative(fs.realpathSync.native(cwd), real))) return !outside(path.relative(ctx.planningRoot, real));
+  const relative = path.relative(cwd, full);
+  if (!outside(relative)) {
+    let folder = cwd;
+    for (const part of relative.split(path.sep).slice(0, -1)) {
+      folder = path.join(folder, part);
+      if (fs.lstatSync(folder).isSymbolicLink()) return true;
+    }
+  }
+  return stepGit(cwd, ['check-ignore', '-q', '--', file]).exitCode === 0;
+}
+
+/**
  * The commit of a plan and its companion files before a dispatch (#4996, #5209). Only those paths are committed; one
- * that does not exist is left out. `plan_parent` is the parent of the last commit that touched the plan ('' for a root
- * commit, and when `commit_docs` is false).
+ * that does not exist, or that git cannot add, is left out. `plan_in_commit` is true when HEAD holds the plan as it is
+ * now, so a new worktree holds it too. `plan_parent` is the parent of the last commit that touched the plan ('' for a
+ * root commit, when `commit_docs` is false, and for a plan that git cannot add).
  */
 export function commitPlanFiles(
   ctx: ProjectContext,
@@ -718,13 +740,18 @@ export function commitPlanFiles(
   plan: string,
   also: readonly string[],
   options: { commitDocs: boolean; skipHooks: boolean },
-): GitStep<{ committed: boolean; plan_commit: string; plan_parent: string }> {
+): GitStep<{ committed: boolean; plan_commit: string; plan_parent: string; plan_in_commit: boolean }> {
   requireProjectContext(ctx, 'commitPlanFiles');
   const cwd = ctx.worktreeRoot;
   const head = () => stepGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
-  if (!options.commitDocs) return { ok: true, value: { committed: false, plan_commit: head(), plan_parent: '' } };
+  const inCommit = () => stepGit(cwd, ['ls-files', '--error-unmatch', '--', plan]).exitCode === 0
+    && stepGit(cwd, ['diff', '--quiet', 'HEAD', '--', plan]).exitCode === 0;
+  const leftOut = (committed: boolean) => ({
+    ok: true as const, value: { committed, plan_commit: head(), plan_parent: '', plan_in_commit: inCommit() },
+  });
+  if (!options.commitDocs) return leftOut(false);
 
-  const paths = [plan, ...also].filter((file) => fs.existsSync(path.resolve(cwd, file)));
+  const paths = [plan, ...also].filter((file) => fs.existsSync(path.resolve(cwd, file)) && !cannotBeAdded(ctx, cwd, file));
   let committed = false;
   if (paths.length > 0) {
     const added = stepGit(cwd, ['add', '--', ...paths]);
@@ -737,12 +764,14 @@ export function commitPlanFiles(
       committed = true;
     }
   }
+  if (cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
   const touched = stepGit(cwd, ['log', '-1', '--format=%H', '--', plan]);
   if (touched.exitCode !== 0 || touched.stdout.trim() === '') {
     return failed('plan_commit_failed', `no commit holds the plan ${printableArg(plan)}`, touched.stderr);
   }
   const parent = stepGit(cwd, ['rev-parse', '--verify', '--quiet', `${touched.stdout.trim()}^`]);
-  return { ok: true, value: { committed, plan_commit: head(), plan_parent: parent.exitCode === 0 ? parent.stdout.trim() : '' } };
+  const plan_parent = parent.exitCode === 0 ? parent.stdout.trim() : '';
+  return { ok: true, value: { committed, plan_commit: head(), plan_parent, plan_in_commit: inCommit() } };
 }
 
 // ─── CLI entry point ──────────────────────────────────────────────────────────
