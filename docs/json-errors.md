@@ -77,7 +77,7 @@ exit status alone, you will silently miss the other.
 |---|---|---|
 | Produced by | `error(message, reason)` | `output({ error: … })` |
 | Stream | **stderr** | **stdout** |
-| Exit code | **1** | **0** |
+| Exit code | **1** (`wrong_launcher`: **2**) | **0** |
 | Shape | `{ "ok": false, "reason": …, "message": … }` | the command's ordinary result object, with an added `error` key |
 | Honors `--json-errors` | **yes** | **no** — it is a payload, not an error envelope |
 | How a caller detects it | exit code | **inspect the payload** |
@@ -191,7 +191,7 @@ caller, byte-identical to pre-#3912 behavior. See
 
 - **Under `v1`, the mapping is recorded but never projected.** `error()` still throws
   `ExitError(1)` unconditionally, exactly as before — stderr and the exit code are byte-identical to
-  every prior release.
+  every prior release. The one exception is `wrong_launcher`, which exits `2` under each version.
 - **Under `v2`, the mapping is projected through the exit-code registry.** `error()` throws
   `ExitError(exitCodeFor(<mapped outcome>))` instead of a hardcoded `1` — so, for example, a call
   with `ERROR_REASON.SDK_MISSING_ARG` or `ERROR_REASON.SDK_UNKNOWN_COMMAND` exits `64` (`USAGE`)
@@ -274,6 +274,7 @@ text (unstable).
 | `sdk_unknown_command` | Unknown subcommand within a domain (e.g. `gsd-tools intel bogus-sub`) |
 | `sdk_missing_arg` | Required argument omitted by an SDK-level guard |
 | `sdk_fail_fast` | SDK fail-fast policy triggered |
+| `wrong_launcher` | `gsd_run` or `gsd-tools` got a verb that only `gsd_exec` runs. Nothing runs. Also when a `gsd_run` call names a place that `gsd_run` does not write. Also when a `gsd_run capability remove` call would change a settings file of the runtime. A handler can refuse a later write, and then an earlier write of the same call stays. The exit code is 2 for a verb or a named place. The message shows the call to use. When it cannot show that call exactly, for example with a line break in an argument, it names the launcher only. |
 
 ### Usage / flag errors
 

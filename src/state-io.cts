@@ -38,7 +38,7 @@
 
 import fs from 'node:fs';
 import nodePath from 'node:path';
-import { assertWithinRoot, PathAcceptance } from './security.cjs';
+import { assertWithinRoot, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 
 export type StateIOMode = 'filesystem' | 'sandboxed-storage' | 'session-log-append';
 
@@ -165,17 +165,17 @@ function refuseUnwritableStateMdPath(statePath: string, requested: string, name:
   }
 }
 
-/** The root as confinement resolved it (a root that does not exist resolves lexically). */
+/** The root as confinement resolves it: a root that does not exist is named through its nearest existing folder. */
 function resolveRoot(root: string): string {
   try {
     return fs.realpathSync(nodePath.resolve(root));
   } catch {
-    return nodePath.resolve(root);
+    return resolveThroughAncestor(nodePath.resolve(root));
   }
 }
 
 /**
- * Lock, lstat and seam errors carry absolute paths. Replace the root in them with
+ * Read, write, lock, lstat and seam errors carry absolute paths. Replace the root in them with
  * its basename and keep `code`: as configured, as resolved before the lock wait
  * (`resolvedBefore`, the spelling the STATE.md path was built from), and as it
  * resolves now, because a linked root can be retargeted during the wait (#5120).
@@ -221,7 +221,15 @@ export function createStateIO(
     };
     return Object.freeze({
       io: 'filesystem',
-      read(path: string) { return fs.readFileSync(confine(path), 'utf-8'); },
+      read(path: string) {
+        const target = confine(path);
+        const resolvedRoot = resolveRoot(root);
+        try {
+          return fs.readFileSync(target, 'utf-8');
+        } catch (err) {
+          throw withoutRootPath(err, root, resolvedRoot);
+        }
+      },
       write(path: string, content: string) {
         const target = confine(path);
         // Case-sensitive, like the rest of the STATE.md write path: the engine
@@ -229,7 +237,14 @@ export function createStateIO(
         // drift lint and the test-time guard match that name exactly. On a
         // case-insensitive filesystem `state.md` reaches the file without the lock.
         if (nodePath.basename(path) !== 'STATE.md' && nodePath.basename(target) !== 'STATE.md') {
-          fs.writeFileSync(target, content, 'utf-8');
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first write
+          const seam = require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string, e: 'utf-8') => void };
+          const rootBefore = resolveRoot(root);
+          try {
+            seam.platformWriteInPlaceSync(target, content, 'utf-8');
+          } catch (err) {
+            throw withoutRootPath(err, root, rootBefore);
+          }
           return;
         }
         // The STATE.md location itself: confinement resolves a symlink, and the lock and

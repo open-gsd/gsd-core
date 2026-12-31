@@ -78,12 +78,11 @@ const SUGGESTION_EXEMPT = [
   ['running `/gsd:debug`', 'a debug session is not phase-scoped'],
 ];
 
-const ANY_CALL = /\bgsd_run(?=\s+[^\s)(])/;
+const ANY_CALL = /\bgsd_(?:run|exec)(?=\s+[^\s)(])/;
 const SET_RE = /^\s*GSD_WS=/;
-const SHIM_RE = /^\s*_GSD_SHIM_NAME=/;
 
 const exemption = (command) => EXEMPT.findIndex(([re]) => re.test(command));
-const commandOf = (text) => text.slice(text.search(ANY_CALL) + 'gsd_run'.length).trimStart();
+const commandOf = (text) => text.slice(text.search(ANY_CALL)).replace(ANY_CALL, '').trimStart();
 
 /** plan-phase.md and every file under plan-phase/ that it, or a step it loads, names. */
 function loadedFiles() {
@@ -113,9 +112,15 @@ function fences(markdown) {
 
 const joined = (lines) => lines.join('\n').replace(/\\\n[ \t]*/g, ' ').split('\n');
 
-/** The `gsd_run` calls of a fence's lines, one per call, without the CLI bootstrap line. */
+// Where a shell reads a word as a command: at the start of a line, after an operator or a keyword, or
+// after assignments. A launcher named elsewhere (`command -v`, a comment, a message) is not a call.
+const COMMAND_START = /(?:^|[;&|(){}!`]|\$\(|\b(?:then|do|else|if|elif|while|until)\s)\s*(?:[A-Za-z_]\w*=[^\s;&|()]*\s+)*$/;
+const withoutMentions = (line) => line.replace(/\bgsd_(?:run|exec)(?=\s)/g,
+  (name, at) => (COMMAND_START.test(line.slice(0, at)) ? name : 'a-mention'));
+
+/** The `gsd_run` calls of a fence's lines, one per call. */
 function fenceCalls(lines) {
-  const numbered = joined(lines).map((text, i) => ({ text: SHIM_RE.test(text) ? '' : text, no: i }));
+  const numbered = joined(lines).map((text, i) => ({ text: withoutMentions(text), no: i }));
   return gsdRunCalls([{ lines: numbered }], ANY_CALL, { perCall: true });
 }
 
@@ -150,7 +155,7 @@ function scan(rel, markdown, used = new Set()) {
   splitLines(markdown).forEach((line, idx) => {
     if (inFence.has(idx)) return;
     for (const span of line.match(/`[^`]*`/g) || []) {
-      for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+      for (const text of span.slice(1, -1).split(/(?=\bgsd_(?:run|exec)\s)/)) {
         if (ANY_CALL.test(text) && !excused(text) && !text.includes(FLAG)) {
           bad.push(`${rel} line ${idx + 1}: prose call without the flag: ${span}`);
         }
@@ -190,7 +195,7 @@ function scopedFences(rel) {
     .map((f) => ({
       rel,
       sites: scopedCalls(f.lines).length,
-      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),
+      source: f.lines.join('\n'),
     }));
 }
 
@@ -235,14 +240,15 @@ const STUB = `gsd_run() {
     *" --pick "*) echo 1 ;;
     *) echo '{}' ;;
   esac
-}`;
+}
+gsd_exec() { gsd_run "$@"; }`;
 
 // Values the orchestrator binds before these fences run. A fence gets no value it sets itself: one that reads the
 // phase number gets no PHASE, and one that assigns (or fills when empty) the phase directory or the requirement ids
 // starts with them unset.
 const BOUND = { PHASE: '1', MVP_MODE: 'true', padded_phase: '01' };
 const SET_BY_SOME = { PHASE_DIR: '.', PHASE_REQ_IDS: 'TBD' };
-const GATE_RE = /gsd_run check (?:\$\{hook\.check\.query\}|predicate)/;
+const GATE_RE = /gsd_run check \$\{hook\.check\.query\}|gsd_exec check predicate/;
 function bound(source) {
   const { PHASE, ...rest } = BOUND;
   const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`^${name}=`, 'm').test(source));
@@ -733,7 +739,7 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
       splitLines(markdown).forEach((line, idx) => {
         if (inFence.has(idx)) return;
         for (const span of line.match(/`[^`]*`/g) || []) {
-          for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+          for (const text of span.slice(1, -1).split(/(?=\bgsd_(?:run|exec)\s)/)) {
             if (ANY_CALL.test(text)) calls.push({ text, flagged: text.includes(FLAG) });
           }
         }
@@ -746,6 +752,25 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     });
     assert.deepEqual(bad, []);
     assert.deepEqual(REFERENCE_LISTED.filter((entry) => !used.has(entry)), []);
+  });
+
+  test('the extractor reads a launcher only where the shell runs it', () => {
+    const mentions = [
+      '_gsd_gr="$(command -v gsd_run 2>/dev/null || true)"',
+      'case "$g" in *) g="" ;; esac # a gsd_run shell function prints its bare name',
+      'echo "ERROR: not found (${b:-gsd_run is not on PATH})" >&2',
+    ];
+    assert.deepEqual(fenceCalls(mentions), []);
+    const run = [
+      'gsd_run query state',
+      'x=$(gsd_run query state)',
+      'true && GSD_X=1 gsd_run query state',
+      'if gsd_run query state; then gsd_exec run-with-timeout 1 -- true; fi',
+      'printf x | gsd_run query state',
+    ];
+    const calls = fenceCalls([...mentions, ...run]);
+    assert.equal(calls.length, run.length + 1);
+    assert.deepEqual(calls.filter((c) => c.flagged), [], 'a real call without the workstream flag is found');
   });
 
   // That entry's reason holds only while the sentence with the template says so.
@@ -850,7 +875,7 @@ describe('#7474: the phase number is the first word that is not a flag or a flag
     const fence = fences(rel).find((body) => body.some((line) => assigns.test(line))
       && body.some((line) => /<<'\w+'/.test(line)));
     assert.ok(fence, `${rel}: a fence reads the arguments into ${name}`);
-    const lines = fence.filter((line) => !SHIM_RE.test(line));
+    const lines = fence;
     const open = lines.findIndex((line) => /<<'\w+'/.test(line));
     const end = lines.indexOf(/<<'(\w+)'/.exec(lines[open])[1], open + 1);
     const bound = lines.findIndex((line, i) => i > end && assigns.test(line));
@@ -926,7 +951,7 @@ describe('#7474: the phase number is the first word that is not a flag or a flag
     test(`ui-phase.md step 1 passes the typed number to init under ${interpreter}`, { skip }, () => {
       const hit = fences('ui-phase.md').filter((body) => body.some((line) => line.includes('init.plan-phase')));
       assert.equal(hit.length, 1, 'one fence initializes the phase');
-      const source = hit[0].filter((line) => !SHIM_RE.test(line)).join('\n');
+      const source = hit[0].join('\n');
       for (const [args, phase, ws] of [['16.1 --ws foo', '16.1', ['--ws=foo']], ['', '', []]]) {
         const { res, calls } = run(source, args, { interpreter });
         assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);

@@ -20,7 +20,7 @@
  * Text Matching on Test Outputs".
  */
 
-const { execNpm } = require('./lib/shell-command-projection.cjs');
+const { execNpm, inNpmFolder } = require('./lib/shell-command-projection.cjs');
 const { runMain } = require('./lib/cli-exit.cjs');
 
 // Sourced from the single Package Identity seam (#498), not re-typed. The seam
@@ -99,7 +99,15 @@ function checkLatestVersion(opts = {}) {
   // remains spawnSync-shaped for test compatibility — the adapter below
   // translates { exitCode } → { status } so the consumer logic is unchanged.
   const defaultSpawn = () => {
-    const r = execNpm(buildViewArgs(tag), { timeout: NPM_VIEW_TIMEOUT_MS });
+    // #7875: npm starts in a new folder, so it reads no `.npmrc` of the current project.
+    const [verb, ...rest] = buildViewArgs(tag);
+    let r;
+    try {
+      r = inNpmFolder((cwd) => execNpm([verb, '--workspaces=false', ...rest], { cwd, timeout: NPM_VIEW_TIMEOUT_MS }));
+    } catch (e) {
+      // No new folder, so no npm: a failed check, not a crash of the caller.
+      return { status: null, stderr: e.message };
+    }
     return {
       status: r.exitCode,
       stdout: r.stdout,

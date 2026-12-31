@@ -21,18 +21,20 @@ Operate the opt-in autopause capability (Claude Code only, `autopause.enabled`, 
 <process>
 1. Select exactly one subcommand from the first word of the `<arguments>` block: `status` (the default when the block is empty), `request`, `keep`, or `logs`. For any other word, print `Usage: /skill:gsd-autopause [status | request | keep | logs]` and stop. Never insert argument text into a command line.
 
-2. Locate the staged hook in the user-level directory first, then the project directory. Run the matching command from the project root exactly as written (the four variants differ only in the final words):
+2. The staged hook is in the `hooks` folder of the install that supplies `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"`. That install can be a user install or a project install. The command takes no hook from the current directory by itself. Run the matching command from the project root exactly as written (the four variants differ only in the final words):
 
 ```bash
 # fence=autopause-run
 AP_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+# gsd-resolve-lib begin gsd-pause-hook.js (#7875): the hook of the install beside "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run", never one of the current directory (ADR-7874 D7)
+_gsd_gr="$(command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" 2>/dev/null || true)"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" shell function prints its bare name: not a path
 AP_HOOK=""
-AP_HOME_HOOKS="${CLAUDE_CONFIG_DIR:-__GSD_PI_ENGINE_ROOT__}/hooks"
-if [ -f "$AP_HOME_HOOKS/gsd-pause-hook.js" ]; then
-  AP_HOOK="$AP_HOME_HOOKS/gsd-pause-hook.js"
-elif [ -f "$AP_ROOT/.claude/hooks/gsd-pause-hook.js" ]; then
-  AP_HOOK="$AP_ROOT/.claude/hooks/gsd-pause-hook.js"
+if [ -n "$_gsd_gr" ]; then
+  _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+  [ -f "$_gsd_bin/../../hooks/gsd-pause-hook.js" ] && AP_HOOK="$_gsd_bin/../../hooks/gsd-pause-hook.js"
 fi
+# gsd-resolve-lib end
 if [ -z "$AP_HOOK" ]; then echo "autopause=unavailable"; else (cd "$AP_ROOT" && node "$AP_HOOK" SUBCOMMAND); fi
 ```
 

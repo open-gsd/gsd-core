@@ -43,7 +43,7 @@ Optional flags:
 
 When `--converge` or `--cross-ai` is set, reviewer selector flags supported by `gsd-plan-review-convergence` may be passed through: `--codex`, `--claude`, `--opencode`, `--ollama`, `--lm-studio`, `--llama-cpp`, `--all`, and `--max-cycles N`.
 
-Project context, the phase list, and state are resolved inside the workflow using init commands (`gsd-tools query init.milestone-op`, `gsd-tools query roadmap.analyze`). Upfront context loading is not required.
+Project context, the phase list, and state are resolved inside the workflow using init commands (`"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.milestone-op`, `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.analyze`). Upfront context loading is not required.
 </context>
 
 <process>

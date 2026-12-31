@@ -272,8 +272,17 @@ for (const scope of ['global', 'local']) {
 
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
     assert.ok(settings.mcpServers && settings.mcpServers.gsd, 'mcpServers.gsd must be present');
-    assert.equal(settings.mcpServers.gsd.command, 'npx');
-    assert.deepEqual(settings.mcpServers.gsd.args, ['-y', '-p', PACKAGE_NAME, 'gsd-mcp-server']);
+    // A global install starts the installed server; a local one keeps npx, which a shared project can hold (#7875).
+    const { command, args } = settings.mcpServers.gsd;
+    if (scope === 'global') {
+      assert.match(command, /(^|\/)node(js)?(\.exe)?$/);
+      assert.equal(args.length, 1);
+      assert.match(args[0], /\/gsd-core\/bin\/gsd-mcp-server\.cjs$/);
+      assert.ok(fs.existsSync(args[0]), args[0]);
+    } else {
+      assert.equal(command, 'npx');
+      assert.deepEqual(args, ['-y', '-p', PACKAGE_NAME, 'gsd-mcp-server']);
+    }
   });
 }
 

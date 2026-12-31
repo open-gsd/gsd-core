@@ -1420,9 +1420,11 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
   await t.test('a failing command gives success false, its stderr as the error and its exit code', (t2) => {
     const seam = watchSeam(t2);
 
+    // #7875: the refusal names the installed version; in a checkout it is package.json's.
+    const { version } = require('../package.json');
     assert.deepEqual(
       runGsdTools('no-such-command-zz'),
-      { success: false, output: '', error: 'Error: Unknown command: no-such-command-zz', exitCode: 1 },
+      { success: false, output: '', error: `Error: Unknown command: no-such-command-zz (gsd-core ${version})`, exitCode: 1 },
     );
     assert.equal(seam.mock.callCount(), 0);
   });
@@ -1438,7 +1440,7 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
 
   await t.test('a command that finishes asynchronously is refused by name, pointed at runGsdToolsAsync, and not spawned', (t2) => {
     const seam = watchSeam(t2);
-    for (const command of [...asyncHostCommandNames(), 'extract-messages', 'profile-sample', 'run-with-timeout']) {
+    for (const command of [...asyncHostCommandNames(), 'extract-messages', 'profile-sample']) {
       assert.throws(
         () => runGsdTools([command, '--flag'], tempDir(t2)),
         (error) => error.message.includes(`"${command}"`) && error.message.includes('runGsdToolsAsync')
@@ -1593,5 +1595,16 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
 
     assert.equal(thrownBy(() => runGsdTools('generate-slug x')), failure);
     assert.equal(seam.mock.callCount(), 0);
+  });
+
+  await t.test('an asynchronous verb of gsd_exec is refused before it starts (#7875)', (t2) => {
+    const tools = require(TOOLS_PATH);
+    const main = t2.mock.method(tools, 'main', async () => {});
+
+    for (const args of [['run-with-timeout', '60', '--', 'x'], ['capability.update', 'x']]) {
+      const error = thrownBy(() => runGsdTools(args));
+      assert.equal(error.cause.code, IN_PROCESS_REASON.ASYNC_COMMAND, args[0]);
+    }
+    assert.equal(main.mock.callCount(), 0);
   });
 });

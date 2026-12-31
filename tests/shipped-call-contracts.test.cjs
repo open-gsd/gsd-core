@@ -93,12 +93,42 @@ describe('#6053 R2: every flag belongs to the verb (rows 4, 5)', () => {
 describe('#6053 flags before the verb (rows 4, 5)', () => {
   test('an unknown one is unknown_flag, and passes nothing to the verb', (t) => {
     assert.deepEqual(lint(t, 'gsd_run --nope query state.json'), ['R2 unknown_flag 2']);
-    assert.deepEqual(lint(t, 'gsd_run query --all capability.update'), ['R3 missing_required_input 2', 'R2 unknown_flag 2']);
+    // #7875: the verb runs under `gsd_exec`, so a `gsd_run` call shows both findings.
+    assert.deepEqual(lint(t, 'gsd_run query --all capability.update'),
+      ['R3 missing_required_input 2', 'R2 unknown_flag 2', 'R1 wrong_launcher 2']);
+  });
+});
+
+describe('#7875 which launcher a shipped call names (R1)', () => {
+  test('a verb that gsd_run always refuses needs gsd_exec', (t) => {
+    assert.deepEqual(lint(t, 'gsd_exec commit-docs-guard enable'), []);
+    assert.deepEqual(lint(t, 'gsd_exec worktree set-baseref'), []);
+    assert.deepEqual(lint(t, 'gsd_run commit-docs-guard enable'), ['R1 wrong_launcher 2']);
+    assert.deepEqual(lint(t, 'gsd_run worktree set-baseref'), ['R1 wrong_launcher 2']);
+  });
+
+  test('gsd_exec takes a verb that names a write target, and no other gsd_run verb', (t) => {
+    assert.deepEqual(lint(t, 'gsd_exec query effort.sync'), []);
+    assert.deepEqual(lint(t, 'gsd_run query effort.sync'), []);
+    assert.deepEqual(lint(t, 'gsd_exec query state.json'), ['R1 wrong_launcher 2']);
+  });
+
+  test('an unknown name after gsd_exec query in inline code is unknown_verb', (t) => {
+    assert.deepEqual(short(findings(t, 'Run `gsd_exec query state.jsonn` first.\n')), ['R1 unknown_verb 1']);
+    assert.deepEqual(short(findings(t, 'Run `gsd_exec query run-with-timeout` first.\n')), []);
+  });
+
+  test('a node call of gsd-exec.cjs is a launcher call', (t) => {
+    const exec = 'node "$HOME/.claude/gsd-core/bin/gsd-exec.cjs"';
+    assert.deepEqual(lint(t, `${exec} frobnicate`), ['R1 unknown_verb 2']);
+    assert.deepEqual(lint(t, `${exec} run-with-timeout 5 -- true`), []);
+    assert.deepEqual(lint(t, `${exec} query state.json`), ['R1 wrong_launcher 2']);
+    assert.deepEqual(short(findings(t, 'Run `gsd-exec.cjs query state.jsonn` first.\n')), ['R1 unknown_verb 1']);
   });
 });
 
 describe('#6053 R3: every demanded input is passed (rows 6-11)', () => {
-  const predicate = (flags) => `gsd_run query check.predicate --predicate '{}' ${flags}`;
+  const predicate = (flags) => `gsd_exec query check.predicate --predicate '{}' ${flags}`;
 
   test('row 6 (#4483): check.predicate needs its three call-site flags', (t) => {
     const noDir = findings(t, fence(predicate('--phase-number {n} --phase-req-ids {ids}')));
@@ -108,6 +138,9 @@ describe('#6053 R3: every demanded input is passed (rows 6-11)', () => {
     assert.deepEqual(short(noIds), ['R3 missing_required_input 2']);
     assert.match(noIds[0].detail, /--phase-req-ids/);
     assert.deepEqual(lint(t, predicate('--phase-dir {d} --phase-number {n} --phase-req-ids {ids}')), []);
+    // #7875: the wrong launcher does not hide the missing input.
+    assert.deepEqual(lint(t, "gsd_run query check.predicate --predicate '{}' --phase-number {n} --phase-req-ids {ids}"),
+      ['R3 missing_required_input 2', 'R1 wrong_launcher 2']);
   });
 
   test('row 7: one required positional is missing only at none', (t) => {
@@ -119,9 +152,9 @@ describe('#6053 R3: every demanded input is passed (rows 6-11)', () => {
 
   test('row 8: alternatives are met by either, and the finding names both', (t) => {
     const found = findings(t, fence(
-      'gsd_run capability update',
-      'gsd_run capability update some-id',
-      'gsd_run capability update --all'));
+      'gsd_exec capability update',
+      'gsd_exec capability update some-id',
+      'gsd_exec capability update --all'));
     assert.deepEqual(short(found), ['R3 missing_required_input 2']);
     assert.match(found[0].detail, /--all/);
     assert.match(found[0].detail, /positional/);
@@ -145,7 +178,7 @@ describe('#6053 R3: every demanded input is passed (rows 6-11)', () => {
       'gsd_run query find-phase "$@"',
       'ARGS=1',
       'gsd_run query find-phase $ARGS',
-      'gsd_run query capability.update $ARGS'), []);
+      'gsd_exec query capability.update $ARGS'), []);
   });
 });
 
@@ -522,7 +555,7 @@ describe('#6053 variables that hold flags (row 11)', () => {
       'gsd_run query find-phase ${WAVE_PARAM:+$WAVE_PARAM}',
       'gsd_run query find-phase ${WAVE_PARAM:-} 2',
       'gsd_run query find-phase ${ARGS:-}',
-      'gsd_run query capability.update ${ARGS:+$ARGS}'), ['R3 missing_required_input 2']);
+      'gsd_exec query capability.update ${ARGS:+$ARGS}'), ['R3 missing_required_input 2']);
   });
 });
 
@@ -623,7 +656,9 @@ describe('#6053 R5 and R6: an installed text names only installed files', () => 
   test('#4772 and #4483: the text as it was then drives the call rules red', (t) => {
     assert.deepEqual(short(findings(t, fixture('regression-4772.md'))),
       ['R3b missing_workstream_forward 4', 'R3b missing_workstream_forward 5']);
-    assert.deepEqual(short(findings(t, fixture('regression-4483.md'))), ['R3 missing_required_input 4']);
+    // #7875: the text of then calls the verb through `gsd_run`, so that finding is correct too.
+    assert.deepEqual(short(findings(t, fixture('regression-4483.md'))),
+      ['R3 missing_required_input 4', 'R1 wrong_launcher 4']);
   });
 
   test('every judged spelling of an installed file passes', (t) => {
@@ -883,7 +918,7 @@ describe('#6053 a re-staged Kimi agent keeps the path of a file', () => {
 });
 
 describe('#6055 the call rules read call-site values and inline code (matrix 10-12, 15, 16, 18)', () => {
-  const gate = (flags) => `gsd_run query check.predicate --predicate '{}' ${flags}`;
+  const gate = (flags) => `gsd_exec query check.predicate --predicate '{}' ${flags}`;
   const ALL = { 'phase-dir': '"${PHASE_DIR}"', 'phase-number': '"${PHASE_NUMBER}"', 'phase-req-ids': '"${PHASE_REQ_IDS}"' };
   const passed = (skip) => Object.entries(ALL).filter(([flag]) => flag !== skip).map(([f, v]) => `--${f} ${v}`).join(' ');
   const span = (command) => `Run \`${command}\` now.\n`;
@@ -941,7 +976,7 @@ describe('#6055 the call rules read call-site values and inline code (matrix 10-
 
 describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 10-16)', () => {
   const IDS = '--phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}"';
-  const call = `gsd_run query check predicate --predicate p ${IDS}`;
+  const call = `gsd_exec query check predicate --predicate p ${IDS}`;
   const full = `${call} --phase-dir "\${PHASE_DIR}"`;
 
   test('row 12: a call-site flag takes its own variable, a placeholder or a substitution, and nothing else', (t) => {
@@ -951,7 +986,7 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
       '${PHASE_DIR:+--phase-dir "$PHASE_DIR"}']) {
       assert.deepEqual(lint(t, `${call} ${bad}`), R3, bad);
     }
-    assert.deepEqual(lint(t, `gsd_run query check predicate --predicate p --phase-dir ${IDS}`), R3);
+    assert.deepEqual(lint(t, `gsd_exec query check predicate --predicate p --phase-dir ${IDS}`), R3);
     for (const ok of ['--phase-dir "${PHASE_DIR}"', '--phase-dir "{phase_dir}"',
       '--phase-dir {phase_dir}', '--phase-dir "<phase_dir>"', '--phase-dir "$(ls -d x)"']) {
       assert.deepEqual(lint(t, `${call} ${ok}`), [], ok);
@@ -976,13 +1011,13 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
       'an untagged fence': [`\`\`\`\n${call}\n\`\`\`\n`, 2],
       prose: [`Run ${call} now\n`, 1],
       'a code tag': [`<code>${call}</code>\n`, 1],
-      'a continued line': [`\`\`\`text\ngsd_run query check predicate \\\n  --predicate p ${IDS}\n\`\`\`\n`, 2],
+      'a continued line': [`\`\`\`text\ngsd_exec query check predicate \\\n  --predicate p ${IDS}\n\`\`\`\n`, 2],
       'a code span, once': [`\`${call}\`\n`, 1],
     };
     for (const [place, [text, line]] of Object.entries(places)) {
       assert.deepEqual(short(findings(t, text)), [`R3 missing_required_input ${line}`], place);
     }
-    for (const text of [`<code>${full}</code> and more\n`, `\`${full}\`\n`, 'Then gsd_run check predicate\n']) {
+    for (const text of [`<code>${full}</code> and more\n`, `\`${full}\`\n`, 'Then gsd_exec check predicate\n']) {
       assert.deepEqual(findings(t, text), [], text);
     }
     assert.deepEqual(short(findings(t, 'Run gsd_run query no.such-verb now\n')), ['R1 unknown_verb 1']);
@@ -991,19 +1026,19 @@ describe('#6055 a call-site value, an ellipsis and a call outside code (matrix 1
 
 describe('#6055 a sentence is no call, and a quoted value is what the shell passes (matrix 10, 12)', () => {
   const IDS = '--phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}"';
-  const call = `gsd_run query check predicate --predicate p ${IDS}`;
+  const call = `gsd_exec query check predicate --predicate p ${IDS}`;
   const full = `${call} --phase-dir "\${PHASE_DIR}"`;
   const R3 = ['R3 missing_required_input'];
   const found = (t, text) => findings(t, text).map((f) => `${f.rule} ${f.reason}`);
 
   test('row 10: words, sentence marks and wrapped lines of prose', (t) => {
-    for (const text of ['Use the gsd_run check predicate verb.\n', `\`\`\`text\ngsd_run check predicate decides\n\`\`\`\n`,
+    for (const text of ['Use the gsd_exec check predicate verb.\n', `\`\`\`text\ngsd_exec check predicate decides\n\`\`\`\n`,
       `Run ${full}.\n`, `Run ${full}. Then stop.\n`, `Run ${full}, then stop.\n`,
       `Run ${call}\n--phase-dir "\${PHASE_DIR}" now\n`]) {
       assert.deepEqual(found(t, text), [], text);
     }
     assert.deepEqual(found(t, `Run ${call}\n\n--phase-dir "\${PHASE_DIR}"\n`), R3);
-    assert.deepEqual(found(t, 'Run gsd_run check predicate\n--predicate p now\n'), [...R3, ...R3, ...R3]);
+    assert.deepEqual(found(t, 'Run gsd_exec check predicate\n--predicate p now\n'), [...R3, ...R3, ...R3]);
   });
 
   test('row 12: only a double-quoted, unescaped variable is the variable, and a shell fence has no ellipsis', (t) => {
@@ -1108,8 +1143,8 @@ describe('#7854 the CLI\'s parser judges a shipped call (matrix 1-12)', () => {
     assert.deepEqual(lint(t,
       'gsd_run query config-set k "--auto"',
       'gsd_run query state patch --a 1 b 2',
-      'gsd_run run-with-timeout 5 x --y',
-      'gsd_run run-with-timeout 5 -- x --y'), []);
+      'gsd_exec run-with-timeout 5 x --y',
+      'gsd_exec run-with-timeout 5 -- x --y'), []);
   });
 
   test('row 8: an unquoted variable passes each literal the file gives it', (t) => {

@@ -62,7 +62,7 @@ The rule `local/no-raw-root-resolution` reports a call to a retired root resolve
 1. For the root of the process itself, take it from the context: `ctx.worktreeRoot` for the checkout, `ctx.repoRoot` for the main checkout, `ctx.projectRoot` for the directory holding `.planning`. A verb receives `ctx` from the dispatcher; other code calls `resolveProjectContext(startDir)`.
 2. For the work tree that owns a different path, call `probeGitTopLevel(dir, runner, options)` from `src/project-context.cts`. For the git directories of a path, call `probeGitDirs(dir, runner)`. Pass the runner you already use to spawn git; the raw spawn result comes back unchanged.
 3. In a hook, require the compiled seam after `ensureRuntimeBuild()`, as `hooks/gsd-worktree-path-guard.js` does, and keep the hook failing open when the require is unavailable.
-4. In a workflow, replace `git rev-parse --show-toplevel` with `gsd_run query project-context --raw`, and `git rev-parse --git-common-dir` with `gsd_run query project-context --pick gitCommonDir`. The check `node scripts/lint-workflow-root-resolution.cjs` reports each remaining line; the runtime-launcher assignments are exempt because they run before `gsd_run` exists.
+4. In a workflow, replace `git rev-parse --show-toplevel` with `gsd_run query project-context --raw`, and `git rev-parse --git-common-dir` with `gsd_run query project-context --pick gitCommonDir`. The check `node scripts/lint-workflow-root-resolution.cjs` reports each remaining line.
 
 Run `npx eslint <file>` to confirm. Do not build the argv at run time to avoid the rule: `tests/worktree-subdir-controls.test.cjs` runs every verb from a linked-worktree subdirectory and fails when one reaches the main checkout.
 

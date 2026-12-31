@@ -799,7 +799,7 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
     const out = run(
       lines,
       // The stub ignores its arguments: it copies the piped prompt to stdout and warns on stderr.
-      ['gsd_run() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
+      ['gsd_exec() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
       'cat "$CANDIDATE_SUMMARY" "$ERROR_LOG"; rm -f "$CANDIDATE_SUMMARY" "$ERROR_LOG" "$TASK_PROMPT_FILE"',
     );
     assert.match(out, /prompt\nwarned$/);
@@ -1111,5 +1111,24 @@ describe('#6055 the escape and the audit (matrix 29, 31)', () => {
     const suites = ['lint-shipped-contract.test.cjs', 'shipped-call-contracts.test.cjs']
       .map((name) => fs.readFileSync(path.join(__dirname, name), 'utf8')).join('');
     assert.deepEqual(fs.readdirSync(FIXTURES).filter((name) => !suites.includes(`'${name}'`)), []);
+  });
+});
+
+describe('#7875 the launcher of each call', () => {
+  const judged = (t, code) => {
+    const { report } = runJson(t, { ...CLEAN(), 'agents/x.md': `\`\`\`bash\n${code}\n\`\`\`\n` });
+    return report.findings.map((f) => `${f.rule} ${f.reason}`);
+  };
+
+  test('a flag that the verb does not have is reported on gsd_exec as on gsd_run', (t) => {
+    assert.deepEqual(judged(t, 'gsd_run capability state --nope'), ['R2 unknown_flag']);
+    assert.deepEqual(judged(t, 'gsd_exec capability update --all --nope'), ['R2 unknown_flag']);
+  });
+
+  test('a verb through the launcher that the registry does not name is reported', (t) => {
+    assert.deepEqual(judged(t, 'gsd_run capability update --all'), ['R1 wrong_launcher']);
+    assert.deepEqual(judged(t, 'gsd_exec capability state'), ['R1 wrong_launcher']);
+    assert.deepEqual(judged(t, 'gsd_exec capability update --all'), []);
+    assert.deepEqual(judged(t, 'gsd_run capability state'), []);
   });
 });

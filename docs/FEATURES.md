@@ -3032,6 +3032,7 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
 - REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
+- REQ-CMDPATH-06: `gsd_run` accepts an `.md` file of a project with a `.planning` folder. Inside a runtime configuration folder it accepts only the instruction file. A different place needs `gsd_exec`
 
 **Configuration:** `claude_md_path`
 
@@ -3824,14 +3825,14 @@ A `test`-tier prohibition may carry an optional, fail-closed `check` descriptor 
 
 ### 147. Capability Management Command
 
-**Command:** `gsd capability install | update | remove | list | outdated | disable | enable`
+**Command:** `gsd_exec capability install | update` and `gsd_run capability remove | list | outdated | disable | enable`
 
 **Purpose:** The user-facing CLI for the ADR-1244 capability ecosystem — install, upgrade, remove, list, check for updates, and toggle GSD capabilities (first-party and third-party overlays) from a registry / git / npm / tarball / local source. Wires the Phase-3/4 lifecycle library (source resolver, install ledger, trust gate) to a command users actually run.
 
 **Behavior:**
 - `install <spec> [--integrity sha512-…] [--scope global|project] [--yes] [--shared-file <rel>]…` — resolve (copy-only) → verify integrity / SHA pin → `engines.gsd` gate → disclose executable surfaces → consent (`--yes` grants; without it an executable install aborts after printing the disclosure and writes nothing) → validate → extract → record the ledger.
 - `update [<id> | --all] [--scope] [--yes]` — re-resolve the capability's recorded source and upgrade via atomic stage-then-swap; re-consent when the executable set changed; `--all` reports a per-capability outcome and exits non-zero on any partial failure.
-- `remove <id> [--purge-data] [--scope]` — strip the ledger-recorded files + marker-isolated shared edits; first-party capabilities are rejected (use the product uninstaller).
+- `remove <id> [--purge-data] [--scope]` — strip the ledger-recorded files + marker-isolated shared edits. First-party capabilities are rejected (use the product uninstaller). A removal that changes a settings file of the runtime needs `gsd_exec`.
 - `list [--json]` — first-party + installed overlay capabilities (both scopes) as a JSON array.
 - `outdated [--json] [--scope]` — light remote peek of each installed overlay's recorded source (ADR-1244 D6 per-source matrix: git `ls-remote --tags`, npm `view … version` resolving the highest version matching the recorded range, local re-read; tarball → `manual`, registry → `unknown`) reporting `outdated` / `current` / `pinned` / `manual` / `unknown` per capability. A source pinned to an immutable ref (git `#sha:` or `#tag:`, or an exact npm version) is reported `pinned`. A bare git `#<ref>` is classified at the remote: if it resolves exclusively under `refs/tags/` it is an immutable tag → `pinned`; if it resolves to a mutable branch (or is ambiguous) it is `unknown`. Bounded subprocesses (git ≤30s, npm ≤60s) and a failing peek degrades that row to `unknown` without crashing the command. `--json` for machine output, default for a table.
 - `disable | enable <id>` — toggle activation state (equivalent to `gsd capability set <id> --off` / `--on`).
@@ -3932,7 +3933,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** Two non-endorsing catalogs for third-party extensions (#2182).
 
-**Behavior:** The **Community Capability Registry** (#2188) lists third-party Feature Capabilities installed with `gsd capability install`; the **EoS Registry** (#2193) lists third-party host integrations built on the ADR-1239 interface. Every entry embeds a live release badge and links to a GitHub Discussion. Registration is a documentation PR, regenerated with `npm run gen:registry`.
+**Behavior:** The **Community Capability Registry** (#2188) lists third-party Feature Capabilities installed with `gsd_exec capability install`. The **EoS Registry** (#2193) lists third-party host integrations built on the ADR-1239 interface. Every entry embeds a live release badge and links to a GitHub Discussion. Registration is a documentation PR, regenerated with `npm run gen:registry`.
 
 **Reference:** [GSD Registries](registries/README.md)
 
@@ -3944,7 +3945,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** A companion MCP server exposing GSD over stdio JSON-RPC 2.0, covering interface points 1 and 5 (#1681).
 
-**Behavior:** OpenCode installs auto-register it as `mcp.gsd` (#1682). OpenCode also gained the `opencode-subset` hook dialect plus `session.idle` handling (#1682) and now runs GSD's lifecycle safety hooks — prompt-injection guard, read-before-edit guard, and injection scanner (#1923).
+**Behavior:** OpenCode installs auto-register it as `mcp.gsd` (#1682). A global install for OpenCode, Antigravity or Augment Code writes an entry that starts the installed file with `node`. A `--local` install writes an `npx` entry (#7875). OpenCode also gained the `opencode-subset` hook dialect and `session.idle` handling (#1682). It now runs GSD's lifecycle safety hooks: the prompt-injection guard, the read-before-edit guard and the injection scanner (#1923).
 
 ---
 
@@ -4055,7 +4056,7 @@ See [Archiving quick tasks](how-to/handle-quick-and-fast-tasks.md#archiving-quic
 
 **Behavior:** A planner authoring a per-task `<automated>` verify command has no line of sight to whether the path it just wrote actually resolves, and `gsd-plan-checker` had no deterministic way to check — so it hand-reasoned the filesystem and, in the motivating case, prescribed two successively-wrong replacement paths (the second citing a `package.json` that did not exist). Two changes close that:
 
-1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`: it is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), which does not say the command passed; a command of a `tracker-id` task is always `ran: false`. `--skip-prior-verify-commands` on `init plan-phase` leaves this list out. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
+1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`. It is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed). A true value does not say that the command passed. A command of a `tracker-id` task is always `ran: false`. `--skip-prior-verify-commands` on `init plan-phase` leaves this list out. Each entry also carries `prompt_row`, its one-line row in the planner prompt, with the task name and the command as JSON strings. The `command` field stays as read. Cross-phase enrichment was previously gated on `context_window >= 500000`. At 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
 2. **A deterministic probe.** `gsd-tools check verify-command-paths <N>` resolves each `<automated>` command's target directory and reports whether it exists and holds the manifest the command needs. `/gsd-plan-phase` runs it before the plan-check pass and hands the JSON to the checker, which acts on `severity` instead of guessing. `/gsd-quick --validate` runs the same probe over its own plan directory via `--dir` (#4767).
 
 **What it reads (#7291).** The plans `phase-plan-index` schedules, including `PLAN.md` and `plans/PLAN-NN.md`; superseded plans are not checked (`--dir` reads them). A task with a `tracker-id` is checked from the `verify` its tracker returns; a non-blank `verify` without an `<automated>` block, and a tracker task in a code fence that is not an example (never closed, or its `<task>` tags do not balance), count as not read. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. When a plan or a tracker task cannot be read, `readError` says why, the check exits 69 unless a command is already `broken`, and `init plan-phase` reports it in `prior_verify_commands_read_error`.
@@ -4223,18 +4224,17 @@ See [State a failing direction](how-to/state-a-failing-direction.md) and [`gsd-t
 
 ### 168. Runtime Identity
 
-**Purpose:** The predecessor package `get-shit-done-cc` publishes a binary named `gsd-tools`, and so does this one. They answer some of the same verb names with **different semantics** ([#3129](https://github.com/open-gsd/gsd-core/issues/3129): `phases.clear` archives here and deletes there, with no error and nothing recoverable from git). The workflow could not tell it had reached the wrong handler, and the handler could not tell it had been called by a workflow written for a different contract (#3146). The reasoning behind the design is in [Runtime identity: why the PATH branch and the anchored probe](explanation/runtime-identity-design.md).
+**Purpose:** The predecessor package `get-shit-done-cc` publishes a binary named `gsd-tools`, and so does this one. They answer some of the same verb names with **different semantics** ([#3129](https://github.com/open-gsd/gsd-core/issues/3129)). `phases.clear` archives here and deletes there, with no error and nothing recoverable from git. The workflow could not tell it had reached the wrong handler. The handler could not tell that a workflow for a different contract had called it (#3146). The reasoning behind the design is in [Runtime identity: why workflows call `gsd_run`](explanation/runtime-identity-design.md).
 
-**Behavior:** two independent defenses, one structural and one asserted.
+**Behavior:**
 
-- **Structural — the `PATH` branch.** The launcher's `PATH` resolution branch looks for `gsd_run` instead of `gsd-tools`. Only this package publishes `gsd_run`, and it executes the `gsd-tools.cjs` beside it.
-- **Asserted — every other branch.** After resolution and before any verb runs, the preamble probes the chosen tool with `runtime-identity --raw` and matches the answer anchored at both ends against the compact payload. It exports a two-valued `GSD_IDENTITY_STATUS` (`ok` / `unverified`) and, when `unverified`, prints one line naming both plausible causes. `gsd-tools runtime-identity` stays available by hand.
-- **Fails closed.** If no `gsd_run` is reachable, the resolver falls through its path-based branches and finally errors with an install command; it never executes whatever `gsd-tools` is on `PATH`.
+- **The name.** Workflow shell blocks call `gsd_run`. Only this package publishes `gsd_run`, and it runs the `gsd-tools.cjs` beside it. A block never calls `gsd-tools` by name. One lookup is different: `/gsd-update` can find no `gsd-tools.cjs` in the install folders. It then uses the path of the `gsd-tools` on `PATH` to read the installed version.
+- **The supply.** On Claude Code, the `SessionStart` PATH hook puts the `gsd-core/bin` of the install on `PATH`. No workflow defines the launcher (#7875).
+- **The diagnostic.** `gsd-tools runtime-identity` reports which package a binary belongs to.
 
 **Known limits:**
-- **The assertion warns; it does not yet stop the run.** The rollout is warn-then-fail. It cannot hard-fail yet because an `@opengsd/gsd-core` older than the `runtime-identity` verb answers exactly as a foreign package does — neither answers — and at rollout the old-version case is the common one. The warning therefore names both causes. A later release turns `unverified` into a refusal.
-- An installation old enough to predate `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) is not reachable through the `PATH` branch and must be upgraded or invoked through one of the path-based branches.
-- The probe costs one extra process launch per preamble source. It is a pure local read of baked coordinates, deliberately kept off the SDK bridge for that reason.
+- A shell block that cannot find `gsd_run` gets a "command not found" error. A block that would then write, or run a command of the project, with a default value stops first, with an `ERROR` line. Other blocks can continue with a default value.
+- An installation that predates `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) must be upgraded.
 
 **Reference:** [`runtime-identity`](COMMANDS.md#runtime-identity) · [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md)
 

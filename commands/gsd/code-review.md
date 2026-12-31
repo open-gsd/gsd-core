@@ -47,12 +47,12 @@ Optional flags parsed from the `<arguments>` block:
 - `--depth=VALUE`: Depth override (`quick`, `standard`, or `deep`). When provided, this overrides `workflow.code_review_depth`.
 - `--files=file1,file2,...`: Explicit file list override, which has the highest precedence for file scoping. When provided, the workflow skips `SUMMARY.md` extraction and the git diff fallback entirely.
 
-Context files (`CLAUDE.md`, `SUMMARY.md`, and phase state) are resolved inside the workflow via `gsd-tools query init.phase-op` and delegated to the agent via `<required_reading>` blocks.
+Context files (`CLAUDE.md`, `SUMMARY.md`, and phase state) are resolved inside the workflow via `gsd_run query init.phase-op` and delegated to the agent via `<required_reading>` blocks.
 
 ## Outside a phase
 
-Reviewer lanes can run without a phase. (`gsd_run` is defined by the runtime-launcher preamble inside workflow fences. In a plain shell, call `node <install>/gsd-core/bin/gsd-tools.cjs` instead.) Pipe canonical repo-relative file paths (one per line) to standard input of:
-`gsd_run review-lane dispatch-step --repo-root <root> --depth <quick|standard|deep> --base-sha <sha> --run-dir "$(mktemp -d)" --cap-id code-review --point execute:post --explicit <slugs> --raw`.
+Reviewer lanes can run without a phase. (If your shell does not find `gsd_run`, call `node <install>/gsd-core/bin/gsd-tools.cjs` instead.) Pipe canonical repo-relative file paths (one per line) to standard input of:
+`gsd_run review-lane dispatch-step --repo-root <root> --depth <quick|standard|deep> --base-sha <sha> --run-dir "$(mktemp -d "${TMPDIR:-/tmp}/review-lane-XXXXXX")" --cap-id code-review --point execute:post --explicit <slugs> --raw`.
 `review-lane` flags are space-separated (`--depth quick`), never `--flag=value`. Required inputs are `--explicit`, `--depth`, `--base-sha`, and standard-input paths. When `--explicit` is omitted, nothing dispatches and the call exits cleanly. Commit changes before passing `--base-sha`, because the lane reviews changes relative to that commit. Point `--run-dir` to a fresh temporary directory. The default `.` writes the prompt file into the current directory. Read each lane's output path (`results[].reviewPath`) from the JSON output before removing the directory. `--cap-id` and `--point` select the `code-review` capability, which must be enabled (`workflow.code_review`). It must also be active at `--point` (`execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it). Otherwise nothing dispatches.
 `--explicit` takes comma-separated canonical slugs without spaces (`codex,antigravity`), not flag aliases (`antigravity`, not `agy`). Canonical slugs appear in the first column of `gsd_run review-lane sections`, while `review-lane flags` lists flags and aliases.
 Each lane declares its own model key, which is not always its slug (for example, Antigravity's key is `review.models.agy`). See the `review.models.*` table in `docs/CONFIGURATION.md`. An unset key uses the lane's default model.

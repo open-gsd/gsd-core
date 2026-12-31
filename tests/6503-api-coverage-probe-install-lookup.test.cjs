@@ -10,8 +10,8 @@
  * fragment skipped the checkpoint as probe_unavailable. These rows run the
  * shipped snippet — which now resolves the detector the way the gsd_run
  * launcher itself does — from an empty cwd against every install layout:
- * same-shell $GSD_TOOLS, a PATH-inherited gsd_run, an npm-style symlinked
- * global bin, and no install at all (the visible error). PATH holds ONLY the
+ * a PATH-inherited gsd_run, an npm-style symlinked global bin, and no install at
+ * all (the visible error). PATH holds ONLY the
  * fixture bin plus a symlink to this very node: a runner-installed gsd_run
  * must never turn a failing case green.
  */
@@ -72,7 +72,7 @@ function makeFakeInstall(t) {
 
 // Run the shipped snippet in a POSIX sh whose PATH holds ONLY `pathDirs`, a
 // directory containing just a symlink to this very node, and the system bins.
-function runSnippet(t, { gsdTools, pathDirs, planBody }) {
+function runSnippet(t, { pathDirs, planBody }) {
   const phaseDir = fs.mkdtempSync(path.join(os.tmpdir(), '6503-phase-'));
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), '6503-proj-'));
   const nodeDir = fs.mkdtempSync(path.join(os.tmpdir(), '6503-node-'));
@@ -90,7 +90,6 @@ function runSnippet(t, { gsdTools, pathDirs, planBody }) {
       PATH: [...pathDirs, nodeDir, '/bin', '/usr/bin'].join(path.delimiter),
       PHASE: '01',
       PHASE_DIR: phaseDir,
-      ...(gsdTools === undefined ? {} : { GSD_TOOLS: gsdTools }),
     },
     timeoutMs: DEFAULT_TIMEOUT_MS,
   });
@@ -106,25 +105,11 @@ function runSnippet(t, { gsdTools, pathDirs, planBody }) {
 
 const API_PLAN = '# Plan\n\nIntegrate the Stripe API for card payments.\n';
 
-test('same-shell install ($GSD_TOOLS): API-integrating scope yields detected:true (AC1)', (t) => {
+test('PATH-inherited gsd_run: API-integrating scope yields detected:true (AC1)', (t) => {
   if (skipOnWindows(t)) return;
+  // A session's PATH hook supplies the launcher's directory (ADR-7874 D7).
   const bin = makeFakeInstall(t);
-  const { res, payload } = runSnippet(t, {
-    gsdTools: path.join(bin, 'gsd-tools.cjs'),
-    pathDirs: [],
-    planBody: API_PLAN,
-  });
-  assert.ok(payload, `expected a JSON payload, stdout=${JSON.stringify(res.stdout)} stderr=${JSON.stringify(res.stderr)}`);
-  assert.notEqual(payload.reason, 'probe_unavailable', 'the probe must run from a global install');
-  assert.equal(payload.detected, true);
-});
-
-test('later shell (PATH-inherited gsd_run): API-integrating scope yields detected:true (AC1)', (t) => {
-  if (skipOnWindows(t)) return;
-  // The workflow preamble exports only PATH (the gsd_run launcher's dir), not
-  // GSD_TOOLS — this is the layout a real later bash block sees.
-  const bin = makeFakeInstall(t);
-  const { payload } = runSnippet(t, { gsdTools: '', pathDirs: [bin], planBody: API_PLAN });
+  const { payload } = runSnippet(t, { pathDirs: [bin], planBody: API_PLAN });
   assert.equal(payload ? payload.detected : null, true);
 });
 
@@ -134,13 +119,13 @@ test('npm-style global install (symlinked gsd_run on PATH): detected:true (AC1)'
   const globalBin = fs.mkdtempSync(path.join(os.tmpdir(), '6503-global-'));
   t.after(() => cleanup(globalBin));
   fs.symlinkSync(path.join(bin, 'gsd_run'), path.join(globalBin, 'gsd_run'));
-  const { payload } = runSnippet(t, { gsdTools: '', pathDirs: [globalBin], planBody: API_PLAN });
+  const { payload } = runSnippet(t, { pathDirs: [globalBin], planBody: API_PLAN });
   assert.equal(payload ? payload.detected : null, true);
 });
 
 test('missing install: the snippet prints a visible error, not a silent skip (AC2)', (t) => {
   if (skipOnWindows(t)) return;
-  const { res, payload } = runSnippet(t, { gsdTools: '', pathDirs: [], planBody: API_PLAN });
+  const { res, payload } = runSnippet(t, { pathDirs: [], planBody: API_PLAN });
   assert.match(res.stderr, /api-coverage detector did not run/);
   assert.equal(payload ? payload.reason : null, 'probe_unavailable');
 });
@@ -149,8 +134,7 @@ test('no-signal scope: the detector exit 1 is still a verdict — detected:false
   if (skipOnWindows(t)) return;
   const bin = makeFakeInstall(t);
   const { payload } = runSnippet(t, {
-    gsdTools: path.join(bin, 'gsd-tools.cjs'),
-    pathDirs: [],
+    pathDirs: [bin],
     planBody: '# Plan\n\nRefactor the internal settings module; no external surface.\n',
   });
   assert.ok(payload, "the payload must survive the detector's exit 1");

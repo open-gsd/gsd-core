@@ -8,11 +8,10 @@
  * `gsd_run query project-context --raw` (worktree root) or `--pick gitCommonDir`; it does not
  * spell `git rev-parse --show-toplevel` / `--git-common-dir` itself.
  *
- * Scope: every `*.md` and `*.sh` under `gsd-core/workflows/`, except the launcher snippet.
- * Not reported: comment lines (first non-blank character `#`); the runtime-launcher
- * assignments (`_GSD_RUNTIME_ROOT=`, `_gsd_rt=`, `_GSD_RT=`), which locate the install that
- * provides `gsd_run` before any query can run; and ALLOWED_PROMPT_SITES, text a subagent
- * receives verbatim where `gsd_run` is not guaranteed to exist.
+ * Scope: every `*.md` and `*.sh` under `gsd-core/workflows/`.
+ * Not reported: comment lines (first non-blank character `#`) and
+ * ALLOWED_PROMPT_SITES, text a subagent receives verbatim where `gsd_run` is
+ * not guaranteed to exist.
  * Known limit: line-oriented and literal. A command assembled at run time is not seen.
  */
 
@@ -20,11 +19,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const WORKFLOWS_DIR = path.join('gsd-core', 'workflows');
-const LAUNCHER_SNIPPET = '_runtime-launcher.snippet.sh';
 
 const RAW_ROOT_QUERY = /\brev-parse\b[^\n]*--(?:show-toplevel|git-common-dir)\b/;
-const LAUNCHER_ASSIGNMENT = /(?:_GSD_RUNTIME_ROOT|_gsd_rt|_GSD_RT)=/;
-
 /** Subagent-prompt text that names the raw query. Each entry must still match a line. */
 const ALLOWED_PROMPT_SITES = Object.freeze([
   Object.freeze({
@@ -62,7 +58,7 @@ function scanText(text, relPath) {
     if (!RAW_ROOT_QUERY.test(line)) return;
     // A `#` line is a shell comment only in code; in Markdown prose it is a heading.
     const comment = (shellFile || inFence) && isComment(line);
-    if (comment || LAUNCHER_ASSIGNMENT.test(line) || allowedBy(relPath, line)) return;
+    if (comment || allowedBy(relPath, line)) return;
     found.push({ file: relPath, line: index + 1, text: line.trim().slice(0, 140) });
   });
   return found;
@@ -74,7 +70,7 @@ function workflowFiles(root) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (/\.(?:md|sh)$/.test(entry.name) && entry.name !== LAUNCHER_SNIPPET) out.push(full);
+      else if (/\.(?:md|sh)$/.test(entry.name)) out.push(full);
     }
   })(path.join(root, WORKFLOWS_DIR));
   return out.sort();

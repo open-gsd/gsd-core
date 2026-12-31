@@ -247,10 +247,13 @@ describe('#5850 rewriter and settings projection', () => {
     assert.equal(hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(), win()), false);
   });
 
-  test('on a non-Windows host a chain entry is left alone', () => {
+  test('on a non-Windows host an older chain gets the current form, once', () => {
     const settings = settingsWith([oldChain]);
-    assert.equal(hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(), { platform: 'linux', runtime: 'claude' }), false);
-    assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, oldChain);
+    const linux = { platform: 'linux', runtime: 'claude' };
+    const current = `${hooksSurface.buildNodeRunnerChainToken({ execPath: 'D:/Program Files/nodejs/node.exe' })} "C:/Users/u/.claude/hooks/${GUARD}"`;
+    assert.equal(hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(), linux), true);
+    assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, current);
+    assert.equal(hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(), linux), false);
   });
 
   test('projectPowerShellHookShell sets shell only on PowerShell commands and is idempotent', () => {

@@ -602,10 +602,8 @@ divergence-prone workspace-glob scan — the SAME detector that already backs
 ~lines 13-45) because the update workflow must run before any install can be
 assumed resolvable. The new `init.update` call REUSES that already-resolved
 `$GSD_TOOLS` (dual `.cjs`/PATH-shim invocation style, matching the
-pre-existing `update-context` call) rather than copying the canonical
-launcher preamble — both resolutions assign the identical `$GSD_TOOLS` shell
-variable, and the canonical preamble would silently clobber the value later
-steps (`backup_custom_files`, `restore_custom_files`) still depend on.
+pre-existing `update-context` call). Later steps (`backup_custom_files`, `restore_custom_files`) depend on
+that `$GSD_TOOLS` value.
 `cmdInitUpdate`'s `nextChannel` fact (`--next` OR its documented alias
 `--rc`) is resolved in PARALLEL with, not in place of, `update.md`'s own
 `TAG="next"`/`TAG="latest"` case-statement in `parse_update_channel`, which
@@ -618,12 +616,10 @@ round-trip.
 `transition.md` marks one section: `workstream-collision-check`
 (`state:workstream-active`) — an internal workflow (it has no user-facing
 slash command of its own) that previously called NO `init.*` command at
-all. It already establishes `gsd_run()` via the canonical launcher preamble
-in its `update_roadmap_and_state` step, before this call's insertion point
-in `offer_next_phase`, so no second preamble copy is needed. The section's
+all. It calls `gsd_run` as a plain command. The section's
 body previously re-derived its own gating condition via an inline `gsd_run
-query workstream.list --raw` call wrapped in `if [ -n "$GSD_WORKSTREAM" ]`
-— the identical condition that now backs the section's own admission (the
+query workstream.list --raw` call wrapped in `if [ -n "$GSD_WORKSTREAM" ]`.
+That condition is identical to the one that now backs the section's own admission (the
 same resolver-in-body hazard `code-review.md`'s `structural-pre-pass` and
 `complete-milestone.md`'s `git-tag` documented). `cmdInitTransition` hoists
 this via `getOtherActiveWorkstreamInventories` (`src/workstream-inventory.cts`

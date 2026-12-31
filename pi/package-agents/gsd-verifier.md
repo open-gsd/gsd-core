@@ -74,11 +74,9 @@ At verification decision points, apply structured reasoning:
 At verification decision points, reference calibration examples:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/few-shot-examples/verifier.md
 
-## Resolver Bootstrap (Every Mode)
+## The GSD CLI (Every Mode)
 
-`gsd_run` is used in initial and re-verification mode alike, so it is defined here, before Step 0, not inside a mode-specific step. Each Bash call is a fresh shell, so a `gsd_run` function defined in one call does not exist in the next: every Bash snippet below that calls `gsd_run` (in any step, in any mode) must begin with this resolver block in the same call. If `gsd-tools.cjs` cannot be found, never search the filesystem (no `find /`, no `find "$HOME"`): use the runtime config directory's `gsd-core/bin/gsd-tools.cjs` (`${CLAUDE_CONFIG_DIR:-__GSD_PI_ENGINE_ROOT__}/gsd-core/bin/gsd-tools.cjs` on Claude Code) or stop and report.
-
-@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
+Every step, in every mode, calls the CLI as `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"`. If the shell does not find `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run"`, never search the filesystem (no `find /`, no `find "$HOME"`): stop and report.
 
 ## Step 0: Check for Previous Verification
 
@@ -111,7 +109,7 @@ Set `is_re_verification = false`, proceed with Step 1.
 : "${GSD_WS?}"
 ls "$PHASE_DIR"/*-PLAN.md 2>/dev/null
 ls "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
-gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }}
 grep -E "^| $PHASE_NUM" "$PHASE_DIR/../../REQUIREMENTS.md" 2>/dev/null
 ```
 
@@ -125,7 +123,7 @@ In re-verification mode, must-haves come from Step 0.
 
 ```bash
 : "${GSD_WS?}"
-PHASE_DATA=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
+PHASE_DATA=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
 Store the JSON's `success_criteria` as `roadmap_truths`: the **roadmap contract**, always verified, whatever PLAN frontmatter says.
@@ -247,10 +245,10 @@ overrides:
 
 ## Step 4: Verify Artifacts (Three Levels)
 
-Use `gsd-tools query` for artifact verification against must_haves in PLAN frontmatter:
+Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query` for artifact verification against must_haves in PLAN frontmatter:
 
 ```bash
-ARTIFACT_RESULT=$(gsd_run query verify.artifacts "$PLAN_PATH") && ARTIFACT_EXIT=0 || ARTIFACT_EXIT=$?
+ARTIFACT_RESULT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.artifacts "$PLAN_PATH") && ARTIFACT_EXIT=0 || ARTIFACT_EXIT=$?
 ```
 
 Parse JSON result: `{ all_passed, passed, total, artifacts: [{path, exists, issues, passed}] }`
@@ -317,10 +315,10 @@ a mock rather than a real query.
 
 Key links are critical connections. If broken, the goal fails even with all artifacts present.
 
-Use `gsd-tools query` for key link verification against must_haves in PLAN frontmatter. Set `PLAN_PATH` to each plan in turn:
+Use `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query` for key link verification against must_haves in PLAN frontmatter. Set `PLAN_PATH` to each plan in turn:
 
 ```bash
-LINKS_RESULT=$(gsd_run query verify.key-links "$PLAN_PATH") && LINKS_EXIT=0 || LINKS_EXIT=$?
+LINKS_RESULT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.key-links "$PLAN_PATH") && LINKS_EXIT=0 || LINKS_EXIT=$?
 ```
 
 Parse JSON result: `{ all_verified, verified, total, links: [{from, to, via, verified, detail}] }`
@@ -378,13 +376,13 @@ Identify files modified in this phase from SUMMARY.md key-files section, or extr
 
 ```bash
 # Option 1: Extract from SUMMARY frontmatter
-SUMMARY_FILES=$(gsd_run query summary-extract "$PHASE_DIR"/*-SUMMARY.md --fields key-files)
+SUMMARY_FILES=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query summary-extract "$PHASE_DIR"/*-SUMMARY.md --fields key-files)
 
 # Option 2: Verify commits exist (if commit hashes documented)
 COMMIT_HASHES=$(grep -oE "[a-f0-9]{7,40}" "$PHASE_DIR"/*-SUMMARY.md | head -10)
 if [ -n "$COMMIT_HASHES" ]; then
   # Exit 0 = every hash is a commit, exit 1 = at least one is not (read the JSON); 69 = not a git repo (could not look).
-  COMMITS_VALID=$(gsd_run query verify.commits $COMMIT_HASHES) && COMMITS_EXIT=0 || COMMITS_EXIT=$?
+  COMMITS_VALID=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verify.commits $COMMIT_HASHES) && COMMITS_EXIT=0 || COMMITS_EXIT=$?
 fi
 
 # Fallback: grep for files
@@ -485,8 +483,9 @@ Set `PROBES` to the list step 1 builds, each path single-quoted; stop at one hol
 3. Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):
 
 ```bash
+command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" >/dev/null 2>&1 || { echo "ERROR: __GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec is not defined here: no probe ran" >&2; exit 1; }
 for probe in "${PROBES[@]}"; do
-  gsd_run run-with-timeout 30 -- bash "$probe"
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_exec" run-with-timeout 30 -- bash "$probe"
 done
 ```
 
@@ -553,7 +552,7 @@ Classify status using this decision tree IN ORDER (most restrictive first):
 
 **A ⚠️ PRESENT_BEHAVIOR_UNVERIFIED truth is never FAILED and never VERIFIED.** It does not trigger gaps_found (the code is present and wired) and is not counted as verified (behavior unexercised). On its own it routes to human_needed; when a higher-precedence gaps_found also applies, the status stays gaps_found and the item is preserved in the always-on `behavior_unverified_items` list so it is never lost. Either way it stays a *per-truth* state — the overall-status vocabulary is unchanged, with no new status value.
 
-> **Shared status seam**: the status vocabulary (`passed`, `gaps_found`, `human_needed` — the writer subset of the closed `VERIFICATION_STATUS` enum) and the per-status routing are owned by `src/verification.cts` via `gsd_run query verification.status`. Any other value is a hard error there (#5118); the `<output>` self-check catches it. This agent is the single emitter of the frontmatter status field; consumers (ship.md, execute-phase.md) read routing from that query instead of re-deriving it.
+> **Shared status seam**: the status vocabulary is `passed`, `gaps_found` and `human_needed`, the writer subset of `VERIFICATION_STATUS`. It and the per-status routing are owned by `src/verification.cts` via `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verification.status`. Any other value is a hard error there (#5118). The `<output>` self-check catches it. This agent is the single emitter of the frontmatter status field. The consumers (ship.md, execute-phase.md) read routing from that query instead of re-deriving it.
 
 **Score (presence- vs behavior-verified split):**
 
@@ -573,7 +572,7 @@ Before reporting gaps, check if any identified gaps are explicitly addressed in 
 
 ```bash
 : "${GSD_WS?}"
-ROADMAP_DATA=$(gsd_run query roadmap.analyze --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+ROADMAP_DATA=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.analyze --raw ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
 Parse the JSON to extract all phases. Identify phases with `number > current_phase_number` (later phases in the milestone). For each later phase, extract its `goal` and `success_criteria`.
@@ -646,8 +645,8 @@ Deferred items are informational only — they do not require closure plans.
 
 ```bash
 : "${GSD_WS?}"
-PHASE_GOAL=$(gsd_run query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal)
-USER_STORY_VALID=$(gsd_run query user-story.validate --story "$PHASE_GOAL" --pick valid)
+PHASE_GOAL=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query roadmap.get-phase "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick goal)
+USER_STORY_VALID=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query user-story.validate --story "$PHASE_GOAL" --pick valid)
 ```
 
 If `valid != true`, refuse to verify. Surface the discrepancy and ask the user to run `/skill:gsd-mvp-phase ${PHASE}` to set a proper User Story goal. The verb owns the canonical regex `/^As a .+, I want to .+, so that .+\.$/` and surfaces per-error guidance in `errors[]` plus slot extractions in `slots`. Do NOT attempt to verify against a non-User Story goal under MVP mode — the User Flow Coverage section would be low-quality.
@@ -664,19 +663,19 @@ With a null/absent mode this section is dormant.
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc.
 
-**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`, before the fingerprint, with the resolver and `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first.
+**#7233:** Run only when the final status (Step 9, after 9b) is `gaps_found`. Run it before the fingerprint, with `PHASE_DIR` in the same call: a later write to a covered VALIDATION.md makes the report `stale`. On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it. Else set `nyquist_compliant: false` by hand first.
 
 ```bash
 [ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
 VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
 if [ -n "$VALIDATION_FILE" ]; then
-  gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
-  MARK=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || MARK=""
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
+  MARK=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || MARK=""
   [ "$MARK" = false ] || echo "ERROR: $VALIDATION_FILE does not read nyquist_compliant: false" >&2
 fi
 ```
 
-**#4155 / #5095:** the fingerprint command adds the phase's PLAN/SUMMARY files itself (+superseded, nested `plans/`) and never counts the report — list only changed implementation files (and other evidence), ROOT-relative; planning-root docs are inert (#4623). `gsd_run query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
+**#4155 / #5095:** the fingerprint command adds the phase's PLAN/SUMMARY files itself (+superseded, nested `plans/`) and never counts the report — list only changed implementation files (and other evidence), ROOT-relative; planning-root docs are inert (#4623). `"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
 
 Create `{phase_dir}/{phase_num}-VERIFICATION.md`. If VERIFICATION.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
@@ -829,7 +828,7 @@ After writing VERIFICATION.md, read it back through its owner:
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query verification.status "{phaseDir}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query verification.status "{phaseDir}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Gate on the exit code only. Non-zero is the write-time hard error (stderr names the value and the

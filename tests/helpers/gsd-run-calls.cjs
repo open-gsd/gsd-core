@@ -15,7 +15,7 @@ function gsdRunCalls(fences, callRe, { perCall = false } = {}) {
   for (const fence of fences) {
     fence.lines.forEach((line, idx) => {
       if (/^\s*#/.test(line.text)) return;
-      for (const text of perCall ? line.text.split(/(?=\bgsd_run\s)/) : [line.text]) {
+      for (const text of perCall ? line.text.split(/(?=\bgsd_(?:run|exec)\s)/) : [line.text]) {
         if (!callRe.test(text)) continue;
         // new-milestone.md keeps its own persisted GSD_WS_ARG file.
         const viaFile = text.includes('GSD_WS_ARG');

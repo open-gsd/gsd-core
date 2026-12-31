@@ -56,7 +56,7 @@ import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
 import { advisorNoticeFor } from './session-advisor.cjs';
-import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, promptJsonString, promptLabel, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -1458,7 +1458,16 @@ function cmdInitPlanPhase(
         beforePhase: phaseNumberPlan,
         tracker: taskContentResolution.createTrackerResolver(ctx),
       });
-      priorVerifyCommands = harvest.commands;
+      // The planner prompt prints each `prompt_row` inside its tagged blocks. `command` stays as read, because the
+      // plan check compares with it, and so does `plan`, a path that no row holds.
+      priorVerifyCommands = harvest.commands.map((entry) => {
+        const phase = promptLabel(entry.phase);
+        const task = promptLabel(entry.task);
+        // In the row the task name is a JSON string too, so that no name reads as the command, which is last.
+        const blocks = ['prior_verify_commands', 'planning_context'];
+        const prompt_row = `- [${entry.ran ? 'ran' : 'not run'}] Phase ${phase} · ${promptJsonString(entry.task, blocks)}: ${promptJsonString(entry.command, blocks)}`;
+        return { ...entry, phase, task, prompt_row };
+      });
       priorVerifyReadError = harvest.readError;
     }
   } catch (err) {
@@ -3635,14 +3644,9 @@ function cmdInitDocsUpdate(ctx: ProjectContext, raw: boolean, options: Record<st
  * final slice). `update.md` previously carried NO `gsd_run query init.*`
  * call at all: it resolves `gsd-tools.cjs` itself (its own bespoke
  * `PREFERRED_CONFIG_DIR`/`PREFERRED_RUNTIME`-aware `$GSD_TOOLS` cascade,
- * `update.md` ~lines 13-45) because the update workflow must run BEFORE any
- * install can be assumed resolvable — the canonical launcher preamble's
- * fixed candidate list is not a substitute for that cascade, and both
- * resolutions assign the identical `$GSD_TOOLS` shell variable, so copying
- * the canonical preamble in ADDITION to the existing cascade would silently
- * clobber the value `backup_custom_files`/`restore_custom_files` (later
- * steps) still depend on. This function is invoked via that ALREADY
- * resolved `$GSD_TOOLS`, not a redundant `gsd_run()` shell function.
+ * `update.md` ~lines 13-45) because the update workflow acts on the install
+ * that it updates, and `gsd_run` on PATH can belong to a different one. This
+ * function is invoked via that ALREADY resolved `$GSD_TOOLS`.
  *
  * `state:next-channel` ground truth: `--next` OR its documented alias
  * `--rc` (same disjunction-to-one-boolean discipline as
@@ -3675,10 +3679,7 @@ function cmdInitUpdate(ctx: ProjectContext, raw: boolean, options: Record<string
  * `transition.md`'s dedicated init entry point (#2994, epic #1671 Phase
  * 6.3 — final slice). `transition.md` is an internal workflow (no
  * user-facing `/gsd-transition` command) that previously carried NO
- * `gsd_run query init.*` call at all; it already establishes `gsd_run()`
- * via the canonical launcher preamble in its `update_roadmap_and_state`
- * step (before this call's insertion point in `offer_next_phase`), so no
- * second preamble copy is needed in the host file.
+ * `gsd_run query init.*` call at all.
  *
  * `state:workstream-active` ground truth: a workstream is active — resolved
  * via `GSD_WORKSTREAM` env, falling back to the stored active-workstream
