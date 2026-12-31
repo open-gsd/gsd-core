@@ -41,13 +41,10 @@ default. A corrupt project config reports its parse failure instead.
 
 The name of a phase folder goes into shell commands of workflows. Thus some
 characters are not permitted. These are a backtick, a quotation mark, an
-apostrophe, a backslash, a line break, a NUL character and a dollar sign. A
-phase ID, a phase slug and `project_code` must also not contain another control
-character, such as a tab. A run also refuses a phase folder that has one in its
-name. The rule for the characters above is for a phase ID, a phase slug,
-`project_code` and a phase folder name. It applies to each phase folder, not
-only to custom IDs. It also applies to an archive folder that contains the phase
-folder.
+apostrophe, a backslash, a line break, a NUL character and a dollar sign. The
+rule is for a phase ID, a phase slug, `project_code` and a phase folder name. It
+applies to each phase folder, not only to custom IDs. It also applies to an
+archive folder that contains the phase folder.
 
 GSD refuses to create such a name. A command stops with the name when it reads
 the folder of the selected phase. A read-only lookup of that phase stops too.
@@ -57,6 +54,10 @@ These commands also stop when they read such a folder: `phases list`,
 folder of the next phase has such a name. `phase remove` and `roadmap upgrade`
 stop before the first change if they must keep such a name. `/gsd-cleanup` stops
 when it lists such a folder. To correct the error, rename the folder.
+
+A phase ID, a phase slug and `project_code` must also not contain another
+control character, such as a tab. A run also refuses a phase folder that has one
+in its name.
 
 `validate health`, `validate consistency`, `roadmap analyze`, `state validate`,
 `state advance-plan`, `state planned-phase`, `state sync` and `state rebuild`
