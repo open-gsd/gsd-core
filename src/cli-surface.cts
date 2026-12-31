@@ -613,7 +613,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review.accept': { ...RUN, positionals: 2 },
   'review.fix-start': { ...RUN, positionals: 2 },
   'review.fix-loop': { ...RUN, positionals: 2, valueFlags: ['after'] },
-  'review.fix-finish': { ...RUN, positionals: 2 },
+  'review.fix-finish': { ...RUN, positionals: 2, booleanFlags: ['agent-failed'] },
 
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.

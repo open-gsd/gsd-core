@@ -2192,7 +2192,7 @@ gsd_run query review.accept --run <id>
 # Start a fix pass, step the --auto loop, and finish the fix
 gsd_run query review.fix-start --run <id>
 gsd_run query review.fix-loop --run <id> [--after review|fix]
-gsd_run query review.fix-finish --run <id>
+gsd_run query review.fix-finish --run <id> [--agent-failed]
 
 # Remove the reviewer evidence of the review of the run
 gsd_run lane-evidence-clear --run <id>
@@ -2206,6 +2206,8 @@ gsd_run skills-sync --run <id>
 A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
 
 `review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. The loop ends after three review passes.
+
+Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
 
 `skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime.
 

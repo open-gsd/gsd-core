@@ -4176,7 +4176,9 @@
       "verb": "review.fix-finish",
       "aliases": [],
       "positionals": 2,
-      "flags": {},
+      "flags": {
+        "agent-failed": "boolean"
+      },
       "required": [],
       "needs": [],
       "workstreamScoped": true

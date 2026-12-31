@@ -317,7 +317,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review.accept` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
 | `review.archive-pass` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.check-ids` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
-| `review.fix-finish` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
+| `review.fix-finish` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 1/1 | — |
 | `review.fix-loop` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 1/1 | — |
 | `review.fix-start` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
 | `review.id-seed` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |

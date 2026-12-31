@@ -1765,6 +1765,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const run = require('./lib/review-run.cjs');
       if (sub === 'structural-findings') run.cmdReviewStructuralFindings(ctx, id);
       else if (sub === 'fix-loop') run.cmdReviewFixLoop(ctx, id, options.after ?? null, raw);
+      else if (sub === 'fix-finish') run.cmdReviewFixFinish(ctx, id, options['agent-failed'] === true, raw);
       else run[ofRun[sub]](ctx, id, raw);
       return;
     }

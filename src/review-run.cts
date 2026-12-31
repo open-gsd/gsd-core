@@ -1013,14 +1013,15 @@ function fixSummary(run: Run, fields: Record<string, unknown>): string[] {
   return lines;
 }
 
-function cmdReviewFixFinish(ctx: ProjectContext, id: string, raw: boolean): void {
+/** After a failed fixer nothing is committed and the `.iterN.md` backups stay. */
+function cmdReviewFixFinish(ctx: ProjectContext, id: string, agentFailed: boolean, raw: boolean): void {
   const run = loadRun(ctx, id, 'review fix-finish');
   const fields = initFields(run);
   const commitDocs = fields['commit_docs'] === true;
   remove(run.artifact('REVIEW-CARRIED'));
   if (isFile(run.artifact('REVIEW-FIX'))) remove(run.artifact('REVIEW-FIX.previous'));
-  const messages = commitFixReport(run, commitDocs);
-  if (run.auto) messages.push(...cleanBackups(run, commitDocs));
+  const messages = commitFixReport(run, commitDocs && !agentFailed);
+  if (run.auto && !agentFailed) messages.push(...cleanBackups(run, commitDocs));
   clearLaneEvidence(run.artifact('REVIEW'));
   messages.push(...fixSummary(run, fields));
   output({ messages }, raw);

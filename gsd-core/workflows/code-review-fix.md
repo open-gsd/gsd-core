@@ -145,7 +145,13 @@ You can retry with /gsd:code-review {phase} --fix{workstream_args}.
 
 If the file at `fix_report_path` exists, say `Partial success — some fixes may have been committed.` If it does not exist, say `No fixes applied.`
 
-Then go to step `cleanup_iteration_backups`. Do not start the loop. The finishing call removes the carried file and the lane evidence. With no report, it restores the report of an earlier run.
+Do not start the loop. Do not run step `record_disposition`. Run the finishing call with `--agent-failed`:
+
+```bash
+gsd_run query review.fix-finish --run {run} --agent-failed
+```
+
+It makes no commit and removes no `.iterN.md` backup. It removes the carried file and the lane evidence. With no report, it restores the report of an earlier run. Then run step `present_results`.
 </step>
 
 <step name="auto_iteration_loop">
@@ -183,7 +189,7 @@ Read each answer the same way, until `action` is `done`. The verb copies the rev
 
 ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task. Wait for the result of the subagent. Read no more files, edit no code and run no related tests.
 
-Each agent runs about 1 to 5 minutes with no output. This is expected, not a freeze. If an agent fails, go to step `cleanup_iteration_backups`.
+Each agent runs about 1 to 5 minutes with no output. This is expected, not a freeze. If an agent fails, leave the loop and go to step `record_disposition`. The finishing call then has no `--agent-failed`, because the earlier passes made fixes.
 
 A re-review takes its values from the last answer of the loop:
 

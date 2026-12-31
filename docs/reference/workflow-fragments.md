@@ -492,13 +492,12 @@ section of `progress.md`. `run start` reads `--fix` one time, and `--all` and
 The `git_tag` step had a `<config-check>` sub-tag. It read `git.create_tag`
 with `gsd-tools.cjs query config-get` to decide whether to skip the step. So the
 whole step gated its own inclusion on a fact that its own body computed.
-`cmdInitCompleteMilestone` now resolves it
-once (`detectGitCreateTag`, `src/init.cts`, fail-OPEN default `true` — an
-unset key means "create the tag", the inverse polarity of `detectFallowConfig`'s
-fail-closed default, mirroring the two source resolvers' own opposite
-defaults) and exposes it as the init-bundle's `git_create_tag` field; the
-entire `git_tag` step moves to its step file wholesale, with no
-`<config-check>` left to re-derive. `complete-milestone.md` gains an
+`cmdInitCompleteMilestone` now resolves it one time
+(`detectGitCreateTag`, `src/init.cts`). Its default is fail-OPEN `true`: an
+unset key means "create the tag". The default of `detectFallowConfig` is
+fail-closed, so the two resolvers have opposite defaults. The verb gives the
+value as the `git_create_tag` field of the init bundle. The full `git_tag` step
+moves to its step file. No `<config-check>` stays to compute the value again. `complete-milestone.md` gains an
 ADDITIVE `init.complete-milestone` call (in the `handle_branches` step,
 alongside its pre-existing `init.manager` and `init.execute-phase` calls,
 neither of which is removed) purely to carry `git_create_tag` and
