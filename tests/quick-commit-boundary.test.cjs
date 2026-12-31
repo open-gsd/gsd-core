@@ -186,6 +186,16 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
       'PLAN.md materialization must be a first action before files_to_read can prime paths (#1265)'
     );
   });
+
+  // A plan that no commit holds cannot be materialized: the executor then reads it at its own path.
+  test('#7888: the materialize block is in the prompt only when a commit holds the plan', () => {
+    const step56Start = content.indexOf('Step 5.6');
+    assert.match(content.slice(step56Start, content.indexOf('Step 6:', step56Start)), /plan_in_commit/);
+    const executorTask = content.indexOf('subagent_type="gsd-executor"');
+    const prompt = content.slice(content.lastIndexOf('prompt="', executorTask), executorTask);
+    const condition = prompt.indexOf('${plan_in_commit ?');
+    assert.ok(condition !== -1 && condition < prompt.indexOf('git show'), 'git show must be under the plan_in_commit condition');
+  });
 });
   });
 }
