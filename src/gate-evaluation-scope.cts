@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -626,15 +626,8 @@ export function commitRepositories(ctx: ProjectContext): CommitRepository[] {
   }
 }
 
-const realOrSelf = (dir: string): string => {
-  try {
-    return fs.realpathSync.native(dir);
-  } catch {
-    return dir;
-  }
-};
-
-const isInside = (outer: string, dir: string): boolean => isContainedIn(realOrSelf(dir), realOrSelf(outer));
+/** Whether `dir` is `outer` or below it, with symlinks resolved. */
+const isInside = (outer: string, dir: string): boolean => tryWithinRoot(dir, outer, PathAcceptance.AbsoluteInsideRoot) !== null;
 
 /**
  * The checkout in which the user works, where HEAD and names are read. A linked worktree without its own `.planning`
@@ -643,7 +636,7 @@ const isInside = (outer: string, dir: string): boolean => isContainedIn(realOrSe
  */
 function workingCheckout(ctx: ProjectContext): string {
   const { projectRoot, worktreeRoot, repoRoot } = ctx;
-  if (!worktreeRoot || !repoRoot || realOrSelf(worktreeRoot) === realOrSelf(repoRoot)) return projectRoot;
+  if (!worktreeRoot || !repoRoot || (isInside(repoRoot, worktreeRoot) && isInside(worktreeRoot, repoRoot))) return projectRoot;
   return isInside(repoRoot, projectRoot) && !isInside(worktreeRoot, projectRoot) ? worktreeRoot : projectRoot;
 }
 
