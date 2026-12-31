@@ -443,13 +443,21 @@ const MAX_NESTING_DEPTH = 3;
 // MAX_COMMAND_LENGTH, are UTF-16 code units (`String.length`).
 //
 // #7979: no helper may do work that grows faster than the command unless it
-// spends a budget. Every list of fed texts, stdin texts or scripts that is made
-// from other lists is made by gatherTexts, which charges it. Beside it, these
-// spend where their work can grow with the square: findParenClose at a `{(` word,
-// parallelDerivedWords, and skipShellKeywords where wrappers stand between
-// keywords. The others look at each character or item a bounded number of times,
-// or keep their answer for a segment or a command. A new helper must do one or
-// the other.
+// spends a budget. A list of fed texts, stdin texts or scripts that joins other
+// lists is made by gatherTexts, which charges each entry: reconstructedScripts,
+// fedTexts, joinedFeeds, reconstructedProcsubs, scanShellStdin, stageScripts, the
+// pipe's and a group's feeds, mentionInStage, the xargs and `parallel` readers,
+// the launcher rescan, compoundOutput, sequenceJoins and mergedStdin. The other
+// lists have their own bound. The heredoc texts that scriptAssignments,
+// reconstructedProcsubs and ownStdin put in a list are at most two for each
+// heredoc token of the text just read. sequenceJoins makes at most
+// MAX_JOINED_TEXTS choices and charges the scan budget before it joins them.
+// xargsStdinWords charges XARGS_WORD_WORK for each character before it splits
+// a text. Beside these, the following spend where their work can grow with the
+// square: findParenClose at a `{(` word, parallelDerivedWords, and
+// skipShellKeywords where wrappers stand between keywords. The others look at each
+// character or item a bounded number of times, or keep their answer for a segment
+// or a command. A new helper must do one or the other.
 const MAX_SCAN_CHARACTERS = 8 * MAX_COMMAND_LENGTH;
 
 // Brace-alternative budget for a Grep glob, or a Bash word (#6142), before it is denied as too complex.
@@ -7979,44 +7987,37 @@ function copyDestinationIndices(operands) {
 const PRINTF_LINE_FORMATS = new Set(['%s\\n', '%s\\\\n']);
 const NO_FEEDS = Object.freeze({ heredocs: [], hereStrings: [] });
 
-// #7979: the one place that makes a list of fed texts, stdin texts or scripts from other lists, so no such list is made
-// without a charge and none grows past MAX_TEXTS. Each entry and its characters are charged to the reader budget before
-// the copy. A text is kept one time, in the order of the first one, unless `repeats`: a list that is joined later
-// (fedTexts, segmentFedText) keeps each copy, since the same text two times is two outputs. A longer list is too complex.
-// The longest list that the 5,631 command texts of the guard's test files make has 5 entries (measured for #7979), so
-// this size leaves a margin of more than 800 times.
-const MAX_TEXTS = 4096;
-// The longest list gatherTexts made for the current command (workSpent).
-let longestList = 0;
-function gatherTexts(lists, repeats = false) {
+// #7979: joins lists of fed texts, stdin texts or scripts. It keeps every entry, in order: one shell runs a text each
+// time it comes, so the same text two times can mean more than one time (`NAME+=`). A copy copies references, not
+// characters, so each entry is charged LIST_ENTRY_WORK to the reader budget before the copy; a caller that makes a new
+// string from the texts charges its characters. The reader budget so ends at MAX_SCAN_CHARACTERS / LIST_ENTRY_WORK
+// (524,288) entries, over all the lists of a command.
+const LIST_ENTRY_WORK = 16;
+function gatherTexts(lists) {
+  const out = [];
   for (const list of lists) {
-    let units = list.length;
-    for (const text of list) units += text.length;
-    chargeReader(units);
-    helperSteps += units;
+    chargeReader(LIST_ENTRY_WORK * list.length);
+    helperSteps += list.length;
+    for (const text of list) out.push(text);
   }
-  const kept = repeats ? [] : new Set();
-  let size = 0;
-  for (const list of lists) {
-    for (const text of list) {
-      if (repeats) kept.push(text);
-      else kept.add(text);
-      size = repeats ? kept.length : kept.size;
-      if (size > MAX_TEXTS) throw new ScanLimitError('command-too-complex', '');
-    }
-  }
-  longestList = Math.max(longestList, size);
-  return repeats ? kept : [...kept];
+  return out;
 }
 
-// The texts heredoc tokens `heredocs` are read as (heredocTexts), in order, each copy kept.
-const heredocListTexts = (heredocs) => (heredocs.length === 0 ? [] : gatherTexts(heredocs.map(heredocTexts), true));
+// `texts` joined by newlines, a new string, so its characters are charged to the reader budget before it is made.
+function joinTexts(texts) {
+  if (texts.length > 1) chargeReader(texts.reduce((n, text) => n + text.length + 1, 0));
+  return texts.join('\n');
+}
+
+// The texts heredoc tokens `heredocs` are read as (heredocTexts), in order.
+const heredocListTexts = (heredocs) => (heredocs.length === 0 ? [] : gatherTexts(heredocs.map(heredocTexts)));
 
 function reconstructedScripts(words, ctx, feeds = NO_FEEDS) {
   // Each reading of the command (commandReadings), the earlier first.
   const cmds = commandReadings(words);
   if (cmds.length < 2) return cmds.length ? scriptsWritten(cmds[0], ctx, feeds) : [];
-  return gatherTexts(cmds.map((cmd) => scriptsWritten(cmd, ctx, feeds)));
+  // A Set, as before #7979: a script two readings give is kept one time.
+  return [...new Set(gatherTexts(cmds.map((cmd) => scriptsWritten(cmd, ctx, feeds))))];
 }
 
 // What a bare `cat` or a `tee` prints when its stdin is a heredoc or here-string in the command text (#6182): `feeds`,
@@ -8029,9 +8030,8 @@ function catPrintedTexts(cmd, feeds) {
 function fedTexts(feeds) {
   // One text or none is no new list, so a long body that one `cat` prints costs nothing here.
   if (feeds.heredocs.length + feeds.hereStrings.length < 2) return [...feeds.heredocs, ...feeds.hereStrings];
-  const parts = gatherTexts([feeds.heredocs, feeds.hereStrings], true);
-  // The join holds the characters that gatherTexts has just charged.
-  return gatherTexts([parts, [parts.join('\n')]], true);
+  const parts = gatherTexts([feeds.heredocs, feeds.hereStrings]);
+  return gatherTexts([parts, [joinTexts(parts)]]);
 }
 
 // The two lists as one: one of them itself where the other is empty, so the commands of a group share what the group
@@ -8039,7 +8039,7 @@ function fedTexts(feeds) {
 function joinedFeeds(own, given) {
   if (own.length === 0) return given;
   if (given.length === 0) return own;
-  return gatherTexts([own, given], true);
+  return gatherTexts([own, given]);
 }
 
 // The command words of one segment's tokens: the redirect targets (`<<<` text, `> file`) are not operands of the
@@ -8154,16 +8154,23 @@ function reconstructedProcsubs(inner, reading, ctx) {
   const perSeg = [...bySeg.values()].map((words) => reconstructedScripts(words, ctx));
   const lists = [...perSeg];
   const lines = perSeg.filter((alts) => alts.length).map((alts) => alts[0]);
-  if (lines.length > 1) lists.push([lines.join('\n')]);
+  if (lines.length > 1) lists.push([joinTexts(lines)]);
+  const scripts = gatherTexts(lists);
+  // As before #7979, what a `cat` or `tee` adds below is added one time; the scripts above are all kept.
+  const written = new Set(scripts);
   // Beside those, what a segment's `cat` or `tee` prints from its heredocs and here-strings (#6182:
   // `bash <(cat <<EOF …)`, `source <(cat <<< '…')`), its redirect targets dropped from its words.
   for (const [seg, toks] of segTokens) {
     const feeds = { heredocs: heredocsBySeg.get(seg) || [], hereStrings: hereStringTargets(toks) };
     const cmdWords = commandWords(toks);
     if (cmdWords.length === (bySeg.get(seg) || []).length && !feeds.heredocs.length) continue; // read above already
-    lists.push(reconstructedScripts(cmdWords, ctx, feeds));
+    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) {
+      if (written.has(text)) continue;
+      written.add(text);
+      scripts.push(text);
+    }
   }
-  return gatherTexts(lists);
+  return scripts;
 }
 
 // The operator connecting segment `s` to the nearest PRECEDING segment that has
@@ -8455,7 +8462,6 @@ function findSecretRead(command, depth, ctx = newScanContext()) {
     readerSpent = false;
     scanSpent = false;
     helperSteps = 0;
-    longestList = 0;
     overflowedTexts = new Map();
   }
   let hit = null;
@@ -8542,7 +8548,6 @@ function setCommandBudget(budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SC
   scanSpent = false;
   commandWork = 0;
   helperSteps = 0;
-  longestList = 0;
   overflowedTexts = new Map();
 }
 
@@ -8786,7 +8791,7 @@ function workSpent() {
   const spent = (left) => budgetSize - left;
   return {
     scan: spent(scanBudget), reader: spent(readerSteps), separators: separatorSize - separatorSteps, exhausted: readerSpent || scanSpent,
-    helper: helperSteps, longestList,
+    helper: helperSteps,
   };
 }
 
@@ -10347,7 +10352,6 @@ function startupFileRead(cmd, base, sources, heredocs, hereStrings, s, bySeg, se
 // The scripts on a stdin-mode shell's stdin, or `source /dev/stdin`'s: heredoc bodies, here-strings, and what a
 // piped echo/printf source writes; past a filter stage, every stage back to the producer fails closed (#5492).
 function scanShellStdin(heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx) {
-  // Each text is judged alone, so one time is enough.
   for (const text of gatherTexts([...heredocs.map(heredocTexts), hereStrings])) {
     const hit = findSecretReadWithDefaults(text, depth + 1, ctx);
     if (hit) return hit;
@@ -10373,13 +10377,22 @@ function pipedScripts(s, bySeg, sepAfter, ctx) {
 // targets among its words, as before, and without them, given its heredocs and here-strings to print when it is a
 // `cat` or a `tee` (#6182).
 function stageScripts(stages, ctx) {
-  const lists = [];
+  const scripts = [];
+  // As before #7979, what the second reading of a stage adds is added one time; the first keeps every script.
+  const written = new Set();
   for (const { words, cmdWords, feeds } of stages) {
-    lists.push(reconstructedScripts(words, ctx));
+    for (const text of gatherTexts([reconstructedScripts(words, ctx)])) {
+      written.add(text);
+      scripts.push(text);
+    }
     if (cmdWords.length === words.length && !feeds.heredocs.length && !feeds.hereStrings.length) continue; // read above already
-    lists.push(reconstructedScripts(cmdWords, ctx, feeds));
+    for (const text of gatherTexts([reconstructedScripts(cmdWords, ctx, feeds)])) {
+      if (written.has(text)) continue;
+      written.add(text);
+      scripts.push(text);
+    }
   }
-  return gatherTexts(lists);
+  return scripts;
 }
 
 // The word tokens of the stages piped into segment `s`, as pipeStages finds them through filter stages (#5492);
@@ -10590,7 +10603,7 @@ function groupFeeds(close, at, bySeg, bodies, ctx) {
     hereStrings.push(hereStringTargets(seg));
     charge(ctx, TOKEN_WORK * seg.length + 1);
   }
-  const feeds = { heredocs: gatherTexts(heredocs, true), hereStrings: gatherTexts(hereStrings, true), fdMoved: moved };
+  const feeds = { heredocs: gatherTexts(heredocs), hereStrings: gatherTexts(hereStrings), fdMoved: moved };
   let bytes = 0;
   for (const text of feeds.heredocs) bytes += text.length;
   for (const text of feeds.hereStrings) bytes += text.length;
@@ -11686,8 +11699,8 @@ function findXargsFedText(s, bySeg, sepAfter) {
 function segmentFedText(s, bySeg) {
   chargeReader((bySeg.get(s) || []).length);
   const bodies = (heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || [];
-  const parts = gatherTexts([...bodies.map(heredocTexts), hereStringTargets(bySeg.get(s) || [])], true);
-  return parts.length > 0 ? parts.join('\n') : null;
+  const parts = gatherTexts([...bodies.map(heredocTexts), hereStringTargets(bySeg.get(s) || [])]);
+  return parts.length > 0 ? joinTexts(parts) : null;
 }
 
 // The block for a word xargs reads from the text xargsFedText finds, read as
@@ -12149,7 +12162,8 @@ function sequenceJoins(range, ctx, staged) {
   if (inner) return { texts: [], unjoined: ctx.sepAfter.get(inner.to) || '{ }' };
   const choices = pieces.map(({ seg, texts }) => {
     const ends = echoEndsLine(stageCommandWords(seg, ctx));
-    return gatherTexts([texts]).map((text) => (ends ? `${text}\n` : text));
+    // A Set, as before #7979: a choice is a text, and equal texts are one choice.
+    return [...new Set(gatherTexts([texts]))].map((text) => (ends ? `${text}\n` : text));
   });
   let count = 1;
   for (const c of choices) {
@@ -13123,7 +13137,8 @@ function xargsFilledRead(base, subOperands, replaceStr, delimiter, s, bySeg, sep
   const split = delimiter === null ? null : xargsDelimiter(delimiter);
   const size = subOperands.reduce((n, w) => n + w.text.length + XARGS_WORD_WORK, 0);
   const times = replaceStr === null ? 0 : occurrences(subOperands, replaceStr);
-  for (const text of gatherTexts(lists)) {
+  // A Set, as before #7979: each text is filled one time.
+  for (const text of new Set(gatherTexts(lists))) {
     const words = xargsStdinWords([text], split);
     if (replaceStr === null) {
       chargeScan(size + XARGS_WORD_WORK * words.length);
@@ -13773,13 +13788,11 @@ function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget
 function keepingBudgets(run) {
   const size = [budgetSize, separatorSize, workLimit, overflowedTexts];
   const left = [scanBudget, readerSteps, separatorSteps, readerSpent, scanSpent, commandWork, helperSteps];
-  const longest = longestList; // a longest list is kept over the run, not given back
   try {
     return run();
   } finally {
     [budgetSize, separatorSize, workLimit, overflowedTexts] = size;
     [scanBudget, readerSteps, separatorSteps, readerSpent, scanSpent, commandWork, helperSteps] = left;
-    longestList = Math.max(longest, longestList);
   }
 }
 
@@ -14075,8 +14088,8 @@ function main() {
 // MAX_SCAN_WORK units one reading of a command spends, so the budget's
 // boundary rows sit exactly at it.
 module.exports = {
-  allexportIn, heredocPrefixLineMayExist, isOptionCluster, withoutFinalNewlines,
-  MAX_TEXTS, braceWordInPlace, hereStringTargets,isLauncherWord, precedingOp, resolveCommand, skipShellKeywords, GROUPING_SEPS, SHELL_KEYWORDS,
+  allexportIn, heredocPrefixLineMayExist, isOptionCluster, withoutFinalNewlines, reconstructedProcsubs, stageScripts,
+  braceWordInPlace, hereStringTargets, isLauncherWord, precedingOp, resolveCommand, skipShellKeywords, GROUPING_SEPS, SHELL_KEYWORDS,
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, fillAfresh, underFirstState,
   stateFlags: STATE_FLAGS, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, PRINTED_WORD_COST, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
