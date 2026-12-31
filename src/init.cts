@@ -392,10 +392,10 @@ function refuseUnsafeSetting(key: string, value: unknown, what = 'The setting'):
 /**
  * #7976: the name of the folder of the project, the last part of the order that gives a MemPalace wing. A linked
  * worktree gets the name of the same folder in the main checkout, so that all checkouts give one name. Null when
- * no project was found.
+ * no project was found, and when git could not name the main checkout: a guessed name is not a wing.
  */
 function projectFolderName(ctx: ProjectContext): string | null {
-  if (ctx.provenance.source === 'none') return null;
+  if (ctx.provenance.source === 'none' || ctx.provenance.degraded) return null;
   let root = ctx.projectRoot;
   if (ctx.isLinkedWorktree && ctx.worktreeRoot && ctx.repoRoot) {
     const below = path.relative(fs.realpathSync.native(ctx.worktreeRoot), fs.realpathSync.native(root));
@@ -407,7 +407,6 @@ function projectFolderName(ctx: ProjectContext): string | null {
 function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): Record<string, unknown> {
   const cwd = ctx.projectRoot;
   result['project_root'] = cwd;
-  result['project_folder_name'] = projectFolderName(ctx);
   // #3245: the reported agent_runtime gets a host-detection rung below the two explicit sources; every other resolveRuntime caller keeps the old ladder (ADR-2313 scope boundary).
   const activeRuntime = resolveReportedRuntime(cwd);
   const agentStatus = checkAgentsInstalled(activeRuntime, cwd);
@@ -2027,6 +2026,8 @@ function cmdInitResume(ctx: ProjectContext, raw: boolean): void {
     interrupted_agent_id: interruptedAgentId,
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
+    // #7976: only the MemPalace wing blocks read this, and they call this verb.
+    project_folder_name: projectFolderName(ctx),
   };
 
   output(withProjectRoot(ctx, result), raw);
