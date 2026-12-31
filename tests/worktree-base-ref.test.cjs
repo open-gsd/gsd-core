@@ -555,7 +555,7 @@ describe('evaluateWorktreeBaseDegrade', () => {
   test('observedForkBase does not bypass HEAD resolution: exit 128 → no-head, degrades as #4734 pinned (#4588)', () => {
     const result = evaluateWorktreeBaseDegrade({
       execGit: makeExecGit({
-        'rev-parse HEAD': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repo', signal: null, error: null },
+        'rev-parse HEAD': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', signal: null, error: null },
       }),
       observedForkBase: 'abcdef1234567890abcdef1234567890abcdef12',
     });
@@ -569,7 +569,7 @@ describe('evaluateWorktreeBaseDegrade', () => {
   test('git rev-parse HEAD exits 128 (definitive no-repository) → degrades, reason no-head (#4734)', () => {
     const result = evaluateWorktreeBaseDegrade({
       execGit: makeExecGit({
-        'rev-parse HEAD': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repo', signal: null, error: null },
+        'rev-parse HEAD': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', signal: null, error: null },
       }),
     });
     assert.strictEqual(result.shouldDegrade, true);
