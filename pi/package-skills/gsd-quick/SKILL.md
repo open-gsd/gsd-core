@@ -77,20 +77,20 @@ Keep `run` and `derived.planning_root`, which is `{planning_root}` below.
 
 When SUBCMD=list:
 
-Find the folders `{planning_root}/quick/*/` with your Glob tool.
+Search for the files `{planning_root}/quick/*/*` with your Glob tool, one time. Each folder name in the result is a task, and the plan and the summary of a task come from the same result. A folder without a file is not listed.
 
-For each directory found:
-- Check whether `PLAN.md` exists.
-- Check whether `SUMMARY.md` exists. If so, read `status` from its frontmatter. Run the call only for a folder name that holds only `[A-Za-z0-9._-]`. Show each other folder with status `incomplete`.
+For each folder in the result:
+- The plan is the file whose name ends with `-PLAN.md`, else `PLAN.md`.
+- The summary is the file whose name ends with `-SUMMARY.md`, else `SUMMARY.md`. If there is one, read `status` from its frontmatter. Run the call only for a folder name and a file name that hold only `[A-Za-z0-9._-]`. Show each other folder with status `incomplete`.
   ```bash
-  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "@run:planning_root/quick/{dir}/SUMMARY.md" status --run {run}
+  "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "@run:planning_root/quick/{dir}/{summary}" status --run {run}
   ```
-- Determine the directory creation date using `stat -f "%SB" -t "%Y-%m-%d"` (macOS) or `stat -c "%w"` (Linux). Fall back to the date prefix in the directory name (format: `YYYYMMDD-` prefix).
+- Determine the directory creation date using `stat -f "%SB" -t "%Y-%m-%d"` (macOS) or `stat -c "%w"` (Linux). Fall back to the date prefix in the directory name (`YYMMDD-` or `YYYYMMDD-`).
 - Derive the display status:
-  - `SUMMARY.md` exists and frontmatter `status=complete`: display as `complete ✓`
-  - `SUMMARY.md` exists and frontmatter `status=incomplete` or `status` is missing: display as `incomplete`
-  - `SUMMARY.md` is missing and directory was created <7 days ago: display as `in-progress`
-  - `SUMMARY.md` is missing and directory was created ≥7 days ago: display as `abandoned? (>7 days, no summary)`
+  - A summary exists and its `status` is `complete`: display as `complete ✓`
+  - A summary exists and its `status` is `incomplete` or is missing: display as `incomplete`
+  - No summary, and the directory was created <7 days ago: display as `in-progress`
+  - No summary, and the directory was created ≥7 days ago: display as `abandoned? (>7 days, no summary)`
 
 **SECURITY:** Directory names are read from the filesystem. Before displaying any slug, sanitize it by stripping non-printable characters, ANSI escape sequences, and path separators using `name.replace(/[^\x20-\x7E]/g, '').replace(/[/\\]/g, '')`. Never pass raw directory names to shell commands via string interpolation.
 
