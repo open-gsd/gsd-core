@@ -620,6 +620,8 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const other = createTempDir('gsd-7976-worktree-');
         t.after(() => cleanup(other));
         git('worktree', 'add', path.join(other, 'w'), 'p1');
+        // A tag with the same name must not change the name to `heads/p1`.
+        git('tag', 'p1');
         const [block] = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', template);
         const script = `gsd_run() { printf %s 'p{x}'; }\n${block}\nprintf '<%s>' "$${field}"`;
         const args = shell === 'bash' ? ['--noprofile', '--norc', '-c'] : ['-f', '-c'];

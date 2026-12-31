@@ -222,7 +222,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick phase_branch_template | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
-PHASE_BRANCHES=$(git branch --list --format='%(refname:short)' "${BRANCH_PREFIX}*" 2>/dev/null)
+PHASE_BRANCHES=$(git branch --list --format='%(refname:lstrip=2)' "${BRANCH_PREFIX}*" 2>/dev/null)
 ```
 
 **For "milestone" strategy:**
@@ -236,7 +236,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick milestone_branch_template | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
-MILESTONE_BRANCH=$(git branch --list --format='%(refname:short)' "${BRANCH_PREFIX}*" 2>/dev/null | head -1)
+MILESTONE_BRANCH=$(git branch --list --format='%(refname:lstrip=2)' "${BRANCH_PREFIX}*" 2>/dev/null | head -1)
 ```
 
 **If no branches found:** Skip to git_tag.
