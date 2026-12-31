@@ -47,6 +47,7 @@ module.exports = {
   "tests/check-update-fail-open.test.cjs",
   "tests/chunked-planning-parallel.test.cjs",
   "tests/ci-conformance-pr-gating.test.cjs",
+  "tests/ci-full-lane-sharding.test.cjs",
   "tests/ci-rebase-check.test.cjs",
   "tests/ci-test-scope.test.cjs",
   "tests/claude-loader-env.test.cjs",
