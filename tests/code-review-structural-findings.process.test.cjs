@@ -344,7 +344,7 @@ describe('#7878: the fallow program that may run', { skip: h.BASH_SKIP }, () => 
   test('when git cannot list the checkouts, only a program outside the project runs, and that is said', (t) => {
     const { root } = h.project(t, { config: FALLOW_ON });
     const PATH = cleanPath(t);
-    const git = (process.env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, 'git')).find((file) => fs.existsSync(file));
+    const git = h.shell('command -v git', root).stdout.trim();
     const fake = temp(t);
     h.write(fake, 'git', `#!/bin/sh\nfor word in "$@"; do [ "$word" = worktree ] && exit 1; done\nexec '${git}' "$@"\n`);
     fs.chmodSync(path.join(fake, 'git'), 0o755);
