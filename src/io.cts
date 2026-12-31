@@ -654,6 +654,19 @@ function refuseShellUnsafeText(what: string, value: string, remedy: string): voi
   if (isShellUnsafeText(value)) error(shellUnsafeMessage(what, value, remedy), ERROR_REASON.USAGE);
 }
 
+/** Characters that `git check-ref-format` permits in no branch name (#7976). The backslash is shell text above. */
+const NOT_IN_BRANCH_NAME_RE = /[\x00-\x20\x7f~^:?*[]/;
+
+/** The refusal of such a branch name. */
+function branchNameMessage(what: string, value: string, remedy: string): string {
+  return `${what} ${formatDiagnosticToken(value)} is not permitted. git does not permit this character in a branch name. ${remedy}`;
+}
+
+/** Refuse the command when the branch name has such a character. */
+function refuseBranchNameText(what: string, value: string, remedy: string): void {
+  if (NOT_IN_BRANCH_NAME_RE.test(value)) error(branchNameMessage(what, value, remedy), ERROR_REASON.USAGE);
+}
+
 /**
  * A value from argv for a message that prints it bare or inside quotes of its own: unchanged, unless it
  * holds a control or invisible character, which is then shown escaped. A quote or a backslash (a
@@ -901,6 +914,8 @@ export = {
   isShellUnsafeText,
   shellUnsafeMessage,
   refuseShellUnsafeText,
+  branchNameMessage,
+  refuseBranchNameText,
   printableArg,
   printableMessage,
   INVISIBLE_OR_BIDI_RE,

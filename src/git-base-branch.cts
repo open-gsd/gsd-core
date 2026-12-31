@@ -43,7 +43,7 @@ import { execGit as execGitSeam } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
 import cliSurface = require('./cli-surface.cjs');
 
-const { error, ERROR_REASON, printableArg, formatDiagnosticToken, refuseShellUnsafeText } = io;
+const { error, ERROR_REASON, printableArg, formatDiagnosticToken, refuseShellUnsafeText, refuseBranchNameText } = io;
 const { loadConfig: loadConfigSeam } = configLoader;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -674,6 +674,7 @@ export function cmdGitBaseBranch(
     error(`${what} ${formatDiagnosticToken(branch)} is not permitted. It must not start with "-". ${remedy}`, ERROR_REASON.USAGE);
   }
   refuseShellUnsafeText(what, branch, remedy);
+  refuseBranchNameText(what, branch, remedy);
   const write = deps?.write ?? ((s: string) => process.stdout.write(s));
   write(branch + '\n');
   return branch;

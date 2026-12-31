@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON, serializeForOutput, refuseShellUnsafeText } = io;
+const { output, error, ERROR_REASON, serializeForOutput, refuseShellUnsafeText, refuseBranchNameText } = io;
 type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
@@ -1816,8 +1816,10 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
     } else {
       refuseShellUnsafeText(`The setting ${kp}`, parsedValue, remedy);
     }
-    if (kp === 'git.base_branch' && parsedValue.trim().startsWith('-')) {
-      error(`The setting git.base_branch must not start with "-". Use the name of a branch.`, ERROR_REASON.USAGE);
+    if (kp === 'git.base_branch') {
+      if (parsedValue.trim().startsWith('-')) error(`The setting git.base_branch must not start with "-". Use the name of a branch.`, ERROR_REASON.USAGE);
+      // The reader trims the setting, so spaces at the start and the end are permitted.
+      refuseBranchNameText(`The setting ${kp}`, parsedValue.trim(), 'Use the name of a branch.');
     }
   }
 
