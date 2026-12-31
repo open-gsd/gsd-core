@@ -167,7 +167,9 @@ describe('#6258: state.begin-phase --phase finds the name and the plan count its
       '## Current Position', '', 'Phase: 0 of 8 (Previous)', 'Plan: 1 of 1 in current phase', 'Status: Ready',
       'Last activity: 2026-08-09 — fixture', '', 'Progress: [░░░░░░░░░░] 0%', '',
     ].join('\n'));
-    const call = (phase) => cli(proj, ['query', 'state.begin-phase', '--phase', phase, ...(ws ? [`--ws=${ws}`] : [])]);
+    // #7879: the call of a run is the one that finds the name and the plan count; the run holds the workstream.
+    const { run } = ok(proj, ['run', 'start', 'execute-phase', '--stdin'], { input: `${ws ? `01 --ws ${ws}` : '01'}\n` });
+    const call = (phase) => cli(proj, ['query', 'state.begin-phase', '--phase', phase, '--run', run]);
     return { call, state: () => fs.readFileSync(state, 'utf8') };
   }
 
