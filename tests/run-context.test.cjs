@@ -479,7 +479,7 @@ describe('run context: derived values (#7877)', () => {
   });
 });
 
-describe('run context: phase_padded is the padded_phase of init (#7878)', () => {
+describe('run context: the phase values of a run beside the padded_phase of init (#7878)', () => {
   // [typed, the number in the ROADMAP, the folder, the configuration]
   const CASES = [
     ['3', '3', '03-orders'],
@@ -494,7 +494,7 @@ describe('run context: phase_padded is the padded_phase of init (#7878)', () => 
 
   for (const [typed, number, folder, config] of CASES) {
     for (const onDisk of [true, false]) {
-      test(`${typed}, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+      test(`phase_padded of ${typed} is that of init, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
         const root = createTempProject('gsd-run-padded-');
         t.after(() => cleanup(root));
         writeRoadmap(root, [number]);
@@ -505,6 +505,30 @@ describe('run context: phase_padded is the padded_phase of init (#7878)', () => 
         const fields = JSON.parse(resolveAtFileOutput(captureStdoutMaybeSync(() => init.cmdInitCodeReview(ctx, typed, false, {}))));
         assert.equal(typeof fields.padded_phase, 'string', JSON.stringify(fields));
         assert.equal(run.derived.phase_padded, fields.padded_phase);
+      });
+    }
+  }
+
+  // A file name takes its phase part from `init`, for each spelling (#7878).
+  const ALL = [
+    ...CASES,
+    ['AUTH-1', 'AUTH-1', 'AUTH-1-orders', { phase_naming: 'custom' }],
+    ['ck-5', '05', 'CK-05-orders', { project_code: 'CK' }],
+  ];
+
+  for (const [typed, number, folder, config] of ALL) {
+    for (const onDisk of [true, false]) {
+      test(`phase_file_prefix of ${typed} is that of init, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+        const root = createTempProject('gsd-run-prefix-');
+        t.after(() => cleanup(root));
+        writeRoadmap(root, [number]);
+        if (config) fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        if (onDisk) phaseFolder(root, folder);
+        const ctx = resolveProjectContext(root);
+        const run = value(startRun(ctx, { workflow: 'edit-phase', text: typed, clock: makeFakeClock(START) }));
+        const fields = JSON.parse(resolveAtFileOutput(captureStdoutMaybeSync(() => init.cmdInitCodeReview(ctx, typed, false, {}))));
+        assert.equal(run.derived.phase_file_prefix, fields.padded_phase ?? '');
+        assert.equal(value(runValue(ctx, run.run, 'phase_file_prefix')), run.derived.phase_file_prefix);
       });
     }
   }
