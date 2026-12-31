@@ -1665,10 +1665,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
   // actually learned, the same shape the execution-side isolation gate uses.
   // Pinned as two invariants rather than one long literal so that reformatting
   // the block does not fail the test while a semantic regression still does.
-  // The read may carry the workstream argument between `--raw` and the redirect.
-  const ISOLATION_LINE = /_INSPECTED_RAW=\$\(gsd_run query inspect-dispatch-isolation --raw(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? 2>\/dev\/null\)/;
+  // The read may carry the workstream argument after `--raw`. Its stderr shows (#7876).
+  const ISOLATION_LINE = /_INSPECTED_RAW=\$\(gsd_run query inspect-dispatch-isolation --raw(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\)/;
   const ISOLATION_RESOLVED_FLAG = 'INSPECTED_RESOLVED';
-  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw[^\n]*2>\/dev\/null \|\| echo/;
+  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw[^\n]*\|\| echo/;
   const readWorkflow = (wf) =>
     fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', wf), 'utf8');
 
@@ -1791,10 +1791,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       }
     });
 
-    // settings.md's current-value read: bare (no --default, no fallback, so absence is
-    // empty output) and aimed at the active workstream's config (#7417).
+    // settings.md's current-value read: `--default ""` (so absence is empty output), a stop on a
+    // failed read (#7876), and aimed at the active workstream's config (#7417).
     const SETTINGS_WT_READ =
-      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)';
+      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit';
 
     test('the isolation read is runtime-neutral — no per-runtime stamping rewrites it', () => {
       // inspect-dispatch-isolation resolves the runtime internally and fail-closes,
@@ -1901,11 +1901,11 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // on a stamped emit, wrong on the un-stamped source/Claude emit. Pin the
       // stamp-independent shape settings.md already uses.
       assert.ok(
-        src.includes('USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
-        'health.md: the W025 worktrees read must be bare — a --default/|| fallback collapses key-absent into explicit-true (#2486 Major 1)',
+        src.includes('USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default "" --raw) || exit'),
+        'health.md: the W025 read must give empty for an absent key and stop on a failed read (#2486 Major 1, #7876)',
       );
       assert.ok(
-        !/workflow\.use_worktrees --raw 2>\/dev\/null \|\| echo/.test(src),
+        !/config-get workflow\.use_worktrees[^\n]*\|\| echo/.test(src),
         'health.md: the W025 read reintroduced a fallback, so it depends on install-time stamping again (#2486 Major 1)',
       );
       assert.ok(
@@ -1933,25 +1933,32 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
           'gsd_run() {',
           '  case "$*" in',
           `    *inspect-dispatch-isolation*) printf '%s' ${JSON.stringify(isolation)} ;;`,
-          // Faithful to the real CLI: `config-get` EXITS NON-ZERO for an absent
-          // key, it does not print empty and succeed. A stub that succeeds here
-          // would let `|| echo "true"` be reintroduced and still pass — the
-          // fallback only triggers on failure (#2486 round-7 review, Major 4).
-          worktreesOut === ''
-            ? '    *"config-get workflow.use_worktrees"*) return 1 ;;'
-            : `    *"config-get workflow.use_worktrees"*) printf '%s' ${JSON.stringify(worktreesOut)} ;;`,
+          // Faithful to the real CLI: for an absent key `config-get` EXITS NON-ZERO
+          // without `--default`, and prints the default with it (#2486 round-7
+          // review, Major 4). `worktreesOut === null` is a read that fails.
+          worktreesOut === null
+            ? '    *"config-get workflow.use_worktrees"*) echo "Error: config read failed" >&2; return 3 ;;'
+            : worktreesOut === ''
+              ? '    *"config-get workflow.use_worktrees --default "*) printf \'\' ;;\n    *"config-get workflow.use_worktrees"*) return 1 ;;'
+              : `    *"config-get workflow.use_worktrees"*) printf '%s' ${JSON.stringify(worktreesOut)} ;;`,
           "    *) printf '' ;;",
           '  esac; }',
           block,
         ].join('\n');
-        const scriptPath = path.join(scratch, `w025-${isolation}-${worktreesOut || 'absent'}.sh`);
+        const scriptPath = path.join(scratch, `w025-${isolation}-${worktreesOut === null ? 'failed' : worktreesOut || 'absent'}.sh`);
         fs.writeFileSync(scriptPath, harness);
         const res = runHook(scriptPath, [], { interpreter: 'bash' });
         assert.equal(
           res.outcome, 'exited',
           `W025 block did not complete cleanly: outcome=${res.outcome} ${res.stderr || ''}`,
         );
-        assert.equal(res.exitCode, 0, `W025 block exited ${res.exitCode}: ${res.stderr}`);
+        if (worktreesOut === null) {
+          // #7876: the block stops with the status of the read, and its message shows.
+          assert.equal(res.exitCode, 3, res.stderr);
+          assert.match(res.stderr, /config read failed/);
+        } else {
+          assert.equal(res.exitCode, 0, `W025 block exited ${res.exitCode}: ${res.stderr}`);
+        }
         return res.stdout.includes('W025:');
       };
 
@@ -1962,6 +1969,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
         false,
         'W025 fired on an ABSENT use_worktrees key — the warning claims the config "sets" a non-false value, and it does not (#2486 Major 1 repro)',
       );
+      assert.equal(fire('none', null), false, 'W025 fired after a failed read of the key');
       // The defect W025 actually exists for.
       assert.equal(
         fire('none', 'true'),
