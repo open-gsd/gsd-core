@@ -237,15 +237,25 @@ const git = (run: Run, args: string[]): { status: number; stdout: string } => {
 const isTracked = (run: Run, file: string): boolean => git(run, ['ls-files', '--error-unmatch', '--', file]).status === 0;
 const projectPath = (run: Run, file: string): string => toPosix(path.relative(run.ctx.projectRoot, file));
 
-/** A config value of the run, or `fallback` when it cannot be read. */
+/**
+ * A config value of the run. An absent key gives `fallback`, or the default of the schema. A configuration that cannot
+ * be read ends the verb.
+ */
 function configValue(run: Run, key: string, fallback?: string): unknown {
-  try {
-    const text = captureStdoutMaybeSync(() => configMod.cmdConfigGet(run.ctx, key, false, fallback)) as string;
-    return JSON.parse(resolveAtFileOutput(text));
-  } catch {
-    return undefined;
-  }
+  const text = captureStdoutMaybeSync(() => configMod.cmdConfigGet(run.ctx, key, false, fallback)) as string;
+  return JSON.parse(resolveAtFileOutput(text));
 }
+
+/** Whether the phase folder is a real folder of a phases folder below `.planning`: nothing is removed through another. */
+const hasRealPhaseDir = (run: Run): boolean => checkPhaseDirPath(run.dir, run.ctx.projectRoot).ok;
+
+/** Ends the verb before it reads, writes or removes in a phase folder that is not one. */
+function requirePhaseDir(run: Run): void {
+  const checked = checkPhaseDirPath(run.dir, run.ctx.projectRoot);
+  if (!checked.ok) error(checked.detail, ERROR_REASON.UNKNOWN);
+}
+
+const linkMessage = (file: string): string => `${file} is a link. Remove the link and run again.`;
 
 /** The fields of `init.code-review` for this run. */
 function initFields(run: Run): Record<string, unknown> {
@@ -270,10 +280,12 @@ function commit(run: Run, message: string, files: string[], removed: string[] = 
 }
 
 function resolveDepth(run: Run, files: string[]): { depth: string; provenance: string; messages: string[] } {
-  const configDepth = configValue(run, 'workflow.code_review_depth');
+  const set = configValue(run, 'workflow.code_review_depth');
+  // A value that is not a word is warned about, like an unknown word.
+  const configDepth = typeof set === 'string' ? set : JSON.stringify(set);
   const result = resolveCodeReviewDepth({
     flagDepth: run.depth,
-    configDepth: typeof configDepth === 'string' ? configDepth : '',
+    configDepth,
     overrides: configValue(run, 'workflow.code_review_depth_overrides', '[]') ?? [],
     files,
     repoRoot: run.ctx.worktreeRoot || run.ctx.projectRoot,
@@ -595,11 +607,13 @@ function laneInputs(ctx: ProjectContext, id: string): LaneInputs | null {
     return null;
   }
   const point = configValue(run, 'workflow.code_review_point');
+  // Before the folder of the lanes exists, so a configuration that cannot be read leaves none.
+  const { depth } = resolveDepth(run, files);
   return {
     repoRoot: ctx.worktreeRoot || ctx.projectRoot,
     runDir: fs.mkdtempSync(path.join(defaultTmp(), 'gsd-review-lanes-')),
     explicit: run.reviewers.join(','),
-    depth: resolveDepth(run, files).depth,
+    depth,
     baseSha: base,
     capId: 'code-review',
     point: typeof point === 'string' ? point : 'execute:post',
