@@ -551,7 +551,7 @@ describe('#7978 the text that an unquoted heredoc gives to a shell', () => {
     ];
     fc.assert(
       fc.property(fc.constantFrom(...SHELLS), fc.constantFrom(...PLAIN_BODIES), (shell, body) => {
-        const cmd = shell('E', body.replace(/[$`]/g, '\\$&'));
+        const cmd = shell('E', body.replace(/[\\$`]/g, '\\$&'));
         assert.equal(verdictOf(cmd), verdictOf(shell("'E'", body)), cmd);
       }),
       { seed: 7978, numRuns: 80 },
@@ -769,8 +769,8 @@ describe('#7978 property: a printed span has the verdict of the printed text in 
         ([template, quotable], value, printer, quoted, backquoted) => {
           const span = backquoted && !template.includes('"') ? `\`${printer(value)}\`` : `$(${printer(value)})`;
           const word = (text) => (quoted && quotable ? `"${text}"` : text);
-          const cmd = template.replace('%', () => word(span));
-          assert.equal(verdictOf(cmd), verdictOf(template.replace('%', () => word(value))), cmd);
+          const cmd = template.replaceAll('%', () => word(span));
+          assert.equal(verdictOf(cmd), verdictOf(template.replaceAll('%', () => word(value))), cmd);
         }),
       { seed: 7978, numRuns: 200 },
     );
@@ -783,8 +783,8 @@ describe('#7978 property: a printed span has the verdict of the printed text in 
     ];
     fc.assert(
       fc.property(fc.constantFrom(...forms), fc.constantFrom(...VALUES), fc.constantFrom(...PRINTERS), (form, value, printer) => {
-        const cmd = form.replace('%', () => `$(${printer(value)})`);
-        assert.equal(verdictOf(cmd), verdictOf(form.replace('%', () => value)), cmd);
+        const cmd = form.replaceAll('%', () => `$(${printer(value)})`);
+        assert.equal(verdictOf(cmd), verdictOf(form.replaceAll('%', () => value)), cmd);
       }),
       { seed: 7978, numRuns: 80 },
     );
@@ -800,8 +800,8 @@ describe('#7978 property: a printed span has the verdict of the printed text in 
     fc.assert(
       fc.property(fc.constantFrom(...BLANK_PATHS), fc.constantFrom('./my dir/.env', 'my dir/README.md', 'see config/.env'),
         ([template, plain], value) => {
-          const cmd = template.replace('%', () => `$(echo '${value}')`);
-          assert.equal(verdictOf(cmd), verdictOf(plain.replace('%', () => value)), cmd);
+          const cmd = template.replaceAll('%', () => `$(echo '${value}')`);
+          assert.equal(verdictOf(cmd), verdictOf(plain.replaceAll('%', () => value)), cmd);
         }),
       { seed: 7978, numRuns: 30 },
     );
@@ -812,8 +812,8 @@ describe('#7978 property: a printed span has the verdict of the printed text in 
       fc.property(fc.constantFrom('cat %', 'dd if=%', 'cp % out', 'sudo cat %', 'ls %', 'bash -c "cat %"'),
         fc.constantFrom('.env*', '.e?v', '.e[n]v', '.e[!x]v', 'config/.env*', 'READ*'),
         (template, value) => {
-          const cmd = template.replace('%', () => `$(echo '${value}')`);
-          assert.equal(verdictOf(cmd), verdictOf(template.replace('%', () => value)), cmd);
+          const cmd = template.replaceAll('%', () => `$(echo '${value}')`);
+          assert.equal(verdictOf(cmd), verdictOf(template.replaceAll('%', () => value)), cmd);
         }),
       { seed: 7978, numRuns: 50 },
     );
