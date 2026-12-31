@@ -1,6 +1,10 @@
 /**
  * Run context (ADR-7874 D1 to D4, #7877): the one owner of the argument grammar of each workflow, of the run record,
  * and of the values that a read computes. A failure is a value with a reason; the router is what calls error().
+ *
+ * GRAMMARS is the one table of the grammars: the parser knows no workflow. A value that a call does not give is
+ * `null` in the record and is refused as `@run:<key>`. A resume command carries each kept flag, with its value, the
+ * subcommand and the positionals; when one line cannot give the same values back, it carries only `--ws` and `--run`.
  */
 
 import fs from 'node:fs';
@@ -34,15 +38,39 @@ const { parseWorktreeEntries } = worktreeSafety;
 type Reason = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason; message: string };
 
-interface Positional { key: string; type: 'phase' | 'text'; usage: string }
-interface Flag { key: string; type: 'boolean' | 'value'; default?: boolean; onResume: 'keep' | 'drop'; conflicts?: readonly string[] }
+interface Positional {
+  key: string;
+  /** `lines` keeps its line breaks; it needs `flagsAt: 'edges'`. */
+  type: 'phase' | 'text' | 'lines';
+  usage: string;
+  optional?: true;
+}
+interface Flag {
+  key: string;
+  type: 'boolean' | 'value';
+  default?: boolean;
+  onResume: 'keep' | 'drop';
+  /** Flags that cannot stand beside this one. */
+  conflicts?: readonly string[];
+  /** The permitted values of a value flag. */
+  values?: readonly string[] | RegExp;
+  /** The flags that this flag stands for: it gives each of them, and all of them together give it. */
+  implies?: readonly string[];
+}
+/** A first word that takes the next word as its value, in place of the positionals. */
+interface Subcommand { key: string; usage: string; pattern: RegExp }
 interface Grammar {
   positionals: readonly Positional[];
   flags: Readonly<Record<string, Flag>>;
+  subcommands?: Readonly<Record<string, Subcommand>>;
+  /** Flags that the workflow refuses with a text of its own. */
+  refused?: Readonly<Record<string, () => string>>;
+  /** `edges`: flags count only before the text and at its end. */
+  flagsAt?: 'edges';
   /** The flag of the command that leads to this workflow; dropped when it is the first token. */
   entryFlag?: string;
-  /** Values that a step of the workflow stores with `run set`. */
-  steps: readonly string[];
+  /** Values that a step of the workflow stores with `run set`, each with the pattern it has, if any. */
+  steps: Readonly<Record<string, RegExp | null>>;
   project: 'required' | 'optional';
   /** The words of the resume command, before the positionals. */
   command: string;
@@ -58,37 +86,75 @@ const DESCRIPTION: Positional = { key: 'description', type: 'text', usage: '<des
 const PHASE: Positional = { key: 'phase', type: 'phase', usage: '<phase>' };
 const FORCE: Flag = { key: 'force', type: 'boolean', default: false, onResume: 'keep' };
 
+const SWITCH = (key: string): Flag => ({ key, type: 'boolean', default: false, onResume: 'keep' });
+const TASK: Positional = { key: 'task', type: 'text', usage: '<task description>', optional: true };
+/** A phase, or the name of a folder or a batch: one token that is safe in a path. */
+const PHASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
-  'add-backlog': { positionals: [DESCRIPTION], flags: {}, entryFlag: '--backlog', steps: [], project: 'required', command: 'capture --backlog' },
-  'add-phase': { positionals: [DESCRIPTION], flags: {}, steps: [], project: 'required', command: 'phase' },
+  'add-backlog': { positionals: [DESCRIPTION], flags: {}, entryFlag: '--backlog', steps: {}, project: 'required', command: 'capture --backlog' },
+  'add-phase': { positionals: [DESCRIPTION], flags: {}, steps: {}, project: 'required', command: 'phase' },
   'insert-phase': {
     positionals: [{ key: 'after', type: 'phase', usage: '<after-phase>' }, DESCRIPTION],
-    flags: { '--sibling': { key: 'sibling', type: 'boolean', default: false, onResume: 'keep' } },
+    flags: { '--sibling': SWITCH('sibling') },
     entryFlag: '--insert',
-    steps: [],
+    steps: {},
     project: 'required',
     command: 'phase --insert',
   },
-  'edit-phase': { positionals: [PHASE], flags: { '--force': FORCE }, entryFlag: '--edit', steps: [], project: 'required', command: 'phase --edit' },
-  'remove-phase': { positionals: [PHASE], flags: {}, entryFlag: '--remove', steps: ['phase_name'], project: 'required', command: 'phase --remove' },
+  'edit-phase': { positionals: [PHASE], flags: { '--force': FORCE }, entryFlag: '--edit', steps: {}, project: 'required', command: 'phase --edit' },
+  'remove-phase': { positionals: [PHASE], flags: {}, entryFlag: '--remove', steps: { phase_name: null }, project: 'required', command: 'phase --remove' },
   'mvp-phase': {
     positionals: [PHASE],
-    flags: { '--force': FORCE, '--text': { key: 'text', type: 'boolean', default: false, onResume: 'keep' } },
-    steps: ['user_story'],
+    flags: { '--force': FORCE, '--text': SWITCH('text') },
+    steps: { user_story: null },
     project: 'required',
     command: 'mvp-phase',
   },
+  quick: {
+    positionals: [TASK],
+    subcommands: { resume: { key: 'resume', usage: '<slug>', pattern: /^[a-z0-9][a-z0-9-]{0,59}$/ } },
+    flags: {
+      '--discuss': SWITCH('discuss'),
+      '--research': SWITCH('research'),
+      '--validate': SWITCH('validate'),
+      '--full': { ...SWITCH('full'), implies: ['--discuss', '--research', '--validate'] },
+      '--text': SWITCH('text'),
+    },
+    steps: { task_text: null, task_dir_name: PHASE_RE },
+    project: 'required',
+    command: 'quick',
+  },
+  'quick-batch': {
+    positionals: [{ key: 'tasks', type: 'lines', usage: '<task list>', optional: true }],
+    flags: {
+      '--file': { key: 'file', type: 'value', onResume: 'keep' },
+      '--jobs': { key: 'jobs', type: 'value', onResume: 'keep', values: /^(auto|[1-9][0-9]*)$/ },
+      '--validate': SWITCH('validate'),
+      '--research': SWITCH('research'),
+      '--resume': { key: 'resume', type: 'value', onResume: 'keep', conflicts: ['--file'] },
+    },
+    refused: {
+      '--discuss': () => `quick-batch does not support --discuss in v1 — use ${runtimeCommand(null, 'quick --discuss')} per item instead`,
+      '--full': () => 'quick-batch does not support --full in v1',
+    },
+    flagsAt: 'edges',
+    steps: { batch_id: PHASE_RE },
+    project: 'required',
+    command: 'quick-batch',
+  },
+  fast: { positionals: [TASK], flags: {}, steps: { task_text: null }, project: 'optional', command: 'fast' },
 });
 
 const MAX_TEXT_BYTES = 64 * 1024;
 const MAX_RECORD_BYTES = 1024 * 1024;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-const PHASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ID_RE = new RegExp(`^(${Object.keys(GRAMMARS).join('|')})-[0-9a-f]{16}$`);
 /** Step values that may start with "-": a shipped block writes them only inside a longer argument. */
 const DASH_VALUES: ReadonlySet<string> = new Set(['phase_name']);
 
-type Values = Record<string, string | boolean>;
+/** `null`: the call did not give the value. */
+type Values = Record<string, string | boolean | null>;
 
 interface RunRecord {
   schema: 1;
@@ -124,13 +190,19 @@ const unknownWorkflow = (workflow: string): Result<never> => fail(
 );
 
 function usageOf(workflow: string, grammar: Grammar): string {
+  const subcommands = Object.entries(grammar.subcommands ?? {}).map(([word, sub]) => `[${word} ${sub.usage}]`);
+  const positionals = grammar.positionals.map((p) => (p.optional ? `[${p.usage}]` : p.usage));
   const flags = Object.keys(grammar.flags).map((f) => `[${f}]`);
-  return `Usage: ${workflow} ${[...grammar.positionals.map((p) => p.usage), ...flags, '[--ws <name>]', '[--run <id>]'].join(' ')}`;
+  return `Usage: ${workflow} ${[...subcommands, ...positionals, ...flags, '[--ws <name>]', '[--run <id>]'].join(' ')}`;
 }
+
+const permits = (values: readonly string[] | RegExp, value: string): boolean =>
+  (values instanceof RegExp ? values.test(value) : values.includes(value));
 
 // ─── The argument text ───────────────────────────────────────────────────────
 
-interface Token { raw: string; plain: string }
+/** `at`: where `raw` starts in the tokenized text. */
+interface Token { raw: string; plain: string; at: number }
 
 const isQuote = (c: string): boolean => c === '"' || c === "'";
 
@@ -159,20 +231,50 @@ function tokenize(text: string): Token[] {
       i = end === -1 ? i + 1 : end + 1;
     }
     const raw = text.slice(start, i);
-    tokens.push({ raw, plain: unquote(raw) });
+    tokens.push({ raw, plain: unquote(raw), at: start });
   }
   return tokens;
 }
 
+/** The text without the space around it, and without one pair of quotes around the whole of it. */
+function unenclose(text: string): string {
+  const trimmed = text.trim();
+  const first = trimmed[0] ?? '';
+  const enclosed = trimmed.length >= 2 && isQuote(first) && trimmed.indexOf(first, 1) === trimmed.length - 1;
+  return enclosed ? trimmed.slice(1, -1).trim() : trimmed;
+}
+
 /** Line breaks and tabs count as spaces; one pair of quotes around the whole text is removed. */
-function normalizeText(text: string): string {
-  const flat = text.replace(/[\t\r\n]/g, ' ').trim();
-  const first = flat[0] ?? '';
-  const enclosed = flat.length >= 2 && isQuote(first) && flat.indexOf(first, 1) === flat.length - 1;
-  return enclosed ? flat.slice(1, -1).trim() : flat;
+const normalizeText = (text: string): string => unenclose(text.replace(/[\t\r\n]/g, ' '));
+
+/** The tokens of a text that keeps its lines: no token and no quoted span crosses a line. */
+function tokenizeLines(text: string): Token[] {
+  return [...text.matchAll(/[^\r\n]+/g)].flatMap((line) =>
+    tokenize(line[0].replace(/\t/g, ' ')).map((token) => ({ ...token, at: line.index + token.at })));
 }
 
 interface Parsed { values: Values; ws: string | null; run: string | null }
+
+/** A token that is a flag. `flag` is null for a refused one. `length` counts the flag and its value. */
+interface FlagAt { name: string; flag: Flag | null; eq: number; length: number }
+
+function flagAt(tokens: Token[], i: number, grammar: Grammar): FlagAt | null {
+  const token = tokens[i];
+  const eq = token.plain.startsWith('--') ? token.plain.indexOf('=') : -1;
+  const name = eq === -1 ? token.plain : token.plain.slice(0, eq);
+  if (grammar.refused !== undefined && Object.hasOwn(grammar.refused, name)) return { name, flag: null, eq, length: 1 };
+  const flag = Object.hasOwn(COMMON_FLAGS, name)
+    ? COMMON_FLAGS[name]
+    : Object.hasOwn(grammar.flags, name) ? grammar.flags[name] : undefined;
+  if (flag === undefined) return null;
+  // Beside free text, "--run" is the flag only before a run id; a description may say it.
+  if (flag.key === 'run' && grammar.positionals.some((p) => p.type !== 'phase')) {
+    const id = eq === -1 ? tokens[i + 1]?.plain : unquote(token.plain.slice(eq + 1));
+    if (id === undefined || !ID_RE.test(id)) return null;
+  }
+  const takesNext = flag.type === 'value' && eq === -1 && i + 1 < tokens.length && !tokens[i + 1].plain.startsWith('--');
+  return { name, flag, eq, length: takesNext ? 2 : 1 };
+}
 
 /** Takes the declared flags out of the tokens; what is left are the words. */
 function readFlags(tokens: Token[], grammar: Grammar): Result<{ given: Values; words: Token[] }> {
@@ -181,26 +283,17 @@ function readFlags(tokens: Token[], grammar: Grammar): Result<{ given: Values; w
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (i === 0 && token.raw === '--') return good({ given, words: tokens.slice(1) });
-    const eq = token.plain.startsWith('--') ? token.plain.indexOf('=') : -1;
-    const name = eq === -1 ? token.plain : token.plain.slice(0, eq);
-    const flag = Object.hasOwn(COMMON_FLAGS, name)
-      ? COMMON_FLAGS[name]
-      : Object.hasOwn(grammar.flags, name) ? grammar.flags[name] : undefined;
-    if (flag === undefined) { words.push(token); continue; }
-    // Beside free text, "--run" is the flag only before a run id; a description may say it.
-    if (flag.key === 'run' && grammar.positionals.some((p) => p.type === 'text')) {
-      const id = eq === -1 ? tokens[i + 1]?.plain : unquote(token.plain.slice(eq + 1));
-      if (id === undefined || !ID_RE.test(id)) { words.push(token); continue; }
-    }
+    const found = flagAt(tokens, i, grammar);
+    if (found === null) { words.push(token); continue; }
+    const { name, flag, eq } = found;
+    if (flag === null) return fail(ERROR_REASON.INVALID_ARGUMENT, grammar.refused![name]());
     if (flag.type === 'boolean') {
       if (eq !== -1) return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} takes no value`);
       given[flag.key] = true;
       continue;
     }
     let value = eq === -1 ? undefined : unquote(token.plain.slice(eq + 1));
-    if (value === undefined && i + 1 < tokens.length && !(tokens[i + 1]).plain.startsWith('--')) {
-      value = (tokens[++i]).plain;
-    }
+    if (found.length === 2) value = tokens[++i].plain;
     if (!value) return fail(ERROR_REASON.FLAG_NEEDS_VALUE, `${name} needs a value`);
     if (Object.hasOwn(given, flag.key)) return fail(ERROR_REASON.FLAG_CONFLICT, `${name} is given more than one time`);
     given[flag.key] = value;
@@ -208,8 +301,84 @@ function readFlags(tokens: Token[], grammar: Grammar): Result<{ given: Values; w
   return good({ given, words });
 }
 
-function textValue(name: string, value: string): Result<string> {
-  if (value.startsWith('-') && !DASH_VALUES.has(name)) {
+interface Split {
+  given: Values;
+  /** The words of a text that is one line. */
+  words: Token[];
+  /** The text of a `flagsAt: 'edges'` grammar, with its lines. */
+  lines: string;
+  /** The text stands after "--": no word of it is a flag or a subcommand. */
+  literal: boolean;
+  total: number;
+}
+
+function splitWords(text: string, grammar: Grammar): Result<Split> {
+  const tokens = tokenize(normalizeText(text));
+  const total = tokens.length;
+  if (grammar.entryFlag !== undefined && tokens[0]?.plain === grammar.entryFlag) tokens.shift();
+  const flags = readFlags(tokens, grammar);
+  return flags.ok ? good({ ...flags.value, lines: '', literal: tokens[0]?.raw === '--', total }) : flags;
+}
+
+/** `flagsAt: 'edges'`: flags count before the text and at its end. The text between keeps its lines. */
+function splitEdges(text: string, grammar: Grammar): Result<Split> {
+  const body = unenclose(text);
+  const tokens = tokenizeLines(body);
+  let start = 0;
+  let literal = false;
+  while (start < tokens.length) {
+    if (tokens[start].raw === '--') { literal = true; start++; break; }
+    const found = flagAt(tokens, start, grammar);
+    if (found === null) break;
+    start += found.length;
+  }
+  const lead = tokens.slice(0, literal ? start - 1 : start);
+  // The longest end of the tokens that is flags and their values only.
+  let end = tokens.length;
+  if (!literal) {
+    const onlyFlags = new Set([tokens.length]);
+    for (let i = tokens.length - 1; i >= start; i--) {
+      const found = flagAt(tokens, i, grammar);
+      if (found !== null && onlyFlags.has(i + found.length)) {
+        onlyFlags.add(i);
+        end = i;
+      }
+    }
+  }
+  const flags = readFlags([...lead, ...tokens.slice(end)], grammar);
+  if (!flags.ok) return flags;
+  const lines = start < end ? body.slice(tokens[start].at, tokens[end - 1].at + tokens[end - 1].raw.length) : '';
+  return good({ given: flags.value.given, words: [], lines, literal, total: tokens.length });
+}
+
+/** The values of the grammar flags that a call gives, checked, with the flags that they imply. */
+function flagValues(grammar: Grammar, given: Values): Result<Values> {
+  const values: Values = {};
+  for (const [name, flag] of Object.entries(grammar.flags)) {
+    if (!Object.hasOwn(given, flag.key)) continue;
+    const value = given[flag.key];
+    const other = flag.conflicts?.find((f) => Object.hasOwn(given, grammar.flags[f].key));
+    if (other !== undefined) return fail(ERROR_REASON.FLAG_CONFLICT, `${name} and ${other} cannot be given together`);
+    if (typeof value === 'string') {
+      const checked = textValue(name, value);
+      if (!checked.ok) return checked;
+      if (flag.values !== undefined && !permits(flag.values, value)) {
+        return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} does not take "${value.slice(0, 80)}"`);
+      }
+    }
+    values[flag.key] = value;
+  }
+  for (const flag of Object.values(grammar.flags)) {
+    if (flag.implies === undefined) continue;
+    const implied = flag.implies.map((name) => grammar.flags[name].key);
+    if (values[flag.key] !== true && !implied.every((key) => values[key] === true)) continue;
+    for (const key of [flag.key, ...implied]) values[key] = true;
+  }
+  return good(values);
+}
+
+function textValue(name: string, value: string, dash = DASH_VALUES.has(name)): Result<string> {
+  if (value.startsWith('-') && !dash) {
     return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} cannot start with "-": "${value.slice(0, 80)}"`);
   }
   if (Buffer.byteLength(value) > MAX_TEXT_BYTES) {
@@ -228,34 +397,53 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
   if (Buffer.byteLength(text) > MAX_TEXT_BYTES) {
     return fail(ERROR_REASON.INVALID_ARGUMENT, `the arguments are longer than ${MAX_TEXT_BYTES} bytes`);
   }
-  const tokens = tokenize(normalizeText(text));
-  const total = tokens.length;
-  if (grammar.entryFlag !== undefined && tokens[0]?.plain === grammar.entryFlag) tokens.shift();
-  const flags = readFlags(tokens, grammar);
-  if (!flags.ok) return flags;
-  const { given, words } = flags.value;
+  const split = grammar.flagsAt === 'edges' ? splitEdges(text, grammar) : splitWords(text, grammar);
+  if (!split.ok) return split;
+  const { given, words, lines, literal, total } = split.value;
 
   const run = typeof given['run'] === 'string' ? given['run'] : null;
   const ws = typeof given['ws'] === 'string' ? given['ws'] : null;
   if (ws !== null && !validateActiveWorkstreamName(ws).ok) {
     return fail(ERROR_REASON.INVALID_ARGUMENT, `invalid workstream name: "${ws}"`);
   }
-  const values: Values = {};
-  for (const flag of Object.values(grammar.flags)) {
-    if (Object.hasOwn(given, flag.key)) values[flag.key] = given[flag.key];
-  }
+  const flags = flagValues(grammar, given);
+  if (!flags.ok) return flags;
+  const values = flags.value;
 
-  const unknownFlag = (word: Token): Result<never> => fail(
+  const unknownFlag = (word: string): Result<never> => fail(
     ERROR_REASON.UNKNOWN_FLAG,
-    `unknown flag ${word.plain}. ${usageOf(workflow, grammar)}`,
+    `unknown flag ${word}. ${usageOf(workflow, grammar)}`,
   );
   let at = 0;
-  for (const positional of grammar.positionals) {
-    if (positional.type === 'phase') {
+  let positionals = grammar.positionals;
+  const first = literal ? undefined : words[0]?.plain;
+  if (first !== undefined && grammar.subcommands !== undefined && Object.hasOwn(grammar.subcommands, first)) {
+    const sub = grammar.subcommands[first];
+    const word = words[1]?.plain;
+    if (word === undefined) {
+      return fail(ERROR_REASON.MISSING_ARGUMENT, `${sub.usage} is missing. ${usageOf(workflow, grammar)}`);
+    }
+    if (!sub.pattern.test(word)) {
+      return fail(ERROR_REASON.INVALID_ARGUMENT, `not a ${sub.usage}: "${word.slice(0, 80)}". ${usageOf(workflow, grammar)}`);
+    }
+    values[sub.key] = word;
+    at = 2;
+    positionals = [];
+  }
+  for (const positional of positionals) {
+    if (positional.type === 'lines') {
+      if (!literal && lines.startsWith('--')) return unknownFlag(lines.split(/\s/, 1)[0]);
+      if (lines !== '') {
+        const checked = textValue(positional.usage, lines, true);
+        if (!checked.ok) return checked;
+        values[positional.key] = checked.value;
+        continue;
+      }
+    } else if (positional.type === 'phase') {
       if (words[at]?.plain.toLowerCase() === 'phase') at++;
       const word = words[at];
       if (word !== undefined) {
-        if (word.plain.startsWith('--')) return unknownFlag(word);
+        if (word.plain.startsWith('--')) return unknownFlag(word.plain);
         if (!PHASE_RE.test(word.plain)) {
           return fail(ERROR_REASON.INVALID_ARGUMENT, `not a phase: "${word.plain}". ${usageOf(workflow, grammar)}`);
         }
@@ -276,13 +464,13 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
         continue;
       }
     }
-    if (run === null) {
+    if (run === null && !positional.optional) {
       return fail(ERROR_REASON.MISSING_ARGUMENT, `${positional.usage} is missing. ${usageOf(workflow, grammar)}`);
     }
   }
   const extra = words[at];
   if (extra !== undefined) {
-    if (extra.plain.startsWith('--')) return unknownFlag(extra);
+    if (extra.plain.startsWith('--')) return unknownFlag(extra.plain);
     return fail(ERROR_REASON.UNEXPECTED_ARGUMENT, `unexpected argument "${extra.plain}". ${usageOf(workflow, grammar)}`);
   }
   return good({ values, ws, run });
@@ -363,22 +551,38 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
   if (!isPlainObject(raw) || raw['schema'] !== 1) return 'its schema is not known';
   const workflow = raw['workflow'];
   const grammar = typeof workflow === 'string' ? grammarOf(workflow) : null;
-  if (grammar === null || raw['run'] !== id || !id.startsWith(`${String(workflow)}-`)) return 'it names another run';
+  // The whole workflow part of the id: an id of quick-batch also starts with "quick-".
+  if (grammar === null || raw['run'] !== id || id.slice(0, id.lastIndexOf('-')) !== workflow) return 'it names another run';
   if (raw['workstream'] !== ws) return 'it names another workstream';
   const { values, steps } = raw;
   if (!isPlainObject(values) || !isPlainObject(steps)) return 'it holds no values';
   const flags = Object.values(grammar.flags);
-  const keys = new Set([...grammar.positionals.map((p) => p.key), ...flags.map((f) => f.key)]);
+  const subcommands = Object.values(grammar.subcommands ?? {});
+  const keys = new Set([...grammar.positionals, ...flags, ...subcommands].map((entry) => entry.key));
   if (Object.keys(values).some((key) => !keys.has(key))) return 'it holds a value that the workflow does not take';
+  const oneLine = (value: unknown): value is string => isText(value) && !/[\t\r\n]/.test(value as string);
   for (const positional of grammar.positionals) {
     const value = values[positional.key];
-    const fits = isText(value) && (positional.type === 'phase' ? PHASE_RE.test(value as string) : !/[\t\r\n]/.test(value as string));
+    if (value === null && positional.optional) continue;
+    const fits = positional.type === 'lines'
+      ? typeof value === 'string' && value !== '' && textValue(positional.key, value, true).ok
+      : oneLine(value) && (positional.type !== 'phase' || PHASE_RE.test(value));
     if (!fits) return `its value "${positional.key}" is not valid`;
   }
   for (const flag of flags) {
-    if (typeof values[flag.key] !== (flag.type === 'boolean' ? 'boolean' : 'string')) return `its value "${flag.key}" is not valid`;
+    const value = values[flag.key];
+    const fits = flag.type === 'boolean'
+      ? typeof value === 'boolean'
+      : value === null || (oneLine(value) && (flag.values === undefined || permits(flag.values, value)));
+    if (!fits) return `its value "${flag.key}" is not valid`;
   }
-  if (Object.entries(steps).some(([key, value]) => !grammar.steps.includes(key) || !isText(value, key))) return 'a step value is not valid';
+  for (const sub of subcommands) {
+    const value = values[sub.key];
+    if (value !== null && !(typeof value === 'string' && sub.pattern.test(value))) return `its value "${sub.key}" is not valid`;
+  }
+  const stepFits = ([key, value]: [string, unknown]): boolean =>
+    Object.hasOwn(grammar.steps, key) && isText(value, key) && (grammar.steps[key]?.test(value as string) ?? true);
+  if (!Object.entries(steps).every(stepFits)) return 'a step value is not valid';
   const folder = raw['phase_folder'];
   if (folder !== null && !(typeof folder === 'string' && folder !== '' && folder !== '.' && folder !== '..' && !/[/\\]/.test(folder))) {
     return 'its phase folder is not a folder name';
@@ -517,17 +721,27 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
 /** The words of the resume command. A value that they cannot carry is left out: the run keeps it. */
 function resumeArguments(record: RunRecord): string {
   const grammar = grammarOf(record.workflow) as Grammar;
-  const flags = Object.entries(grammar.flags)
-    .filter(([, flag]) => flag.onResume === 'keep' && record.values[flag.key] === true)
-    .map(([name]) => name);
-  const positionals = grammar.positionals.map((p) => String(record.values[p.key]));
+  const flags = Object.entries(grammar.flags).flatMap(([name, flag]) => {
+    const value = record.values[flag.key];
+    if (flag.onResume !== 'keep') return [];
+    if (typeof value === 'string') return [name, value.includes(' ') ? `"${value}"` : value];
+    return value === true ? [name] : [];
+  });
+  const subcommand = Object.entries(grammar.subcommands ?? {}).flatMap(([word, sub]) => {
+    const value = record.values[sub.key];
+    return typeof value === 'string' ? [word, value] : [];
+  });
+  const positionals = grammar.positionals.map((p) => record.values[p.key]).filter((v): v is string => typeof v === 'string');
   const ws = record.workstream === null ? [] : ['--ws', record.workstream];
-  const words = [...positionals, ...flags, ...ws, '--run', record.run].join(' ');
+  const words = [...subcommand, ...positionals, ...flags, ...ws, '--run', record.run].join(' ');
   const again = parseArguments(record.workflow, words);
-  const carried = again.ok
+  // A command is one line, and it must give back exactly the values of the record.
+  const carried = !/[\t\r\n]/.test(words)
+    && again.ok
     && again.value.ws === record.workstream
     && again.value.run === record.run
-    && Object.keys(record.values).every((key) => again.value.values[key] === record.values[key] || record.values[key] === false);
+    && Object.entries(record.values).every(([key, value]) => again.value.values[key] === value
+      || (again.value.values[key] === undefined && (value === false || value === null)));
   return carried ? words : [...ws, '--run', record.run].join(' ');
 }
 
@@ -564,7 +778,11 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
  */
 function valueOf(ctx: ProjectContext, loaded: LoadedRun, key: string): Result<string | boolean> {
   const { record } = loaded;
-  if (Object.hasOwn(record.values, key)) return good(record.values[key]);
+  if (Object.hasOwn(record.values, key)) {
+    const value = record.values[key];
+    // Refused, so that no call gets an empty argument in its place.
+    return value === null ? fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} was given no "${key}"`) : good(value);
+  }
   if (Object.hasOwn(record.steps, key)) return good(record.steps[key]);
   if (Object.hasOwn(DERIVED, key)) return good((DERIVED[key])(ctx, record));
   if (key !== 'phase_dir') return fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} has no value "${key}"`);
@@ -635,6 +853,9 @@ interface Started {
   notices: string[];
 }
 
+/** The stored value of a flag that the call does not give. */
+const unset = (flag: Flag): boolean | null => (flag.type === 'value' ? null : flag.default ?? false);
+
 /** Why the given arguments are not those of the run, or null. */
 function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws: string | null, code: string | null): string | null {
   if (record.workflow !== workflow) return `it is a run of ${record.workflow}`;
@@ -644,7 +865,7 @@ function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws:
     const positional = grammar.positionals.find((p) => p.key === key);
     const stored = record.values[key];
     const same = positional?.type === 'phase' ? samePhaseReference(String(value), String(stored), code) : value === stored;
-    const kept = positional !== undefined || Object.values(grammar.flags).some((f) => f.key === key && f.onResume === 'keep');
+    const kept = !Object.values(grammar.flags).some((f) => f.key === key && f.onResume === 'drop');
     if (kept && !same) return `"${key}" differs`;
   }
   return null;
@@ -660,7 +881,7 @@ function continueRun(ctx: ProjectContext, loaded: LoadedRun, input: StartInput, 
   const touched = updateRecord(loaded, (current) => {
     const values = { ...current.values };
     for (const flag of Object.values(grammar.flags)) {
-      if (flag.onResume === 'drop') values[flag.key] = parsed.values[flag.key] ?? flag.default ?? false;
+      if (flag.onResume === 'drop') values[flag.key] = parsed.values[flag.key] ?? unset(flag);
     }
     return good({ ...current, values, changed: new Date(clock.now()).toISOString() });
   });
@@ -680,10 +901,12 @@ function isDirectory(dir: string): boolean {
   }
 }
 
-/** The folder that a new run of this context writes to. */
-function newRunFolder(ctx: ProjectContext, grammar: Grammar, ws: string | null): Result<RunsFolder> {
+/** The folder that a new run of this context writes to. `named` is the workstream that the call itself names. */
+function newRunFolder(ctx: ProjectContext, grammar: Grammar, ws: string | null, named: string | null): Result<RunsFolder> {
   if (!isDirectory(planningRoot(ctx))) {
-    if (grammar.project === 'optional') return good(homeRunsFolder());
+    if (grammar.project === 'optional') {
+      return named === null ? good(homeRunsFolder()) : fail(ERROR_REASON.INVALID_ARGUMENT, `no workstream "${named}"`);
+    }
     return fail(ERROR_REASON.USAGE, `no .planning folder here. Run ${runtimeCommand(ctx.projectRoot, 'new-project')} first.`);
   }
   let planning: string;
@@ -720,18 +943,19 @@ function writeIgnoreFile(dir: string): Result<true> {
 function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock: Clock): Result<Started> {
   const grammar = grammarOf(input.workflow) as Grammar;
   const ws = parsed.ws ?? input.ws ?? input.activeWs ?? null;
-  const target = newRunFolder(ctx, grammar, ws);
+  const target = newRunFolder(ctx, grammar, ws, parsed.ws ?? input.ws ?? null);
   if (!target.ok) return target;
   const folder = target.value;
 
   const values: Values = {};
-  for (const flag of Object.values(grammar.flags)) values[flag.key] = parsed.values[flag.key] ?? flag.default ?? false;
+  for (const flag of Object.values(grammar.flags)) values[flag.key] = parsed.values[flag.key] ?? unset(flag);
+  for (const sub of Object.values(grammar.subcommands ?? {})) values[sub.key] = parsed.values[sub.key] ?? null;
   for (const positional of grammar.positionals) {
     const value = parsed.values[positional.key];
-    if (value === undefined) {
+    if (value === undefined && !positional.optional) {
       return fail(ERROR_REASON.MISSING_ARGUMENT, `${positional.usage} is missing. ${usageOf(input.workflow, grammar)}`);
     }
-    values[positional.key] = value;
+    values[positional.key] = value ?? null;
   }
 
   const now = clock.now();
@@ -821,13 +1045,17 @@ function setRunValue(
   const loaded = readRun(ctx, id);
   if (!loaded.ok) return loaded;
   const { record } = loaded.value;
-  if (!(grammarOf(record.workflow) as Grammar).steps.includes(key)) {
+  const { steps } = grammarOf(record.workflow) as Grammar;
+  if (!Object.hasOwn(steps, key)) {
     return fail(ERROR_REASON.UNKNOWN_RUN_KEY, `a run of ${record.workflow} stores no value "${key}"`);
   }
   const trimmed = value.trim();
   if (trimmed === '') return fail(ERROR_REASON.MISSING_ARGUMENT, `the value of "${key}" is empty`);
   const checked = textValue(key, trimmed);
   if (!checked.ok) return checked;
+  if (steps[key]?.test(trimmed) === false) {
+    return fail(ERROR_REASON.INVALID_ARGUMENT, `${key} does not take "${trimmed.slice(0, 80)}"`);
+  }
   const written = updateRecord(loaded.value, (current) => good({
     ...current,
     steps: { ...current.steps, [key]: trimmed },
