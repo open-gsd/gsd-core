@@ -248,6 +248,8 @@ describe('#7878: the summaries of review.accept and review.fix-finish', () => {
     assert.ok(restored.includes('code-review 2 --fix'), restored);
     assert.equal(h.read(earlier.root, earlier.paths.fix), report());
     assert.equal(h.exists(earlier.root, `${earlier.phase}/02-REVIEW-FIX.previous.md`), false);
+    // #7304: the report that was put back belongs to the earlier run, so no commit touches it.
+    assert.equal(h.git(earlier.root, 'log', '--format=%s', '--', earlier.paths.fix).trim(), '');
 
     const saved = fixture(t, { text: '2 --fix' });
     h.write(saved.root, saved.paths.review, review('issues_found'));

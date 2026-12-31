@@ -312,6 +312,77 @@ describe('#7878: review.fix-loop', () => {
   });
 });
 
+// #7304: each pass leaves its own report, and an earlier run's report is not taken for the current one.
+describe('#7878: the report files of a whole --auto run', () => {
+  const marked = (marker) => `${fixReport(2)}${marker}\n`;
+  const reportFiles = (f) => fs.readdirSync(path.join(f.root, f.phase)).filter((n) => n.startsWith('02-REVIEW-FIX')).sort();
+  const dirty = (f) => h.git(f.root, 'status', '--porcelain').split('\n')
+    .filter((line) => line && !line.includes('DISPOSITION') && !line.includes('.planning/runs/'));
+  const started = (t) => {
+    const f = fixture(t, { config: { commit_docs: true } });
+    h.write(f.root, f.paths.fix, marked('earlier run'));
+    h.commit(f.root, 'docs(02): add code review fix report');
+    f.fixStart();
+    return f;
+  };
+  const toThirdPass = (f) => {
+    for (const marker of ['pass 1', 'pass 2']) {
+      h.write(f.root, f.paths.fix, marked(marker));
+      f.loop(marker === 'pass 1' ? undefined : 'fix');
+      f.reviewer();
+      f.loop('review');
+    }
+  };
+  const finish = (f) => h.verb(f.root, 'review.fix-finish', f.run);
+
+  test('three passes keep the replaced reports as backups and leave a clean tree (row 26)', (t) => {
+    const f = started(t);
+    toThirdPass(f);
+    h.write(f.root, f.paths.fix, marked('pass 3'));
+    assert.equal(f.loop('fix').action, 'done');
+    finish(f);
+    assert.deepEqual(reportFiles(f), ['02-REVIEW-FIX.iter2.md', '02-REVIEW-FIX.iter3.md', '02-REVIEW-FIX.md']);
+    for (const [name, marker] of [['02-REVIEW-FIX.iter2.md', 'pass 1'], ['02-REVIEW-FIX.iter3.md', 'pass 2'], ['02-REVIEW-FIX.md', 'pass 3']]) {
+      assert.equal(h.read(f.root, `${f.phase}/${name}`), marked(marker), name);
+    }
+    assert.deepEqual(dirty(f), []);
+  });
+
+  test('a third pass without a report does not point at REVIEW-FIX.md (row 28)', (t) => {
+    const f = started(t);
+    toThirdPass(f);
+    const answer = f.loop('fix');
+    assert.equal(answer.action, 'done');
+    assert.ok(answer.message.includes('Iteration 3 fixer failed to produce fix report'), answer.message);
+    assert.ok(answer.message.includes('Reached maximum iterations'), answer.message);
+    assert.ok(!answer.message.includes('documented in REVIEW-FIX.md'), answer.message);
+  });
+
+  test('a converged loop keeps its last report and no other file (row 27)', (t) => {
+    const f = started(t);
+    h.write(f.root, f.paths.fix, marked('pass 1'));
+    f.loop();
+    f.reviewer('clean');
+    assert.equal(f.loop('review').action, 'done');
+    finish(f);
+    assert.deepEqual(reportFiles(f), ['02-REVIEW-FIX.md']);
+    assert.equal(h.read(f.root, f.paths.fix), marked('pass 1'));
+    assert.deepEqual(dirty(f), []);
+  });
+
+  test('nothing in scope at the second pass stops the loop (row 19)', (t) => {
+    const f = started(t);
+    h.write(f.root, f.paths.fix, marked('pass 1'));
+    f.loop();
+    f.reviewer();
+    f.loop('review');
+    h.write(f.root, f.paths.fix, fixReport(0));
+    const answer = f.loop('fix');
+    assert.equal(answer.action, 'done');
+    assert.ok(answer.message.includes('No findings in fix scope'), answer.message);
+  });
+});
+
 describe('#7878: review.fix-start', () => {
   const refused = (f) => {
     const result = h.cli(f.root, ['query', 'review.fix-start', '--run', f.run]);
