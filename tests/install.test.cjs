@@ -7461,7 +7461,7 @@ const INSTALL = path.join(__dirname, '..', 'bin', 'install.js');
 
 // The shipped, unstamped read of workflow.use_worktrees, with the workstream it forwards (#6053).
 const UNSTAMPED_WORKTREES_READ =
-  'config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true"';
+  'config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit';
 
 /**
  * Run a real install into a temp config dir and return the emitted
@@ -7653,8 +7653,8 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
         `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
         // The emitted blocks guard it: this run names no workstream.
         "GSD_WS=''",
-        'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")',
-        'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw 2>/dev/null || echo "cursor")',
+        'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit',
+        'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw) || exit',
         resolveBlock,
         flagBlock,
         'printf "ISOLATION=%s\\nHARNESS_FLAG=%s\\n" "$ISOLATION" "$HARNESS_FLAG"',

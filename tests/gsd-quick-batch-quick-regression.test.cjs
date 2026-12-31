@@ -389,7 +389,7 @@ const QUICK_FAILED_CALL_7876_LINES = new Map([
     '+_QUICK_PRE_ORCH_REASON=$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason) || exit',
     '+if [ "$_QUICK_PRE_ORCH_REASON" != "baseref-head" ]; then',
     `-${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null 2>&1 || true`,
-    `+${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || exit`,
+    `+${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2`,
     '-SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")',
     '+SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
   ])],

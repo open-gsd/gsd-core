@@ -2442,7 +2442,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, TOOLS_PATH } = require('./helpers.cjs');
 
 const EXECUTE_PHASE_PATH = path.join(
   __dirname,
@@ -2566,7 +2566,9 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   // and steers the step into its dirty-tree fallback path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2916-step-'));
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  // `gsd_run` is bound to the real CLI. Forward slashes: bash eats the backslashes of a Windows path.
+  const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\n${gsdRun}\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),

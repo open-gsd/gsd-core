@@ -388,7 +388,7 @@ process.stdout.write(JSON.stringify({
       'Run `gsd_run query config-get workflow.use_worktrees`.',
       read('runtime --raw --default claude'),
       read('workflow.use_worktrees --raw --default true --ws a'),
-      // A continued line in the recognized form.
+      // A continued line: the installer matches one line, so it does not rewrite this one.
       'X=$(gsd_run query config-get \\',
       '  runtime --default claude --raw) || exit',
       read('"runtime" --default claude --raw'),
@@ -409,7 +409,7 @@ process.stdout.write(JSON.stringify({
     assert.equal(result.exitCode, 1, result.stderr);
     for (const scope of ['global', 'local']) {
       const lines = [...result.stderr.matchAll(new RegExp(`^claude/${scope} .*/x\\.md:(\\d+): unrecognized_setting_read`, 'gm'))];
-      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '9', '10', '11', '12', '13', '14', '16'], result.stderr);
+      assert.deepEqual(lines.map((m) => m[1]), ['5', '6', '7', '9', '10', '11', '12', '13', '14', '16'], result.stderr);
     }
   });
 
