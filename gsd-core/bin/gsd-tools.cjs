@@ -2185,7 +2185,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const { activeHooks } = resolveActiveHooksForPoint(ctx, point);
           trait = activeHooks.some((h) => h && h.capId === capId && h.supportsReviewerLanes === true);
         } catch (e) {
-          process.stderr.write(`Warning: reviewer-lane trait resolution failed for --cap-id ${capId} --point ${point}: ${e && e.message ? e.message : String(e)} — treating as not enabled.\n`);
+          process.stderr.write(`Warning: reviewer-lane trait resolution failed for --cap-id ${capId} --point ${point}: ${printableArg(e && e.message ? e.message : String(e))} — treating as not enabled.\n`);
           trait = false;
         }
       } else if (capId || point) {
@@ -2773,7 +2773,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       process.stderr.write(`warning: dispatch-isolation phase ${phaseArg}: executor_types capped at 64 names or did not fit the record; names left out: ${dropped.join(', ')} (#6213)\n`);
     };
     const warnUnrecorded = (error) => {
-      process.stderr.write(`warning: dispatch-isolation: the decision was not recorded${error ? ` (${error})` : ''}; an older record can stay in force\n`);
+      // The text of a file system error holds paths: show control characters escaped, on one line.
+      process.stderr.write(`warning: dispatch-isolation: the decision was not recorded${error ? ` (${printableArg(String(error))})` : ''}; an older record can stay in force\n`);
     };
     if (heldDegrade !== null) {
       const identity = writeExecutorIdentityRecord(cwd, {
@@ -2843,6 +2844,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
         // #7876: a failed write keeps the exit status and stdout, so stderr is where it shows.
         if (written.recorded === false) warnUnrecorded(written.error);
+        if (written.keyedFailed) process.stderr.write('warning: dispatch-isolation: the record for this phase or plan was not saved\n');
       } catch (err) {
         // writeDispatchIsolationSentinel already swallows its own errors into
         // a { recorded: false } result; this catch is defense in depth only.
@@ -3763,6 +3765,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         recorded: true,
         path: '.gsd/dispatch-isolation-sentinel.json',
         ...(droppedExecutorTypes.length > 0 ? { droppedExecutorTypes } : {}),
+        // #7876: present only after a failed keyed write, so a healthy answer is unchanged.
+        ...(keyed === 'failed' ? { keyedFailed: true } : {}),
       };
     } catch (err) {
       return { recorded: false, path: '.gsd/dispatch-isolation-sentinel.json', error: err && err.message };
