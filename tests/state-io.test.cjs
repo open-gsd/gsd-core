@@ -286,6 +286,20 @@ test('filesystem stateIO: a lock error names no absolute path when the linked ro
   assert.equal(fs.realpathSync(root), after, 'precondition: the root was retargeted');
 });
 
+test('filesystem stateIO: a volume where the native real path fails still reads and writes (#7948)', (t) => {
+  const dir = createTempDir('state-io-7948-');
+  t.after(() => cleanup(dir));
+  // As on a volume with no final path name.
+  t.mock.method(fs.realpathSync, 'native', () => {
+    throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
+  });
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  for (const name of ['NOTES.md', 'STATE.md']) {
+    io.write(path.join(dir, name), '# x\n');
+    assert.equal(io.read(path.join(dir, name)), '# x\n', name);
+  }
+});
+
 test('filesystem stateIO: every other destination is written byte-for-byte with no lock (ADR-1239 today\'s behavior)', (t) => {
   const dir = createTempDir('state-io-bytes-');
   t.after(() => cleanup(dir));

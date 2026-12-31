@@ -1624,3 +1624,67 @@ test('a workstream config that MCP creates keeps the root commands in effect (#7
     assert.strictEqual(read.content[0].text.trim(), './review.sh', argv.join(' '));
   }
 });
+
+/** Whether two paths name one folder, as the disk tells it. */
+function isOneFolder(a, b) {
+  try {
+    const [first, second] = [a, b].map((dir) => fs.statSync(dir, { bigint: true }));
+    return first.dev === second.dev && first.ino === second.ino;
+  } catch {
+    return false;
+  }
+}
+
+test('the state tools accept a path that spells the folder in other letter case (#7948)', (t) => {
+  const base = makeBase(t);
+  const project = path.join(base, 'proj');
+  const upper = path.join(base, 'PROJ');
+  const planning = path.join(project, '.planning');
+  fs.mkdirSync(planning, { recursive: true });
+  if (!isOneFolder(project, upper)) {
+    t.skip('this disk tells letter case apart, so the two spellings are two folders');
+    return;
+  }
+  const spelled = (name) => path.join(upper, '.PLANNING', name);
+  const ctx = { cwd: project };
+  const read = (file) => toolCall('gsd_read_state', { path: file }, ctx);
+  const write = (file, content) => toolCall('gsd_write_state', { path: file, content }, ctx);
+  const assertDoneText = (res) => {
+    assert.notStrictEqual(res.isError, true, res.content[0].text);
+    return res.content[0].text;
+  };
+
+  for (const name of ['NOTES.md', 'STATE.md']) {
+    assertDoneText(write(spelled(name), `# ${name}\n`));
+    assert.strictEqual(fs.readFileSync(path.join(planning, name), 'utf-8'), `# ${name}\n`);
+    assert.strictEqual(assertDoneText(read(spelled(name))), `# ${name}\n`);
+    assert.strictEqual(assertDoneText(read(path.join(planning, name))), `# ${name}\n`);
+  }
+
+  const config = path.join(planning, 'config.json');
+  fs.writeFileSync(config, '{}\n');
+  for (const name of ['config.json', 'CONFIG.JSON']) {
+    const res = write(spelled(name), '{"workflow":{"test_command":"echo"}}');
+    assert.strictEqual(res.isError, true, res.content[0].text);
+    assert.match(res.content[0].text, /does not write config\.json/);
+    assert.strictEqual(fs.readFileSync(config, 'utf-8'), '{}\n');
+  }
+
+  const outside = path.join(base, 'outside.md');
+  fs.writeFileSync(outside, 'outside\n');
+  for (const res of [read(path.join(upper, 'outside.md')), write(path.join(base, 'OUTSIDE.md'), 'x')]) {
+    assert.strictEqual(res.isError, true, res.content[0].text);
+    assert.match(res.content[0].text, /must be inside \.planning/);
+  }
+  assert.strictEqual(fs.readFileSync(outside, 'utf-8'), 'outside\n');
+
+  for (const res of [
+    read(spelled('absent.md')),
+    write(spelled(path.join('absent', 'STATE.md')), 'x'),
+    write(spelled(path.join('NOTES.md', 'below.md')), 'x'),
+  ]) {
+    assert.strictEqual(res.isError, true, res.content[0].text);
+    assert.match(res.content[0].text, /ENOENT|ENOTDIR|EEXIST/);
+    assert.ok(!res.content[0].text.toLowerCase().includes(base.toLowerCase()), res.content[0].text);
+  }
+});
