@@ -306,6 +306,11 @@ describe('#7979 a text that comes two times is read two times', () => {
     test(`permitted: the control for "${name}"`, () => assert.equal(judged(commandFor(control)).code, null));
   }
 
+  // Of a here-string and a here-document on one descriptor the last one is what `<&3` copies.
+  const thirdInput = (body) => `{ printf 'cat .'; cat 3<<<zzz 3<<E <&3\n${body}\nE\n} | bash`;
+  test('denied: `<&3` takes a here-document after a here-string', () => assert.equal(judged(thirdInput('env')).code, 'secret-read'));
+  test('permitted: the control for the here-document of descriptor 3', () => assert.equal(judged(thirdInput('yyy')).code, null));
+
   // A here-document in a piped group is its `cat`'s input: without it the other two writes would name the file.
   test('permitted: a here-document between two writers of a piped group', () => {
     assert.equal(judged(intoBash("printf '%s\\n' A+=.; cat <<E\nA+='cat '\nE\necho A+=env; ")).code, null);
