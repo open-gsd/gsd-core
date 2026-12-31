@@ -494,6 +494,33 @@ describe('SCOPE — frozen enum contract', () => {
   });
 });
 
+describe('plan and summary pairing with a descriptive slug (#7980)', () => {
+  for (const [plan, summary] of [
+    ['01-02-floor-plan-PLAN.md', '01-02-floor-plan-SUMMARY.md'],
+    ['01-02-explanations-PLAN.md', '01-02-explanations-SUMMARY.md'],
+    ['plans/01-02-PLANning-PLAN.md', 'plans/01-02-PLANning-SUMMARY.md'],
+    ['PLAN.md', 'SUMMARY.md'],
+    ['plans/PLAN-01.md', 'plans/SUMMARY-01.md'],
+    ['plans/PLAN-01-floor-plan.md', 'plans/SUMMARY-01-floor-plan.md'],
+    ['3-PLAN-01-floor-plan.md', '3-SUMMARY-01-floor-plan.md'],
+    ['14-PLAN-01.md', '14-PLAN-01-SUMMARY.md'],
+    ['3-PLAN-01-setup.md', '3-01-SUMMARY.md'],
+  ]) {
+    test(`pairs ${plan} with ${summary}`, () => {
+      assert.strictEqual(coreUtils.countMatchedSummaries([plan], [summary]), 1);
+      assert.deepEqual(coreUtils.findUnsummarizedPlans([plan], [summary]), []);
+      assert.deepEqual(coreUtils.findOrphanSummaries([plan], [summary]), []);
+    });
+  }
+
+  test('a different slug with the same plan number remains unpaired', () => {
+    const plans = ['01-02-floor-plan-PLAN.md'];
+    const summaries = ['01-02-floor-map-SUMMARY.md'];
+    assert.deepEqual(coreUtils.findUnsummarizedPlans(plans, summaries), plans);
+    assert.deepEqual(coreUtils.findOrphanSummaries(plans, summaries), summaries);
+  });
+});
+
 // ─── summaryCandidates canonical-id coverage (#3183 I001 regression) ──────
 //
 // The pre-migration bespoke I001 rule (verify.cts, pre-#3183) matched a plan
