@@ -541,6 +541,21 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     assert.equal(gitIn(project, ['branch', '--show-current']), 'main');
   });
 
+  test('a stored branch name that is not usable is named, with a new run as the way out', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{slug}' } } });
+    const run = startRun(project, 'quick', 'Fix it');
+    const init = ['query', 'init.quick', '--run', run];
+    ok(project, init);
+    const file = path.join(project.planning, 'runs', `${run}.json`);
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    record.steps.branch_name = 'quick/..bad';
+    fs.writeFileSync(file, JSON.stringify(record));
+    const { error } = refused(project, init, 'usage');
+    assert.ok(error.message.includes('quick/..bad'), error.message);
+    assert.ok(error.message.includes('Start a new run'), error.message);
+    assert.ok(!error.message.includes('quick_branch_template'), error.message);
+  });
+
   test('a plain submodule path is listed', (t) => {
     const project = makeProject(t, { git: true });
     writeFile(project, '.gitmodules', submodule('libs/plain'));
