@@ -287,6 +287,24 @@ describe('#7879: two open plans with one commit unit or one SUMMARY', () => {
     assert.deepStrictEqual([sent.unit, sent.summary_file], ['07-01', '07-01-SUMMARY.md']);
   });
 
+  // A superseded plan shares its number with the plan that replaces it, whichever of the two left a SUMMARY.
+  for (const summary of ['07-01-SUMMARY.md', '07-01-old-SUMMARY.md']) {
+    test(`with ${summary}, a superseded plan given by name is refused as superseded by every verb that takes it`, (t) => {
+      const p = started(t, ['07-01-PLAN.md'], '07-x');
+      writeFiles(p.phaseDir, ['07-01-old-PLAN.md'], '---\nstatus: superseded\n---\n# Plan\n');
+      writeFiles(p.phaseDir, [summary], '# Summary\n');
+      for (const args of [['run', 'dispatch'], ['check', 'safe-resume'], ['check', 'plan-completion']]) {
+        const refused = cli(p.dir, [...args, '--run', p.run, '--plan', '07-01-old']);
+        assert.notStrictEqual(refused.exitCode, 0, `${args[1]}: ${refused.stdout}`);
+        assert.match(refused.json.message, /"07-01-old-PLAN\.md" is superseded/, args[1]);
+        assert.doesNotMatch(refused.json.message, /Rename/, args[1]);
+      }
+      const isolation = ok(p.dir, ['check', 'plan-isolation', '--run', p.run, '--plan', '07-01-old']);
+      assert.strictEqual(isolation.block, true);
+      assert.match(isolation.message, /"07-01-old-PLAN\.md" is superseded/);
+    });
+  }
+
   test('a finished plan with the unit of an open one is named, with its hidden characters escaped', (t) => {
     const finished = '05-01-\u202e-PLAN.md';
     const open = '05-01-b';
@@ -386,6 +404,42 @@ describe('#7879: the number that a rename message proposes', () => {
       }
     });
   }
+
+  // A SUMMARY without a plan would count for a plan that takes its number, which then never runs.
+  for (const [folder, plans, left, proposed] of [
+    ['01-x', ['01-02-PLAN.md', 'foo-PLAN.md'], ['01-03-SUMMARY.md'], '01-04-PLAN.md'],
+    ['05-x', ['05-01-PLAN.md', 'setup-PLAN.md'], ['05-02-old-SUMMARY.md', 'plans/SUMMARY-03-x.md'], '05-04-PLAN.md'],
+  ]) {
+    test(`with the left-over ${left.join(', ')}, the proposed name is ${proposed}`, (t) => {
+      const p = started(t, plans, folder);
+      writeFiles(p.phaseDir, left, '# Summary\n');
+      const refused = cli(p.dir, ['phase-plan-index', folder.replace(/-x$/, ''), '--run', p.run]);
+      assert.notStrictEqual(refused.exitCode, 0, refused.stdout);
+      assert.ok(refused.json.message.includes(`"${proposed}"`), refused.json.message);
+    });
+  }
+
+  test('a proposed name has no plan and no SUMMARY: the renamed plan is open', (t) => {
+    const root = createTempDir('gsd-7879-free-');
+    t.after(() => cleanup(root));
+    let made = 0;
+    const file = (kind) => fc.tuple(fc.constantFrom('', '05-', '5-'), fc.constantFrom('1', '01', '2', '03', '9999', '10000'),
+      fc.constantFrom('', '-a', '-old', '-2024')).map(([prefix, number, slug]) => `${prefix}${number}${slug}-${kind}.md`);
+    const set = (kind) => fc.uniqueArray(fc.oneof(file(kind), fc.constantFrom('1', '03').map((n) => `plans/${kind}-${n}-x.md`)),
+      { maxLength: 4, selector: (name) => name.toLowerCase() });
+    fc.assert(fc.property(set('PLAN'), set('SUMMARY'), (plans, summaries) => {
+      const dir = path.join(root, String(++made), '05-x');
+      fs.mkdirSync(dir, { recursive: true });
+      writeFiles(dir, [...plans, 'setup-PLAN.md']);
+      writeFiles(dir, summaries, '# Summary\n');
+      const [, proposed] = /Rename it to "([^"]+)"/.exec(planNameRefusal(at(dir, '5'), 'setup-PLAN.md'));
+      assert.ok(!fs.existsSync(path.join(dir, proposed)), proposed);
+      fs.renameSync(path.join(dir, 'setup-PLAN.md'), path.join(dir, proposed));
+      const scan = scanPhasePlans(dir);
+      assert.ok(planCompletion(dir, scan.planFiles, scan.summaryFiles).incompletePlans.includes(proposed),
+        `${proposed} beside ${summaries.join(', ')}`);
+    }));
+  });
 
   test('a plan without a plan number is refused, never read as a plan without commits', (t) => {
     const p = started(t, ['setup-PLAN.md']);
