@@ -639,6 +639,11 @@ describe('#7978 arithmetic is part of its word', () => {
   ];
   for (const cmd of ARGUMENTS) test(`denied: ${JSON.stringify(cmd)}`, () => denied(cmd));
 
+  // A second span far down the word leaves the answer for the first one, which is within reach of `NAME=`.
+  const FAR = (span) => `${'x'.repeat(150)}${span}${'y'.repeat(100)}$(echo z)`;
+  test('allowed: an assigned span before a second span far down the word', () => allowed(`NOTE=${FAR(P)}`));
+  test('denied: an argument with = of the same shape', () => denied(`cat A=${FAR("$(echo ' .env ')")}`));
+
   // The blank after `"a"` ends that word, so the quoted spans after it are no part of an assignment in either place.
   const APART = [`cat x="a" y "${E}$(echo z)"`, `cat a="b" "${E}$(echo z)"`];
   for (const cmd of APART) {
