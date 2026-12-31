@@ -79,7 +79,8 @@ function cmdSkillsSync(ctx: ProjectContext, id: string): void {
     process.stderr.write([
       `error: source skills root not found: ${source}`,
       `       Is GSD installed globally for the '${from}' runtime?`,
-      '       Run: npx -y @opengsd/gsd-core@latest --global --<runtime>',
+      // grok has no installer flag of its own: it shares the skills folder of codex.
+      `       Run: npx -y @opengsd/gsd-core@latest --global --${from === 'grok' ? 'codex' : from}`,
       '',
     ].join('\n'));
     process.exitCode = 1;
