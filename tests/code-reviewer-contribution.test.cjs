@@ -194,7 +194,9 @@ function reviewerSpawners() {
 function expandPrompt(call, vars) {
   const open = 'prompt="';
   // A quote or backslash inside the prompt is prompt text: it must not end or change the bash string.
-  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"')).replace(/[\\"]/g, '\\$&');
+  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"')).replace(/[\\"]/g, '\\$&')
+    // #7878: a value of `init.code-review --run` is a {name} placeholder; it is filled like the variable it replaces.
+    .replace(/\{(reviewer_contributions|agent_skills_reviewer)\}/g, (_, name) => `\${${name.toUpperCase()}}`);
   const seeds = Object.entries(vars).map(([name, value]) => `${name}='${value}'`);
   const r = runHook('-c', [`${seeds.join('\n')}\nprintf '%s' "${template}"\n`], { interpreter: 'bash' });
   assertSeamExit(assert, r, 0);
@@ -223,7 +225,9 @@ describe('every reviewer spawn carries the capability review rules (#6915)', { s
       const spawns = reviewerSpawns(rel);
       assert.equal(spawns.length, 1);
       const text = shippedText(rel);
-      assert.ok(text.includes(RULES_STEP) && text.indexOf(RULES_STEP) < text.indexOf(spawns[0]), 'the workflow gathers the rules before it spawns the reviewer');
+      // The rules come from the step file, or from `init.code-review --run` (#7878).
+      const gathered = [RULES_STEP, 'init.code-review'].map((source) => text.indexOf(source));
+      assert.ok(gathered.some((at) => at !== -1 && at < text.indexOf(spawns[0])), 'the workflow gathers the rules before it spawns the reviewer');
       const prompt = expandPrompt(spawns[0], { ...VARS, REVIEWER_CONTRIBUTIONS: RULES_BLOCK });
       assert.ok(prompt.endsWith(`PERSONA SKILLS\n\n${RULES_BLOCK}`), prompt);
       assert.equal(prompt.split(RULES_BLOCK).length - 1, 1, 'the block arrives exactly once');
