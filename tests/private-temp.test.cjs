@@ -1000,8 +1000,11 @@ describe('the research plan input file is removed after the call', () => {
       if (POSIX_ONLY) return t.skip(POSIX_ONLY);
       // allow-test-rule: runtime-contract-is-the-product see #7975
       const lines = fs.readFileSync(path.join(ROOT, agent), 'utf8').split(/\r?\n/);
-      const start = lines.findIndex((l) => l.startsWith('gsd_run query research-plan --input'));
-      const shell = lines.slice(start, lines.indexOf('```', start)).join('\n');
+      // The Pi package names the launcher by its full path. The stub below stands in for each form.
+      const launcher = /^(?:gsd_run|"[^"]{1,200}\/gsd_run")(?= query research-plan --input )/;
+      const start = lines.findIndex((l) => launcher.test(l));
+      assert.notEqual(start, -1, 'the agent has the research-plan call');
+      const shell = lines.slice(start, lines.indexOf('```', start)).join('\n').replace(launcher, 'gsd_run');
       const template = /--input '([^']{1,200})'/.exec(shell)[1];
       // The path starts with an absolute folder: the one of the output of the agent.
       assert.match(template, /^<(output_dir|research_dir)>\//);
