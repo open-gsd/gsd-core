@@ -275,18 +275,15 @@ test('shard 1\'s aux-suite cost is reserved out of the unit-test packer (#4070)'
   // predicted pole 965.7s against the 32-minute cap, versus shard 3/3's
   // observed 30m58s = 96.8% of it (#7299).
   //
-  // #8081: six shards, and the reserve is 80. A model with the real packer, on
-  // the file times of CI runs 52912353178, 52915503921 and 52909941234, gives
-  // these slowest shards of six (seconds):
-  //   reserve 50:    999 / 1,169 / 1,057
-  //   reserve 69:  1,034 / 1,162 / 1,014
-  //   reserve 80:  1,007 / 1,115 /   993
-  //   reserve 90:    983 / 1,146 / 1,013
-  // The reserves from about 50 to 100 are equal within the noise of the model:
-  // the slowest shard is 1,158 s at 78, 1,115 s at 80 and 1,146 s at 82, and one
-  // new or repriced file moves such a low point. 80 is one of these reserves.
-  // These are calculated values, not a measured six-shard run.
-  const EXPECTED_RESERVE = '1:80';
+  // #8081: six shards, and the reserve is 140. The first choice was 80, from a
+  // model with 311 s for the aux suites. Three measured six-shard runs with 80
+  // (52997703670, 52997707918, 52997711829) missed the target: shard 1 was the
+  // slowest each time, with 1,267 / 1,323 / 1,341 s, because its aux suites took
+  // 399-420 s. A model that is fitted to these runs gives, for the slowest
+  // shard, a median of 1,063 s and at most 1,183 s with 140. The same list of
+  // files takes up to a third longer on one runner than on another, so only
+  // measured runs can confirm a reserve.
+  const EXPECTED_RESERVE = '1:140';
 
   await t.test('the unit-test step reserves shard 1\'s aux-suite cost for the full-scope lane', () => {
     const unitStep = workflow.jobs.test.steps.find(
