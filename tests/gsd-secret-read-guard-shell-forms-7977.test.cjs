@@ -487,6 +487,12 @@ describe('#7977: a shell form that is not read with certainty', () => {
     }
   });
 
+  test('row 12: substitutions inside one another are bounded at 8', () => {
+    const nest = (n) => `bash x.sh; echo ${'$(echo '.repeat(n)}a${')'.repeat(n)}`;
+    for (const n of [7, 8]) assertBashAllowed(nest(n));
+    assertBashBlocked(nest(9), { code: 'command-too-complex' });
+  });
+
   for (const [point, command, control] of ROUND2_REFUSED) {
     test(`${point}: refused: ${JSON.stringify(command)}`, () => {
       assertBashBlocked(command, UNREAD);
