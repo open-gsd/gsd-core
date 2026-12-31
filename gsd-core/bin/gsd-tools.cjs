@@ -1677,6 +1677,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     return {
       values: loaded.record.values,
       steps: loaded.record.steps,
+      file: loaded.file,
       store(key, value) {
         const stored = require('./lib/run-context.cjs').setRunValue(ctx, id, key, value);
         if (!stored.ok) error(stored.message, stored.reason);

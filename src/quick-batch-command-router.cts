@@ -84,6 +84,8 @@ interface QuickBatchDispatchModule {
 interface RunInput {
   values: Record<string, unknown>;
   steps: Record<string, string>;
+  /** The path of the run record. */
+  file?: string;
   store(key: string, value: string): void;
   /** As `store`, but a value that cannot be stored is the returned failure and ends nothing (#7888). */
   tryStore(key: string, value: string): { ok: false; reason: string; code: string } | null;
@@ -164,6 +166,7 @@ function mergeManifest(
   manifest: LoadedManifest,
   eligible: string[],
   dispatch: QuickBatchDispatchModule,
+  runFile: string | undefined,
 ): { manifest_path: string; missing: string[] } {
   const worktrees: unknown[] = [];
   const missing: string[] = [];
@@ -191,7 +194,11 @@ function mergeManifest(
       planContent,
     }));
   }
-  const file = nodePath.join(nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'gsd-qb-merge.')), 'manifest.json');
+  // Beside the run record, which git ignores, so the workflow leaves no folder behind. Without a run there is no
+  // such place: the file gets a private folder, and the caller removes both.
+  const file = runFile === undefined
+    ? nodePath.join(nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'gsd-qb-merge.')), 'manifest.json')
+    : runFile.replace(/\.json$/, '-merge.json');
   platformWriteSync(file, `${JSON.stringify({ worktrees })}\n`);
   return { manifest_path: file, missing };
 }
@@ -332,7 +339,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
         if (!batchId || !Array.isArray(eligible.value)) {
           return makeInvalidArgs('--batch/--eligible', 'Usage: gsd-tools quick-batch merge-manifest (--batch <id> | --run <id>) --eligible <json-array>', ERROR_REASON.USAGE);
         }
-        withBatch(batchId, (manifest) => ({ ok: true, value: mergeManifest(ctx, manifest, eligible.value, dispatch) }));
+        withBatch(batchId, (manifest) => ({ ok: true, value: mergeManifest(ctx, manifest, eligible.value, dispatch, run?.file) }));
       },
       // `quick-batch create --file <path> [--base-revision <sha>] [--options <json>]`, or `create --run <id>`
       create: () => {

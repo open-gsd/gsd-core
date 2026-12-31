@@ -2214,16 +2214,16 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.deepEqual(store(), before);
   });
 
-  test('merge-manifest makes no folder: with a run the file lies beside the record, else it is one file', (t) => {
+  test('merge-manifest puts the file beside the run record, and without a run in a folder of its own', (t) => {
     const project = makeProject(t);
     const run = startRun(project, 'quick-batch', '- one\n- two');
     const id = cli(project, ['quick-batch', 'create', '--run', run]).json.batch_id;
     const withRun = cli(project, ['quick-batch', 'merge-manifest', '--run', run, '--eligible', '[]']).json.manifest_path;
     assert.equal(path.resolve(withRun), path.join(fs.realpathSync(project.planning), 'runs', `${run}-merge.json`));
     const without = cli(project, ['quick-batch', 'merge-manifest', '--batch', id, '--eligible', '[]']).json.manifest_path;
-    t.after(() => fs.rmSync(without, { force: true }));
-    assert.match(path.basename(without), /^gsd-qb-merge-[0-9a-f]{32}\.json$/);
-    assert.equal(fs.statSync(without).isFile(), true);
+    t.after(() => cleanup(path.dirname(without)));
+    assert.match(path.basename(path.dirname(without)), /^gsd-qb-merge\./);
+    assert.deepEqual(fs.readdirSync(path.dirname(without)), ['manifest.json']);
   });
 
   /** The one `query commit` block of a shipped workflow file, with `fill` put in. */

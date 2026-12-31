@@ -86,10 +86,6 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    (`git worktree add` races on `.git/config.lock` — never simultaneous,
    `execute-phase.md`'s own discipline):
 
-   Before the first round only (skip when `isolation == "none"`), write the
-   batch's worktree manifest with your file tool: the file
-   `{quick_batches_dir}/{batch_id}/worktrees.json` with the content `{"worktrees":[]}`.
-
    For each item in `spawn`, in order, get its folder and description:
 
    ```bash
@@ -135,9 +131,7 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
      description="Execute ${quick_id}: ${description}"
    )
    ```
-   Record `{agent_id, worktree_path, branch, expected_base, allowed_bases}`
-   from the executor's return into `{quick_batches_dir}/{batch_id}/worktrees.json` with your file tool (the same shape
-   `/gsd:quick`'s own worktree manifest uses).
+   Keep `{worktree_path, branch, expected_base}` from the executor's return for the call below.
 
    **`isolation == "none"`:** no worktree. Dispatch the executor inline on the
    primary checkout (same prompt, minus the worktree-only framing), one item
@@ -156,9 +150,7 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    ```
 
    **Durable worktree-recovery persistence (#3677 — `harness-worktree`
-   only, skip for `none`):** immediately after
-   recording `{agent_id, worktree_path, branch, expected_base}` into the
-   worktree manifest above, ALSO persist the same
+   only, skip for `none`):** immediately after the executor returns, persist the
    triple durably onto this item in `BATCH.json`. With your file tool, write this array
    to the file `{quick_batches_dir}/{batch_id}/dispatch-update.json`, as valid JSON:
    `[{"quickId":"{quick_id}","dispatchedWorktree":"{worktree_path}","dispatchedBranch":"{branch}","dispatchedBase":"{expected_base}"}]`
