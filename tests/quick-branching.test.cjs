@@ -87,6 +87,18 @@ describe('quick workflow: branching support', () => {
     });
   }
 
+  test('row 30: a new branch forks off git.base_branch when it is set, not off origin/HEAD (#1146)', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['checkout', '-q', '-b', 'develop', 'origin/trunk']);
+    commitFile(project, 'develop.txt');
+    gitIn(project, ['push', '-q', 'origin', 'develop']);
+    gitIn(project, ['checkout', '-q', 'quick/01-prev-task']);
+    writeConfig(project, { git: { base_branch: 'develop' } });
+    ok(project, 'quick/from-develop');
+    assert.equal(head(project), head(project, 'origin/develop'));
+    assert.notEqual(head(project), head(project, 'origin/trunk'));
+  });
+
   test('row 30: an existing branch is reused as it is', (t) => {
     const project = branchFixture(t);
     gitIn(project, ['checkout', '-q', '-b', 'quick/kept', 'origin/trunk']);
