@@ -73,6 +73,7 @@ tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
 tests/code-review-scope-run.process.test.cjs	#7878: path containment across the macOS temp directory link
 tests/code-review-shipped-blocks.process.test.cjs	#7878: every shipped block in a new zsh, the macOS default shell
 tests/code-review-structural-findings.process.test.cjs	#7878: runs the shipped findings block under bash and zsh
+tests/code-review-verbs-entry.process.test.cjs	#7878: each review verb against linked phase folders below the macOS temp directory link
 tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
 tests/codex-agentless-dangling-config-5951.test.cjs	#5951: joins the tier: it runs the shipped installer as a real subprocess against a dangling config.toml symlink, symlink-refusal behavior only a real macOS lane proves
 tests/codex-config-agents-part-3.test.cjs	baseline (#6551)

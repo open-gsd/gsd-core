@@ -74,6 +74,7 @@ tests/code-review-run.process.test.cjs	#7878: run records and linked paths throu
 tests/code-review-scope-run.process.test.cjs	#7878: scope resolution over real git, path containment and a real file link
 tests/code-review-shipped-blocks.process.test.cjs	#7878: every shipped block in a new bash
 tests/code-review-structural-findings.process.test.cjs	#7878: runs the shipped findings block under Git Bash with a stand-in fallow on the project bin path
+tests/code-review-verbs-entry.process.test.cjs	#7878: each review verb against linked phase folders and a broken config, with real git
 tests/code-reviewer-contribution.test.cjs	baseline (#6551)
 tests/codex-agentless-dangling-config-5951.test.cjs	#5951: joins the tier: it runs the shipped installer as a real subprocess against a dangling config.toml symlink (the cases skip themselves on win32), symlink-refusal behavior only a real Windows lane proves
 tests/codex-config-agents-part-2.test.cjs	#5807: carries the install-driving blocks split out of tests/codex-config-agents.test.cjs, which was already in the tier (they run the shipped installer in-process on a real Windows lane)
