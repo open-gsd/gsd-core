@@ -1901,7 +1901,8 @@ export interface GlobalValueRead {
 
 /**
  * The global value flag `flag` in `args`, or `null` when it is not there. The `=` form is read only for a flag of
- * `GLOBAL_FLAGS.eqFlags`, and wins over the two-word form; `--default` takes any next token.
+ * `GLOBAL_FLAGS.eqFlags`, and wins over the two-word form; `--default` keeps an explicit empty value (the workflow
+ * form `--default ""`), but a missing or `--`-led value reads as `null` like every other valued global flag (#5933).
  */
 export function readGlobalValue(args: readonly string[], flag: string): GlobalValueRead | null {
   const prefix = `--${flag}=`;
@@ -1911,7 +1912,7 @@ export function readGlobalValue(args: readonly string[], flag: string): GlobalVa
   const at = args.indexOf(`--${flag}`);
   if (at === -1) return null;
   const next = args[at + 1];
-  if (flag === 'default') return { at, count: 2, value: next ?? '' };
+  if (flag === 'default') return { at, count: 2, value: next === undefined || next.startsWith('--') ? null : next };
   return { at, count: 2, value: !next || next.startsWith('--') ? null : next };
 }
 
