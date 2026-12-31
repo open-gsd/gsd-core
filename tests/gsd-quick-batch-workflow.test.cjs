@@ -447,6 +447,39 @@ describe('quick-batch workflow: merge-manifest builds the manifest of a wave, an
   }
 });
 
+// ─── #7888: the merge-file blocks hold no project path ──────────────────────
+
+describe('quick-batch workflow: the merge file in a project whose path has shell characters (#7888)', () => {
+  const skip = posixBashSkip();
+  test('merge-wave.md reads and removes the file', { skip }, (t) => {
+    const outer = makeProject(t, { planning: false });
+    const root = path.join(outer.root, 'a $HOME `b` c');
+    const project = { root, home: outer.home, planning: path.join(root, '.planning') };
+    fs.mkdirSync(project.planning, { recursive: true });
+    fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap\n');
+    fs.writeFileSync(path.join(project.planning, 'STATE.md'), '# State\n');
+    const run = startRun(project, 'quick-batch', '- first task\n- second task\n');
+    ok(project, ['quick-batch', 'create', '--run', run]);
+    ok(project, ['quick-batch', 'merge-manifest', '--run', run, '--eligible', '[]']);
+    const file = path.join(project.planning, 'runs', `${run}-merge.json`);
+    assert.ok(fs.existsSync(file));
+
+    const lines = splitLines(readStep('merge-wave.md'));
+    const blocks = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'));
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const env = isolatedEnv({ home: outer.home, override: { TOOLS: tools, GSD_WS: '' } });
+    const runBlock = (wanted) => {
+      const source = blocks.find((block) => block.includes(wanted)).replaceAll('{run}', run);
+      const res = runHook('-c', [`gsd_run() { node "$TOOLS" "$@"; }\n${source}`], { interpreter: 'bash', cwd: root, env });
+      return `${res.stdout}\n${res.stderr}`;
+    };
+    assert.match(runBlock('worktree.cleanup-wave'), /empty_manifest/);
+    runBlock('rm -f');
+    assert.equal(fs.existsSync(file), false);
+  });
+});
+
 // ─── planner-quick-batch mode (rows 13-15) ──────────────────────────────────
 
 describe('quick-batch planner mode: agents/gsd-planner.md extension (rows 13-15)', () => {
