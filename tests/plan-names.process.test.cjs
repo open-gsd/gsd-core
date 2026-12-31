@@ -531,11 +531,67 @@ describe('#7879: which ROADMAP entries decide the phase of a folder', () => {
     assert.equal(p.number(), '02-01');
   });
 
-  test('a new milestone in STATE.md is read by the next call', (t) => {
-    const p = read(t, { 'ROADMAP.md': roadmapOf('', '## v3.0 Later\n\n### Phase 3-01: z\n'), 'STATE.md': state });
+  const later = '---\nmilestone: v3.0\n---\n# State\n';
+
+  // The folder of a finished milestone stays in `phases/`, so its own number counts from the whole ROADMAP.
+  test('a folder of an earlier milestone keeps its phase, and a new STATE.md is read by the next call', (t) => {
+    const p = read(t, { 'ROADMAP.md': roadmapOf('', '## v3.0 Later\n\n### Phase 2: Y\n'), 'STATE.md': state });
     assert.equal(p.number(), '02-01');
-    writeFiles(p.planning, ['STATE.md'], '---\nmilestone: v3.0\n---\n# State\n');
+    writeFiles(p.planning, ['STATE.md'], later);
     assert.equal(p.number(), null);
+    writeFiles(p.planning, ['ROADMAP.md'], roadmapOf('', '## v3.0 Later\n\n### Phase 3-01: z\n'));
+    assert.equal(p.number(), '02-01');
+  });
+
+  for (const [title, inside] of [
+    ['a comment of three lines in the current milestone', '<!--\n### Phase 2: example\n-->\n'],
+    ['an unclosed comment before the phases', '<!-- a note\n'],
+    ['an unclosed comment before a heading of the example', '<!--\n'],
+  ]) {
+    test(`${title} declares no phase 2 and hides no phase`, (t) => {
+      const content = `# Roadmap\n\n## v2.0 Now\n\n${inside}\n### Phase 2-01: x\n**Goal:** g\n`;
+      assert.equal(read(t, { 'ROADMAP.md': content, 'STATE.md': state }).number(), '02-01');
+    });
+  }
+
+  test('a comment of three lines in an archived roadmap declares no phase 2', (t) => {
+    const p = read(t, { 'milestones/v1.0-ROADMAP.md': '# R\n\n<!--\n### Phase 2: example\n-->\n\n### Phase 2-01: x\n' },
+      path.join('milestones', 'v1.0-phases', '02-01-m'));
+    assert.equal(p.number(), '02-01');
+  });
+
+  test('the STATE.md of the folder that was asked for decides, whatever GSD_PROJECT says', (t) => {
+    const before = process.env.GSD_PROJECT;
+    t.after(() => (before === undefined ? delete process.env.GSD_PROJECT : (process.env.GSD_PROJECT = before)));
+    const p = read(t, { 'ROADMAP.md': roadmapOf('', '## v3.0 Later\n\n### Phase 2: Y\n'), 'STATE.md': state,
+      'other/STATE.md': later });
+    process.env.GSD_PROJECT = 'other';
+    assert.equal(p.number(), '02-01');
+  });
+
+  test('a planning folder given by its real path behind a linked .planning is read the same way', (t) => {
+    const root = createTempDir('gsd-7879-linked-');
+    t.after(() => cleanup(root));
+    const store = path.join(root, 'store');
+    const dir = path.join(store, 'phases', '02-01-m');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.symlinkSync(store, path.join(root, '.planning'), 'junction');
+    writeFiles(store, ['ROADMAP.md'], roadmapOf(shipped));
+    writeFiles(store, ['STATE.md'], state);
+    assert.equal(planPhaseOfDir(dir)?.number, '02-01');
+  });
+
+  const { classifyMilestoneScalar, MILESTONE_SCALAR_MAX_LENGTH: max } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+  for (const [length, named] of [[max - 1, true], [max, true], [max + 1, false]]) {
+    test(`a milestone value of ${length} characters names ${named ? 'its' : 'no'} milestone`, () => {
+      const value = `v${'2'.repeat(length - 1)}`;
+      assert.deepStrictEqual(classifyMilestoneScalar(value), { explicitNull: false, version: named ? value : null });
+    });
+  }
+
+  test('a milestone value of 150 KB gives an answer', (t) => {
+    const p = read(t, { 'ROADMAP.md': roadmapOf(''), 'STATE.md': `---\nmilestone: ${'v'.repeat(150 * 1024)}\n---\n# State\n` });
+    assert.equal(p.number(), '02-01');
   });
 
   test('an archived folder is read with the roadmap file of its archive', (t) => {
