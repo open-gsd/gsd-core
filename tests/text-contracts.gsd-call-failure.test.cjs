@@ -59,11 +59,31 @@ describe('gsd-call-failure (#7876): one finding for each bad form, at its line',
     ['a function whose last call has no handler', ['f() { gsd_run query a || exit; gsd_run query b; }', 'f', 'echo done'], 5, 'unchecked_call'],
     ['a $? in single quotes after the call', ['gsd_run query a', "echo 'see $?'"], 4, 'unchecked_call'],
     ['a substitution before the last one of a word', ['X="$(gsd_run query a)$(date)" || exit'], 4, 'status_lost_word'],
+    ['a clean-up call before the exit of another variable', ['gsd_run query a || { rc=$?; gsd_run query b; exit "$other"; }', 'echo done'], 4, 'unchecked_call'],
+    ['a status saved after the clean-up call', ['gsd_run query a || { gsd_run query b; rc=$?; exit "$rc"; }', 'echo done'], 4, 'status_replaced'],
+    ['a saved status after &&', ['gsd_run query a && { rc=$?; gsd_run query b; exit "$rc"; }'], 4, 'unchecked_call'],
+    ['a saved status outside a handler', ['rc=$?', 'gsd_run query a', 'exit "$rc"'], 5, 'unchecked_call'],
+    ['captured error output and a stop before the print', ['X=$(gsd_run query a 2>&1) || exit', 'echo "$X"'], 4, 'stderr_dropped'],
+    ['an error file that is only removed', ['gsd_run query a 2>"$F" || exit', 'rm -f "$F"'], 4, 'stderr_dropped'],
+    ['|| return outside a function', ['gsd_run query a || return', 'echo done'], 4, 'status_replaced'],
+    ['a group that returns outside a function', ['gsd_run query a || { echo "failed" >&2; return 1; }', 'echo done'], 4, 'status_replaced'],
+    ['a saved status that nothing reads', ['gsd_run query a && RC=0 || RC=$?', 'echo done'], 4, 'status_replaced'],
+    ['timeout with a value of its own', ['timeout 60 gsd_run query a || true'], 4, 'status_replaced'],
+    ['a call that xargs runs', ['printf x | xargs gsd_run query a', 'echo done'], 4, 'unchecked_call'],
+    ['a loop turn left without a printed failure', ['for i in 1 2; do', '  X=$(gsd_run query a) || { echo "skipped"; continue; }', 'done'], 5, 'status_replaced'],
+    ['continue outside a loop', ['X=$(gsd_run query a) || { echo "skipped" >&2; continue; }', 'echo "$X"'], 4, 'status_replaced'],
   ]) {
     test(`${name}: one ${kind} finding`, () => {
       assert.deepEqual(check(...lines).findings, [{ line, kind }]);
     });
   }
+});
+
+describe('gsd-call-failure (#7876): a saved status that is set again', () => {
+  test('rc set again to 0 loses the status of the call and of the clean-up call', () => {
+    const findings = check('gsd_run query a || { rc=$?; gsd_run query b; rc=0; exit "$rc"; }', 'echo done').findings;
+    assert.deepEqual(findings.map((f) => `${f.line} ${f.kind}`).sort(), ['4 status_replaced', '4 unchecked_call']);
+  });
 });
 
 describe('gsd-call-failure (#7876): a clean form gives no finding', () => {
@@ -85,6 +105,13 @@ describe('gsd-call-failure (#7876): a clean form gives no finding', () => {
     ['git with 2>/dev/null', ['git status 2>/dev/null || true', 'gsd_run query a'], 1],
     ['a call in a comment', ['# gsd_run query a 2>/dev/null || true', 'echo done'], 0],
     ['a call in a quoted heredoc', ["cat <<'EOF'", 'gsd_run query a || true', 'EOF', 'echo done'], 0],
+    ['a clean-up call before the saved status', ['X=$(gsd_run query a) || { rc=$?; gsd_run query clear "$P"; exit "$rc"; }', 'echo "$X"'], 2],
+    ['a clean-up call before the saved status, unquoted', ['gsd_run query a || { rc=$?; gsd_run query clear; exit ${rc}; }', 'echo done'], 2],
+    ['captured error output that the handler prints', ['X=$(gsd_run query a 2>&1) || { echo "$X" >&2; exit 1; }', 'echo "$X"'], 1],
+    ['|| return in a function', ['f() {', '  gsd_run query a || return', '}', 'f || exit'], 1],
+    ['a saved status that the text of the block names', ['gsd_run query a && RC=0 || RC=$?', '# RC says which way it went'], 1],
+    ['a printed failure that leaves the turn of a loop', ['for i in 1 2; do', '  X=$(gsd_run query a) || { echo "skipped" >&2; continue; }', '  echo "$X"', 'done'], 1],
+    ['a printed failure that leaves the loop', ['while read -r i; do', '  X=$(gsd_run query a) || { echo "stopped" >&2; break; }', 'done'], 1],
   ]) {
     test(`${name}: no finding`, () => {
       assert.deepEqual(check(...lines), { calls, findings: [] });

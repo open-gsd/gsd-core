@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { PACKAGE_NAME } from './package-identity.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const {
@@ -776,7 +777,7 @@ function missingVerbLine(): string {
     if (read !== '0.0.0') version = ` ${read}`;
   } catch { /* the line goes without a version: the original error must still come out */ }
   return `\ngsd-core${version} does not have ${formatDiagnosticToken(missingVerb.verb)}. `
-    + 'If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest';
+    + `If the installed text is newer than the tools, update: npx -y ${PACKAGE_NAME}@latest`;
 }
 
 function error(
