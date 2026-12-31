@@ -1680,6 +1680,25 @@ test('#7971: a host key is split one time for the host candidates, whatever the 
   assert.strictEqual(splits(40), splits(10));
 });
 
+test('#7971: the lookups for the host candidates do not grow with the number of parts of a host key', (t) => {
+  // This manifest is not validated: its host key has no length limit.
+  const lookups = (count) => {
+    const hostConfigKey = Array.from({ length: count }, () => 'a').join('.');
+    const manifest = {
+      id: 'x', config: { a: configEntry('x') },
+      reviewer: { slug: 's', transport: 'openai-http', invoke: { hostConfigKey } },
+    };
+    const own = t.mock.method(Object.prototype.hasOwnProperty, 'call');
+    try {
+      disclose(manifest);
+      return own.mock.callCount();
+    } finally {
+      own.mock.restore();
+    }
+  };
+  assert.strictEqual(lookups(2000), lookups(10));
+});
+
 test('#7971: a defaultHost that a run cannot use has the refusal line', () => {
   const refusal = '          a run with this host refuses the lane: the host must be an http or https URL with the host of the request URL';
   const lane = (defaultHost, config) => ({
@@ -1724,6 +1743,8 @@ test('#7971: a config name of a manifest has at most 256 characters', () => {
     'steps[0].when': (n) => ({ id: 'x', role: 'feature', steps: [{ when: n }] }),
     'steps[0].pointFrom': (n) => ({ id: 'x', role: 'feature', steps: [{ pointFrom: n }] }),
     'contributions[0].when': (n) => ({ id: 'x', role: 'feature', contributions: [{ when: n }] }),
+    'contributions[0].pointFrom': (n) => ({ id: 'x', role: 'feature', contributions: [{ pointFrom: n }] }),
+    'contributions[0].configValues.level': (n) => ({ id: 'x', role: 'feature', contributions: [{ configValues: { level: n } }] }),
     'gates[0].when': (n) => ({ id: 'x', role: 'feature', gates: [gate({ when: n })] }),
     'gates[0].pointFrom': (n) => ({ id: 'x', role: 'feature', gates: [gate({ pointFrom: n })] }),
     'reviewer.modelConfigKey': (n) => lane({ modelConfigKey: n }),
