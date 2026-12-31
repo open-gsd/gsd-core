@@ -575,7 +575,8 @@ function writeProtectedBranchWarningScript(prefix, bash) {
     '  printf "%s\\n" "$CURRENT_BRANCH_VALUE"',
     '}',
     'gsd_run() {',
-    '  if [ "$#" -ne 4 ] || [ "$1" != query ] || [ "$2" != git.base-branch ] ||',
+    // #7879: the call can also carry the run; the query and the branch stay the first four words.
+    '  if [ "$#" -lt 4 ] || [ "$1" != query ] || [ "$2" != git.base-branch ] ||',
     '     [ "$3" != --is-protected ] || [ "$4" != "$CURRENT_BRANCH_VALUE" ]; then',
     '    printf "unexpected protected-branch query\\n"',
     '    return 0',
