@@ -287,6 +287,13 @@ describe('#7879: the executor prompt file', () => {
     assert.equal(fs.existsSync(file), false);
   });
 
+  // The step reads the text with `--pick prompt`, which leaves the message of a refusal out of standard output.
+  test('a refusal stands on standard error too, so a call with --pick prompt shows it', (t) => {
+    const p = started(t);
+    const res = cli(p.dir, ['check', 'executor-prompt', '--run', p.run, '--plan', '01-01', '--pick', 'prompt']);
+    assert.match(res.stderr, /no executor prompt file/);
+  });
+
   for (const [label, content, message] of [
     ['empty', '', /empty/],
     ['a NUL byte', `${GOOD}\0`, /NUL byte/],
