@@ -444,7 +444,7 @@ function strandedWork(root: string, branch: string): string {
   const listed = (lines: string[], total: number): string[] =>
     [...lines.slice(0, 20).map((line) => `    ${line}`), ...(total > 20 ? [`    … and ${total - 20} more`] : [])];
   const upstream = read(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
-  const base = [upstream, 'origin/next', 'origin/main', 'next', 'main']
+  const base = [upstream, 'origin/next', 'origin/main', 'next', 'main', 'master']
     .find((ref) => ref !== '' && git(root, ['rev-parse', '--verify', '--quiet', ref]).exitCode === 0) ?? '';
   // Counted before the list is cut, so a long list reports its true size.
   const ahead = base === '' ? 0 : Number(read(['rev-list', '--count', `${base}..HEAD`])) || 0;
@@ -563,8 +563,8 @@ const PROMPT_PREFIX = 'gsd-executor-prompt';
 const PROMPT_TAIL_LENGTH = 6;
 const PROMPT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
-/** The regular files of `dir` that `keep` takes; none when the folder is not there. */
-function filesIn(dir: string, keep: (name: string) => boolean): string[] {
+/** The regular files of `dir` that `keep` takes, or with `any` every entry; none when the folder is not there. */
+function filesIn(dir: string, keep: (name: string) => boolean, any = false): string[] {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -572,8 +572,11 @@ function filesIn(dir: string, keep: (name: string) => boolean): string[] {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
-  return entries.filter((entry) => entry.isFile() && keep(entry.name)).map((entry) => path.join(dir, entry.name));
+  return entries.filter((entry) => (any || entry.isFile()) && keep(entry.name)).map((entry) => path.join(dir, entry.name));
 }
+
+/** Removes an entry of any kind; a link is removed and its target stays. */
+const removeEntry = (entry: string): void => platformRemoveSync(entry, { recursive: true, force: true });
 
 /** What a prompt file must not be, in the order of the checks: a test of the text and the message of the stop. */
 const PROMPT_FAULTS: ReadonlyArray<readonly [(text: string) => boolean, (plan: string) => string]> = [
@@ -613,14 +616,15 @@ function executorPrompt(
         // A stale file of another plan that cannot be removed does not stop this one.
         try { platformRemoveSync(file, { force: true }); } catch { /* left for the next call */ }
       }
-      for (const file of filesIn(dir, own)) platformRemoveSync(file, { force: true });
-      const file = path.join(dir, `${stem}${crypto.randomBytes(3).toString('hex')}`);
+      for (const entry of filesIn(dir, own, true)) removeEntry(entry);
+      const file =path.join(dir, `${stem}${crypto.randomBytes(3).toString('hex')}`);
       platformWriteSync(file, '');
       return answer(false, null, '', { prompt_file: file.replace(/\\/g, '/') });
     }
-    const files = filesIn(dir, own);
-    if (files.length !== 1) {
-      for (const file of files) platformRemoveSync(file, { force: true });
+    // A folder or a link with the name of the prompt file is none: its text is never read.
+    const files = filesIn(dir, own, true);
+    if (files.length !== 1 || !fs.lstatSync(files[0]).isFile()) {
+      for (const entry of files) removeEntry(entry);
       return answer(true, 'prompt-file-count',
         `FATAL: found no executor prompt file, or more than one, for plan ${plan}. Halting.`, { prompt: null });
     }
