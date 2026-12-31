@@ -37,6 +37,7 @@ const {
   updateBatchItems,
 } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
+const { gitIn } = require('./helpers/quick-run-cli.cjs');
 const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -342,6 +343,9 @@ describe('quick-batch: property — schema-2 recovery records survive every writ
           const tasksFile = path.join(dir, '.planning', 'tasks.md');
           fs.writeFileSync(tasksFile, records.map((_, i) => `- task ${i}`).join('\n') + '\n');
           const { batchId } = qb(['create', '--file', tasksFile]);
+          // `--head-revision` stores a commit id, so the project needs one commit to name.
+          gitIn({ root: dir, home: dir }, ['init', '-q']);
+          gitIn({ root: dir, home: dir }, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'seed']);
           const manifestPath = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
           const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
           doc.items.forEach((it, i) => Object.assign(it, records[i]));
@@ -356,7 +360,7 @@ describe('quick-batch: property — schema-2 recovery records survive every writ
 
           qb(['update', '--batch', batchId, '--updates', '[]']);
           check();
-          qb(['update', '--batch', batchId, '--head-revision', 'bbbb222']);
+          qb(['update', '--batch', batchId, '--head-revision', 'HEAD']);
           check();
 
           const last = doc.items[doc.items.length - 1];

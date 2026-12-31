@@ -1687,6 +1687,33 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.match(String(refused.error), /base revision diverged/);
   });
 
+  test('update and create store the commit id of a name, and refuse a name that git does not know', (t) => {
+    const h = history(t);
+    const qb = (...args) => runGsdTools(['quick-batch', ...args], h.project.root);
+    const read = () => fs.readFileSync(h.manifestPath, 'utf-8');
+    assert.ok(qb('update', '--batch', h.id, '--head-revision', 'main').success);
+    assert.equal(JSON.parse(read()).head_revision, h.child);
+
+    const before = read();
+    const refused = qb('update', '--batch', h.id, '--head-revision', 'no-such-name');
+    assert.equal(refused.success, false);
+    assert.match(String(refused.error), /git knows no commit "no-such-name"/);
+    assert.equal(read(), before);
+
+    const tasks = path.join(h.project.planning, 'tasks.md');
+    fs.writeFileSync(tasks, '- a task\n');
+    const made = qb('create', '--file', tasks, '--base-revision', 'HEAD', '--raw');
+    assert.ok(made.success, made.error);
+    assert.equal(JSON.parse(made.output).manifest.base_revision, h.sibling);
+
+    const batches = () => fs.readdirSync(path.join(h.project.planning, 'quick-batches'));
+    const count = batches().length;
+    const unknown = qb('create', '--file', tasks, '--base-revision', 'no-such-name');
+    assert.equal(unknown.success, false);
+    assert.match(String(unknown.error), /git knows no commit "no-such-name"/);
+    assert.equal(batches().length, count);
+  });
+
   test('without a repository, only the expected revision itself resumes', () => {
     withBatch(ID_A, (dir, id) => {
       assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: ID_A }).ok, true);
@@ -1817,7 +1844,10 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
   function createViaCli(dir, descriptions) {
     const tasksFile = path.join(dir, '.planning', 'tasks.md');
     fs.writeFileSync(tasksFile, descriptions.map((d) => `- ${d}`).join('\n') + '\n');
-    const created = qb(dir, ['create', '--file', tasksFile, '--base-revision', 'aaaa111']);
+    // The verbs store commit ids, so the project needs one commit to name.
+    gitIn({ root: dir, home: dir }, ['init', '-q']);
+    gitIn({ root: dir, home: dir }, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'seed']);
+    const created = qb(dir, ['create', '--file', tasksFile, '--base-revision', 'HEAD']);
     assert.equal(created.success, true, created.error);
     return JSON.parse(created.output).batchId;
   }
@@ -1882,14 +1912,14 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
 
       assert.ok(qb(dir, ['update', '--batch', id, '--updates', '[]']).success);
       expectV2();
-      assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'dddd444']).success);
+      assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'HEAD']).success);
       expectV2();
       assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify([{ quickId: c.quick_id, dispatchedWorktree: '/wt/c' }])]).success);
       expectV2();
 
       // resume with a transition (STATE row present for the third item) rewrites the manifest
       writeStateRowFor(dir, c);
-      const resumed = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'dddd444']);
+      const resumed = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'HEAD']);
       assert.equal(resumed.success, true, resumed.error);
       assert.equal(JSON.parse(resumed.output).transitions.length, 1);
       expectV2();
@@ -1959,14 +1989,14 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       writeDoc(dir, id, toV1(readDoc(dir, id)));
       const before = readRaw(dir, id);
 
-      const quiet = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'aaaa111']);
+      const quiet = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'HEAD']);
       assert.equal(quiet.success, true, quiet.error);
       assert.equal(JSON.parse(quiet.output).transitions.length, 0);
       assert.equal(readRaw(dir, id), before, 'no transitions: nothing written');
       assert.equal(JSON.parse(quiet.output).manifest.schema_version, 1, 'the verb reports the batch as it is on disk');
 
       writeStateRowFor(dir, readDoc(dir, id).items[1]);
-      const moved = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'aaaa111']);
+      const moved = qb(dir, ['resume', '--batch', id, '--current-base-revision', 'HEAD']);
       assert.equal(moved.success, true, moved.error);
       const after = readDoc(dir, id);
       assert.equal(after.schema_version, 2);
@@ -2048,7 +2078,7 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       ];
       assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify(updates)]).success);
       assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false, false]);
-      assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'bbbb222']).success);
+      assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'HEAD']).success);
       assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false, false]);
       // a planned mark is never cleared by a later update
       assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify([{ quickId: a.quick_id, dependsOn: [] }])]).success);

@@ -57,6 +57,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
       cwd: '/tmp/proj', ctx: CTX,
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
+      _commitId: (cwd, revision) => `${revision}-resolved`,
       _quickBatch: {
         parseTaskListFromFile: (cwd, filePath) => {
           calls.push({ fn: 'parseTaskListFromFile', cwd, filePath });
@@ -74,7 +75,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     assert.equal(calls[1].fn, 'createBatch');
     assert.equal(calls[1].ctx, CTX);
     assert.deepEqual(calls[1].items, [{ description: 'a' }, { description: 'b' }]);
-    assert.equal(calls[1].options.baseRevision, 'deadbeef');
+    assert.equal(calls[1].options.baseRevision, 'deadbeef-resolved');
     assert.deepEqual(calls[1].options.batchOptions, { note: 'x' });
   });
 
@@ -134,6 +135,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
       cwd: '/tmp/proj', ctx: CTX,
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
+      _commitId: (cwd, revision) => revision,
       _quickBatch: {
         updateBatchItems: (...args) => {
           calls.push(args);
@@ -152,6 +154,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
       cwd: '/tmp/proj', ctx: CTX,
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
+      _commitId: (cwd, revision) => revision,
       _quickBatch: {
         updateBatchItems: (...args) => {
           calls.push(args);

@@ -58,7 +58,7 @@ const cleanupEntry = (files_modified) => ok({
 });
 
 suite('#6089 row 3: quick-batch verbs give their results', [
-  qb('create', ['create', '--file', 'tasks.md', '--base-revision', 'abc', '--options', '{"a":1}'],
+  qb('create', ['create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--options', '{"a":1}'],
     ok({ after: { clean: false } }), { files: BATCH_FILES }),
   qb('create --options that is an array', ['create', '--file', 'tasks.md', '--options', '[1]'],
     usageText('--options must be a JSON object, got an array'), { files: BATCH_FILES }),
@@ -160,16 +160,19 @@ describe('#6089 row 3: a batch goes through create, update, resume and complete'
         assert.equal(r.exitCode, 0, `${argv[0]}: ${r.stderr}`);
         return JSON.parse(r.stdout);
       };
-      const made = step(['create', '--file', 'tasks.md', '--base-revision', 'abc', '--options', '{"a":1}']);
-      assert.deepEqual(pick(made.manifest, ['options', 'base_revision']), { options: { a: 1 }, base_revision: 'abc' });
+      // The verbs store the commit id of a name.
+      const made = step(['create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--options', '{"a":1}']);
+      const head = made.manifest.base_revision;
+      assert.match(head, /^[0-9a-f]{40}$/);
+      assert.deepEqual(made.manifest.options, { a: 1 });
       const batch = made.batchId;
       const [quickId] = made.manifest.items.map((i) => i.quick_id);
       const manifest = () => JSON.parse(read(root, `.planning/quick-batches/${batch}/BATCH.json`));
       step(['update', '--batch', batch, '--updates', JSON.stringify([{ quickId, dispatchedWorktree: 'w', dispatchedBranch: 'b', dispatchedBase: 'abc' }])]);
       assert.equal(manifest().items[0].dispatched_branch, 'b');
-      step(['update', '--batch', batch, '--head-revision', 'def']);
-      assert.equal(manifest().head_revision, 'def');
-      step(['resume', '--batch', batch, '--current-base-revision', 'def']);
+      step(['update', '--batch', batch, '--head-revision', 'HEAD']);
+      assert.equal(manifest().head_revision, head);
+      step(['resume', '--batch', batch, '--current-base-revision', head]);
       step(['complete', '--batch', batch, '--quick-id', quickId, '--description', 'did it', '--date', '2026-01-01', '--commit', 'abc1234', '--directory', 'dd']);
       assert.equal(manifest().items[0].commit, 'abc1234');
     } finally {
@@ -542,9 +545,9 @@ const SHIPPED_GATES_AND_FAMILIES = [
   [0, 'refactor accept --phase 3'],
   [0, ['refactor', 'decline', '--phase', '3', '--reason', 'flat dispatch table, not a real hotspot']],
   [0, 'quick-batch parse-args --stdin'],
-  [0, 'quick-batch create --file tasks.md --base-revision abc'],
+  [0, 'quick-batch create --file tasks.md --base-revision HEAD'],
   [1, 'quick-batch complete --batch x --quick-id q --description d --date 2026-01-01 --commit abc --directory dd', 'usage', 'no BATCH.json found for batch x'],
-  [1, 'quick-batch update --batch x --head-revision abc', 'usage', 'no BATCH.json found for batch x'],
+  [1, 'quick-batch update --batch x --head-revision HEAD', 'usage', 'no BATCH.json found for batch x'],
   [1, ['quick-batch', 'update', '--batch', 'x', '--updates', '[{"quickId":"x","dispatchedWorktree":null}]'], 'usage', 'no BATCH.json found for batch x'],
   [1, 'quick-batch resume --batch', 'usage', 'Usage: gsd-tools quick-batch resume'],
   [1, 'quick-batch resume --batch x', 'usage', 'no BATCH.json found for batch x'],
