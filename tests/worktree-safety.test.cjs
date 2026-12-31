@@ -6047,7 +6047,7 @@ describe('bug-3707: startup orphan sweep is wired into workflow entry points', (
     // #7888: the guard is the condition of the paragraph that holds the call; no shell value carries it.
     assert.match(
       content,
-      /^If `use_worktrees` is true, sweep orphaned worktrees[^\n]*\r?\n\r?\n```bash\r?\ngsd_run query worktree\.reap-orphans --run \{run\}\r?\n```/m,
+      /^If `use_worktrees` is true, sweep orphaned worktrees[^\r\n]*\r?\n\r?\n```bash\r?\ngsd_run query worktree\.reap-orphans --run \{run\}\r?\n```/m,
       'quick.md must sweep at startup, only when use_worktrees is true',
     );
   });
