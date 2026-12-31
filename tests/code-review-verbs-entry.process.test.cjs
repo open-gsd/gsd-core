@@ -155,6 +155,22 @@ describe('#7878: the entry of the review verbs', () => {
     assert.ok(started.review_path.endsWith('/03A-orders/03A-REVIEW.md'), started.review_path);
   });
 
+  for (const [typed, config, folder, prefix] of [
+    ['AUTH-1', { phase_naming: 'custom' }, 'AUTH-1-login', '01'],
+    ['CK-05', { project_code: 'CK' }, 'CK-05-login', '05'],
+  ]) {
+    test(`${typed}: the report has the file name of init, and the earlier one is archived`, (t) => {
+      const { root } = h.project(t, { config: { commit_docs: true, ...config } });
+      h.write(root, '.planning/ROADMAP.md', `# Roadmap\n\n## Milestone v1.0\n\n### Phase ${typed}: Login\n**Goal:** g\n`);
+      const phase = `.planning/phases/${folder}`;
+      h.write(root, `${phase}/${prefix}-REVIEW.md`, REVIEW);
+      const { run } = h.start(root, typed);
+      const started = h.verb(root, 'review.start', run);
+      assert.ok(started.review_path.endsWith(`/${folder}/${prefix}-REVIEW.md`), started.review_path);
+      assert.equal(h.read(root, `${phase}/${prefix}-REVIEW.pass-1.md`), REVIEW);
+    });
+  }
+
   test('a link to a file is not the folder of a phase', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
     const f = fixture(t);
     const outside = createTempDir('gsd-7878-outside-');
