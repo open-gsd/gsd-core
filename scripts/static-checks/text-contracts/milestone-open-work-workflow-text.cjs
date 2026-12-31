@@ -59,7 +59,7 @@ function auditStep(md) {
   // The parse line and its stop equal those of the file's first step, which the --ws tests pin.
   const lines = splitLines(md);
   const at = lines.findIndex((l) => l.startsWith('GSD_WS='));
-  if (!run[0].endsWith("<<'GSD_ARGS_END' || true") || run[1] !== '$ARGUMENTS' || !isDeepStrictEqual(run.slice(4, 6), lines.slice(at, at + 2)) || run[6] !== 'PREVIEW=$(gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }})' || run[7] !== UNWRAP) return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
+  if (!run[0].endsWith("<<'GSD_ARGS_END' || true") || run[1] !== '$ARGUMENTS' || !isDeepStrictEqual(run.slice(4, 6), lines.slice(at, at + 2)) || run[6] !== 'PREVIEW=$(gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}) || exit' || run[7] !== UNWRAP) return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
   const start = spans.indexOf('reason');
   if (!isDeepStrictEqual(spans.slice(start, start + MAPPING_SPANS.length), MAPPING_SPANS)) return `the mapping of a gate_warnings entry to open_work is not ${MAPPING_SPANS.join(', ')}`;
   return true;
