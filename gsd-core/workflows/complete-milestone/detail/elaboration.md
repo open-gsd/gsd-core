@@ -273,6 +273,9 @@ git diff --cached --quiet || stop "there are staged changes. Commit or unstage t
 [ -n "${BASE_BRANCH}" ] || stop "there is no base branch."
 case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
 [ -n "$BRANCHES" ] || stop "there is no branch to merge."
+# icase: on a disk that ignores letter case, state.md and STATE.md are one file.
+match=literal
+[ "$(git config --type=bool core.ignorecase)" != true ] || match=icase,literal
 for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
   git rev-parse -q --verify "$ref^{commit}" >/dev/null \
     || stop "there is no local commit $(printf %q "$ref"). Create the local branch first with 'git checkout $(printf %q "$ref")', then start again."
@@ -283,11 +286,15 @@ for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
     q=$p
     while :; do
       if [ -L "$q" ] || { [ -e "$q" ] && { [ "$q" = "$p" ] || [ ! -d "$q" ]; }; }; then
-        # icase: on a disk that ignores letter case, state.md and STATE.md are one file.
+        # git replaces a folder that holds only folders: no file, link or repository.
+        files=$q
+        if [ -d "$q" ] && [ ! -L "$q" ] && [ ! -e "$q/.git" ]; then
+          files=$(git -C "$q" ls-files -c -o) || stop "git cannot list the files in $(printf %q "$q")."
+        fi
         # icase knows ASCII letters only, so a path without a tracked match stops too.
-        others=$(git ls-files -o -- ":(icase,literal)$q") || stop "git cannot list the files that it does not track."
-        tracked=$(git ls-files -- ":(icase,literal)$q") || stop "git cannot list the files that it tracks."
-        if [ -n "$others" ] || [ -z "$tracked" ]; then
+        others=$(git ls-files -o -- ":($match)$q") || stop "git cannot list the files that it does not track."
+        tracked=$(git ls-files -- ":($match)$q") || stop "git cannot list the files that it tracks."
+        if [ -n "$files" ] && { [ -n "$others" ] || [ -z "$tracked" ]; }; then
           stop "git does not track what is at $(printf %q "$q"), and $(printf %q "$ref") has $(printf %q "$p"). Move such files away or commit them, then start again."
         fi
       fi

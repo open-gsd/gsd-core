@@ -396,6 +396,36 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         });
       }
 
+      // git replaces a folder that holds only folders. The control holds one ignored file.
+      for (const [name, file, exitCode] of [['only empty folders', null, 0], ['an ignored file', 'my.note', 1]]) {
+        test(`${shell}: ${mode} merge: a folder with ${name} where the branch has a file`, (t) => {
+          const { git, dir, branch } = repository(t);
+          branch('p1', '.planning/x', 'from p1\n');
+          git('checkout', 'work');
+          fs.writeFileSync(path.join(dir, '.git', 'info', 'exclude'), '.planning/\n');
+          fs.mkdirSync(path.join(dir, '.planning', 'x', 'empty'), { recursive: true });
+          if (file) fs.writeFileSync(path.join(dir, '.planning', 'x', file), 'of the user\n');
+          const result = merge(shell, dir, marker, onMain);
+          assert.equal(result.exitCode, exitCode, result.stderr);
+          if (file) assert.equal(fs.readFileSync(path.join(dir, '.planning', 'x', file), 'utf8'), 'of the user\n');
+        });
+      }
+
+      test(`${shell}: ${mode} merge: an untracked state.md beside the tracked STATE.md does not stop`, (t) => {
+        const { git, dir, branch } = repository(t);
+        // The disk decides, not the platform.
+        fs.writeFileSync(path.join(dir, '.git', 'case-probe'), '');
+        if (fs.existsSync(path.join(dir, '.git', 'CASE-PROBE'))) return t.skip('the disk ignores letter case');
+        branch('main', '.planning/STATE.md', 'start\n');
+        git('branch', '-f', 'work', 'main');
+        branch('p1', '.planning/STATE.md', 'from p1\n');
+        git('checkout', 'work');
+        fs.writeFileSync(path.join(dir, '.planning', 'state.md'), 'of the user\n');
+        const result = merge(shell, dir, marker, onMain);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'state.md'), 'utf8'), 'of the user\n');
+      });
+
       test(`${shell}: ${mode} merge: an ignored file where the branch has a folder stops and is kept`, (t) => {
         const { git, dir, branch } = repository(t);
         branch('p1', '.planning/x/y', 'from p1\n');
