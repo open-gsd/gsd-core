@@ -260,6 +260,14 @@ describe('#7879: a plan that the index does not give', () => {
       assert.deepEqual([ask().block, ask().reason], [true, 'plan-index-error']);
     });
   }
+
+  test('check plan-isolation blocks it with worktrees off too', (t) => {
+    const p = started(t);
+    const args = ['plan-isolation', '--run', p.run, '--plan', '01-09', '--use-worktrees', 'false'];
+    assert.deepEqual([gate(p, args).block, gate(p, args).reason], [true, 'plan-not-indexed']);
+    const off = started(t, { config: { workflow: { use_worktrees: false } } });
+    assert.equal(gate(off, ['plan-isolation', '--run', off.run, '--plan', '01-09']).block, true);
+  });
 });
 
 describe('#7879: the branch name of a printed command', () => {
