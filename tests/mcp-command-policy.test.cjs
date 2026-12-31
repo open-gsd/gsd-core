@@ -473,6 +473,11 @@ describe('a bare --', () => {
     assert.equal(dashed.ok, true, dashed.stderr);
     assert.equal(dashed.stdout, plain.stdout);
 
+    // `--pick` needs JSON output, so the dispatcher leaves out `--raw`.
+    const picked = dispatchGsdCommand({ family: 'generate-slug', args: ['Hello World', '--pick', 'slug'], cwd: root });
+    assert.equal(picked.ok, true, picked.stderr);
+    assert.equal(picked.stdout.trim(), 'hello-world');
+
     const failed = dispatchGsdCommand({ family: 'current-timestamp', subcommand: 'date', args: ['--'], cwd: root });
     assert.equal(failed.ok, false);
     assert.equal(JSON.parse(failed.stderr).reason, 'usage');
@@ -577,7 +582,8 @@ describe('the policy and the CLI read one command', () => {
       const normalized = accepted(tokens);
       // `state json` writes the time of the call, which differs between the two runs.
       const timeless = (value) => value?.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, '<time>');
-      // `--pick` reads JSON output, which `--raw` replaces with plain text.
+      // `--pick` reads JSON output, which `--raw` can replace with plain text. The dispatcher of the MCP tool leaves
+      // out `--raw` for the same calls.
       const form = tokens.includes('--pick') ? [] : ['--raw'];
       const run = (argv, cwd) => {
         const { success, output, error, exitCode } = runGsdTools([...argv, ...form, '--json-errors'], cwd);

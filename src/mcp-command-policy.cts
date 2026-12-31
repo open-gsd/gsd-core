@@ -276,7 +276,10 @@ function resolve(request: McpCommandRequest): McpCommandResolution {
 
 type Accepted = Extract<McpCommandResolution, { ok: true }>;
 
-/** The request that the dispatched argv of `call` makes: the dispatcher adds its flags before a bare `--`. */
+/**
+ * The request that the dispatched argv of `call` makes: the dispatcher adds its flags before a bare `--`. The
+ * dispatcher leaves out `--raw` with `--pick`; `resolve` removes each `--raw`, so both forms read the same.
+ */
 function dispatched(request: McpCommandRequest, call: Accepted): McpCommandRequest {
   const dashes = call.args.indexOf('--');
   const end = dashes === -1 ? call.args.length : dashes;

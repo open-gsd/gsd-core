@@ -1210,11 +1210,14 @@ export function dispatchGsdCommand({
   // #7948: main() reads no --cwd after a bare `--`, so the flags of the dispatcher go before it.
   const dashes = call.indexOf('--');
   const end = dashes === -1 ? call.length : dashes;
+  // `--pick` reads the JSON output of the command, and `--raw` can replace that output with plain text.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #7948: a global flag (GLOBAL_FLAGS), read before the verb is known
+  const picks = call.slice(0, end).includes('--pick');
   const argv = [
     toolsPath,
     ...call.slice(0, end),
     '--cwd', resolvedCwd,
-    '--raw',
+    ...(picks ? [] : ['--raw']),
     '--json-errors',
     ...call.slice(end),
   ];
