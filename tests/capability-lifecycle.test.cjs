@@ -4466,24 +4466,27 @@ test('#7971: an update that asks returns each reason', async () => {
   assert.deepStrictEqual(await reasons(cap('2.0.0')), [REASON_NO_HOST]);
 });
 
-/** `gsd-tools` in the project `dir`, with the consent home `home`. */
-const gsdTools = (dir, home, args, input) => runNode(
-  [path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), ...args, '--cwd', dir],
+/** The entry file `bin` in the project `dir`, with the consent home `home`. */
+const runEntry = (bin, dir, home, args, input) => runNode(
+  [path.join(__dirname, '..', 'gsd-core', 'bin', bin), ...args, '--cwd', dir],
   { cwd: dir, env: { ...process.env, GSD_HOME: home }, input },
 );
+const gsdTools = (...call) => runEntry('gsd-tools.cjs', ...call);
+/** #7875: `capability install` and `capability update` run only through gsd_exec. */
+const gsdExec = (...call) => runEntry('gsd-exec.cjs', ...call);
 
 test('#7971: capability update stops for the consent, and update --all gives the reason in its JSON', () => {
   const dir = hostProject(acmeConfig('http://first.test:1'));
   const home = consentHome();
   const source = runtime();
   fs.writeFileSync(path.join(source, 'capability.json'), JSON.stringify(acmeCap()));
-  const installed = gsdTools(dir, home, ['capability', 'install', source, '--scope', 'project', '--yes']);
+  const installed = gsdExec(dir, home, ['capability', 'install', source, '--scope', 'project', '--yes']);
   assert.strictEqual(installed.exitCode, 0, installed.stdout + installed.stderr);
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), acmeConfig('http://second.test:2'));
 
-  const one = gsdTools(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
+  const one = gsdExec(dir, home, ['capability', 'update', ACME_ID, '--scope', 'project']);
   assert.strictEqual(one.exitCode, 1, one.stdout + one.stderr);
-  const all = gsdTools(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
+  const all = gsdExec(dir, home, ['capability', 'update', '--all', '--scope', 'project', '--raw']);
   assert.deepStrictEqual(
     JSON.parse(all.stdout).updated[0].consentReasons, [lifecycle.CONSENT_REASON.HOST_DIFFERS], all.stdout + all.stderr,
   );
@@ -5072,10 +5075,13 @@ for (const scope of ['project', 'global']) {
       ...opts, ...extra, _resolve: fakeResolve(cap, { integrity: `sha512-${cap.version}` }),
     });
     assert.strictEqual((await run('installCapability', laneCap('1.0.0'), { consentGranted: true })).status, 'installed');
-    for (const change of [{ host: 'http://other.test:1' }, { model: 'two' }]) {
+    const { SURFACE_CHANGED, HOST_DIFFERS } = lifecycle.CONSENT_REASON;
+    // Only a project has a consent record, so only there the new host also differs from a recorded one.
+    const newHost = scope === 'project' ? [SURFACE_CHANGED, HOST_DIFFERS] : [SURFACE_CHANGED];
+    for (const [change, reasons] of [[{ host: 'http://other.test:1' }, newHost], [{ model: 'two' }, [SURFACE_CHANGED]]]) {
       const res = await run('upgradeCapability', laneCap('2.0.0', change));
       assert.strictEqual(res.status, 'aborted', JSON.stringify(change));
-      assert.deepStrictEqual(res.consentReasons, [lifecycle.CONSENT_REASON.SURFACE_CHANGED], JSON.stringify(change));
+      assert.deepStrictEqual(res.consentReasons, reasons, JSON.stringify(change));
     }
     const extra = { 'review.acme_other': { type: 'string', default: 'x', description: 'Other.' } };
     assert.strictEqual((await run('upgradeCapability', laneCap('2.0.0', { extra }))).status, 'upgraded');
