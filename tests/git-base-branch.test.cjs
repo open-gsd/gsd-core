@@ -2940,3 +2940,16 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     assert.ok(status.includes('script2.sh'), 'code change must be present');
   });
 });
+
+// #7888: like the other exports of the module, the name check takes the root context and not a folder.
+describe('isWorkBranchName takes the root context', () => {
+  const { isWorkBranchName } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+  const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+  test('a folder as text is refused, and a context gives the answer', () => {
+    const dir = os.tmpdir();
+    assert.throws(() => isWorkBranchName(dir, 'quick/a'), /isWorkBranchName: a ProjectContext is required/);
+    assert.equal(isWorkBranchName(stubProjectContext(dir), 'quick/a'), true);
+    assert.equal(isWorkBranchName(stubProjectContext(dir), '-x'), false);
+  });
+});
