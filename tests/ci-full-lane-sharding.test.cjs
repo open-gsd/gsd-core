@@ -40,7 +40,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
@@ -183,150 +182,59 @@ test('the full test lane is sharded and complete (#2952)', async (t) => {
     );
   });
 
-  await t.test('the aux suites are pinned to one shard that actually exists', () => {
-    // Pinning to a LIVE shard is the whole assertion. A pin to a shard the
-    // matrix no longer declares — say the count moves to 4 and these `if:`
-    // conditions keep naming 1/3 — means the aux suites stop running entirely
-    // while every check stays green. Checking only that some shard literal is
-    // present would not catch that, so the literal is resolved against the
-    // shards the matrix actually declares.
-    const declared = fullLanes.map((e) => String(e.shard));
-    const auxScripts = ['test:integration', 'test:security', 'test:install', 'test:slow'];
-    const pins = new Set();
-
-    for (const script of auxScripts) {
-      const step = workflow.jobs.test.steps.find(
-        (s) => typeof s.run === 'string' && s.run.includes(script),
-      );
-      assert.ok(step, `no step runs \`npm run ${script}\``);
-
-      const pin = /matrix\.shard == '([^']+)'/.exec(String(step.if));
-      assert.ok(
-        pin,
-        `the \`${script}\` step is not pinned to a single shard; it would run `
-        + 'once per shard and multiply its cost for no extra signal.',
-      );
-      assert.ok(
-        declared.includes(pin[1]),
-        `the \`${script}\` step is pinned to shard '${pin[1]}', which the matrix `
-        + `does not declare (${JSON.stringify(declared)}). That condition can `
-        + 'never be true, so this suite would silently never run.',
-      );
-      pins.add(pin[1]);
-    }
-
-    assert.equal(
-      pins.size, 1,
-      `the aux suites are split across shards ${JSON.stringify([...pins])}; they `
-      + 'are meant to run together on exactly one.',
-    );
-  });
 });
 
-// #4070: the aux suites (integration/security/install/slow) are pinned to
-// shard 1 only, but the LPT unit-test packer that balances the shards had
-// no visibility into that fixed cost — it balanced the unit-test slice as if
-// all shards carried equal fixed cost, structurally overloading shard
-// 1. RUN_TESTS_SHARD_RESERVE tells scripts/run-tests.cjs's selectShard to
-// give shard 1 a virtual head start in weight equal to the aux suites'
-// measured cost, so the packer routes fewer unit-test files to it. See
-// tests/run-tests-harness.test.cjs's "selectShard reserved-weight partition
-// (#4070)" describe block for the packer-side math; this file only pins the
-// WORKFLOW wiring — that the reserve literal actually reaches the full-scope
-// shards and does NOT leak onto the unrelated windows lane.
-test('shard 1\'s aux-suite cost is reserved out of the unit-test packer (#4070)', async (t) => {
+// #8081: the extra suites run in a job of their own. They ran on shard 1 before,
+// with a fixed reserve (RUN_TESTS_SHARD_RESERVE, #4070) that gave that shard
+// fewer unit files. Two measurements showed that no fixed reserve fits them.
+const EXTRA_JOB = 'test-extra-suites';
+const EXTRA_SUITES = ['test:integration', 'test:security', 'test:install', 'test:slow'];
+const FULL_MATRIX_ONLY = "needs.changes.outputs.full_matrix == 'true'";
+
+test('each extra suite runs exactly once in a full run (#8081)', () => {
   const workflow = loadWorkflow('test.yml');
+  const all = Object.entries(workflow.jobs).flatMap(
+    ([job, { steps = [] }]) => steps.map((step) => ({ job, step })),
+  );
+  for (const script of EXTRA_SUITES) {
+    const found = all.filter(({ step }) => String(step.run || '').trim() === `npm run ${script}`);
+    assert.deepEqual(found.map((f) => f.job), [EXTRA_JOB], `npm run ${script}`);
+    const fullOnly = script === 'test:install' || script === 'test:slow';
+    assert.equal(found[0].step.if, fullOnly ? FULL_MATRIX_ONLY : undefined, `condition of ${script}`);
+    assert.equal(found[0].step['continue-on-error'], undefined, `${script} must fail its job`);
+  }
+  assert.equal(workflow.jobs[EXTRA_JOB].strategy, undefined, 'a matrix would run each suite more than once');
+});
 
-  // Reserve value derivation (see .gsd/bug/fix-4070-shard1-aux-suite-budget/
-  // 10-diagnosis.md "Rejected fixes" for the full computation): aux-suite
-  // fixed cost measured at ~216-224s combined across two real runs (issue
-  // #4070's cited evidence, runs 33278340189 and 33285384930); shard 1's
-  // current unit-only real cost (~584-615s, same issue) divided by its
-  // current unit-only LPT weight (209.46, computed locally against
-  // tests/test-timings.json) gives an empirical ~2.86s-per-weight-unit
-  // conversion; 220s / 2.86 ≈ 77 weight units — roughly 77 average-cost test
-  // files' worth of virtual head start.
-  //
-  // #5805: tests/test-timings.json was re-measured from per-file durations
-  // on the CI runners under c8 (push run 40895178866 on next), which moved the
-  // table mean to ~6099ms of summed per-file duration per weight unit. The
-  // same unit-vs-wall conversion, refit on that run (shard 2/3 held ~1066s
-  // more summed per-file duration than shard 3/3 and ran ~550s longer, so
-  // ~0.52s of wall per summed second, ~3.17s of wall per weight unit), gives
-  // 220s / 3.17 ≈ 69 weight units for the same aux-suite wall cost.
-  //
-  // #7299: re-verified 69 — did NOT re-derive it upward — when the lane was
-  // re-sharded four ways and the table refreshed from merge_group run
-  // 50716807840's artifacts (the table mean moved 7557ms -> 5417ms). The aux
-  // suites re-measure at ~279-307s combined (runs 50716807840 and
-  // 50717931382). Refitting the #4070-original conversion (shard 1's unit-only
-  // wall over its unit-only LPT weight) on run 50716807840 gives 643.8s /
-  // 314.73 = 2.05s per weight unit, so a formula-sized reserve would be
-  // 279-307s / 2.05 ≈ 136-150 weight units; the reserve stays 69 because its
-  // job is to keep shard 1 OFF the pole, not
-  // to balance shard 1 against the others. A simulation of the four-way
-  // partition through the REAL packer (selectShard/packChunks/
-  // partitionIsolatedFiles, sanity-checked to reproduce CI's observed
-  // 398/402/402 split exactly — same files, same order) puts the predicted
-  // pole at 965.7s with 1:69 versus 1015.8s at 1:143: the four-way per-bin
-  // share (260.76 weight) is smaller than the three-way one (383.73), so a
-  // formula-sized reserve over-reserves shard 1 and pushes the pole UP. The
-  // refreshed table plus the fourth shard is what restores the headroom:
-  // predicted pole 965.7s against the 32-minute cap, versus shard 3/3's
-  // observed 30m58s = 96.8% of it (#7299).
-  //
-  // #8081: six shards, and the reserve is 140. The first choice was 80, from a
-  // model with 311 s for the aux suites. Three measured six-shard runs with 80
-  // (52997703670, 52997707918, 52997711829) missed the target: shard 1 was the
-  // slowest each time, with 1,267 / 1,323 / 1,341 s, because its aux suites took
-  // 399-420 s. A model that is fitted to these runs gives, for the slowest
-  // shard, a median of 1,063 s and at most 1,183 s with 140. The same list of
-  // files takes up to a third longer on one runner than on another, so only
-  // measured runs can confirm a reserve.
-  const EXPECTED_RESERVE = '1:140';
+test('the extra-suites job has the setup and the conditions of the shards (#8081)', () => {
+  const { jobs } = loadWorkflow('test.yml');
+  const extra = jobs[EXTRA_JOB];
+  for (const key of ['needs', 'if', 'timeout-minutes', 'env', 'permissions']) {
+    assert.deepEqual(extra[key], jobs.test[key], key);
+  }
+  assert.equal(extra['runs-on'], 'ubuntu-latest');
+  // Each setup step is a step of the `test` job, with the Node version of its rows.
+  const setup = (step) => JSON.stringify({
+    uses: step.uses, run: step.run, env: step.env, with: step.with,
+  }).replaceAll('${{ matrix.node-version }}', '24');
+  const shardSteps = new Set(jobs.test.steps.map(setup));
+  const first = extra.steps.findIndex((s) => String(s.run || '').startsWith('npm run test:'));
+  assert.ok(first > 0, 'the job runs no suite after its setup');
+  for (const step of extra.steps.slice(0, first)) {
+    assert.ok(shardSteps.has(setup(step)), `not a setup step of the shards: ${step.name || step.uses}`);
+  }
+  for (const needle of ['ci-guard-runner.cjs', 'ci-rebase-check.cjs', 'npm ci', 'check-npm-integrity.cjs']) {
+    assert.ok(extra.steps.slice(0, first).some((s) => String(s.run || '').includes(needle)), needle);
+  }
+});
 
-  await t.test('the unit-test step reserves shard 1\'s aux-suite cost for the full-scope lane', () => {
-    const unitStep = workflow.jobs.test.steps.find(
-      (s) => typeof s.run === 'string' && s.run.includes('test:coverage:unit:raw'),
-    );
-    assert.ok(unitStep, 'no step in the test job runs the raw unit coverage script');
-    const reserveEnv = unitStep.env && unitStep.env.RUN_TESTS_SHARD_RESERVE;
-    assert.ok(
-      reserveEnv,
-      'the unit-test step declares no RUN_TESTS_SHARD_RESERVE env var — shard 1 would carry '
-      + 'the aux-suite cost with no offsetting reduction in its unit-test share (#4070)',
-    );
-    assert.match(
-      String(reserveEnv), /matrix\.scope == 'full'/,
-      'RUN_TESTS_SHARD_RESERVE must be conditioned on `scope == \'full\'` — the windows lane '
-      + 'runs no aux suites on its own shard 1 and must not be penalized for a cost it never pays',
-    );
-    assert.match(
-      String(reserveEnv), new RegExp(escapeRegex(EXPECTED_RESERVE)),
-      `RUN_TESTS_SHARD_RESERVE does not carry the documented reserve literal ${EXPECTED_RESERVE} — `
-      + 'if the aux-suite cost was re-measured, update BOTH this literal and the derivation '
-      + 'comment above (and the diagnosis doc) together, the same discipline LANE_COSTS uses',
-    );
-  });
-
-  await t.test('the windows lane is not given a reserve it does not need', () => {
-    // The reserve env is a single ternary string shared by every scope, so
-    // this is really the same assertion as above stated the other way: for
-    // any matrix entry that is NOT scope:full, the expression must resolve
-    // falsy. Evaluated structurally (parsing the ternary) rather than by
-    // simulating GitHub's expression engine.
-    const unitStep = workflow.jobs.test.steps.find(
-      (s) => typeof s.run === 'string' && s.run.includes('test:coverage:unit:raw'),
-    );
-    const reserveEnv = String((unitStep.env && unitStep.env.RUN_TESTS_SHARD_RESERVE) || '');
-    const ternary = /\$\{\{\s*matrix\.scope == 'full'\s*&&\s*'[^']*'\s*\|\|\s*'([^']*)'\s*\}\}/.exec(reserveEnv);
-    assert.ok(ternary, `RUN_TESTS_SHARD_RESERVE is not a scope-gated ternary: ${reserveEnv}`);
-    assert.equal(
-      ternary[1], '',
-      'the non-full-scope branch of the reserve ternary must resolve to an empty string, so '
-      + 'the windows and targeted lanes see no reserve at all',
-    );
-  });
+test('no job reserves weight for another step (#8081)', () => {
+  const { jobs } = loadWorkflow('test.yml');
+  for (const [name, job] of Object.entries(jobs)) {
+    for (const holder of [job, ...(job.steps || [])]) {
+      assert.equal(holder.env && holder.env.RUN_TESTS_SHARD_RESERVE, undefined, name);
+    }
+  }
 });
 
 test('the merged coverage gate survives sharding (#2952)', async (t) => {

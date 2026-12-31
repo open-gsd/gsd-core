@@ -80,15 +80,13 @@ const LANE_COSTS = [
     // honest floor and the budget moves 21 -> 32 (1.5x headroom).
     measuredMinutes: 21,
     // Sharded six ways as of #8081 (four as of #7299, three as of #2952), so
-    // this is ONE shard's cost, not the whole unit suite. The six-shard cost is
-    // not measured yet: the figures in this entry come from fewer shards. Five
-    // shards were measured at 1,249 to 1,319 s (runs 52925253807, 52925295566,
-    // 52925306900) and were not enough. Shard 1 carries the unsharded aux
-    // suites (integration/security/install/slow) — #4070 fixed the LPT
-    // unit-test packer to reserve shard 1's aux-suite cost
-    // (RUN_TESTS_SHARD_RESERVE, see .github/workflows/test.yml and
-    // tests/ci-full-lane-sharding.test.cjs) so shard 1 gets a smaller
-    // unit-test share than the other shards. Before sharding the same lane cost
+    // this is ONE shard's cost, not the whole unit suite. Five shards were
+    // measured at 1,249 to 1,319 s (runs 52925253807, 52925295566, 52925306900).
+    // Six shards, with the extra suites on shard 1, were measured twice: the
+    // slowest shard took 1,267 / 1,323 / 1,341 s (runs 52997703670, 52997707918,
+    // 52997711829) and 1,184 / 1,359 / 1,353 s (runs 53005675663, 53005689067,
+    // 53005702209). The extra suites now have a job of their own, and six shards
+    // without them are not measured yet. Before sharding the same lane cost
     // 15m20s and blew a 15-minute cap (#2952).
     //
     // #7299 re-measured the long pole under the three-way shape: shard 3/3 ran
@@ -108,6 +106,15 @@ const LANE_COSTS = [
     // deleted by #4641 (test-conformance is the sole Windows selector), so this
     // one job-level budget now covers the ubuntu rows alone.
     evidence: 'run 33278340189 — 13m48s completed; run 33285384930 — CANCELLED at ~14m51s (#4070)',
+  },
+  {
+    job: 'test-extra-suites',
+    measuredMinutes: 8,
+    // #8081: the integration, security, install and slow suites. This figure is
+    // not a run of the job: it is the time of the four steps on shard 1 (267 to
+    // 433 s in six runs) plus the setup of that job (26 to 39 s). The cap is the
+    // cap of the shards.
+    evidence: 'runs 52997711829 and 53005689067, shard 1: steps and setup of the four suites',
   },
   {
     job: 'coverage-gate',
@@ -501,6 +508,7 @@ test('mutation.yml mutate job timeout budgets (#4036)', async (t) => {
 test('near-cap check CI_JOB_TIMEOUT_MINUTES literals match each job\'s own timeout-minutes (#4036)', async (t) => {
   const staticLanes = [
     { workflowFile: 'test.yml', jobKey: 'test', envLiteral: '32' },
+    { workflowFile: 'test.yml', jobKey: 'test-extra-suites', envLiteral: '32' },
     { workflowFile: 'test.yml', jobKey: 'test-conformance', envLiteral: '45' },
     { workflowFile: 'install-smoke.yml', jobKey: 'smoke', envLiteral: '12' },
   ];
@@ -528,6 +536,11 @@ test('near-cap check CI_JOB_TIMEOUT_MINUTES literals match each job\'s own timeo
     assert.ok(testWorkflow.jobs.test.name.startsWith('test ('),
       'test.yml jobs.test.name no longer starts with "test (" — update JOB_RULES in scripts/ci-timeout-report.cjs to match');
     assert.equal(testRule.test('test (ubuntu-latest, 24, shard 1/3)'), true);
+
+    const extraRule = JOB_RULES.find((r) => r.workflowFile === 'test.yml' && r.jobKey === 'test-extra-suites');
+    assert.equal(testWorkflow.jobs['test-extra-suites'].name, 'extra suites (ubuntu-latest, 24)',
+      'test.yml jobs.test-extra-suites.name changed — update JOB_RULES to match');
+    assert.equal(extraRule.test('extra suites (ubuntu-latest, 24)'), true);
 
     const testInertRule = JOB_RULES.find((r) => r.workflowFile === 'test.yml' && r.jobKey === 'test-inert');
     assert.equal(testWorkflow.jobs['test-inert'].name, 'test (inert CI)',
