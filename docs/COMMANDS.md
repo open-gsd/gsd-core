@@ -2036,6 +2036,7 @@ Execute a trivial task inline — no subagents, no planning overhead. For typo f
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `task description` | No | What to do (prompted if omitted) |
+| `--ws <name>` | No | Log the task in the STATE.md of this workstream |
 
 **Not a replacement for `/gsd-quick`** — use `/gsd-quick` for anything needing research, multi-step planning, or verification.
 

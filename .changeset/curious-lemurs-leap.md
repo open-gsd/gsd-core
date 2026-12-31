@@ -2,4 +2,4 @@
 type: Added
 pr: 0
 ---
-**`/gsd:quick-batch` keeps the modes of a batch, and `quick`, `quick-batch` and `fast` run on the run context** — a resume of a batch dropped its `--validate` and `--research` choice unless you typed it again. The batch now stores the choice when it is created, each resume uses it, and a different choice is refused. A new batch of a `--ws` run is stored in that workstream. A wrong argument is refused before a file changes. (#7888)
+**`/gsd:quick-batch` keeps the modes of a batch. `quick`, `quick-batch` and `fast` run on the run context** — a resume of a batch dropped its `--validate` and `--research` choice unless you typed it again. The batch now stores the choice when it is created, each resume uses it, and a different choice is refused. A new batch of a `--ws` run is stored in that workstream. A wrong argument is refused before a file changes. (#7888)
