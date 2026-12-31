@@ -55,7 +55,7 @@ The executor MUST:
 
 ## Escalation: end-of-phase TDD review under TDD
 
-The existing end-of-phase TDD review (in `workflows/execute-phase.md`'s `tdd_review_checkpoint` step) is normally **advisory** — it surfaces gate violations but does not block phase completion.
+The existing end-of-phase TDD review (the `tdd.review-checkpoint` gate that `workflows/execute-phase/steps/verify-phase-goal.md` runs) is normally **advisory** — it surfaces gate violations but does not block phase completion.
 
 Under TDD mode, escalate this to **blocking**:
 - If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete.
