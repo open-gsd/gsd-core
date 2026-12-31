@@ -10,7 +10,7 @@ Run the gate of the plan. `{use_worktrees}` is `false` when `USE_WORKTREES` is `
 gsd_run check plan-isolation --run {run} --plan {plan_id} --use-worktrees {use_worktrees}
 ```
 
-`USE_WORKTREES_FOR_PLAN` is `use_worktrees` of the answer. Show `message` when it is not empty. A failed call stops the wave.
+`USE_WORKTREES_FOR_PLAN` is `use_worktrees` of the answer. Show `message` when it is not empty. A `block` that is true, or a failed call, stops the wave.
 
 The verb reads `files_modified` and `files_deleted` of the plan and the submodule paths of `.gitmodules` (#2772, #3003). A plan that declares no path, in a project with submodules, gets no worktree.
 

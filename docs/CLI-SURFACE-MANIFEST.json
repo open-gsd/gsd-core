@@ -692,6 +692,7 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
+        "harness-worktree": "boolean",
         "plan": "value"
       },
       "required": [

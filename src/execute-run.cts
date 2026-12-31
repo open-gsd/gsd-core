@@ -295,7 +295,12 @@ function tipOf(ctx: ProjectContext, branch: string): { sha: string; time: number
 }
 
 /** How long a dispatched plan has shown no progress, and whether that is a stall. */
-function planProgress(ctx: ProjectContext, id: string, plan: string, { clock = Date }: { clock?: Clock } = {}): Result<Judgement> {
+function planProgress(
+  ctx: ProjectContext,
+  id: string,
+  plan: string,
+  { clock = Date, harnessWorktree = false }: { clock?: Clock; harnessWorktree?: boolean } = {},
+): Result<Judgement> {
   const checked = planId(plan);
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
@@ -306,10 +311,10 @@ function planProgress(ctx: ProjectContext, id: string, plan: string, { clock = D
       last_plan_commit: null, last_branch_commit: null, idle_minutes: null, stalled: false, reason: 'no-dispatch-record',
     }));
   }
-  // Across every branch (#6117): a worktree executor commits on its own branch until the wave merges. A scope that
-  // cannot be read is never counted as progress.
+  // Across every branch for a harness worktree only (#6117): its executor commits on its own branch until the wave
+  // merges. Any other plan is read on the branch of its dispatch. A scope that cannot be read is no progress.
   const scope = resolveEvaluationScope(ctx, planUnit(run.value, plan), {
-    allBranches: true, commitsOnly: true, committedSince: dispatch.at,
+    ...(harnessWorktree ? { allBranches: true } : { ref: dispatch.branch }), commitsOnly: true, committedSince: dispatch.at,
   });
   const read = scope.status !== 'unresolvable';
   const tip = tipOf(ctx, dispatch.branch);
@@ -438,14 +443,14 @@ function safeResume(ctx: ProjectContext, id: string, plan: string): Result<Judge
 /** A branch that a worktree dispatch of an agent made. The path is no test: a user can work below .claude/worktrees. */
 const AGENT_BRANCH_RE = /^((worktree-)?agent-|worktree-wf_)/;
 
+/** A ref name for a printed command: quoted when it has a character that a shell reads. */
+const shellWord = (name: string): string => (/^[A-Za-z0-9._\/-]+$/.test(name) ? name : shellSingleQuote(name));
+
 /** #1856: what an agent worktree holds that is nowhere else. Each call is a diagnostic: a failure leaves a part out. */
 function strandedWork(root: string, branch: string): string {
   const read = (args: string[]): string => {
     const result = git(root, args);
     return result.exitCode === 0 ? result.stdout : '';
-/** A ref name for a printed command: quoted when it has a character that a shell reads. */
-const shellWord = (name: string): string => (/^[A-Za-z0-9._\/-]+$/.test(name) ? name : shellSingleQuote(name));
-
   };
   const listed = (lines: string[], total: number): string[] =>
     [...lines.slice(0, 20).map((line) => `    ${line}`), ...(total > 20 ? [`    … and ${total - 20} more`] : [])];
@@ -525,14 +530,17 @@ function planIsolation(ctx: ProjectContext, id: string, plan: string, caller = '
   // `caller` is the value of the execute-phase read, which the installer stamps to false for a host without
   // worktree isolation; the configuration does not hold that.
   if (configured === false || configured === 'false' || caller === 'false') return decide(false, 'use-worktrees-off', '');
+  // A plan that the index does not give is not dispatched at all.
+  const indexed = indexedPlan(ctx, run.value, plan);
+  if (!('entry' in indexed)) {
+    return answer(true, indexed.reason, `[worktree] Plan ${plan}: ${indexed.message}`, { use_worktrees: false });
+  }
   const submodules = submodulePaths(ctx);
   if (!submodules.ok) return decide(false, 'gitmodules-unreadable', `[worktree] Plan ${plan}: ${submodules.message}`);
   if (submodules.value.length === 0) return decide(true, null, '');
-  const indexed = indexedPlan(ctx, run.value, plan);
   // Both lists: a deletion inside a submodule touches it as much as a change does.
-  const scope = 'entry' in indexed
-    ? [indexed.entry['files_modified'], indexed.entry['files_deleted']].flatMap((list) => (Array.isArray(list) ? list.map(String) : []))
-    : [];
+  const scope = [indexed.entry['files_modified'], indexed.entry['files_deleted']]
+    .flatMap((list) => (Array.isArray(list) ? list.map(String) : []));
   const planned = scope.map((file) => repoPath(file.trim())).filter((file) => file !== '');
   if (planned.length === 0) {
     return decide(false, 'planned-paths-unknown',
@@ -625,7 +633,7 @@ function executorPrompt(
         try { platformRemoveSync(file, { force: true }); } catch { /* left for the next call */ }
       }
       for (const entry of filesIn(dir, own, true)) removeEntry(entry);
-      const file =path.join(dir, `${stem}${crypto.randomBytes(3).toString('hex')}`);
+      const file = path.join(dir, `${stem}${crypto.randomBytes(3).toString('hex')}`);
       platformWriteSync(file, '');
       return answer(false, null, '', { prompt_file: file.replace(/\\/g, '/') });
     }

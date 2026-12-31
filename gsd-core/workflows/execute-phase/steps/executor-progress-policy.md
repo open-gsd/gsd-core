@@ -46,11 +46,14 @@ commits to its own temporary agent branch in its own worktree and writes its SUM
 reads no progress from an executor that is committing normally. The agent branch is learned only after the `Agent()`
 call returns (`worktree.record-agent`). The probe therefore reads the commits of the plan across
 every local branch (`--all-branches` of the evaluation-scope resolver: the gates keep the reachable-from-ref
-contract), by the token their subject carries (`type(<phase>-<plan>): …`). Ask the run:
+contract), by the token their subject carries (`type(<phase>-<plan>): …`). Ask the run. Add `--harness-worktree`
+for a plan whose stored decision is `harness-worktree`, and for no other plan:
 
 ```bash
-gsd_run check plan-progress --run {run} --plan {plan_id}
+gsd_run check plan-progress --run {run} --plan {plan_id} --harness-worktree
 ```
+
+For every other plan run the command without that flag. It then reads the branch of the dispatch only.
 
 The answer has `last_plan_commit`, `last_branch_commit`, `idle_minutes`, `stalled` and `reason`.
 

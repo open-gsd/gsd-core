@@ -249,6 +249,19 @@ describe('#7879: submodule paths of a plan', () => {
   }
 });
 
+describe('#7879: a plan that the index does not give', () => {
+  for (const submodule of [false, true]) {
+    test(`check plan-isolation blocks it${submodule ? ', also with .gitmodules' : ''}`, (t) => {
+      const p = started(t);
+      if (submodule) write(path.join(p.dir, '.gitmodules'), '[submodule "f"]\n\tpath = vendor/foo\n\turl = ./f\n');
+      const ask = () => gate(p, ['plan-isolation', '--run', p.run, '--plan', '01-09']);
+      assert.deepEqual([ask().block, ask().reason, ask().use_worktrees], [true, 'plan-not-indexed', false]);
+      fs.rmSync(p.phaseDir, { recursive: true });
+      assert.deepEqual([ask().block, ask().reason], [true, 'plan-index-error']);
+    });
+  }
+});
+
 describe('#7879: the branch name of a printed command', () => {
   test('a name with characters that a shell reads stands in quotes', (t) => {
     const p = project(t);

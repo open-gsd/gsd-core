@@ -139,6 +139,15 @@ describe('#7879: progress of a dispatched plan', () => {
     assert.deepEqual([stalled(9), stalled(10), stalled(11)], [false, true, true]);
   });
 
+  test('a commit on another branch counts for a harness worktree only', (t) => {
+    const p = dispatched(t);
+    git(p.dir, ['checkout', '-q', '-b', 'other']);
+    commit(p.dir, 'feat(01-01): work');
+    const harness = ok(p.dir, ['check', 'plan-progress', '--run', p.run, '--plan', '01-01', '--harness-worktree']);
+    assert.equal(harness.last_plan_commit, git(p.dir, ['rev-parse', 'HEAD']).stdout.trim());
+    assert.equal(progress(p).last_plan_commit, null);
+  });
+
   test('a plan with no commit reports none', (t) => {
     const p = dispatched(t);
     const answer = progress(p);

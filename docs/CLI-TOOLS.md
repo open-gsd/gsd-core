@@ -2195,7 +2195,7 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | Verb | Answer |
 |------|--------|
 | `check plan-completion --plan <id>` | `state`, `summary_exists`, `summary_is_new` and `commits_found` for a dispatched plan |
-| `check plan-progress --plan <id>` | `last_plan_commit`, `last_branch_commit`, `idle_minutes` and `stalled` |
+| `check plan-progress --plan <id> [--harness-worktree]` | `last_plan_commit`, `last_branch_commit`, `idle_minutes` and `stalled`. With `--harness-worktree` the plan commit is looked for on every local branch, else on the branch of the dispatch |
 | `check safe-resume --plan <id>` | Blocks a plan with stranded or partial work |
 | `check orchestrator-root` | Blocks a run that does not stand in the orchestrator root |
 | `check plan-isolation --plan <id> [--use-worktrees <true\|false>]` | `use_worktrees` for the plan. It is false when the caller passes `false`. |
