@@ -338,12 +338,6 @@ function assertQuickResumeArgs(resumeCount: number, description: string): void {
   }
 }
 
-/** The id prefix and the slug of a task directory name, or null when the name has neither. */
-function splitTaskDirName(dirName: string): { id_prefix: string; slug: string } | null {
-  const match = /^(\d{6}-[0-9a-z]{3}|\d{8}|\d{3})-(.*)$/.exec(dirName);
-  return match ? { id_prefix: match[1], slug: match[2] } : null;
-}
-
 /** The branch of a task from `git.quick_branch_template`: `init.quick` and `@run:branch_name` share it (#7888). */
 function quickBranchName(template: string, id: string, slug: string): string {
   return template
@@ -353,7 +347,6 @@ function quickBranchName(template: string, id: string, slug: string): string {
 }
 
 export = {
-  splitTaskDirName,
   quickBranchName,
   assertQuickResumeArgs,
   // Exported for its direct rows and its parity property against hasQuickTaskRow (tests/quick-resume.test.cjs).

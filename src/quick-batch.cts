@@ -173,13 +173,10 @@ interface QuickBatchItem {
   /**
    * #3677: this item's dispatched worktree path, persisted durably (via
    * `updateBatchItems`) once `worktree.create` succeeds — the crash-window
-   * duplicate-dispatch guard's recovery path. The ephemeral, per-process
-   * `$QUICK_BATCH_WORKTREE_MANIFEST` (a `mktemp` file, same shape
-   * `/gsd:quick`'s own `QUICK_WORKTREE_MANIFEST` uses) does NOT survive a
-   * coordinator crash/restart; this field is the durable fallback a
-   * RESUMED coordinator process reads when its own fresh ephemeral
-   * manifest has no entry for an item that finished executing in a PRIOR
-   * process (see the #3677 design, PR #4240, §1).
+   * duplicate-dispatch guard's recovery path. It outlives the coordinator
+   * process: `quick-batch merge-manifest` builds each entry from these three
+   * fields, so a RESUMED coordinator merges an item that a PRIOR process
+   * dispatched (see the #3677 design, PR #4240, §1).
    *
    * Deliberately a SEPARATE field from the pre-existing `worktree` above,
    * not a reuse of it: `worktree`'s own `loadBatch` validation requires the
@@ -241,17 +238,17 @@ interface QuickBatchManifest {
   schema_version: QuickBatchSchemaVersion;
   batch_id: string;
   created_at: string;
-  /** Opaque, caller-supplied batch-level options — round-tripped verbatim, never interpreted here (Phase 4's job). */
+  /** Batch-level options of the caller, round-tripped verbatim. This module reads `modes` of them (#7888). */
   options: Record<string, unknown>;
   /** The git revision this batch was created against, when the caller supplies one (see `createBatch`'s `baseRevision` option). Null when not tracked. */
   base_revision: string | null;
   /**
    * #6203: the git HEAD the batch itself last recorded (`quick-batch update
    * --head-revision`) after one of its own HEAD-moving steps (an executor
-   * commit, a wave merge, the final docs commit). `resumeBatch` compares the
-   * live HEAD to this, falling back to `base_revision` when the batch never
-   * recorded one, so the batch's own commits are not read as divergence while
-   * a HEAD moved by anything else still is. Null (or absent in a manifest
+   * commit, a wave merge, the final docs commit). `resumeBatch` accepts a
+   * live HEAD that is this commit or descends from it, falling back to
+   * `base_revision` when the batch never recorded one, and refuses a HEAD that
+   * does not (ADR-1239, amendment of 2026-11-24). Null (or absent in a manifest
    * written before this field existed) means "the batch has not moved HEAD".
    */
   head_revision: string | null;
@@ -1191,7 +1188,7 @@ function updateBatchItems(
       upgradeToSchemaTwo(manifest);
       const byId = new Map(manifest.items.map((it) => [it.quick_id, it]));
       // #6203: the batch records the HEAD it left behind after each of its own
-      // HEAD-moving steps; `resumeBatch` compares the live HEAD to it. An opaque
+      // HEAD-moving steps; `resumeBatch` asks that the live HEAD is it or descends from it. An opaque
       // identifier this module never interprets (same as `commit`); `undefined`
       // leaves the recorded value untouched.
       if (options.headRevision !== undefined) {

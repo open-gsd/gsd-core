@@ -40,7 +40,7 @@ gsd_run run start quick-batch --stdin <<'GSD_RUN_{random}'
 GSD_RUN_{random}
 ```
 
-This is the only parse of the arguments. A refused argument (`--discuss`, `--full`, `--jobs 0`, `--ws` without a name, or `--resume` with `--file`) stops here, before a record exists. Set `run` to the run id of the answer, for each call below. Keep `values` and `derived` from the answer. To continue a run that stopped, keep its run id and do not start a second run.
+This is the only parse of the arguments. A refused argument (`--discuss`, `--full`, `--jobs 0`, `--ws` without a name, `--resume` with `--file`, or a task list beside `--file` or `--resume`) stops here, before a record exists. Set `run` to the run id of the answer, for each call below. Keep `values` and `derived` from the answer. To continue a run that stopped, keep its run id and do not start a second run.
 
 ```bash
 gsd_run query config-get response_language --default "" --raw --run {run}

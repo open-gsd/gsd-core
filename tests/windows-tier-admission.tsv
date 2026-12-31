@@ -330,7 +330,7 @@ tests/quick-batch-modes.process.test.cjs	#7888: joins the tier: batch scopes, --
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	#7888: joins the tier by ALWAYS_REAL_OS: git.work-branch against a real bare origin
 tests/quick-execution-contexts.test.cjs	#6533: joins the tier: it runs the shipped quick.md fences and compares the task directory and file paths that the real render and quick-tasks-task-json return, whose separators and drive letters only a real Windows lane proves
-tests/quick-isolation-record-run-key-6596.test.cjs	#6596: joins the tier: lifts quick.md's force call through the process seam's bash and writes the isolation record through the real gsd-tools writer
+tests/quick-isolation-record-run-key-6596.test.cjs	#6596: joins the tier: lifts quick.md's dispatch-gate call and writes the isolation record through the real gsd-tools writer against a real git repository
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real Windows signal for the resume lookup's real-directory filter (symlink creation needs privilege there and the case skips itself when it fails)
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
 tests/quick-run-verbs.process.test.cjs	#7888: joins the tier by ALWAYS_REAL_OS: the quick verbs against real git repositories

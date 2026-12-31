@@ -342,8 +342,9 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
 
 // ─── #7474: merge-wave.md's blocks run ──────────────────────────────────────
 //
-// The manifest append was a comment, so cleanup-wave got an empty list and no item was merged. Steps 3 and 4 run
-// here as shipped, with the built CLI, on two items that each have their own worktree, branch and base.
+// The manifest append was a comment, so cleanup-wave got an empty list and no item was merged. The manifest verb of
+// Step 3 and the cleanup of Step 4 run here with the built CLI, on two items that each have their own worktree, branch
+// and base. The commands are those of this test (`--batch`, without a run), not the blocks of merge-wave.md.
 
 /** Build a two-item batch, let `drop` blank durable fields, and run the manifest verb and the cleanup. */
 function runMergeWave(drop = () => ({})) {

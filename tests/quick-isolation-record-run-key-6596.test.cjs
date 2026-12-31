@@ -45,9 +45,10 @@ const clockAt = (ageMs) => ({ now: () => WRITTEN_AT + ageMs });
 
 const quickLines = splitLines(readFileNormalized(path.join(REPO, QUICK_MD)));
 
-// #7888: the `gsd_run check dispatch-gate` call writes the record, so its argv is the one lifted.
+// #7888: the `gsd_run check dispatch-gate` call writes the record, so its argv is the one lifted. The `--host-only`
+// call of Step 2 writes none.
 const gateCalls = markdownCommands(quickLines.join('\n'))
-  .filter(({ words }) => words[1] === 'check' && words[2] === 'dispatch-gate');
+  .filter(({ words }) => words[1] === 'check' && words[2] === 'dispatch-gate' && !words.includes('--host-only'));
 
 // The executor prompt template: `prompt="` opens it, and `Execute quick task {quick_id}.` is its
 // header line; whatever sits between them is the dispatch marker the guards read.

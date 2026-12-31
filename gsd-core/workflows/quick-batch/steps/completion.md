@@ -9,8 +9,8 @@ This is the ONLY writer of a "Quick Tasks Completed" STATE.md row and the
 item's `complete` status. Both happen inside ONE lock transaction, exactly
 once per item (idempotent — re-running this step for an already-complete
 item is a no-op, same guarantee `/gsd:quick` relies on). The verb takes the
-description, the date and the item folder from the batch, and it creates the
-STATE.md section when STATE.md has none:
+description and the item folder from the batch, and the date from the present
+day. It creates the STATE.md section when STATE.md has none:
 
 `commit_hash` is the commit that brought the item into this checkout (Step 7's
 merge commit. It is the executor's last commit when `ISOLATION` is `none`).
