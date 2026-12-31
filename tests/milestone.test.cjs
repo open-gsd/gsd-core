@@ -3218,7 +3218,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     }
 
     // #7876: with no temporary file the gate still shows why a call failed.
-    const runWithoutMktemp = (gsdRun) => {
+    const runWithoutMktemp = (gsdRun, reqIds = 'ONLY1-01') => {
       const dir = makePhaseDir(tmpDir);
       const planPath = path.join(dir, '05-01-PLAN.md');
       fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
@@ -3226,7 +3226,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       fs.mkdirSync(bin, { recursive: true });
       fs.writeFileSync(path.join(bin, 'mktemp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
       const result = runExtractedExecutorBash(tmpDir, {
-        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: 'ONLY1-01',
+        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: planPath, REQ_IDS: reqIds,
       }, `PATH="$(cd stub-bin && pwd):$PATH"\n${gsdRun}`, shell, 'echo "STATUS=$?"');
       assertShellExit(result, result.stderr);
       return result;
@@ -3254,6 +3254,26 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       assert.match(result.stdout, /^ONLY1-01$/m);
       assert.match(result.stdout, /^STATUS=0$/m);
       assert.doesNotMatch(result.stderr, /WARN|fail|error/i);
+    });
+
+    test(`a ready-ids query that prints IDs and then fails marks nothing under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      const result = runWithoutMktemp(`gsd_run() { echo "CALL:$2" >&2; printf '%s' '{"ready":["ONLY1-01"]}'; return 3; }`);
+      assert.match(result.stderr, /CALL:requirements\.ready-ids/);
+      assert.doesNotMatch(result.stderr, /CALL:requirements\.mark-complete/);
+      assert.match(result.stderr, /WARN: No requirement IDs ready to mark complete/);
+      assert.match(result.stdout, /^STATUS=3$/m);
+    });
+
+    test(`a refused requirement ID is printed as it is written under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      // Backslash sequences as text: a shell that expands them would let an ID write its own lines.
+      const result = runWithoutMktemp('gsd_run() { return 0; }', 'ONLY1-01\\nWARN:\\033[31mred');
+      // The gate drops brackets from the list before it reads the IDs.
+      assert.ok(result.stderr.includes('Invalid requirement ID: ONLY1-01\\nWARN:\\03331mred\n'), result.stderr);
+      assert.match(result.stdout, /^STATUS=1$/m);
     });
 
     test(`executor resolves plans/ layout when CDPATH is set under ${shell}`, (t) => {
