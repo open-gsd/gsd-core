@@ -100,20 +100,19 @@ describe('pause-work improvements', () => {
     );
   });
 
-  test('bug #4943: execute-phase.md recovery commit uses conventional commit prefix chore(recover):', () => {
+  test('bug #4943: execute-phase.md recovery commit uses conventional commit prefix chore(recover):', (t) => {
+    // #7879: the recovery steps are the message of `check orchestrator-root`, which execute-phase calls.
     const execPhaseContent = fs.readFileSync(
       path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf-8'
     );
-    assert.doesNotMatch(
-      execPhaseContent,
-      /commit -m 'wip:/,
-      'execute-phase.md must not use non-conventional "wip:" commit prefix (#4943)'
-    );
-    assert.match(
-      execPhaseContent,
-      /commit -m 'chore\(recover\):/,
-      'execute-phase.md must use conventional "chore(recover):" commit prefix (#4943)'
-    );
+    assert.match(execPhaseContent, /^gsd_run check orchestrator-root --run \{run\}$/m);
+    const { project, start, ok, git } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t);
+    git(dir, ['checkout', '-q', '-b', 'worktree-agent-a1']);
+    fs.writeFileSync(path.join(dir, 'loose.txt'), 'x\n');
+    const { message } = ok(dir, ['check', 'orchestrator-root', '--run', start(dir, '01').run]);
+    assert.doesNotMatch(message, /commit -m 'wip:/, 'no non-conventional "wip:" commit prefix (#4943)');
+    assert.match(message, /commit -m 'chore\(recover\):/, 'the conventional "chore(recover):" commit prefix (#4943)');
   });
 
   test('bug #4943: zh-CN git-integration.md mirror uses conventional commit prefix docs(pause):', () => {
