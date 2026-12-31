@@ -533,14 +533,10 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
         const stat = statEvidence(dir);
         if (stat.kind !== 'found' || !stat.value.isDirectory()) return null;
         const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
-        // #8113: a `.git` entry that cannot be read, or that git passes over, can hide the answer.
-        if (own.kind === 'unreadable' || own.kind === 'other-top-level') return null;
-        if (own.kind === 'no-answer') {
-          const { timedOut, error, signal, exitCode } = own.result;
-          if (timedOut || error || signal || exitCode !== 128) return null;
-        }
-        // A folder with no `.git` entry, or for which git reports no repository, gives no answer.
-        if (own.kind !== 'own') continue;
+        // #8113: a folder with no `.git` entry is skipped. One with an entry that is not a repository of its
+        // own (cannot be read, not accepted, no answer) can hide the answer, so the question is unanswered.
+        if (own.kind === 'no-entry') continue;
+        if (own.kind !== 'own') return null;
         git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
       }
       if (git === null) continue;
