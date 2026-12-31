@@ -554,6 +554,11 @@ describe('#7879: which ROADMAP entries decide the phase of a folder', () => {
     });
   }
 
+  test('a comment opener in inline code hides no phase below it', (t) => {
+    const content = '# Roadmap\n\n## v2.0 Now\n\nMark a note with `<!--`.\n\n### Phase 2-01: x\n**Goal:** g\n\n<!-- a -->\n';
+    assert.equal(read(t, { 'ROADMAP.md': content, 'STATE.md': state }).number(), '02-01');
+  });
+
   test('a comment of three lines in an archived roadmap declares no phase 2', (t) => {
     const p = read(t, { 'milestones/v1.0-ROADMAP.md': '# R\n\n<!--\n### Phase 2: example\n-->\n\n### Phase 2-01: x\n' },
       path.join('milestones', 'v1.0-phases', '02-01-m'));
