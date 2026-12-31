@@ -67,7 +67,6 @@
     "cli-surface-remaining-router-locks.test.cjs": 100999,
     "cline-install.test.cjs": 31756,
     "cline-uninstall-symlinked-agents-md.test.cjs": 77,
-    "close-phase-todos-padded-resolves.test.cjs": 1829,
     "code-review-cicd.test.cjs": 17,
     "code-review-fix-pipeline-regression.process.test.cjs": 83050,
     "code-review-fix-report-7304.process.test.cjs": 35,

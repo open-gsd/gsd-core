@@ -18,7 +18,7 @@ const { cleanup, createTempDir, readFileNormalized } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { ok } = require('./helpers/execute-run.cjs');
+const { ok, start } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -113,7 +113,7 @@ function executorAnswer(repo, branch) {
   return r.stdout.trim();
 }
 
-const ask = (repo) => ok(repo, ['check', 'sequential-dispatch']);
+const ask = (repo) => ok(repo, ['check', 'sequential-dispatch', '--run', start(repo, '01').run]);
 
 describe('#6594 sequential-dispatch check: behavior (matrix rows 1-3)', () => {
   test('row 1: protected default branch, no override -> blocks, naming branch and config key', (t) => {

@@ -176,7 +176,7 @@ describe('#7879: blocking anti-patterns and phase todos', () => {
 });
 
 describe('#7879: the orchestrator root', () => {
-  const ask = (cwd) => ok(cwd, ['check', 'orchestrator-root']);
+  const ask = (cwd) => ok(cwd, ['check', 'orchestrator-root', '--run', start(cwd, '01').run]);
 
   test('the main checkout passes, also through a symlinked folder', (t) => {
     const p = project(t);
@@ -204,7 +204,7 @@ describe('#7879: the orchestrator root', () => {
 });
 
 describe('#7879: sequential dispatch', () => {
-  const ask = (p) => ok(p.dir, ['check', 'sequential-dispatch']);
+  const ask = (p) => ok(p.dir, ['check', 'sequential-dispatch', '--run', start(p.dir, '01').run]);
 
   test('a protected branch blocks; a phase branch and a detached HEAD do not', (t) => {
     const p = project(t);

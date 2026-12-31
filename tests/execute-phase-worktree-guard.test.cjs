@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { cli } = require('./helpers/execute-run.cjs');
+const { cli, start } = require('./helpers/execute-run.cjs');
 
 // 30s: git plumbing (init/config/add/commit/checkout/rev-parse/worktree add)
 // against a small mkdtemp fixture repo, through the one `git(cwd, ...args)`
@@ -45,7 +45,7 @@ function commitFile(dir, name, msg) {
 
 /** Ask the verb in `dir`. A blocking verdict reads as status 1 with the message of the report. */
 function runGuard(dir) {
-  const result = cli(dir, ['check', 'orchestrator-root']);
+  const result = cli(dir, ['check', 'orchestrator-root', '--run', start(dir, '01').run]);
   assert.equal(result.exitCode, 0, result.stderr);
   return { status: result.json.block ? 1 : 0, stderr: result.json.message ?? '' };
 }

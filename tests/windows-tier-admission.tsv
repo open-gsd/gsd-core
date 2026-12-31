@@ -122,7 +122,6 @@ tests/execute-phase-cross-block-state.test.cjs	baseline (#6551)
 tests/execute-phase-decimal-arithmetic.test.cjs	baseline (#6551)
 tests/execute-phase-wave-guard-degrade-scope-6049.test.cjs	#6049: joins the tier: it runs the shipped wave-guard and between-wave bash blocks under a real bash, shell behavior only a real Windows lane proves
 tests/execute-phase-wave.test.cjs	baseline (#6551)
-tests/execute-phase-worktree-guard.test.cjs	baseline (#6551)
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/execute-run-blocks.process.test.cjs	#7879: starts the built CLI, git and a shell, and makes links or folders that need a real OS lane
 tests/execute-run-disposition.process.test.cjs	#7879: runs the old shell and the built CLI over the same folders and compares ledger bytes
