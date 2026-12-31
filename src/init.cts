@@ -1782,14 +1782,17 @@ function cmdInitQuick(
   const branchId = resumed ? resumed.id_prefix : (quickId as string);
   // #7888: a run that has its task keeps the branch of that task, so that a changed template does not move it.
   const settled = run?.steps['task_dir_name'] !== undefined;
-  const quickBranchName = settled
+  let quickBranchName = settled
     ? run?.steps['branch_name'] ?? null
     : config.quick_branch_template
     ? quickResume.quickBranchName(config.quick_branch_template as string, branchId, slug || '')
     : null;
-  // #7888: refused here, before a folder or a record holds a name that a later call cannot use.
+  // #7888: refused here, before a folder or a record holds a name that a later call cannot use. A call that stores no
+  // name and makes no branch is not refused; it prints none.
+  const stores = run !== undefined && options['readOnly'] !== true;
   if (quickBranchName !== null && (isUnsafeFolderName(quickBranchName) || !isWorkBranchName(ctx, quickBranchName))) {
-    error(
+    if (!stores) quickBranchName = null;
+    else error(
       settled
         ? `this run records the branch name "${printableArg(quickBranchName)}", which is not a usable branch name. Start a new run.`
         : `git.quick_branch_template gives "${printableArg(quickBranchName)}", which is not a usable branch name. `
@@ -1859,7 +1862,9 @@ function cmdInitQuick(
     const taskDir = result['task_dir'] as string | null;
     // The facts can refuse the project, so they come before the folder is made.
     Object.assign(result, runFacts(ctx, taskDir ?? (result['quick_dir'] as string)));
-    if (!resumed && taskDir !== null) platformEnsureDir(taskDir);
+    // Without a ROADMAP.md the workflow stops, so no folder and no name are left behind.
+    const starts = result['roadmap_exists'] === true;
+    if (starts && !resumed && taskDir !== null) platformEnsureDir(taskDir);
     // A resumed task is named by its slug, never by a text from its files.
     if (resumed) result['description'] = resumed.slug;
     result['modes'] = ['discuss', 'research', 'validate'].filter((mode) => sectionManifestOptions[mode] === true);
@@ -1882,7 +1887,7 @@ function cmdInitQuick(
     // Stored after every refusal. The record names the folder and the branch, so that `@run:task_dir` and
     // `@run:branch_name` have them.
     const dirName = resumed ? resumed.dir_name : slug ? `${quickId as string}-${slug}` : null;
-    if (dirName !== null && run.steps['task_dir_name'] !== dirName) {
+    if (stores && starts && dirName !== null && run.steps['task_dir_name'] !== dirName) {
       if (quickBranchName !== null) run.store('branch_name', quickBranchName);
       run.store('task_dir_name', dirName);
     }

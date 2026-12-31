@@ -185,6 +185,8 @@ function routeInitCommand({ init, args, raw, error, ctx, run, dispatchCapacity }
           validate: flag('validate'),
           full: flag('full'),
           run,
+          // A call that names the task itself, in a run that was not started to resume one, only reads (`quick status`).
+          readOnly: flags['resume'] !== undefined && !run?.values['resume'],
         });
       },
       // #3676 (Phase 4, epic #3344): `init.quick-batch` supplies model
