@@ -142,7 +142,16 @@ function pathCandidates(token: string): string[] {
  * short name (`RUNNER~1`) where git gives the long one, so the real path is the one of `realPathOf`.
  */
 function isInside(target: string, folders: string[]): boolean {
-  return folders.some((folder) => validatePath(target, folder, { allowAbsolute: true, realpath: (file) => realPathOf(file) }).safe);
+  return folders.some((folder) => validatePath(target, folder, { allowAbsolute: true, realpath: realPathOnDisk }).safe);
+}
+
+/** The native form fails for a folder on a volume with no final path name. The other form still follows its links. */
+function realPathOnDisk(file: string): string {
+  try {
+    return realPathOf(file);
+  } catch {
+    return fs.realpathSync(file);
+  }
 }
 
 /**
