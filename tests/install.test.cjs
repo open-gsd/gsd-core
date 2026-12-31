@@ -7224,8 +7224,8 @@ describe('sync-skills.md — required behavioral specs', () => {
     content = content || readWorkflow();
     const step2 = content.slice(content.indexOf('## Step 2:'), content.indexOf('## Step 3:'));
     assert.ok(
-      /SRC_SKILLS_ROOT\s*=\s*\$\(gsd_run query skills-root[^)]*\)\s*\n\s*if\s*\[\s*\$\?\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$SRC_SKILLS_ROOT"\s*\]/.test(step2),
-      'Step 2 must check exit status ($?) and non-empty (-z) immediately after resolving SRC_SKILLS_ROOT'
+      /SRC_SKILLS_ROOT\s*=\s*\$\(gsd_run query skills-root[^)]*\)\s*\n\s*RC=\$\?\s*\n\s*if\s*\[\s*"\$RC"\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$SRC_SKILLS_ROOT"\s*\]/.test(step2),
+      'Step 2 must check exit status (RC=$?) and non-empty (-z) immediately after resolving SRC_SKILLS_ROOT'
     );
     assert.match(
       step2,
@@ -7238,7 +7238,7 @@ describe('sync-skills.md — required behavioral specs', () => {
     content = content || readWorkflow();
     const step2 = content.slice(content.indexOf('## Step 2:'), content.indexOf('## Step 3:'));
     assert.ok(
-      /for DEST_RUNTIME in "\$\{TO_RUNTIMES\[@\]\}"; do[\s\S]*?gsd_run query skills-root "\$DEST_RUNTIME"[^)]*\)[\s\S]*?if\s*\[\s*\$\?\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$RESOLVED_DEST_ROOT"\s*\][\s\S]*?exit 1[\s\S]*?done/.test(step2),
+      /for DEST_RUNTIME in "\$\{TO_RUNTIMES\[@\]\}"; do[\s\S]*?gsd_run query skills-root "\$DEST_RUNTIME"[^)]*\)\s*\n\s*RC=\$\?\s*\n\s*if\s*\[\s*"\$RC"\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$RESOLVED_DEST_ROOT"\s*\][\s\S]*?exit 1[\s\S]*?done/.test(step2),
       'Step 2 must check exit status and non-empty for each resolved destination root inside the TO_RUNTIMES loop, and exit 1 on failure'
     );
   });
