@@ -1,0 +1,141 @@
+'use strict';
+
+/**
+ * #7877, #6914: `check phase-not-started`, the one mapping from the disk status of a phase to "may a command
+ * convert this phase". Disk status alone decides; the roadmap checkbox does not.
+ */
+
+const { describe, test, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { phaseStartStatus, evaluatePhaseNotStarted } = require('../gsd-core/bin/lib/gate-phase-not-started.cjs');
+const { DISK_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
+
+const PHASES = [
+  { id: '8', folder: '08-eight' },
+  { id: '12', folder: '12-twelve' },
+  { id: '2.1', folder: '02.1-inserted' },
+  { id: '12A', folder: '12A-letter' },
+];
+
+const FILES = {
+  empty: [],
+  discussed: ['CONTEXT'],
+  researched: ['RESEARCH'],
+  planned: ['01-PLAN'],
+  partial: ['01-PLAN', '02-PLAN', '01-SUMMARY'],
+  executed: ['01-PLAN', '01-SUMMARY'],
+  complete: ['01-PLAN', '01-SUMMARY', 'VERIFICATION'],
+};
+
+const EXPECTED = {
+  no_directory: 'not_started',
+  empty: 'not_started',
+  discussed: 'not_started',
+  researched: 'not_started',
+  planned: 'in_progress',
+  partial: 'in_progress',
+  executed: 'in_progress',
+  complete: 'completed',
+};
+
+describe('check phase-not-started (#7877)', () => {
+  let root;
+
+  beforeEach(() => {
+    root = createTempProject('gsd-gate-started-');
+    const body = PHASES.map(({ id }) => `- [x] **Phase ${id}: Name ${id}**\n`).join('')
+      + PHASES.map(({ id }) => `\n### Phase ${id}: Name ${id}\n\n**Goal:** g\n`).join('');
+    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), `# Roadmap\n\n${body}`);
+  });
+  afterEach(() => cleanup(root));
+
+  function setDisk(folder, status) {
+    const dir = path.join(root, '.planning', 'phases', folder);
+    cleanup(dir);
+    if (status === 'no_directory') return;
+    fs.mkdirSync(dir, { recursive: true });
+    const token = folder.split('-')[0];
+    for (const name of FILES[status]) {
+      const body = name === 'VERIFICATION' ? '---\nstatus: passed\n---\n' : '# x\n';
+      fs.writeFileSync(path.join(dir, `${token}-${name}.md`), body);
+    }
+  }
+
+  function gate(...args) {
+    const result = runGsdTools(['check', 'phase-not-started', ...args], root);
+    assert.equal(result.success, true, result.error);
+    return JSON.parse(result.output);
+  }
+
+  test('parity: each disk status of src/phase-status.cts has one answer', () => {
+    assert.deepEqual(Object.values(DISK_STATUS).sort(), Object.keys(EXPECTED).sort());
+    for (const disk of Object.values(DISK_STATUS)) assert.equal(phaseStartStatus(disk), EXPECTED[disk], disk);
+    assert.equal(phaseStartStatus('paused'), null);
+    assert.equal(phaseStartStatus('constructor'), null);
+  });
+
+  for (const disk of Object.keys(EXPECTED)) {
+    test(`disk status ${disk}`, () => {
+      setDisk('08-eight', disk);
+      const got = gate('8');
+      assert.equal(got.disk_status, disk);
+      assert.equal(got.status, EXPECTED[disk]);
+      assert.equal(got.block, EXPECTED[disk] !== 'not_started');
+      assert.equal(got.forced, false);
+      assert.equal(got.message.includes('--force'), got.block);
+    });
+  }
+
+  test('rows 2 and 3: a planned phase blocks without --force, for each spelling', () => {
+    for (const { folder } of PHASES) setDisk(folder, 'planned');
+    for (const phase of ['8', '08', '12', '2.1', '02.1', '12A', '12a']) {
+      const blocked = gate(phase);
+      assert.equal(blocked.block, true, phase);
+      assert.equal(blocked.phase, phase);
+      const forced = gate(phase, '--force');
+      assert.equal(forced.block, false, phase);
+      assert.equal(forced.forced, true, phase);
+      assert.equal(forced.status, 'in_progress', phase);
+    }
+  });
+
+  test('row 4: a phase that the roadmap does not hold is not started', () => {
+    setDisk('08-eight', 'planned');
+    const got = gate('99');
+    assert.equal(got.status, 'not_started');
+    assert.equal(got.block, false);
+    assert.equal(got.disk_status, 'no_directory');
+  });
+
+  test('without a roadmap the phase is not started', () => {
+    fs.unlinkSync(path.join(root, '.planning', 'ROADMAP.md'));
+    assert.equal(gate('8').status, 'not_started');
+  });
+
+  test('a roadmap that cannot be read is unreadable, exit status 69', () => {
+    fs.unlinkSync(path.join(root, '.planning', 'ROADMAP.md'));
+    fs.mkdirSync(path.join(root, '.planning', 'ROADMAP.md'));
+    const result = runGsdTools(['check', 'phase-not-started', '8'], root);
+    assert.equal(result.exitCode, 69, result.output);
+  });
+
+  test('a call without a phase, or with an unknown flag, is a usage error', () => {
+    assert.equal(runGsdTools(['check', 'phase-not-started'], root).success, false);
+    assert.equal(runGsdTools(['check', 'phase-not-started', '8', '--nope'], root).success, false);
+    assert.equal(typeof evaluatePhaseNotStarted, 'function');
+  });
+
+  test('--force of the run applies with --run', () => {
+    setDisk('08-eight', 'planned');
+    for (const [text, block] of [['8 --force', false], ['8', true]]) {
+      const started = runGsdTools(['run', 'start', 'mvp-phase', '--', ...text.split(' ')], root);
+      assert.equal(started.success, true, started.error);
+      const { run } = JSON.parse(started.output);
+      assert.equal(gate('@run:phase', '--run', run).block, block, text);
+    }
+  });
+});
