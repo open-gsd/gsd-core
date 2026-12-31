@@ -15,8 +15,9 @@
  * Exports:
  *   SMOKE  — frozen enum of result codes
  *   runSmoke({ tarballPath, installPrefix, expectedVersion, fixtureDir,
- *              lifecycleCommands, dryRun })
+ *              lifecycleCommands, dryRun, reuseInstalledPrefix })
  *     → { code: SMOKE.*, details: { version, tarball, ... } }
+ *   withNpmLog(run, makeLogDir) — runs one npm command and gives the lines of its debug log
  *
  * CLI entry: node scripts/release-tarball-smoke.cjs --json
  *   Packs working tree, installs to a temp prefix, checks version.
@@ -96,6 +97,11 @@ const SMOKE = Object.freeze({
   WORKFLOW_BODY_COLON_LEAK: 'workflow_body_colon_leak',
   // Cycle 4 code (#4154)
   ENTRYPOINT_UNRESOLVED: 'entrypoint_unresolved',
+});
+
+/** `details.cause` of a failure that has one code but more than one possible cause. */
+const SMOKE_CAUSE = Object.freeze({
+  PACKAGE_NOT_IN_PREFIX: 'package_not_in_prefix',
 });
 
 // ---------------------------------------------------------------------------
@@ -392,6 +398,54 @@ function scanConfiguredEntrypoints(configDir) {
 }
 
 // ---------------------------------------------------------------------------
+// npm debug log of a failed install
+// ---------------------------------------------------------------------------
+
+// A killed npm can leave stdout and stderr empty. Its debug log says what it did.
+const NPM_LOG_TAIL_LINES = 40;
+
+const makeTempNpmLogDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-smoke-npm-log-'));
+
+/** The last lines of the newest debug log in `logsDir`, or null. */
+function npmLogTail(logsDir) {
+  if (!logsDir) return null;
+  try {
+    // npm starts each log name with its start time, so the last name is the newest.
+    const newest = fs.readdirSync(logsDir).filter((name) => /-debug-\d{1,4}\.log$/.test(name)).sort().pop();
+    if (!newest) return null;
+    const text = fs.readFileSync(path.join(logsDir, newest), 'utf-8').replace(/\r?\n$/, '');
+    return text.split(/\r?\n/).slice(-NPM_LOG_TAIL_LINES);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Run one npm command with a log folder of its own, so that a log in the folder
+ * is from that command, and remove the folder after it.
+ *
+ * @param {(logEnv: object, readLog: () => string[] | null) => *} run - Adds
+ *   logEnv to the env of npm. readLog() gives the last lines of the debug log of
+ *   the command, or null; call it before `run` returns.
+ * @param {() => string} [makeLogDir] - Makes the folder. When it throws, logEnv
+ *   is empty, npm runs as it is, and readLog() gives null.
+ * @returns {*} What `run` returns.
+ */
+function withNpmLog(run, makeLogDir = makeTempNpmLogDir) {
+  let logsDir = null;
+  try {
+    logsDir = makeLogDir();
+  } catch {
+    // The log is only a report: npm runs without it.
+  }
+  try {
+    return run(logsDir ? { npm_config_logs_dir: logsDir } : {}, () => npmLogTail(logsDir));
+  } finally {
+    if (logsDir) cleanup(logsDir);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Pure function: runSmoke
 // ---------------------------------------------------------------------------
 
@@ -405,11 +459,18 @@ function scanConfiguredEntrypoints(configDir) {
  * @param {string[]} [opts.entrypointRuntimes] - Runtime profiles whose configured entrypoints are
  *   re-checked after a real install (default: see below). Requires fixtureDir; pass [] to skip.
  * @param {boolean}  [opts.dryRun=false]     - If true, skip actual npm install; validate input only
+ * @param {boolean}  [opts.reuseInstalledPrefix=false] - The prefix already holds the installed
+ *   tarball: npm is not started. A prefix without the package gives INSTALL_FAILED with
+ *   details.reason. The CLI entry never sets this.
  * @param {object}   [opts.npmEnv]           - Optional env dict for the internal npm install
  *   spawnSync call. Pass an isolated HOME env (e.g. from isolatedNpmEnv() in tests/helpers.cjs)
  *   to prevent npm from reading/writing the caller's $HOME — required on Docker hosts where HOME
  *   may be unwritable. Defaults to process.env. (#131)
- * @returns {{ code: string, details: object }}
+ * @param {() => string} [opts.makeNpmLogDir] - Makes the log folder of the npm install (see
+ *   withNpmLog). Default: a new folder below os.tmpdir().
+ * @returns {{ code: string, details: object }} A failed npm install has details.npmLog: the last
+ *   lines of the debug log that install wrote, or null when it wrote none.
+ *   The log file that npm names in details.stderr is removed when runSmoke returns.
  */
 function runSmoke({
   tarballPath,
@@ -423,7 +484,9 @@ function runSmoke({
   // RUNTIME_CONFIG_FILES), so they are out of scope here rather than covered.
   entrypointRuntimes = ['claude', 'codex'],
   dryRun = false,
+  reuseInstalledPrefix = false,
   npmEnv = undefined,
+  makeNpmLogDir = undefined,
 }) {
   const details = {
     tarball: tarballPath,
@@ -435,31 +498,53 @@ function runSmoke({
     return { code: SMOKE.OK, details: { ...details, version: expectedVersion, dryRun: true } };
   }
 
-  // --- Install the tarball into the temp prefix ----------------------------
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   // Use the caller-supplied npmEnv if provided (allows HOME isolation on Docker
   // hosts where HOME may be unwritable — same pattern as runNpm() in helpers.cjs).
   // Falls back to process.env to preserve existing CLI / programmatic behaviour. (#131)
   const effectiveNpmEnv = { ...(npmEnv !== undefined ? npmEnv : process.env), ...QUIET_NPM_ENV };
-  const installResult = spawnSync(
-    npmCmd,
-    ['install', '-g', '--prefix', installPrefix, tarballPath],
-    { encoding: 'utf-8', shell: process.platform === 'win32', timeout: CHILD_TIMEOUT_MS, env: effectiveNpmEnv },
-  );
 
-  if (installResult.status !== 0) {
-    return {
-      code: SMOKE.INSTALL_FAILED,
-      details: {
-        ...details,
-        stderr: installResult.stderr,
-        stdout: installResult.stdout,
-        // Expose signal + error so a timeout (status=null, signal='SIGTERM',
-        // stdout='', stderr='') is immediately diagnosable in CI logs.
-        signal: installResult.signal ?? null,
-        installError: installResult.error ? String(installResult.error) : null,
-      },
-    };
+  if (reuseInstalledPrefix) {
+    const installed = path.join(pkgRoot(installPrefix), 'package.json');
+    if (!fs.existsSync(installed)) {
+      return {
+        code: SMOKE.INSTALL_FAILED,
+        details: {
+          ...details,
+          cause: SMOKE_CAUSE.PACKAGE_NOT_IN_PREFIX,
+          reason: `reuseInstalledPrefix: no installed package at ${installed}`,
+        },
+      };
+    }
+  } else {
+    // --- Install the tarball into the temp prefix --------------------------
+    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const failed = withNpmLog((logEnv, readLog) => {
+      const installResult = spawnSync(
+        npmCmd,
+        ['install', '-g', '--prefix', installPrefix, tarballPath],
+        {
+          encoding: 'utf-8',
+          shell: process.platform === 'win32',
+          timeout: CHILD_TIMEOUT_MS,
+          env: { ...effectiveNpmEnv, ...logEnv },
+        },
+      );
+      if (installResult.status === 0) return null;
+      return {
+        code: SMOKE.INSTALL_FAILED,
+        details: {
+          ...details,
+          stderr: installResult.stderr,
+          stdout: installResult.stdout,
+          // Expose signal + error so a timeout (status=null, signal='SIGTERM',
+          // stdout='', stderr='') is immediately diagnosable in CI logs.
+          signal: installResult.signal ?? null,
+          installError: installResult.error ? String(installResult.error) : null,
+          npmLog: readLog(),
+        },
+      };
+    }, makeNpmLogDir);
+    if (failed) return failed;
   }
 
   // --- Locate the installed gsd-tools binary --------------------------------
@@ -831,7 +916,9 @@ function cleanup(...dirs) {
 
 module.exports = {
   SMOKE,
+  SMOKE_CAUSE,
   runSmoke,
+  withNpmLog,
   binInvocation,
   entrypointFixtureHome,
   CHILD_TIMEOUT_MS,

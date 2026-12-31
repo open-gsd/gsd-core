@@ -18,10 +18,153 @@ const { spawnSync } = require('node:child_process');
 const { cleanup, createTempDir, runNpm, isolatedNpmEnv } = require('./helpers.cjs');
 const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { SMOKE, runSmoke, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntrypointsIn } = require('../scripts/release-tarball-smoke.cjs');
+const {
+  SMOKE, SMOKE_CAUSE, runSmoke, withNpmLog, entrypointFixtureHome, CHILD_TIMEOUT_MS, configuredEntrypointsIn,
+} = require('../scripts/release-tarball-smoke.cjs');
 
 const smokeMsg = (label, result) =>
   `${label}: code=${result.code} details=${JSON.stringify(result.details)}`;
+
+/** runNpm for an install: the error of a failed one has the last lines of the npm debug log in `npmLog`. */
+function runNpmInstall(args, { env, ...options } = {}) {
+  return withNpmLog((logEnv, readLog) => {
+    try {
+      return runNpm(args, { ...options, env: { ...env, ...logEnv } });
+    } catch (err) {
+      const lines = readLog();
+      err.npmLog = lines;
+      err.message +=`\nnpm debug log:\n${lines ? lines.join('\n') : '(none)'}`;
+      throw err;
+    }
+  });
+}
+
+/** A `makeNpmLogDir` that makes a real folder and records it in `made`. */
+const recordingLogDir = (made) => () => {
+  const dir = createTempDir('gsd-npm-log-');
+  made.push(dir);
+  return dir;
+};
+
+/**
+ * An environment in which `npm` records that it ran, writes `logLines` (if any)
+ * to a debug log in its cache, and fails.
+ */
+function fakeNpm(t, { logLines = [] } = {}) {
+  const root = createTempDir('gsd-fake-npm-');
+  t.after(() => cleanup(root));
+  const binDir = path.join(root, 'bin');
+  const cache = path.join(root, 'cache');
+  const logsDir = path.join(cache, '_logs');
+  const marker = path.join(root, 'npm-ran');
+  fs.mkdirSync(binDir);
+  fs.mkdirSync(logsDir, { recursive: true });
+
+  const script = path.join(binDir, 'fake-npm.js');
+  // As npm does, it writes to npm_config_logs_dir when that is set. It also writes a later-named log
+  // to the shared `_logs`, as a second npm that uses the same cache would.
+  const otherLog = path.join(logsDir, '2026-01-03T00_00_00_000Z-debug-0.log');
+  fs.writeFileSync(script, [
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    `fs.writeFileSync(${JSON.stringify(marker)}, '');`,
+    `const own = process.env.npm_config_logs_dir || ${JSON.stringify(logsDir)};`,
+    logLines.length > 0
+      ? `fs.writeFileSync(path.join(own, '2026-01-02T00_00_00_000Z-debug-0.log'), ${JSON.stringify(logLines.join('\n') + '\n')});`
+      : '',
+    `fs.writeFileSync(${JSON.stringify(otherLog)}, 'another npm\\n');`,
+    'process.exit(1);',
+  ].join('\n'));
+  fs.writeFileSync(path.join(binDir, 'npm'), `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, 'npm.cmd'), `@"${process.execPath}" "${script}"\r\n`);
+
+  return {
+    root,
+    logsDir,
+    ran: () => fs.existsSync(marker),
+    env: {
+      ...isolatedNpmEnv(),
+      PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+      npm_config_cache: cache,
+      npm_config_logs_dir: logsDir,
+    },
+  };
+}
+
+describe('runSmoke: a failed install and a prefix it did not install (#7975)', () => {
+  const numbered = (count) => Array.from({ length: count }, (_, i) => `${i + 1} verbose line ${i + 1}`);
+  const smokeInto = (npm, extra = {}) => runSmoke({
+    tarballPath: path.join(npm.root, 'absent.tgz'),
+    installPrefix: path.join(npm.root, 'prefix'),
+    expectedVersion: pkg.version,
+    npmEnv: npm.env,
+    ...extra,
+  });
+
+  test('with reuseInstalledPrefix, a prefix without the package fails and npm is not started', (t) => {
+    const npm = fakeNpm(t);
+    const result = smokeInto(npm, { reuseInstalledPrefix: true });
+
+    assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('no package', result));
+    assert.equal(result.details.cause, SMOKE_CAUSE.PACKAGE_NOT_IN_PREFIX, smokeMsg('no package', result));
+    assert.deepEqual(Object.keys(SMOKE_CAUSE), ['PACKAGE_NOT_IN_PREFIX']);
+    assert.equal(npm.ran(), false);
+  });
+
+  for (const [written, kept] of [[39, 39], [40, 40], [41, 40]]) {
+    test(`a failed install reports the last ${kept} of ${written} lines of the npm debug log`, (t) => {
+      const lines = numbered(written);
+      const npm = fakeNpm(t, { logLines: lines });
+      const result = smokeInto(npm);
+
+      assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('log', result));
+      assert.deepEqual(result.details.npmLog, lines.slice(-kept), smokeMsg('log', result));
+    });
+  }
+
+  test('a failed install that wrote no debug log reports null, not an older log', (t) => {
+    const npm = fakeNpm(t);
+    fs.writeFileSync(path.join(npm.logsDir, '2026-01-01T00_00_00_000Z-debug-0.log'), 'an earlier install\n');
+    const result = smokeInto(npm);
+
+    assert.equal(npm.ran(), true);
+    assert.equal(result.details.npmLog, null, smokeMsg('log', result));
+  });
+
+  test('no log folder stays after a failed install', (t) => {
+    const npm = fakeNpm(t, { logLines: numbered(3) });
+    const made = [];
+    const result = smokeInto(npm, { makeNpmLogDir: recordingLogDir(made) });
+
+    assert.deepEqual(result.details.npmLog, numbered(3), smokeMsg('log', result));
+    assert.equal(made.length, 1);
+    assert.equal(fs.existsSync(made[0]), false);
+  });
+
+  test('when the log folder cannot be made, npm still runs and npmLog is null', (t) => {
+    const npm = fakeNpm(t, { logLines: numbered(3) });
+    const result = smokeInto(npm, {
+      makeNpmLogDir: () => { throw new Error('no folder'); },
+    });
+
+    assert.equal(npm.ran(), true);
+    assert.equal(result.code, SMOKE.INSTALL_FAILED, smokeMsg('log', result));
+    assert.equal(result.details.npmLog, null, smokeMsg('log', result));
+  });
+
+  test('the error of a failed runNpm install has the last 40 lines of the npm debug log', (t) => {
+    const lines = numbered(41);
+    const npm = fakeNpm(t, { logLines: lines });
+
+    assert.throws(
+      () => runNpmInstall(['install'], { env: npm.env }),
+      (err) => {
+        assert.deepEqual(err.npmLog, lines.slice(1));
+        return true;
+      },
+    );
+  });
+});
 
 const PKG_PATH = path.join(__dirname, '..', 'package.json');
 const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf-8'));
@@ -181,9 +324,13 @@ describe('release-tarball-smoke', () => {
   // fixtureDir for lifecycle / init tests; created once in before(), cleaned in after().
   let fixtureDir;
 
-  // before() fills the npm cache, so the repeated installs need no network. Cached registry answers
-  // expire after 300 s; npm then asks again, and a connection that never answers can hold one install
-  // for the whole 600 s. Offline, npm uses the cache, and a missing required package fails at once.
+  // The suite installs the tarball twice: in before(), and in test A through runSmoke. B, C, D, E,
+  // H, I and the reuse test call runSmoke with reuseInstalledPrefix. F and G read that prefix
+  // directly. J, K and L do not use it. A repeat `npm install -g` can stop and not end within the
+  // 600 s limit, also when it is offline, and the cause is not known. Offline removes only the
+  // network as a cause: npm uses the cache that before() filled, and a missing required package
+  // fails at once. A failed install reports its npm debug log: before() in the thrown error,
+  // runSmoke in details.npmLog.
   const repeatInstallEnv = () => ({ ...isolatedNpmEnv(), npm_config_offline: 'true' });
 
   before(async () => {
@@ -222,7 +369,7 @@ describe('release-tarball-smoke', () => {
     }
 
     // Install once into installPrefix. All tests share this install.
-    runNpm(['install', '-g', '--prefix', installPrefix, tarballPath], { timeout: SLOW_HOST_TIMEOUT });
+    runNpmInstall(['install', '-g', '--prefix', installPrefix, tarballPath], { timeout: SLOW_HOST_TIMEOUT });
   });
 
   after(() => {
@@ -233,16 +380,36 @@ describe('release-tarball-smoke', () => {
 
   // ── Test A — happy path ────────────────────────────────────────────────────
   test('A: happy path — installed version matches package.json', () => {
+    const made = [];
     const result = runSmoke({
       tarballPath,
       installPrefix,
       expectedVersion: pkg.version,
       fixtureDir,
       npmEnv: repeatInstallEnv(),
+      makeNpmLogDir: recordingLogDir(made),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('A', result));
     assert.equal(result.details.version, pkg.version, smokeMsg('A', result));
+    assert.equal(made.length, 1, smokeMsg('A', result));
+    assert.equal(fs.existsSync(made[0]), false, 'the log folder of a good install is removed');
+  });
+
+  test('reuseInstalledPrefix checks the installed package without starting npm (#7975)', (t) => {
+    const npm = fakeNpm(t);
+    const result = runSmoke({
+      tarballPath,
+      installPrefix,
+      expectedVersion: pkg.version,
+      lifecycleCommands: [],
+      entrypointRuntimes: [],
+      reuseInstalledPrefix: true,
+      npmEnv: npm.env,
+    });
+
+    assert.equal(result.code, SMOKE.OK, smokeMsg('reuse', result));
+    assert.equal(npm.ran(), false);
   });
 
   // ── Test B — version mismatch detected ────────────────────────────────────
@@ -252,7 +419,8 @@ describe('release-tarball-smoke', () => {
       installPrefix,
       expectedVersion: '99.99.99',
       fixtureDir,
-      npmEnv: repeatInstallEnv(),
+      reuseInstalledPrefix: true,
+      npmEnv: isolatedNpmEnv(),
     });
 
     assert.equal(result.code, SMOKE.VERSION_MISMATCH, smokeMsg('B', result));
@@ -270,7 +438,8 @@ describe('release-tarball-smoke', () => {
       expectedVersion: pkg.version,
       fixtureDir,
       lifecycleCommands: ['init', 'discuss-phase', 'plan-phase'],
-      npmEnv: repeatInstallEnv(),
+      reuseInstalledPrefix: true,
+      npmEnv: isolatedNpmEnv(),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('C', result));
@@ -309,7 +478,8 @@ describe('release-tarball-smoke', () => {
       expectedVersion: pkg.version,
       fixtureDir,
       lifecycleCommands: ['init', 'nonexistent-phase-xyz'],
-      npmEnv: repeatInstallEnv(),
+      reuseInstalledPrefix: true,
+      npmEnv: isolatedNpmEnv(),
     });
 
     assert.equal(result.code, SMOKE.COMMAND_FILE_MISSING, smokeMsg('D', result));
@@ -328,7 +498,8 @@ describe('release-tarball-smoke', () => {
       expectedVersion: pkg.version,
       fixtureDir,
       lifecycleCommands: [],
-      npmEnv: repeatInstallEnv(),
+      reuseInstalledPrefix: true,
+      npmEnv: isolatedNpmEnv(),
     });
 
     // Structural: the scan ran and populated the counters
@@ -576,7 +747,8 @@ describe('release-tarball-smoke', () => {
       // skipping them here keeps this test to the entrypoint cycle.
       lifecycleCommands: [],
       entrypointRuntimes: ['claude', 'codex'],
-      npmEnv: repeatInstallEnv(),
+      reuseInstalledPrefix: true,
+      npmEnv: isolatedNpmEnv(),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('H', result));
@@ -628,7 +800,8 @@ describe('release-tarball-smoke', () => {
       fixtureDir,
       lifecycleCommands: [],
       entrypointRuntimes: ['claude'],
-      npmEnv: repeatInstallEnv(),
+      reuseInstalledPrefix: true,
+      npmEnv: isolatedNpmEnv(),
     });
 
     assert.equal(result.code, SMOKE.ENTRYPOINT_UNRESOLVED, smokeMsg('I', result));

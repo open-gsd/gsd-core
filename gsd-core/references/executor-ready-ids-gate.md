@@ -96,7 +96,8 @@ else
   fi
 fi
 if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:-}" | tr -d '[:space:]')" ]; then
-  _ef=$(mktemp 2>/dev/null || mktemp -t gsd.XXXXXX) || exit
+  # Without a temporary file, the error text of the two commands is not kept.
+  _ef=$(mktemp 2>/dev/null || mktemp -t gsd.XXXXXX 2>/dev/null || echo /dev/null)
   _ready_ws_name=${GSD_WS:-}
   _ready_ws_name=${_ready_ws_name##* }
   # Split requirement lists on standard whitespace regardless of the caller's IFS.
@@ -126,7 +127,7 @@ if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:
     _em=$(tr '\n' ' ' <"$_ef" 2>/dev/null || true)
     echo "WARN: No requirement IDs ready to mark complete for ${PLAN_PATH} (blocked or query failed, or a gap_closure plan)${_em:+: $_em}" >&2
   fi
-  rm -f "$_ef"
+  [ "$_ef" = /dev/null ] || rm -f "$_ef"
   if [ "$_ready_ifs_set" = x ]; then IFS=$_ready_ifs; else unset IFS; fi
   unset _ready_ws_name _ready_ifs_set _ready_ifs
   [ -n "${ZSH_VERSION:-}" ] && { [ "$_ws" = 1 ] || unsetopt SH_WORD_SPLIT; }

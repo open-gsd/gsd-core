@@ -315,7 +315,7 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
-**大载荷处理：** 当输出超过约 50KB 时，CLI 会将内容写入临时文件并返回 `@file:/tmp/gsd-init-XXXXX.json`。工作流检查 `@file:` 前缀并从磁盘读取：
+**大载荷处理：** 当输出超过约 50KB 时，CLI 会将内容写入临时文件并返回 `@file:<temporary directory>/<folder>/gsd-XXXXX.json`。`<temporary directory>` 是系统临时目录。`<folder>` 依次为：私有的 `gsd-<uid>`，其次为 `gsd`，再其次为新建的 `gsd-<uid>`。私有文件夹是当前用户的真实文件夹，其他用户无法写入。工作流检查 `@file:` 前缀并从磁盘读取：
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")

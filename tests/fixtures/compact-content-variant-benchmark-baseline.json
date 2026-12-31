@@ -113,9 +113,9 @@
       "reductionPct": 14.48
     },
     "agents/gsd-project-researcher.md": {
-      "offTokens": 4644,
-      "onTokens": 4315,
-      "reductionPct": 7.08
+      "offTokens": 4696,
+      "onTokens": 4369,
+      "reductionPct": 6.96
     },
     "agents/gsd-research-synthesizer.md": {
       "offTokens": 2532,
@@ -133,9 +133,9 @@
       "reductionPct": 8.96
     },
     "agents/gsd-ui-auditor.md": {
-      "offTokens": 6857,
-      "onTokens": 4200,
-      "reductionPct": 38.75
+      "offTokens": 6872,
+      "onTokens": 4234,
+      "reductionPct": 38.39
     },
     "agents/gsd-ui-checker.md": {
       "offTokens": 4444,

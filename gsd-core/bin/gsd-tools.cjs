@@ -6541,30 +6541,20 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // Optional workstream override for parallel milestone work.
   // Priority: --ws flag > GSD_WORKSTREAM env var > session/shared pointer > null.
   let workstreamContext = null;
-  try {
-    // #3579 root-cause fix: this bootstrap resolution only decides whether to
-    // populate GSD_WORKSTREAM env for downstream routing — it is a check, not
-    // the consuming read. Using the mutating getActiveWorkstream here
-    // self-healed (cleared) a present-but-unresolvable pointer BEFORE the
-    // dispatched command's own resolution/diagnostic ran, so a second read in
-    // the same process (e.g. a subcommand's own getActiveWorkstream call, or
-    // a fail-safe guard's diagnoseUnresolvedActiveWorkstream) observed
-    // already-cleared state — silently falling through to a fallback marker
-    // it should never have inherited (isolation violation), or losing the
-    // evidence a diagnostic needed to explain why nothing resolved. peek
-    // shares the identical resolution logic and only differs by never
-    // calling adapter.clear(); self-heal still happens, exactly once, at
-    // whichever call site actually consumes the workstream for real.
-    // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
-    workstreamContext = resolveActiveWorkstream(ctx, args, process.env, {
-      getStored: peekActiveWorkstream,
-    });
-    args = workstreamContext.args;
-    // Set env var so all modules (planningDir, planningPaths) auto-resolve workstream paths.
-    applyResolvedWorkstreamEnv(workstreamContext, process.env);
-  } catch (err) {
-    error(err.message || String(err));
-  }
+  const readWorkstream = (argv, getStored) => {
+    try {
+      // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
+      workstreamContext = resolveActiveWorkstream(ctx, argv, process.env, { getStored });
+      // Set env var so all modules (planningDir, planningPaths) auto-resolve workstream paths.
+      applyResolvedWorkstreamEnv(workstreamContext, process.env);
+    } catch (err) {
+      if (err instanceof ExitError) throw err; // a refused session pointer has its message on stderr
+      error(err.message || String(err));
+    }
+  };
+  // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
+  readWorkstream(args, () => null);
+  args = workstreamContext.args;
 
   // Every --raw is global and idempotent. The tail after `--` was split off above, so it is not read.
   let raw = false;
@@ -6672,6 +6662,15 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // The stored pointer (#7975: after the help and version checks, on the arguments that those checks see).
+  // #3579 root-cause fix: this bootstrap resolution only decides whether to populate GSD_WORKSTREAM env for
+  // downstream routing — it is a check, not the consuming read. Using the mutating getActiveWorkstream here
+  // self-healed (cleared) a present-but-unresolvable pointer BEFORE the dispatched command's own
+  // resolution/diagnostic ran, so a second read in the same process saw already-cleared state and fell
+  // through to a fallback marker it should never have inherited. peek shares the identical resolution logic
+  // and only differs by never calling adapter.clear().
+  if (workstreamContext.source === 'none' && command !== 'runtime-identity') readWorkstream([], peekActiveWorkstream);
 
   // #6088: no handler sees a flag its verb accepts and ignores. The tail after `--` is literal, so it comes later.
   args = withoutIgnoredFlags(args);
