@@ -1091,9 +1091,10 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { baseRevision: 'same-sha' });
+      const revision = 'a'.repeat(40);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { baseRevision: revision });
       assert.equal(created.ok, true);
-      const result = resumeBatch(stubProjectContext(dir), created.value.batchId, { currentBaseRevision: 'same-sha' });
+      const result = resumeBatch(stubProjectContext(dir), created.value.batchId, { currentBaseRevision: revision });
       assert.equal(result.ok, true);
     } finally {
       cleanupDir(dir);
@@ -1574,11 +1575,15 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     return r.value.manifest;
   };
 
+  // Full commit ids that no repository holds: only the revision itself can resume.
+  const ID_A = 'a'.repeat(40);
+  const ID_B = 'b'.repeat(40);
+
   test('a batch resumes at the HEAD it recorded for itself', () => {
-    withBatch('aaaa111', (dir, id) => {
-      const manifest = record(dir, id, 'bbbb222');
-      assert.equal(manifest.head_revision, 'bbbb222');
-      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' });
+    withBatch(ID_A, (dir, id) => {
+      const manifest = record(dir, id, ID_B);
+      assert.equal(manifest.head_revision, ID_B);
+      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: ID_B });
       assert.equal(r.ok, true, r.ok ? '' : r.reason);
     });
   });
@@ -1683,21 +1688,69 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   });
 
   test('without a repository, only the expected revision itself resumes', () => {
-    withBatch('aaaa111', (dir, id) => {
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, true);
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, false);
+    withBatch(ID_A, (dir, id) => {
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: ID_A }).ok, true);
+      const refused = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: ID_B });
+      assert.equal(refused.ok, false);
+      assert.match(refused.reason, /cannot be checked/);
     });
   });
 
+  test('with no HEAD to compare, resume says that it cannot check', (t) => {
+    const r = history(t).resume('');
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /cannot be checked: git cannot report the present HEAD/);
+  });
+
+  test('a shallow clone that ends the history is named in the refusal', (t) => {
+    const h = history(t);
+    // The history of `child` ends at `recorded`, so `base` is not in it.
+    fs.writeFileSync(path.join(h.project.root, '.git', 'shallow'), `${h.recorded}\n`);
+    const r = h.resume(h.child);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /base revision diverged[\s\S]*shallow clone/);
+  });
+
+  test('without git on PATH, resume says that git is not available', (t) => {
+    const h = history(t);
+    const saved = process.env.PATH;
+    t.after(() => { process.env.PATH = saved; });
+    process.env.PATH = h.project.home;
+    const r = h.resume(h.child);
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /cannot be checked: git is not available/);
+  });
+
+  for (const [label, field, value, cause] of [
+    ['a recorded commit that git does not have', 'base_revision', '0123456789'.repeat(4), /git has no commit/],
+    ['HEAD as the recorded head', 'head_revision', 'HEAD', /"HEAD" is not a full commit id/],
+    ['a short recorded id', 'base_revision', 'aaaa111', /"aaaa111" is not a full commit id/],
+  ]) {
+    test(`${label} cannot be checked, and the printed command is the way out`, (t) => {
+      const h = history(t);
+      const doc = JSON.parse(fs.readFileSync(h.manifestPath, 'utf-8'));
+      doc[field] = value;
+      fs.writeFileSync(h.manifestPath, JSON.stringify(doc, null, 2));
+      // `main` is at `child`: the command holds the commit id, not the name.
+      const r = h.resume('main');
+      assert.equal(r.ok, false);
+      assert.match(r.reason, /cannot be checked/);
+      assert.match(r.reason, cause);
+      assert.ok(r.reason.includes(`quick-batch update --batch ${h.id} --head-revision ${h.child}`), r.reason);
+      record(h.project.root, h.id, h.child);
+      assert.equal(h.resume(h.child).ok, true);
+    });
+  }
+
   test('a manifest without head_revision loads and behaves as before', () => {
-    withBatch('aaaa111', (dir, id) => {
+    withBatch(ID_A, (dir, id) => {
       const manifestPath = path.join(dir, '.planning', 'quick-batches', id, 'BATCH.json');
       const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       delete doc.head_revision;
       fs.writeFileSync(manifestPath, JSON.stringify(doc, null, 2));
       assert.equal(loadBatch(resolveProjectContext(dir), id).ok, true);
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, true);
-      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, false);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: ID_A }).ok, true);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: ID_B }).ok, false);
     });
   });
 
