@@ -36,7 +36,7 @@ Selected wave finished successfully. This phase still has incomplete plans, so p
 {next_wave_command}    # Run the next wave explicitly
 ```
 
-The run is complete after this report: `gsd_run run end --run {run}`.
+Do not end the run. Both commands name it, and only its record keeps a value that a command cannot carry.
 
 **If no incomplete plans remain after the selected wave finishes:**
 - continue with the normal phase-level verification and completion flow below

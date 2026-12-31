@@ -199,6 +199,19 @@ describe('#7879: the shipped blocks call the verbs', () => {
     assert.ok(found.some((c) => /--with "?--wave /.test(c)), found.join('\n'));
   });
 
+  test('after a partial wave the printed command still finds the reason that only the record holds', (t) => {
+    const p = project(t);
+    const reason = 'say "no" twice';
+    const { run } = start(p.dir, `01 --wave 1 --force-mvp-gate '${reason}'`);
+    const printed = String(ok(p.dir, ['run', 'resume-command', '--run', run, '--without', '--wave']));
+    // An end call of the step runs before the user types the printed command.
+    const arm = splitLines(fs.readFileSync(step('partial-wave'), 'utf-8'));
+    if (arm.some((line) => /`gsd_run run end /.test(line))) ok(p.dir, ['run', 'end', '--run', run]);
+    const again = start(p.dir, printed.slice(printed.indexOf(' ') + 1));
+    assert.equal(again.run, run);
+    assert.equal(record(p.planning, again.run).values.force_mvp_gate, reason);
+  });
+
   test('the isolation and branch blocks call the verbs of #7888 with the run', () => {
     for (const [file, verb] of [[step('executor-isolation-dispatch'), 'check dispatch-gate'], [HOST, 'git.work-branch']]) {
       const found = calls(file).filter((c) => c.includes(verb));
