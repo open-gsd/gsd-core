@@ -15,6 +15,9 @@ const path = require('node:path');
 const { STATE, makeProject, writeConfig, gitIn, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
+const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { commitPlanFiles } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
 const at = (ms) => ({ env: { GSD_NOW_MS: String(ms) } });
@@ -470,6 +473,26 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     const before = headOf(project);
     const out = ok(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', real]);
     assert.deepEqual([out.committed, out.plan_commit, out.plan_in_commit], [false, before, false]);
+  });
+
+  // With log.showSignature, git writes the signature lines before the commit id of the format.
+  test('the read of the plan commit asks git for no signature text', (t) => {
+    const project = gateFixture(t);
+    writeFile(project, PLAN);
+    const identity = {
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
+      GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
+    };
+    const { execGit } = shellProjection;
+    const reads = [];
+    t.mock.method(shellProjection, 'execGit', (args, opts) => {
+      if (args[0] === 'log' || args[0] === 'show') reads.push(args);
+      return execGit(args, { ...opts, env: { ...identity, ...opts?.env } });
+    });
+    const out = commitPlanFiles(resolveProjectContext(project.root), 'docs: plan', PLAN, [], { commitDocs: true, skipHooks: false });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.ok(reads.length > 0);
+    for (const args of reads) assert.ok(args.includes('--no-show-signature'), args.join(' '));
   });
 
   test('any other failure of git add stays a refusal', (t) => {
