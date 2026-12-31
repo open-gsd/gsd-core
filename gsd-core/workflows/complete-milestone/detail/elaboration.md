@@ -274,7 +274,8 @@ git diff --cached --quiet || stop "there are staged changes. Commit or unstage t
 case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
 [ -n "$BRANCHES" ] || stop "there is no branch to merge."
 for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
-  git rev-parse -q --verify "$ref^{commit}" >/dev/null || stop "there is no local commit $(printf %q "$ref")."
+  git rev-parse -q --verify "$ref^{commit}" >/dev/null \
+    || stop "there is no local commit $(printf %q "$ref"). Create the local branch first with 'git checkout $(printf %q "$ref")', then start again."
   [ "$COMMIT_DOCS" = "false" ] || continue
   # git can replace an ignored file without a message. Compare each .planning/ path of
   # $ref, and each parent of it that is not a folder here, with the untracked files.
@@ -282,8 +283,13 @@ for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
     q=$p
     while :; do
       if [ -L "$q" ] || { [ -e "$q" ] && { [ "$q" = "$p" ] || [ ! -d "$q" ]; }; }; then
-        [ -z "$(git --literal-pathspecs ls-files -o -- "$q")" ] \
-          || stop "git does not track what is at $(printf %q "$q"), and $(printf %q "$ref") has $(printf %q "$p"). Move such files away or commit them, then start again."
+        # icase: on a disk that ignores letter case, state.md and STATE.md are one file.
+        # icase knows ASCII letters only, so a path without a tracked match stops too.
+        others=$(git ls-files -o -- ":(icase,literal)$q") || stop "git cannot list the files that it does not track."
+        tracked=$(git ls-files -- ":(icase,literal)$q") || stop "git cannot list the files that it tracks."
+        if [ -n "$others" ] || [ -z "$tracked" ]; then
+          stop "git does not track what is at $(printf %q "$q"), and $(printf %q "$ref") has $(printf %q "$p"). Move such files away or commit them, then start again."
+        fi
       fi
       case "$q" in */*) q=${q%/*} ;; *) break ;; esac
     done
@@ -300,20 +306,20 @@ check_conflicts() { # <branch>
     [ "$MERGE_STYLE" = "history" ] || next="run this block for this branch and the ones after it"
     stop "git did not merge $name. Move the files that git names out of the way, or read the git text above. Then $next."
   fi
+  [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
   if [ "$COMMIT_DOCS" = "false" ]; then
     # Git decides by exit code: a conflict outside .planning/ of this folder stops.
     git -c diff.relative=false diff --quiet --diff-filter=U -- ':/' ':(exclude).planning' || only=0
     while IFS= read -r -d '' p; do
       git cat-file -e "HEAD:./$p" 2>/dev/null && continue
       only=0
-      # Stage 2 without a file in HEAD: the side of the base moved a file to this path.
+      # The merged branch moved a file here: stage 2 is the base text at the new path.
       ! git cat-file -e ":2:./$p" 2>/dev/null \
-        || stop "the merge of $name stopped: a file moved into .planning/ as $(printf %q "$p"). Put it back at its source path or commit it by hand, then start again."
+        || stop "the merge of $name stopped: a file moved into .planning/ as $(printf %q "$p"). Put it back at its source path or commit it by hand. Then $next."
     done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U -- .planning/)
     [ "$only" = 0 ] || return 0
     how="Resolve it, run 'git reset -q HEAD -- .planning/', then commit."
   fi
-  [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
   stop "the merge of $name stopped on a conflict. $how Then $next."
 }
 
