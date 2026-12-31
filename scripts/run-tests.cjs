@@ -2018,9 +2018,9 @@ async function main() {
   // dearer than the rate above: 22 units cost 404688ms, over the working budget,
   // and 21 cost 386293ms -> 21.
   //
-  // 2026-12-31 (#7877): the measured-again Linux table has a higher mean, so one
-  // weight unit costs 19252ms on win32: 21 units cost 404285ms, over the working
-  // budget, and 20 cost 385040ms -> 20.
+  // 2026-12-31 (#7877): the Linux table has a higher mean, so one weight unit
+  // costs 19203ms on win32: 21 units cost 403271ms, over the working budget,
+  // and 20 cost 384068ms -> 20.
   //
   // This cap is a WEIGHT floor here, not a count floor — an earlier version
   // of this comment claimed the opposite, misreading a single PACKED chunk's
