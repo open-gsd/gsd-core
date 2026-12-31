@@ -240,6 +240,36 @@ describe('#7878: the entry of the review verbs', () => {
     assert.deepEqual(fs.readdirSync(guarded).filter((name) => name.startsWith('gsd-')), []);
   });
 
+  // [typed and ROADMAP number, folder, the file prefix]
+  for (const [number, folder, prefix] of [['AUTH-1', 'AUTH-1-login', '01'], ['3a', '03A-login', '03A']]) {
+    test(`lane-evidence-clear --run finds the evidence of ${number} whose folder is now a link`, (t) => {
+      const config = number === 'AUTH-1' ? { phase_naming: 'custom' } : {};
+      const { root } = h.project(t, { config: { commit_docs: true, ...config } });
+      h.write(root, '.planning/ROADMAP.md', `# Roadmap\n\n## Milestone v1.0\n\n### Phase ${number}: Login\n**Goal:** g\n`);
+      const phase = `.planning/phases/${folder}`;
+      h.write(root, `${phase}/${prefix}-REVIEW.md`, REVIEW);
+      const { run } = h.start(root, number);
+      const tmp = createTempDir('gsd-7878-tmp-');
+      t.after(() => cleanup(tmp));
+      const env = { TMPDIR: tmp };
+      h.ok(root, ['lane-evidence-persist', `${phase}/${prefix}-REVIEW.md`, 'abcdef', 'auto'], { env, input: 'evidence\n' });
+      cleanup(path.join(root, phase));
+      fs.symlinkSync(path.join(root, 'gone'), path.join(root, phase), 'junction');
+      h.ok(root, ['lane-evidence-clear', '--run', run], { env });
+      assert.deepEqual(fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-')), []);
+    });
+  }
+
+  test('lane-evidence-persist writes no state where gsd_run does not write', (t) => {
+    const { root } = h.project(t);
+    const guarded = path.join(root, '.claude', 'hooks');
+    fs.mkdirSync(guarded, { recursive: true });
+    const args = ['lane-evidence-persist', '02-REVIEW.md', 'abcdef', 'auto'];
+    const result = h.cli(root, args, { env: { TMPDIR: guarded }, input: 'evidence\n' });
+    assert.equal(result.exitCode, 2, result.text);
+    assert.deepEqual(fs.readdirSync(guarded).filter((name) => name.startsWith('gsd-')), []);
+  });
+
   test('a refused link keeps the carried findings for the repeat', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
     const f = fixture(t);
     const step = (...rest) => h.verb(f.root, 'review.fix-loop', f.run, ...rest);

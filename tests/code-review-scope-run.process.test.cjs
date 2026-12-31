@@ -152,6 +152,38 @@ const taskCommits = (...shas) => (shas.length === 0 ? '\n' : ['', '## Task Commi
   ...shas.map((sha, i) => `${i + 1}. **Task ${i + 1}: t** - \`${sha}\``), '', '## Next', ''].join('\n'));
 const summaryText = (keyLines, shas = []) => ['---', 'phase: 02-b', ...keyLines, '---', '', '# Summary'].join('\n') + taskCommits(...shas);
 
+describe('#7878: review.scope of a custom phase id', () => {
+  // `init` pads AUTH-1 and API-1 both to 01. That is a name of files, and names no phase.
+  for (const [other, otherId] of [['API-1-api', 'API-1'], ['01-setup', '1']]) {
+    test(`the review of AUTH-1 holds only its own files beside ${other}`, (t) => {
+      const { root } = h.project(t, { config: { phase_naming: 'custom' } });
+      h.write(root, '.planning/ROADMAP.md', `# Roadmap\n\n## Milestone v1.0\n\n### Phase ${otherId}: Other\n**Goal:** g\n\n### Phase AUTH-1: Login\n**Goal:** g\n`);
+      for (const [folder, source] of [[other, 'src/other.js'], ['AUTH-1-login', 'src/login.js']]) {
+        const dir = `.planning/phases/${folder}`;
+        h.write(root, `${dir}/.gitkeep`, '');
+        h.commit(root, `docs: plan ${folder}`);
+        // The SUMMARY lists one of the two files: the other is found by the task commit only.
+        h.write(root, source, 'module.exports = 1;\n');
+        h.write(root, source.replace('.js', '-more.js'), 'module.exports = 2;\n');
+        h.commit(root, `feat: work of ${folder}`);
+        const sha = h.git(root, 'rev-parse', '--short', 'HEAD').trim();
+        h.write(root, `${dir}/01-01-SUMMARY.md`, `---\nkey-files:\n  created:\n    - ${source}\n---\n\n# Summary\n\n## Task Commits\n\n1. **Task 1: t** - \`${sha}\`\n`);
+        h.commit(root, `docs: summary of ${folder}`);
+      }
+      assert.deepEqual(scopeOf(root, 'AUTH-1').files, ['src/login-more.js', 'src/login.js']);
+    });
+  }
+});
+
+describe('#7878: review.scope, a configured value in a message', () => {
+  test('a depth with a direction mark is printed escaped', (t) => {
+    const { root } = h.project(t, { config: { workflow: { code_review_depth: 'x\u202e' } } });
+    const messages = messagesOf(scopeOf(root, '2'));
+    assert.ok(messages.includes("Invalid depth 'x\\u202e'"), messages);
+    assert.ok(!messages.includes('\u202e'), messages);
+  });
+});
+
 describe('#7878: review.scope, the phase commits', () => {
   test('a SUMMARY that lists a part of the files is widened by the task commits (row 9)', (t) => {
     const { root, phase } = h.project(t, { summary: null });
