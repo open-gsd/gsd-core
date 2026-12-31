@@ -1,6 +1,6 @@
 **Step 6: Worktree create + executor dispatch**
 
-From the caller: `run`, `item_count`, `batch_id`, `capacity`, `quick_batches_dir`, `quick_dir_rel`, `project_root`, `RUNTIME`. The manifest also comes from the caller.
+From the caller: `run`, `item_count`, `batch_id`, `capacity`, `quick_batches_dir`. The manifest also comes from the caller.
 
 This is the batch's MUTATING wave — worktree create/executor dispatch/merge
 are the operations `isolation == "none"` caps to concurrency 1 (row 6),
@@ -139,35 +139,6 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    from the executor's return into `{quick_batches_dir}/{batch_id}/worktrees.json` with your file tool (the same shape
    `/gsd:quick`'s own worktree manifest uses).
 
-   The next paragraph is not reached today. The dispatch gate call above passes `--single-agent`, so an
-   `orchestrator-worktree` host gets `isolation` `none`. The paragraph keeps the value of each placeholder
-   for a site that can process-spawn (#5934).
-
-   **`isolation == "orchestrator-worktree"`:** GSD creates the worktree
-   (`gsd_run query worktree.create --manifest "@run:quick_batches_dir/{batch_id}/worktrees.json" --agent-id ... --path ... --branch ... --base ... --root ... --files '{plan_files}' --deletions '{plan_deletions}'`: the manifest path, and the item PLAN.md's `files_modified` and `files_deleted`, space-separated, each single-quoted, `'` as `'\''`). Then GSD
-   process-spawns the executor.
-   It uses `inspect-dispatch-isolation --json
-   --cwd-target --prompt-file` (a read that records nothing), following `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`'s
-   "orchestrator-worktree" section
-   — reuse that mechanism verbatim, substituting this item's values
-   for the placeholders that fragment's compose step lists (#5934). A quick
-   item has no phase and no phase-plan-index `id`, so each one has a value below
-   or is not applicable, and no literal `{...}` placeholder may reach the
-   executor prompt or the worker-record summary path:
-   - `{plan_number}` = `${quick_id}`, `{phase_dir}` = `${ITEM_DIR}`,
-     `{plan_file}` = `${quick_id}-PLAN.md`.
-   - `{plan_padded}` = `${quick_id}`, so the worker-record summary path is
-     `${ITEM_DIR}/${quick_id}-SUMMARY.md`.
-   - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).
-   - `{project_rel}` = `quick_dir_rel` with its last part `quick` replaced by `PROJECT.md`.
-   - `{phase_number}`, `{phase_name}` and `{plan_id}` are not applicable. The
-     prompt header line reads `Execute quick item ${quick_id}.` in place of
-     `Execute plan {plan_number} of phase {phase_number}-{phase_name}.` Omit the `[gsd:dispatch phase="…" plan="…"]`
-     marker line: the guard that reads it gates harness-worktree Agent dispatches, not this
-     process spawn, so a worker spawn has no use for it. (The marker's `phase` value is any string without `"`,
-     `]` or a line break; only the prose fallback frame `execute plan … of phase …` takes a numeric token.
-     `/gsd:quick` keys its own executor marker `quick-<quick_id>`.)
-
    **`isolation == "none"`:** no worktree. Dispatch the executor inline on the
    primary checkout (same prompt, minus the worktree-only framing), one item
    at a time — `EXEC_CONCURRENCY` is already forced to 1 in this mode.
@@ -203,7 +174,7 @@ gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} 
    (`merge-wave.md`) reads this triple from BATCH.json
    It does so for any item the crash-window guard above did NOT re-dispatch.
 
-   > **ORCHESTRATOR RULE — CODEX RUNTIME**: after each `Agent()` call above, wait for it to return before starting the next worktree create.
+   > **ORCHESTRATOR RULE — CODEX RUNTIME**: after each `Agent()` call above, wait for it to return before the next one.
 
 4. **After every item dispatched this round returns:** verify
    `{item_dir}/{quick_id}-SUMMARY.md` exists. If missing, the item stays

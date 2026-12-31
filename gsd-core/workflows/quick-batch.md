@@ -76,9 +76,7 @@ gsd_run query agent-skills gsd-phase-researcher --run {run}
 
 The five answers are `AGENT_SKILLS_PLANNER`, `AGENT_SKILLS_EXECUTOR`, `AGENT_SKILLS_CHECKER`, `AGENT_SKILLS_VERIFIER` and `AGENT_SKILLS_RESEARCHER`.
 
-Parse the `init.quick-batch` answer for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `quick_batches_dir`, `quick_dir_rel`, `state_path`, `project_path`, `roadmap_exists`, `submodule_paths`, `modes`, `capacity`, `use_worktrees`, `runtime`, `project_root`.
-
-Set `RUNTIME` to `runtime`.
+Parse the `init.quick-batch` answer for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `quick_batches_dir`, `state_path`, `project_path`, `roadmap_exists`, `submodule_paths`, `modes`, `capacity`, `use_worktrees`.
 
 <!-- #2517 model-omit-on-inherit -->
 

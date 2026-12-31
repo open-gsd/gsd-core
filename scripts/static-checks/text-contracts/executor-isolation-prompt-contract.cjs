@@ -6,19 +6,16 @@
 // STATE.md sections it uses, and since #7525 no config file: it holds API keys), the execution-context embeds, the gitignored-skip success path that forbids `git add -f`,
 // the role definition and prior-wave summaries, and the persona. Also (#5531) the substitution instruction names every
 // placeholder a fenced block uses, the template sits in no bash block, it carries the two guard markers, the
-// conditional embed line is replaced whole, and the wave name shape matches execute-phase.md; (#5934) quick-batch gives
-// every substituted placeholder a value or a stated not-applicable. Was
+// conditional embed line is replaced whole, and the wave name shape matches execute-phase.md. Was
 // tests/executor-isolation-prompt-contract.test.cjs. It uses the same helpers as the test (the fenced-block scanner,
 // substitutePlaceholders). The bare "created AND committed" probe is a line walk.
 
 const path = require('node:path');
 
 const DISPATCH = 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md';
-const QUICK_STEP = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
 const TDD_EMBED_TERNARY = '${TDD_APPLICABLE ? "- tdd.md" : ""}';
 const CREATED_AND_COMMITTED = 'SUMMARY.md created AND committed';
 const MIN_PLACEHOLDERS = 7;
-const MAX_MAPPED_VALUE = 80;
 const SECTIONIZER = path.join(__dirname, '..', '..', '..', 'gsd-core', 'bin', 'lib', 'markdown-sectionizer.cjs');
 const SHELLCHECK_LINT = path.join(__dirname, '..', '..', 'lint-workflow-shellcheck.cjs');
 
@@ -107,36 +104,10 @@ function bareCreatedAndCommitted(body) {
   return false;
 }
 
-// Does the bullet map `{name}` to a short backticked value ("`{name}` = `value`")?
-function mapsPlaceholder(bullet, name) {
-  const token = `\`{${name}}\``;
-  let from = bullet.indexOf(token);
-  while (from !== -1) {
-    let i = from + token.length;
-    while (i < bullet.length && /\s/.test(bullet[i])) i += 1;
-    if (bullet[i] === '=') {
-      i += 1;
-      while (i < bullet.length && /\s/.test(bullet[i])) i += 1;
-      if (bullet[i] === '`') {
-        let length = 0;
-        let j = i + 1;
-        while (j < bullet.length && bullet[j] !== '`' && bullet[j] !== '\n') {
-          length += 1;
-          j += 1;
-        }
-        if (bullet[j] === '`' && length >= 1 && length <= MAX_MAPPED_VALUE) return true;
-      }
-    }
-    from = bullet.indexOf(token, from + 1);
-  }
-  return false;
-}
-
 module.exports = {
   id: 'executor-isolation-prompt-contract',
   issue: '#3637',
   check(ctx) {
-    let placeholders = [];
     ctx.doc(DISPATCH)
       .satisfies((text) => promptBody(text).error || true, 'the prompt template must be exactly one closed text fence')
       .satisfies(has(/<required_reading>/, 'no <required_reading>'), 'the prompt must carry the required-reading contract')
@@ -198,28 +169,11 @@ module.exports = {
       .satisfies((text) => {
         const sentence = /Substitute this plan's([\s\S]{0,400}?)placeholders/.exec(text);
         if (!sentence) return 'the fragment must state its substitution list';
-        placeholders = bracedNames(sentence[1]);
+        const placeholders = bracedNames(sentence[1]);
         return placeholders.length >= MIN_PLACEHOLDERS || `the substitution list names ${placeholders.length} placeholders, expected at least ${MIN_PLACEHOLDERS}`;
       }, "the fragment's substitution list must name at least the 7 known placeholders");
 
     ctx.doc('gsd-core/workflows/execute-phase.md')
       .has('mktemp "${TMPDIR:-/tmp}/gsd-worktree-wave-XXXXXX"', 'the manifest must be named gsd-worktree-wave-XXXXXX');
-
-    const bullet = ctx.doc(QUICK_STEP).slice('**`isolation == "orchestrator-worktree"`:**', '**`isolation == "none"`:**');
-    bullet
-      .satisfies((text) => {
-        const unmapped = placeholders.filter((name) => !text.includes(`{${name}}`));
-        return unmapped.length === 0 || `the quick-batch step never names {${unmapped.join('}, {')}}`;
-      }, 'the quick-batch step must name every placeholder the reused fragment substitutes')
-      .satisfies((text) => {
-        const lines = text.split('\n');
-        const neither = placeholders.filter((name) => text.includes(`{${name}}`) && !mapsPlaceholder(text, name)
-          && !lines.some((line) => line.includes(`\`{${name}}\``) && /\b(?:is|are) not applicable\b/.test(line)));
-        return neither.length === 0 || `{${neither.join('}, {')}} has neither a mapped value nor a stated "not applicable"`;
-      }, 'every orchestrator-worktree placeholder must have a mapped value or a stated not-applicable for a quick item')
-      .has('Execute quick item ${quick_id}', 'the prompt header for a quick item must be stated')
-      .has(/omit[^\n]{0,500}\[gsd:dispatch/i, 'the [gsd:dispatch ...] marker line must be stated as omitted for a quick item')
-      .has(/`\{plan_padded\}`\s{0,20}=\s{0,20}`\$\{quick_id\}`/, '{plan_padded} must map to the quick id')
-      .has('${ITEM_DIR}/${quick_id}-SUMMARY.md', 'the worker-record summary path must be spelled out');
   },
 };

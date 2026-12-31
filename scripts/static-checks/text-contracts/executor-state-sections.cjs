@@ -182,8 +182,7 @@ module.exports = {
       .satisfies(stateReading('${STATE_PATH} (Project State)', ['- ${STATE_PATH} (Project State)']), "the quick planner's required reading keeps STATE.md, unchanged");
     ctx.doc(QUICK_BATCH_DISPATCH)
       .satisfies(stateReading('${ITEM_DIR}/${quick_id}-PLAN.md (Plan)'), 'the quick-batch harness executor prompt must not list STATE.md as required reading')
-      .lacks('{state_rel}', 'no {state_rel} mapping may be left for the process spawn')
-      .satisfies(oneWorkstreamLine, 'the quick-batch harness executor prompt must carry the workstream line')
-      .has("`{GSD_WS}` = this run's `GSD_WS`", 'quick-batch must map {GSD_WS} for the process spawn');
+      .lacks('{state_rel}', 'no {state_rel} placeholder may be left in the quick-batch step')
+      .satisfies(oneWorkstreamLine, 'the quick-batch harness executor prompt must carry the workstream line');
   },
 };
