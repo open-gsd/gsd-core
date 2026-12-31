@@ -13,6 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { makeProject, ok, startRun } = require('./helpers/quick-run-cli.cjs');
 
 const COMMAND_PATH = path.join(__dirname, '..', 'commands', 'gsd', 'execute-phase.md');
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
@@ -461,21 +462,17 @@ describe('phase-plan-index: wave grouping behavior', () => {
 });
 
 describe('use_worktrees config: cross-workflow structural coverage', () => {
-  const QUICK_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick.md');
   const DIAGNOSE_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'diagnose-issues.md');
   const EXECUTE_PLAN_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-plan.md');
   const PLANNING_CONFIG_PATH = path.join(__dirname, '..', 'gsd-core', 'references', 'planning-config.md');
 
-  test('quick workflow reads USE_WORKTREES from config', () => {
-    const content = fs.readFileSync(QUICK_PATH, 'utf-8');
-    assert.ok(
-      content.includes('config-get workflow.use_worktrees'),
-      'quick.md should read use_worktrees from config'
-    );
-    assert.ok(
-      content.includes('USE_WORKTREES'),
-      'quick.md should reference USE_WORKTREES variable'
-    );
+  // #7888: quick reads the value from the answer of its `init.quick --run` call, not from a `config-get` of its own.
+  test('quick workflow reads use_worktrees from config', (t) => {
+    for (const useWorktrees of [false, true]) {
+      const project = makeProject(t, { config: { workflow: { use_worktrees: useWorktrees } } });
+      const init = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'Fix it')]);
+      assert.equal(init.use_worktrees, useWorktrees);
+    }
   });
 
   test('diagnose-issues workflow reads USE_WORKTREES from config', () => {
