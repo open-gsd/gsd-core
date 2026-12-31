@@ -103,33 +103,35 @@ describe('plan-phase drift pre-checks: a check that could not look warns instead
 });
 
 describe('execute-phase codebase-drift gate: exit 69 keeps its payload, a verb that printed nothing falls back ONCE (codebase-drift-gate.md)', { skip: SKIP }, () => {
-  const lines = () => span('gsd-core/workflows/execute-phase/steps/codebase-drift-gate.md', 'DRIFT=$(gsd_run verify codebase-drift', 'if [ "$DRIFT_EXIT"');
-  const probe = 'printf "%s|%s" "$DRIFT" "$DRIFT_EXIT"';
-  const FALLBACK = '{"skipped":true,"reason":"sdk-failed"}';
+  // #7879: the block is one call whose standard output the orchestrator reads; nothing is captured into a variable.
+  const STEP = 'gsd-core/workflows/execute-phase/steps/codebase-drift-gate.md';
+  const lines = () => span(STEP, 'gsd_run verify codebase-drift', 'gsd_run verify codebase-drift');
   const UNAVAILABLE = '{"block":false,"skipped":true,"reason":"unresolvable-mapped-commit","action_required":false}';
 
   test('exit 0: the verdict JSON is kept and nothing is warned', () => {
-    const r = runBash(lines(), { stdout: '{"block":false,"skipped":false}', rc: 0 }, { probe });
+    const r = runBash(lines(), { stdout: '{"block":false,"skipped":false}', rc: 0 });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, '{"block":false,"skipped":false}|0');
+    assert.equal(r.stdout, '{"block":false,"skipped":false}');
     assert.equal(r.stderr, '');
   });
 
   test('exit 69 with its payload on stdout: the payload is the verdict — one JSON document, never concatenated with the fallback', () => {
-    const r = runBash(lines(), { stdout: UNAVAILABLE, rc: 69 }, { probe });
-    assert.equal(r.status, 0, `the capture must survive set -e: ${r.stderr}`);
-    assert.equal(r.stdout, `${UNAVAILABLE}|69`);
-    assert.doesNotThrow(() => JSON.parse(r.stdout.split('|')[0]), 'stdout of the capture is ONE JSON document');
+    const r = runBash(lines(), { stdout: UNAVAILABLE, rc: 69 });
+    assert.equal(r.status, 0, `the call must survive set -e: ${r.stderr}`);
+    assert.equal(r.stdout, UNAVAILABLE);
     assert.match(r.stderr, /Warning: codebase-drift check could not look \(exit 69\)/);
   });
 
   test('a verb that printed nothing (exit 1, 2, 127): the skip fallback is the verdict, once', () => {
     for (const rc of [1, 2, 127]) {
-      const r = runBash(lines(), { stdout: '', rc }, { probe });
+      const r = runBash(lines(), { stdout: '', rc });
       assert.equal(r.status, 0, `exit ${rc}: ${r.stderr}`);
-      assert.equal(r.stdout, `${FALLBACK}|${rc}`, `exit ${rc}`);
+      assert.equal(r.stdout, '', `exit ${rc}`);
       assert.match(r.stderr, new RegExp(`could not look \\(exit ${rc}\\)`));
     }
+    // The fallback verdict is a sentence of the step: no shell holds it.
+    assert.match(fs.readFileSync(path.join(__dirname, '..', STEP), 'utf8'),
+      /call failed and printed no JSON, take `skipped` as true with `reason` `sdk-failed`\./);
   });
 });
 
