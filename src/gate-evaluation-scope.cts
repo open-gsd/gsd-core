@@ -432,8 +432,19 @@ const SUB_REPO_GIT_HARDENING: readonly string[] = [
  * the commit lookups in the project folder. The history reads of the single-repo path keep the user's setup.
  */
 function localObjectsOnly(runner: GitRunner): GitRunner {
-  return (args, opts) => runner(args, { ...opts, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
+  // `LC_ALL`: git's words for a missing object are read below.
+  return (args, opts) => runner(args, { ...opts, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' } });
 }
+
+/** What git prints when it needs an object that a partial clone does not hold and it cannot fetch it. */
+const MISSING_OBJECT_RE = /could not fetch [0-9a-f]+ from promisor remote|lazy fetching disabled/;
+
+/**
+ * A listing of file names reports a rename only for equal content, which git reads from the object ids. To compare
+ * edited contents it needs both files, and a partial clone may not hold the old one. A rename with an edit therefore
+ * lists both names; the old one is in `missingOnDisk`. `--no-renames` would also list both names of a pure rename.
+ */
+const EXACT_RENAMES = '-M100%';
 
 /**
  * #6272: every `git log` and `git show` whose output this module parses (a sha, a time, a name list) states
@@ -454,7 +465,10 @@ function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): stri
   // A spawn error or a signal kill: `execGit` reports exit 1 for it, which is also git's "no". It carries no exit
   // status here, so no caller can read it as an answer (#7317).
   if (result.error || result.signal) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}:did-not-finish`);
-  if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
+  if (result.exitCode !== 0) {
+    const missing = MISSING_OBJECT_RE.test(result.stderr) ? ':a needed object is not in this clone' : '';
+    throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}${missing}`, result.exitCode);
+  }
   return result.stdout;
 }
 
@@ -629,21 +643,41 @@ export function commitRepositories(ctx: ProjectContext): CommitRepository[] {
 /** Whether `dir` is `outer` or below it, with symlinks resolved. */
 const isInside = (outer: string, dir: string): boolean => tryWithinRoot(dir, outer, PathAcceptance.AbsoluteInsideRoot) !== null;
 
+/** The configured sub-repo, itself a repository, that holds the folder of the shell; null when there is none. */
+function subRepoOfShell(ctx: ProjectContext): string | null {
+  const shell = ctx.worktreeRoot;
+  if (!shell) return null;
+  try {
+    return readSubRepoNames(ctx)
+      .map((name) => containedSubRepoDir(ctx, name))
+      .find((dir) => isInside(dir, shell) && lstatEvidence(path.join(dir, '.git')).kind !== 'none') ?? null;
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return null;
+    throw error;
+  }
+}
+
 /**
- * The checkout in which the user works, where HEAD and names are read. A linked worktree without its own `.planning`
- * uses the project of the main checkout, and there the checkout is the worktree. A shell in a sub-repo uses the
- * project folder.
+ * The checkout in which the user works, where HEAD and names are read: the project folder when it is a repository,
+ * else the sub-repo that holds the folder of the shell, else the project folder. A linked worktree without its own
+ * `.planning` uses the project of the main checkout, and there the checkout is the worktree.
  */
-function workingCheckout(ctx: ProjectContext): string {
+function workingCheckout(ctx: ProjectContext): { dir: string; leading: readonly string[] } {
   const { projectRoot, worktreeRoot, repoRoot } = ctx;
-  if (!worktreeRoot || !repoRoot || (isInside(repoRoot, worktreeRoot) && isInside(worktreeRoot, repoRoot))) return projectRoot;
-  return isInside(repoRoot, projectRoot) && !isInside(worktreeRoot, projectRoot) ? worktreeRoot : projectRoot;
+  if (lstatEvidence(path.join(projectRoot, '.git')).kind === 'none') {
+    const sub = subRepoOfShell(ctx);
+    if (sub !== null) return { dir: sub, leading: SUB_REPO_GIT_HARDENING };
+  }
+  const linked = !!worktreeRoot && !!repoRoot && !(isInside(repoRoot, worktreeRoot) && isInside(worktreeRoot, repoRoot));
+  const inMain = linked && isInside(repoRoot, projectRoot) && !isInside(worktreeRoot, projectRoot);
+  return { dir: inMain ? worktreeRoot : projectRoot, leading: [] };
 }
 
 /** The repository of the checkout in which the user works. */
 export function checkoutRepository(ctx: ProjectContext): CommitRepository {
   requireProjectContext(ctx, 'checkoutRepository');
-  return commitRepository(workingCheckout(ctx));
+  const { dir, leading } = workingCheckout(ctx);
+  return commitRepository(dir, leading);
 }
 
 /** Whether a `.git` entry is at `dir` or above it, so that git has a repository to read or to refuse there. */
@@ -660,8 +694,8 @@ export type HeadCommit = { id: string } | 'no-commit' | 'no-answer';
 /** The present commit of the checkout in which the user works. */
 export function headCommit(ctx: ProjectContext): HeadCommit {
   requireProjectContext(ctx, 'headCommit');
-  const dir = workingCheckout(ctx);
-  const git = makeGit(dir, localObjectsOnly(execGitSeam));
+  const { dir, leading } = workingCheckout(ctx);
+  const git = makeGit(dir, localObjectsOnly(execGitSeam), leading);
   try {
     try {
       return { id: git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).trim() };
@@ -1090,18 +1124,18 @@ function commitFiles(git: Git, sha: string, parents: number): string[] {
   if (parents > 1) {
     if (parents !== 2 || !supportsRemergeDiff(git)) return [];
     return splitNul(git(
-      ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+      ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, EXACT_RENAMES, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
     ));
   }
   const out = git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, EXACT_RENAMES, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
   );
   return splitNul(out);
 }
 
 function rangeFiles(git: Git, base: string, tip: string): string[] {
   const out = git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'diff', '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'diff', EXACT_RENAMES, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
   );
   return splitNul(out);
 }
@@ -1183,7 +1217,7 @@ function forkedAtOrBeforePhaseStart(git: Git, p1: string, p2: string, rangeBase:
 function phaseSideFiles(git: Git, tip: string, p2: string, rangeBase: string, mergeSha: string): Set<string> {
   const files = new Set<string>();
   const out = git([
-    '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'log', NO_SHOW_SIGNATURE, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
+    '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'log', NO_SHOW_SIGNATURE, EXACT_RENAMES, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
     ...(rangeBase === EMPTY_TREE ? [] : [`^${rangeBase}`]), '--', '.', ...SCOPE_EXCLUSION_PATHSPECS,
   ]);
   let own = false;
@@ -1261,7 +1295,7 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * anchor is the empty tree — `<empty>..<ref>` then includes the root commit's own files.
  */
 function phaseRangeBase(git: Git, phaseDir: string, ref: string): string | null {
-  const first = git(['log', NO_SHOW_SIGNATURE, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir)
+  const first = git(['log', NO_SHOW_SIGNATURE, EXACT_RENAMES, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir)
     .split('\n').filter(Boolean).pop();
   if (!first) return null;
   return gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${first}^`]) ?? EMPTY_TREE;

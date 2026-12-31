@@ -3287,8 +3287,10 @@ node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates
 # A recorded `HEAD` is accepted while the folder has no commit.
 # HEAD and names are read in the folder where you work. In a linked worktree without its own
 # .planning, this is the worktree. In a workspace with planning.sub_repos, this is the project
-# folder, and a full commit id of a sub-repo is also a known commit.
-# A lookup never fetches a missing object.
+# folder; if that folder has no repository, it is the sub-repo where you work. A full commit id of a
+# sub-repo is also a known commit.
+# A lookup never fetches a missing object. `check evaluation-scope` in a partial sub-repo clone can
+# report: a needed object is not in this clone.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
 
 # Record one finished item

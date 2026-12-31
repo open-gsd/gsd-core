@@ -181,8 +181,13 @@ interface Clock { now(): number }
 function good<T>(value: T): Result<T> {
   return { ok: true, value };
 }
+/**
+ * The one place where a failure of a run becomes a message, for the terminal and for `--json-errors`: a run id, an
+ * argument or a file name that it quotes is shown with its control and invisible characters escaped (#7888). Commands
+ * in the message stay as they are.
+ */
 function fail<T = never>(reason: Reason, message: string): Result<T> {
-  return { ok: false, reason, message };
+  return { ok: false, reason, message: io.printableMessage(message) };
 }
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const toPosix = (p: string): string => p.split(path.sep).join('/');
