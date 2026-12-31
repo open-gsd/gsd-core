@@ -1154,12 +1154,13 @@ export function resolveGsdToolsPath(): string {
  * hook dispatch.
  *
  * Output-flag choice (verified by direct invocation — see #2102 dispatch
- * notes for the sample invocations): always pass `--raw` (undecorated,
+ * notes for the sample invocations): pass `--raw` (undecorated,
  * programmatically-consumable stdout on success) and `--json-errors` (a
  * structured `{ok:false,reason,message}` JSON object on stderr, with a
  * non-zero exit, instead of a free-text "Error: ..." line). Both are global
- * flags accepted by every gsd-tools.cjs family/subcommand, so passing them
- * unconditionally is safe for the full command surface.
+ * flags accepted by every gsd-tools.cjs family/subcommand. A call with
+ * `--pick` gets no `--raw`: `--pick` reads the JSON output of the command,
+ * and `--raw` can replace that output with plain text (#7948).
  *
  * `family` maps 1:1 onto gsd-tools.cjs's first positional argv token;
  * `subcommand` (when present) onto the second — e.g.

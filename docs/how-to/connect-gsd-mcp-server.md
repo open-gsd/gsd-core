@@ -254,6 +254,10 @@ GSD does not run the value.
 Set a command setting with `gsd-tools config-set` in a terminal. Change each
 other setting with `config-set` or `config-new-project`.
 
+There is one exception. `workstream complete` moves the config of a workstream
+to the archive, with each command setting that it holds. A new workstream with
+the same name then uses the value of the root `config.json`.
+
 - `gsd_write_state` does not write a `config.json`, in the project or in a
   workstream. It also does not write a link that can lead to one, or a file that
   has a second hard link. It also does not write a file below a folder with the

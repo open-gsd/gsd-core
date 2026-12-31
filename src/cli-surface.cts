@@ -1744,7 +1744,8 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * user (`src/config.cts`), and that migration takes no value from the caller. The `run` verbs serve the shell blocks
  * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
  * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
- * input, which an MCP call does not give.
+ * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
+ * tell a workflow how to start agents, which an MCP client does not do through GSD.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
@@ -1867,7 +1868,8 @@ export function canonicalVerbWords(args: string[]): string[] {
 }
 
 // How `main()` reads the tokens before dispatch. `main()` and the MCP command policy both read them through these
-// functions, so that there is one reader (#7948).
+// functions (#7948). The MCP server also reads `--cwd` and `--project-dir` by hand, before the policy
+// (`readCallFolder`, `src/mcp-server.cts`): it refuses `--cwd` and checks the planning store of the named folder.
 
 /**
  * The index of the bare `--` from which the verb owns every token (`passthroughAfter`), or -1. The verb is named by
