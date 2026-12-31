@@ -1462,9 +1462,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     parseNamedArgsOrExit(args, specFor('runtime-identity'), error);
     // #3146: report this runtime's package identity so a shipped workflow can
     // tell whether it reached THIS package's gsd-tools or a colliding one.
-    // Kept on the CJS fast path for the same reason as current-timestamp — the
-    // launcher preamble spawns it once per workflow run, so SDK bridge startup
-    // would be a per-run tax on every workflow.
+    // Kept on the CJS fast path for the same reason as current-timestamp — a
+    // workflow calls it in a shell block, so SDK bridge startup would be a tax
+    // on each of those runs.
     runtimeIdentity.cmdRuntimeIdentity(raw);
   }
 
@@ -2004,7 +2004,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         }
       },
       readFile: (p) => fsx.readFileSync(p, 'utf8'),
-      writeFile: (p, c) => fsx.writeFileSync(p, c, 'utf8'),
+      writeFile: (p, c) => require('./lib/shell-command-projection.cjs').platformWriteInPlaceSync(p, c, 'utf8'),
       exists: (p) => fsx.existsSync(p),
       // #5491: a plan the read check reads, through one descriptor and within its bound.
       readPlanBounded: (p, maxBytes) => require('./lib/review-read-check.cjs').readPlanBounded(p, maxBytes),
@@ -2441,8 +2441,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const reviewPath = entry.plan.reviewPath;
           let stubWritten = true;
           try {
-            fs.mkdirSync(path.dirname(reviewPath), { recursive: true });
-            fs.writeFileSync(reviewPath, renderPromptRefusalStub(entry.slug, refused.detail), 'utf8');
+            const seam = require('./lib/shell-command-projection.cjs');
+            seam.platformEnsureDir(path.dirname(reviewPath));
+            seam.platformWriteInPlaceSync(reviewPath, renderPromptRefusalStub(entry.slug, refused.detail), 'utf8');
           } catch (e) {
             stubWritten = false;
             process.stderr.write(
@@ -2678,7 +2679,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // following a held degrade rather than deciding a new one, and carries the
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
-    readPromptFileArg(parsed, cwd, 'dispatch-isolation');
+    readPromptFileArg(parsed, cwd, ctx.worktreeRoot, 'dispatch-isolation');
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
     let { isolation, exec, harnessFlag } = decision;
@@ -3307,19 +3308,37 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     return stdinFile ? { command, args, cwd, stdinFile } : { command, args, cwd };
   }
 
-  /** #7147: read `--prompt-file` into `parsed.prompt` and make its path absolute, or exit with a usage error. */
-  function readPromptFileArg(parsed, cwd, verb) {
+  /**
+   * #7147: read `--prompt-file` into `parsed.prompt` and make its path absolute, or exit with a usage
+   * error. #7973: the file must be in the project folder (`cwd`, where a relative path starts) or in
+   * the root of the git worktree that the command runs in; `--cwd` and `--project-dir` set where the
+   * command runs. Links are followed.
+   */
+  function readPromptFileArg(parsed, cwd, worktreeRoot, verb) {
     const given = parsed['prompt-file'];
     if (given === null || given === undefined) return;
     const fail = (why) => error(`${verb}: ${why}`, ERROR_REASON.USAGE);
     if (parsed.prompt !== null && parsed.prompt !== undefined) fail('pass either --prompt or --prompt-file, not both');
     if (given === '') fail('--prompt-file needs a path');
     const file = require('path').resolve(cwd, given);
+    const { tryWithinRoot, PathAcceptance } = require('./lib/security.cjs');
+    const folders = [cwd, worktreeRoot];
+    let contained = null;
+    for (const folder of folders) {
+      contained = tryWithinRoot(file, folder, PathAcceptance.AbsoluteInsideRoot);
+      if (contained !== null) break;
+    }
+    if (contained === null) {
+      let real = file;
+      try { real = require('fs').realpathSync(file); } catch { /* no such file: show the path as given */ }
+      const shown = real === file ? file : `${file} (it resolves to ${real})`;
+      fail(`--prompt-file ${shown} is outside the permitted folders: it must be in ${[...new Set(folders)].join(' or ')}`);
+    }
     let text;
     try {
       // A FIFO or a device would block the read.
-      if (!require('fs').statSync(file).isFile()) throw new Error('not a regular file');
-      text = require('fs').readFileSync(file, 'utf8');
+      if (!require('fs').statSync(contained).isFile()) throw new Error('not a regular file');
+      text = require('fs').readFileSync(contained, 'utf8');
     } catch (e) {
       fail(`cannot read --prompt-file ${file}: ${e.message}`);
     }
@@ -3392,7 +3411,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeInspectDispatchIsolation({ args, cwd, raw }) {
+  function routeInspectDispatchIsolation({ args, cwd, raw, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('inspect-dispatch-isolation'), error);
     // The recording-only knobs (--force-isolation, --phase, --plan) are declared in the CLI surface
     // registry only so they reach this refusal, which says why they have no read-path meaning.
@@ -3436,7 +3455,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     //     caller receive a silently different answer, this verb REJECTS the
     //     recording-only knobs outright — they exist to be recorded, and a
     //     read has nothing to record.
-    readPromptFileArg(parsed, cwd, 'inspect-dispatch-isolation');
+    readPromptFileArg(parsed, cwd, ctx.worktreeRoot, 'inspect-dispatch-isolation');
     const { runtimeId, isolation, exec, harnessFlag } = resolveDispatchIsolationDecision({ parsed, cwd });
     if (parsed.json) {
       // #6303 / #4904: the same key set as `dispatch-isolation --json`, so a consumer written against
@@ -3470,7 +3489,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         : phaseSentinelPath(cwd, payload.phase);
       if (!keyedFile) return 'none';
       const keyedDir = nodePath.join(cwd, KEYED_SENTINEL_DIR);
-      nodeFs.mkdirSync(keyedDir, { recursive: true });
+      require('./lib/shell-command-projection.cjs').platformEnsureDir(keyedDir);
       if (nodeFs.lstatSync(keyedDir).isSymbolicLink() ||
           nodePath.relative(nodeFs.realpathSync(sentinelDir), nodeFs.realpathSync(keyedDir)) !== 'dispatch-isolation') {
         return 'failed';
@@ -3547,7 +3566,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       toolDir.ensureToolOwnedGsdDir(cwd, DISPATCH_SENTINEL_IGNORE);
       const gsdDir = nodePath.join(cwd, '.gsd');
       const identityDir = nodePath.join(cwd, sentinelLib.IDENTITY_RECORD_DIR);
-      nodeFs.mkdirSync(identityDir, { recursive: true });
+      require('./lib/shell-command-projection.cjs').platformEnsureDir(identityDir);
       // The tool-owned .gsd owner vetted `.gsd`; the record directory must be a real directory directly inside it.
       if (nodeFs.lstatSync(identityDir).isSymbolicLink() ||
           nodePath.relative(nodeFs.realpathSync(gsdDir), nodeFs.realpathSync(identityDir)) !== executorTypeLib.EXECUTOR_IDENTITY_DIR) {
@@ -4708,6 +4727,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     MISSING_REFERENCED_COMMAND: 'missing_referenced_command',
     FRONTMATTER_MISSING_FIELD: 'frontmatter_missing_field',
     WRITE_FAILED: 'write_failed',
+    PROTECTED_PLACE: 'protected_place',
   });
 
   // Compatibility scanning reads backed-up files whole. Cap the read so a
@@ -4961,6 +4981,19 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         continue;
       }
 
+      // #7875: gsd_run restores no settings file and no .git file.
+      if (loadLib('./lib/write-target.cjs').isRestoreBarred(destPath)) {
+        entries.push({
+          path: relPath,
+          outcome: RESTORE_OUTCOME.SKIPPED_UNSAFE_PATH,
+          warnings: [{
+            code: RESTORE_WARNING.PROTECTED_PLACE,
+            detail: `${loadLib('./lib/io.cjs').printableArg(relPath)} is in a protected place; gsd_exec restore-custom-files can restore it`,
+          }],
+        });
+        continue;
+      }
+
       const warnings = scanRestoreCompatibility(srcPath, relPath, resolvedConfigDir);
 
       if (manifestFound && manifestKeys.has(relPath)) {
@@ -5005,8 +5038,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
 
       try {
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        fs.copyFileSync(srcPath, destPath);
+        const seam = require('./lib/shell-command-projection.cjs');
+        seam.platformEnsureDir(path.dirname(destPath));
+        seam.platformCopyFileSync(srcPath, destPath);
         entries.push({ path: relPath, outcome: RESTORE_OUTCOME.RESTORED, warnings });
       } catch (err) {
         const code = err && err.code ? String(err.code) : 'ERROR';
@@ -5130,8 +5164,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const { prompt, metadata } = promptBudget.applyBudget({ sections, budget, options });
 
           // ── Write outputs ─────────────────────────────────────────────────
-          await fs.promises.writeFile(path.resolve(outputMetadataFile), JSON.stringify(metadata, null, 2));
-          await fs.promises.writeFile(path.resolve(outputPromptFile), prompt);
+          const { platformWriteInPlaceSync } = require('./lib/shell-command-projection.cjs');
+          platformWriteInPlaceSync(path.resolve(outputMetadataFile), JSON.stringify(metadata, null, 2));
+          platformWriteInPlaceSync(path.resolve(outputPromptFile), prompt);
 
           if (metadata.hardFailed) {
             throw new ExitError(2);
@@ -5854,7 +5889,7 @@ function asyncHostCommandNames() {
 // workflow/agent files: stock macOS ships neither `timeout` nor `gtimeout`, so
 // those calls exited 127 ("command not found") and a passing build/test was
 // misreported as a FAILURE. The resolution lives here ONCE — every call site
-// invokes `gsd_run run-with-timeout <secs> [--] <cmd> [args…]` instead of
+// invokes `gsd_exec run-with-timeout <secs> [--] <cmd> [args…]` instead of
 // hand-rolling a `command -v timeout` probe per file.
 //
 // Exit-code contract (kept identical to GNU `timeout` so the existing per-site
@@ -5871,14 +5906,14 @@ function asyncHostCommandNames() {
 // The wrapped command's argv is OPAQUE: this executes BEFORE gsd-tools' own
 // global-flag parsing (see main()), so a wrapped `--raw`/`--cwd`/`--pick` passes
 // through verbatim rather than being consumed by this dispatcher. stdio is
-// inherited so shell pipes (`echo x | gsd_run run-with-timeout …`) and redirects
+// inherited so shell pipes (`echo x | gsd_exec run-with-timeout …`) and redirects
 // keep working. No shell is spawned (argv array) — no injection surface beyond
 // the old `timeout … bash -c "$CMD"`.
 function runWithTimeout(argv) {
   const { spawn, spawnSync } = require('node:child_process');
   const os = require('node:os');
 
-  const USAGE = 'Usage: gsd_run run-with-timeout <seconds> [--] <command> [args...]';
+  const USAGE = 'Usage: gsd_exec run-with-timeout <seconds> [--] <command> [args...]';
   const usageError = (msg) => new ExitError(2, `run-with-timeout: ${msg}\n${USAGE}`);
 
   const rawSecs = argv[0];
@@ -6091,7 +6126,87 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   '  --json-errors      Emit structured JSON error objects on stderr (or set GSD_JSON_ERRORS=1)\n' +
   '  --exit-contract=<v>  Exit-code contract version: v1 (default) or v2 (or set GSD_EXIT_CONTRACT)\n\n' +
   'For command-specific argument requirements, invoke the command without args ' +
-  '(e.g. `gsd-tools phase add`) — the resulting error lists what is required.';
+  '(e.g. `gsd-tools phase add`) — the resulting error lists what is required.\n\n' +
+  'The verbs that run a command of the caller, or that install executable code, run only through `gsd_exec`; see `gsd_exec --help`.';
+
+// ─── Launchers (#7875, ADR-7874 D7) ───────────────────────────────────────────
+
+// `run-with-timeout`, `check.predicate`, … as the words of a call.
+const EXEC_VERBS = Object.keys(CLI_SURFACE)
+  .filter((verb) => CLI_SURFACE[verb].launcher === 'gsd_exec')
+  .map((verb) => verb.replace('.', ' '));
+
+const EXEC_USAGE = 'Usage: gsd_exec <command> [args]\n' +
+  'gsd_exec runs the verbs that run a command of the caller, or that install executable code. ' +
+  'Claude Code asks for your permission for a gsd_exec call.\n' +
+  `Commands: ${EXEC_VERBS.join(', ')}\n\n` +
+  'It also runs each command of `gsd_run`, and then writes any path that the call names. ' +
+  'Use `gsd_run` for those commands in usual work.';
+
+/** The registry key of a resolved call: `family.sub` when that verb is declared, else the family. */
+function launcherVerb(command, sub) {
+  // The check router reads a dot in its gate name as a hyphen (`check prohibition.enforcement`).
+  const name = command === 'check' && typeof sub === 'string' ? sub.replace(/\./g, '-') : sub;
+  const two = `${command}.${name}`;
+  return Object.hasOwn(CLI_SURFACE, two) ? two : command;
+}
+
+function shellWord(word) {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The one refusal of a verb of `gsd_exec` that `gsd_run` got. It runs on the resolved verb, so each
+ * spelling gets the same answer, and nothing has run yet. `args` are the words after the global flags.
+ * `gsd_exec` runs each verb: it asks for permission, and a call that `gsd_run` refused runs there.
+ */
+function refuseWrongLauncher(launcher, args) {
+  const verb = launcherVerb(args[0], args[1]);
+  const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
+  const owner = spec === undefined ? 'gsd_run' : spec.launcher;
+  if (owner === launcher || launcher === 'gsd_exec') return;
+  const { callAdvice } = loadLib('./lib/write-target.cjs');
+  error(
+    `\`${launcher}\` does not run \`${verb.split('.').join(' ')}\`. ${callAdvice('Keep', owner, callThrough(owner, verb, args))}`,
+    ERROR_REASON.WRONG_LAUNCHER,
+    undefined,
+    2,
+  );
+}
+
+/** The same call through another launcher, without the global flags. */
+function callThrough(launcher, verb, args) {
+  const words = verb.split('.');
+  return [launcher, ...words, ...args.slice(words.length).map(shellWord)].join(' ');
+}
+
+/**
+ * #7875 (ADR-7874 D7): `gsd_run` writes only to the places GSD needs. Starts the guard of this call and
+ * checks each target that the caller names, before the handler runs. A usage error is the handler's own
+ * answer. It comes from here only when the call also names a place that `gsd_run` refuses, because
+ * the handler must not run then.
+ */
+function guardWrites(launcher, args, roots) {
+  const writeTarget = loadLib('./lib/write-target.cjs');
+  const verb = launcherVerb(args[0], args[1]);
+  writeTarget.setWriteGuard(launcher === 'gsd_run' ? { execCall: callThrough('gsd_exec', verb, args), roots } : null);
+  const targets = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].writeTargets : undefined;
+  if (launcher !== 'gsd_run' || targets === undefined) return;
+  const parsed = loadLib('./lib/command-arg-projection.cjs').parseNamedArgs(args, specFor(verb));
+  if (parsed.ok) writeTarget.checkWriteTargets(targets, args, process.cwd());
+  else if (!writeTarget.writeTargetsAllowed(targets, args, process.cwd())) {
+    // A `worktree` verb answers its usage errors with exit 2 (docs/CLI-TOOLS.md).
+    error(parsed.reason, parsed.exitReason, undefined, verb.startsWith('worktree.') ? 2 : undefined);
+  }
+}
+
+/** Ends the guard of an in-process call, so that the calling process is as it was. */
+function endWriteGuard() {
+  if (loadedLibModules.has('./lib/write-target.cjs')) loadLib('./lib/write-target.cjs').setWriteGuard(null);
+}
+
+/** The version of this install, for a message about a verb that it does not have. */
+const installedVersion = lazyFn('./lib/capability-loader.cjs', 'readHostVersion');
 
 // Multi-repo guard: resolve project root for commands that read/write .planning/.
 // Skip for pure-utility commands that don't touch .planning/ to avoid unnecessary
@@ -6213,7 +6328,9 @@ function captureTranslatingVerificationStatus(run) {
 // it dispatched did, so a synchronous command finishes before it returns.
 // `commandStartedAt` (#7521), in ms since the epoch: when this command started, for a command that must
 // tell what was changed under it since. The entry points below give it; the moment of the call otherwise.
-function main(commandStartedAt = Date.now()) {
+// `launcher` (#7875) is given by the entry file alone, never read from argv or the environment: gsd-exec.cjs
+// passes `gsd_exec`, and each other caller (this file, runCli, runCliSync) is `gsd_run`.
+function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   let args = process.argv.slice(2);
 
   // #4863: a verb whose spec declares `passthroughAfter: '--'` (review-scope select, review-lane explicit-from-argv)
@@ -6313,7 +6430,8 @@ function main(commandStartedAt = Date.now()) {
     let rwt = args;
     if (rwt[0] === 'query') rwt = rwt.slice(1);
     if (rwt[0] === 'run-with-timeout') {
-      refuseAsyncInSyncCall('run-with-timeout', true);
+      // runCli and runCliSync are gsd_run, so no in-process call gets past this line.
+      refuseWrongLauncher(launcher, rwt.concat(passthrough));
       // Return the child's exit code; runMain() maps it to process.exitCode.
       return runWithTimeout(rwt.slice(1).concat(passthrough));
     }
@@ -6500,8 +6618,9 @@ function main(commandStartedAt = Date.now()) {
   // extraction so a dash-led value cannot be swallowed before route validation.
   rejectConfigMutationValueFlags(command);
 
+  const usage = launcher === 'gsd_exec' ? EXEC_USAGE : TOP_LEVEL_USAGE;
   if (!command) {
-    error(TOP_LEVEL_USAGE);
+    error(usage);
   }
 
   // #3019: a `--help` / `-h` flag in argv must render the top-level usage
@@ -6512,7 +6631,7 @@ function main(commandStartedAt = Date.now()) {
   // better UX than the old short-circuit that printed unrelated usage text.
   const HELP_FLAGS = new Set(GLOBAL_FLAGS.helpTokens);
   if (args.some((a) => HELP_FLAGS.has(a))) {
-    process.stdout.write(TOP_LEVEL_USAGE + '\n');
+    process.stdout.write(usage + '\n');
     return;
   }
 
@@ -6532,11 +6651,16 @@ function main(commandStartedAt = Date.now()) {
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);
 
+  // #7875: before any dispatch, so a refused verb runs nothing.
+  refuseWrongLauncher(launcher, args);
+
   // #3881: an explicit --project-dir already IS the resolved project root
   // (validated above); the resolver reports it as `explicit` without a walk.
   if (!SKIP_ROOT_RESOLUTION.has(command)) {
     cwd = ctx.projectRoot;
   }
+
+  guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir, worktree: ctx.worktreeRoot });
 
   // When --pick is active, capture stdout and extract the requested field.
   // ADR-3473 §8.4 (#3365, #3358): an absent field or non-JSON command output
@@ -6709,7 +6833,10 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
             const rest = originalCommand.slice(dotIdx + 1);
             suggestion = ` — did you mean: "${head} ${rest}"?`;
           }
-          error(`Unknown command: ${command}${suggestion}`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
+          error(
+            `Unknown command: ${command}${suggestion} (gsd-core ${installedVersion()})`,
+            ERROR_REASON.SDK_UNKNOWN_COMMAND,
+          );
         },
       );
     }
@@ -6721,6 +6848,12 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
 if (require.main === module) {
   // The command of its own process started with it: that covers the time Node needs to load.
   const processStartedAt = Date.now() - process.uptime() * 1000;
+  // #7875 (ADR-7874 D7): a folder of ordinary files can look like a bare repository whose config names a
+  // program. No git child of a gsd_run process takes such a folder for a repository.
+  const { withGitConfig } = require('./lib/read-only-git-env.cjs');
+  Object.assign(process.env, withGitConfig(process.env, 'safe.bareRepository', 'explicit'));
+  // git before 2.38 does not read that key. It does obey this one, which only makes `git status` slower.
+  Object.assign(process.env, withGitConfig(process.env, 'core.fsmonitor', 'false'));
   runMain(() => main(processStartedAt));
 }
 
@@ -6736,15 +6869,15 @@ if (require.main === module) {
 function runCli(options = {}) {
   const { runInProcess } = require('./lib/in-process-cli.cjs');
   const calledAt = Date.now();
-  return runInProcess(() => main(calledAt), { ...options, scriptPath: __filename });
+  return runInProcess(() => main(calledAt), { ...options, scriptPath: __filename }).finally(endWriteGuard);
 }
 
 /**
  * runCli for a command that finishes synchronously (#6333, ADR-6315 item 15):
  * returns `{ exitCode, stdout, stderr }` directly. A command whose router is
- * async (asyncHostCommandNames()), and `run-with-timeout`, cannot be served
- * this way: the call throws an error with code `in_process_async_command`
- * and the command's name as `command`. Use runCli for those.
+ * async (asyncHostCommandNames()) cannot be served this way: the call throws
+ * an error with code `in_process_async_command` and the command's name as
+ * `command`. Use runCli for those.
  *
  * @param {{ argv?: readonly string[], cwd?: string, env?: Record<string, string | undefined> }} [options]
  * @returns {{ exitCode: number, stdout: string, stderr: string }}
@@ -6762,6 +6895,7 @@ function runCliSync(options = {}) {
     }, { ...options, scriptPath: __filename, asyncRefusalKey: SYNC_REFUSED_KEY });
   } finally {
     syncOnlyCall = before;
+    endWriteGuard();
   }
 }
 
@@ -6777,6 +6911,8 @@ function hostCommandNames() {
 
 module.exports = {
   formatPickedValue,
+  // #7875: the body of both entry files; gsd-exec.cjs passes its launcher.
+  main,
   runCli,
   runCliSync,
   asyncHostCommandNames,

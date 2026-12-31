@@ -21,7 +21,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { retryRenameSync } from './shell-command-projection.cjs';
+import { retryRenameSync, platformEnsureDir } from './shell-command-projection.cjs';
 
 export interface ToolOwnedGsdDirOptions {
   /** Comment line that introduces the caller's block in `.gsd/.gitignore`. */
@@ -149,7 +149,11 @@ function mergeExistingIgnore(ignorePath: string, options: ToolOwnedGsdDirOptions
  */
 export function ensureToolOwnedGsdDir(cwd: string, options: ToolOwnedGsdDirOptions): string {
   const dir = path.join(cwd, '.gsd');
-  fs.mkdirSync(dir, { recursive: true });
+  // Asked first: mkdir fails on a link that does not resolve, and that is the same refusal (#7875).
+  if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw codedError('.gsd directory is a symlink or resolves outside the project', GSD_DIR_UNSAFE);
+  }
+  platformEnsureDir(dir);
   if (fs.lstatSync(dir).isSymbolicLink() ||
       path.relative(fs.realpathSync(cwd), fs.realpathSync(dir)) !== '.gsd') {
     throw codedError('.gsd directory is a symlink or resolves outside the project', GSD_DIR_UNSAFE);

@@ -3281,15 +3281,6 @@ describe('#2868: verification status CLI drives the execute-phase stranded-phase
   const QUICK_VERIFICATION = path.join(
     __dirname, '..', 'gsd-core', 'workflows', 'quick', 'steps', 'quick-verification.md',
   );
-  // The canonical launcher preamble. scripts/sync-runtime-launcher.cjs rewrites
-  // every workflow's bootstrap from this file, so THIS is the authority — not
-  // whichever sibling step file happens to carry a copy today.
-  const LAUNCHER_SNIPPET = path.join(
-    __dirname, '..', 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh',
-  );
-
-  const SHIM_ANCHOR = '_GSD_SHIM_NAME="gsd-tools.cjs"';
-
   test('status is read through the canonical query, not a raw frontmatter grep', () => {
     const content = fs.readFileSync(QUICK_VERIFICATION, 'utf-8');
     const queryIdx = content.indexOf('gsd_run query verification.status "${QUICK_DIR}"');
@@ -3299,34 +3290,6 @@ describe('#2868: verification status CLI drives the execute-phase stranded-phase
       !content.includes('grep "^status:"'),
       'the raw frontmatter-scalar grep must not return — it matches body lines too (DEFECT.FRONTMATTER-SCALAR-BROAD-GREP)',
     );
-  });
-
-  test('the query call is preceded by the runtime shim bootstrap in this step file', () => {
-    // Step files are read and executed as their own units, so quick.md's
-    // bootstrap does not reach here. Without this the call resolves to
-    // nothing, 2>/dev/null swallows it, and the default arm is taken forever.
-    const content = fs.readFileSync(QUICK_VERIFICATION, 'utf-8');
-    const shimIdx = content.indexOf(SHIM_ANCHOR);
-    const queryIdx = content.indexOf('gsd_run query verification.status');
-
-    assert.ok(shimIdx !== -1, 'the step file must carry its own runtime shim bootstrap');
-    assert.ok(queryIdx > shimIdx, 'the shim bootstrap must precede the gsd_run call');
-  });
-
-  test('the shim bootstrap is the canonical launcher preamble, not a fork of it', () => {
-    // Anchored on _runtime-launcher.snippet.sh rather than on a sibling step
-    // file: sync-runtime-launcher.cjs regenerates every workflow from the
-    // snippet, so a synchronized launcher update keeps this green (correct),
-    // and a sibling that legitimately stops calling gsd_run cannot fail us.
-    const lineWithShim = (file) => fs.readFileSync(file, 'utf-8')
-      .split(/\r?\n/)
-      .find((line) => line.startsWith(SHIM_ANCHOR));
-
-    const mine = lineWithShim(QUICK_VERIFICATION);
-    const canonical = lineWithShim(LAUNCHER_SNIPPET);
-
-    assert.ok(canonical, '_runtime-launcher.snippet.sh must carry the canonical preamble');
-    assert.equal(mine, canonical, 'the bootstrap must match the canonical launcher snippet verbatim');
   });
 
   test('status extraction does not depend on jq', () => {
@@ -3515,11 +3478,15 @@ describe('#4894 --project-dir reaches verification root resolution', () => {
   // drop the flag on this path.
   test('criterion 5: --project-dir reaches verification through the MCP server (gsd_invoke_command)', () => {
     const { handleMessage } = require('../gsd-core/bin/lib/mcp-server.cjs');
-    const invoke = (family, subcommand, args) => handleMessage(
+    // #7949: the project's `.planning` is a link to a store outside it, so the server configuration names the store.
+    const invoke = (family, subcommand, args, ctx = { cwd: base, planningStore: store }) => handleMessage(
       { jsonrpc: '2.0', id: 1, method: 'tools/call',
         params: { name: 'gsd_invoke_command', arguments: { family, subcommand, args } } },
-      { cwd: base },
+      ctx,
     ).result;
+
+    const unnamed = invoke('verification', 'fingerprint', [realPhaseDir, 'src/a.txt', '--project-dir', proj], { cwd: base });
+    assert.match(unnamed.content[0].text, /GSD_MCP_PLANNING_STORE/, 'the linked store of the named folder needs the setting');
 
     const reference = referenceDigest();
     const fp = invoke('verification', 'fingerprint', [realPhaseDir, 'src/a.txt', '--project-dir', proj]);

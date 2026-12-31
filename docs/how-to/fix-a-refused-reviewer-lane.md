@@ -15,7 +15,7 @@ One or more of these:
 - The `REVIEWS.md` frontmatter has a `refused_reviewers` block naming the lane, with its
   `estimated_tokens`, `cap` and `cap_source`.
 - The run wrote no `REVIEWS.md` at all and reported that every selected lane was skipped.
-- `gsd-tools review-lane invoke --slug <slug> --json` returned `"ok": false` with
+- `gsd-tools review-lane invoke --slug <slug> --run-dir <dir> --json` returned `"ok": false` with
   `"reason": "prompt_exceeds_context"`.
 
 A refused lane did not review anything. It is not a lane with no concerns.

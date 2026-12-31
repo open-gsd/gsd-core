@@ -574,9 +574,9 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
       const gateContent = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'regression-gate.md'), 'utf8');
       const gateFence = extractBashBlocks(gateContent).find((b) => b.includes('PRIOR_VERIFICATIONS='));
       assert.ok(gateFence, 'regression-gate.md has a PRIOR_VERIFICATIONS fence');
-      // The harness prelude below stands in for the launcher preamble the fence carries.
+      // The harness prelude below supplies gsd_run.
       const head = gateFence
-        .split('\n').filter((l) => !l.startsWith('_GSD_SHIM_NAME='))
+        .split('\n')
         .map((l) => (l === '$ARGUMENTS' ? '7' : l)).join('\n').replaceAll('{phase_number}', '7');
       const parent = repo;
       repo = path.join(parent, 'proj7'); // the absolute path holds the phase number 7

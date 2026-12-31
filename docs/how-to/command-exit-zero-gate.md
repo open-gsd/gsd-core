@@ -110,7 +110,7 @@ You can run the evaluator standalone to verify your predicate before wiring it
 into a loop point:
 
 ```bash
-gsd_run check predicate \
+gsd_exec check predicate \
   --predicate '{"kind":"command-exit-zero","command":"node checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"","timeout":30}' \
   --phase-dir ".planning/phases/03-my-phase" \
   --phase-number "03" \

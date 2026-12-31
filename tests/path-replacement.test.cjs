@@ -1163,10 +1163,9 @@ describe('#5501: Claude skill/command bodies rewrite the bare ~/.claude and $HOM
 describe('#5501: spawned installer — --config-dir skills find gsd-tools under the install path', () => {
   const { before, after } = require('node:test');
   const { cleanup } = require('./helpers.cjs');
-  const { requireExited, runHook, runNode } = require('./helpers/process-seam.cjs');
+  const { runNode } = require('./helpers/process-seam.cjs');
   const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
-  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
   let home, configDir, runCwd;
 
@@ -1223,20 +1222,6 @@ describe('#5501: spawned installer — --config-dir skills find gsd-tools under 
     );
   });
 
-  test('the staged discuss-phase launcher resolves gsd-tools under <config-dir>/gsd-core', { skip: process.platform === 'win32' && 'POSIX shell launcher' }, () => {
-    const skill = fs.readFileSync(path.join(configDir, 'skills', 'gsd-discuss-phase', 'SKILL.md'), 'utf8');
-    const launcher = splitLines(skill).find((line) => line.startsWith('_GSD_SHIM_NAME='));
-    assert.ok(launcher, 'expected the runtime launcher line in gsd-discuss-phase');
-    // A minimal env: no CLAUDE_CONFIG_DIR or other runtime homes, cwd outside
-    // any project, so only the install-path default can find gsd-tools.
-    const r = requireExited(runHook('-c', [`${launcher}\nprintf '%s' "$GSD_TOOLS"`], {
-      interpreter: 'bash',
-      cwd: runCwd,
-      env: isolatedEnv({ home, path: process.env.PATH, base: {} }),
-    }), 'staged discuss-phase launcher');
-    assert.strictEqual(r.exitCode, 0, `launcher failed:\n${r.stdout}\n${r.stderr}`);
-    assert.strictEqual(r.stdout, path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs'));
-  });
 });
 
 // ────────────────────────────────────────────────────────────────────────
@@ -1796,6 +1781,7 @@ describe('#5715: --config-dir containing .claude/ and $& on every runtime with a
   const { runNode } = require('./helpers/process-seam.cjs');
   const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
+  const { inDoubleQuotes } = require('./helpers/launcher-path.cjs');
 
   // Nested under .claude, with `$&`: every earlier pass rescanned or expanded this.
   const REAL = '.claude/$&x/profiles/work';
@@ -1864,7 +1850,12 @@ describe('#5715: --config-dir containing .claude/ and $& on every runtime with a
       assert.deepStrictEqual([...real.keys()].sort(), [...model.keys()].sort(), `${runtime}: file set`);
       const wrong = [];
       for (const [file, text] of real) {
-        if (text !== model.get(file).split(PLACEHOLDER).join(REAL)) wrong.push(file);
+        // #7875: the launcher word is a shell word, so the `$` of the folder is escaped there, and
+        // only there. The model takes the same step before the plain replacement.
+        const expected = model.get(file)
+          .split(`${PLACEHOLDER}/gsd-core/bin/gsd_`).join(`${inDoubleQuotes(REAL)}/gsd-core/bin/gsd_`)
+          .split(PLACEHOLDER).join(REAL);
+        if (text !== expected) wrong.push(file);
       }
       assert.deepStrictEqual(wrong.slice(0, 5), [], `${runtime}: ${wrong.length} files differ from the model`);
       const all = prefixDependent(real, model);

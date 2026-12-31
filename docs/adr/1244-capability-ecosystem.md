@@ -200,3 +200,13 @@ Each phase ships as its own PR with a changeset and full gate compliance (per CO
 2. **Declarative-only third-party** (no hooks/MCP/code). Safer (matches 857 D7), but the maintainer chose full parity so authors ship the same power GSD ships — accepting the heavier trust model rather than a capped one.
 3. **Centralized-registry-only** (no URL import). Rejected for launch — gates every capability behind maintainer review (the Obsidian one-PR-per-version pitfall). URL/git import keeps distribution decentralized; a registry can layer on top later.
 4. **Regenerate the committed registry on the user's machine at install.** Rejected — requires the full build toolchain on every machine and mutates a shipped file; the overlay achieves the same without a build step.
+
+## Amendment (2026-12-30): consent for an update in a project (D5, D6)
+
+The ledger and the bundle of a project can come from the repository. Thus `capability update` in a project has two more rules.
+
+- A version with executable parts asks unless this machine has a consent record of the installed bundle.
+- The record holds the source that the user accepted. An update from a different source asks, and the question names the source.
+- For a local source, the record holds the absolute path. The ledger keeps the text as given.
+
+A record without a source stays valid at load. The next update asks once. The global scope works as before.

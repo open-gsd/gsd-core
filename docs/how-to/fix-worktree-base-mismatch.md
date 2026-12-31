@@ -70,10 +70,10 @@ and, as measured, by Claude Code's harness:
   wave on an unmerged branch regardless of the setting — the `baseref-head-ignored-by-harness`
   reason you may have seen on older installs.
 
-Run the convenience command from your project root:
+Run the convenience command from your project root. It writes a settings file, so it runs through `gsd_exec`:
 
 ```bash
-node "$HOME/.claude/gsd-core/bin/gsd-tools.cjs" worktree set-baseref
+node "$HOME/.claude/gsd-core/bin/gsd-exec.cjs" worktree set-baseref
 ```
 
 This writes `worktree.baseRef: "head"` into `.claude/settings.local.json` in your project root. It is no-clobber: if you already have an explicit `baseRef` set to something else, it leaves your value in place and tells you.

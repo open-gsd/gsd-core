@@ -22,7 +22,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 1. **List backlog items:**
    ```bash
    : "${GSD_WS?}"
-   PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+   PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
    _BACKLOG=( "${PLANNING_ROOT}"/phases/999* )
    if [ -e "${_BACKLOG[0]}" ]; then ls -d "${_BACKLOG[@]}"; else echo "No backlog items found"; fi
@@ -31,7 +31,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 2. **Read `ROADMAP.md`** and extract all `999.x` phase entries:
    ```bash
    : "${GSD_WS?}"
-   PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+   PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
    cat "${PLANNING_ROOT}/ROADMAP.md"
    ```
@@ -46,7 +46,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
    - Rename the directory from `999.x-slug` to `{new_num}-slug`. Set `DESCRIPTION` to the item description, single-quoted, each `'` written `'\''`:
      ```bash
      : "${GSD_WS?}"
-     NEW_NUM=$(gsd-tools query phase.add "${DESCRIPTION}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+     NEW_NUM=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query phase.add "${DESCRIPTION}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
      ```
    - Move accumulated artifacts to the new phase directory.
    - Update `ROADMAP.md` by moving the entry from the `## Backlog` section to the active phase list.
@@ -60,9 +60,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 6. **Commit changes:**
    ```bash
    : "${GSD_WS?}"
-   PLANNING_ROOT=$(gsd-tools query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+   PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
-   gsd-tools query commit "docs: review backlog — promoted N, removed M" --files "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
+   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs: review backlog — promoted N, removed M" --files "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
    ```
 
 7. **Report summary:**

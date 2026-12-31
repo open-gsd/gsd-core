@@ -16,6 +16,7 @@
 
 import path from 'node:path';
 import nodeFs from 'node:fs';
+import { platformEnsureDir, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import type { PathLike } from 'node:fs';
 
 // ─── Closed status enum (stability contract — Hyrum's Law) ────────────────────
@@ -307,7 +308,9 @@ function writeManifest(
 
   let names: ReadonlyArray<string>;
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    // Without an injected fs, both writes go through the guarded seam (#7875).
+    if (opts.fs) fs.mkdirSync(dir, { recursive: true });
+    else platformEnsureDir(dir);
     names = fs.readdirSync(dir);
   } catch (e) {
     return { ok: false, kind: 'io_error', message: (e as Error).message };
@@ -353,7 +356,9 @@ function writeManifest(
   }
 
   try {
-    fs.writeFileSync(target, JSON.stringify(manifest, null, 2) + '\n');
+    const text = JSON.stringify(manifest, null, 2) + '\n';
+    if (opts.fs) fs.writeFileSync(target, text);
+    else platformWriteInPlaceSync(target, text);
   } catch (e) {
     return { ok: false, kind: 'io_error', message: (e as Error).message };
   }

@@ -6721,6 +6721,7 @@ function removePhaseFromPlanning(
   } else {
     const marker = path.join(planning, `${UNFINISHED}phase-${normalized.replace(/[^A-Za-z0-9.-]/g, '-')}`);
     try {
+      platformEnsureDir(planning);
       fs.mkdirSync(marker);
       aside.to = marker;
     } catch (err) {

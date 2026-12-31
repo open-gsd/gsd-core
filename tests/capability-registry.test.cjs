@@ -6313,8 +6313,7 @@ const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
  * between the ```bash / ```sh / ```shell fence markers.
  */
 function extractShellBlocks(content) {
-  // #4489: CRLF-safe split (mirrors src/text-lines.cts's splitLines() and the
-  // fixed sibling copy in tests/runtime-launcher-parity.test.cjs:221) — a bare
+  // #4489: CRLF-safe split (mirrors src/text-lines.cts's splitLines()) — a bare
   // '\n' split leaves a trailing \r on every line on a CRLF checkout, which
   // reaches lineHasBareGsdTools' whitespace tokenizer below.
   const allLines = content.split(/\r?\n/);
@@ -6458,7 +6457,7 @@ describe('bug #1041: agent files must not call bare gsd-tools (all-runtime resol
       violations,
       [],
       'Bare `gsd-tools` invocations found in agent shell blocks. ' +
-        'Inject the runtime-launcher preamble (_runtime-launcher.snippet.sh) and use `gsd_run` instead.\n' +
+        'Use `gsd_run` instead.\n' +
         violations.join('\n'),
     );
   });

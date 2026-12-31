@@ -946,6 +946,34 @@ describe('capability consent store (#1459)', () => {
     assert.ok(typeof row.contentHash === 'string' && /^sha512-/.test(row.contentHash), 'contentHash exposed (the security binding)');
   });
 
+  // #7875: the ledger is a file of the repository, so its text reaches a message without controls.
+  for (const [name, ledger] of [
+    ['a source that does not resolve', {
+      version: '1',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      entries: { x: { id: 'x', version: '1.0.0', source: './\u001b[31m', integrity: '', files: [], sharedEdits: [] } },
+    }],
+    ['an unsupported schema version', { version: '\u001b[31m', entries: {} }],
+    ['a source that is refused as a spec', {
+      version: '1',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      entries: { x: { id: 'x', version: '1.0.0', source: 'npm:./\u001b[31m', integrity: '', files: [], sharedEdits: [] } },
+    }],
+  ]) {
+    test(`capability update prints ${name} of the ledger without control characters`, async () => {
+      const home = tmpDir('cap-cli-home-');
+      const cwd = projectCwd();
+      fs.writeFileSync(path.join(cwd, '.gsd-capabilities.json'), JSON.stringify(ledger));
+
+      const r = await runGsdToolsAsync(['capability', 'update', 'x', '--scope', 'project'], cwd, scopeEnv(home));
+
+      assert.equal(r.success, false);
+      assert.ok(String(r.error).includes('[31m'), String(r.error));
+      assert.ok(!String(r.error).includes('\u001b'), JSON.stringify(r.error));
+      assert.ok(!String(r.error).includes('\\"'), `a quote of the message is not escaped: ${r.error}`);
+    });
+  }
+
   test('capability trust list shows the consent record after a project install', async () => {
     const home = tmpDir('cap-cli-home-');
     const cwd = projectCwd();

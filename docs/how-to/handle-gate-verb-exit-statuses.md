@@ -4,7 +4,7 @@
 
 **Prerequisites:** A script that runs `gsd-tools` (in a workflow, through `gsd_run`). It runs under `set -e`, or you want it to be safe to. For why the statuses are shaped this way, see [Gate Evidence and Verdict-Driven Exit Status](../FEATURES.md#5170-gate-evidence-and-verdict-driven-exit-status).
 
-The examples call `gsd_run`, which every workflow preamble defines. In a plain shell, define `gsd_run() { node /path/to/gsd-core/bin/gsd-tools.cjs "$@"; }`.
+The examples call `gsd_run`, which GSD supplies to each workflow. In a plain shell, define `gsd_run() { node /path/to/gsd-core/bin/gsd-tools.cjs "$@"; }`.
 
 ---
 

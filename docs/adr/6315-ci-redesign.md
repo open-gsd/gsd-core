@@ -609,7 +609,7 @@ Item 24 asks that an exemption directive name an issue and that a comment block 
 
 The first check is the ADR-1703 disable-ban. As a test it parsed every test, `src` and build file with espree and took 76 s of Linux test time (`tests/test-timings.json`). As a check it parses only files whose text holds an `eslint-disable` keyword, since a directive is a comment that spells it: 1.4 s on the whole tree locally. A file that holds the keyword and does not parse still fails the run (fail closed). `tests/portability-rule-disable-ban.test.cjs` now holds the detection cases against temporary trees, each with a seeded violation, and no longer reads the repository; `tests/run-static-checks.test.cjs` covers the runner with stub checks.
 
-**Part 2: `fold-helper-shadowing` (#6434).** The 23 s test that parsed every file under `tests/` is `scripts/static-checks/fold-helper-shadowing.cjs`, with its three rows as findings (the reported subject has no shadow; the shadowed set equals the recorded baseline exactly, so a stale entry fails too; every `extractShellBlocks` splits on `/\r?\n/`) and the same minimum corpus size. The corpus scan takes about 3 s with the runner's other check. `tests/fold-helper-shadowing.test.cjs` keeps detection cases on temporary trees: a seeded shadow, a stale baseline entry, a corpus below the minimum, an unparseable file, and each shape of a non-CRLF-safe split.
+**Part 2: `fold-helper-shadowing` (#6434).** The 23 s test that parsed every file under `tests/` is `scripts/static-checks/fold-helper-shadowing.cjs`, with its three rows as findings (the reported subject has no shadow; the shadowed set equals the recorded baseline exactly, so a stale entry fails too; every `extractShellBlocks` splits on `/\r?\n/`) and the same minimum corpus size. The corpus scan takes about 3 s with the runner's other check. `tests/fold-helper-shadowing.test.cjs` keeps detection cases on temporary trees: a seeded shadow, a stale baseline entry, a corpus below the minimum, an unparseable file, and each shape of a non-CRLF-safe split. See the 2026-12-30 entry below for the reported subject.
 
 **What the measurement says about the rest of class A.** `emitted-provenance` (26 s) is not a repo-content check: 29 s is one test, `totality`, whose input is the 19 installed trees (16 s to build them through the run's shared install store, 16 ms to check them), so converting it would move the install cost and not remove it; it belongs with item 17. The other 186 class-A files sum to about 4 s of Linux time, so the time criterion is met by the two conversions above; what remains of "no class-A test file remains" is a long tail, which the owner chose to convert in batches (2026-11-20).
 
@@ -812,3 +812,7 @@ edge-probe-spec-phase-contract scopes its assertions to the Step 5.5 block exact
 
 
 Still open under #6337: the remaining class-A files (batches), the 29 duplicated real-tree cases, and the ADR-452 amendment.
+
+### 2026-12-30 — #7875: the subject of `fold-helper-shadowing` is deleted
+
+The reported subject of the check was `tests/runtime-launcher-parity.test.cjs`. That test covered only the pasted launcher text. #7875 deleted the file. The two findings about the subject and their cases are removed.
