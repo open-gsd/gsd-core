@@ -393,19 +393,30 @@ function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchR
  */
 type PhaseSection = { number: string; bracket?: { project: string; milestone: string }; versions: string[]; current: boolean };
 
+/** The start of each `<details>` block that is open at `at`, the outermost first. */
+function openDetails(raw: string, at: number): number[] {
+  const open: number[] = [];
+  for (const tag of raw.matchAll(/<\/?details\b/gi)) {
+    if (tag.index > at) break;
+    if (tag[0].startsWith('</')) open.pop();
+    else open.push(tag.index);
+  }
+  return open;
+}
+
 /** The version that the milestone heading over `at` gives (its `<details>` summary or an ancestor), or null. */
 function ownMilestoneVersion(raw: string, headings: ReturnType<typeof tokenizeHeadings>, at: number): string | null {
-  // A closed <details> block before `at` holds no ancestor of it.
-  const before = raw.slice(0, at).replace(/<details\b[\s\S]*?<\/details>/gi, (block) => block.replace(/[^\n]/g, ' '));
-  const open = before.toLowerCase().lastIndexOf('<details');
-  if (open !== -1) {
-    const summary = milestoneVersionAtOffset(raw.slice(open), at - open);
+  const around = openDetails(raw, at);
+  const block = around.at(-1);
+  if (block !== undefined) {
+    const summary = milestoneVersionAtOffset(raw.slice(block), at - block);
     if (summary !== null) return summary;
   }
   let level = headings.find((heading) => heading.offset === at)?.level ?? 7;
   for (let i = headings.length - 1; i >= 0; i -= 1) {
     const heading = headings[i];
-    if (heading.offset >= at || heading.level >= level || before.charAt(heading.offset) !== raw.charAt(heading.offset)) continue;
+    // A <details> block that does not hold `at` holds no ancestor of it.
+    if (heading.offset >= at || heading.level >= level || openDetails(raw, heading.offset).some((start) => !around.includes(start))) continue;
     level = heading.level;
     const version = listMilestoneHeadings(`## ${heading.text}`)[0]?.version;
     if (version) return version;
@@ -414,11 +425,12 @@ function ownMilestoneVersion(raw: string, headings: ReturnType<typeof tokenizeHe
 }
 
 /** The milestones whose lists name the phase: a phase entry that stands below the heading of a milestone. */
-function listingMilestones(raw: string, names: (entry: string) => boolean): string[] {
+function listingMilestones(content: string, names: (entry: string) => boolean): string[] {
+  const raw = splitLines(content).join('\n');
   const headings = tokenizeHeadings(raw);
   const offsets = collectTablePhaseRows(raw).filter((row) => names(row.row)).map((row) => raw.indexOf(row.row));
   let offset = 0;
-  for (const line of blankFencesAndComments(raw).split('\n')) {
+  for (const line of splitLines(blankFencesAndComments(raw))) {
     if (names(line)) offsets.push(offset);
     offset += line.length + 1;
   }
