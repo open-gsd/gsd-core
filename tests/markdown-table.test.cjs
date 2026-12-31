@@ -249,6 +249,30 @@ describe('parseMarkdownTable: property-based round-trip', () => {
   });
 });
 
+// ─── Hidden Quick Tasks tables (#7888) ─────────────────────────────────────────
+
+describe('#7888: the Quick Tasks row goes to the table that shows', () => {
+  const table = '| # | Description | Date | Commit | Directory |\n|---|---|---|---|---|\n';
+  const append = (state) => appendQuickTaskRow(state, { description: 'd', date: '2026-01-01', commit: 'abc' });
+  const row = '| 1 | d | 2026-01-01 | abc | — |\n';
+
+  test('a section with a heading inside a comment is not the section', () => {
+    const hidden = `<!--\n## Quick Tasks Completed\n\n${table}-->\n\n`;
+    const result = append(`# S\n\n${hidden}## Quick Tasks Completed\n\n${table}`);
+    assert.equal(result.value.content, `# S\n\n${hidden}## Quick Tasks Completed\n\n${table}${row}`);
+  });
+
+  test('a table inside a comment under the visible heading takes no row', () => {
+    const old = '<!--\n| old | row |\n| --- | --- |\n-->\n';
+    for (const [state, expected] of [
+      [`${table}\n${old}`, `${table}${row}\n${old}`],
+      [`${old}\n${table}`, `${old}\n${table}${row}`],
+    ]) {
+      assert.equal(append(`## Quick Tasks Completed\n\n${state}`).value.content, `## Quick Tasks Completed\n\n${expected}`);
+    }
+  });
+});
+
 // ─── appendQuickTaskRow (#2133) ────────────────────────────────────────────────
 
 describe('appendQuickTaskRow (#2133)', () => {
