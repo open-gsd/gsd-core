@@ -683,5 +683,50 @@ describe('#7888 row 39: each shipped block of quick, quick-batch and fast runs i
       json(callFence(fast, ['quick-tasks-log'], { run: fastRun }), p.dir, options);
       ok(callFence(fast, ['run', 'end'], { run: fastRun }), p.dir, options);
     });
+
+    test(`row 26: on an orchestrator host the batch dispatch block runs sequentially (${interpreter})`, { skip }, (t) => {
+      const p = project(t);
+      ok('git init -q && git add -A && git commit -qm base && git update-ref refs/remotes/origin/main HEAD '
+        + '&& git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main', p.dir);
+      const options = { interpreter, env: { GSD_RUNTIME: 'codex' } };
+      const typed = { random: 'q7x2', arguments: '- first task\n- second task' };
+      const { run } = json(callFence('gsd-core/workflows/quick-batch.md', ['run', 'start', 'quick-batch'], typed), p.dir, options);
+      const dispatch = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
+      const verdict = json(callFence(dispatch, ['check', 'dispatch-gate'], { run }), p.dir, options);
+      assert.deepEqual([verdict.isolation, verdict.use_worktrees, verdict.block], ['none', false, false], JSON.stringify(verdict));
+    });
   }
+
+  // Values that a verb made: ids, slugs, counts, hashes, fixed codes, a key name of the run, and the manifest that
+  // `quick-batch merge-manifest` puts in the temporary folder. Every other value reaches a call as `@run:<key>`.
+  const MADE_BY_A_VERB = new Set([
+    'quick_id', 'batch_id', 'slug', 'item_count', 'commit_hash', 'task_key', 'reason', 'status', 'isolation', 'manifest_path',
+  ]);
+
+  test('no shell block of the three workflows puts another value between double quotes', () => {
+    const found = [];
+    for (const file of QUICK_FILES.filter((name) => name.startsWith('gsd-core/workflows/'))) {
+      for (const fence of fencesOf(file)) {
+        for (const { text, no } of fence.lines) {
+          for (const [quoted] of text.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
+            for (const [, name] of quoted.matchAll(/(?<!\$)\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+              if (!MADE_BY_A_VERB.has(name)) found.push(`${file}:${no} {${name}}`);
+            }
+          }
+        }
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  // commands/gsd/quick.md is the contract that the model follows: each way that stops also ends the run.
+  test('quick status: each paragraph that stops says that the run ends', () => {
+    const text = splitLines(fs.readFileSync(path.join(ROOT, 'commands', 'gsd', 'quick.md'), 'utf-8')).join('\n');
+    const from = text.indexOf('When SUBCMD=status and SLUG is set');
+    const to = text.indexOf('When SUBCMD=resume:');
+    assert.ok(from !== -1 && to > from, 'the status section is there');
+    const stops = text.slice(from, to).split('\n\n').filter((paragraph) => /\bstop\b/i.test(paragraph));
+    assert.ok(stops.length >= 2, `a failed lookup and a printed status both stop, found ${stops.length}`);
+    assert.deepEqual(stops.filter((paragraph) => !/end the run/i.test(paragraph)), []);
+  });
 });
