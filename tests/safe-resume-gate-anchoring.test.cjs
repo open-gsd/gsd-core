@@ -35,7 +35,7 @@ const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-ph
 describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolver', () => {
   test('safe_resume_gate asks for the plan\'s commits, milestone-bounded, and derives no scope regex of its own', () => {
     const w = fs.readFileSync(WORKFLOW, 'utf8');
-    // #7879: the gate is a verb; tests/execute-run-gates.process.test.cjs holds its milestone bound.
+    // #7879: the gate is a verb; tests/gate-execute-run.process.test.cjs holds its milestone bound.
     assert.match(w, /gsd_run check safe-resume --run \{run\} --plan /, 'the resume gate must ask the run');
     for (const gone of ['PLAN_SCOPE_RE=', 'PHASE_INT=${PHASE_NUMBER%%', '--grep=', 'git describe --tags']) {
       assert.ok(!w.includes(gone), `the hand-rolled derivation \`${gone}\` must not remain in execute-phase.md`);

@@ -1491,7 +1491,7 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
   });
 
   // #7879: "the disposition write is non-blocking" is now the exit code of the verb, held by
-  // tests/execute-run-gates.process.test.cjs ("the disposition verb leaves a ledger it cannot use") and by the
+  // tests/gate-execute-run.process.test.cjs ("the disposition verb leaves a ledger it cannot use") and by the
   // non-regular-file rows below.
 });
 

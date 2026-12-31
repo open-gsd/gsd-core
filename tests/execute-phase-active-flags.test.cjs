@@ -166,7 +166,7 @@ describe('bug-2396: Makefile test target must take priority over hardcoded comma
   });
 
   // The regression gate is the verb `check regression-gate` (#7879); its choice of command is executed in
-  // tests/execute-run-gates.process.test.cjs.
+  // tests/gate-execute-run.process.test.cjs.
   test('audit-fix.md: Makefile check precedes npm test', () => {
     assertMakefileCheckBeforeNpmTest(AUDIT_FIX_PATH, 'audit-fix.md');
   });

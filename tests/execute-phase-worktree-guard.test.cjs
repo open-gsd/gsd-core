@@ -1,5 +1,5 @@
 // The orchestrator cwd-drift guard (#48, #1856). Since #7879 it is the verb `check orchestrator-root`; these tests
-// run the built CLI against real git fixtures. tests/execute-run-blocks.process.test.cjs holds that the step calls it.
+// run the built CLI against real git fixtures. tests/execute-phase-run-blocks.process.test.cjs holds that the step calls it.
 'use strict';
 
 const { test } = require('node:test');

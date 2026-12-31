@@ -625,7 +625,7 @@ test('new-milestone.md: success_criteria includes todo linking', () => {
 
 test('execute-phase.md: close_phase_todos step exists', () => {
   assert.ok(EXECUTE_PHASE.includes('close_phase_todos'), 'close_phase_todos step should exist');
-  // #7879: the step calls one verb. What it reads and moves is executed in tests/execute-run-gates.process.test.cjs.
+  // #7879: the step calls one verb. What it reads and moves is executed in tests/gate-execute-run.process.test.cjs.
   assert.match(EXECUTE_PHASE, /gsd_run (query )?todos[. ]close-phase /, 'the step closes todos through the verb');
 });
 

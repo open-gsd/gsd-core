@@ -1,6 +1,6 @@
 // #5531, #7292: the TDD lookup of the executor dispatch blocks, run in real bash. The TDD gates keep their shell
 // (#7881). The executor-prompt file is the verb `check executor-prompt` (#7879); its cases are in
-// tests/execute-run-gates.process.test.cjs.
+// tests/gate-execute-run.process.test.cjs.
 // The text checks that no shell run can show stay in the executor-isolation-prompt-contract text contract (scripts/static-checks/text-contracts/).
 // Integration suite: the Linux lane; the generator's suffix rule keeps *.integration.test.cjs out of the Windows and macOS tiers.
 'use strict';

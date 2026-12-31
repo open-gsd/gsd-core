@@ -113,7 +113,7 @@ tests/eslint-no-verification-status-literal.test.cjs	baseline (#6551)
 tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
 tests/execute-phase-cross-block-state.test.cjs	#6813: joins the tier: its symlinked phases directory and symlinked phase directory cases are real macOS signal for the gate's find -H walk and its -ef exclusion
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
-tests/execute-run-gates.process.test.cjs	#7879: starts the built CLI, git or a shell, one process for each call
+tests/gate-execute-run.process.test.cjs#7879: starts the built CLI, git or a shell, one process for each call
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)

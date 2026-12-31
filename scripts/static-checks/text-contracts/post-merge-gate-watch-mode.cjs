@@ -2,7 +2,7 @@
 
 // A GSD test gate must not hang on a watch-mode runner (#1857, #2350, #4784, #5346): the post-merge and audit-fix gates
 // normalize the command, bound it with the configured budget, and surface exit 124 with a watch/dev hint. The
-// regression-run step does that through `check regression-gate` (#7879; tests/execute-run-gates.process.test.cjs holds
+// regression-run step does that through `check regression-gate` (#7879; tests/gate-execute-run.process.test.cjs holds
 // the behavior), so it must carry the call and the words the model acts on; the regression gate aborts, and halts when
 // its discovery block fails rather than reading the failure as no prior
 // phases (#6813); execute-phase includes the shared verification step that reads the regression-gate step; every

@@ -2,7 +2,7 @@
  * #4915, #6813, #6258: what execute-phase once carried from one fenced `bash` block to the next in shell state.
  *
  * #7879 gives these values to verbs and to the run record. The #4915 assertions (wave failures, regression files) are
- * in tests/execute-run-blocks.process.test.cjs and tests/execute-run-gates.process.test.cjs. The cases of #6813 (which
+ * in tests/execute-phase-run-blocks.process.test.cjs and tests/gate-execute-run.process.test.cjs. The cases of #6813 (which
  * verification reports are prior ones) and of #6258 (what the start of a phase writes) are here, on their verbs.
  */
 'use strict';
