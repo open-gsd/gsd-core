@@ -1,5 +1,5 @@
 ---
 type: Fixed
-pr: 0
+pr: 8080
 ---
 **`verify summary` runs the summary check** — `verify summary` and `verify.summary` now run `verify-summary`. (#7948)
