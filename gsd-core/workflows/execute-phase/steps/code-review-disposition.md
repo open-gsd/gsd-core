@@ -13,12 +13,13 @@ phase can reach `phase.complete` with a Critical finding open and no sign that a
 
 A caller with a run runs `gsd_run review disposition --phase-dir @run:phase_dir --phase-number @run:phase_padded --run {run}`
 in place of the block. `{phase_dir}` and `{phase_number}` are the values of the caller. A caller that holds `PHASE_DIR` and
-`PHASE_NUMBER` in its shell can run the block as it is.
+`PHASE_NUMBER` in its shell can run the block as it is. `{random}` is new for each call: letters and digits that
+`{phase_dir}` does not contain.
 
 ```bash
-[ -n "${PHASE_DIR:-}" ] || IFS= read -r PHASE_DIR <<'GSD_DIR_END'
+[ -n "${PHASE_DIR:-}" ] || IFS= read -r PHASE_DIR <<'GSD_DIR_{random}'
 {phase_dir}
-GSD_DIR_END
+GSD_DIR_{random}
 [ -n "${PHASE_NUMBER:-}" ] || PHASE_NUMBER="{phase_number}"
 gsd_run review disposition --phase-dir "$PHASE_DIR" --phase-number "$PHASE_NUMBER" || echo "⚠ The review report did not run: gsd_run is missing or failed. The step goes on (non-blocking)." >&2
 ```

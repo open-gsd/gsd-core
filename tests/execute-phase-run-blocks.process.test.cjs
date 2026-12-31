@@ -194,6 +194,20 @@ describe('#7879: the parent artifacts of a gap closure phase', { skip: skipUnles
   });
 });
 
+describe('#7879: a heredoc that takes pasted text', () => {
+  test('ends with a word that is new for each call', () => {
+    const files = [HOST, path.join(WORKFLOWS, 'verify-work.md'),
+      ...fs.readdirSync(STEPS).filter((f) => f.endsWith('.md')).map((f) => path.join(STEPS, f))];
+    const fixed = files.flatMap((file) => fences(file).flatMap(({ lines }) => lines.flatMap(({ text, no }, i) => {
+      const word = /<<\s*'([^']+)'/.exec(text)?.[1];
+      // The body is one placeholder or the typed arguments.
+      const pasted = /^(\{[a-z_]+\}|\$ARGUMENTS)$/.test(lines[i + 1]?.text.trim() ?? '');
+      return word !== undefined && pasted && !word.includes('{random}') ? [`${path.basename(file)}:${no} ${word}`] : [];
+    })));
+    assert.deepStrictEqual(fixed, []);
+  });
+});
+
 describe('#7879: the shipped blocks call the verbs', () => {
   test('the reports after a wave leave out this run\'s --wave and name the next one', () => {
     const found = [step('partial-wave'), step('inline-run-end')].flatMap(calls).filter((c) => c.includes('resume-command'));
