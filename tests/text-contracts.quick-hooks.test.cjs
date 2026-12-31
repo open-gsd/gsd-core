@@ -352,6 +352,17 @@ contractSuite('quick-mode-gated-hooks', 'the discuss:* and verify:* call sites k
   ['verifyPostBeforeTheVerifier', {
     [VERIFICATION]: moved('**Annotated `verify:post`', '**Re-run executor to fix gaps', 'Display banner:'),
   }, /verify:post must run after the verifier.* \(verify:post is not after the verifier and the routing table\)/],
+  ['thePassedRowSkipsVerifyPost', {
+    [VERIFICATION]: replaceOnce('| `passed` | Run **Annotated', '| `passed` | Skip **Annotated'),
+  }, /\(the passed row does not run it\)/],
+  ...[['discussion-phase', 'quick-verification'], ['quick-verification', 'discussion-phase']].flatMap(([id, other]) => [
+    [`${id} loadedUnderAnotherSection`, {
+      [QUICK]: replaceOnce(`or \`"${id}"\` is in its`, `or \`"${other}"\` is in its`),
+    }, /each mode-gated step file must load in its own section/],
+    [`${id} loadsAnotherFile`, {
+      [QUICK]: replaceOnce(`read and execute \`gsd-core/workflows/quick/steps/${id}.md\``, `read and execute \`gsd-core/workflows/quick/steps/${other}.md\``),
+    }, /each mode-gated step file must load in its own section/],
+  ]),
   ['verifyPostOnAnyVerdict', {
     [VERIFICATION]: withLine(VERIFY_POST_LINE, (l) => l.replace('[ "$STATUS" != passed ] || ', '')),
   }, /\(the call does not need the passed verdict\)/],

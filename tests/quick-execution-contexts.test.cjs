@@ -763,8 +763,8 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     assert.equal(validator.collectQuickCellWarnings(two).length, 2);
     for (const contexts of [undefined, ['phase']]) assert.deepEqual(validator.collectQuickCellWarnings(gateCap('query', contexts)), []);
     // A mode-gated point stops or passes only the tasks that run it.
-    for (const [point, tasks] of [['execute:post', 'every quick task'], ['discuss:pre', 'every quick task with --discuss'], ['verify:post', 'every quick task with --validate']]) {
-      for (const [onError, effect] of [['halt', `stops ${tasks};`], ['skip', `lets ${tasks} pass;`]]) {
+    for (const [point, reached] of [['execute:post', 'execute:post'], ['discuss:pre', 'discuss:pre (with --discuss)'], ['verify:post', 'verify:post (with --validate)']]) {
+      for (const [onError, effect] of [['halt', `stops every quick task that reaches ${reached};`], ['skip', `lets every quick task that reaches ${reached} pass;`]]) {
         const [warning] = validator.collectQuickCellWarnings({ ...gateCap('query', BOTH), gates: [gate(point, 'x', BOTH, { onError })] });
         assert.ok(warning.includes(`onError "${onError}" ${effect}`), warning);
       }
