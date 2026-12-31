@@ -317,19 +317,19 @@ function record(
     const i = find(from, unfenced(test));
     return i < 0 ? find(from, test) : i;
   };
-  const closer = (l: string): boolean => /^---[ \t]*$/.test(l);
+  // The ledger's own blocks, anywhere in the file. The closing line of one block can open the next.
   const blocks: Array<[number, number]> = [];
-  let open0 = -1;
-  let marked = false;
-  txt.forEach((l, i) => {
-    if (open0 >= 0 && closer(l)) {
-      if (marked) blocks.push([open0, i]);
-      open0 = -1;
-    }
-    if (open0 < 0 && l === '---' && /^phase: /.test(txt[i + 1] || '')) {
-      open0 = i;
-      marked = false;
-    } else if (/^(recorded|titles): /.test(l)) marked = true;
+  let openFrom = 0;
+  txt.forEach((_l, i) => {
+    if (i < openFrom || !/^phase: /.test(txt[i + 1] || '')) return;
+    const rest = txt.slice(i).join('\n');
+    const fence = locateFrontmatterFence(rest);
+    if (!fence || !fence.closed) return;
+    const end = i + rest.slice(0, fence.closingStart).split('\n').length - 1;
+    // A run of four or more dashes does not close a ledger block.
+    if (txt[end].startsWith('----')) return;
+    openFrom = end;
+    if (txt.slice(i + 1, end).some((line) => /^(recorded|titles): /.test(line))) blocks.push([i, end]);
   });
   let lastHeader = -1;
   txt.forEach((l, i) => { if (header(l, i)) lastHeader = i; });
