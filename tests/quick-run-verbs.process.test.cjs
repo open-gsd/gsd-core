@@ -477,7 +477,7 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     const outside = createTempDir('gsd-planning-');
     t.after(() => cleanup(outside));
     fs.cpSync(project.planning, outside, { recursive: true });
-    fs.rmSync(project.planning, { recursive: true });
+    cleanup(project.planning);
     fs.symlinkSync(outside, project.planning, 'dir');
     writeFile(project, PLAN);
     notHeld(project);
@@ -634,7 +634,7 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
 
   test('without a ROADMAP.md the run makes no task folder, records no name and says so', (t) => {
     const project = makeProject(t);
-    fs.rmSync(path.join(project.planning, 'ROADMAP.md'), { force: true });
+    fs.unlinkSync(path.join(project.planning, 'ROADMAP.md'));
     const run = startRun(project, 'quick', 'Fix it');
     const init = ok(project, ['query', 'init.quick', '--run', run]);
     assert.equal(init.roadmap_exists, false);

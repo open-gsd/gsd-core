@@ -485,6 +485,7 @@
       "positionals": 2,
       "flags": {
         "commit-paths": "list",
+        "host-only": "boolean",
         "phase": "value",
         "single-agent": "boolean"
       },

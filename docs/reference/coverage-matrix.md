@@ -132,7 +132,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `check.decision-coverage-plan` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
 | `check.decision-coverage-verify` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `check.decision-format` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
-| `check.dispatch-gate` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 3/3 | — |
+| `check.dispatch-gate` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 4/4 | — |
 | `check.evaluation-scope` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 14/14 | — |
 | `check.gap-analysis-plan-post` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `check.phase-not-started` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |

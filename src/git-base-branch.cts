@@ -38,7 +38,7 @@ import configLoader = require('./config-loader.cjs');
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
 import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
-import { sanitizeLabel } from './security.cjs';
+import { sanitizeLabel, PathAcceptance, tryWithinRoot, tryWithinRootLexical } from './security.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -714,11 +714,11 @@ export function commitAllChanges(
 function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string): boolean {
   const full = path.resolve(cwd, file);
   if (!fs.existsSync(full)) return false;
-  const outside = (relative: string) => relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
   const real = fs.realpathSync.native(full);
-  if (outside(path.relative(fs.realpathSync.native(cwd), real))) return !outside(path.relative(ctx.planningRoot, real));
-  const relative = path.relative(cwd, full);
-  if (!outside(relative)) {
+  const inside = (root: string) => tryWithinRoot(real, root, PathAcceptance.AbsoluteInsideRoot) !== null;
+  if (!inside(cwd)) return inside(ctx.planningRoot);
+  if (tryWithinRootLexical(full, cwd) !== null) {
+    const relative = path.relative(cwd, full);
     let folder = cwd;
     for (const part of relative.split(path.sep).slice(0, -1)) {
       folder = path.join(folder, part);
