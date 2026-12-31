@@ -358,6 +358,7 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
         const r = check(query, ...flags);
         assert.notEqual(r.exitCode, 0, `${query} ${flags.join(' ')}`);
         assert.equal(r.stdout, '', `${query} ${flags.join(' ')} printed a verdict`);
+        assert.match(r.stderr, /does not answer for a quick task/, `${query} ${flags.join(' ')}`);
       }
     }
   });
@@ -385,6 +386,29 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
   const taskJson = (modes = 'none', id = QUICK_ID) => ['quick-tasks-task-json', '--quick-id', id, '--quick-modes', modes, '--raw'];
   const taskFiles = () => listing(taskDir).filter((f) => f.startsWith(`${QUICK_ID}-`));
   const clear = () => { for (const f of taskFiles()) cleanup(path.join(taskDir, f)); };
+
+  // A `.git` folder is a place that `gsd_run` never writes to, also below the temporary folder (#7875).
+  for (const [name, folder, written] of [['refuses a quick directory linked into a .git folder', '.git', false], ['control: writes through a link to an ordinary folder', 'store', true]]) {
+    test(`gsd_run ${name}`, (t) => {
+      const linked = createTempProject('gsd-6533-linked-');
+      t.after(() => cleanup(linked));
+      const target = path.join(linked, folder, 'quick');
+      const task = path.join(target, `${QUICK_ID}-demo`);
+      fs.mkdirSync(task, { recursive: true });
+      fs.symlinkSync(target, path.join(linked, '.planning', 'quick'), 'junction');
+      for (const stdin of ['demo task', 'x'.repeat(17 * 1024)]) {
+        const r = cli([...taskJson(), '--json-errors'], { stdin, cwd: linked });
+        if (written) {
+          assert.equal(json(r, name).task_file, posix(path.join(fs.realpathSync(task), `${QUICK_ID}-TASK.json`)));
+          fs.unlinkSync(path.join(task, `${QUICK_ID}-TASK.json`));
+        } else {
+          assert.notEqual(r.exitCode, 0);
+          assert.equal(JSON.parse(r.stderr).reason, 'quick_task_write_failed');
+          assert.deepEqual(listing(task), []);
+        }
+      }
+    });
+  }
 
   test('writes nothing and returns written:false when no enabled quick cell has an active annotated hook', () => {
     clear();

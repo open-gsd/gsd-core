@@ -792,9 +792,10 @@ function quickError(verb: string, err: unknown): void {
 
 /**
  * The one task directory `<planning_root>/quick/<quick_id>-<slug>/`; throws when there is none or more than one, and
- * when the quick directory exists but cannot be read.
+ * when the quick directory exists but cannot be read. `dir` is resolved. A write goes to `writeDir`, the unresolved path:
+ * the write guard of `gsd_run` sees no link in a resolved one.
  */
-function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; slug: string } {
+function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; writeDir: string; slug: string } {
   const quickRoot = path.join(planningWorkspace.planningDir(ctx), 'quick');
   const entries = readUnlessAbsent<fs.Dirent[]>(quickRoot, [], () => fs.readdirSync(quickRoot, { withFileTypes: true }));
   const prefix = `${quickId}-`;
@@ -803,7 +804,8 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
     throw quickRefusal(matches.length === 0 ? ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND : ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS,
       `quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
   }
-  return { dir: fs.realpathSync(path.join(quickRoot, matches[0].name)), slug: matches[0].name.slice(prefix.length) };
+  const writeDir = path.join(quickRoot, matches[0].name);
+  return { dir: fs.realpathSync(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
 }
 
 /** The quick context object a D2 call site hands its annotated hooks (built by core, never by the workflow). */
@@ -863,7 +865,7 @@ function cmdQuickTasksTaskJson(
   const quickId = options.quickId as string;
   const modes = options.quickModes as string;
   let scheduled = 0;
-  let taskDir: { dir: string; slug: string };
+  let taskDir: ReturnType<typeof findQuickTaskDir>;
   try {
     validateQuickArgs(quickId, modes);
     const enabled = modesArray(modes);
@@ -905,7 +907,7 @@ function cmdQuickTasksTaskJson(
   const truncated = kept !== description;
   try {
     // The full text, byte for byte: `verbatim` skips the Markdown normalization a .md write would apply.
-    if (truncated) platformWriteSync(path.join(taskDir.dir, `${quickId}-DESCRIPTION.md`), description, { atomic: true, verbatim: true });
+    if (truncated) platformWriteSync(path.join(taskDir.writeDir, `${quickId}-DESCRIPTION.md`), description, { atomic: true, verbatim: true });
     const body = {
       schema_version: 1,
       quick_id: quickId,
@@ -914,7 +916,7 @@ function cmdQuickTasksTaskJson(
       description: kept,
       description_truncated: truncated,
     };
-    platformWriteSync(taskFile, JSON.stringify(body, null, 2) + '\n', { atomic: true });
+    platformWriteSync(path.join(taskDir.writeDir, path.basename(taskFile)), JSON.stringify(body, null, 2) + '\n', { atomic: true });
   } catch (err: unknown) {
     quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_WRITE_FAILED,
       `could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
