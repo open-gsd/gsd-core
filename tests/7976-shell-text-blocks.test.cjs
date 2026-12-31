@@ -144,11 +144,11 @@ function repository(t) {
   return { dir, git, branch };
 }
 
-/** Run the merge block of complete-milestone that holds `marker` in `dir`. */
-function merge(shell, dir, marker, env) {
+/** Run the merge block of complete-milestone that holds `marker` in `dir`, after the lines of `standIn`. */
+function merge(shell, dir, marker, env, standIn = '') {
   const [block] = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', marker);
   const args = shell === 'bash' ? ['--noprofile', '--norc', '-c'] : ['-f', '-c'];
-  const r = runHook(args[0], [...args.slice(1), block], { interpreter: shell, cwd: dir, env: { ...GIT_ENV, ...env } });
+  const r = runHook(args[0], [...args.slice(1), `${standIn}\n${block}`], { interpreter: shell, cwd: dir, env: { ...GIT_ENV, ...env } });
   assert.equal(r.outcome, OUTCOME.EXITED, `${shell} did not complete: ${r.summary}`);
   return r;
 }
@@ -166,6 +166,9 @@ const WING_SITES = [
   ['gsd-core/references/debugger-semantic-recall.md', 'mempalace search'],
   ['gsd-core/references/debugger-semantic-recall.md', 'mempalace mine'],
 ];
+
+// The blocks that file drawers.
+const MINE_SITES = ['commands/gsd/mempalace-capture.md', 'gsd-core/references/debugger-semantic-recall.md'];
 
 /** The wing of each `mempalace` call that takes `--wing`. */
 const wings = (log) => [...log.matchAll(/<--wing><([^\n]*?)>(?=<|\n)/g)].map((m) => m[1]);
@@ -204,11 +207,14 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       });
     }
 
-    test(`${shell}: the capture block takes the direct route with the wing as one argument`, (t) => {
-      const [block] = blocks('commands/gsd/mempalace-capture.md', 'mempalace mine');
-      const log = calls(t, shell, block, { WING_VALUE: 'a b', PROBE_EXIT: '1' });
-      assert.ok(log.includes('<--wing><a b><--direct>\n'), log);
-    });
+    // #6266, #4700: without a running daemon a mine takes the direct route.
+    for (const file of MINE_SITES) {
+      test(`${shell}: ${file}: the mine takes the direct route with the wing as one argument`, (t) => {
+        const [block] = blocks(file, 'mempalace mine');
+        const log = calls(t, shell, block, { WING_VALUE: 'a b', PROBE_EXIT: '1' });
+        assert.ok(log.includes('<--wing><a b><--direct>\n'), log);
+      });
+    }
 
     // #7876: a failed GSD call stops its block, also in a recall step that the run does without.
     for (const [file, marker] of WING_SITES) {
@@ -865,6 +871,70 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         assert.equal(fs.readFileSync(path.join(dir, '.planning', 'new.md'), 'utf8'), 'from p1\n');
       });
 
+      /** Two phase branches from `work`, each with its own text at `.planning/new.md`. */
+      const twoWriters = (t) => {
+        const repo = repository(t);
+        for (const name of ['p1', 'p2']) {
+          repo.branch(name, '.planning/new.md', `of ${name}\n`);
+          repo.git('checkout', name);
+          fs.writeFileSync(path.join(repo.dir, `${name}.txt`), `from ${name}\n`);
+          repo.git('add', `${name}.txt`);
+          repo.git('commit', '-m', name);
+        }
+        repo.git('checkout', 'work');
+        return repo;
+      };
+      const bothBranches = { ...onMain, PHASE_BRANCHES: 'p1\np2' };
+
+      test(`${shell}: ${mode} merge: without commit_docs a file that one branch left does not block the next`, (t) => {
+        const { git, dir } = twoWriters(t);
+        const result = merge(shell, dir, marker, bothBranches);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(git('show', 'main:p2.txt'), 'from p2');
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'new.md'), 'utf8'), 'of p2\n');
+      });
+
+      test(`${shell}: ${mode} merge: a left file that the user changed is kept, and the next merge stops`, (t) => {
+        const { git, dir } = twoWriters(t);
+        // The user writes into the left file after the commit of the first merge.
+        const edit = 'git() { command git "$@" || return; [ "$1" != commit ] || [ -e .git/edited ] || { : > .git/edited; echo mine >> .planning/new.md; }; }';
+        const result = merge(shell, dir, marker, bothBranches, edit);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /git did not merge p2/);
+        assert.equal(git('show', 'main:p1.txt'), 'from p1');
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'new.md'), 'utf8'), 'of p1\nmine\n');
+      });
+
+      // p2 starts at p1 and does not change the file, so its merge does not write the file again.
+      test(`${shell}: ${mode} merge: without commit_docs a left file stays when the next branch does not change it`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', '.planning/new.md', 'of p1\n');
+        git('checkout', '-b', 'p2');
+        fs.writeFileSync(path.join(dir, 'p2.txt'), 'from p2\n');
+        git('add', 'p2.txt');
+        git('commit', '-m', 'p2');
+        git('checkout', 'work');
+        const result = merge(shell, dir, marker, bothBranches);
+        // A squash records no merge, so the file is new for the second merge too.
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(git('show', 'main:p2.txt'), 'from p2');
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'new.md'), 'utf8'), 'of p1\n');
+      });
+
+      // Two failed reads give two empty texts. They must not count as the same hash.
+      test(`${shell}: ${mode} merge: a failed read of the two hashes removes no file`, (t) => {
+        const { dir, git, branch } = repository(t);
+        fs.mkdirSync(path.join(dir, '.planning'));
+        fs.writeFileSync(path.join(dir, '.planning', 'new.md'), 'of the milestone\n');
+        git('add', '.planning/new.md');
+        git('commit', '-m', 'new.md');
+        git('branch', 'p1', 'work');
+        const fail = 'git() { case "$*" in "rev-parse -q --verify refs/heads/"*":./"*|"hash-object "*) return 128 ;; esac; command git "$@"; }';
+        const result = merge(shell, dir, marker, onMain, fail);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.equal(fs.readFileSync(path.join(dir, '.planning', 'new.md'), 'utf8'), 'of the milestone\n');
+      });
+
       test(`${shell}: ${mode} merge: a base that only the remote has stops before a checkout`, (t) => {
         const { git, dir, branch } = repository(t);
         branch('p1', 'p1.txt', 'from p1\n');
@@ -950,6 +1020,17 @@ describe('#7976: one order of the MemPalace wing in each block', () => {
     assert.equal(lines[0].length, 4);
     for (const [index, found] of lines.entries()) assert.deepEqual(found, lines[0], WING_SITES[index][0]);
   });
+
+  // #6266, #4700: the probe, the direct route and the retry.
+  test('the mine lines of the blocks are equal', () => {
+    const lines = MINE_SITES.map((file) => {
+      const all = splitLines(blocks(file, 'mempalace mine')[0]);
+      const probe = all.findIndex((line) => line.startsWith('mempalace daemon status'));
+      assert.notEqual(probe, -1, `${file} must probe for a daemon`);
+      return all.slice(probe);
+    });
+    for (const [index, found] of lines.entries()) assert.deepEqual(found, lines[0], MINE_SITES[index]);
+  });
 });
 
 describe('#7976: the name of the project folder', () => {
@@ -989,4 +1070,33 @@ describe('#7976: the name of the project folder', () => {
     git('worktree', 'add', linked, '-b', 'other');
     assert.equal(folderName(linked), 'my project');
   });
+
+  // Git cannot run and the git config has an include, so the main checkout is not known. The name of
+  // the worktree folder is a guess, and a prune under a guessed wing can remove the wrong drawers.
+  for (const shell of SHELLS) {
+    for (const file of ['agents/gsd-mempalace-curator.md', 'agents/gsd-mempalace-curator.compact.md']) {
+      test(`${shell}: ${file}: a degraded linked worktree stops the prune block`, { skip: skipUnless('bash') }, (t) => {
+        const { home, git } = project(t);
+        const linked = path.join(home, 'linked');
+        git('worktree', 'add', linked, '-b', 'other');
+        git('config', 'include.path', '/dev/null');
+        const noGit = path.join(home, 'no-git');
+        fs.mkdirSync(noGit);
+        const tool = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+        const [block] = blocks(file, 'mempalace sync');
+        const script = [
+          'gsd_run() { PATH="$NO_GIT" "$NODE_BIN" "$TOOL" "$@"; }',
+          'mempalace() { printf "called %s" "$*"; }',
+          block,
+        ].join('\n');
+        const args = shell === 'bash' ? ['--noprofile', '--norc', '-c'] : ['-f', '-c'];
+        const env = { ...GIT_ENV, GSD_WS: '', NO_GIT: noGit, NODE_BIN: process.execPath, TOOL: tool };
+        const result = runHook(args[0], [...args.slice(1), script], { interpreter: shell, cwd: linked, env });
+        assert.equal(result.outcome, OUTCOME.EXITED, result.summary);
+        assert.equal(result.exitCode, 1, result.stdout);
+        assert.match(result.stderr, /the project folder is not known/);
+        assert.equal(result.stdout, '');
+      });
+    }
+  }
 });

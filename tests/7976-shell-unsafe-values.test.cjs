@@ -14,7 +14,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { isShellUnsafeText, shellUnsafeMessage, ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+const { isShellUnsafeText, shellUnsafeMessage, branchNameMessage, ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { isUnsafeFolderName, projectCodeRefusal } = require('../gsd-core/bin/lib/phase-id.cjs');
 
 const BAD = 'a`b';
@@ -354,6 +354,8 @@ describe('#7976: git base-branch', () => {
       const { payload } = refused(['git', 'base-branch'], dir);
       assert.equal(payload.reason, ERROR_REASON.USAGE);
       if (isShellUnsafeText(value)) assert.equal(payload.message, settingRefusal('git.base_branch', value));
+      // The payload has only `reason` and `message`, so the message carries the name of the setting.
+      assert.ok(payload.message.startsWith('The setting git.base_branch '), payload.message);
       assert.equal(result.output, '');
     });
   }
@@ -380,6 +382,34 @@ describe('#7976: git base-branch', () => {
     assert.equal(assertRan(runGsdTools(['git', 'base-branch', '--is-protected', BAD], dir)), 'true');
     assert.equal(assertRan(runGsdTools(['git', 'base-branch', '--is-protected', 'topic'], dir)), 'false');
   });
+});
+
+// git check-ref-format: these characters are in no branch name.
+describe('#7976: a base branch with a character that git does not permit', () => {
+  for (const char of [':', ' ', '\t', '\x01', '\x7f', '~', '^', '?', '*', '[']) {
+    const value = `a${char}b`;
+    test(`${JSON.stringify(char)} is refused at read`, (t) => {
+      const dir = project(t, { config: { git: { base_branch: value } } });
+      assertRefused(['git', 'base-branch'], dir,
+        branchNameMessage('The setting git.base_branch', value, settingRemedy('git.base_branch')));
+    });
+
+    test(`${JSON.stringify(char)} is refused at write and the file does not change`, (t) => {
+      const dir = project(t);
+      const before = snapshot(dir);
+      assertRefused(['config-set', 'git.base_branch', value], dir,
+        branchNameMessage('The setting git.base_branch', value, 'Use the name of a branch.'));
+      assert.deepEqual(snapshot(dir), before);
+    });
+  }
+
+  for (const value of ['release/1.0', 'main', 'feature/a@b', 'fonctionnalit\u00e9/x', '  develop  ']) {
+    test(`${JSON.stringify(value)} is written and read`, (t) => {
+      const dir = project(t);
+      assertRan(runGsdTools(['config-set', 'git.base_branch', value], dir));
+      assert.equal(assertRan(runGsdTools(['git', 'base-branch'], dir)), value.trim());
+    });
+  }
 });
 
 describe('#7976: init refuses a setting that goes into a branch name or a path', () => {
@@ -439,6 +469,8 @@ describe('#7976: config-set refuses such a value and does not change the file', 
       const remedy = 'Use a value without these characters.';
       if (key === 'project_code') assert.equal(payload.message, projectCodeRefusal(value, remedy));
       else if (isShellUnsafeText(value)) assert.equal(payload.message, shellUnsafeMessage(`The setting ${key}`, value, remedy));
+      // The payload has only `reason` and `message`, so the message carries the name of the setting.
+      if (key !== 'project_code') assert.ok(payload.message.startsWith(`The setting ${key} `), payload.message);
       assert.deepEqual(snapshot(dir), before);
     });
   }
