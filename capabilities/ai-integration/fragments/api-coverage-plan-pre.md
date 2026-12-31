@@ -80,12 +80,12 @@ treat it as `detected:false`. Read `API_COVERAGE_JSON.detected` only when
 yourself.
 
 **If `skipped` is `true`:** two causes, two duties. `probe_unavailable` means
-the detector did not run, or the ROADMAP query failed — **report this to the
-user** (the `ERROR:` line was already printed for them) and fix the cause
-before planning this phase; a checkpoint that never ran must not be skipped
-silently. `no_input` / `stdin_error` mean the scope could not be established —
-skip the checkpoint for this run rather than asserting a verdict about input
-that was never examined; do not raise those with the user.
+the detector did not run, or the ROADMAP query failed. In that case, **report
+this to the user** (the `ERROR:` line was already printed for them). Fix the
+cause before planning this phase. A checkpoint that never ran must not be
+skipped silently. `no_input` / `stdin_error` mean the scope could not be
+established. Skip the checkpoint for this run rather than asserting a verdict
+about input that was never examined. Do not raise those with the user.
 
 **If `detected` is `false`:** this phase does not integrate an external API. Skip
 the checkpoint entirely and continue planning. Do not raise it with the user.

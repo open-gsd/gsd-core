@@ -60,7 +60,7 @@ fi
 ```
 
 Resolve the filter mode from config, under `planning.pr_strict` or the top-level `pr_strict`.
-An unset key means the default mode; only the literal string `true` selects strict. A failed
+An unset key means the default mode. Only the literal string `true` selects strict. A failed
 config read stops the block.
 
 ```bash
@@ -99,7 +99,7 @@ Root:    {PROJECT_ROOT}
 
 <step name="handle_sub_repos">
 Read the sub-repo list by its canonical key path: `gsd_run query config-get planning.sub_repos`.
-An absent key answers `[]`; treat that as "no sub-repos configured". A failed read stops the block.
+An absent key answers `[]`. Treat that as "no sub-repos configured". A failed read stops the block.
 
 ```bash
 SUB_REPOS_JSON=$(gsd_run query config-get planning.sub_repos --default "[]") || exit
