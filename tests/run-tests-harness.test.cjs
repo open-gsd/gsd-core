@@ -3490,13 +3490,26 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // #7876: orphaned-hooks.test.cjs was priced 20ms and runs ~189s (push run
   // 52885527003). As a free file it landed on the fullest shard, and shard 2/4
   // of run 52892275479 was cancelled at the cap with no failing test.
+  //
+  // #7877: the table was measured again (pull request run 52944609126). Before,
+  // two of these files had no price and state.test.cjs had 10 s in place of 145 s.
   const EXPECTED_ISOLATED_UNIT_FILES = [
+    'cli-declared-inputs.test.cjs',
+    'cli-surface-host-router-locks.test.cjs',
+    'cli-surface-orchestration-gate-locks.test.cjs',
+    'cli-surface-parity.test.cjs',
+    'gsd-secret-read-guard.test.cjs',
+    'gsd-secret-read-guard-git-config.test.cjs',
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
+    'gsd-secret-read-guard-part-4.test.cjs',
+    'gsd-secret-read-guard-part-5.test.cjs',
     'hooks-crash-policy.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
     'orphaned-hooks.test.cjs',
+    'phase.test.cjs',
     'run-tests-harness.test.cjs',
+    'state.test.cjs',
   ].sort();
 
   function liveTableFixtures() {
