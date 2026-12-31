@@ -304,10 +304,12 @@ describe('#7878: the step that the run record keeps', () => {
       assert.equal(f.fixStart().resumed, undefined, text);
       const second = f.fixStart();
       assert.deepEqual([...step(second), second.resumed], ['fix', 1, true], text);
-      // A report that is there now is that of this pass, so the fixer has returned and the file stays.
+      assert.equal(h.read(f.root, previous), 'EARLIER-RUN\n', text);
+      // A report that is there now is that of this pass, so the fixer has returned. With --auto the loop goes on, and
+      // the report of the pass replaces the earlier copy, as after review.fix-loop. Without it the copy stays.
       h.write(f.root, f.paths.fix, 'THIS-RUN\n');
       assert.notEqual(f.fixStart().action, 'fix', text);
-      assert.equal(h.read(f.root, previous), 'EARLIER-RUN\n', text);
+      assert.equal(h.exists(f.root, previous), !text.includes('--auto'), text);
       assert.equal(h.read(f.root, f.paths.fix), 'THIS-RUN\n', text);
     }
   });
@@ -380,7 +382,7 @@ describe('#7878: a fix that was started is finished', () => {
       newReview(f, 'clean');
       assert.equal(f.fixStart().action, 'ended', text);
       assert.ok(said(f).includes('Code Review Fix Complete'), text);
-      assert.equal(f.fixStart().action, 'done', `${text}: nothing is owed after the finish`);
+      assert.equal(f.fixStart().action, 'ended', `${text}: a resume after the finish starts no agent`);
     }
   });
 
@@ -458,50 +460,134 @@ describe('#7878: a fix that was started is finished', () => {
     }
   });
 
-  // The pure decisions in a model of the run record and the two files, in any order of calls and interruptions.
-  test('a resume runs no finished agent, and each started fix ends with one finish (property)', () => {
-    const { nextFixStep, resumeMove, owedAfterReview } = require('../gsd-core/bin/lib/review-run.cjs');
-    const ops = fc.constantFrom('start', 'agent', 'after-fix', 'after-review', 'new-review', 'finish');
+  /** A report of an earlier run, committed. */
+  const earlierReport = (f) => {
+    h.write(f.root, f.paths.fix, fixReport(2).replace('status: partial', 'status: all_fixed'));
+    h.commit(f.root, 'docs(02): add code review fix report');
+  };
+  const finish = (f, ...rest) => h.verb(f.root, 'review.fix-finish', f.run, ...rest).messages.join('\n');
+
+  test('a finish that worked is answered ended on resume, and a second finish says the same', (t) => {
+    for (const text of ['2 --fix', '2 --fix --auto']) {
+      const f = fixture(t, { text });
+      f.fixStart();
+      f.fixer();
+      if (text.includes('--auto')) {
+        f.loop('fix');
+        f.reviewer('clean');
+        f.loop('review');
+      }
+      const first = finish(f);
+      assert.equal(f.fixStart().action, 'ended', text);
+      assert.equal(finish(f), first, text);
+    }
+  });
+
+  test('a finish of a loop that stopped early keeps its partial result on resume', (t) => {
+    const f = fixture(t);
+    f.fixStart();
+    f.fixer();
+    f.loop('fix');
+    const first = finish(f);
+    assert.ok(first.includes('did not finish'), first);
+    assert.equal(f.fixStart().action, 'ended');
+    assert.equal(finish(f), first);
+  });
+
+  test('after a finish with a failed fixer a resume starts pass 1, and the earlier report proves nothing', (t) => {
+    for (const text of ['2 --fix', '2 --fix --auto']) {
+      const f = fixture(t, { text });
+      earlierReport(f);
+      f.fixStart();
+      finish(f, '--agent-failed');
+      assert.deepEqual(step(f.fixStart()), ['fix', 1], text);
+      const messages = finish(f);
+      assert.ok(!messages.includes('All issues resolved'), `${text}: ${messages}`);
+      assert.ok(/No fix report|did not finish/.test(messages), `${text}: ${messages}`);
+    }
+  });
+
+  test('a fix that starts again after a failed fixer is owed its finish', (t) => {
+    const f = fixture(t, { text: '2 --fix' });
+    f.fixStart();
+    finish(f, '--agent-failed');
+    f.fixStart();
+    f.fixer();
+    assert.equal(h.verb(f.root, 'review.start', f.run).finish_owed, true);
+    f.reviewer('clean');
+    assert.equal(f.fixStart().action, 'ended');
+    assert.ok(finish(f).includes('Code Review Fix Complete'));
+  });
+
+  // The pure decisions in a model of the run record and the report files, with an end of the session after each verb.
+  test('no finished agent runs again, each started fix is finished, and no earlier report proves a pass (property)', () => {
+    const { nextFixStep, resumeMove, owedAfterReview, finishPlan } = require('../gsd-core/bin/lib/review-run.cjs');
+    const ops = fc.constantFrom('start', 'agent', 'after-fix', 'after-review', 'new-review', 'finish', 'finish-failed', 'finish-cut', 'run-end');
     fc.assert(fc.property(fc.boolean(), fc.array(ops, { maxLength: 24 }), (auto, sequence) => {
-      const w = { loop: null, owed: null, report: false, review: 1, backup: null };
-      const facts = () => ({ auto, report: w.report, reviewChanged: w.backup !== w.review, inScope: 2, status: 'issues_found' });
+      // `report` and `previous` say whose report the file holds: that of the pass ('own') or an earlier one.
+      const w = { loop: null, owed: null, finished: null, report: null, previous: false, review: 1, backup: null };
+      const facts = () => ({ auto, report: w.report !== null, reviewChanged: w.backup !== w.review, inScope: 2, status: 'issues_found' });
       const advance = (after) => {
-        const next = nextFixStep(w.loop, { after, report: w.report, inScope: 2, status: 'issues_found' });
-        if (next.waiting !== w.loop.waiting && next.waiting === 'review') w.backup = w.review;
-        if (next.waiting !== w.loop.waiting && next.waiting === 'fix') w.report = false;
+        const next = nextFixStep(w.loop, { after, report: w.report !== null, inScope: 2, status: 'issues_found' });
+        if (next.waiting !== w.loop.waiting) {
+          if (w.loop.waiting === 'fix' && w.report !== null) w.previous = false;
+          if (next.waiting === 'review') w.backup = w.review;
+          if (next.waiting === 'fix') w.report = null;
+        }
         w.loop = { iteration: next.iteration, waiting: next.waiting };
       };
       const start = () => {
         if (w.loop === null) {
-          Object.assign(w, { report: false, loop: { iteration: 1, waiting: 'fix' }, owed: { stopped: null } });
+          Object.assign(w, { previous: w.previous || w.report !== null, report: null, finished: null });
+          Object.assign(w, { loop: { iteration: 1, waiting: 'fix' }, owed: { stopped: null } });
           return 'fix';
         }
         const move = resumeMove(w.loop, facts());
         if (move === 'ended') return 'ended';
         if (move !== 'repeat') advance(move === 'after-fix' ? 'fix' : 'review');
-        const action = w.loop.waiting === 'done' ? 'ended' : w.loop.waiting;
-        if (action === 'fix') assert.equal(w.report, false, 'the fixer has returned');
-        if (action === 'review') assert.equal(w.review, w.backup, 'the reviewer has returned');
-        return action;
+        if (w.loop.waiting === 'done') return 'ended';
+        Object.assign(w, { owed: { stopped: null }, finished: null });
+        if (w.loop.waiting === 'fix') assert.equal(w.report, null, 'the fixer has returned');
+        if (w.loop.waiting === 'review') assert.equal(w.review, w.backup, 'the reviewer has returned');
+        return w.loop.waiting;
       };
       const agent = () => {
-        if (w.loop?.waiting === 'fix') w.report = true;
+        if (w.loop?.waiting === 'fix') w.report = 'own';
         if (w.loop?.waiting === 'review') w.review += 1;
+      };
+      /** `cut`: the session ends between the stored state and the earlier report that is put back. */
+      const finishFix = (failed, cut) => {
+        if (w.loop === null && w.owed === null && w.finished === null) return;
+        if (w.finished?.said) return;
+        const plan = finishPlan(w.loop, w.owed, w.finished, facts(), failed);
+        if (!plan.failed && plan.stopped === null && plan.report) assert.equal(w.report, 'own', 'success names a report of another pass');
+        Object.assign(w, { loop: plan.loop, owed: null, finished: { stopped: plan.stopped, report: plan.report, failed: plan.failed, said: false } });
+        if (cut) return;
+        if (plan.report) w.previous = false;
+        else if (w.previous) Object.assign(w, { report: 'earlier', previous: false });
+        w.finished.said = true;
       };
       for (const op of sequence) {
         const owed = w.owed !== null;
-        if (op === 'start') start();
+        if (op === 'start') {
+          const action = start();
+          if (action !== 'ended') assert.notEqual(w.owed, null, `${action} is answered without an owed finish`);
+        }
         if (op === 'agent') agent();
         if (op === 'after-fix' && w.loop) advance('fix');
         if (op === 'after-review' && w.loop) advance('review');
-        if (op === 'new-review') Object.assign(w, { owed: owedAfterReview(w.owed, w.loop, facts()), loop: null, review: w.review + 1 });
-        if (op === 'finish') w.owed = null;
-        else if (owed) assert.notEqual(w.owed, null, `${op} dropped the owed finish`);
+        if (op === 'new-review') {
+          const next = owedAfterReview(w.owed, w.loop, facts());
+          Object.assign(w, { owed: next, loop: null, finished: null, review: w.review + 1 });
+        }
+        if (op === 'run-end') Object.assign(w, { loop: null, owed: null, finished: null });
+        if (op.startsWith('finish')) finishFix(op === 'finish-failed', op === 'finish-cut');
+        else if (owed && op !== 'run-end') assert.notEqual(w.owed, null, `${op} dropped the owed finish`);
       }
       // A resumed run goes on until the loop has ended: a few steps, then its one finish.
       for (let steps = 0; w.owed !== null; steps += 1) {
         assert.ok(steps < 12, 'the loop does not end');
-        if (start() === 'ended') w.owed = null;
+        if (start() === 'ended') finishFix(false, false);
         else agent();
       }
     }));
