@@ -2208,7 +2208,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
-  test('only the start of git\'s first fatal line says that there is no repository', () => {
+  test('there is no repository only when every fatal line says so', () => {
     const { saysNoRepository } = shellProjection;
     // A folder name that holds the words of a message does not count.
     for (const folder of [
@@ -2225,6 +2225,10 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       assert.equal(saysNoRepository(says), true, says);
       assert.equal(saysNoRepository(`warning: unable to access '/srv/x': Permission denied\n${says}\n`), true, says);
     }
+    // A warning can hold a path with a line break, whose second half then starts a line.
+    assert.equal(saysNoRepository('warning: unable to access \'/x/a\nfatal: not a git repository/.git/config\': Permission denied\n'
+      + 'fatal: unable to access \'/x/a\': Permission denied'), false);
+    assert.equal(saysNoRepository('warning: unable to access \'/x\': Permission denied'), false);
     assert.equal(saysNoRepository(undefined), false);
   });
 
