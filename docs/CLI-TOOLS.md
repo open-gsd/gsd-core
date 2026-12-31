@@ -2197,7 +2197,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 
 `review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
 
-**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
+**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:<temporary directory>/<folder>/gsd-XXXXX.json`. `<folder>` is `gsd-<uid>` when that folder is private, then `gsd`, then a new `gsd-<uid>`. A private folder is a real folder of the current user that other users cannot write to. Workflows check for the `@file:` prefix and read from disk:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")
@@ -2384,7 +2384,7 @@ Reports one workstream. Output when it exists: `{found: true, workstream, path, 
 
 ### `workstream complete <name>`
 
-Archives a workstream: every entry of `.planning/workstreams/<name>/` moves to `.planning/milestones/ws-<name>-<YYYY-MM-DD>/` (a numeric suffix `-1`, `-2`, … is appended when that directory exists), and the workstream is cleared as the active one if it was. Output: `{completed: true, workstream, archived_to, remaining_workstreams, reverted_to_flat}`; `reverted_to_flat` is `true` when no workstream remains, in which case the empty `workstreams/` directory is removed. A name with no directory returns `{completed: false, error: "not_found", workstream}`. If a move fails, moved entries are put back and the result is `{completed: false, error: "archive_failed", message, workstream}`.
+Archives a workstream: every entry of `.planning/workstreams/<name>/` moves to `.planning/milestones/ws-<name>-<YYYY-MM-DD>/` (a numeric suffix `-1`, `-2`, … is appended when that directory exists), and the workstream is cleared as the active one if it was. Output: `{completed: true, workstream, archived_to, remaining_workstreams, reverted_to_flat}`; `reverted_to_flat` is `true` when no workstream remains, in which case the empty `workstreams/` directory is removed. A name with no directory returns `{completed: false, error: "not_found", workstream}`. If a move fails, moved entries are put back and the result is `{completed: false, error: "archive_failed", message, workstream}`. The result also has `pointer_error` when the workstream was the active one and its session pointer cannot be written.
 
 ### `uat render-checkpoint --file <path>`
 

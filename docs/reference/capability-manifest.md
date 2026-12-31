@@ -76,7 +76,7 @@ Steps run at a loop extension point as independent units. Ordering within a poin
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
 | `point` | string | Yes | One of the 13 valid loop extension point identifiers (see table below). |
-| `ref` | object | Yes | The dispatch target. Exactly one of `{ "skill": "<stem>" }`, `{ "agent": "<stem>" }`, or `{ "command": "<name>" }` (the three are mutually exclusive). A `skill`/`agent` stem must be declared in this capability's `skills`/`agents` array. |
+| `ref` | object | Yes | The dispatch target. Exactly one of `{ "skill": "<stem>" }`, `{ "agent": "<stem>" }`, or `{ "command": "<name>" }` (the three are mutually exclusive). A `skill`/`agent` stem must be declared in this capability's `skills`/`agents` array. A `command` must be lowercase words with one space between them, and the first word must be a `family` in this capability's `commands` array. A step with another command fails validation. An installed capability that has such a step is skipped with a warning. GSD does not enforce the gates of a capability that it skips at load. It prints a warning at each point where the capability has a gate, and the warning names `gsd capability remove <id>`. To correct this, declare the command in `commands`, or remove the step. |
 | `produces` | string[] | Yes | Artefact names this step produces. Must be present as an array (use `[]` when it produces none); an omitted `produces` fails validation. No two capability steps may produce the same artefact at the same point. |
 | `consumes` | string[] | Yes | Artefact names this step consumes. Must be present as an array (use `[]` when it consumes none); an omitted `consumes` fails validation. |
 | `onError` | `"skip"` \| `"halt"` | Yes | Behaviour on failure; must be present and one of `"skip"` or `"halt"` (an omitted `onError` fails validation). Steps are purely additive — they never halt or redirect the host workflow on their own; a blocking precondition is expressed as a `gate`. |
@@ -115,7 +115,7 @@ Gates check a condition at a loop extension point and optionally block progressi
 | Form | Shape | Blocking permitted | Notes |
 |---|---|---|---|
 | Query | `{ "query": "<gsd_run query>" }` | Yes | Deterministic first-party code. |
-| Predicate | `{ "predicate": { "kind": "artifact-exists" \| "config-equals" \| …, … } }` | Yes | Declarative; no code path. |
+| Predicate | `{ "predicate": { "kind": "command-exit-zero" \| "artifact-frontmatter-equals", … } }` | Yes | See [Gate predicates](gate-predicates.md). `command-exit-zero` runs a shell command, and the install needs consent for it. The install shows `point`, `when`, the command, `blocking`, `onError`, `timeout` in seconds, each other declared field and the default of each config key that the gate names. `artifact-frontmatter-equals` only reads a file. |
 | Agent verdict | `{ "agentVerdict": { "ref": …, "prompt": … } }` | No (forced advisory) | LLM evaluation; non-deterministic checks may not halt the loop. |
 
 ### `taskContentResolver`
@@ -132,6 +132,8 @@ See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full des
 for the authoring walkthrough.
 
 The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
+
+A resolver is an executable surface. The install shows the tracker prefix, the binary, the arguments, `timeoutMs`, each other declared field and the `activationKey` with its default. It needs consent. An update that changes the resolver needs consent again.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
@@ -360,6 +362,7 @@ The following invariants are enforced at **build time** by `scripts/gen-capabili
 - **`point` values are from the closed set.** Every `point` in `steps`, `contributions`, and `gates` must be one of the 13 identifiers above.
 - **`contribution.into` is a published agent role.** The `into` value must be an agent role declared by the host contract for that loop extension point. The published roles are **family-partitioned** (ADR-894 §3, Amendment 2026-09-14): every role belongs to exactly one of orchestration (`orchestrator`), planning (`researcher`, `planner`, `checker`) or execution (`executor`, `verifier`, `code-reviewer`), and each loop step publishes exactly one family. So `execute:*` publishes `executor`/`verifier`/`code-reviewer` and never `orchestrator`, and `discuss:*`/`verify:*`/`ship:*` publish `orchestrator` and never `executor`/`verifier`. The partition is enforced when the host contract is generated, so the role set a point publishes is stable rather than incidental. A `code-reviewer` contribution (#4790) is delivered to the built-in `gsd-code-reviewer` by `code-review.md` and by the `--auto` re-review in `code-review-fix.md` (#6915), exactly once per prompt, beside its `agent_skills.gsd-code-reviewer` guidance; it is read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). The role is admitted by the `execute` step as a whole, so a `code-reviewer` contribution declared at another execute point installs but is not delivered. The external review lanes form a fourth family, **review** (`reviewer`), published only by the `review` step's `review:pre` (#3997); `reviewer` has no gsd agent file (the lanes are declared data, ADR-2782), so the generator's agent-presence check names it in an explicit exemption set alongside `orchestrator` instead of skipping unknown roles.
 - **Config key exclusivity.** A federated config key must be owned by exactly one capability and absent from the central `config-schema`. Presence in both is a collision; a half-migrated key fails the build gate.
+- **Config name length.** A config name in a manifest has at most 256 characters. The rule applies to a key of `config`, to `activationKey`, and to each `when` and `pointFrom`. It applies to each name in the `configValues` of a contribution. It also applies to each reviewer field with a name that ends in `Key`.
 - **Artefact production uniqueness per point.** No two capability steps may `produces` the same artefact name at the same loop extension point.
 - **`engines.gsd` is a hard gate.** A capability whose `engines.gsd` range does not satisfy the installed GSD version is blocked at install and skipped (with a warning) at load time.
 - **Path confinement.** Declared module paths may not use parent-directory traversal (`../`); modules are `require()`'d only from the capability's own install root.

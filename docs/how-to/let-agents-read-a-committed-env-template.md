@@ -56,6 +56,8 @@ to retry with the absolute one.
 
 Bash also honors an exemption only when every command in the line is one of `cat`, `head`, `tail`, `grep`, `egrep`, `fgrep`, `rg`, `wc`, `diff`, `cmp`, `sort`, `uniq`, `cut`, `nl` or `od`, with no `$( )`, backtick or `<( )` body. Any other command in the line (`mv`, `ln`, `cp`, `git`, `awk`, `sed`, a shell or interpreter) withdraws the exemption for the whole line: `cat /abs/.env.production | grep KEY` is allowed, `mv a b && cat /abs/.env.production` is refused.
 
+`sort` keeps the exemption only with options that write nothing and start nothing. See [the security hooks reference](../reference/security-hooks.md).
+
 ## When the read is still refused
 
 | Situation | Why | What to do |

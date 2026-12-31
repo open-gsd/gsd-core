@@ -13,6 +13,7 @@
  */
 
 const { describe, test } = require('node:test');
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 const assert = require('node:assert/strict');
 const fc = require('fast-check');
 const fs = require('node:fs');
@@ -1012,4 +1013,102 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
       },
     );
   }
+});
+
+describe('#7971: request URL and host text of an openai-http lane', () => {
+  const { checkEgressHost } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+  const lane = (invokePath, probePath = '/v1/models') => ({
+    slug: 'acme',
+    transport: 'openai-http',
+    probe: { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: probePath, timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
+    invoke: { hostConfigKey: 'review.acme_host', defaultHost: 'http://localhost:11434', path: invokePath },
+  });
+  const resolve = (body) => resolveLanePlan({ lane: body, configGet: () => undefined, runDir: RUN, repoRoot: ROOT });
+
+  test('a request path that can change the host is a malformed lane', () => {
+    for (const bad of ['@h.test/v1', '.h.test/v1', ':81/v1', '//h.test/v1', '/\\h.test/v1', 'v1', '//', '/\\']) {
+      for (const body of [lane(bad), lane('/v1/chat/completions', bad)]) {
+        const r = resolve(body);
+        assert.equal(r.ok, false, bad);
+        assert.equal(r.reason, LANE_UNAVAILABLE.MALFORMED_LANE, bad);
+      }
+    }
+    assert.equal(resolve(lane('/api/chat')).plan.url, 'http://localhost:11434/api/chat');
+    assert.equal(resolve(lane('/', '/')).plan.url, 'http://localhost:11434/');
+  });
+
+  test('a request URL is built only for an http or https host', () => {
+    const { requestUrl } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+    assert.equal(requestUrl('http://h.test', '/'), 'http://h.test/');
+    assert.equal(requestUrl('https://h.test', '/v1'), 'https://h.test/v1');
+    assert.equal(requestUrl('HTTP://h.test', '/v1'), 'HTTP://h.test/v1');
+    for (const host of ['ftp://h.test', 'file://h.test', 'ws://h.test', 'h.test', 'localhost:11434']) {
+      assert.equal(requestUrl(host, '/v1'), null, host);
+    }
+  });
+
+  test('the capability validator and the resolver refuse the same request paths', () => {
+    const { validateReviewerBody } = require('../gsd-core/bin/lib/capability-validator.cjs');
+    const { isRequestPath } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+    const count = (path) => validateReviewerBody({ id: 'x', role: 'reviewer', reviewer: lane(path) }).length;
+    // The path is the only part that changes, so one error more is the refusal of the path.
+    const refused = (path) => count(path) > count('/a');
+    for (const path of ['/', '//', '/\\', 'a']) assert.equal(refused(path), !isRequestPath(path), path);
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom('/', '\\', '@', ':', '.', 'a', '\n', '\t'), { minLength: 1, maxLength: 4 }).map((c) => c.join('')),
+      (path) => refused(path) !== isRequestPath(path),
+    ));
+  });
+
+  test('text that is not a URL loses its user name and password', () => {
+    assert.equal(normalizeHost('user:secret@h.test:8080'), 'h.test:8080');
+    assert.equal(normalizeHost('http://user:secret@[bad/'), 'http://[bad');
+    assert.equal(normalizeHost('h.test:8080'), 'h.test:8080');
+  });
+
+  test('a record with the earlier stored form still matches', () => {
+    assert.equal(checkEgressHost('user:secret@h.test:8080', 'h.test:8080').allowed, true);
+    assert.equal(checkEgressHost('user:secret@h.test:8080', 'other.test:8080').consentedHost, 'h.test:8080');
+  });
+});
+
+describe('#7971: the request URL has the host of the plan', () => {
+  const lane = (invokePath, probe = { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path: '/v1/models' }) => ({
+    slug: 'acme',
+    transport: 'openai-http',
+    probe,
+    invoke: { hostConfigKey: 'review.acme_host', path: invokePath, modelDiscovery: 'first-from-models-endpoint' },
+  });
+  const resolve = (body, host) => resolveLanePlan({ lane: body, configGet: () => host, runDir: RUN, repoRoot: ROOT });
+  const refused = (r, label) => {
+    assert.equal(r.ok, false, label);
+    assert.equal(r.reason, LANE_UNAVAILABLE.MALFORMED_LANE, label);
+  };
+
+  test('a host that is only a scheme, or has no hostname, is a malformed lane', () => {
+    for (const host of ['https:', 'https://', 'http:', 'localhost:1', 'h.test']) {
+      refused(resolve(lane('/a.test/v1'), host), host);
+    }
+    assert.equal(resolve(lane('/a.test/v1'), 'https://h').plan.url, 'https://h/a.test/v1');
+    assert.equal(resolve(lane('/a.test/v1'), 'http://localhost:1').plan.modelsUrl, 'http://localhost:1/v1/models');
+  });
+
+  test('a probe path that is not a string is a malformed lane', () => {
+    for (const path of [undefined, null, 5, ['/v1']]) {
+      const probe = { kind: 'http-reachable', hostConfigKey: 'review.acme_host', path };
+      refused(resolve(lane('/v1', probe), 'https://h'), String(path));
+    }
+  });
+
+  test('for each accepted host and path, the URL has the host of the plan', () => {
+    const text = (pieces, maxLength) => fc.array(fc.constantFrom(...pieces), { maxLength }).map((c) => c.join(''));
+    const hosts = text(['https:', 'http:', '//', '/', 'h', '.test', ':', '1', '@', '?', '#', '\\', ' ', '[', ']', '%'], 6);
+    const paths = text(['/', '\\', '@', ':', '.', 'a', '?', '#'], 6).map((rest) => `/a${rest}`);
+    fc.assert(fc.property(hosts, paths, (host, path) => {
+      const r = resolve(lane(path), host);
+      if (!r.ok) return true;
+      const want = new URL(r.plan.host).host;
+      return want !== '' && new URL(r.plan.url).host === want && new URL(r.plan.modelsUrl).host === want;
+    }));
+  });
 });

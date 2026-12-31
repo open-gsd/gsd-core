@@ -15,6 +15,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// #7975: the cases here read the context files at os.tmpdir(), so it is private for the whole file.
+require('./helpers/private-tmpdir.cjs').usePrivateTmpdir();
+
 const {
   parseStateMd,
   formatGsdState,

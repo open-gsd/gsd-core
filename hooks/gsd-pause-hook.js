@@ -19,6 +19,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
 const shared = require('./lib/autopause-shared.js');
+const { findContextFile } = require('./lib/private-temp.js');
 
 const ON_CRASH = HOOK_ON_CRASH.ALLOW;
 
@@ -39,7 +40,9 @@ const sameSnapshot = (a, b) => a !== null && b !== null && a.size === b.size && 
 
 /** Context used from the statusline bridge file, or null when absent, unusable or stale. */
 function bridgeUsedPct(tmpdir, sessionId, nowMs) {
-  const body = shared.readSmallJson(path.join(tmpdir, `claude-ctx-${sessionId}.json`));
+  const file = findContextFile(sessionId, { tmpdir });
+  if (file === null) return null;
+  const body = shared.readSmallJson(file);
   if (body === null) return null;
   const { used_pct: used, timestamp } = body;
   if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return null;

@@ -179,6 +179,11 @@ export type LaneInvoke = SpawnInvoke | HttpInvoke;
 interface ReviewerLaneCommon {
   slug: string;
   /**
+   * #7971: the registry id that names the consent record of a capability's lane. `mergeReviewerLanes`
+   * sets it over any manifest value; a first-party lane has none.
+   */
+  capabilityId?: string;
+  /**
    * Every CLI flag that selects this lane. First entry is canonical.
    * ADR-2782 D1 shows a singular `flag`; see the module header's widening (3).
    */
@@ -749,7 +754,7 @@ export function mergeReviewerLanes(
   }
 
   const capabilities = (registry && registry.capabilities) || {};
-  for (const cap of Object.values(capabilities)) {
+  for (const [capabilityId, cap] of Object.entries(capabilities)) {
     if (cap === null || typeof cap !== 'object' || Array.isArray(cap)) continue;
     const body = (cap as { reviewer?: unknown }).reviewer;
     // C1/C2 (mirroring collectReviewerLaneSurfaces): a missing, null, or
@@ -777,7 +782,7 @@ export function mergeReviewerLanes(
     // validator's grammar check rejects surrounding whitespace before this is
     // reachable through a real install, so this is belt-and-braces parity with the
     // roster, not a live-input guard.)
-    const lane = { ...body, slug } as ReviewerLane;
+    const lane = { ...body, slug, capabilityId } as ReviewerLane;
     bySlug.set(slug, lane);
     ordered.push(lane);
   }

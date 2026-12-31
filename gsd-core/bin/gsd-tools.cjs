@@ -1903,6 +1903,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       return cur;
     };
 
+    // #7971: the host in the consent record of the lane's capability, for both run paths. The record
+    // has the capability id from the registry; a first-party lane has none and is not consent-gated.
+    const consentedHostOf = (lane) => {
+      if (!lane.capabilityId) return undefined;
+      try {
+        const consent = require('./lib/capability-consent.cjs');
+        const projectRoot = require('./lib/project-root.cjs').consentProjectRoot(cwd);
+        return consent.readConsentedReviewerHost({ projectRoot, id: lane.capabilityId });
+      } catch { return undefined; }
+    };
+
     // Shared by `invoke` and `dispatch-step` (#4209) — both need the SAME bounded
     // spawn/http/fs seam `runLane` requires (RunnerDeps). Factored out so the two
     // callers can never disagree about how a lane's binary is resolved or how its
@@ -2218,19 +2229,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
       const runnerDeps = buildLaneRunnerDeps();
       const invokeFn = async (lane, plan) => {
-        let consentedHost;
-        if (plan.transport === 'openai-http') {
-          try {
-            const consent = require('./lib/capability-consent.cjs');
-            const projectRoot = require('./lib/project-root.cjs').consentProjectRoot(cwd);
-            const capId = String(lane.slug).replace(/_/g, '-');
-            consentedHost = consent.readConsentedReviewerHost({ projectRoot, id: capId });
-          } catch { consentedHost = undefined; }
-        }
+        const consentedHost = consentedHostOf(lane);
         // DISP-04/05: every selected lane is invoked through this SAME `runner.runLane` seam
         // `invoke` uses, exactly once (the interpreter's own for-loop over `selection.selected`
         // never revisits a slug).
-        return runner.runLane(plan, runnerDeps, { consentedHost, explicitlyRequested: true, repoRoot });
+        return runner.runLane(plan, runnerDeps, { consentedHost, capabilityId: lane.capabilityId, explicitlyRequested: true, repoRoot });
       };
 
       // `resolveReviewerSelection` only selects an explicit flag present in `detected`
@@ -2471,19 +2474,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // consent record, or a record predating rule 1) means "nothing to compare" and ALLOWS — a
     // first-party lane ships inside the SHA-pinned distribution and is never consent-gated, so
     // denying on absence would break every existing local-model user.
-    let consentedHost;
-    if (entry.plan.transport === 'openai-http') {
-      try {
-        const consent = require('./lib/capability-consent.cjs');
-        const projectRoot = require('./lib/project-root.cjs').consentProjectRoot(cwd);
-        // The capability id is kebab; the lane slug may be snake (lm_studio / lm-studio).
-        const capId = String(entry.slug).replace(/_/g, '-');
-        consentedHost = consent.readConsentedReviewerHost({ projectRoot, id: capId });
-      } catch { consentedHost = undefined; }
-    }
+    const chosenLane = laneBySlug.get(entry.slug);
+    const consentedHost = consentedHostOf(chosenLane);
 
     const result = await runner.runLane(entry.plan, deps, {
       consentedHost,
+      capabilityId: chosenLane.capabilityId,
       explicitlyRequested: parsedFlags.explicit,
       repoRoot,
     });
@@ -6521,30 +6517,20 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // Optional workstream override for parallel milestone work.
   // Priority: --ws flag > GSD_WORKSTREAM env var > session/shared pointer > null.
   let workstreamContext = null;
-  try {
-    // #3579 root-cause fix: this bootstrap resolution only decides whether to
-    // populate GSD_WORKSTREAM env for downstream routing — it is a check, not
-    // the consuming read. Using the mutating getActiveWorkstream here
-    // self-healed (cleared) a present-but-unresolvable pointer BEFORE the
-    // dispatched command's own resolution/diagnostic ran, so a second read in
-    // the same process (e.g. a subcommand's own getActiveWorkstream call, or
-    // a fail-safe guard's diagnoseUnresolvedActiveWorkstream) observed
-    // already-cleared state — silently falling through to a fallback marker
-    // it should never have inherited (isolation violation), or losing the
-    // evidence a diagnostic needed to explain why nothing resolved. peek
-    // shares the identical resolution logic and only differs by never
-    // calling adapter.clear(); self-heal still happens, exactly once, at
-    // whichever call site actually consumes the workstream for real.
-    // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
-    workstreamContext = resolveActiveWorkstream(ctx, args, process.env, {
-      getStored: peekActiveWorkstream,
-    });
-    args = workstreamContext.args;
-    // Set env var so all modules (planningDir, planningPaths) auto-resolve workstream paths.
-    applyResolvedWorkstreamEnv(workstreamContext, process.env);
-  } catch (err) {
-    error(err.message || String(err));
-  }
+  const readWorkstream = (argv, getStored) => {
+    try {
+      // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
+      workstreamContext = resolveActiveWorkstream(ctx, argv, process.env, { getStored });
+      // Set env var so all modules (planningDir, planningPaths) auto-resolve workstream paths.
+      applyResolvedWorkstreamEnv(workstreamContext, process.env);
+    } catch (err) {
+      if (err instanceof ExitError) throw err; // a refused session pointer has its message on stderr
+      error(err.message || String(err));
+    }
+  };
+  // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
+  readWorkstream(args, () => null);
+  args = workstreamContext.args;
 
   // Every --raw is global and idempotent. The tail after `--` was split off above, so it is not read.
   let raw = false;
@@ -6652,6 +6638,15 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // The stored pointer (#7975: after the help and version checks, on the arguments that those checks see).
+  // #3579 root-cause fix: this bootstrap resolution only decides whether to populate GSD_WORKSTREAM env for
+  // downstream routing — it is a check, not the consuming read. Using the mutating getActiveWorkstream here
+  // self-healed (cleared) a present-but-unresolvable pointer BEFORE the dispatched command's own
+  // resolution/diagnostic ran, so a second read in the same process saw already-cleared state and fell
+  // through to a fallback marker it should never have inherited. peek shares the identical resolution logic
+  // and only differs by never calling adapter.clear().
+  if (workstreamContext.source === 'none' && command !== 'runtime-identity') readWorkstream([], peekActiveWorkstream);
 
   // #6088: no handler sees a flag its verb accepts and ignores. The tail after `--` is literal, so it comes later.
   args = withoutIgnoredFlags(args);

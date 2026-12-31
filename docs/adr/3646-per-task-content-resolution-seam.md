@@ -205,3 +205,9 @@ is honored by omission, not by an added branch.
   entry shape, most likely — concrete design left to the implementation phase).
 - Whether `gsd_run task resolve-content` needs a `--dry-run`/preview mode for `gsd-plan-checker`
   to validate resolver reachability before execution starts, rather than only at first task.
+
+## Amendment (2026-12-30): a task content resolver needs consent (#7971)
+
+A task content resolver is an executable surface. The install names its tracker prefix, binary,
+arguments, `timeoutMs` and each other declared field, and needs consent. An update that changes
+the resolver needs consent again.

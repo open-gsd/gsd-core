@@ -210,7 +210,7 @@ const RATCHET_BASELINE = {
                                    // floor(63.82)-1. Replaces the provisional floor of 50.
   'adr-parser':              72,
   'config-schema':           79,  // CI run 33012034388 (2026-08-25): measured 75.51%; floor(75.51)-1
-  'active-workstream-store': 86,  // CI run 33012034388 (2026-08-25): measured 87.42%; floor(87.42)-1
+  'active-workstream-store': 94,  // CI run 52846880938 (2026-12-30, #7975): measured 95.14%; floor(95.14)-1
   'core-utils':              80,  // CI job 109435636183 (PR #5114): measured 81.13%; floor(81.13)-1
   'planning-inspect':        72,  // #5118: 73.70% in CI run 36676296090; floor(73.70)-1
   'plan-document':           80,  // #5026: measured 81.16% (unit shard); floor(81.16)-1.

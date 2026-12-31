@@ -301,7 +301,7 @@ AskUserQuestion: "Archive completed quick tasks into this milestone too?" with o
 
 The answer goes into the archive command itself, because a variable set in an earlier shell is lost. Both archive fences below begin with an `ARCHIVE_QUICK_FLAG=""` line. If "Yes": write `ARCHIVE_QUICK_FLAG="--archive-quick"` on that line of the fence you run. If "Skip" (or it printed `QUICK_QUESTION=skip`): leave the line as it is.
 
-**Per-repository release mapping (opt-in, #3628).** Set `PER_REPO_TAGGING=true` only when `INIT_EARLY` has `repo_tagging` equal to `per_repo` AND a non-empty `sub_repos`; otherwise it is `false` and this paragraph changes nothing. Shell state does not persist between commands, so later steps recompute it from their own `init.complete-milestone` JSON (`INIT_REORG`). When `true`, read and execute `gsd-core/workflows/complete-milestone/steps/release-map.md` Part 1 now (collect, validate, one consolidated confirmation, create the tags, record the outcome in `release-map.json`), and append `--release-map "${TMPDIR:-/tmp}/gsd-release-map-v[X.Y]/release-map.json"` to EVERY `milestone complete` call below (including the `--no-archive-phases` form); when `false`, append nothing. A GSD milestone version may differ from every repository's release version.
+**Per-repository release mapping (opt-in, #3628).** Set `PER_REPO_TAGGING=true` only when `INIT_EARLY` has `repo_tagging` equal to `per_repo` AND a non-empty `sub_repos`. If not, it is `false` and this paragraph changes nothing. Shell state does not persist between commands, so later steps recompute it from their own `init.complete-milestone` JSON (`INIT_REORG`). When `true`, read and execute `gsd-core/workflows/complete-milestone/steps/release-map.md` Part 1 now (collect, validate, one consolidated confirmation, create the tags, record the outcome in `release-map.json`). Then append `--release-map '[project_root]/.planning/tmp/gsd-release-map-v[X.Y]/release-map.json'` (each `'` of the path written `'\''`) to EVERY `milestone complete` call below (including the `--no-archive-phases` form). When `false`, append nothing. A GSD milestone version may differ from every repository's release version.
 
 **Delegate archival to `gsd_run query milestone.complete`:**
 
@@ -603,7 +603,7 @@ git commit -m "chore: remove REQUIREMENTS.md for v[X.Y] milestone"
 
 Confirm: "Committed: chore: remove REQUIREMENTS.md for v[X.Y] milestone"
 
-When `PER_REPO_TAGGING` was `true`, remove the scratch directory: `rm -rf "${TMPDIR:-/tmp}/gsd-release-map-v[X.Y]"` (the archived copy lives in `.planning/milestones/`).
+When `PER_REPO_TAGGING` was `true`, remove the scratch directory: `rm -rf '[project_root]/.planning/tmp/gsd-release-map-v[X.Y]'` (the archived copy lives in `.planning/milestones/`). Write each `'` of the path as `'\''`.
 
 Remove the accomplishments scratch file: `rm -f "[ACCOMPLISHMENTS_FILE]" && rmdir "$(dirname "[ACCOMPLISHMENTS_FILE]")"` (the curated list lives in MILESTONES.md).
 
