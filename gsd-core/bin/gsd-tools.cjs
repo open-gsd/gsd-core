@@ -1083,10 +1083,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeCheck({ args, cwd, raw, error, ctx, workstreamContext }) {
-    routeCheckCommand({
-      args, raw, ctx, runValues: workstreamContext?.run?.record.values,
-      dispatchGate: () => routeDispatchGate({ args, cwd, raw, ctx }),
-    });
+    if (args[1] === 'dispatch-gate') {
+      require('./lib/check-command-router.cjs').refuseQuickFlags(args[1], args);
+      routeDispatchGate({ args, cwd, raw, ctx });
+      return;
+    }
+    routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values });
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {
