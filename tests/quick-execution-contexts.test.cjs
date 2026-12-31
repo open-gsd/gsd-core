@@ -329,7 +329,7 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
 
   test('the render: a TASK.json that cannot be examined is reported with its code, not as a task with no file', (t) => {
     const real = fs.realpathSync(taskDir);
-    failOn(t, 'statSync', path.join(real, `${QUICK_ID}-TASK.json`), 'EACCES');
+    failOn(t, 'lstatSync', path.join(real, `${QUICK_ID}-TASK.json`), 'EACCES');
     const { reason, code } = refusal(RENDER);
     assert.deepEqual({ reason, code }, { reason: 'quick_task_unreadable', code: 'EACCES' });
   });
@@ -985,10 +985,17 @@ describe('#7888 the two quick hook verbs take the quick task from the run (ADR-6
     ['a link to nothing', (file) => fs.symlinkSync(`${file}.missing`, file)],
   ]) {
     const skip = kind !== 'a directory' && process.platform === 'win32' && 'file links need a privilege on Windows';
-    test(`${kind} at the task file path is refused under --run`, { skip }, (t) => {
+    test(`${kind} at the task file path is refused by the verb and by both renders, with and without --run`, { skip }, (t) => {
       const quick = inRun(t, 'demo task');
       make(quick.taskFile);
-      assert.equal(quick.reason(['quick-tasks-task-json']), 'quick_task_file_exists');
+      const byFlags = ['--quick', quick.init.quick_id, '--quick-modes', 'none'];
+      assert.equal(quick.reason(['quick-tasks-task-json']), 'quick_task_unreadable');
+      assert.equal(refusal(['quick-tasks-task-json', '--quick-id', quick.init.quick_id, '--quick-modes', 'none', '--raw'], { cwd: quick.project.root, stdin: 'demo task' }).reason, 'quick_task_unreadable');
+      for (const point of ['plan:pre', 'execute:post']) {
+        const render = ['loop', 'render-hooks', point, '--context', 'quick'];
+        assert.equal(quick.reason(render), 'quick_task_unreadable', `${point} --run`);
+        assert.equal(refusal([...render, ...byFlags, '--raw'], { cwd: quick.project.root }).reason, 'quick_task_unreadable', point);
+      }
       assert.equal(fs.existsSync(`${quick.taskFile}.missing`), false);
       if (kind === 'a link to a file') assert.equal(fs.readFileSync(`${quick.taskFile}.target`, 'utf8'), 'kept');
     });
