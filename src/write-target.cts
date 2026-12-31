@@ -51,6 +51,11 @@ export interface WriteTargetSpec {
   readonly tilde?: boolean;
   /** The place that the handler takes when no flag names one. It is checked as a named one is. */
   readonly fallback?: string;
+  /**
+   * With the global `--run` the handler makes this place itself, in the temporary folder, so it does not take the
+   * fallback (#7878). A place that the call names is checked as without `--run`.
+   */
+  readonly madeByRun?: boolean;
 }
 
 export type RefusalReason =

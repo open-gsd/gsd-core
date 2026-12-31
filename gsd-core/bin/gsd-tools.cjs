@@ -6277,12 +6277,14 @@ function callThrough(launcher, verb, args) {
  * answer. It comes from here only when the call also names a place that `gsd_run` refuses, because
  * the handler must not run then.
  */
-function guardWrites(launcher, args, roots) {
+function guardWrites(launcher, args, roots, ofRun) {
   const writeTarget = loadLib('./lib/write-target.cjs');
   const verb = launcherVerb(args[0], args[1]);
   writeTarget.setWriteGuard(launcher === 'gsd_run' ? { execCall: callThrough('gsd_exec', verb, args), roots } : null);
-  const targets = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].writeTargets : undefined;
-  if (launcher !== 'gsd_run' || targets === undefined) return;
+  const declared = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].writeTargets : undefined;
+  if (launcher !== 'gsd_run' || declared === undefined) return;
+  // #7878: the place that a verb of a run makes itself has no fallback; a named place keeps its check.
+  const targets = ofRun ? declared.map((spec) => (spec.madeByRun ? { ...spec, fallback: undefined } : spec)) : declared;
   const parsed = loadLib('./lib/command-arg-projection.cjs').parseNamedArgs(args, specFor(verb));
   if (parsed.ok) writeTarget.checkWriteTargets(targets, args, process.cwd());
   else if (!writeTarget.writeTargetsAllowed(targets, args, process.cwd())) {
@@ -6796,7 +6798,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
     cwd = ctx.projectRoot;
   }
 
-  guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir, worktree: ctx.worktreeRoot });
+  guardWrites(launcher, args, { project: ctx.projectRoot, cwd, invoking: invokingDir, worktree: ctx.worktreeRoot }, loadedRun !== null);
   noteMissingVerb(missingVerbOf(args));
 
   // When --pick is active, capture stdout and extract the requested field.

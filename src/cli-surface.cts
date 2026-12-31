@@ -1487,8 +1487,8 @@ const WRITE_TARGETS: Record<string, WriteTargetSpec[]> = {
   'intel.patch-meta': [wordTarget('scratch', 'cwd', 2)],
   'prompt-budget': [flagTarget('scratch', 'process', 'output-metadata'), flagTarget('scratch', 'process', 'output-prompt')],
   'restore-custom-files': [flagTarget('config-dir', 'process', 'config-dir')],
-  // Without `--run-dir` the handler takes the current folder.
-  'review-lane.dispatch-step': [{ ...flagTarget('scratch', 'process', 'run-dir'), fallback: '.' }],
+  // Without `--run-dir` the handler takes the current folder. `dispatch-step --run` makes its own folder.
+  'review-lane.dispatch-step': [{ ...flagTarget('scratch', 'process', 'run-dir'), fallback: '.', madeByRun: true }],
   'review-lane.invoke': [{ ...flagTarget('scratch', 'process', 'run-dir'), fallback: '.' }],
   'worktree.create': [flagTarget('worktree', 'worktree', 'path'), flagTarget('scratch', 'project', 'manifest')],
   'worktree.record-agent': [flagTarget('scratch', 'project', 'manifest')],

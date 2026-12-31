@@ -32,8 +32,8 @@ import * as history from './review-history.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 CJS interop import, as in the sibling modules
 import planScan = require('./plan-scan.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 phase-id.cjs is an export= CommonJS module
-import phaseId = require('./phase-id.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 phase-locator.cjs is an export= CommonJS module
+import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 const { scanPhasePlans } = planScan;
@@ -188,13 +188,9 @@ function codeReviewRecord(ctx: ProjectContext, id: string, verb: string) {
 /** The folder of the phase when it is a link. The lookup of a phase does not follow one, so it says "not found". */
 function linkedPhaseFolder(ctx: ProjectContext, phase: string): string | undefined {
   const phases = path.join(planningWorkspace.planningDir(ctx), 'phases');
-  const wanted = phaseId.normalizePhaseName(phase);
-  try {
-    const entry = fs.readdirSync(phases, { withFileTypes: true }).find((e) => e.isSymbolicLink() && phaseId.phaseTokenMatches(e.name, wanted));
-    return entry && path.join(phases, entry.name);
-  } catch {
-    return undefined;
-  }
+  const links = (entries: fs.Dirent[]): string[] => entries.filter((e) => e.isSymbolicLink()).map((e) => e.name);
+  const [name] = phaseLocator.lookupPhaseInDir(phases, phaseLocator.resolvePhaseDirectoryLookup(ctx, phase), { candidates: links }).matches;
+  return name === undefined ? undefined : path.join(phases, name);
 }
 
 function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
@@ -209,7 +205,7 @@ function runOf(ctx: ProjectContext, id: string, verb: string): RunRef {
   const found = linked ?? listed;
   if (found === '') error(`Phase ${phase} not found. Run ${command('progress')} to see available phases.`, ERROR_REASON.INVALID_ARGUMENT);
   const dir = toPosix(path.resolve(ctx.projectRoot, found));
-  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_padded'))) : phaseId.normalizePhaseName(phase);
+  const padded = linked === undefined ? String(must(runContext.runValue(ctx, id, 'phase_padded'))) : phaseLocator.resolvePhaseDirectoryLookup(ctx, phase).normalized;
   return {
     ctx,
     id,
@@ -968,14 +964,16 @@ function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null,
         try { if (last !== null) platformWriteSync(run.artifact(`REVIEW.iter${next.iteration}`), last); } catch { /* no backup */ }
         lines.push(`  --auto: Starting iteration ${next.iteration}/${PASSES}`, `Re-reviewing phase ${run.phase} at ${reviewDepthOf(readText(review))} depth...`);
       } else if (next.action === 'fix') {
-        const carried = writeCarried(run);
         const copy = run.artifact(`REVIEW-FIX.iter${next.iteration}`);
+        const cannotMove = 'cannot move REVIEW-FIX.md aside. Stopping.';
+        // Before the history is read: that read also fails on a folder, and does not name the step.
+        if (isDirectory(copy)) stopFix(run, cannotMove);
+        const carried = writeCarried(run);
         // #7304: move the report, so a missing one after the fixer means this pass wrote none.
         try {
-          if (isDirectory(copy)) throw new Error('a folder has that name');
           if (reportText !== null) retryRenameSync(report, copy);
         } catch {
-          stopFix(run, 'cannot move REVIEW-FIX.md aside. Stopping.');
+          stopFix(run, cannotMove);
         }
         lines.push(`Issues remain. Applying fixes for iteration ${next.iteration}...`, `carried_findings_path: ${carried}`);
       } else if (before.waiting === 'review') {
@@ -985,6 +983,7 @@ function cmdReviewFixLoop(ctx: ProjectContext, id: string, after: string | null,
           : `⚠ ${earlier}. Re-run ${followUp(run, fixFlags(run))}.`);
       } else if (reportText === null) {
         lines.push(`Warning: Iteration ${next.iteration} fixer failed to produce fix report. Stopping auto-loop.`);
+        if (next.iteration >= PASSES) lines.push(`⚠ Reached maximum iterations (${PASSES}).`);
       } else if (inScope === 0) {
         lines.push(before.waiting === null
           ? `No findings in fix scope (${fixScope(run)}) — skipping the re-review loop. Out-of-scope findings remain in ${review}.`
