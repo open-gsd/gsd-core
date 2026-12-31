@@ -239,40 +239,29 @@ First build the executor prompt. It is the **same prompt text the harness path's
 
 #3637: the process-spawned child has NO host subagent machinery — nothing loads the `gsd-executor` agent definition or the execute-plan workflow unless THIS prompt carries them. A short objective-only prompt forces the child to reconstruct its role from the repository (skill discovery, inference) and leaves it unaware of the gitignored-planning skip semantics, which is how executors ended up force-staging gitignored `SUMMARY.md` files to satisfy an unconditional commit criterion. Build-time embeds below are therefore MANDATORY, and the empty-prompt and placeholder checks after the read fail closed: if any embed source cannot be read, do NOT spawn a generic process and hope — halt the wave (the fail-closed check after `dispatch-isolation` handles the worktree teardown).
 
-Create the prompt file for THIS plan; the block prints its path as `PROMPT_FILE=<path>`:
+The prompt text below is written to the prompt file with your file-writing tool, never through the shell, so every
+substituted or inlined text (the `${AGENT_SKILLS}` value, the role definition, the execute-plan, summary and
+checkpoints files) reaches the prompt unchanged whatever quote characters it holds. Never escape or strip the
+apostrophes of a persona (#5531).
+
+Do these build-time embeds before the spawn, in this order:
+
+1. Inline each file listed in `<execution_context>` verbatim, in order. An unreadable source file is a halt condition
+   (#3637), never a skip: a child without these texts is not a gsd-executor.
+2. Substitute this plan's `{plan_number}`, `{phase_number}`, `{phase_name}`, `{phase_dir}`, `{plan_file}`, `{plan_id}`,
+   `{plan_padded}`, `{project_rel}` and `{GSD_WS}` (the same values that the harness path puts into its `Agent()`
+   prompt). `{project_rel}` is the repo-relative path `${project_path#"${project_root}"/}` of the scope (flat root,
+   `GSD_PROJECT` or workstream) with `init.resume --pick project_path`, so `${PROJECT_ROOT}/` never doubles an absolute
+   path. `{plan_id}` is the `id` of this plan in the `phase-plan-index` JSON: the guard hooks compare it verbatim with
+   the record of the per-plan gate.
+3. Inline the role definition of gsd-executor: read `agents/gsd-executor.md` (resolved against the install root as the
+   harness runtime resolves subagent types) and inline it verbatim at the provenance marker below. The agent-skills
+   query alone is not sufficient: its block is the skills include list when the project configures skills for the
+   executor. The child has no host subagent machinery, so the role definition must ride the prompt (#3637).
+
+Resolve TDD-applicability for this plan; the block prints `TDD_APPLICABLE`:
 
 ```bash
-# Compose the executor prompt for THIS plan (#5531). The prompt text below the
-# block is written to PROMPT_FILE with your file-writing tool, never through
-# the shell, so every substituted or inlined text (the ${AGENT_SKILLS} value,
-# the role definition, the execute-plan/summary/checkpoints files) reaches the
-# prompt unchanged whatever quote characters it holds — apostrophes in a
-# persona must NEVER be escaped or stripped.
-#
-# ORCHESTRATOR BUILD-TIME EMBEDS (do these BEFORE the spawn, in order):
-#   1. Inline each file listed in <execution_context> verbatim, in order.
-#      An unreadable source file is a halt condition (#3637 fail-closed),
-#      never a skip — a child without these texts is not a gsd-executor.
-#   2. Substitute this plan's {plan_number}, {phase_number}, {phase_name},
-#      {phase_dir}, {plan_file}, {plan_id}, {plan_padded}, {project_rel},
-#      {GSD_WS} placeholders (same values the harness path substitutes into its
-#      Agent() prompt). {project_rel} is the scope-resolved (flat root, GSD_PROJECT,
-#      or workstream) repo-relative path `${project_path#"${project_root}"/}` with
-#      `init.resume --pick project_path`, so `${PROJECT_ROOT}/` never doubles an absolute path. {plan_id} is this
-#      plan's `id` field from the phase-plan-index JSON — the guard hooks
-#      compare it verbatim against the sentinel the per-plan gate wrote, so a
-#      paraphrase or omission costs the dispatch its recorded isolation
-#      decision.
-#   3. Inline the gsd-executor ROLE DEFINITION: read `agents/gsd-executor.md`
-#      (resolved against the install root the same way the harness runtime
-#      resolves subagent types) and inline it verbatim at the provenance
-#      marker below. The agent-skills query alone is NOT sufficient — its
-#      block is the skills include list whenever the project configures
-#      agent_skills for gsd-executor, and only an UNCONFIGURED non-Claude
-#      project gets the full agent file via the #2454 fallback. The child has
-#      no host subagent machinery, so the role definition must ride the prompt
-#      (#3637 acceptance: resolved agent instructions as launch-level
-#      instructions + provenance of which role definition was used).
 # Resolve TDD-applicability for THIS plan (#4266/#4272) — fail closed on
 # command failure or an answer other than true/false, like ISOLATION above: an absent
 # verdict must never silently resolve to "not TDD" (ADR-3473 §8.4), since
@@ -291,29 +280,20 @@ if [ $_TDD_APPLICABLE_RC -ne 0 ] || { [ "$_TDD_APPLICABLE_RAW" != "true" ] && [ 
   exit 1
 fi
 TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"
-
-# The prompt file lives under ORCH_ROOT/.claude, inside every host's writable
-# root (the worktrees live there too). Its name is keyed by plan so the
-# read-and-check block finds it by name pattern; leftover files of this plan are removed first.
-# The name carries this wave's manifest name, so two orchestrators in one checkout never touch
-# each other's file for the same phase and plan numbers. A prompt file a crashed wave left
-# behind is swept once it is a day old.
-# The halts that #5531 adds exit with codes of the exit-code registry (docs/reference/exit-codes.md),
-# chosen by meaning: every one is 69 UNAVAILABLE (a prerequisite is absent or the input is
-# unreadable): the directory, the file or a leftover cannot be created or removed, the read-and-check
-# block finds no prompt file or more than one, or the file holds a NUL byte or cannot be read.
-# The guards that were already here keep exit 1.
-_PROMPT_PREFIX='gsd-executor-prompt'
-_PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
-mkdir -p "${ORCH_ROOT}/.claude" || { echo "FATAL: could not create ${ORCH_ROOT}/.claude for the executor prompt file of plan {plan_number}. Halting." >&2; exit 69; }
-node -e 'const fs=require("fs");const[d,p]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(!n.startsWith(p))continue;try{if(Date.now()-fs.lstatSync(d+"/"+n).mtimeMs>86400000)fs.rmSync(d+"/"+n,{recursive:true,force:true})}catch{}}' -- "${ORCH_ROOT}/.claude" "${_PROMPT_PREFIX}-" 2>/dev/null || :
-node -e 'const fs=require("fs");const[d,s]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(n.startsWith(s)&&n.length===s.length+6&&fs.lstatSync(d+"/"+n).isFile())fs.rmSync(d+"/"+n,{force:true})}' -- "${ORCH_ROOT}/.claude" "${_PROMPT_STEM}-" || { echo "FATAL: could not remove a leftover executor prompt file of plan {plan_number} under ${ORCH_ROOT}/.claude. Halting." >&2; exit 69; }
-PROMPT_FILE=$(mktemp "${ORCH_ROOT}/.claude/${_PROMPT_STEM}-XXXXXX") || { echo "FATAL: could not create executor prompt file for plan {plan_number} (is ${ORCH_ROOT}/.claude writable?). Halting." >&2; exit 69; } # XXXXXX path-final on BSD/macOS (#1520)
-echo "PROMPT_FILE=$PROMPT_FILE"
 echo "TDD_APPLICABLE=$TDD_APPLICABLE"
 ```
 
-Write the template below to the `PROMPT_FILE` path block 1 printed, with your file-writing tool and never through the shell, every build-time embed and placeholder substituted. Resolve the conditional embed line of the template from the verdict line block 1 printed after `PROMPT_FILE=`: replace the whole line, its trailing `#` comment included, with `- tdd.md` when the verdict is `true` and with nothing otherwise, and never guess it. `mktemp` created that file empty, so a file tool that refuses to overwrite a file it has not read must read it first:
+Create the prompt file of this plan:
+
+```bash
+gsd_run check executor-prompt --create --run {run} --plan {plan_id} --pick prompt_file
+```
+
+The printed path is `PROMPT_FILE`. The verb makes the empty file under `.claude` of the checkout, inside the writable
+root of every host. It removes a leftover file of this plan and prompt files that are older than one day. A failed
+call halts the wave.
+
+Write the template below to the `PROMPT_FILE` path, with your file-writing tool and never through the shell, every build-time embed and placeholder substituted. Resolve the conditional embed line of the template from the `TDD_APPLICABLE` line: replace the whole line, its trailing `#` comment included, with `- tdd.md` when the verdict is `true` and with nothing otherwise, and never guess it. `mktemp` created that file empty, so a file tool that refuses to overwrite a file it has not read must read it first:
 
 ```text
 <objective>
@@ -387,85 +367,23 @@ ${AGENT_SKILLS}
 Then read it back and check it:
 
 ```bash
-# This block runs as its own command: it finds the file block 1 created by the
-# same plan-keyed name pattern, so no path text is spliced into shell source.
-# node matches the name, so an unmatched pattern is not a shell glob error under
-# bash or zsh. No match, or more than one, halts. The exit codes of these halts
-# are listed in block 1.
-_PROMPT_PREFIX='gsd-executor-prompt'
-_PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
-# The names are the stem, `-` and six characters. Modes: `count` prints one `x` per regular file, `name` prints the
-# regular file's name, `all` removes every match.
-_PROMPT_JS='const fs=require("fs");const[mode,d,s]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(!n.startsWith(s+"-")||n.length!==s.length+7)continue;if(mode==="all")fs.rmSync(d+"/"+n,{recursive:true,force:true});else if(fs.lstatSync(d+"/"+n).isFile())process.stdout.write(mode==="count"?"x":n)}'
-# Count the matches, not the lines of the output, so a newline in a path cannot read as two files.
-_PROMPT_HITS=$(node -e "$_PROMPT_JS" -- count "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :)
-if [ "${#_PROMPT_HITS}" -ne 1 ]; then
-  node -e "$_PROMPT_JS" -- all "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :
-  echo "FATAL: found no executor prompt file, or more than one, for plan {plan_number}. Halting." >&2
-  exit 69
-fi
-_PROMPT_NAME=$(node -e "$_PROMPT_JS" -- name "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :)
-# An empty name would leave PROMPT_FILE naming the directory itself.
-[ -n "$_PROMPT_NAME" ] || { echo "FATAL: executor prompt file for plan {plan_number} is gone. Halting." >&2; exit 69; }
-PROMPT_FILE="${ORCH_ROOT}/.claude/${_PROMPT_NAME}"
-# Count bytes in the C locale: BSD tr stops at the first byte that is not valid in the user's locale.
-_PROMPT_BYTES=$(LC_ALL=C wc -c 2>/dev/null < "$PROMPT_FILE" || :)
-_PROMPT_NONNUL=$(LC_ALL=C tr -d '\000' 2>/dev/null < "$PROMPT_FILE" | LC_ALL=C wc -c || :)
-if [ -z "$_PROMPT_BYTES" ] || [ -z "$_PROMPT_NONNUL" ]; then
-  rm -f -- "$PROMPT_FILE" || :
-  echo "FATAL: could not count the bytes of the executor prompt file for plan {plan_number}. Halting." >&2
-  exit 69
-fi
-if [ "$_PROMPT_BYTES" -ne "$_PROMPT_NONNUL" ]; then
-  rm -f -- "$PROMPT_FILE" || :
-  echo "FATAL: executor prompt file for plan {plan_number} holds a NUL byte, which a shell variable cannot carry. Halting." >&2
-  exit 69
-fi
-if EXECUTOR_PROMPT=$(cat -- "$PROMPT_FILE" 2>/dev/null && printf x); then _PROMPT_RC=0; else _PROMPT_RC=$?; fi
+EXECUTOR_PROMPT=$(gsd_run check executor-prompt --run {run} --plan {plan_id} --pick prompt && printf x) || exit
 EXECUTOR_PROMPT=${EXECUTOR_PROMPT%x}
-rm -f -- "$PROMPT_FILE" || { echo "FATAL: could not remove the executor prompt file for plan {plan_number}. Halting." >&2; exit 69; }
-[ "$_PROMPT_RC" -eq 0 ] || { echo "FATAL: executor prompt file for plan {plan_number} is missing or unreadable. Halting." >&2; exit 69; }
-[ -n "$EXECUTOR_PROMPT" ] || { echo "FATAL: executor prompt is empty for plan {plan_number}." >&2; exit 1; }
-# #3637 fail-closed verification. Two classes of check:
-#   (a) template completeness — the prompt must carry the required-reading
-#       contract and the skip semantics at all (catches wholesale truncation
-#       back to the objective-only prompt);
-#   (b) embed PERFORMANCE — the compose-time placeholders must actually be
-#       gone. A raw, un-embedded template still contains its own
-#       instructions-about-instructions (the provenance parenthetical and the
-#       un-substituted persona marker); those strings surviving to spawn time
-#       mean the embeds were skipped and the child would hold instructions
-#       about files it never received — the milder recurrence of #3637.
-# These run BEFORE worktree creation, so a gate exit leaves nothing to tear
-# down; the post-dispatch-isolation fail-closed check governs the worktree
-# itself once one exists.
-grep -q '<required_reading>' <<<"$EXECUTOR_PROMPT" || {
-  echo "FATAL: executor prompt for plan {plan_number} is missing the required-reading contract — the template is truncated. Halting rather than spawning a generic process." >&2
-  exit 1
-}
-grep -q 'skipped_gitignored' <<<"$EXECUTOR_PROMPT" || {
-  echo "FATAL: executor prompt for plan {plan_number} is missing the gitignored-planning skip semantics — executors without them force-stage planning artifacts (#3637). Halting." >&2
-  exit 1
-}
-grep -q 'Inline the actual contents' <<<"$EXECUTOR_PROMPT" && {
-  echo "FATAL: executor prompt for plan {plan_number} still contains its compose-time placeholder — the build-time embeds were not performed. Halting rather than dispatching instructions-about-instructions (#3637)." >&2
-  exit 1
-}
-grep -q '\${AGENT_SKILLS}' <<<"$EXECUTOR_PROMPT" && {
-  echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${AGENT_SKILLS} marker — the role definition was not spliced in (#3637). Halting." >&2
-  exit 1
-}
-if grep -q '\${TDD_APPLICABLE' <<<"$EXECUTOR_PROMPT"; then
-  echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${TDD_APPLICABLE marker — the TDD-applicability decision was not resolved into the prompt (#4266). Halting." >&2
-  exit 1
-fi
+[ -n "$EXECUTOR_PROMPT" ] || { echo "FATAL: the executor prompt file of plan {plan_id} is missing, doubled, empty or not complete. Halting." >&2; exit 69; }
 ```
 
-The prompt reaches the shell only as file contents read by `cat`, so apostrophes, `$(...)`, backticks and quotes in the template or in any spliced embed are never parsed or run; do not escape them. The read-back appends a sentinel `x` inside the command substitution and strips it, which keeps the trailing newlines `$(...)` would drop, so a CRLF, a BOM or trailing newlines the file tool writes reach the executor as written. A prompt file that holds a NUL byte halts instead, because a shell variable cannot carry one.
+The verb reads the one prompt file of this plan, checks it, removes it and prints the text. It gives no text, and the
+block halts, when there is no file or more than one, when the file holds a NUL byte or is empty, when the
+required-reading contract or the skip semantics are missing (#3637), or when a placeholder of the template is left.
+These checks run before the worktree is made, so a halt leaves nothing to remove.
 
-Run the blocks in one shell, each as its own command: `$ORCH_ROOT`, `$EXPECTED_BASE` and `$WAVE_WORKTREE_MANIFEST` stay set, and `$EXECUTOR_PROMPT` from the read-and-check block reaches the spawn block. No path text is handed from block 1 to the read-and-check block: it finds the file by the same plan-keyed name pattern block 1 created it with.
+The prompt reaches the shell only as the value of this assignment, so apostrophes, `$(...)`, backticks and quotes in
+the template or in an inlined file are never parsed or run; do not escape them. The sentinel `x` keeps the trailing
+newlines that `$(...)` would drop.
 
-The read-and-check block halts, after removing every match, when the name pattern matches no file or more than one. It reads the file without letting an unreadable file stop it before the FATAL message, and removes the file on every halt, the NUL halt included. On any other halt before the read-and-check block (an unreadable embed source, a failed write of `PROMPT_FILE`, a wave halt), run `rm -rf --` on the path block 1 printed before halting.
+Run the blocks in one shell, each as its own command: `$ORCH_ROOT`, `$EXPECTED_BASE` and `$WAVE_WORKTREE_MANIFEST`
+stay set, and `$EXECUTOR_PROMPT` reaches the spawn block. When you halt before the read block (an unreadable embed
+source, a failed write of `PROMPT_FILE`, a wave halt), run `rm -rf --` on the printed path first.
 
 Then create the worktree and resolve the spawn:
 
