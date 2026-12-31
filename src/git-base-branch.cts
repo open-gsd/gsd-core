@@ -723,10 +723,11 @@ function isRegularFile(file: string): boolean {
 }
 
 /**
- * True for an existing file that git cannot take into the index of `cwd`: it is ignored, or a link leads to it (a
- * folder of its path is a link, or the project's planning folder is outside the checkout).
+ * True for an existing file that git cannot take into the index of `cwd`: a link leads to it (a folder of its path is
+ * a link, or the project's planning folder is outside the checkout), or it is ignored. No ignore rule counts for a
+ * tracked file; a link does, also when git still tracks the name.
  */
-function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string): boolean {
+function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string, tracked: boolean): boolean {
   const full = path.resolve(cwd, file);
   if (!fs.existsSync(full)) return false;
   const real = fs.realpathSync.native(full);
@@ -741,12 +742,12 @@ function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string): boolean 
     }
   }
   // check-ignore takes no literal magic, and reads a leading colon as magic.
-  return stepGit(cwd, ['check-ignore', '-q', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;
+  return !tracked && stepGit(cwd, ['check-ignore', '-q', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;
 }
 
 /**
  * The commit of a plan and its companion files before a dispatch (#4996, #5209). Only those paths are committed; one
- * that does not exist, or that is untracked and git cannot add, is left out. `plan_in_commit` is true when HEAD holds the plan as it is
+ * that does not exist, or that git cannot add, is left out. `plan_in_commit` is true when HEAD holds the plan as it is
  * now, so a new worktree holds it too. `plan_parent` is the parent of the last commit that touched the plan ('' for a
  * root commit, when `commit_docs` is false, and for a plan that git cannot add).
  */
@@ -772,10 +773,12 @@ export function commitPlanFiles(
   if (!options.commitDocs) return leftOut(false);
 
   // Only an untracked file needs `git add`, which refuses an ignored one. A tracked one is committed by its path.
-  const wanted = [plan, ...also].filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file));
-  const untracked = wanted.filter((file) => !isTracked(file));
-  const added = untracked.filter((file) => !cannotBeAdded(ctx, cwd, file));
-  const paths = wanted.filter((file) => !untracked.includes(file) || added.includes(file)).map(literalPathspec);
+  const wanted = [plan, ...also]
+    .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file))
+    .map((file) => ({ file, tracked: isTracked(file) }))
+    .filter(({ file, tracked }) => !cannotBeAdded(ctx, cwd, file, tracked));
+  const added = wanted.filter(({ tracked }) => !tracked).map(({ file }) => file);
+  const paths = wanted.map(({ file }) => literalPathspec(file));
   let committed = false;
   if (paths.length > 0) {
     if (added.length > 0) {
@@ -792,7 +795,7 @@ export function commitPlanFiles(
       committed = true;
     }
   }
-  if (!inCommit() && !isTracked(plan) && cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
+  if (!inCommit() && cannotBeAdded(ctx, cwd, plan, isTracked(plan))) return leftOut(committed);
   const touched = stepGit(cwd, ['log', '--no-show-signature', '-1', '--format=%H', '--', literalPathspec(plan)]);
   if (touched.exitCode !== 0 || touched.stdout.trim() === '') {
     return failed('plan_commit_failed', `no commit holds the plan ${printableArg(plan)}`, touched.stderr);

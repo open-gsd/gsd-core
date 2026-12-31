@@ -2294,7 +2294,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `git commit-changes <message>` | Commits all changes. `.planning/` stays out when `commit_docs` is false. |
 | `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out an untracked file that git cannot add (an ignored file, or a file behind a link). A tracked file that changed is committed. Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
 
-A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found` or `usage`. Without `--run`, `resume`, `update` and `complete`
+A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found`, `lock_unavailable` or `usage`. Without `--run`, `resume`, `update` and `complete`
 report a missing batch as `usage`.
 
 **Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
