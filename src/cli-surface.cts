@@ -1038,6 +1038,16 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'check.verify-context-drift': gateVerb(RUN),
   'check.verify-failure-directions': gateVerb(RUN),
   'check.verify-schema-drift': gateVerb(RUN),
+  // #7879: the gates and probes of an execute-phase run. `--run` is a global flag; none takes a word.
+  'check.executor-prompt': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'], booleanFlags: ['create'] }),
+  'check.hook-gate': noWord({ ...EXEC, valueFlags: ['point', 'cap'], requiredFlags: ['point', 'cap'] }),
+  'check.orchestrator-root': noWord(RUN),
+  'check.plan-completion': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.plan-isolation': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.plan-progress': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.prior-verifications': noWord(RUN),
+  'check.safe-resume': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.sequential-dispatch': noWord(RUN),
 
   // ─── #6090: one-word commands ───────────────────────────────────────────────
   'docs-init': oneWord(RUN),
@@ -1608,7 +1618,8 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.set',
   'capability.state', 'capability.update', 'check-commit', 'check.api-coverage-verify-pre', 'check.auto-mode',
   'check.decision-coverage-plan', 'check.decision-coverage-verify', 'check.decision-format',
-  'check.evaluation-scope', 'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.tdd-review-checkpoint',
+  'check.evaluation-scope', 'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.sequential-dispatch',
+  'check.tdd-review-checkpoint',
   'check.ui-plan-gate',
   'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
   'check.verify-failure-directions', 'check.verify-schema-drift', 'claude-orchestration.detect-backend',
@@ -1665,6 +1676,8 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   'quick-batch.verification-routing', 'record-dispatch-isolation', 'requirements.ready-ids', 'research-plan',
   'research-store.get', 'research-store.put', 'resolve-package-manager', 'restore-custom-files',
   // The workstream of a run comes from its argument text and its record (#7877).
+  'check.executor-prompt', 'check.hook-gate', 'check.orchestrator-root', 'check.plan-completion',
+  'check.plan-isolation', 'check.plan-progress', 'check.prior-verifications', 'check.safe-resume',
   'run.dispatch', 'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'run.test-files',
   'run.wave',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',

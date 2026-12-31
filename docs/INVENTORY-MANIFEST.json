@@ -457,6 +457,7 @@
       "gate-decision-format.cjs",
       "gate-evaluation-scope.cjs",
       "gate-evidence.cjs",
+      "gate-execute-run.cjs",
       "gate-exit.cjs",
       "gate-gap-analysis-plan-post.cjs",
       "gate-phase-context.cjs",

@@ -47,6 +47,7 @@ import { evaluateContextDriftGate } from './gate-context-drift.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: gate-phase-not-started.cjs is an export= CommonJS module
 import phaseNotStarted = require('./gate-phase-not-started.cjs');
 import { evaluateProhibitionEnforcementGate } from './gate-prohibition-enforcement.cjs';
+import { evaluateExecuteRunGate } from './gate-execute-run.cjs';
 
 type ErrorReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
 
@@ -155,6 +156,8 @@ function cmdPhaseNotStarted(ctx: ProjectContext, args: string[], raw: boolean, r
 }
 
 interface RouteCheckCommandOptions {
+  /** The id of the run that `--run` names (#7879). */
+  runId?: string;
   args: string[];
   /** The stored values of the run that `--run` names (#7877). */
   runValues?: Readonly<Record<string, unknown>> | null;
@@ -165,7 +168,7 @@ interface RouteCheckCommandOptions {
   ctx: ProjectContext;
 }
 
-function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: RouteCheckCommandOptions): void {
+function routeCheckCommand({ args, raw, env = process.env, ctx, runValues, runId }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
   // directly runnable as `gsd_run check ui.plan-gate` — the dot is normalized to
@@ -262,8 +265,19 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: Rou
       // `gsd_exec check prohibition-enforcement <request.json>`.
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
+    case 'executor-prompt':
+    case 'hook-gate':
+    case 'orchestrator-root':
+    case 'plan-completion':
+    case 'plan-isolation':
+    case 'plan-progress':
+    case 'prior-verifications':
+    case 'safe-resume':
+    case 'sequential-dispatch':
+      emitGateResult(evaluateExecuteRunGate({ ctx, verb: subcommand, args: args.slice(2), runId }), raw);
+      return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, executor-prompt, gap-analysis-plan-post, hook-gate, orchestrator-root, phase-not-started, plan-completion, plan-isolation, plan-progress, predicate, prior-verifications, prohibition-enforcement, safe-resume, sequential-dispatch, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

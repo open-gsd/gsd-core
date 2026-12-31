@@ -1110,28 +1110,25 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   if (!phase) {
     error('phase required for phase-plan-index');
   }
+  output(readPlanIndex(ctx, phase), raw);
+}
 
+/** The plan index of one phase as data: what `phase-plan-index` prints, and what the probes of a run read (#7879). */
+function readPlanIndex(ctx: ProjectContext, phase: string): Record<string, unknown> {
+  requireProjectContext(ctx, 'readPlanIndex');
   const { phaseDir, normalized, ambiguousMatches } = locatePlanIndexPhaseDir(ctx, phase);
 
   if (ambiguousMatches) {
-    output(
-      {
-        phase: normalized,
-        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
-        ambiguous_matches: ambiguousMatches,
-        plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
-      },
-      raw,
-    );
-    return;
+    return {
+      phase: normalized,
+      error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
+      ambiguous_matches: ambiguousMatches,
+      plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
+    };
   }
 
   if (!phaseDir) {
-    output(
-      { phase: normalized, error: 'Phase not found', plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false },
-      raw,
-    );
-    return;
+    return { phase: normalized, error: 'Phase not found', plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false };
   }
 
   // phaseFiles stays root-only readdirSync — it feeds only
@@ -1251,7 +1248,6 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
       error(
         `depends_on index collision in phase ${normalized}: plan IDs '${planScanMod.printableName(existing)}' and '${planScanMod.printableName(p.id)}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
       );
-      return;
     }
     seenLower.set(lower, p.id);
   }
@@ -1279,7 +1275,6 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.map(planScanMod.printableName).join(', ')}`;
     if (completion !== 'complete') {
       error(cycle);
-      return;
     }
     cycleWarning = cycle;
   }
@@ -1450,7 +1445,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   if (warning) result['warning'] = warning;
   if (warnings.length > 0) result['warnings'] = warnings;
 
-  output(result, raw);
+  return result;
 }
 
 // #2390 — phase.add title-shape heuristic. A description at or under this many
@@ -9759,6 +9754,7 @@ export = {
   cmdPhaseNextDecimal,
   cmdFindPhase,
   cmdPhasePlanIndex,
+  readPlanIndex,
   resolvePlanAgentHint,
   listPhaseAgentHints,
   listAllPhaseAgentHints,

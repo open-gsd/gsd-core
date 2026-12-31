@@ -2177,6 +2177,20 @@ The record is in `runs/` of the planning folder, or of the workstream. Git ignor
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
 
+The `check` verbs of an `execute-phase` run use the plan, the phase and the typed state of the run. Each verb needs `--run <id>`, and each gate prints `block`, `reason` and `message`. Evidence that the verb cannot read never passes.
+
+| Verb | Answer |
+|------|--------|
+| `check plan-completion --plan <id>` | `state`, `summary_exists`, `summary_is_new` and `commits_found` for a dispatched plan |
+| `check plan-progress --plan <id>` | `last_plan_commit`, `last_branch_commit`, `idle_minutes` and `stalled` |
+| `check safe-resume --plan <id>` | Blocks a plan with stranded or partial work |
+| `check orchestrator-root` | Blocks a run that does not stand in the orchestrator root |
+| `check plan-isolation --plan <id>` | `use_worktrees` for the plan |
+| `check sequential-dispatch` | Blocks a sequential dispatch that is not safe |
+| `check executor-prompt --plan <id> [--create]` | With `--create`, `prompt_file`. Without it, the checked `prompt` |
+| `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
+| `check prior-verifications` | `verifications`, the verification reports of every phase but the current one |
+
 ```bash
 # Answer if a command may convert a phase
 gsd_run query check phase-not-started <phase> [--force]

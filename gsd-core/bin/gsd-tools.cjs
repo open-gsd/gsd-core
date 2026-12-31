@@ -1033,7 +1033,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeCheck({ args, raw, error, ctx, workstreamContext }) {
-    routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values });
+    routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values, runId: workstreamContext?.run?.record.run });
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {

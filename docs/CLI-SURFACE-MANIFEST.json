@@ -545,6 +545,25 @@
       ]
     },
     {
+      "verb": "check.executor-prompt",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "create": "boolean",
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.gap-analysis-plan-post",
       "aliases": [],
       "positionals": 4,
@@ -560,6 +579,39 @@
       "ignored": [
         "json"
       ]
+    },
+    {
+      "verb": "check.hook-gate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "cap": "value",
+        "point": "value"
+      },
+      "required": [
+        "cap",
+        "point"
+      ],
+      "needs": [
+        [
+          "cap"
+        ],
+        [
+          "point"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.orchestrator-root",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "check.phase-not-started",
@@ -579,6 +631,60 @@
       "ignored": [
         "json"
       ]
+    },
+    {
+      "verb": "check.plan-completion",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.plan-isolation",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.plan-progress",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "check.predicate",
@@ -620,6 +726,16 @@
       ]
     },
     {
+      "verb": "check.prior-verifications",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.prohibition-enforcement",
       "aliases": [],
       "positionals": 4,
@@ -641,6 +757,34 @@
       "emptyValue": [
         "json"
       ]
+    },
+    {
+      "verb": "check.safe-resume",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.sequential-dispatch",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
     },
     {
       "verb": "check.tdd-red-evidence",
@@ -4332,6 +4476,24 @@
       "workstreamScoped": false
     },
     {
+      "verb": "run.dispatch",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "run.end",
       "aliases": [],
       "positionals": 2,
@@ -4365,11 +4527,18 @@
       "verb": "run.resume-command",
       "aliases": [],
       "positionals": 2,
-      "flags": {},
+      "flags": {
+        "with": "repeatable",
+        "without": "repeatable"
+      },
       "required": [],
       "needs": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "verbatim": [
+        "with",
+        "without"
+      ]
     },
     {
       "verb": "run.set",
@@ -4404,6 +4573,44 @@
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "passthroughAfter": "--"
+    },
+    {
+      "verb": "run.test-files",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "stdin": "boolean"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "run.wave",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "failure": "value",
+        "mark-merge": "boolean",
+        "wave": "value"
+      },
+      "required": [
+        "wave"
+      ],
+      "needs": [
+        [
+          "wave"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "failure"
+      ],
+      "emptyValue": [
+        "failure"
+      ]
     },
     {
       "verb": "runtime-identity",
