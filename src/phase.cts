@@ -1200,7 +1200,7 @@ function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } 
   const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
   const unsummarizedPlanFiles = new Set(incompletePlans);
   // #7879: a run hands each open plan out for dispatch, so their names are checked. Each other reader takes them as given.
-  const refusedName = dispatch ? planScanMod.planNameRefusal(planFiles.filter((file) => unsummarizedPlanFiles.has(file))) : null;
+  const refusedName = dispatch ? planScanMod.planNameRefusal(planFiles.filter((file) => unsummarizedPlanFiles.has(file)), normalized) : null;
   if (refusedName !== null) error(refusedName, ERROR_REASON.INVALID_ARGUMENT);
   // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
   const completion = phaseScan.scope !== SCOPE.COMPLETE

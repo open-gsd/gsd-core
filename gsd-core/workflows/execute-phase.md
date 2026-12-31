@@ -567,13 +567,13 @@ increases monotonically across waves. `{status}` is `complete` (success),
    calls in a single message is WRONG: simultaneous `git worktree add` calls race
    on `.git/config.lock`. Agents still run in parallel once their worktrees are created.
 
-   Before the wave's first `Agent()` call, record every plan's declared deletions; an executor can edit a later plan. `{wave_plan_ids}`: each id single-quoted and matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+   Before the wave's first `Agent()` call, record every plan's declared deletions; an executor can edit a later plan. `{wave_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
    ```bash
    plans=$(gsd_run query phase-plan-index @run:phase --run {run} --pick plans) || exit 1
    set -- {wave_plan_ids}
    for plan_id; do
-     f="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
+     f="${WAVE_WORKTREE_MANIFEST:?}.${plan_id##*/}.deletions"
      [ -e "$f" ] || jq -ec --arg id "$plan_id" '.[] | select(.id == $id) | .files_deleted // []' <<<"$plans" > "$f" || { rm -f -- "$f"; echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
    done
    ```
@@ -676,7 +676,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
    [ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
    PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
-   DECLARED="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
+   DECLARED="${WAVE_WORKTREE_MANIFEST:?}.${plan_id##*/}.deletions"
    jq -e --argjson now "$(jq -c '.files_deleted // []' <<<"$plan_json")" '($now - .) == []' "$DECLARED" >/dev/null || { echo "FATAL: plan $plan_id: deletion list missing, or files_deleted grew; stop" >&2; exit 1; }
    PLAN_DELETIONS=$(jq -r 'join(" ")' "$DECLARED")
    gsd_run query worktree.record-agent --manifest "$WAVE_WORKTREE_MANIFEST" --agent-id '{agent_id}' --path '{worktree_path}' --branch '{branch}' --base '{expected_base}' --files "$PLAN_FILES" --deletions "$PLAN_DELETIONS"
@@ -876,7 +876,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    If tests failed or timed out, skip the tracking update — plans should
    not be marked as complete when integration tests are failing or inconclusive.
 
-   Set `TEST_EXIT` and `N` (the post-merge gate's exit code and the wave number) in each block that reads them.
+   Set `TEST_EXIT` and `N` (the post-merge gate's exit code and the wave number) in each block that reads them. `{completed_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
    ```bash
    # Guard: update tracking if tests passed or were skipped

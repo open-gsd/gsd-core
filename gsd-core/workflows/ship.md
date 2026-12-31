@@ -202,12 +202,12 @@ SECURITY_FILE=$(ls "${PHASE_DIR}"/*-SECURITY.md 2>/dev/null | head -1)
 
      (The single `"${PHASE_DIR}"` argument is `verify-work.md`'s `verify:pre` form. No capability declares a `check.query` gate at `ship:pre` today; this arm completes the documented check contract.)
 
-     For a `predicate` gate (ADR-2008 / #2008), pass the compact JSON of `hook.check.predicate` as a **single argv element**:
+     For a `predicate` gate (ADR-2008 / #2008), pass `hook.check.predicate` as **one argv element** (`{random}` is new):
 ```bash
 : "${GSD_WS?}"
-IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
-<hook.check.predicate as compact one-line JSON>
-GSD_PREDICATE_END
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_{random}' || true
+<hook.check.predicate, one line of JSON>
+GSD_PREDICATE_{random}
 PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }

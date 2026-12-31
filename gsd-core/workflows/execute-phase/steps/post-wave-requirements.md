@@ -4,7 +4,7 @@ Read and follow this fragment from `execute-phase.md` step 5.7 (the post-wave sh
 ROADMAP plan-progress loop and inside the same `TEST_EXIT` guard. Substitute `{completed_plan_ids}` exactly as that
 loop does: the plan IDs that COMPLETED in this wave (each has a `*-SUMMARY.md` that is not `status: blocked`), written out as a literal list.
 
-From the caller: `TEST_EXIT`, `PHASE_NUMBER`, `N`. Write their values into each block that reads them. Write the run id for `{run}`.
+From the caller: `TEST_EXIT`, `PHASE_NUMBER`, `N`. `{completed_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write their values into each block that reads them. Write the run id for `{run}`.
 
 Each worktree executor runs `execute-plan.md`'s `update_requirements` against a tree that holds only ITS OWN
 `*-SUMMARY.md`, so a requirement ID declared by two or more plans of the wave is blocked in every executor and none

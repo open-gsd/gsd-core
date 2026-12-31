@@ -289,11 +289,17 @@ function scheduledPlanFiles(scan: PhaseScanResult, includeSuperseded = false): s
 /** A plan id of the plan index: one token that is safe in a path, in a shell word and in a commit scope. */
 const PLAN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
+/** The id that a run takes: `PLAN_ID_RE`, or the path of a plan of the nested `plans/` layout. */
+const isRunPlanId = (id: string): boolean => PLAN_ID_RE.test(id.replace(/^plans\//, ''));
+
 /**
  * #7879: a workflow puts the id and the file name of a plan into shell commands. Why a plan file with another name
- * is refused, or null. A nested `plans/` entry is read by its file name.
+ * is refused, or null. A nested `plans/` entry is read by its file name. A bare `PLAN.md` has no id at all.
  */
-function planNameRefusal(files: readonly string[]): string | null {
+function planNameRefusal(files: readonly string[], phase: string): string | null {
+  if (files.includes('PLAN.md')) {
+    return `The plan file "PLAN.md" has no plan id, so a run cannot name the plan. Rename it to "${printableName(phase)}-01-PLAN.md", and its SUMMARY with it.`;
+  }
   const odd = files.filter(isCanonicalPlanFile).find((file) => !PLAN_ID_RE.test(file.replace(/^plans\//, '')));
   return odd === undefined ? null
     : `The plan file "${printableName(odd)}" has a name that a plan id cannot take. Rename it: a letter or a digit first, `
@@ -359,7 +365,7 @@ export = Object.assign(scanPhasePlans, {
   unlistablePlansAdvice,
   scheduledPlanFiles,
   planNameRefusal,
-  PLAN_ID_RE,
+  isRunPlanId,
   scanPhasePlans,
   isRootPlanFile,
   isNestedPlanFile,

@@ -85,7 +85,7 @@ command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here
 # shellcheck disable=SC2086
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
-OR, for a `predicate` gate (ADR-2008):
+OR, for a `predicate` gate (ADR-2008). `{random}` is new letters and digits on each call:
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -105,9 +105,9 @@ IFS= read -rd '' PHASE_REQ_IDS <<'GSD_REQ_IDS_END' || true
 {phase_req_ids}
 GSD_REQ_IDS_END
 PHASE_REQ_IDS=${PHASE_REQ_IDS%$'\n'}
-IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_{random}' || true
 <hook.check.predicate as compact one-line JSON>
-GSD_PREDICATE_END
+GSD_PREDICATE_{random}
 PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
 GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?

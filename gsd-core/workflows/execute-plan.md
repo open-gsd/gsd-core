@@ -67,11 +67,11 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 </step>
 
 <step name="identify_plan">
-Take the first PLAN in INIT `incomplete_plans` (no matching SUMMARY, or one with `status: blocked`). Decimal phases supported (`01.1-hotfix/`).
+Take the first PLAN in INIT `incomplete_plans` (no SUMMARY, or `status: blocked`). Decimal phases supported (`01.1-hotfix/`).
 
-**Exclude `external_job_waiting` plans from selection.** When choosing that plan, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch. Reconcile via the manifest / safe_resume_gate instead.
+**Exclude `external_job_waiting` plans from selection.** Skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch. Reconcile via the manifest / safe_resume_gate instead.
 
-Set `PLAN_PATH` to its file, `{phase_dir}/…-PLAN.md`.
+Set `PLAN_PATH` to its file, `{phase_dir}/…-PLAN.md`, as `'…'` (`'\''` for `'`).
 
 ```bash
 : "${GSD_WS?}"

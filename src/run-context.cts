@@ -136,7 +136,8 @@ function isWaves(value: unknown): boolean {
 /** `{ "<plan>": { at, branch } }`. The branch is handed to git as a ref, so it is no option. */
 function isDispatches(value: unknown): boolean {
   return isPlainRecord(value) && Object.entries(value).every(([plan, entry]) =>
-    PHASE_RE.test(plan) && isPlainRecord(entry) && hasOnly(entry, ['at', 'branch'])
+    // The id of a plan of the nested layout is its path, `plans/<file>`.
+    PHASE_RE.test(plan.replace(/^plans\//, '')) && isPlainRecord(entry) && hasOnly(entry, ['at', 'branch'])
     && isIsoTime(entry['at']) && isLine(entry['branch']) && !String(entry['branch']).startsWith('-'));
 }
 

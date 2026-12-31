@@ -69,13 +69,12 @@ function fail<T = never>(reason: Reason, message: string): Result<T> {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const { PLAN_ID_RE } = planScan;
 const WAVE_RE = /^[1-9][0-9]*$/;
 
 const git = (cwd: string, args: string[]) => execGit(args, { cwd, env: { GIT_TERMINAL_PROMPT: '0' } });
 
 function planId(plan: string): Result<string> {
-  return PLAN_ID_RE.test(plan) ? good(plan) : fail(ERROR_REASON.INVALID_ARGUMENT,
+  return planScan.isRunPlanId(plan) ? good(plan) : fail(ERROR_REASON.INVALID_ARGUMENT,
     `not a plan id: "${plan.slice(0, 80)}". Rename the plan file: a letter or a digit first, then letters, digits, ".", "_" and "-".`);
 }
 
@@ -241,6 +240,9 @@ function summaryOf(phaseDir: string, plan: string): string | null {
 
 /** The unit that the commit scope of a plan is asked for: `<phase>-<plan>`. */
 function planUnit(run: RunOfPlan, plan: string): { kind: 'plan'; planId: string } {
+  // A nested plan is `plans/PLAN-01-…`: its commits carry `<phase>-01`.
+  const nested = /^plans\/PLAN-(\d+)/i.exec(plan);
+  if (nested) return { kind: 'plan', planId: `${run.padded}-${nested[1].padStart(2, '0')}` };
   const canonical = extractCanonicalPlanId(plan);
   return { kind: 'plan', planId: canonical.includes('-') ? canonical : `${run.padded}-${canonical}` };
 }
@@ -621,7 +623,8 @@ function executorPrompt(
   const loaded = runContext.readRun(ctx, id);
   if (!loaded.ok) return loaded;
   const dir = path.join(ctx.worktreeRoot, '.claude');
-  const stem = `${PROMPT_PREFIX}-${id}-${plan}-`;
+  // The id of a nested plan has a `/`, which a file name cannot.
+  const stem = `${PROMPT_PREFIX}-${id}-${plan.replace('/', '_')}-`;
   const tail = new RegExp(`^[A-Za-z0-9]{${PROMPT_TAIL_LENGTH}}$`);
   const own = (name: string): boolean => name.startsWith(stem) && tail.test(name.slice(stem.length));
   try {

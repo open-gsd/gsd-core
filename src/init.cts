@@ -1044,7 +1044,8 @@ function cmdInitExecutePhase(
   // #7879: a run dispatches the open plans of this answer, and their file names go into shell commands. A caller
   // without a run only reads.
   const refusedName = started === null ? null
-    : scanPhasePlans.planNameRefusal((phaseInfo?.['incomplete_plans'] as string[] | undefined) ?? []);
+    : scanPhasePlans.planNameRefusal(
+      (phaseInfo?.['incomplete_plans'] as string[] | undefined) ?? [], String(phaseInfo?.['phase_number'] ?? phase));
   if (refusedName !== null) error(refusedName);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when

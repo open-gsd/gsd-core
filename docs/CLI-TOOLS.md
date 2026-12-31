@@ -2207,7 +2207,7 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 
 `phase-plan-index <phase> --incomplete` prints one JSON object on a line for each plan without a SUMMARY, then `END OF INCOMPLETE PLANS`. When the phase cannot be read, the command fails and prints no end mark.
 
-A run hands out each open plan for dispatch. An open plan is a plan that has no completion record and is not superseded. The name of its file must start with a letter or a digit, and then has only letters, digits, `.`, `_` and `-`. With `--run`, `phase-plan-index` and `init execute-phase` refuse another name and write nothing. Rename the plan file, and its SUMMARY if it has one. Without `--run`, and for a finished or superseded plan, each call accepts the name.
+A run hands out each open plan for dispatch. An open plan is a plan that has no completion record and is not superseded. The name of its file must start with a letter or a digit, and then has only letters, digits, `.`, `_` and `-`. With `--run`, `phase-plan-index` and `init execute-phase` refuse another name and write nothing. Rename the plan file, and its SUMMARY if it has one. A run takes a plan of the nested `plans/` layout, and its id is the path, such as `plans/PLAN-01-setup.md`. A run refuses an open plan in a file named `PLAN.md`, which has no id. Rename it to `<phase>-01-PLAN.md`. Without `--run`, and for a finished or superseded plan, each call accepts the name.
 
 With `--run`, `state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It then fails for a phase that has no folder and no entry in `ROADMAP.md`. Without `--run`, it does neither.
 

@@ -2,7 +2,7 @@
 ## Part 1 — Decide (run for each plan in the wave, up front, at `execute_waves` step 2.5)
 This gate has two parts that run at **different times**. **Part 1** (this part) decides, for every plan in the wave, whether it uses worktree isolation, and stores each plan's answer; it runs for the whole wave before any dispatch. **Part 2** (below) writes the plan-scoped isolation record and runs once per plan, immediately before that plan's `Agent()` dispatch in step 3. The output `USE_WORKTREES_FOR_PLAN` gates the dispatch branch (worktree mode vs sequential mode) for that plan only — other plans in the same wave can still take the worktree path.
 
-From the caller: `USE_WORKTREES`, `PHASE_NUMBER`. Set `plan_id` to this plan's `id` in the `phase-plan-index` JSON. Stop when the id does not match `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Write these values into each block that reads them.
+From the caller: `USE_WORKTREES`, `PHASE_NUMBER`. Set `plan_id` to this plan's `id` in the `phase-plan-index` JSON. Stop when the id does not match `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`. Write these values into each block that reads them.
 
 Run the gate of the plan. `{use_worktrees}` is `false` when `USE_WORKTREES` is `false`, else `true`.
 
