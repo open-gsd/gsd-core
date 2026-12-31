@@ -822,7 +822,7 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
 /** The repeatable flags that are collected as a list: every value is used, so they carry neither key. */
 const COLLECTED_LISTS = [
   'capability.install shared-file', 'capability.set gate', 'capability.update shared-file',
-  'check.evaluation-scope pathspec', 'prompt-budget plan-file', 'verification.fingerprint files',
+  'check.evaluation-scope pathspec', 'git.commit-plan also', 'prompt-budget plan-file', 'verification.fingerprint files',
 ];
 
 const envIs = (test) => JSON.stringify({ kind: 'command-exit-zero', command: test });
@@ -947,33 +947,18 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
       open = null;
     } else if (open !== null) open.push(line);
   }
-  // One block calls `create`, for a list file the step wrote and for one named with --file; the next reads the result.
+  // #7888: one block calls `create`, for a list in the text and for one named with --file (`create --run` reads
+  // both). Nothing follows the call, so the status of the block is the status of create.
   const creates = fences.filter((fence) => fence.includes('quick-batch create '));
   assert.equal(creates.length, 1, 'one block creates the batch');
-  const readResult = fences[fences.indexOf(creates[0]) + 1];
 
-  for (const [name, create] of [['--file', creates[0].replace('\n$ARGUMENTS\n', '\n--file tasks.md\n')], ['inline', creates[0]]]) {
-    for (const code of [0, 1]) {
-      test(`the ${name} block leaves QB_CREATE_RC=${code} when create exits ${code}`, { skip: process.platform === 'win32' }, () => {
-        const root = makeLockProject();
-        try {
-          const script = [
-            `gsd_run() { echo '{}'; return ${code}; }`,
-            'quick_dir="$PWD/.planning/quick"',
-            "TASK_FILE=tasks.md",
-            "GSD_WS=''", // the assignment the blocks' guard asks for; no workstream here
-            "INLINE_TASK_LIST='- a'",
-            create,
-            readResult,
-            'echo "rc=$QB_CREATE_RC"',
-          ].join('\n');
-          const r = runHook('-c', [script], { interpreter: 'bash', cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
-          assert.equal(r.exitCode, 0, r.summary);
-          assert.equal(r.stdout.trim().split('\n').pop(), `rc=${code}`);
-        } finally {
-          cleanup(root);
-        }
-      });
-    }
+  for (const code of [0, 1]) {
+    test(`the create block ends with status ${code} when create exits ${code}`, { skip: process.platform === 'win32' }, (t) => {
+      const root = makeLockProject();
+      t.after(() => cleanup(root));
+      const script = [`gsd_run() { echo '{}'; return ${code}; }`, creates[0]].join('\n');
+      const r = runHook('-c', [script], { interpreter: 'bash', cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      assert.equal(r.exitCode, code, r.summary);
+    });
   }
 });
