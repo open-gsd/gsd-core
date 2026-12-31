@@ -496,6 +496,9 @@ function summaryCandidates(plan: string): string[] {
   const candidates: string[] = [
     dir + base.replace(/PLAN/i, 'SUMMARY') + '.md',
     dir + base + '-SUMMARY.md',
+    // #7879: a slug that holds "plan" keeps it; the PLAN that marks the file is the one that changes.
+    dir + base.replace(/-PLAN$/i, '-SUMMARY') + '.md',
+    dir + base.replace(/PLAN(?=-\d)(?!.*PLAN-\d)/i, 'SUMMARY') + '.md',
   ];
   const extended = base.match(/^(\d+)-PLAN-(\d+)/i);
   if (extended) candidates.push(dir + extended[1] + '-' + extended[2] + '-SUMMARY.md');

@@ -1037,15 +1037,12 @@ function cmdInitExecutePhase(
 
   const config = loadConfig(ctx);
   const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
-  const started = run === null ? null : executeRun.startFacts(
-    ctx, run, phaseInfo?.['directory'] ? path.join(cwd, phaseInfo['directory'] as string) : null,
-  );
+  const planFolder = phaseInfo?.['directory'] ? path.join(cwd, phaseInfo['directory'] as string) : null;
+  const started = run === null ? null : executeRun.startFacts(ctx, run, planFolder);
   if (started !== null && !started.ok) error(started.message, started.reason);
   // #7879: a run dispatches the open plans of this answer, and their file names go into shell commands. A caller
   // without a run only reads.
-  const refusedName = started === null ? null
-    : scanPhasePlans.planNameRefusal(
-      (phaseInfo?.['incomplete_plans'] as string[] | undefined) ?? [], (phaseInfo?.['phase_number'] as string | undefined) ?? phase);
+  const refusedName = started === null || planFolder === null ? null : scanPhasePlans.planNameRefusal(planFolder);
   if (refusedName !== null) error(refusedName);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when

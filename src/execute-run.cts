@@ -104,6 +104,9 @@ function recordDispatch(
   if (!checked.ok) return checked;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
+  // A plan without a unit or a SUMMARY name of its own, or with those of another open plan, is not dispatched.
+  const refusal = run.value.phaseDir === '' ? null : planScan.planNameRefusal(run.value.phaseDir, fileOfPlan(plan));
+  if (refusal !== null) return fail(ERROR_REASON.INVALID_ARGUMENT, refusal);
   const unit = planUnit(run.value, plan);
   if (!unit.ok) return unit;
   const names = namesOfPlan(run.value, plan);
@@ -245,28 +248,31 @@ function summaryOf(phaseDir: string, plan: string): string | null {
 
 /** The plan file that the index gives the id `plan` for. */
 const fileOfPlan = (plan: string): string => (plan.startsWith('plans/') ? plan : `${plan}-PLAN.md`);
-const namesOfPlan = (run: RunOfPlan, plan: string) => planScan.planNames(run.padded, fileOfPlan(plan));
+/** The names of `plan`. A run without a phase folder has no plan files, and its phase number stands for the folder. */
+function namesOfPlan(run: RunOfPlan, plan: string) {
+  const all = run.phaseDir === '' ? [] : planScan.scanPhasePlans(run.phaseDir).allPlanFiles;
+  return planScan.planNames(run.phaseDir || run.padded, fileOfPlan(plan), all);
+}
 
 /** The unit that the commit scope of a plan is asked for. A plan without one is refused: it is not "no commits". */
 function planUnit(run: RunOfPlan, plan: string): Result<{ kind: 'plan'; planId: string }> {
   const { unit } = namesOfPlan(run, plan);
   return unit === null
-    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(fileOfPlan(plan), run.padded))
+    ? fail(ERROR_REASON.INVALID_ARGUMENT, planScan.noPlanNumber(run.phaseDir || run.padded, fileOfPlan(plan), []))
     : good({ kind: 'plan', planId: unit });
 }
-
-/** The unit without the zeros that a name can carry, to compare two plans. */
-const sameUnit = (unit: string): string => unit.replace(/(^|-)0+(?=\d)/g, '$1').toUpperCase();
 
 /** What a message about the commits of `plan` adds when another plan of the phase has the same unit. */
 function sharedUnit(run: RunOfPlan, plan: string, unit: string): string {
   if (run.phaseDir === '') return '';
-  const others = planScan.scheduledPlanFiles(planScan.scanPhasePlans(run.phaseDir))
-    .map((file) => planScan.planNames(run.padded, file))
-    .filter((names) => names.id !== plan && names.unit !== null && sameUnit(names.unit) === sameUnit(unit))
-    .map((names) => names.id);
-  return others.length === 0 ? '' : `Plan ${others.join(', ')} has the same commit unit ${unit}, so these commits can be its work. `
-    + 'Check which plan made them before you choose, and give one of the plans another number.';
+  const scan = planScan.scanPhasePlans(run.phaseDir);
+  const others = planScan.scheduledPlanFiles(scan)
+    .map((file) => planScan.planNames(run.phaseDir, file, scan.allPlanFiles))
+    .filter((names) => names.id !== plan && names.unit !== null && planScan.sameUnit(names.unit, unit))
+    .map((names) => planScan.printableName(names.id));
+  return others.length === 0 ? ''
+    : `Plan ${others.join(', ')} has the same commit unit ${planScan.printableName(unit)}, so these commits can be its work. `
+      + 'Check which plan made them before you choose, and give one of the plans another number.';
 }
 
 const dispatchOf = (run: RunOfPlan, plan: string): Dispatch | undefined =>
@@ -654,7 +660,7 @@ function executorPrompt(
   const loaded = runContext.readRun(ctx, id);
   if (!loaded.ok) return loaded;
   const dir = path.join(ctx.worktreeRoot, '.claude');
-  const stem = `${PROMPT_PREFIX}-${id}-${planScan.planNames('', fileOfPlan(plan)).file}-`;
+  const stem = `${PROMPT_PREFIX}-${id}-${planScan.planFilePart(plan)}-`;
   const tail = new RegExp(`^[A-Za-z0-9]{${PROMPT_TAIL_LENGTH}}$`);
   const own = (name: string): boolean => name.startsWith(stem) && tail.test(name.slice(stem.length));
   try {
