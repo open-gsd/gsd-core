@@ -4,7 +4,10 @@
 // lines first and the lines about the ledger after them; `report` and `record` are those two parts of its output.
 
 const assert = require('node:assert/strict');
-const { TOOLS_PATH } = require('../helpers.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const { after } = require('node:test');
+const { TOOLS_PATH, createTempDir, cleanup } = require('../helpers.cjs');
 const { runNode, OUTCOME } = require('./process-seam.cjs');
 
 const REPORT_LINE = /^(Code review: |Code review found issues\.|Code review status unparsed: |Code review reporting skipped|Consider running)/;
@@ -21,4 +24,19 @@ function runDisposition(phaseDir, phaseNumber, { env = {} } = {}) {
   return { ...result, report: part(true), record: part(false) };
 }
 
-module.exports = { runDisposition };
+const projects = [];
+after(() => projects.forEach((root) => cleanup(root)));
+
+/**
+ * The verb refuses a folder that is no phase folder of a project, so each case gets one below `.planning/phases` of a
+ * project of its own. The projects are removed after the last test of the file.
+ */
+function makePhaseDir(prefix = 'gsd-disposition-') {
+  const root = createTempDir(prefix);
+  projects.push(root);
+  const dir = path.join(root, '.planning', 'phases', '01-x');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+module.exports = { runDisposition, makePhaseDir };

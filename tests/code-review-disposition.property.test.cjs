@@ -49,10 +49,9 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { runDisposition } = require('./helpers/review-disposition.cjs');
+const { runDisposition, makePhaseDir } = require('./helpers/review-disposition.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { computeOpenFindings } = require('../gsd-core/bin/lib/review-history.cjs');
 
@@ -88,6 +87,7 @@ const RUNS = { numRuns: 40 };
 function runOnce(dir, padded) {
   const res = runDisposition(dir, padded);
   assert.strictEqual(res.exitCode, 0, 'the verb must exit 0: ' + res.stderr);
+  assert.doesNotMatch(res.stdout, /the phase directory /, 'the folder is a phase folder of a project');
   const p = path.join(dir, padded + '-REVIEW-DISPOSITION.md');
   return {
     ledger: fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null,
@@ -237,7 +237,7 @@ const expectedTitle = (t) => String(t).trim();
 describe('#3829 — the disposition ledger is a render/re-parse fixed point', () => {
   test('re-running the gate rewrites nothing and changes nothing', () => {
     fc.assert(fc.property(FINDINGS, (findings) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-prop-'));
+      const dir = makePhaseDir('gsd-3829-prop-');
       try {
         fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
         const first = runOnce(dir, '01');
@@ -256,7 +256,7 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
 
   test('a recorded decision and its reason survive re-rendering', () => {
     fc.assert(fc.property(FINDINGS, DECIDED, SOURCE_CELL, (findings, decision, source) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-prop-'));
+      const dir = makePhaseDir('gsd-3829-prop-');
       try {
         fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
         // A human decides the first finding by hand, reason included — the case
@@ -311,7 +311,7 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
 
   test('an out-of-vocabulary disposition is coerced to open, never treated as a decision', () => {
     fc.assert(fc.property(FINDINGS, JUNK, SOURCE_CELL, (findings, junk, source) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-prop-'));
+      const dir = makePhaseDir('gsd-3829-prop-');
       try {
         fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
         const target = findings[0].id;
@@ -342,7 +342,7 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
 
   test('a title survives the ledger round-trip, so a decision is not lost to its own title', () => {
     fc.assert(fc.property(FINDINGS, DECIDED, (findings, decision) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-prop-'));
+      const dir = makePhaseDir('gsd-3829-prop-');
       try {
         fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
         const first = runOnce(dir, '01');
@@ -400,7 +400,7 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
 
   test('a carried row keeps the severity its section gave it, whatever its id prefix says', () => {
     fc.assert(fc.property(SECTIONED, (findings) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-prop-'));
+      const dir = makePhaseDir('gsd-3829-prop-');
       try {
         fs.writeFileSync(path.join(dir, '01-REVIEW.md'), sectionedReviewFor(findings));
         const first = runOnce(dir, '01');
@@ -430,7 +430,7 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
 
   test('any text after the legend survives any change of findings, byte for byte', () => {
     fc.assert(fc.property(FINDINGS, TAIL, (findings, tail) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-prop-'));
+      const dir = makePhaseDir('gsd-7394-prop-');
       try {
         fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
         const first = runOnce(dir, '01');
@@ -450,7 +450,7 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
 
   test('notes in every place of a ledger lose no finding and no line', () => {
     fc.assert(fc.property(PLACED, fc.boolean(), (placed, crlf) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-places-'));
+      const dir = makePhaseDir('gsd-7394-places-');
       const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
       const lf = (text) => text.replace(/\r\n/g, '\n');
       // Without the generated frontmatter, the one block that names a review.

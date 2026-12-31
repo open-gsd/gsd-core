@@ -541,7 +541,7 @@ describe('#7879: the disposition verb leaves a ledger it cannot use', () => {
       const target = path.join(p.dir, 'target.md');
       if (exists) write(target, 'mine\n');
       fs.symlinkSync(target, p.ledger);
-      assert.match(reconcile(p), /is not a regular file; refusing/);
+      assert.match(reconcile(p), /disposition skipped \(01-REVIEW-DISPOSITION\.md is a symbolic link\)/);
       assert.equal(fs.existsSync(target) ? fs.readFileSync(target, 'utf-8') : null, exists ? 'mine\n' : null);
     });
   }

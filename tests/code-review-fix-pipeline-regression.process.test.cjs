@@ -27,7 +27,7 @@ const {
   GIT_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
 } = require('./helpers/timeouts.cjs');
 const { stepRegion } = require('./helpers/workflow-step.cjs');
-const { runDisposition } = require('./helpers/review-disposition.cjs');
+const { runDisposition, makePhaseDir } = require('./helpers/review-disposition.cjs');
 
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
 // status.showUntrackedFiles), so the stub, the fence and the real CLI see the same git settings.
@@ -584,7 +584,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         'FIX_REPORT_PATH="' + d + '/01-REVIEW-FIX.md"'],
       'echo "${#BACKUP_FILES[@]}"') !== '0');
     const verb = (name, review) => {
-      const dir = createTempDir('gsd-5506-verb-');
+      const dir = makePhaseDir('gsd-5506-verb-');
       t.after(() => cleanup(dir));
       fs.writeFileSync(path.join(dir, '01-REVIEW.md'), review);
       fs.writeFileSync(path.join(dir, name), '## Fixed Issues\n\n### CR-01: Boom\n');

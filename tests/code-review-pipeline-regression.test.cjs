@@ -31,13 +31,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { runDisposition } = require('./helpers/review-disposition.cjs');
+const { runDisposition, makePhaseDir } = require('./helpers/review-disposition.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { findShellFencedMatches } = require('./helpers/shell-doc-scan.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const os = require('node:os');
 const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -1245,7 +1244,7 @@ function parseGateCounts(reviewText) {
 // platform and without a shell. The verb reads the status and the total from the review's frontmatter; a case that
 // gives a review without frontmatter is about its findings, so it gets the plain `issues_found` head here.
 function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, padded = '01' }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-'));
+  const dir = makePhaseDir('gsd-3829-');
   try {
     const reviewPath = path.join(dir, padded + '-REVIEW.md');
     const dispPath = path.join(dir, padded + '-REVIEW-DISPOSITION.md');
@@ -1260,6 +1259,7 @@ function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, pa
     }
     const res = runDisposition(dir, padded);
     assert.strictEqual(res.exitCode, 0, 'the verb must exit 0: ' + res.stderr);
+    assert.doesNotMatch(res.stdout, /the phase directory /, 'the folder is a phase folder of a project');
     const ledger = fs.existsSync(dispPath) ? fs.readFileSync(dispPath, 'utf8') : null;
     return { ledger, stdout: res.record, wroteNothing: /disposition unchanged/.test(res.record) };
   } finally {
@@ -1447,7 +1447,7 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
     // went red when path construction moved to a VALIDATED local -- while the property it names,
     // "a REVIEW-DISPOSITION sibling", was untouched. Assert the property: the ledger lands beside
     // the review, under the derived name, and REVIEW.md itself is not written.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-sib-'));
+    const dir = makePhaseDir('gsd-3861-sib-');
     try {
       const reviewPath = path.join(dir, '02-REVIEW.md');
       const reviewText = ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n');
@@ -2391,7 +2391,7 @@ describe('#3861 round 2 — the verb derives the ledger path from its two inputs
   for (const [phaseNumber, padded] of [[intPhase, pad(intPhase)], [dotPhase, pad(dotPhase)]]) {
     test('block 2 derives its own paths and writes the ledger for phase ' + phaseNumber,
       { skip: !HAS_BASH }, () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-blk2-'));
+      const dir = makePhaseDir('gsd-3861-blk2-');
       const drawn = ' (drawn phase ' + phaseNumber + ' -> ' + padded + ')';
       try {
         fs.writeFileSync(path.join(dir, padded + '-REVIEW.md'),
@@ -2448,7 +2448,7 @@ describe('#3861 round 2 — the verb derives the ledger path from its two inputs
 // every lane and euid, so it reaches the same non-reporting arm without depending on
 // permission bits at all. See the two tests at the end of this describe.
 function runShippedGateCounts({ reviewText, padded = '01', writeReview = true, mode, phaseNumber, plantDir = false, extraEnv = {} }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-'));
+  const dir = makePhaseDir('gsd-3861-');
   try {
     const reviewPath = path.join(dir, padded + '-REVIEW.md');
     if (plantDir) fs.mkdirSync(reviewPath);
@@ -2457,6 +2457,7 @@ function runShippedGateCounts({ reviewText, padded = '01', writeReview = true, m
     // `Number(padded)` strips the leading zero the way a caller's parsed phase_number does; `phaseNumber` drives a
     // value that `padded` cannot express. `extraEnv` sets the ambient locale.
     const res = runDisposition(dir, phaseNumber === undefined ? String(Number(padded)) : phaseNumber, { env: extraEnv });
+    assert.doesNotMatch(res.stdout, /the phase directory /, 'the folder is a phase folder of a project');
     return { exitCode: res.exitCode, stdout: res.report, stderr: res.stderr };
   } finally {
     cleanup(dir);
@@ -2513,7 +2514,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
   //   FIFO      -> readFileSync BLOCKED FOREVER, in a gate documented as never blocking;
   //   directory -> the write throws.
   const mkPhase = () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-nrf-'));
+    const dir = makePhaseDir('gsd-3861-nrf-');
     fs.writeFileSync(path.join(dir, '03-REVIEW.md'),
       ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n'));
     return dir;
@@ -2534,7 +2535,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
       const res = runAt(dir);
       assert.strictEqual(res.exitCode, 0, 'advisory: it refuses, it does not fail');
-      assert.match(res.stdout, /not a regular file/, 'and says why');
+      assert.match(res.stdout, /disposition skipped \(03-REVIEW-DISPOSITION\.md is a symbolic link\)/, 'and says why');
       assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'ORIGINAL',
         'the symlink target must not be overwritten');
       assert.ok(fs.lstatSync(path.join(dir, '03-REVIEW-DISPOSITION.md')).isSymbolicLink(),
@@ -2553,7 +2554,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
       runAt(dir);
       const res = runAt(dir);
-      assert.match(res.stdout, /not a regular file/);
+      assert.match(res.stdout, /03-REVIEW-DISPOSITION\.md is a symbolic link/);
       assert.doesNotMatch(res.stdout, /unchanged/, 'the fast path must not run ahead of the check');
       assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'ORIGINAL');
     } finally { cleanup(dir); }
@@ -2567,7 +2568,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
       const res = runAt(dir);
       assert.strictEqual(res.exitCode, 0);
-      assert.match(res.stdout, /not a regular file/);
+      assert.match(res.stdout, /03-REVIEW-DISPOSITION\.md is a symbolic link/);
       assert.ok(!fs.existsSync(outside), 'the write does not go through the link');
       assert.ok(fs.lstatSync(path.join(dir, '03-REVIEW-DISPOSITION.md')).isSymbolicLink());
     } finally { cleanup(dir); }
@@ -3069,7 +3070,7 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
       const res = runDisposition(at, String(Number(padded)));
       return { exitCode: res.exitCode, stdout: res.record };
     };
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-unparsed-'));
+    const dir = makePhaseDir('gsd-3861-unparsed-');
     try {
       // No REVIEW.md, no ledger, no fix report -> skipped (status: none)
       let res = runBlock2(dir, '01');
@@ -3107,7 +3108,7 @@ describe('#3861 round 12 — block 2 does not compute a shortfall from a self-co
     return { exitCode: res.exitCode, stderr: res.stderr, stdout: res.record };
   };
   const drive = (fm, status) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-r12-'));
+    const dir = makePhaseDir('gsd-3861-r12-');
     try {
       const body = status === undefined ? review(fm)
         : review(fm).replace('status: issues_found', 'status: ' + status);
@@ -3527,7 +3528,7 @@ describe('#3861 round 1 — fence tracking, status gating, count consistency', (
 
 describe('#3861 round 1 — the status guard of the disposition record', () => {
   function runDispositionGuard({ reviewText, withLedger, withFix, withIterFix }) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-grd-'));
+    const dir = makePhaseDir('gsd-3861-grd-');
     try {
       fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewText);
       if (withLedger) fs.writeFileSync(path.join(dir, '01-REVIEW-DISPOSITION.md'), '| CR-01 | critical | deferred | x |\n');
@@ -4092,7 +4093,7 @@ describe('#3861 round 1 — an absent review still reconciles', () => {
     // The status guard proceeds when a ledger exists, so the script must tolerate the review
     // being gone: reading it unconditionally threw, the trailing fallback swallowed it, and the
     // ledger was left frozen — the exact freeze the reconciliation path exists to prevent.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-abs-'));
+    const dir = makePhaseDir('gsd-3861-abs-');
     try {
       const dispPath = path.join(dir, '01-REVIEW-DISPOSITION.md');
       fs.writeFileSync(dispPath, ['| CR-01 | critical | deferred | waiting on ADR-9 |',
@@ -4154,7 +4155,7 @@ describe('#3829 — the REVIEW.md lookup resolves a letter-suffixed phase as the
   test('the lookup agrees with the canonical normalizer across the letter matrix', (t) => {
     // Every shape #4748's own tests named, plus its stated regression controls. One folder per id.
     for (const id of ['3A', '8', '9', '08', '09', '12A', '4B', '23.1.2', '03A.1.2', '1', '06', '36.14', '08.5']) {
-      const dir = createTempDir();
+      const dir = makePhaseDir();
       t.after(() => cleanup(dir));
       assertResolves(dir, id);
     }
@@ -4178,7 +4179,7 @@ describe('#3829 — the REVIEW.md lookup resolves a letter-suffixed phase as the
     ).map(([run, letter, segs]) => run + letter + segs.map((s) => '.' + s).join(''));
     // One spawn per run, so the run count stays small.
     fc.assert(fc.property(PHASE_ID, (id) => {
-      const dir = createTempDir();
+      const dir = makePhaseDir();
       try {
         assertResolves(dir, id);
       } finally {
@@ -4974,7 +4975,7 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
   });
 
   test('a dangling link at the ledger path is not written through', { skip: process.platform === 'win32' }, () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-'));
+    const dir = makePhaseDir('gsd-7394-');
     try {
       const target = path.join(dir, 'target.md');
       const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
@@ -4982,7 +4983,7 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
       fs.symlinkSync(target, ledger);
       const res = runDisposition(dir, '01');
       assert.strictEqual(res.exitCode, 0, res.stderr);
-      assert.match(res.stdout, /is not a regular file/);
+      assert.match(res.stdout, /disposition skipped \(01-REVIEW-DISPOSITION\.md is a symbolic link\)/);
       assert.strictEqual(fs.existsSync(target), false);
     } finally {
       cleanup(dir);

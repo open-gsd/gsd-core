@@ -23,8 +23,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runDisposition } = require('./helpers/review-disposition.cjs');
+const { cleanup } = require('./helpers.cjs');
+const { runDisposition, makePhaseDir } = require('./helpers/review-disposition.cjs');
 
 // Each spawn runs a bash that pipes through grep/awk: a shell fan-out, not a single short probe. A fixed
 // 5 s bound returned '' on a loaded macOS runner (the push run on next at 60176b8ab8 went red on
@@ -498,7 +498,7 @@ describe('#4748 — the code-review gate resolves the REVIEW.md path from a lett
     const { normalizePhaseName } = require('../gsd-core/bin/lib/phase-id.cjs');
     // `008` is the case an arithmetic pad got wrong.
     for (const id of ['3A', '8', '9', '08', '008', '0008A', '23A.1.2']) {
-      const dir = createTempDir('gsd-4748-');
+      const dir = makePhaseDir('gsd-4748-');
       t.after(() => cleanup(dir));
       const padded = normalizePhaseName(id);
       fs.writeFileSync(path.join(dir, `${padded}-REVIEW.md`), '---\nstatus: issues_found\n---\n\n### CR-01: a\n');
