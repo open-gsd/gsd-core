@@ -57,9 +57,34 @@ The build gates, the test gates and `check predicate` run a command, so Claude C
 | `--raw`             | Machine-readable output (JSON or plain text, no formatting)                  |
 | `--cwd <path>`      | Override working directory (for sandboxed subagents)                         |
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
+| `--run <id>`        | Act on the workstream of a run, and replace `@run:<key>` in the arguments. See [Run Commands](#run-commands). |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
 These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`, `quick-batch parse-args -- <arguments>`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included. Every `--raw` before a bare `--` is read as the flag, also a repeated one and one where a value is expected, except in `run-with-timeout`, whose arguments belong to the command it runs.
+
+---
+
+### A verb that this version does not have
+
+The installed text can be newer than the tools. The text then calls a verb that the tools do not have. The command exits `1` with the reason `sdk_unknown_command`, and the message ends with this line:
+
+```text
+gsd-core <version> does not have "<verb>". If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest
+```
+
+With `--json-errors` the same line is the last line of `message`. The line omits the version when the tools cannot read it. A call that has a known verb and bad arguments does not get the line.
+
+### A failed call in a script
+
+A shell block must stop when a GSD call fails. Read a setting in this form:
+
+```bash
+X=$(gsd_run query config-get <key> --default <value> --raw) || exit
+```
+
+`--default` gives the value for an absent key. `|| exit` stops the block for each other failure and keeps the status of the call.
+
+Do not use `2>/dev/null || echo <value>`. It hides the error text, and the script continues with a value that the project did not set. In a function that runs inside `$( )`, `exit` ends only the subshell, so the outer assignment also needs `|| exit`.
 
 ---
 
@@ -134,16 +159,16 @@ always hits `pick_output_not_json`.
 
 **This replaces the previous behavior.** Before #3884, an absent field (or
 non-JSON output) silently printed an empty string at exit `0` — indistinguishable
-from a field that genuinely held `null` or `''`. That coercion is gone. The
-common shell idiom
+from a field that genuinely held `null` or `''`. That coercion is gone. This
+shell form reads a field:
 
 ```bash
-X=$(gsd_run query some.command --pick some_field 2>/dev/null) || X=default
+X=$(gsd_run query some.command --pick some_field) || X=unknown
 ```
 
-now works as written: the `|| X=default` arm fires exactly when the field
-could not be resolved, and never fires merely because the resolved value
-happens to be empty.
+The `|| X=unknown` arm runs when the command fails or the field is absent. It does
+not run only because the value is empty. Use a value that is not a normal answer.
+`--pick` takes no default. See [A failed call in a script](#a-failed-call-in-a-script).
 
 ---
 
@@ -2160,6 +2185,71 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 ---
 
+## Run Commands
+
+A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
+
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase` and `mvp-phase`.
+
+```bash
+# Start a run. The arguments stand after `--`, or come from a quoted heredoc.
+gsd_run run start <workflow> -- <arguments>
+gsd_run run start <workflow> --stdin
+
+# Print one value, or all values
+gsd_run run get --run <id> [<key>]
+
+# Store a value that a step decided
+gsd_run run set --run <id> --key <key> (--value <value> | --stdin)
+
+# Print the command that continues the run
+gsd_run run resume-command --run <id>
+
+# Print the open runs
+gsd_run run list
+
+# End a run and remove its record
+gsd_run run end --run <id>
+```
+
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+
+An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
+
+In a workflow with a description (`add-backlog`, `add-phase` and `insert-phase`), `--run` is a flag only when a run id follows it. Other text after `--run` is part of the description. The resume command holds `--ws <name>` when the run has a workstream.
+
+A phase folder name must not hold a quote, a backtick, `$`, a backslash or a control character. `scaffold phase-dir`, `phase.add` and `phase.insert` refuse such a phase id or `project_code` and make no folder. `init phase-op` and `init plan-phase` refuse it before they name a new folder in `expected_phase_dir`. A run refuses an existing folder with such a name.
+
+The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
+
+`run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+```bash
+# Answer if a command may convert a phase
+gsd_run query check phase-not-started <phase> [--force]
+```
+
+The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. With `--run`, the `force` value of the run applies.
+
+The verb answers three questions in this order:
+
+1. **Which phase?** The section of ROADMAP.md that `roadmap get-phase` finds for the typed text. The number in that section is the phase from then on. Without a section, the typed text is the phase.
+2. **Which folders?** Only a folder that belongs to this phase counts.
+   - A regular file never counts.
+   - A live folder that matches the number counts. A folder whose own id is the id of another section belongs to that section.
+   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them; 4.1 is listed only by a list that reaches it, such as `Phases 1-4.1`. `Phase 5` in such a list lists phase 5. A version line holds at most one list, directly after a dash with a space before it, an opening bracket, a colon or a comma; a list outside brackets goes before one inside them. A single number that a word follows, and a phase that other text mentions, are not listed; a range as the first item after `Phases` counts whatever follows it. A number with another character on it, such as `1/4` or `1%`, is not a phase.
+   - When the current milestone names no phase, it lists each open entry (`- [ ]`) that no milestone heading or bullet holds.
+   - For a section of another milestone, the archive of its version counts. Without a known version, all archives count, the dated and the workstream archives included.
+   - For a section of the current milestone, only the archive of exactly the current version counts. A roadmap without a milestone section or list has only current sections.
+   - Without a section, no archive counts.
+3. **Which status?** The disk status of each folder that counts. The most advanced status wins. Without a folder, `disk_status` is `no_directory`.
+
+The exit status is `69` when an answer is not possible, and `message` names what to repair: ROADMAP.md is missing or cannot be read, a folder cannot be listed or read, a matching name is a link, or two live folders have the same number. `--force` does not open this answer.
+
+Limit: a shipped phase with an open box in a plain list that nobody rewrote looks like a restarted number when the current milestone names no phase in a form that is read, so its archive does not count. Write the list as `Phases 5-6` after a dash, a colon or a bracket.
+
+---
+
 ## Scaffold Commands
 
 Create pre-structured files and directories.
@@ -2176,6 +2266,9 @@ node gsd-tools.cjs scaffold verification --phase N
 
 # Create phase directory
 node gsd-tools.cjs scaffold phase-dir --phase N --name "phase name"
+
+# The same, and also write `.gitkeep` in it
+node gsd-tools.cjs scaffold phase-dir --phase N --name "phase name" --gitkeep
 ```
 
 The verification scaffold omits frontmatter `status` until the verifier writes a verdict
@@ -2560,7 +2653,7 @@ The current runtime is resolved in this order: `GSD_RUNTIME`, `runtime` in the c
 
 **`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt`, `--prompt-file` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
 
-**`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
+**`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. After a failed write of the record for the phase or plan, the answer also has `keyedFailed: true`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
 
 **`resolve-dispatch-type`** prints the subagent type to use for `--requested <name>`: the name unchanged on runtimes with named dispatch (Claude Code, OpenCode and others), and on a runtime with built-in types only (Kimi Code) the closest built-in (`coder`, `explore` or `plan`) chosen by the name's role suffix.
 

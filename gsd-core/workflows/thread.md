@@ -71,7 +71,7 @@ When SUBCMD=close and SLUG is set (already sanitized):
 
 2. Update the thread file's frontmatter `status` field to `resolved` and `updated` to today's ISO date:
    ```bash
-   gsd_run query frontmatter.set .planning/threads/{SLUG}.md --field status --value resolved
+   gsd_run query frontmatter.set .planning/threads/{SLUG}.md --field status --value resolved || exit
    gsd_run query frontmatter.set .planning/threads/{SLUG}.md --field updated --value YYYY-MM-DD
    ```
 
@@ -133,7 +133,7 @@ Resume the thread — load its context into the current session. Read the file c
 
 Update the thread's frontmatter `status` to `in_progress` if it was `open`:
 ```bash
-gsd_run query frontmatter.set .planning/threads/{SLUG}.md --field status --value in_progress
+gsd_run query frontmatter.set .planning/threads/{SLUG}.md --field status --value in_progress || exit
 gsd_run query frontmatter.set .planning/threads/{SLUG}.md --field updated --value YYYY-MM-DD
 ```
 
@@ -151,7 +151,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-   SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw)
+   SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw) || exit
    ```
 
 2. Create the threads directory if needed:

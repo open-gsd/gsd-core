@@ -21,7 +21,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PARENT_INFO=$(gsd_run query find-phase "${PARENT_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
+PARENT_INFO=$(gsd_run query find-phase "${PARENT_PHASE}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # Extract directory from PARENT_INFO JSON, then find UAT file in that directory
 ```
 
@@ -53,7 +53,7 @@ mv .planning/debug/{slug}.md .planning/debug/resolved/
 **6. Commit updated artifacts:**
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs(phase-${PARENT_PHASE}): resolve UAT gaps and debug sessions after ${PHASE_NUMBER} gap closure" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${PLANNING_ROOT}"/phases/*${PARENT_PHASE}*/*-UAT.md .planning/debug/resolved/*.md
 ```

@@ -1930,6 +1930,24 @@ describe('diagnose-issues: pre-dispatch worktree base-check (#2649)', () => {
     const content = fs.readFileSync(DIAGNOSE_ISSUES_PATH, 'utf-8');
     assert.ok(content.includes('#2649'), 'diagnose-issues.md must reference #2649');
   });
+
+  // #7876: an older record would govern the dispatch, so a failed write stops the block.
+  test('a failed isolation record ends the block with its status, before the debugger model is resolved', { skip: require('./helpers/bash-probe.cjs').skipUnless('bash') }, () => {
+    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+    const lines = span('gsd-core/workflows/diagnose-issues.md', 'if [ "$ISOLATION" = "harness-worktree" ]', 'DEBUGGER_MODEL=');
+    // No `set -e`: the shipped line alone has to end the block.
+    const r = runBash(lines, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: [
+        'ISOLATION=harness-worktree; GSD_WS=""',
+        'gsd_run() { case "$*" in *--force-isolation*) echo RECORD >&2; return 7 ;; *shouldDegrade*) echo false ;; *) echo "LATER $*" >&2 ;; esac; }',
+      ],
+      probe: 'echo AFTER >&2',
+    });
+    assert.equal(r.status, 7, r.stderr);
+    assert.match(r.stderr, /^RECORD$/m, 'the forced record call ran');
+    assert.doesNotMatch(r.stderr, /^(LATER|AFTER)/m, 'nothing after the failed call runs');
+  });
 });
 
 describe('execute-plan Pattern A: pre-dispatch worktree base-check (#2649)', () => {

@@ -18,7 +18,20 @@ IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
 {phase_number}
 GSD_PHASE_END
 PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
-PLAN_REQS=$(set -o pipefail; gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" | jq -r '.plans[]' | tr -d '\r' | while IFS= read -r p; do FM=$(gsd_run query frontmatter.get "{project_root}/$p" --field requirements --raw) || exit; case $FM in (*'"error":'*) echo "$p" >&2; esac; jq -r '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")' <<<"$FM" || exit; done | tr -d '\r' | sort -u) || { echo "Could not read the plans" >&2; exit 1; }
+PLANS_JSON=$(gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}") || { echo "Could not read the plans" >&2; exit 1; }
+if [[ "$PLANS_JSON" == @file:* ]]; then PLANS_JSON=$(cat "${PLANS_JSON#@file:}") || exit 1; fi
+PLAN_LIST=$(printf '%s\n' "$PLANS_JSON" | jq -r '.plans[]') || { echo "Could not read the plans" >&2; exit 1; }
+PLAN_LIST=$(printf '%s\n' "$PLAN_LIST" | tr -d '\r')
+CLAIMS=""
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  FM=$(gsd_run query frontmatter.get "{project_root}/$p" --field requirements --raw) || { echo "Could not read the plans" >&2; exit 1; }
+  case $FM in (*'"error":'*) echo "$p" >&2; esac
+  IDS=$(jq -r '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")' <<<"$FM") || { echo "Could not read the plans" >&2; exit 1; }
+  CLAIMS="${CLAIMS}${IDS}
+"
+done <<<"$PLAN_LIST"
+PLAN_REQS=$(printf '%s' "$CLAIMS" | tr -d '\r' | sed '/^$/d' | sort -u)
 ```
 Exit 1: surface the error and stop; it is not a gap. A path on stderr: a plan whose `requirements` did not read; name it.
 

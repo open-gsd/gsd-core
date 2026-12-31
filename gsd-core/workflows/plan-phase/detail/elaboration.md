@@ -205,9 +205,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 **Read pass count:**
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the bounce settings were not read" >&2; exit 1; }
-BOUNCE_PASSES=$(gsd_run query config-get workflow.plan_bounce_passes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "2")
-BOUNCE_SCRIPT=$(gsd_run query config-get workflow.plan_bounce_script --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+BOUNCE_PASSES=$(gsd_run query config-get workflow.plan_bounce_passes --default 2 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+BOUNCE_SCRIPT=$(gsd_run query config-get workflow.plan_bounce_script --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Display banner:

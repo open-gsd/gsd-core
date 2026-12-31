@@ -17,13 +17,12 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Read project state to determine current position:
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no state was read" >&2; exit 1; }
 : "${GSD_WS?}"
 # Get state snapshot
-gsd_run query state.json ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "{}"
+gsd_run query state.json ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
-If the block prints `is not defined here`, stop and report the error. Do not route.
+If the block fails, stop and report the error. Do not route.
 
 Also read:
 - `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`) — current phase, progress, plan counts
@@ -58,7 +57,7 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 ROLE=$(printf '%s\n' "$GSD_ARGS" | sed -nE 's/.*--role +(.*)$/\1/p')
-if [ -n "$ROLE" ]; then PAUSED=$(gsd_run state sessions --role "$ROLE" --pick paused); else PAUSED=$(gsd_run state sessions --pick paused); fi
+if [ -n "$ROLE" ]; then PAUSED=$(gsd_run state sessions --role "$ROLE" --pick paused) || exit; else PAUSED=$(gsd_run state sessions --pick paused) || exit; fi
 [ "$PAUSED" = "true" ]
 ```
 A session that paused under a role and wrote no session record (no STATE.md) passes `--role <text>` here as well. If the fence exits 0, or if STATE.md shows `paused_at`, do not route forward: the next action is `/gsd:resume-work` (Route 8). Skip Gate 1 and the other gates and routes and continue at `show_and_execute`.
@@ -125,7 +124,7 @@ Illustrative bash:
 ```bash
 : "${GSD_WS?}"
 INCOMPLETE_PHASE=""
-ROADMAP_JSON=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }})
+ROADMAP_JSON=$(gsd_run query roadmap.analyze ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "roadmap.analyze failed: routing goes on without the resume scan." >&2; ROADMAP_JSON='{"error":"roadmap.analyze failed"}'; }
 ROADMAP_SCOPE=$(echo "$ROADMAP_JSON" | jq -r 'if .error then .error else (.scope // "complete") end')
 if [ $? -ne 0 ] || [ -z "$ROADMAP_JSON" ]; then
   echo "⚠ WARNING: resume-incomplete-phase scan could not run (roadmap.analyze failed)." >&2
@@ -145,7 +144,7 @@ elif [ "$ROADMAP_SCOPE" != "complete" ]; then
 else
   # A phase with no plans (`plan_count` 0) has nothing to resume.
   for PHASE_NUM in $(echo "$ROADMAP_JSON" | jq -r '.phases[] | select(.plan_count != 0) | (.number // .phase_number // empty)'); do
-    PHASE_STATE=$(gsd_run query phase-plan-index "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+    PHASE_STATE=$(gsd_run query phase-plan-index "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || { echo "phase-plan-index failed for phase $PHASE_NUM: see the error above." >&2; PHASE_STATE=unknown; }
     case "$PHASE_STATE" in
       complete|no_plans) ;;
       incomplete) INCOMPLETE_PHASE="$PHASE_NUM"; break ;;
@@ -217,7 +216,7 @@ Choice [S]:
 2. Commit the deferral record:
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs: defer incomplete Phase {src} items to backlog" \
   --files "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -285,8 +284,8 @@ If all phases are complete, bind the current milestone and read its route:
 
 ```bash
 : "${GSD_WS?}"
-MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version)
-MILESTONE_ROUTE=$(gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route)
+MILESTONE_VERSION=$(gsd_run query init.milestone-op ${GSD_WS:+--ws=${GSD_WS##* }} --pick milestone_version) || exit
+MILESTONE_ROUTE=$(gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick route) || exit
 ```
 
 → `audit` or `close` (no audit, a stale one or an unreadable status routes to the audit; passed or tech debt to the close): Next action: `: "${GSD_WS?}"; gsd_run query milestone.next-step "${MILESTONE_VERSION}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick next_command`
@@ -314,7 +313,8 @@ CONVERGENCE_ARGS=""
 # Lane flags derived from the declared roster (#2800/#2272); --all and --text are convergence
 # controls, not reviewer lanes, so they stay literal.
 : "${GSD_WS?}"
-for REVIEW_FLAG in $(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) --all --text; do
+LANE_FLAGS=$(gsd_run review-lane flags ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+for REVIEW_FLAG in $(printf '%s\n' "$LANE_FLAGS") --all --text; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
     CONVERGENCE_ARGS="${CONVERGENCE_ARGS} ${REVIEW_FLAG}"
   fi
@@ -330,10 +330,9 @@ fi
 If `PLAN_STRATEGY` is `converge`, fail fast unless the convergence feature gate is enabled:
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 : "${GSD_WS?}"
 if [ "$PLAN_STRATEGY" = "converge" ]; then
-  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+  CONVERGENCE_ENABLED=$(gsd_run query config-get workflow.plan_review_convergence --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   if [ "$CONVERGENCE_ENABLED" != "true" ]; then
     printf '%s\n' \
       '/gsd:progress --next --converge is disabled (workflow.plan_review_convergence=false).' \

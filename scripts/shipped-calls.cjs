@@ -186,6 +186,9 @@ function workstreamOf({ args, pos }, reaching, written) {
   let unsplit = false;
   let unstripped = false;
   const before = written.filter((a) => a.pos < pos);
+  // #7877: `--run <id>` gives a verb the workstream of the run. The family `run` takes no workstream from it.
+  const verb = args.find((token) => token !== 'query' && !isFlagToken(token));
+  const ofRun = verb !== 'run' && !verb?.startsWith('run.');
   /** Notes what `value` passes as the name. */
   const named = (value) => { unstripped ||= holdsPrefix(value, before); };
   for (let i = 0; i < args.length; i += 1) {
@@ -194,6 +197,12 @@ function workstreamOf({ args, pos }, reaching, written) {
     if (token === PLACEHOLDER) {
       forwards = true;
       words.add(i);
+      continue;
+    }
+    if (ofRun && (token === '--run' || token.startsWith('--run='))) {
+      forwards = true;
+      words.add(i);
+      if (token === '--run' && args[i + 1] !== undefined) words.add(i += 1);
       continue;
     }
     if (isWsFlag(token)) {

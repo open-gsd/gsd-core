@@ -8,7 +8,7 @@ Read all files referenced by the invoking prompt's execution_context before star
 
 <process>
 ```bash
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
@@ -85,8 +85,8 @@ Parse JSON output:
 
 **Isolation/worktrees compatibility check (#2486):** the SDK is runtime-neutral, so this check runs here, using the same negotiation the execution-workflow guards use. It catches an explicit `workflow.use_worktrees: true` on a runtime whose declared `dispatch.isolation` is `none`. A worktree-capable install that shares the repo can leave that value. `/gsd:execute-phase` and `/gsd:quick` fail closed on it. The gate is the **declared capability, not the runtime name** (#2584), and the resolver fail-closes unknown/undeclared/`undocumented` values to `none`. Use `inspect-dispatch-isolation`, the **sentinel-free** inspection verb. Never use `dispatch-isolation`: its #3045 contract always records the decision to the executor-dispatch sentinel. The isolation guards enforce that sentinel against real dispatches, so a read-only diagnostic must not stamp it. "Sentinel-free" is the only claim this check depends on. Like every `gsd_run` call, inspection still runs the shared CLI bootstrap. That can repair a stale `.planning/active-workstream` pointer or rebuild compiled modules. Those are pre-existing, verb-independent, and cannot block a dispatch. Writing the sentinel can:
 
-The worktrees read deliberately carries no `--default`/fallback, exactly as `settings.md` does
-it: W025's claim is that the config **sets** the key to a non-false value, so an absent key
+The worktrees read carries no value fallback, the same as `settings.md`. Its `--default ""`
+prints empty output for an absent key, and a failed read stops the block. W025's claim is that the config **sets** the key to a non-false value, so an absent key
 (empty output) must stay distinguishable from an explicit `true`. A `|| echo "true"` fallback
 collapses that distinction and makes the check fire on a config that never set the key —
 correct only on an emit where `_stampNonClaudeRuntimeDefaults` happened to rewrite the line to
@@ -106,7 +106,7 @@ internally-fail-closed `none` alike. Distinguishing those two would need the ver
 provenance, which is out of scope here.
 
 ```bash
-_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw 2>/dev/null)
+_INSPECTED_RAW=$(gsd_run query inspect-dispatch-isolation --raw)
 _ISOLATION_RC=$?
 if [ $_ISOLATION_RC -ne 0 ] || [ -z "$_INSPECTED_RAW" ]; then
   INSPECTED_ISOLATION=none
@@ -120,7 +120,7 @@ case "$INSPECTED_ISOLATION" in
   *) INSPECTED_ISOLATION=none; INSPECTED_RESOLVED=false ;;   # out of vocabulary is not a verdict either
 esac
 
-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)
+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default "" --raw) || exit
 if [ "$INSPECTED_ISOLATION" = "none" ] && [ -n "$USE_WORKTREES" ] && [ "$USE_WORKTREES" != "false" ]; then
   if [ "$INSPECTED_RESOLVED" = "true" ]; then
     echo "W025: the project config sets workflow.use_worktrees to a non-false value, but this runtime has no usable executor-isolation primitive — dispatch.isolation resolves to none, declared as none, or fail-closed because the capability could not be determined — so /gsd:execute-phase and /gsd:quick will fail closed. Fix: run /gsd:settings and answer No to Worktrees, or the user can edit the project config (or the active workstream's config.json when one is active) to set workflow.use_worktrees: false. Set it explicitly rather than deleting the key — an absent key resolves to false only on an emit whose default was stamped to false, and to true otherwise."

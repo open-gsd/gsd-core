@@ -184,7 +184,7 @@ After digesting a source, persist it so future runs can reuse it:
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id>
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query classify-confidence --provider <provider-id> --verified
 ```
@@ -572,7 +572,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}

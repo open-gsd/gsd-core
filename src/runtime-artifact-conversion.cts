@@ -4013,11 +4013,18 @@ function _negotiatedDispatchIsolation(runtime: string): string {
 }
 
 /** The forwarded workstream a shipped read may carry, in the two spellings CONTRIBUTING.md allows. */
-const FORWARDED_WORKSTREAM = String.raw`((?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\*(?: |\[\[:space:\]\])\}\})?)`;
-const readOf = (args: string, fallback: string) =>
-  new RegExp(String.raw`config-get ${args} --raw${FORWARDED_WORKSTREAM} 2>\/dev\/null \|\| echo "${fallback}"`, 'g');
+const FORWARDED_WORKSTREAM = String.raw`(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\*(?: |\[\[:space:\]\])\}\})?`;
+/**
+ * A read that takes its default from the verb (#7876): `$1` and `$2` are the text before and after the value.
+ * The end of the substitution, `|| exit` or the end of the line follows, so a read with a redirect or a
+ * fallback after it is not this form.
+ */
+const readOf = (key: string, literal: string) => new RegExp(
+  String.raw`(config-get ${key} --default )${literal}( --raw${FORWARDED_WORKSTREAM})(?=[ \t]*(?:\)|\|\| *exit\b|${'`'}|#|\r?$))`,
+  'gm',
+);
 const USE_WORKTREES_READ = readOf(String.raw`workflow\.use_worktrees`, 'true');
-const RUNTIME_READ = readOf('runtime --default claude', 'claude');
+const RUNTIME_READ = readOf('runtime', 'claude');
 
 /**
  * #1521: Every non-Claude runtime resolves its own runtime identity from a
@@ -4041,15 +4048,9 @@ const RUNTIME_READ = readOf('runtime --default claude', 'claude');
  */
 function _stampNonClaudeRuntimeDefaults(content: string, runtime: string): string {
   if (_negotiatedDispatchIsolation(runtime) === 'none') {
-    content = content.replace(
-      USE_WORKTREES_READ,
-      'config-get workflow.use_worktrees --default false --raw$1 2>/dev/null || echo "false"',
-    );
+    content = content.replace(USE_WORKTREES_READ, '$1false$2');
   }
-  content = content.replace(
-    RUNTIME_READ,
-    `config-get runtime --default ${runtime} --raw$1 2>/dev/null || echo "${runtime}"`,
-  );
+  content = content.replace(RUNTIME_READ, `$1${runtime}$2`);
   return content;
 }
 

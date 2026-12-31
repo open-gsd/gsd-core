@@ -14,8 +14,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 ```bash
 : "${GSD_WS?}"
 CURRENT_BASE=$(git rev-parse HEAD)
-QB_RESUME_JSON=$(gsd_run quick-batch resume --batch "$RESUME_BATCH_ID" --current-base-revision "$CURRENT_BASE" --raw ${GSD_WS:+--ws=${GSD_WS##* }})
-QB_RESUME_RC=$?
+QB_RESUME_JSON=$(gsd_run quick-batch resume --batch "$RESUME_BATCH_ID" --current-base-revision "$CURRENT_BASE" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && QB_RESUME_RC=0 || QB_RESUME_RC=$?
 if [[ "$QB_RESUME_JSON" == @file:* ]]; then QB_RESUME_JSON=$(cat "${QB_RESUME_JSON#@file:}"); fi
 ```
 

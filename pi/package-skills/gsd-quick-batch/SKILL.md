@@ -72,11 +72,12 @@ and newlines in the text cannot break out). Paste the exact contents of the
 
 ```bash
 QUICK_BATCH_PARSE_FILE=$(mktemp)
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" quick-batch parse-args --raw --stdin > "$QUICK_BATCH_PARSE_FILE" 2>&1 <<'GSD_QUICK_BATCH_ARGS_END'
+QUICK_BATCH_PARSE_RC=0
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" quick-batch parse-args --raw --stdin > "$QUICK_BATCH_PARSE_FILE" 2>&1 <<'GSD_QUICK_BATCH_ARGS_END' || QUICK_BATCH_PARSE_RC=$?
 <the exact contents of the `<arguments>` block, verbatim>
 GSD_QUICK_BATCH_ARGS_END
-QUICK_BATCH_PARSE_RC=$?
 QUICK_BATCH_PARSE=$(cat "$QUICK_BATCH_PARSE_FILE"); rm -f "$QUICK_BATCH_PARSE_FILE"
+printf 'QUICK_BATCH_PARSE_RC=%s\n%s\n' "$QUICK_BATCH_PARSE_RC" "$QUICK_BATCH_PARSE"
 ```
 
 (This parse happens
