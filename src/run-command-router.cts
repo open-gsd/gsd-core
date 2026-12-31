@@ -143,7 +143,7 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
       }),
       'test-files': () => ofRun('test-files', (id, flags) => {
         const text = flags['stdin'] === true ? stdinText() : null;
-        if (text === null) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run test-files needs --stdin from a pipe or a heredoc');
+        if (text === null) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run test-files requires --stdin from a pipe or a heredoc');
         return emit(executeRun.setTestFiles(context, id, text), (value) => output(value, raw));
       }),
       list: () => {

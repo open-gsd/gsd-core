@@ -1342,6 +1342,9 @@ const NEEDS: Record<string, string[][]> = {
       'prior-verifications', 'safe-resume'].map((word) => `check.${word}`),
     ...['dispatch', 'end', 'get', 'resume-command', 'set', 'test-files', 'wave'].map((word) => `run.${word}`),
   ].map((verb) => [verb, each('run')])),
+  // Each of these two also refuses without its own input.
+  'run.set': [['run'], ['key'], ['value', 'stdin']],
+  'run.test-files': each('run', 'stdin'),
   'claude-orchestration.emit-workflow': each('waves', 'run-id'),
   'claude-orchestration.resolve-wave-dispatch': each('waves', 'run-id'),
   commit: [['<1>', 'amend']],
