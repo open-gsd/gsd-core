@@ -34,6 +34,7 @@ const { seedPhase } = require('./fixtures/index.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { QUICK_HOST_CONTRACT } = require('../gsd-core/bin/lib/loop-host-contract.cjs');
 
 function writeConfig(tmpDir, config) {
   fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
@@ -175,6 +176,33 @@ describe('compound-fact folding at the init seam — matrix §B', () => {
       const occurrences = output.section_manifest.included.filter((id) => id === 'discussion-phase');
       assert.equal(occurrences.length, 1, 'discussion-phase must appear exactly once in included, never duplicated by the fold');
     });
+  });
+
+  // #6534 (ADR-6178 D5): the step files that hold the discuss:* and verify:* hook calls load only under their mode.
+  describe('query init.quick loads the step file of a mode-gated quick cell only under its mode (#6534)', () => {
+    const GATED = QUICK_HOST_CONTRACT.find((h) => h.host === 'quick').cells.filter((c) => c.mode !== 'always');
+    const FLAG_SETS = [
+      [[], []],
+      [['--research'], []],
+      [['--discuss'], ['discuss']],
+      [['--validate'], ['validate']],
+      [['--discuss', '--validate'], ['discuss', 'validate']],
+      [['--full'], ['discuss', 'validate']],
+    ];
+
+    test('both modes gate cells', () => {
+      assert.deepEqual([...new Set(GATED.map((c) => `${c.mode} ${c.file}`))].sort(),
+        ['discuss quick/steps/discussion-phase.md', 'validate quick/steps/quick-verification.md']);
+    });
+
+    for (const [flags, modes] of FLAG_SETS) {
+      test(`${flags.join(' ') || 'no flag'} loads the step files of: ${modes.join(', ') || 'no gated mode'}`, () => {
+        const { section_manifest: manifest } = runInitJson(['query', 'init.quick', 'desc', ...flags], tmpDir);
+        for (const cell of GATED) {
+          assert.equal(manifest.read.includes(`gsd-core/workflows/${cell.file}`), modes.includes(cell.mode), `${cell.point} ${cell.kind}`);
+        }
+      });
+    }
   });
 
   // B5-B6: cmdInitAutonomous folds --converge OR --cross-ai into one plan_strategy_converge fact.
