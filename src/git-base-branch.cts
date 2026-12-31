@@ -723,24 +723,35 @@ function isRegularFile(file: string): boolean {
 }
 
 /**
- * True for an existing file that git cannot take into the index of `cwd`: a link leads to it (a folder of its path is
- * a link, or the project's planning folder is outside the checkout), or it is ignored. No ignore rule counts for a
- * tracked file; a link does, also when git still tracks the name.
+ * True when a part of the typed path of `full` below `root` is a link, the file itself included, wherever it leads and
+ * also when it leads nowhere. False for a path that is not below `root`.
+ */
+function linkOnPath(root: string, full: string): boolean {
+  if (tryWithinRootLexical(full, root) === null) return false;
+  let at = root;
+  for (const part of path.relative(root, full).split(path.sep)) {
+    at = path.join(at, part);
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * True for a file that git cannot take into the index of `cwd`: a link leads to it (a part of its path is a link, or
+ * the project's planning folder is outside the checkout), or it is ignored. No ignore rule counts for a tracked file;
+ * a link does, also when git still tracks the name. A file that does not exist and has no link on its path is not one.
  */
 function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string, tracked: boolean): boolean {
   const full = path.resolve(cwd, file);
+  if (linkOnPath(cwd, full) || linkOnPath(ctx.planningRoot, full)) return true;
   if (!fs.existsSync(full)) return false;
   const real = fs.realpathSync.native(full);
   const inside = (root: string) => tryWithinRoot(real, root, PathAcceptance.AbsoluteInsideRoot) !== null;
   if (!inside(cwd)) return inside(ctx.planningRoot);
-  if (tryWithinRootLexical(full, cwd) !== null) {
-    const relative = path.relative(cwd, full);
-    let folder = cwd;
-    for (const part of relative.split(path.sep).slice(0, -1)) {
-      folder = path.join(folder, part);
-      if (fs.lstatSync(folder).isSymbolicLink()) return true;
-    }
-  }
   // check-ignore takes no literal magic, and reads a leading colon as magic.
   return !tracked && stepGit(cwd, ['check-ignore', '-q', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;
 }
