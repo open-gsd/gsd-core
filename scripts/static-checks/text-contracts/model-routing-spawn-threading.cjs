@@ -95,16 +95,16 @@ module.exports = {
     ctx.doc(`${WORKFLOWS}/code-review.md`)
       .has('init.code-review --run {run}', 'code-review.md must resolve the routed model')
       .has('`reviewer_model` of `init.code-review`', 'code-review.md must resolve the routed model into the spawn')
-      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'REVIEWER_MODEL') || 'no such spawn', 'the gsd-code-reviewer spawn of code-review.md must thread model="{REVIEWER_MODEL}"');
+      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'reviewer_model') || 'no such spawn', 'the gsd-code-reviewer spawn of code-review.md must thread model="{reviewer_model}"');
 
     ctx.doc(`${WORKFLOWS}/code-review-fix.md`)
       .has('`reviewer_model` of `init.code-review`', 'the code-review-fix.md re-review must resolve the routed model')
-      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'REVIEWER_MODEL') || 'no such spawn', 'the re-review spawn of code-review-fix.md must thread model="{REVIEWER_MODEL}"')
+      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'reviewer_model') || 'no such spawn', 'the re-review spawn of code-review-fix.md must thread model="{reviewer_model}"')
       .has('`fixer_model` of `init.code-review`', 'code-review-fix.md must resolve the fixer model')
       .satisfies((text) => {
-        const fixerSpawns = text.split('subagent_type="gsd-code-fixer", model="{FIXER_MODEL}"').length - 1;
+        const fixerSpawns = text.split('subagent_type="gsd-code-fixer", model="{fixer_model}"').length - 1;
         return fixerSpawns === 2 || `found ${fixerSpawns}`;
-      }, 'both gsd-code-fixer spawns of code-review-fix.md must thread FIXER_MODEL');
+      }, 'both gsd-code-fixer spawns of code-review-fix.md must thread fixer_model');
 
     ctx.doc(`${WORKFLOWS}/quick.md`)
       .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'reviewer_model', true) || 'no such spawn', 'the quick.md review step must thread the reviewer\'s own model="{reviewer_model}" from the init.quick bundle')

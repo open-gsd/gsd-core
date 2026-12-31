@@ -37,7 +37,7 @@ gsd_run query init.code-review --run {run}
 
 If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir` and `phase_number`.
 
-Keep the values of the prompts too: `fixer_model`, `agent_skills_fixer`, `reviewer_model`, `agent_skills_reviewer` and `reviewer_contributions`. The two models are the ones that `resolve-model` gives, so `model_overrides` apply (#2072).
+Parse JSON for: `fixer_model`, `agent_skills_fixer`, `reviewer_model`, `agent_skills_reviewer` and `reviewer_contributions`. The two models are the ones that `resolve-model` gives, so `model_overrides` apply (#2072).
 
 If `phase_found` is false, show this error, run step `end_run` and exit:
 
@@ -91,7 +91,7 @@ The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_pa
 
 | Placeholder | Value |
 |---|---|
-| `{FIXER_MODEL}` | `fixer_model` of `init.code-review` |
+| `{fixer_model}` | `fixer_model` of `init.code-review` |
 | `{CARRIED_PATH}` | `carried_findings_path`. With `none`, drop its two lines. |
 | `${REVIEW_PATH}`, `${PHASE_DIR}`, `${PADDED_PHASE}` | `review_path`, `phase_dir`, `padded_phase` |
 | `${FIX_SCOPE}`, `${FIX_REPORT_PATH}`, `${ITERATION}` | `fix_scope`, `fix_report_path`, `iteration` |
@@ -108,10 +108,10 @@ The agent runs in a subagent. It returns no output until it is done, about 1 to 
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`FIXER_MODEL`, `REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`fixer_model`, `reviewer_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```text
-Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
+Agent(subagent_type="gsd-code-fixer", model="{fixer_model}", prompt="
 <required_reading>
 ${REVIEW_PATH}
 {CARRIED_PATH}
@@ -192,7 +192,7 @@ A re-review takes its values from the last answer of the loop:
 
 | Placeholder | Value |
 |---|---|
-| `{REVIEWER_MODEL}` | `reviewer_model` of `init.code-review` |
+| `{reviewer_model}` | `reviewer_model` of `init.code-review` |
 | `${EXTERNAL_EVIDENCE_BLOCK}` | `lane_evidence` and one empty line. Nothing when it is empty (#5019). |
 | `${REVIEW_DEPTH}` | `depth` |
 | `${PHASE_DIR}`, `${REVIEW_PATH}` | `phase_dir`, `review_path` |
@@ -206,7 +206,7 @@ A re-review takes its values from the last answer of the loop:
 **Re-review dispatch** (every iteration):
 
 ```text
-Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
+Agent(subagent_type="gsd-code-reviewer", model="{reviewer_model}", prompt="
 ${EXTERNAL_EVIDENCE_BLOCK}<config>
 depth: ${REVIEW_DEPTH}
 phase_dir: ${PHASE_DIR}
@@ -226,7 +226,7 @@ ${REVIEWER_CONTRIBUTIONS}}")
 **Re-fix dispatch.** The placeholders are the ones of `spawn_fixer`, with the values of the last answer. With `none` as the carried path, drop its two lines.
 
 ```text
-Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
+Agent(subagent_type="gsd-code-fixer", model="{fixer_model}", prompt="
 <required_reading>
 ${REVIEW_PATH}
 {CARRIED_PATH}

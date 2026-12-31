@@ -39,7 +39,7 @@ gsd_run query init.code-review --run {run}
 
 If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir`, `commit_docs`, `fallow_enabled`, `fallow_mcp` and `section_manifest`.
 
-Keep the values of the reviewer prompt too: `reviewer_model`, `agent_skills_reviewer` and `reviewer_contributions`. The model is the one that `resolve-model gsd-code-reviewer` gives, so `model_overrides` apply (#2072).
+Parse JSON for: `reviewer_model`, `agent_skills_reviewer` and `reviewer_contributions`. The model is the one that `resolve-model gsd-code-reviewer` gives, so `model_overrides` apply (#2072).
 
 If `phase_found` is false, show this error, run step `end_run` and exit:
 
@@ -129,7 +129,7 @@ Fill each placeholder of the prompt from an answer of a verb:
 
 | Placeholder | Value |
 |---|---|
-| `{REVIEWER_MODEL}` | `reviewer_model` of `init.code-review` |
+| `{reviewer_model}` | `reviewer_model` of `init.code-review` |
 | `${FILES_TO_READ}` | one line `- <file>` for each entry of `files` of `review.scope` |
 | `${STRUCTURAL_FINDINGS_BLOCK}` | standard output of `structural_pre_pass`, or nothing |
 | `${EXTERNAL_EVIDENCE_BLOCK}` | standard output of `dispatch_reviewer_lanes`, or nothing |
@@ -153,10 +153,10 @@ Print: `◆ Spawning code reviewer... (runs in a subagent — no output until it
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`reviewer_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```
-Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
+Agent(subagent_type="gsd-code-reviewer", model="{reviewer_model}", prompt="
 <required_reading>
 ${FILES_TO_READ}
 </required_reading>
