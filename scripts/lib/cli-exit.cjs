@@ -84,7 +84,11 @@ function writeAllSync(fd, data) {
     let retries = 0;
     while (offset < buf.length) {
         try {
-            offset += node_fs_1.default.writeSync(fd, buf, offset, buf.length - offset);
+            const written = node_fs_1.default.writeSync(fd, buf, offset, buf.length - offset);
+            offset += written;
+            // The cap counts one stall: a write that made progress starts it again.
+            if (written > 0)
+                retries = 0;
         }
         catch (err) {
             const code = err.code ?? '';

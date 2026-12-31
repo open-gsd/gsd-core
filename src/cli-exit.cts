@@ -73,7 +73,10 @@ function writeAllSync(fd: number, data: string): void {
   let retries = 0;
   while (offset < buf.length) {
     try {
-      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
+      const written = fs.writeSync(fd, buf, offset, buf.length - offset);
+      offset += written;
+      // The cap counts one stall: a write that made progress starts it again.
+      if (written > 0) retries = 0;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? '';
       if (WRITE_RETRY_ERRNOS.has(code) && retries < WRITE_MAX_RETRIES) {
