@@ -518,6 +518,12 @@ describe('#7878: one name and one rule for each file', () => {
     assert.ok(messagesOf(scope).includes('--files src/new.js: two files have this name, and app/src/new.js is taken'), messagesOf(scope));
   });
 
+  test('--files says the number of files one time, after the planning and deleted files are out', (t) => {
+    const { root } = h.project(t);
+    const scope = scopeOf(root, '2 --files src/a.js,.planning/ROADMAP.md');
+    assert.deepEqual(scope.messages.filter((line) => line.startsWith('File scope:')), ['File scope: 1 files from --files override'], messagesOf(scope));
+  });
+
   test('the note for the reviewer covers the list and the line of each finding', (t) => {
     const { app } = subfolderProject(t, ['src/new.js']);
     const note = scopeOf(app, '2').files_note;
