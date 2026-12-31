@@ -3220,6 +3220,13 @@ describe('quick-batch create --run: the stored id and a second call (#7888)', ()
     delete stale.batch_id;
     delete stale.batch_written;
     const refusals = [];
+    const printed = [];
+    const { writeSync } = fs;
+    const mocked = t.mock.method(fs, 'writeSync', (fd, data, ...rest) => {
+      if (fd !== 1) return writeSync.call(fs, fd, data, ...rest);
+      printed.push(String(data));
+      return Buffer.byteLength(data);
+    });
     routeQuickBatchCommand({
       args: ['quick-batch', 'create'],
       cwd: project.root,
@@ -3228,7 +3235,18 @@ describe('quick-batch create --run: the stored id and a second call (#7888)', ()
       error: (message, reason) => refusals.push(reason),
       run: { values: { tasks: '- one\n- two' }, steps: stale, store: () => {}, stored: (key) => record[key], tryStore: () => null },
     });
+    mocked.mock.restore();
     assert.deepEqual([refusals, batches(project)], [[], made]);
+    assert.equal(JSON.parse(printed.join('')).batch_id, made[0]);
+  });
+
+  test('a stored id that was not recorded as written is compared with the tasks as well', (t) => {
+    const project = makeProject(t);
+    const record = {};
+    create(project, record, '- one\n- two');
+    delete record.batch_written;
+    assert.equal(create(project, record, '- three\n- four').length, 1);
+    assert.equal(record.batch_written, undefined);
   });
 
   test('a stored id whose batch holds other tasks is refused', (t) => {
@@ -3284,6 +3302,91 @@ describe('quick-batch merge-manifest: the file beside the run record (#7888)', (
     const later = { env: { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.now() + RETENTION_MS + 60_000) } };
     assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { ...later, input: '- one\n- two' }).exitCode, 0);
     assert.deepEqual([fs.existsSync(file), fs.existsSync(other)], [false, true]);
+  });
+
+  /** A folder stands where the merge file would be, so it cannot be removed as a file. */
+  const folderAtMergeFile = (project) => {
+    const { run, file } = merge(project);
+    fs.unlinkSync(file);
+    fs.mkdirSync(file);
+    return { run, file, record: file.replace(/-merge\.json$/, '.json') };
+  };
+
+  test('run end removes the record although the merge file cannot be removed, and names it', (t) => {
+    const project = makeProject(t);
+    const { run, file, record } = folderAtMergeFile(project);
+    const ended = cli(project, ['run', 'end', '--run', run]);
+    assert.equal(ended.exitCode, 0, ended.output);
+    assert.deepEqual([fs.existsSync(record), fs.existsSync(file), ended.json.left], [false, true, file]);
+  });
+
+  test('the retention removes such a record as well', (t) => {
+    const project = makeProject(t);
+    const { record } = folderAtMergeFile(project);
+    const later = { env: { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.now() + RETENTION_MS + 60_000) } };
+    assert.equal(cli(project, ['run', 'start', 'quick-batch', '--stdin'], { ...later, input: '- one\n- two' }).exitCode, 0);
+    assert.equal(fs.existsSync(record), false);
+  });
+});
+
+// ─── #7888: a planning folder that is a link ────────────────────────────────
+
+describe('quick-batch create in a project whose .planning is a link (#7888)', () => {
+  const noLinks = process.platform === 'win32' && 'a directory link needs a right that a Windows test account lacks';
+  const tasks = '- one\n- two\n';
+  /** Move `.planning` to a new folder outside or inside the project, and leave a link to it. */
+  const linkPlanning = (t, project, where) => {
+    const parent = where === 'outside' ? fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-planning-')) : project.root;
+    if (where === 'outside') t.after(() => cleanup(parent));
+    const target = path.join(parent, 'planning-kept');
+    fs.renameSync(project.planning, target);
+    fs.symlinkSync(target, project.planning, 'dir');
+  };
+
+  for (const where of ['outside', 'inside']) {
+    test(`to a folder ${where} the project, with --file: the batch is made`, { skip: noLinks }, (t) => {
+      const project = makeProject(t);
+      linkPlanning(t, project, where);
+      fs.writeFileSync(path.join(project.planning, 'tasks.md'), tasks);
+      const made = cli(project, ['quick-batch', 'create', '--file', '.planning/tasks.md']);
+      assert.equal(made.exitCode, 0, made.output);
+      assert.equal(fs.existsSync(path.join(project.planning, 'quick-batches', made.json.batchId, 'BATCH.json')), true);
+    });
+
+    test(`to a folder ${where} the project, with --run: the batch is made`, { skip: noLinks }, (t) => {
+      const project = makeProject(t);
+      linkPlanning(t, project, where);
+      const made = cli(project, ['quick-batch', 'create', '--run', startRun(project, 'quick-batch', tasks)]);
+      assert.equal(made.exitCode, 0, made.output);
+      assert.equal(fs.existsSync(path.join(project.planning, 'quick-batches', made.json.batch_id, 'BATCH.json')), true);
+    });
+  }
+
+  test('a linked quick-batches folder below it: refused, nothing written, no id stored', { skip: noLinks }, (t) => {
+    const project = makeProject(t);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-outside-'));
+    t.after(() => cleanup(outside));
+    fs.symlinkSync(outside, path.join(project.planning, 'quick-batches'), 'dir');
+    const run = startRun(project, 'quick-batch', tasks);
+    assert.notEqual(cli(project, ['quick-batch', 'create', '--run', run]).exitCode, 0);
+    assert.deepEqual(fs.readdirSync(outside), []);
+    assert.notEqual(cli(project, ['run', 'get', 'batch_id', '--run', run]).exitCode, 0);
+  });
+
+  test('a linked workstream folder below it: refused, nothing written', { skip: noLinks }, (t) => {
+    const project = makeProject(t, { workstreams: ['ws1'] });
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-outside-'));
+    t.after(() => cleanup(outside));
+    const folder = path.join(project.planning, 'workstreams', 'ws1');
+    fs.writeFileSync(path.join(outside, 'ROADMAP.md'), '# Roadmap\n');
+    cleanup(folder);
+    fs.symlinkSync(outside, folder, 'dir');
+    const run = cli(project, ['run', 'start', 'quick-batch', '--stdin'], { input: `--ws ws1\n${tasks}` });
+    // The start of the run can refuse the link first; with a run, the create must.
+    if (run.exitCode === 0) {
+      assert.notEqual(cli(project, ['quick-batch', 'create', '--run', run.json.run]).exitCode, 0);
+    }
+    assert.equal(fs.existsSync(path.join(outside, 'quick-batches')), false);
   });
 });
 
