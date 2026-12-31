@@ -57,9 +57,9 @@ function runHarness(testDir, args = [], extraEnv = {}) {
   const env = { ...process.env, GSD_TEST_DIR: testDir, ...extraEnv };
   delete env.NODE_TEST_CONTEXT;
   // #4070: strip RUN_TESTS_SHARD_RESERVE inherited from the OUTER job's own
-  // environment. test.yml sets it on the "Run unit tests" step for the real
-  // production shard 1 of the full-scope lane — and since these tests spawn
-  // run-tests.cjs as a CHILD of that same step, they inherit it via
+  // environment. Until #8081 test.yml set it on the "Run unit tests" step, and
+  // an operator can still set it. These tests spawn run-tests.cjs as a CHILD of
+  // the outer run, so they inherit it via
   // `...process.env` above like any other ambient var. Left unstripped, a
   // reserve of 77 weight units utterly dwarfs these synthetic 9-file
   // fixtures' combined weight (~0.3, since none of them are in the real

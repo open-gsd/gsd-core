@@ -231,8 +231,8 @@ function parseShardArg(value) {
 // Parse RUN_TESTS_SHARD_RESERVE (#4070) — "<index>:<weight>", e.g. "1:77":
 // give shard `index` (1-based) a virtual head start of `weight` LPT weight
 // units before any real file is placed. This is an advisory operator knob,
-// not a CLI flag with a hard-error contract like --shard: it is set from a
-// GitHub Actions matrix expression (test.yml), so a malformed or absent value
+// not a CLI flag with a hard-error contract like --shard: a caller sets it in
+// the environment (no workflow does since #8081), so a malformed or absent value
 // must degrade to "no reserve" rather than take the whole job down — the same
 // fail-open precedent as positiveNumberEnv elsewhere in this file. Returns
 // `null` for anything malformed; the caller is responsible for checking
@@ -275,14 +275,11 @@ function parseShardReserve(value) {
 // round-robin byte-identical — callers with no timing data lose nothing.
 //
 // `initialWeights` (#4070, optional): per-bin starting weight, indexed 0..
-// total-1 (bin 0 = shard 1). Some shards carry a FIXED cost this function has
-// no other way to see — test.yml pins four aux suites to shard 1 only, so
-// shard 1's real cost is always "its LPT-balanced unit-test slice PLUS that
-// fixed aux cost," while shards 2..N carry only their slice. Giving bin 0 a
-// virtual head start before any file is placed makes LPT route FEWER files to
-// it, converging every bin's FINAL total (assigned weight + its initial
-// weight) toward equal instead of converging raw assigned weight toward
-// equal — which is what left shard 1 structurally overloaded. Only meaningful
+// total-1 (bin 0 = shard 1). A shard can carry a FIXED cost this function has
+// no other way to see (until #8081, test.yml ran four other suites on shard 1).
+// A virtual head start for that bin before any file is placed makes LPT route
+// FEWER files to it, converging every bin's FINAL total (assigned weight + its
+// initial weight) toward equal instead of raw assigned weight. Only meaningful
 // on the weighted (LPT) path: the round-robin fallback below has no notion of
 // weight to rebalance around, so `initialWeights` is a no-op there — a caller
 // with no timing table has no basis to compute a meaningful reserve either.
