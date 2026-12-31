@@ -51,12 +51,12 @@ EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "
 # #6213: the model follows the routed executor (hinted name first, gsd-executor's tier when the
 # hint has no model_overrides entry and no catalog tier). A failed resolve is NOT "omit model=":
 # it prints EXECUTOR_MODEL_SOURCE=init and the orchestrator keeps init's {executor_model}.
+EXECUTOR_MODEL_SOURCE=init
 if EXECUTOR_MODEL=$(gsd_run query resolve-model "$EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}); then
   EXECUTOR_MODEL_SOURCE=resolved
 else
   echo "⚠ resolve-model failed; the dispatch goes on with init's executor model" >&2
   EXECUTOR_MODEL=""
-  EXECUTOR_MODEL_SOURCE=init
 fi
 
 # #1689 v1 routes only the Agent()-based dispatch. On the orchestrator-worktree

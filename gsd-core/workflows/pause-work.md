@@ -94,7 +94,10 @@ if [ "$AP_KEEP" = yes ]; then AP_MODE=keep-session; fi
 if [ "$AP_REQUEST" = yes ] && [ "$AP_KEEP" = yes ]; then
   echo "autopause=conflict"
 else
-  AP_ROOT=$(gsd_run query project-context --raw) || { echo "project-context failed: the autopause step goes on without it, in the current directory." >&2; AP_ROOT_ERROR=1; }
+  if ! AP_ROOT=$(gsd_run query project-context --raw); then
+    echo "project-context failed: the autopause step goes on without it, in the current directory." >&2
+    AP_ROOT=""
+  fi
   [ -n "$AP_ROOT" ] || AP_ROOT=$PWD
   # gsd-resolve-lib begin gsd-pause-hook.js (#7875): the hook of the install beside gsd_run, never one of the current directory (ADR-7874 D7)
   _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"

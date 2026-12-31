@@ -67,9 +67,11 @@ if [ "$TDD_MODE" = "true" ] && [ "$TDD_PLAN_TYPE" = "tdd" ]; then
       [ "$(tdd_norm_model "$1")" = "$(tdd_norm_model "$2")" ]
     }
     TDD_EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-    if TDD_BASE=$(gsd_run query resolve-model "$TDD_EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}) \
-      && TDD_RED_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-red") \
-      && TDD_GREEN_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-green-refactor"); then
+    TDD_MODEL_ERROR=""
+    TDD_BASE=$(gsd_run query resolve-model "$TDD_EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || TDD_MODEL_ERROR=1
+    TDD_RED_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-red") || TDD_MODEL_ERROR=1
+    TDD_GREEN_KEY_MODEL=$(tdd_gate_model "${TDD_EXECUTOR_TYPE}:tdd-green-refactor") || TDD_MODEL_ERROR=1
+    if [ -z "$TDD_MODEL_ERROR" ]; then
       TDD_RED_MODEL="${TDD_RED_KEY_MODEL:-$TDD_BASE}"
       TDD_GREEN_MODEL="${TDD_GREEN_KEY_MODEL:-$TDD_BASE}"
       if ! tdd_same_model "$TDD_RED_MODEL" "$TDD_GREEN_MODEL"; then

@@ -1529,13 +1529,24 @@ The check accepts only the forms below. It reports each other form.
 | gives a status that the block reads | `gsd_run … && RC=0 \|\| RC=$?`, then use `$RC` |
 | selects a branch | `if ! X=$(gsd_run …); then echo "<what> failed" >&2; exit 1; fi` |
 
+The check finds mistakes in shipped text. Its test runs each accepted form in `bash` with a failing call.
+
 - `exit` and `return` take no status, `"$?"`, or a number from 1 to 255. A bare `exit` is the only command of its group.
-- Only `echo`, `printf`, `rm` and GSD calls can stand before the `exit` of a group.
-- A group can end with `false` when its statement is the last command of the block.
+- Only `echo`, `printf`, `rm` and GSD calls can stand before the `exit` of a group. No `exec`, `command` or `env` can
+  stand before them, and no expansion can write a variable.
+- A group can end with `false` when its statement is the last command of the block. A later `||` needs its own accepted form.
 - The `|| echo` form is only for output that nothing takes: no `$( )`, no file, no function. `>/dev/null` is permitted.
-- The failure branch of an `if` ends with a number from 1 to 255, or prints a warning. It does not use `$?`.
-  In a loop, it can print a line and use `continue`.
-- The next statement can read the status, with `RC=$?` or `if [ $? -ne 0 ]`.
+- A group with a redirect is not an accepted handler.
+- A value is a literal that names the failure. It does not use `$`, and `no error` is not such a value. After a
+  `$( )` call, set the captured variable, or a flag such as `VERIFY_ERROR=1` that the block or its text reads.
+- The status that `RC=$?` saves must keep its value until something reads it. Do not save it in the captured variable.
+- The next statement can read the status only with `RC=$?`. `if [ $? … ]` and `set -e` do not count.
+- The condition of an `if` is the call alone, or `! call`, with no `elif`. One more shape is accepted:
+  `[ … ] && ! call`, also in an `elif` chain, because a failed call there always takes that branch.
+- The failure branch of an `if` ends with a number from 1 to 255, or prints a warning to stderr or to the user.
+  It can give a variable an empty value or a value that names the failure. It does not use `$?`.
+- When the `if` captures the output, the branch must do more than print. In a loop, it can print a line and use `continue`.
+- A branch can end with `false` when the `if` is the last command of the block.
 
 - Do not send the error text to `/dev/null`. The message tells the user what to repair.
 - Do not put a normal answer in the place of a failed call, as `|| echo "true"` does.

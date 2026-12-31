@@ -67,6 +67,7 @@ const WRAPPERS = [
   (b) => `f() { ${b}\n}\nV=$(f)`,
   (b) => `if true; then ${b}\nfi`,
   (b) => `for i in 1; do ${b}\ndone`,
+  (b) => `f() { ${b}\n}\nf || exit`,
 ];
 
 const BODIES = [
@@ -82,7 +83,7 @@ function handlerBlocks() {
     for (const [form, handler] of handlers) {
       const core = `${call} ${handler}`.trimEnd();
       // `return` is a way out only in a function; every other form is named where it stands alone.
-      const named = form === 'return' ? 8 : 0;
+      const named = form === 'return' ? WRAPPERS.length - 1 : 0;
       WRAPPERS.forEach((wrap, at) => out.push({ form: at === named ? form : null, block: wrap(core) }));
       // What can stand around the statement: a second handler, `!`, `set -e`.
       for (const text of [`${core} || true`, `${core} && true`, `! ${core}`, `set -e\n${core}`, `set -e\n! ${core}`]) {
@@ -108,6 +109,8 @@ function ifBlocks() {
           `if ${condition}; then :; else ${body}; fi`,
           `if false; then :; elif ! ${condition}; then ${body}; fi`,
           `if ! ${condition}; then ${body}; elif true; then :; fi`,
+          `if [ 1 = 1 ] && ! ${condition}; then ${body}; fi`,
+          `if [ 1 = 1 ] && ${condition}; then :; else ${body}; fi`,
         ];
         shapes.forEach((shape, at) => wrappers.forEach((wrap, w) => {
           const plain = condition === call && at < 2;

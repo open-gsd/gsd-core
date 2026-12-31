@@ -17,6 +17,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 if ! REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw ${GSD_WS:+--ws=${GSD_WS##* }}); then
   echo "Warning: cannot read workflow.code_review_point (see the error above) — the review goes on with execute:post." >&2
+  REVIEWER_POINT=""
 fi
 case "$REVIEWER_POINT" in execute:post|execute:wave:post) ;; *) REVIEWER_POINT="execute:post" ;; esac
 if ! REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw); then

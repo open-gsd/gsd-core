@@ -173,6 +173,7 @@ if OPEN_PLANS=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
   if [ -n "$OPEN_PLANS" ]; then printf '%s\n' "$OPEN_PLANS"; fi
 else
   echo "Incomplete-plan check FAILED: open plans are unknown; do not report that nothing is open."
+  OPEN_PLANS=""
 fi
 
 # Check for interrupted agents (use has_interrupted_agent and interrupted_agent_id from init)
