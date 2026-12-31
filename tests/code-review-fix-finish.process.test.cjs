@@ -179,6 +179,30 @@ describe('#7878: review.fix-finish', () => {
     assert.equal(h.exists(f.root, backup), true);
   });
 
+  test('the summary reads the fields of the fix report and names what is left (rows 18, 26)', (t) => {
+    const finish = (fixReport, earlier = null) => {
+      const f = fixture(t, { text: '2 --fix' });
+      h.write(f.root, f.paths.review, review('issues_found'));
+      h.write(f.root, f.paths.fix, fixReport);
+      if (earlier !== null) h.write(f.root, `${f.phase}/02-REVIEW.iter2.md`, earlier);
+      return said(f.call('review.fix-finish'));
+    };
+    const all = finish(report());
+    assert.match(all, /Findings:\s*1\b/);
+    assert.match(all, /Fixed:\s*1\b/);
+    assert.match(all, /Status:\s*all_fixed\b/);
+    assert.ok(all.includes('All issues resolved.'), all);
+
+    const none = finish(report().replace('findings_in_scope: 1', 'findings_in_scope: 0'));
+    assert.ok(none.includes('No findings were in fix scope') && !none.includes('All issues resolved'), none);
+
+    const partial = finish(report('partial'));
+    assert.ok(partial.includes('Some issues could not be fixed automatically.') && !partial.includes('All issues resolved'), partial);
+
+    const open = finish(report(), `${review('issues_found')}\n### CR-02: Still here\n\ntext\n`);
+    assert.ok(open.includes('remain open: CR-02') && !open.includes('All issues resolved'), open);
+  });
+
   test('a follow-up command names the workstream only in a workstream run (row 26)', (t) => {
     const inRoot = said(fixture(t).call('review.accept'));
     assert.ok(inRoot.includes('code-review 2') && !inRoot.includes('--ws'), inRoot);
