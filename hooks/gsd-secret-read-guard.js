@@ -3145,7 +3145,7 @@ function consumeHeredocBodiesPrefix(str, i, tags, from = 0) {
       i = next;
       body += line + '\n';
     }
-    bodies.push({ body, quoted: t.quoted, seg: t.seg });
+    bodies.push({ body, quoted: t.quoted, seg: t.seg, ...(t.stripTabs && { stripTabs: true }) });
     if (!terminated) { end = i; break; }
   }
   return { bodies, end, next: tags.length };
@@ -3189,7 +3189,7 @@ function consumeHeredocBodiesJoined(str, i, tags) {
       if (probe === t.tag) { terminated = true; break; }
       body += line + '\n';
     }
-    bodies.push({ body, quoted: t.quoted, seg: t.seg });
+    bodies.push({ body, quoted: t.quoted, seg: t.seg, ...(t.stripTabs && { stripTabs: true }) });
     if (!terminated) break;
   }
   return { bodies, end: i };
@@ -4386,6 +4386,11 @@ function tokenize(str, reading) {
       else if (str.startsWith('<>', j)) { text = '<>'; j += 2; } // read-write: a read, and a write
       else { text = ch; j += 1; }
       if ((text === '<<' || text === '<<-') && i < arithEnd) { i = j; continue; }
+      if ((text === '<<' || text === '<<-') && !namedFd && fd !== '' && fd !== '0' && tokens.length > 0) {
+        const before = tokens[tokens.length - 1];
+        if (!HEREDOC_AFTER.has(before)) HEREDOC_AFTER.set(before, new Set());
+        HEREDOC_AFTER.get(before).add(fd);
+      }
       // A here-document has no op token: what stands before one that is the command's stdin is marked, one time each.
       if ((text === '<<' || text === '<<-') && !namedFd && (fd === '' || fd === '0')) {
         for (let k = tokens.length - 1; k >= 0 && tokens[k].kind !== 'sep' && !BEFORE_HEREDOC.has(tokens[k]); k--) {
@@ -8090,6 +8095,8 @@ const heredocBodiesBySegMap = new WeakMap();
 
 // The tokens that stand before the last here-document of their segment that is the command's stdin (stdinText).
 const BEFORE_HEREDOC = new WeakSet();
+// For another descriptor: the token right before a here-document, with the descriptors of those after it.
+const HEREDOC_AFTER = new WeakMap();
 
 // #7978: the texts that heredoc token `h` is read as, as a script or as printed text. A quoted tag delivers the body
 // as written. Else the shell that opens the heredoc delivers it one escape level down: the backslash before `$`, a
@@ -10422,10 +10429,10 @@ function stageScripts(stages, ctx) {
 // The scripts of what `writers`, one segment or stage each and in written order, are read to give to their reader, each
 // made of two writes or more. A writer whose output goes into the next command of a pipe (`piped`) or to another place
 // writes none of it. A writer to standard error may still reach the reader, and one whose input is not known may write
-// nothing, so both texts are given, with and without such writers. These forms, for example, are not read in order and belong to #7977: a group with its own redirect,
-// feed or pipe; `&&`, `||`, conditions and functions that do not run; a loop body, which is read once; a chain of pipes
-// without a group; `exec` redirects; `printf %d`; `cat -n`; `builtin echo`. The characters of each text are charged
-// before the string is made.
+// nothing, so both texts are given, with and without such writers. These forms, for example, are not read in order and
+// belong to #7977: a group with its own redirect, feed or pipe; `&&`, `||`, conditions and functions that do not run;
+// a loop body, which is read once; a chain of pipes without a group; `exec` redirects; `printf %d`; `cat -n`;
+// `builtin echo`. The characters of each text are charged before the string is made.
 function writtenInOrder(writers) {
   const all = [];
   const kept = [];
@@ -10536,7 +10543,11 @@ function descriptorText(n, segTokens, at, bodies, feeds, input) {
     if (t.kind !== 'op' || !redirect.test(t.text)) continue;
     const target = segTokens[k + 1];
     if (target?.kind !== 'word' || expands(target)) break;
-    if (t.text === `${n}<<<`) return `${target.text}\n`;
+    if (t.text === `${n}<<<`) {
+      // A here-document of the same descriptor after it is the last one.
+      if (segTokens.slice(k + 1, at).some((u) => HEREDOC_AFTER.get(u)?.has(n))) break;
+      return `${target.text}\n`;
+    }
     if ((t.text === `${n}<` || t.text === `${n}<>`) && !target.text.startsWith('/dev/')) return null; // a file
     break;
   }
