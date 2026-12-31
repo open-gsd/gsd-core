@@ -92,6 +92,35 @@ function summary(phaseDir, name, { status, at } = {}) {
   return file;
 }
 
+const runs = new Map();
+
+/**
+ * The value of `{run}` for a shipped block that runs in `dir`: a real execute-phase run of `phase`, in the workstream
+ * `ws` when one is named, started once per folder. It writes the roadmap, the state and one plan only where the
+ * planning folder has none.
+ */
+function runIn(dir, phase = '01', ws) {
+  const planning = path.join(dir, '.planning', ...(ws ? ['workstreams', ws] : []));
+  const key = `${planning}\0${phase}`;
+  const known = runs.get(key);
+  if (known && fs.existsSync(recordFile(planning, known))) return known;
+  const number = Number(phase);
+  const phases = path.join(planning, 'phases');
+  fs.mkdirSync(phases, { recursive: true });
+  if (!fs.readdirSync(phases).some((name) => Number(name.split('-')[0]) === number)) {
+    const phaseDir = path.join(phases, planDirName(phase));
+    fs.mkdirSync(phaseDir);
+    fs.writeFileSync(path.join(phaseDir, `${phase.padStart(2, '0')}-01-PLAN.md`), '---\nwave: 1\n---\n# Plan\n');
+  }
+  for (const [file, content] of [
+    [path.join(planning, 'ROADMAP.md'), `# Roadmap\n\n### Phase ${number}: x\n**Goal:** g\n`],
+    [path.join(planning, 'STATE.md'), '# State\n'],
+  ]) if (!fs.existsSync(file)) fs.writeFileSync(file, content);
+  const { run } = start(dir, ws ? `${phase} --ws ${ws}` : phase);
+  runs.set(key, run);
+  return run;
+}
+
 const waves = new Map();
 
 /**
@@ -101,15 +130,7 @@ const waves = new Map();
  */
 function waveRun(dir) {
   if (waves.has(dir)) return waves.get(dir);
-  const planning = path.join(dir, '.planning');
-  const phaseDir = path.join(planning, 'phases', planDirName('01'));
-  fs.mkdirSync(phaseDir, { recursive: true });
-  for (const [file, content] of [
-    [path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: x\n**Goal:** g\n'],
-    [path.join(planning, 'STATE.md'), '# State\n'],
-    [path.join(phaseDir, '01-01-PLAN.md'), '---\nwave: 1\n---\n# Plan\n'],
-  ]) if (!fs.existsSync(file)) fs.writeFileSync(file, content);
-  const { run } = start(dir, '01');
+  const run = runIn(dir);
   const wave = (...args) => ok(dir, ['run', 'wave', '--run', run, '--wave', '1', ...args]);
   const fill = (body) => body.replaceAll('{run}', run).replace(/(?<!\$)\{(?:N|wave|wave_number)\}/g, '1');
   const handle = { run, wave, fill };
@@ -117,4 +138,4 @@ function waveRun(dir) {
   return handle;
 }
 
-module.exports = { cli, ok, environment, project, git, commit, start, record, recordFile, setDispatchTime, summary, waveRun };
+module.exports = { cli, ok, environment, project, git, commit, start, record, recordFile, setDispatchTime, summary, runIn, waveRun };

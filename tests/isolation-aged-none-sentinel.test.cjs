@@ -30,7 +30,7 @@ const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.c
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const { withLaunchers } = require('./helpers/launcher-path.cjs');
-const { start } = require('./helpers/execute-run.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const {
   SENTINEL_RELATIVE_PATH,
@@ -241,7 +241,7 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   /** A run of phase 3, as execute-phase starts it. */
   function startRun() {
     fs.writeFileSync(path.join(project, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 3: x\n**Goal:** g\n');
-    return start(project, '03').run;
+    return runIn(project, '03');
   }
 
   /** Part 1, for ONE plan: the decision, asked of its shipped block. `.gitmodules` names `submodule`. */
@@ -266,7 +266,7 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   function record({ planId, value }) {
     const fences = partFences(/Part 2/);
     assert.equal(fences.length, 1, 'the record part is exactly one fence');
-    runBash('record', [gsdRunPrelude(), `plan_id='${planId}'`, `USE_WORKTREES_FOR_PLAN='${value}'`, 'PHASE_NUMBER=03', fences[0]].join('\n'), {});
+    runBash('record', [gsdRunPrelude(), `plan_id='${planId}'`, `USE_WORKTREES_FOR_PLAN='${value}'`, 'PHASE_NUMBER=03', fences[0].replaceAll('{run}', startRun())].join('\n'), {});
   }
 
   // #7474: without gsd_run the record block used to write nothing and report success.

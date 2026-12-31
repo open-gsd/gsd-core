@@ -31,6 +31,7 @@ const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
 const guard = require('../hooks/gsd-agent-isolation-guard.js');
 const { span } = require('./helpers/doc-bash-span.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 
 const {
   SENTINEL_RELATIVE_PATH, KEYED_SENTINEL_DIR, IDENTITY_RECORD_DIR, IDENTITY_MAX_EXECUTOR_TYPES,
@@ -735,7 +736,8 @@ describe('#4904 a held foreign plan\'s caller none does not outlive the hold', {
     gsd(['dispatch-isolation', '--raw', '--phase', PHASE, '--plan', PLAN, '--force-isolation', 'none'], WRITTEN_AT);
     const block = span(GATE_DOC, 'if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]', '# An EMPTY value');
     const script = ['set -e', `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
-      `PHASE_NUMBER=${PHASE}; plan_id=${PLAN}; USE_WORKTREES_FOR_PLAN=true`, ...block, ''].join('\n');
+      `PHASE_NUMBER=${PHASE}; plan_id=${PLAN}; USE_WORKTREES_FOR_PLAN=true`, ...block, ''].join('\n')
+      .replaceAll('{run}', runIn(root, PHASE));
     const g = runHook('-c', [script], { interpreter: 'bash', cwd: root, env: envAt(GATE_AT) });
     assertSeamExit(assert, g);
     const planDispatch = JSON.parse(g.stdout.slice(g.stdout.indexOf('PLAN_DISPATCH=') + 'PLAN_DISPATCH='.length));

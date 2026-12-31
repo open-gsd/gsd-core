@@ -2444,6 +2444,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 
 const EXECUTE_PHASE_PATH = path.join(
   __dirname,
@@ -2569,7 +2570,14 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
   // `gsd_run` is bound to the real CLI. Forward slashes: bash eats the backslashes of a Windows path.
   const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\n${gsdRun}\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  // #7879: the block asks the verbs of a run for the branch name. The template is the name itself, and
+  // `.planning` is excluded so the tree stays clean.
+  fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.planning', 'config.json'),
+    JSON.stringify({ git: { branching_strategy: 'phase', phase_branch_template: branchName } }));
+  fs.appendFileSync(path.join(cwd, '.git', 'info', 'exclude'), '.planning/\n');
+  const run = runIn(cwd, '02');
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\n${gsdRun}\nGSD_WS=''\n${bash.replaceAll('{run}', run)}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),

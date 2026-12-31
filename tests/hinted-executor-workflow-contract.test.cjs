@@ -48,7 +48,9 @@ describe('#6213 execute-phase records the routed executor without a carried shel
 
   // The Part 2 block (the `if` that picks the forced-none or the re-resolve call), run per decision value.
   // Its `true` branch nests an `if` (the capability read), so the block ends at the comment after it.
-  const part2 = () => span(GATE, 'if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]', '# An EMPTY value');
+  // #7879: the orchestrator writes the run id into each line.
+  const part2 = () => span(GATE, 'if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]', '# An EMPTY value')
+    .map((line) => line.replaceAll('{run}', 'run-1'));
   const runGate = (decision) => {
     fs.writeFileSync(log, '');
     return runBash(part2(), { stdout: '', rc: 0 }, {
@@ -61,7 +63,7 @@ describe('#6213 execute-phase records the routed executor without a carried shel
     assert.equal(r.status, 0, r.stderr);
     const argv = calls(log);
     assert.equal(argv.length, 1);
-    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'none']);
+    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'none', '--run', 'run-1']);
     assert.ok(!argv[0].includes('--executor-type'));
   });
 
@@ -73,7 +75,7 @@ describe('#6213 execute-phase records the routed executor without a carried shel
     // #4904: a plan not sent to another runtime then reads the host capability (the stub prints none,
     // so the record stays plain and nothing is forced).
     assert.deepEqual(argv.map((a) => a[1]), ['dispatch-isolation', 'inspect-dispatch-isolation']);
-    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api']);
+    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api', '--run', 'run-1']);
     assert.ok(!argv.some((a) => a.includes('--executor-type')));
   });
 
@@ -97,7 +99,7 @@ describe('#6213 execute-phase records the routed executor without a carried shel
       preamble: ['PHASE_NUMBER=02; plan_id=02-01-api; USE_WORKTREES_FOR_PLAN=true', ...answeringStub(dispatchJson)],
     });
   };
-  const plainJson = ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api'];
+  const plainJson = ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api', '--run', 'run-1'];
 
   for (const [label, json] of [
     ['goes to another runtime', '{"isolation":"orchestrator-worktree","executorRuntime":"codex","fallback":null,"held":false}'],
@@ -112,8 +114,8 @@ describe('#6213 execute-phase records the routed executor without a carried shel
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(calls(log), [
         plainJson,
-        ['query', 'inspect-dispatch-isolation', '--raw'],
-        ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'harness-worktree'],
+        ['query', 'inspect-dispatch-isolation', '--raw', '--run', 'run-1'],
+        ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'harness-worktree', '--run', 'run-1'],
       ]);
       assert.ok(r.stdout.includes(`PLAN_DISPATCH=${json}`), r.stdout);
     });

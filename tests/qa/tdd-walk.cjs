@@ -48,6 +48,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { createTempProject, cleanup, runGsdTools, readFileNormalized, TEST_ENV_BASE } = require('../helpers.cjs');
 const { withLaunchers } = require('../helpers/launcher-path.cjs');
+const { runIn } = require('../helpers/execute-run.cjs');
 
 /** Absolute real repo root — NOT the temp fixture's own root. */
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -191,8 +192,7 @@ function buildBackendScript(backend, placeholders) {
     const resolution = sliceTddResolution(laterBlock);
     // The workflow orders the GSD_WS assignment before the preamble's guard: the workstream the arguments name, or empty.
     const ws = /--ws[= ]([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(placeholders.args ?? '');
-    template = `GSD_WS='${ws ? `--ws ${ws[1]}` : ''}'\n${preamble}\n${resolution}`;
-  } else {
+    template = `GSD_WS='${ws ? `--ws ${ws[1]}` : ''}'\n${preamble}\n${resolution}`;  } else {
     throw new Error(`buildBackendScript: unknown backend "${backend}" (expected "harness" or "worktree")`);
   }
   const substituted = template
@@ -200,7 +200,9 @@ function buildBackendScript(backend, placeholders) {
     .replaceAll('{plan_file}', placeholders.planFile)
     .replaceAll('{plan_number}', placeholders.planNumber)
     // The typed text, substituted as the orchestrator does (#4772).
-    .replaceAll('$ARGUMENTS', () => placeholders.args ?? '');
+    .replaceAll('$ARGUMENTS', () => placeholders.args ?? '')
+    // #7879: the run gives the verbs their workstream and `--tdd`.
+    .replaceAll('{run}', placeholders.run);
   return `${substituted}\necho "TDD_APPLICABLE_RESULT=$TDD_APPLICABLE"\n`;
 }
 
@@ -341,11 +343,13 @@ class TddWalk {
    * @returns {ReturnType<typeof executeBackendScript>}
    */
   resolveViaBackend(backend, { args } = {}) {
+    const ws = /--ws[= ]([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(args ?? '');
     const script = buildBackendScript(backend, {
       phaseDir: this.phaseDir,
       planFile: this.planFileName,
       planNumber: this.planNumber,
       args,
+      run: runIn(this.dir, '01', ws?.[1]),
     });
     return executeBackendScript(script, this.dir);
   }

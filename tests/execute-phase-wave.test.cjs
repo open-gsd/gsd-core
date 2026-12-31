@@ -1450,7 +1450,8 @@ function runFence(proj, phaseDir, testExit, wavePlanIds = '01-01 01-02') {
     "GSD_WS=''", // the assignment the fence's guard asks for; no workstream here
     `jq() { node -e '${JQ_STUB.replace(/'/g, "'\\''")}' -- "$@"; }`,
     `TEST_EXIT=${testExit} PHASE_DIR='${phaseDir}' PHASE_NUMBER=1 N=1`,
-    fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds),
+    fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds)
+      .split('{run}').join(require('./helpers/execute-run.cjs').runIn(proj)),
   ].join('\n');
   const r = spawnPostWave('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: POST_WAVE_TIMEOUT_MS });
   assert.equal(r.status, 0, `the fence must run clean: ${r.stderr}`);

@@ -12,6 +12,7 @@ const { cleanup, readFileNormalized, createTempGitProject, createTempDir, create
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 const { DISPATCH_STEP_PATH, extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
 const { resolveOrchestratorExec } = require('../gsd-core/bin/lib/host-integration.cjs');
 const { validateCapability } = require('../gsd-core/bin/lib/capability-validator.cjs');
@@ -228,7 +229,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const content = readFileNormalized(DISPATCH_STEP_PATH);
     const fill = (text) => text
       .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
-      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '');
+      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '')
+      .replaceAll('{run}', runIn(project, '07'));
     const completeBlock = fill(extractFencedBashBlockContaining(content, 'gsd_run query worktree.worker-complete'));
     const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
     const recordBlock = fill(extractFencedBashBlockContaining(content, '--pid "$WORKER_PID"'));
@@ -288,7 +290,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const cases = [['11', 'kimi', real, 0], ['12', 'claude', real, 1], ['13', 'codex', failing, 1]];
     for (const [plan, runtime, gsdRun, exitCode] of cases) {
       const block = extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation')
-        .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`);
+        .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`)
+        .replaceAll('{run}', runIn(project, '07'));
       const script = path.join(project, `step-${plan}.sh`);
       const result = path.join(project, `step-result-${plan}`);
       const manifest = path.join(project, `manifest-${plan}.json`);
@@ -482,10 +485,11 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
   }
 
   /** Run the step's spawn block from `cwd`, with ORCH_ROOT from `project-context --raw`. */
-  function runStep(cwd, orchRoot) {
+  function runStep(cwd, orchRoot, planningAt) {
     const content = readFileNormalized(DISPATCH_STEP_PATH);
     const fill = (text) => text
-      .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03');
+      .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
+      .replaceAll('{run}', runIn(planningAt, '07'));
     const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
     const prompt = `<required_reading>\nskipped_gitignored\n${HOSTILE}`;
     const stem = 'gsd-worktree-wave-aBc123';
@@ -526,7 +530,7 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
     fs.mkdirSync(app);
     fs.renameSync(path.join(repo, '.planning'), path.join(app, '.planning'));
     writePlan(app);
-    runStep(app, repo);
+    runStep(app, repo, app);
   });
 
   test('the step is accepted from a subfolder of a linked worktree whose .planning is in the main checkout', (t) => {
@@ -540,7 +544,7 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
     writePlan(repo);
     const inner = path.join(linked, 'sub');
     fs.mkdirSync(inner);
-    runStep(inner, linked);
+    runStep(inner, linked, repo);
   });
 
   test('a linked .claude/worktrees folder that leads outside is refused', (t) => {

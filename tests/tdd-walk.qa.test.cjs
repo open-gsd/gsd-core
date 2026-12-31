@@ -22,6 +22,7 @@ const {
   DISPATCH_STEP_PATH, REPO_ROOT, TDD_EMBED_TERNARY,
 } = require('./qa/tdd-walk.cjs');
 const { readFileNormalized } = require('./helpers.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 
 const TDD_TYPE_PLAN = `---
 type: tdd
@@ -163,7 +164,9 @@ describe('#7292: the TDD decision of execute-phase reads the workstream --ws nam
     walk.writePlan(PLAIN_PLAN);
     const planning = path.join(walk.dir, '.planning');
     const b = path.join(planning, 'workstreams', 'B');
-    fs.mkdirSync(b, { recursive: true });
+    // A run of the workstream reads the plan from the phase folder of the workstream (#7879).
+    fs.mkdirSync(path.join(b, 'phases', '01-x'), { recursive: true });
+    fs.writeFileSync(path.join(b, 'phases', '01-x', walk.planFileName), PLAIN_PLAN);
     fs.writeFileSync(path.join(b, 'STATE.md'), '# State\n');
     fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ workflow: { tdd_mode: false } }));
     fs.writeFileSync(path.join(b, 'config.json'), JSON.stringify({ workflow: { tdd_mode: bTddMode } }));
@@ -190,6 +193,7 @@ describe('#7292: the TDD decision of execute-phase reads the workstream --ws nam
     const write = `(\n${block}\n) || exit 1\n`;
     const resolve = buildBackendScript('harness', {
       phaseDir: walk.phaseDir, planFile: walk.planFileName, planNumber: walk.planNumber, args: '3 --ws B',
+      run: runIn(walk.dir, '01', 'B'),
     });
     const result = executeBackendScript(`${write}${resolve}`, walk.dir);
     assert.equal(result.success, true, result.stderr);
