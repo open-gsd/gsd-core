@@ -45,6 +45,12 @@ module.exports = {
     ctx.doc(QUICK).slice('**Step 2: Initialize**', '**Step 3:')
       .has(INIT_RE, 'Step 2 must pass --discuss, --research, --validate and --full to init.quick, which selects the step files');
 
+    ctx.doc(QUICK).satisfies((text) => {
+      const wrong = [['discussion-phase', '--discuss'], ['quick-verification', '--validate']].filter(([id, flag]) => !text.includes(
+        `<!-- gsd:section id="${id}" when="flag:${flag}" -->\nIf \`section_manifest\` is \`null\` or \`"${id}"\` is in its \`included\` list: read and execute \`gsd-core/workflows/quick/steps/${id}.md\`.`));
+      return wrong.length === 0 || `wrong: ${wrong.map(([id]) => id).join(', ')}`;
+    }, 'each mode-gated step file must load in its own section, on its own flag');
+
     ctx.doc(DISCUSSION).satisfies((text) => {
       const pre = callAt(text, 'discuss:pre');
       const areas = text.indexOf('**4.5a. Identify gray areas**');
@@ -76,6 +82,7 @@ module.exports = {
       if (!fence.some((l) => l.startsWith('QUICK_VERIFY_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || [ "$STATUS" != passed ] || QUICK_VERIFY_POST_JSON=$('))) return 'the call does not need the passed verdict';
       const rows = text.slice(table, text.indexOf('\n\n', table)).split('\n').filter((l) => l.includes('verify:post'));
       if (rows.length !== 1 || !rows[0].startsWith('| `passed` |')) return `routed from: ${rows.map((l) => l.split('|')[1].trim()).join(', ') || 'no status'}`;
+      if (!rows[0].startsWith('| `passed` | Run **Annotated `verify:post`** below, then store ')) return 'the passed row does not run it';
       if (!squash(text.slice(table, post)).includes('After each other status, and after "Accept as-is", dispatch nothing')) return 'the text does not limit it to passed';
       return !/kind == "contribution"/.test(text.slice(post)) || 'verify:post takes a contribution';
     }, 'verify:post must run after the verifier and only on its passed verdict');
