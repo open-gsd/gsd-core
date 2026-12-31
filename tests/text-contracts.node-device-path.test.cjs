@@ -61,6 +61,7 @@ describe('node-device-path contract (#7877)', () => {
     "fs.readFile(0, 'utf8', done);",
     "const STDIN = 0;\nfs.readFileSync(STDIN, 'utf8');",
     "const fd = process.stdin.fd; fs.readFileSync(fd, 'latin1');",
+    "const fd: number = 0;\nfs.readFileSync(fd, 'utf8');",
     `node -e 'require("fs").readFileSync("/dev/stdin", "utf8")'`,
     // Shell quoting and TypeScript do not parse here: what does not parse is refused.
     String.raw`node -e 'require("fs").readFileSync(0,'\''utf8'\'')'`,
