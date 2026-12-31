@@ -897,6 +897,17 @@ function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
   return normalizePhaseName(number ?? body);
 }
 
+/**
+ * The phase part of a file name of the phase: the `padded_phase` of `init`, from the same number (#7878). Empty where
+ * `init` gives none. `phase_padded` names the phase in ROADMAP.md, and the two differ for a custom id.
+ */
+function phaseFilePrefix(ctx: ProjectContext, record: RunRecord): string {
+  const phase = phaseOf(record);
+  if (phase === '') return '';
+  const number = (resolveOfRun(ctx, record.workstream, phase).phase as { phase_number?: string } | null)?.phase_number;
+  return number ? normalizePhaseName(number) : '';
+}
+
 function resumeLine(ctx: ProjectContext, record: RunRecord, added?: ReadonlySet<string>): string {
   const [name, ...rest] = (grammarOf(record.workflow) as Grammar).command.split(' ') as [string, ...string[]];
   return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record, added)].join(' ');
@@ -908,6 +919,7 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
   state_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).state),
   requirements_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).requirements),
   phase_padded: paddedPhase,
+  phase_file_prefix: phaseFilePrefix,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
 });

@@ -284,5 +284,6 @@ The seventh review changed these limits.
 
 ## Amendment (2026-12-31): the run verbs as built (D2, D3, D7 point 6)
 
+- The derived value `phase_file_prefix` is the phase part of a file name of the phase. It is the `padded_phase` of `init`. `phase_padded` names the phase in ROADMAP.md, and the two differ for a custom id.
 - The module builds the path of `~/.gsd/runs/` itself. A caller does not name it, so the write places of D7 point 6 do not apply to it.
 - With `--run`, the dispatcher replaces `@run:<key>` in each argument with the value of the run. It does this one time, and an argument stays one argument. An unknown key stops the call. Without `--run`, nothing is replaced.
