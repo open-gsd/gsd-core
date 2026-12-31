@@ -266,7 +266,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
     for (const [name, env] of [['a failed checkout', { BASE_BRANCH: 'main', CHECKOUT_EXIT: '1' }], ['an empty base branch', { BASE_BRANCH: '' }]]) {
       test(`${shell}: complete-milestone elaboration.md: ${name} stops the block`, (t) => {
         for (const block of blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', 'git checkout "${BASE_BRANCH}"')) {
-          const result = run(t, shell, block, { BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'm', ...env });
+          const result = run(t, shell, block, { MERGE_STYLE: 'squash', BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'm', ...env });
           assert.equal(result.exitCode, 1, result.stderr);
           assert.doesNotMatch(result.log, /<git><(merge|commit)>/);
         }
@@ -282,8 +282,107 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       }
     });
 
-    for (const [mode, marker] of [['squash', 'merge_or_stop "$branch" --squash'], ['history', 'merge_or_stop "$branch" --no-ff']]) {
-      const env = { BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2', COMMIT_DOCS: 'false' };
+    for (const mode of ['squash', 'history']) {
+      const marker = 'merge_one';
+      const env = { MERGE_STYLE: mode, BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2', COMMIT_DOCS: 'false' };
+      const onMain = { MERGE_STYLE: mode, BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'p1', COMMIT_DOCS: 'false' };
+
+      /** `work` holds `files`; `p1` and then `main` change them as given. `null` deletes a file. */
+      const diverged = (t, files, fromP1, fromMain, folder = '.') => {
+        const { dir, git } = repository(t);
+        const write = (changes, message) => {
+          for (const [file, text] of Object.entries(changes)) {
+            const target = path.join(dir, folder, file);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            if (text === null) fs.unlinkSync(target);
+            else fs.writeFileSync(target, text);
+          }
+          git('add', '-A');
+          git('commit', '-m', message);
+        };
+        write(files, 'files');
+        git('branch', '-f', 'main', 'work');
+        git('checkout', '-b', 'p1');
+        write(fromP1, 'p1');
+        git('checkout', 'main');
+        write(fromMain, 'main');
+        git('checkout', 'work');
+        return { dir, git, cwd: path.join(dir, folder) };
+      };
+
+      /** The index and the changed files, as git and the disk show them. */
+      const state = ({ dir, git }, files) => [git('ls-files', '-s'), ...files.map((f) => fs.readFileSync(path.join(dir, f), 'utf8'))];
+
+      test(`${shell}: ${mode} merge: a conflict inside and outside .planning/ changes nothing after the failed merge`, (t) => {
+        const files = { '.planning/STATE.md': 'start\n' };
+        const changes = (n) => ({ '.planning/STATE.md': `from ${n}\n`, 'src/file.txt': `from ${n}\n` });
+        const names = ['.planning/STATE.md', 'src/file.txt'];
+        const plain = diverged(t, files, changes('p1'), changes('main'));
+        plain.git('checkout', 'main');
+        const failed = runGit(['merge', ...(mode === 'squash' ? ['--squash'] : ['--no-ff', '--no-commit']), 'p1'], { cwd: plain.dir, env: GIT_ENV });
+        assert.equal(failed.exitCode, 1, failed.stderr);
+        const run1 = diverged(t, files, changes('p1'), changes('main'));
+        const result = merge(shell, run1.cwd, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.deepEqual(state(run1, names), state(plain, names));
+      });
+
+      test(`${shell}: ${mode} merge: without commit_docs a .planning/ file that p1 deleted keeps the text of the base`, (t) => {
+        const repo = diverged(t, { '.planning/a.md': 'start\n' }, { '.planning/a.md': null, 'p1.txt': 'from p1\n' }, { '.planning/a.md': 'from main\n' });
+        const result = merge(shell, repo.cwd, marker, onMain);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(repo.git('show', 'main:p1.txt'), 'from p1');
+        assert.equal(repo.git('show', 'main:.planning/a.md'), 'from main');
+      });
+
+      // The file of p1 stays as an untracked file, so git cannot go back to the branch that tracks it.
+      test(`${shell}: ${mode} merge: without commit_docs a .planning/ file that the base deleted stays untracked`, (t) => {
+        const repo = diverged(t, { '.planning/a.md': 'start\n' }, { '.planning/a.md': 'from p1\n', 'p1.txt': 'from p1\n' }, { '.planning/a.md': null });
+        const result = merge(shell, repo.cwd, marker, onMain);
+        assert.equal(result.exitCode, 1, result.stderr);
+        assert.match(result.stderr, /the merges are committed, but git cannot go back to work/);
+        assert.equal(repo.git('show', 'main:p1.txt'), 'from p1');
+        assert.equal(repo.git('ls-tree', 'main', '.planning'), '');
+        assert.equal(fs.readFileSync(path.join(repo.dir, '.planning', 'a.md'), 'utf8'), 'from p1\n');
+      });
+
+      for (const [name, folder] of [['ä.md', '.'], ['a*b.md', '.'], ['STATE.md', 'sub']]) {
+        test(`${shell}: ${mode} merge: without commit_docs a conflict in ${folder}/.planning/${name} goes on`, { skip: process.platform === 'win32' && name.includes('*') }, (t) => {
+          const file = `.planning/${name}`;
+          const repo = diverged(t, { [file]: 'start\n' }, { [file]: 'from p1\n', 'p1.txt': 'from p1\n' }, { [file]: 'from main\n' }, folder);
+          const result = merge(shell, repo.cwd, marker, onMain);
+          assert.equal(result.exitCode, 0, result.stderr);
+          assert.equal(repo.git('show', `main:${path.posix.join(folder, file)}`), 'from main');
+          assert.equal(repo.git('status', '--porcelain'), '');
+        });
+      }
+
+      test(`${shell}: ${mode} merge: without commit_docs a branch that deletes .planning/ does not commit the deletion`, (t) => {
+        const repo = diverged(t, { '.planning/a.md': 'start\n' }, { '.planning/a.md': null, 'p1.txt': 'from p1\n' }, { 'main.txt': 'x\n' });
+        const result = merge(shell, repo.cwd, marker, onMain);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(repo.git('show', 'main:.planning/a.md'), 'start');
+        assert.equal(fs.readFileSync(path.join(repo.dir, '.planning', 'a.md'), 'utf8'), 'start\n');
+      });
+
+      test(`${shell}: ${mode} merge: after a resolved conflict the next branch arrives`, (t) => {
+        const { git, dir, branch } = repository(t);
+        branch('p1', 'src/file.txt', 'from p1\n');
+        branch('p2', 'p2.txt', 'from p2\n');
+        branch('main', 'src/file.txt', 'from main\n');
+        git('checkout', 'work');
+        const first = merge(shell, dir, marker, env);
+        assert.equal(first.exitCode, 1, first.stderr);
+        fs.writeFileSync(path.join(dir, 'src', 'file.txt'), 'resolved\n');
+        git('add', 'src/file.txt');
+        git('commit', '-m', 'resolved');
+        git('checkout', 'work');
+        // A squash records no merge, so p1 is left out. A merge with history runs in full.
+        const again = merge(shell, dir, marker, mode === 'squash' ? { ...env, PHASE_BRANCHES: 'p2' } : env);
+        assert.equal(again.exitCode, 0, again.stderr);
+        assert.equal(git('show', 'main:src/file.txt'), 'resolved');
+        assert.equal(git('show', 'main:p2.txt'), 'from p2');
+      });
 
       test(`${shell}: ${mode} merge: without commit_docs a conflict only in .planning/ goes on and is not committed`, (t) => {
         const { git, dir, branch } = repository(t);
@@ -308,7 +407,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         const before = git('rev-parse', 'main');
         const result = merge(shell, dir, marker, { ...env, PHASE_BRANCHES: 'p1' });
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /resolve the conflict and commit it/);
+        assert.match(result.stderr, /Resolve it and commit it/);
         assert.equal(git('rev-parse', 'main'), before);
       });
 
@@ -324,7 +423,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         git('checkout', 'work');
         const result = merge(shell, dir, marker, env);
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /the merge of p2 failed/);
+        assert.match(result.stderr, /git did not merge p2/);
         assert.equal(git('show', 'main:p1.txt'), 'from p1');
         assert.equal(fs.readFileSync(path.join(dir, '.planning', 'notes.md'), 'utf8'), 'from p1\n');
       });
@@ -332,7 +431,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
       test(`${shell}: ${mode} merge: a base that names a folder stops the block and keeps the change`, (t) => {
         const { dir, git } = repository(t);
         fs.writeFileSync(path.join(dir, 'src', 'file.txt'), 'changed\n');
-        const result = merge(shell, dir, marker, { BASE_BRANCH: 'src', BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'main' });
+        const result = merge(shell, dir, marker, { MERGE_STYLE: mode, BASE_BRANCH: 'src', BRANCHING_STRATEGY: 'milestone', MILESTONE_BRANCH: 'main' });
         assert.equal(result.exitCode, 1, result.stderr);
         assert.equal(fs.readFileSync(path.join(dir, 'src', 'file.txt'), 'utf8'), 'changed\n');
         assert.equal(git('branch', '--show-current'), 'work');
@@ -345,9 +444,9 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         branch('main', 'src/file.txt', 'from main\n');
         git('checkout', 'work');
         const before = git('rev-parse', 'main');
-        const result = merge(shell, dir, marker, { BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2' });
+        const result = merge(shell, dir, marker, { MERGE_STYLE: mode, BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2' });
         assert.equal(result.exitCode, 1, result.stderr);
-        assert.match(result.stderr, /the merge of p1 failed/);
+        assert.match(result.stderr, /the merge of p1 stopped on a conflict/);
         assert.equal(git('rev-parse', 'main'), before);
         assert.equal(fs.existsSync(path.join(dir, 'p2.txt')), false);
       });
@@ -357,7 +456,7 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
         branch('p1', 'p1.txt', 'from p1\n');
         branch('p2', 'p2.txt', 'from p2\n');
         git('checkout', 'work');
-        const result = merge(shell, dir, marker, { BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2' });
+        const result = merge(shell, dir, marker, { MERGE_STYLE: mode, BASE_BRANCH: 'main', BRANCHING_STRATEGY: 'phase', PHASE_BRANCHES: 'p1\np2' });
         assert.equal(result.exitCode, 0, result.stderr);
         assert.equal(git('show', 'main:p1.txt'), 'from p1');
         assert.equal(git('show', 'main:p2.txt'), 'from p2');
@@ -375,9 +474,9 @@ describe('#7976: shipped shell blocks pass each value as one argument', { skip: 
 
       test(`${shell}: complete-milestone elaboration.md: base branch ${base}`, (t) => {
         const found = blocks('gsd-core/workflows/complete-milestone/detail/elaboration.md', 'git checkout "${BASE_BRANCH}"');
-        assert.equal(found.length, 2);
+        assert.equal(found.length, 1);
         for (const block of found) {
-          const log = calls(t, shell, block, { BASE_BRANCH: base });
+          const log = calls(t, shell, block, { MERGE_STYLE: 'squash', BASE_BRANCH: base });
           assert.ok(log.includes(`<git><checkout><${base}><-->\n`), log);
         }
       });
