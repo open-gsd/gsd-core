@@ -35,7 +35,8 @@ describe('#3861 — the ledger reads the iteration backups before review.fix-fin
 });
 
 describe('#5019 — --auto re-review keeps the external reviewer lane evidence', () => {
-  // The child env of a verb run: HOME and every temp dir inside `dir`. The in-process verb run
+  // The child env of a verb run: every temp dir is `dir`, and HOME is a folder of its own, because
+  // `gsd_run` does not take the home folder for a temp folder (#7875). The in-process verb run
   // still merges ambient GSD_* keys back in (tests/helpers.cjs runGsdToolsCaptured). Any one of
   // the git discovery variables (GIT_DISCOVERY_ENV in src/project-context.cts, not exported) sends
   // the verb's project lookup to `git rev-parse`, so all are unset for the test and restored after.
@@ -46,7 +47,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       GIT_CONFIG_COUNT: undefined,
       GIT_CONFIG_PARAMETERS: undefined,
     });
-    return isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+    const home = createTempDir('gsd-5019-home-');
+    t.after(() => cleanup(home));
+    return isolatedEnv({ home, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
   };
   // The typed `reason` of a verb's JSON error; a non-JSON stderr fails with the argv and raw text.
   const reasonOf = (r, argv) => {
