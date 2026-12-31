@@ -24,7 +24,7 @@ if [[ "$PLAN_INDEX" == @file:* ]]; then
   PLAN_INDEX=$(cat "${PLAN_INDEX#@file:}") || { echo "FATAL: the phase-plan-index answer file cannot be read; stop." >&2; exit 1; }
 fi
 printf '%s' "$PLAN_INDEX" | node -e '
-const index = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const index = JSON.parse(require("fs").readFileSync(0).toString("utf8"));
 if (index.error !== undefined || !Array.isArray(index.plans) || index.plans.length === 0) process.exit(1);
 for (const p of index.plans) {
   if (p.has_summary === true) continue;

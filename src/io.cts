@@ -504,6 +504,20 @@ const ERROR_REASON = Object.freeze({
   REVIEW_SCOPE_WRITE_FAILED: 'review_scope_write_failed',
   // The verb belongs to the other launcher (#7875, ADR-7874 D7).
   WRONG_LAUNCHER: 'wrong_launcher',
+  // The run context (#7877, ADR-7874 D1 to D4): the argument grammar and the run record.
+  UNKNOWN_WORKFLOW: 'unknown_workflow',
+  UNKNOWN_FLAG: 'unknown_flag',
+  FLAG_NEEDS_VALUE: 'flag_needs_value',
+  FLAG_CONFLICT: 'flag_conflict',
+  MISSING_ARGUMENT: 'missing_argument',
+  UNEXPECTED_ARGUMENT: 'unexpected_argument',
+  INVALID_ARGUMENT: 'invalid_argument',
+  RUN_NOT_FOUND: 'run_not_found',
+  RUN_UNUSABLE: 'run_unusable',
+  RESUME_CONFLICT: 'resume_conflict',
+  PHASE_MOVED: 'phase_moved',
+  UNSAFE_PHASE_FOLDER: 'unsafe_phase_folder',
+  UNKNOWN_RUN_KEY: 'unknown_run_key',
   // milestone complete --accomplishments-file (#6175): the file is missing, not a regular file, over the size cap,
   // not JSON, or not a valid accomplishments list; `errors` lists every problem and nothing has been changed.
   ACCOMPLISHMENTS_FILE_INVALID: 'accomplishments_file_invalid',
@@ -739,6 +753,19 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.HOOKS_OPT_OUT]: 'FAIL',
   // #6399: STATE.md has nowhere to record the plan count — a state-shape refusal with no better fit than FAIL.
   [ERROR_REASON.STATE_PLANS_NO_LINE]: 'FAIL',
+  [ERROR_REASON.UNKNOWN_WORKFLOW]: 'USAGE',
+  [ERROR_REASON.UNKNOWN_FLAG]: 'USAGE',
+  [ERROR_REASON.FLAG_NEEDS_VALUE]: 'USAGE',
+  [ERROR_REASON.FLAG_CONFLICT]: 'USAGE',
+  [ERROR_REASON.MISSING_ARGUMENT]: 'USAGE',
+  [ERROR_REASON.UNEXPECTED_ARGUMENT]: 'USAGE',
+  [ERROR_REASON.INVALID_ARGUMENT]: 'USAGE',
+  [ERROR_REASON.RUN_NOT_FOUND]: 'NO_INPUT',
+  [ERROR_REASON.RUN_UNUSABLE]: 'UNAVAILABLE',
+  [ERROR_REASON.RESUME_CONFLICT]: 'USAGE',
+  [ERROR_REASON.PHASE_MOVED]: 'UNAVAILABLE',
+  [ERROR_REASON.UNSAFE_PHASE_FOLDER]: 'UNAVAILABLE',
+  [ERROR_REASON.UNKNOWN_RUN_KEY]: 'USAGE',
   [ERROR_REASON.UNKNOWN]: 'FAIL',
 });
 

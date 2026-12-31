@@ -83,7 +83,7 @@ const BLOCKS = [
   ['commands/gsd/discuss-phase.md', 'DISCUSS_MODE=$(gsd_run'],
   ['agents/gsd-debug-session-manager.md', 'resolve-model gsd-debugger'],
   ['agents/gsd-debug-session-manager.compact.md', 'resolve-model gsd-debugger'],
-  [workflow('add-backlog.md'), 'PROJECT_CODE=$(gsd_run'],
+  [workflow('add-backlog.md'), 'phase.next-decimal'],
   [workflow('ai-integration-phase.md'), 'AI_PHASE_ENABLED=$(gsd_run'],
   [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
   [workflow('autonomous.md'), 'SKIP_DISCUSS=$(gsd_run'],
