@@ -332,6 +332,7 @@ module.exports = {
   "tests/roadmap-parser.test.cjs",
   "tests/roadmap-phase-fallback.test.cjs",
   "tests/roadmap-upgrade-bracket.test.cjs",
+  "tests/run-context.test.cjs",
   "tests/run-tests-accounting.test.cjs",
   "tests/run-tests-harness.test.cjs",
   "tests/run-tests-temp-root.test.cjs",
