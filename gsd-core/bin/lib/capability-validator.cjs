@@ -346,6 +346,35 @@ function validateVersionEnvelope(cap) {
   return errors;
 }
 
+/** #7971: the longest config name in a manifest. The consent text walks each part of a name. */
+const MAX_CONFIG_NAME_CHARS = 256;
+
+/**
+ * #7971: one error for each config name of a manifest that is longer than the limit: a key of the
+ * `config` section, the `activationKey`, a `when` or `pointFrom`, and each `…Key` field of a lane.
+ */
+function validateConfigNameLengths(cap) {
+  const body = (v) => (typeof v === 'object' && v !== null ? v : {});
+  const named = Object.keys(body(cap.config)).map((key) => ['config key', key]);
+  named.push(['activationKey', cap.activationKey]);
+  for (const list of ['steps', 'contributions', 'gates']) {
+    if (!Array.isArray(cap[list])) continue;
+    cap[list].forEach((entry, i) => {
+      for (const field of ['when', 'pointFrom']) named.push([list + '[' + i + '].' + field, body(entry)[field]]);
+    });
+  }
+  const lane = body(cap.reviewer);
+  for (const [prefix, fields] of [['reviewer', lane], ['reviewer.invoke', body(lane.invoke)], ['reviewer.probe', body(lane.probe)]]) {
+    for (const [field, name] of Object.entries(fields)) {
+      if (field.endsWith('Key')) named.push([prefix + '.' + describeKey(field), name]);
+    }
+  }
+  return named
+    .filter(([, name]) => typeof name === 'string' && name.length > MAX_CONFIG_NAME_CHARS)
+    .map(([field, name]) => 'capability "' + describeKey(cap.id) + '" ' + field + ' is longer than ' +
+      MAX_CONFIG_NAME_CHARS + ' characters: "' + describeKey(name) + '"');
+}
+
 /**
  * Validate a single capability declaration.
  *
@@ -397,6 +426,7 @@ function validateCapability(cap, folderId) {
 
   // ── Versioned-manifest envelope (ADR-1244 D1) ──────────────────────────────
   errors.push(...validateVersionEnvelope(cap));
+  errors.push(...validateConfigNameLengths(cap));
 
   // ── Role-specific body ────────────────────────────────────────────────────
 
