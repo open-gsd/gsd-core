@@ -3078,7 +3078,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         harnessFlag: () => resolveDispatchIsolationDecision({ parsed: {}, cwd }).harnessFlag,
         baseCheck,
         baseRefIsHead: () => baseCheck('orchestrator-worktree').reason === 'baseref-head',
-        pendingFiles: (paths) => mustGit(['status', '--porcelain', '--untracked-files=normal', '--ignored', '--', ...paths]).trim() !== '',
+        pendingFiles: (paths) => {
+          const { literalPathspec } = require('./lib/git-base-branch.cjs');
+          return mustGit(['status', '--porcelain', '--untracked-files=normal', '--ignored', '--', ...paths.map(literalPathspec)]).trim() !== '';
+        },
       },
     ), raw);
   }

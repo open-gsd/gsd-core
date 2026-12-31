@@ -694,7 +694,7 @@ export function commitAllChanges(
     const inside = [...new Set([options.planningPath, options.linkedPath ?? options.planningPath])]
       .filter((entry) => entry !== '' && !entry.startsWith('..') && !path.isAbsolute(entry));
     for (const entry of inside) {
-      const unstaged = stepGit(cwd, ['reset', '-q', '--', entry]);
+      const unstaged = stepGit(cwd, ['reset', '-q', '--', literalPathspec(entry)]);
       if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(entry)} out`, unstaged.stderr);
     }
   }
@@ -705,6 +705,21 @@ export function commitAllChanges(
     if (commit.exitCode !== 0) return failed('unknown', 'git commit failed', commit.stderr || commit.stdout);
   }
   return { ok: true, value: { committed: staged === 1, commit: stepGit(cwd, ['rev-parse', 'HEAD']).stdout.trim() } };
+}
+
+/**
+ * A name as git takes it for that file only, never as a pattern or another part of the checkout. The magic is put on
+ * each name: the global option of git sets a variable that the commit hooks of the project would inherit.
+ */
+export const literalPathspec = (name: string): string => `:(literal)${name}`;
+
+/** True for a regular file, or a link to one. */
+function isRegularFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -725,7 +740,9 @@ function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string): boolean 
       if (fs.lstatSync(folder).isSymbolicLink()) return true;
     }
   }
-  return stepGit(cwd, ['check-ignore', '-q', '--', file]).exitCode === 0;
+  // check-ignore takes no literal magic, and reads a leading colon as magic. `--no-index` also reports a tracked file
+  // of an ignored folder, which `git add` refuses.
+  return stepGit(cwd, ['check-ignore', '-q', '--no-index', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;
 }
 
 /**
@@ -744,14 +761,20 @@ export function commitPlanFiles(
   requireProjectContext(ctx, 'commitPlanFiles');
   const cwd = ctx.worktreeRoot;
   const head = () => stepGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']).stdout.trim();
-  const inCommit = () => stepGit(cwd, ['ls-files', '--error-unmatch', '--', plan]).exitCode === 0
-    && stepGit(cwd, ['diff', '--quiet', 'HEAD', '--', plan]).exitCode === 0;
+  /** True for a file that HEAD holds as it is now. */
+  const inHead = (file: string) => isRegularFile(path.resolve(cwd, file))
+    && stepGit(cwd, ['ls-files', '--error-unmatch', '--', literalPathspec(file)]).exitCode === 0
+    && stepGit(cwd, ['diff', '--quiet', 'HEAD', '--', literalPathspec(file)]).exitCode === 0;
+  const inCommit = () => inHead(plan);
   const leftOut = (committed: boolean) => ({
     ok: true as const, value: { committed, plan_commit: head(), plan_parent: '', plan_in_commit: inCommit() },
   });
   if (!options.commitDocs) return leftOut(false);
 
-  const paths = [plan, ...also].filter((file) => fs.existsSync(path.resolve(cwd, file)) && !cannotBeAdded(ctx, cwd, file));
+  // A file that HEAD already holds needs no `git add`, which refuses one in an ignored folder.
+  const paths = [plan, ...also]
+    .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file) && !cannotBeAdded(ctx, cwd, file))
+    .map(literalPathspec);
   let committed = false;
   if (paths.length > 0) {
     const added = stepGit(cwd, ['add', '--', ...paths]);
@@ -764,8 +787,8 @@ export function commitPlanFiles(
       committed = true;
     }
   }
-  if (cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
-  const touched = stepGit(cwd, ['log', '--no-show-signature', '-1', '--format=%H', '--', plan]);
+  if (!inCommit() && cannotBeAdded(ctx, cwd, plan)) return leftOut(committed);
+  const touched = stepGit(cwd, ['log', '--no-show-signature', '-1', '--format=%H', '--', literalPathspec(plan)]);
   if (touched.exitCode !== 0 || touched.stdout.trim() === '') {
     return failed('plan_commit_failed', `no commit holds the plan ${printableArg(plan)}`, touched.stderr);
   }

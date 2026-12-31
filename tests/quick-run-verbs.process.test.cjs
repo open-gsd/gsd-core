@@ -518,10 +518,13 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     commitPlanFile(project);
     const unheld = gateFixture(t, { runtime: 'claude', commit_docs: false });
     commitPlanFile(unheld);
-    for (const name of [':/', '*', ':!README.md', ':(top)README.md', '.planning']) {
+    const inCommit = (from, name) => ok(from, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', name]).plan_in_commit;
+    for (const name of [':/', '*', ':!README.md', ':(top)README.md']) {
       refused(project, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', name], 'plan_commit_failed');
-      assert.equal(ok(unheld, ['query', 'git.commit-plan', 'docs: artifacts', '--plan', name]).plan_in_commit, false, name);
+      assert.equal(inCommit(unheld, name), false, name);
     }
+    // A folder has commits, so it is answered, and is no plan that a commit holds.
+    assert.deepEqual([inCommit(project, '.planning'), inCommit(unheld, '.planning')], [false, false]);
   });
 
   const noColon = process.platform === 'win32' && 'a Windows file name cannot hold a colon';
