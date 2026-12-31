@@ -503,31 +503,30 @@ describe('#7888: a run is checked against the HEAD of the checkout (REQ-QB-12)',
 });
 
 describe('#7888: quick-batch update takes its updates from a file in .planning', () => {
-  const statusAfter = (t, place) => {
+  const batchWithFile = (t, place) => {
     const project = makeProject(t);
     const run = startRun(project, 'quick-batch', TASKS);
     const id = ok(project, ['quick-batch', 'create', '--run', run]).batch_id;
     const quickId = manifest(project.planning, id).items[0].quick_id;
     const file = path.join(project.root, place, 'updates.json');
-    fs.writeFileSync(file, JSON.stringify([{ quickId, status: 'failed' }]));
-    return { project, run, file, read: () => manifest(project.planning, id).items[0].status };
+    fs.writeFileSync(file, JSON.stringify([{ quickId, dispatchedBranch: 'qb/first' }]));
+    return { project, run, file, read: () => manifest(project.planning, id).items[0].dispatched_branch };
   };
 
   test('a file in .planning changes the items', (t) => {
-    const { project, run, file, read } = statusAfter(t, '.planning');
+    const { project, run, file, read } = batchWithFile(t, '.planning');
     ok(project, ['quick-batch', 'update', '--run', run, '--updates-file', file]);
-    assert.equal(read(), 'failed');
+    assert.equal(read(), 'qb/first');
   });
 
   test('a file outside .planning is refused and changes nothing', (t) => {
-    const { project, run, file, read } = statusAfter(t, '.');
-    const before = read();
+    const { project, run, file, read } = batchWithFile(t, '.');
     refused(project, ['quick-batch', 'update', '--run', run, '--updates-file', file], 'usage');
-    assert.equal(read(), before);
+    assert.equal(read(), null);
   });
 
   test('an empty file is refused', (t) => {
-    const { project, run, file } = statusAfter(t, '.planning');
+    const { project, run, file } = batchWithFile(t, '.planning');
     fs.writeFileSync(file, '');
     const { error } = refused(project, ['quick-batch', 'update', '--run', run, '--updates-file', file], 'usage');
     assert.ok(error.message.includes('--updates'), error.message);
