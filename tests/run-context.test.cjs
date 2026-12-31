@@ -19,7 +19,8 @@ const runContext = require('../gsd-core/bin/lib/run-context.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { routeRunCommand } = require('../gsd-core/bin/lib/run-command-router.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+const { ERROR_REASON, captureStdoutMaybeSync, resolveAtFileOutput } = require('../gsd-core/bin/lib/io.cjs');
+const init = require('../gsd-core/bin/lib/init.cjs');
 
 const { parseArguments, startRun, readRun, runValue, setRunValue, listRuns, endRun, resumeCommand, substituteRunRefs } =
   runContext;
@@ -476,6 +477,56 @@ describe('run context: derived values (#7877)', () => {
     assert.equal(run.derived.phase_dir, '');
     assert.equal(run.derived.phase_padded, '');
   });
+});
+
+describe('run context: phase_padded is the padded_phase of init (#7878)', () => {
+  // [typed, the number in the ROADMAP, the folder, the configuration]
+  const CASES = [
+    ['3', '3', '03-orders'],
+    ['03', '3', '03-orders'],
+    ['3a', '3A', '03A-orders'],
+    ['3A', '3A', '03A-orders'],
+    ['03a', '3A', '03A-orders'],
+    ['2.1', '2.1', '02.1-orders'],
+    ['12a.1.2', '12A.1.2', '12A.1.2-orders'],
+    ['CK-05', '05', 'CK-05-orders', { project_code: 'CK' }],
+  ];
+
+  for (const [typed, number, folder, config] of CASES) {
+    for (const onDisk of [true, false]) {
+      test(`${typed}, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+        const root = createTempProject('gsd-run-padded-');
+        t.after(() => cleanup(root));
+        writeRoadmap(root, [number]);
+        if (config) fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        if (onDisk) phaseFolder(root, folder);
+        const ctx = resolveProjectContext(root);
+        const run = value(startRun(ctx, { workflow: 'edit-phase', text: typed, clock: makeFakeClock(START) }));
+        const fields = JSON.parse(resolveAtFileOutput(captureStdoutMaybeSync(() => init.cmdInitCodeReview(ctx, typed, false, {}))));
+        assert.equal(typeof fields.padded_phase, 'string', JSON.stringify(fields));
+        assert.equal(run.derived.phase_padded, fields.padded_phase);
+      });
+    }
+  }
+
+  // `init` gives `01` for the custom id and keeps the lower-case prefix. A run does neither: a custom id names a phase of
+  // the ROADMAP as it is written, and the configured prefix is no part of the number (#7877).
+  for (const [typed, number, folder, config, padded] of [
+    ['AUTH-1', 'AUTH-1', 'AUTH-1-orders', { phase_naming: 'custom' }, 'AUTH-1'],
+    ['ck-5', '05', 'CK-05-orders', { project_code: 'CK' }, '05'],
+  ]) {
+    for (const onDisk of [true, false]) {
+      test(`${typed} stays ${padded}, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+        const root = createTempProject('gsd-run-padded-');
+        t.after(() => cleanup(root));
+        writeRoadmap(root, [number]);
+        fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        if (onDisk) phaseFolder(root, folder);
+        const run = value(startRun(resolveProjectContext(root), { workflow: 'edit-phase', text: typed, clock: makeFakeClock(START) }));
+        assert.equal(run.derived.phase_padded, padded);
+      });
+    }
+  }
 });
 
 describe('run context: after the first reviews (#7877)', () => {
