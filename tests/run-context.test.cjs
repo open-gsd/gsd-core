@@ -478,6 +478,27 @@ describe('run context: derived values (#7877)', () => {
     }
   });
 
+  const assertEscaped = (result, reason) => {
+    assert.equal(reasonOf(result), reason);
+    assert.ok(!result.message.includes('\n') && !result.message.includes('\u001b'), JSON.stringify(result.message));
+    assert.ok(result.message.includes('\\u001b'), result.message);
+  };
+
+  test('the text of a record that is not JSON is quoted escaped (#7976)', () => {
+    phaseFolder(root, '05-name-5');
+    const run = begin('edit-phase', '5');
+    fs.writeFileSync(recordPath(root, run.run), '\u001b\n x');
+    assertEscaped(runValue(ctx, run.run, 'phase'), 'run_unusable');
+  });
+
+  test('the resume command of an open run is shown escaped (#7976)', () => {
+    phaseFolder(root, '05-name-5');
+    const open = begin('insert-phase', '5 a\u001b[31mb');
+    const result = startRun(ctx, { workflow: 'insert-phase', text: '5 x --run insert-phase-0123456789abcdef', clock });
+    assertEscaped(result, 'run_not_found');
+    assert.ok(result.message.includes(open.run), result.message);
+  });
+
   test('paths of a workstream run', () => {
     fs.mkdirSync(path.join(root, '.planning', 'workstreams', 'alpha'), { recursive: true });
     phaseFolder(root, '05-name-5', path.join('.planning', 'workstreams', 'alpha'));

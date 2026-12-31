@@ -266,6 +266,7 @@ describe('#7976: a command refuses the name before it writes it', () => {
   for (const [label, convention, fixture, named] of [
     ['an old folder name', [], { folder: `02-${BAD}` }, `02-${BAD}`],
     ['project_code', [], { folder: '02-beta', config: { project_code: BAD } }, 'project_code'],
+    ['a tab in project_code', [], { folder: '02-beta', config: { project_code: 'a\tb' } }, 'project_code'],
     ['an old folder name, bracket convention', ['--convention', 'bracket'], { folder: `02-${BAD}`, config: { project_code: 'GSD' } }, `02-${BAD}`],
   ]) {
     test(`roadmap upgrade: ${label}`, (t) => {
