@@ -1727,6 +1727,16 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const r = history(t).resume('');
     assert.equal(r.ok, false);
     assert.match(r.reason, /cannot be checked: git cannot report the present HEAD/);
+    assert.match(r.reason, /current is unknown/);
+  });
+
+  test('a recorded name with no HEAD does not ask for a descendant of the name', (t) => {
+    const h = history(t);
+    record(h.project.root, h.id, 'HEAD');
+    const r = h.resume('');
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /"HEAD" is not a full commit id/);
+    assert.doesNotMatch(r.reason, /a descendant of it/);
   });
 
   test('a shallow clone that ends the history is named in the refusal', (t) => {
