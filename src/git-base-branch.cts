@@ -621,8 +621,9 @@ function fetchEnv(cwd: string): Record<string, string> | undefined {
 }
 
 /** Whether `name` can be given to git as the name of a new or existing branch. */
-export function isWorkBranchName(cwd: string, name: string): boolean {
-  return !name.startsWith('-') && stepGit(cwd, ['check-ref-format', '--branch', name]).exitCode === 0;
+export function isWorkBranchName(ctx: ProjectContext, name: string): boolean {
+  requireProjectContext(ctx, 'isWorkBranchName');
+  return !name.startsWith('-') && stepGit(ctx.worktreeRoot, ['check-ref-format', '--branch', name]).exitCode === 0;
 }
 
 /**
@@ -635,7 +636,7 @@ export function switchToWorkBranch(
 ): GitStep<{ branch: string; created: boolean; warnings: BranchWarning[] }> {
   requireProjectContext(ctx, 'switchToWorkBranch');
   const cwd = ctx.worktreeRoot;
-  if (!isWorkBranchName(cwd, name)) {
+  if (!isWorkBranchName(ctx, name)) {
     return failed('usage', `not a branch name: ${printableArg(name)}`);
   }
   const warnings: BranchWarning[] = [];
