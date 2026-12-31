@@ -233,13 +233,70 @@ describe('gsd-call-failure (#7876): a clean form gives no finding', () => {
     ['a clean-up call before the saved status, unquoted', ['gsd_run query a || { rc=$?; gsd_run query clear; exit ${rc}; }', 'echo done'], 2],
     ['captured error output that the handler prints', ['X=$(gsd_run query a 2>&1) || { echo "$X" >&2; exit 1; }', 'echo "$X"'], 1],
     ['|| return in a function', ['f() {', '  gsd_run query a || return', '}', 'f || exit'], 1],
-    ['a printed failure that leaves the turn of a loop', ['for i in 1 2; do', '  X=$(gsd_run query a) || { echo "skipped" >&2; continue; }', '  echo "$X"', 'done'], 1],
-    ['a printed failure that leaves the loop', ['while read -r i; do', '  X=$(gsd_run query a) || { echo "stopped" >&2; break; }', 'done'], 1],
+    ['|| exit with "$?"', ['gsd_run query a || exit "$?"', 'echo done'], 1],
+    ['|| exit 255', ['gsd_run query a || exit 255', 'echo done'], 1],
+    ['a group of a bare exit', ['gsd_run query a || { exit; }', 'echo done'], 1],
+    ['a group that fails as the last command', ['gsd_run query a || { echo "failed" >&2; false; }'], 1],
+    ['a status saved by the next statement', ['X=$(gsd_run query a)', 'RC=$?', 'echo "$RC" "$X"'], 1],
+    ['a status tested by the next statement', ['X=$(gsd_run query a)', 'if [ $? -ne 0 ]; then exit 1; fi', 'echo "$X"'], 1],
+    ['a discarded output with an advisory line', ['gsd_run query a >/dev/null || echo "skipped" >&2', 'echo done'], 1],
+    ['a negated condition that exits', ['if ! X=$(gsd_run query a); then echo "failed" >&2; exit 1; fi', 'echo "$X"'], 1],
+    ['a negated condition that warns', ['if ! X=$(gsd_run query a); then', '  echo "warning" >&2', '  X=""', 'fi', 'echo "$X"'], 1],
+    ['a negated condition that leaves the turn of a loop', ['for i in 1 2; do', '  if ! X=$(gsd_run query a); then echo "NO_ENTRY"; continue; fi', 'done'], 1],
   ]) {
     test(`${name}: no finding`, () => {
       assert.deepEqual(check(...lines), { calls, findings: [] });
     });
   }
+});
+
+describe('gsd-call-failure (#7876): a form outside the list is a finding', () => {
+  for (const [name, lines] of [
+    ['a negated condition with a bare exit', ['if ! X=$(gsd_run query a); then exit; fi']],
+    ['a negated condition with exit $?', ['if ! X=$(gsd_run query a); then exit $?; fi']],
+    ['a negated condition that saves $? after the !', ['if ! X=$(gsd_run query a); then rc=$?; echo "failed" >&2; exit "$rc"; fi']],
+    ['a status saved after a print', ['gsd_run query a || { echo "failed" >&2; RC=$?; }', 'echo "$RC"']],
+    ['a status saved inside $( )', ['X=$(gsd_run query a || RC=$?)', 'echo "$RC"']],
+    ['a status saved inside a subshell', ['(gsd_run query a || RC=$?)', 'echo "$RC"']],
+    ['an advisory line for an output that goes to a file', ['gsd_run query a > out.json || echo "skipped" >&2', 'echo done']],
+    ['an advisory line in a group whose output goes to a file', ['{ gsd_run query a || echo "skipped" >&2; } > out.json', 'echo done']],
+    ['an advisory line in a function whose output is captured', ['f() { gsd_run query a || echo "skipped" >&2; }', 'X=$(f) || exit', 'echo "$X"']],
+    ['|| exit in the background', ['gsd_run query a || exit 1 &', 'echo done']],
+    ['an exit in the background of a group', ['gsd_run query a || { exit 1 & }', 'echo done']],
+    ['|| exit 256', ['gsd_run query a || exit 256', 'echo done']],
+    ['an arithmetic write between the save and the exit', ['gsd_run query a || { rc=$?; ((rc=0)); exit "$rc"; }', 'echo done']],
+    ['an advisory line without text', ['gsd_run query a || echo >&2', 'echo done']],
+    ['a continue whose only print is in an if', ['for i in 1 2; do', '  if ! X=$(gsd_run query a); then if [ -n "$i" ]; then echo "no"; fi; continue; fi', 'done']],
+    ['a printed continue after ||', ['for i in 1 2; do', '  X=$(gsd_run query a) || { echo "skipped" >&2; continue; }', 'done']],
+    ['a printed break after ||', ['while read -r i; do', '  X=$(gsd_run query a) || { echo "stopped" >&2; break; }', 'done']],
+  ]) {
+    test(`${name}: a finding`, () => {
+      assert.notDeepEqual(check(...lines).findings, []);
+    });
+  }
+
+  // Each accepted handler of a capture, as its commands. A change to one of them leaves the list.
+  const handlers = [
+    ['rc=$?', 'echo "failed" >&2', 'exit "$rc"'],
+    ['rc=$?', 'gsd_run query clear', 'exit "$rc"'],
+    ['rc=$?', 'rm -f -- "$F"', 'exit 1'],
+    ['echo "failed" >&2', 'exit 1'],
+    ['X=unknown'],
+    ['echo "failed" >&2', 'X=unknown'],
+  ];
+  const lines = (parts) => [`X=$(gsd_run query a) || { ${parts.join('; ')}; }`, 'echo "$X"'];
+  const listed = new Set(handlers.map((parts) => parts.join('; ')));
+  const variants = handlers.flatMap((parts) => [
+    ...parts.map((_, at) => [...parts.slice(0, at), 'other_command', ...parts.slice(at)]),
+    [...parts, 'other_command'],
+    ...(parts.at(-1) === 'exit "$rc"' ? [[...parts.slice(0, -1), 'exit "$other"']] : []),
+    ...(parts.at(-1).startsWith('exit ') ? [parts.slice(0, -1)] : []),
+  ]).filter((parts) => parts.length && !listed.has(parts.join('; ')));
+
+  test('each listed handler is clean and no changed one is', () => {
+    for (const parts of handlers) assert.deepEqual(check(...lines(parts)).findings, [], parts.join('; '));
+    for (const parts of variants) assert.notDeepEqual(check(...lines(parts)).findings, [], parts.join('; '));
+  });
 });
 
 describe('gsd-call-failure (#7876): the order of statements does not hide or make a finding', () => {
