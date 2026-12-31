@@ -106,6 +106,7 @@ const CHARGED = [
   ['other commands in a compound with many empty here-strings', `echo a | for i in 1; do ${TRUE_COMMANDS} done ${EMPTY_HERE_STRINGS} | bash`],
   ['many commands in a group with many here-documents', `echo a | { ${'cat; '.repeat(2184)} } ${'<<E '.repeat(2730)}| bash\n${'E\n'.repeat(2730)}`],
   ['wrappers between many shell keywords', `${'! env '.repeat(5461)}ls`],
+  ['many find actions that run a shell with many empty here-strings', `find . ${"-exec bash ';' ".repeat(1000)} ${"<<<'' ".repeat(2700)}`],
 ];
 
 // The work is refused while the command is read, before a command in front of it is judged.
@@ -140,11 +141,6 @@ describe('#7979 work that grows with the square is charged and refused', () => {
     'echo a | for i in 1 2; do cat; done <<<x | grep a',
   ];
   for (const cmd of SHORT) test(`not too complex: ${cmd}`, () => assert.notEqual(judged(cmd).code, 'command-too-complex'));
-
-  // Each shell reads each different text one time, so many equal texts are little work.
-  test('permitted: many find actions that run a shell with many empty here-strings', () => {
-    assert.equal(judged(`find . ${"-exec bash ';' ".repeat(1000)} ${"<<<'' ".repeat(2700)}`).code, null);
-  });
 });
 
 // `k` groups, each in the next one, each piped through `cat`; with `differ`, each level adds a text of its own.
@@ -154,25 +150,97 @@ const nestedGroups = (k, differ) => {
   return `{ ${inner}} | xargs cat; `;
 };
 
-describe('#7979 a list of texts is charged, keeps each equal text one time and has an upper size', () => {
+// Each writer of `APPENDS` must run: without the second `A+=env` the value of `A` is not the one git reads.
+const APPENDS = ['echo A+=env', 'echo "A+=\' cat .\'"', 'echo A+=env'];
+const PRINTED_APPENDS = APPENDS.map((writer) => writer.replace('echo ', "printf '%s\\n' "));
+const ALIAS = 'git --config-env=alias.r=A r';
+const intoSource = (writers) => `export A='!'; ${writers} | { . /dev/stdin; ${ALIAS}; }`;
+
+describe('#7979 a text that comes two times is read two times', () => {
+  const SHAPES = [
+    ['a brace group', intoSource(`{ ${APPENDS.join('; ')}; }`)],
+    ['a subshell', intoSource(`(${APPENDS.join('; ')})`)],
+    ['an if', intoSource(`if true; then ${APPENDS.join('; ')}; fi`)],
+    ['a group and cat', intoSource(`{ ${APPENDS.join('; ')}; } | cat`)],
+    ['printf writers', intoSource(`{ ${PRINTED_APPENDS.join('; ')}; }`)],
+    ['a sourced process substitution', `export A='!'; source <(${PRINTED_APPENDS.join('; ')}); ${ALIAS}`],
+  ];
+  for (const [name, cmd] of SHAPES) test(`denied: ${name}`, () => assert.equal(judged(cmd).code, 'secret-read'));
+
+  // The model: no text is left out and the order is kept.
+  const texts = fc.array(fc.constantFrom('A+=env', 'A+=x', 'ls', 'true'), { minLength: 2, maxLength: 8 });
+  const wordsOf = (line) => hook.tokenize(line, false).tokens.filter((t) => t.kind === 'word');
+
+  test('property: the scripts of piped writers are the list of what each writes', () => {
+    fc.assert(
+      fc.property(texts, (written) => {
+        hook.judgeBashCommand('ls');
+        const stages = written.map((text) => {
+          const words = wordsOf(`echo ${text}`);
+          return { words, cmdWords: words, feeds: { heredocs: [], hereStrings: [] } };
+        });
+        assert.deepEqual(hook.stageScripts(stages, { work: 0 }), written);
+      }),
+      RUNS,
+    );
+  });
+
+  test('property: the scripts of a process substitution are each written text, then all of them as lines', () => {
+    fc.assert(
+      fc.property(texts, (written) => {
+        hook.judgeBashCommand('ls');
+        const inner = written.map((text) => `echo ${text}`).join('; ');
+        assert.deepEqual(hook.reconstructedProcsubs(inner, false, { work: 0 }), [...written, written.join('\n')]);
+      }),
+      RUNS,
+    );
+  });
+
+  const SINKS = [
+    (writers) => `{ ${writers}; } | { . /dev/stdin; }`,
+    (writers) => `source <(${writers})`,
+    (writers) => `{ ${writers}; } | bash`,
+    (writers) => `eval "$(${writers})"`,
+  ];
+  test('property: repeated writers change no verdict: a protected read is denied, the others are permitted', () => {
+    const writers = fc.array(fc.constantFrom('echo A+=env', "printf '%s\\n' A+=env", 'echo ls', "echo 'cat .env'"), { minLength: 2, maxLength: 6 });
+    fc.assert(
+      fc.property(writers, fc.constantFrom(...SINKS), (lines, sink) => {
+        const command = sink(lines.join('; '));
+        assert.equal(judged(command).code, lines.includes("echo 'cat .env'") ? 'secret-read' : null, command);
+      }),
+      { seed: 7979, numRuns: 300 },
+    );
+  });
+
+  // The characters of one long body are charged for each new string, not for each list that holds it.
+  const body = (line) => line.repeat(Math.floor(300000 / line.length));
+  for (const [name, head] of [['cat into bash', 'cat <<E | cat | bash'], ['tee into sh', 'tee f <<E | sh']]) {
+    test(`permitted: a here-document of 300,000 characters with escaped dollars through ${name}`, () => {
+      assert.equal(judged(`${head}\n${body('echo \\$HOME\n')}E\n`).code, null);
+    });
+  }
+
+  test('permitted: a function with 4,097 here-document writes before an xargs', () => {
+    const writes = Array.from({ length: 4097 }, (_, k) => `cat > f${k} <<E\nx${k}\nE\n`).join('');
+    assert.equal(judged(`f() {\n${writes}}\nxargs cat <<<a\n`).code, null);
+  });
+
+  test('permitted: a group of 4,200 echo lines into bash', () => {
+    const lines = Array.from({ length: 4200 }, (_, k) => `echo rm f${k}\n`).join('');
+    assert.equal(judged(`{\n${lines}} | bash\n`).code, null);
+  });
+});
+
+describe('#7979 a list of texts is charged', () => {
   for (const [name, differ] of [['equal texts', false], ['a different text at each level', true]]) {
-    for (const k of [12, 14, 26]) {
+    for (const k of [12, 14, 20, 26, 30, 60]) {
       test(`denied: ${k} nested groups with ${name}`, () => {
         assert.notEqual(judged(nestedGroups(k, differ)).code, null);
-        assert.equal(hook.workSpent().longestList, differ ? k : 1);
       });
     }
     test(`denied: six times 26 nested groups with ${name}, then a protected file`, () => {
       assert.notEqual(judged(`${nestedGroups(26, differ).repeat(6)}cat .env`).code, null);
-    });
-  }
-
-  // limit - 1, limit and limit + 1 different texts in one list.
-  for (const [count, tooLong] of [[-1, false], [0, false], [1, true]]) {
-    test(`a list of MAX_TEXTS${count < 0 ? ' - 1' : count > 0 ? ' + 1' : ''} different texts ${tooLong ? 'is' : 'is not'} too long`, () => {
-      const hereStrings = Array.from({ length: hook.MAX_TEXTS + count }, (_, k) => `<<<${k} `).join('');
-      assert.equal(judged(`xargs cat ${hereStrings}`).code, tooLong ? 'command-too-complex' : null);
-      if (!tooLong) assert.equal(hook.workSpent().longestList, hook.MAX_TEXTS + count);
     });
   }
 
@@ -189,28 +257,35 @@ describe('#7979 a list of texts is charged, keeps each equal text one time and h
     levels: fc.array(fc.record({
       wrap: fc.nat(WRAPPERS.length - 1), pipe: fc.constantFrom(...PIPES), beside: fc.option(fc.constantFrom(...LEAVES)),
     }), { minLength: 1, maxLength: 30 }),
-    groups: fc.integer({ min: 1, max: 6 }),
+    copies: fc.integer({ min: 8, max: 10 }),
   });
-  // At most 4,000 characters: a level that would make the command longer is left out, with those after it.
-  const commandOf = ({ leaf, levels, groups }) => {
+  // At most 500 characters: a level that would make the pattern longer is left out, with those after it.
+  const patternOf = ({ leaf, levels }) => {
     let text = leaf;
     for (const { wrap, pipe, beside } of levels) {
       const next = `${WRAPPERS[wrap](text)}${pipe}${beside === null ? '' : `\n${beside}`}`;
-      if ((next.length + 1) * groups > 4000) break;
+      if (next.length > 500) break;
       text = next;
     }
-    return Array(groups).fill(text).join('\n');
+    return text;
   };
-  // The largest value in 2,000 such commands was about 2,100 for each character.
-  const WORK_PER_CHARACTER = 4000;
+  // All counted work for `copies` patterns, or null where the command is refused for its size or depth.
+  const workFor = (pattern, copies) => {
+    const { code } = judged(Array(copies).fill(pattern).join('\n'));
+    if (code === 'command-too-complex' || code === 'nesting-too-deep') return null;
+    const { scan, reader, helper } = hook.workSpent();
+    return scan + reader + helper;
+  };
 
-  test('property: the work for wrapped, piped and fed commands is bounded by their length, or they are refused', () => {
+  // Loops in loops give the largest factor, 2.84 in 1,000 such patterns: the merged stdin lists grow with each copy.
+  test('property: two times the copies of a wrapped, piped and fed command cost at most three times the work, or are refused', () => {
     fc.assert(
       fc.property(grammar, (spec) => {
-        const command = commandOf(spec);
-        const { code, work } = judged(command);
-        assert.ok(code === 'command-too-complex' || work <= WORK_PER_CHARACTER * command.length, `${work} for ${JSON.stringify(command)}`);
-        assert.ok(hook.workSpent().longestList <= hook.MAX_TEXTS);
+        const pattern = patternOf(spec);
+        const two = workFor(pattern, 2 * spec.copies);
+        if (two === null) return;
+        const one = workFor(pattern, spec.copies);
+        assert.ok(one !== null && two <= 3 * one, `${one} then ${two} for ${JSON.stringify(pattern)}`);
       }),
       { seed: 7979, numRuns: 300 },
     );
