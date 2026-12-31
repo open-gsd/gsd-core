@@ -192,7 +192,7 @@ Module owning the run of a workflow (ADR-7874 D1 to D4, #7877; `src/run-context.
 `SEAM.run-context.enforced-by=test:tests/run-context.test.cjs`
 `RUN_CONTEXT.workflows=add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,fast,quick-batch`
 `RUN_CONTEXT.quick-derived=quick_dir,quick_batches_dir,task_dir,state_path,quick_modes; computed at each read, never stored (ADR-7874 D3); quick_modes is the --quick-modes form of the quick run's flags (ADR-6178 D3)`
-`RUN_CONTEXT.quick-stored=task_dir_name,branch_name,annotated_hooks; init.quick stores the first two once, so a template change does not move the branch of a run; it stores annotated_hooks at each call: false for resume and for a run that goes on with a plan, so no annotated hook is dispatched (ADR-6178 D2)`
+`RUN_CONTEXT.quick-stored=task_dir_name,branch_name,annotated_hooks; init.quick stores the first two once, so a template change does not move the branch of a run; it stores annotated_hooks at each call: false exactly when the result has the resume key (resume, or a run that goes on with a plan), so no annotated hook is dispatched (ADR-6178 D2); loop render-hooks --context quick --run and quick-tasks-task-json --run read it`
 `SEAM.dispatch-gate.owns=check dispatch-gate, the one dispatch verdict of quick and quick-batch; a record that is not saved, for the run or for the phase, blocks (src/dispatch-isolation.cts decideDispatchGate)`
 `SEAM.dispatch-gate.enforced-by=test:tests/quick-run-verbs.process.test.cjs`
 `SEAM.run-git-verbs.owns=git work-branch, commit-changes and commit-plan (src/git-base-branch.cts); each takes the ProjectContext and acts on its worktree; a default branch that is not a branch name is refused`

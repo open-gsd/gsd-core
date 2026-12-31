@@ -846,27 +846,83 @@ function quickHostCells(): QuickCell[] {
   return QUICK_HOST_CONTRACT.flatMap(({ host, cells }) => cells.map((c) => ({ ...c, host })));
 }
 
+/** The record of `--run` as the two quick verbs read it (#7888). `modes` is the run's mode set as `--quick-modes` takes it. */
+interface QuickRunInput {
+  workflow: string;
+  steps: Record<string, string>;
+  values: Record<string, unknown>;
+  modes: string;
+}
+
+const RESUMED_RUN = 'resumed-run';
+const NOT_EVALUATED_NOTE = 'NOTE: this task scheduled annotated capability hooks. The resumed run does not evaluate its annotated hooks and gates again, not even a gate that stopped the task.';
+
+/** Whether the run skips annotated hooks, as `init.quick` stored it (ADR-6178 D2); throws for another or an unready run. */
+function runSkipsHooks(run: QuickRunInput): boolean {
+  if (run.workflow !== 'quick') {
+    throw quickRefusal(ERROR_REASON.USAGE, `the run is a ${run.workflow} run, not a quick run`);
+  }
+  const hooks = run.steps['annotated_hooks'];
+  if (hooks === undefined) {
+    throw quickRefusal(ERROR_REASON.USAGE, 'the run has no annotated_hooks yet; run init.quick with this run first');
+  }
+  return hooks === 'false';
+}
+
+/** The quick id of the run's task folder; `validateQuickArgs` refuses a folder without one. */
+const quickIdOfRun = (run: QuickRunInput): string => (run.steps['task_dir_name'] ?? '').slice(0, 10);
+
+/** The answer of `quick-tasks-task-json --run` for a run that skips annotated hooks: nothing is written. */
+function skippedTaskJson(ctx: ProjectContext, run: QuickRunInput): Record<string, unknown> {
+  const quickId = quickIdOfRun(run);
+  const taskFile = QUICK_ID_RE.test(quickId)
+    ? path.join(planningWorkspace.planningDir(ctx), 'quick', run.steps['task_dir_name'], `${quickId}-TASK.json`)
+    : null;
+  const found = taskFile !== null && readUnlessAbsent(taskFile, false, () => fs.statSync(taskFile).isFile());
+  return {
+    written: false,
+    task_file: found ? toPosixPath(taskFile) : null,
+    scheduled: 0,
+    skipped: RESUMED_RUN,
+    ...(found ? { note: NOT_EVALUATED_NOTE } : {}),
+  };
+}
+
 /**
- * `quick-tasks-task-json --quick-id <id> --quick-modes <set>` (ADR-6178 D3): decide whether this quick task schedules
- * an annotated hook and, when it does, write `<quick_id>-TASK.json` schema 1 (and `<quick_id>-DESCRIPTION.md` first,
+ * `quick-tasks-task-json --quick-id <id> --quick-modes <set>`, or `--run <id>` alone (ADR-6178 D3): decide whether this
+ * quick task schedules an annotated hook and, when it does, write `<quick_id>-TASK.json` schema 1 (and `<quick_id>-DESCRIPTION.md` first,
  * when the description is cut). For every quick-host cell of QUICK_HOST_CONTRACT the mode set enables (`always`, plus
  * `discuss`/`validate` when set), the hooks the quick context resolves at its point that match the cell's kind and
  * target count as scheduled. With none, nothing past the grammar is checked: the task directory is not looked up, so
  * a second directory for the id never stops a task that has no annotated hook. `readDescription` is called only when
- * the file is written.
+ * the file is written. With `run` the id, the modes and the description are the run's, a run that skips annotated hooks
+ * writes nothing, and a file that exists is answered as nothing written.
  */
 function cmdQuickTasksTaskJson(
   ctx: ProjectContext,
-  options: { quickId?: unknown; quickModes?: unknown; readDescription: () => string },
+  options: { quickId?: unknown; quickModes?: unknown; run?: QuickRunInput; readDescription: () => string },
   raw: boolean,
   hostCells: ReadonlyArray<QuickCell> = quickHostCells(),
 ): void {
   requireProjectContext(ctx, 'cmdQuickTasksTaskJson');
-  const quickId = options.quickId as string;
-  const modes = options.quickModes as string;
+  const { run } = options;
+  if (run && (typeof options.quickId === 'string' || typeof options.quickModes === 'string')) {
+    coreError('quick-tasks-task-json: --quick-id and --quick-modes conflict with --run, which holds the task', ERROR_REASON.FLAG_CONFLICT);
+    return;
+  }
+  let quickId = options.quickId as string;
+  let modes = options.quickModes as string;
   let scheduled = 0;
   let taskDir: ReturnType<typeof findQuickTaskDir>;
   try {
+    if (run) {
+      if (runSkipsHooks(run)) {
+        coreOutput(skippedTaskJson(ctx, run), raw);
+        return;
+      }
+      quickId = quickIdOfRun(run);
+      modes = run.modes;
+    }
     validateQuickArgs(quickId, modes);
     const enabled = modesArray(modes);
     const cells = hostCells.filter((c) => c.host === 'quick' && (c.mode === 'always' || enabled.includes(c.mode)));
@@ -888,19 +944,28 @@ function cmdQuickTasksTaskJson(
   const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
   // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
   if (fs.existsSync(taskFile)) {
+    // A run that goes on after it wrote the file calls again, so under --run this is no failure.
+    if (run) {
+      coreOutput({ written: false, task_file: toPosixPath(taskFile), scheduled }, raw);
+      return;
+    }
     coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
     return;
   }
   let description: string;
   try {
-    description = options.readDescription();
+    // The task text of the run, without the line ends that the shell's `$(…)` also removed.
+    const held = run ? run.steps['task_text'] || run.values['task'] : undefined;
+    description = run
+      ? (typeof held === 'string' ? held.replace(/\n+$/, '') : '')
+      : options.readDescription();
   } catch (err: unknown) {
     quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE,
       `could not read the description from stdin: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
     return;
   }
   if (description.trim() === '') {
-    coreError('quick-tasks-task-json: the description on stdin is empty', ERROR_REASON.USAGE);
+    coreError(`quick-tasks-task-json: the description ${run ? 'of the run' : 'on stdin'} is empty`, ERROR_REASON.USAGE);
     return;
   }
   const kept = truncateUtf8(description, TASK_DESCRIPTION_MAX_BYTES);
@@ -939,10 +1004,12 @@ function cmdLoopRenderHooks(
   }
 
   // #6533 (ADR-6178 D1, D3): --context names the render's context; --quick and --quick-modes come with, and only
-  // with, --context quick, and are validated before any use.
+  // with, --context quick, and are validated before any use. #7888: with --run the run holds both.
   const renderContext = typeof options['context'] === 'string' ? options['context'] : undefined;
-  const quickId = typeof options['quick'] === 'string' ? options['quick'] : undefined;
-  const quickModes = typeof options['quickModes'] === 'string' ? options['quickModes'] : undefined;
+  let quickId = typeof options['quick'] === 'string' ? options['quick'] : undefined;
+  let quickModes = typeof options['quickModes'] === 'string' ? options['quickModes'] : undefined;
+  const run = renderContext === 'quick' ? options['run'] as QuickRunInput | undefined : undefined;
+  let skipped = false;
   if (renderContext !== undefined && !RENDER_CONTEXT_VALUES.includes(renderContext)) {
     coreError(`--context must be one of ${RENDER_CONTEXT_VALUES.join(', ')} (got ${JSON.stringify(renderContext)}); the phase context is the absence of --context`, ERROR_REASON.USAGE);
     return;
@@ -951,13 +1018,24 @@ function cmdLoopRenderHooks(
     coreError('--quick and --quick-modes are accepted only with --context quick', ERROR_REASON.USAGE);
     return;
   }
+  if (run && (quickId !== undefined || quickModes !== undefined)) {
+    coreError('--quick and --quick-modes conflict with --run, which holds the task', ERROR_REASON.FLAG_CONFLICT);
+    return;
+  }
   if (renderContext === 'quick') {
-    if (quickId === undefined || quickModes === undefined) {
-      coreError('--context quick requires --quick <quick_id> and --quick-modes <set>', ERROR_REASON.USAGE);
+    if (!run && (quickId === undefined || quickModes === undefined)) {
+      coreError('--context quick requires --run <id>, or --quick <quick_id> and --quick-modes <set>', ERROR_REASON.USAGE);
       return;
     }
     try {
-      validateQuickArgs(quickId, quickModes);
+      if (run) {
+        skipped = runSkipsHooks(run);
+        if (!skipped) {
+          quickId = quickIdOfRun(run);
+          quickModes = run.modes;
+        }
+      }
+      if (!skipped) validateQuickArgs(quickId, quickModes);
     } catch (err: unknown) {
       coreError(err instanceof Error ? err.message : String(err), ERROR_REASON.USAGE);
       return;
@@ -971,9 +1049,16 @@ function cmdLoopRenderHooks(
     return;
   }
 
+  // A run that skips annotated hooks resolves none, so no registry or config can stop it; the point is still checked.
+  if (skipped && !CANONICAL_POINTS.includes(point)) {
+    coreError(`unknown loop point ${JSON.stringify(point)}. Valid points: ${CANONICAL_POINTS.join(', ')}`, ERROR_REASON.USAGE);
+    return;
+  }
   let result: ResolvedActiveHooks;
   try {
-    result = resolveActiveHooksForPoint(ctx, point, { ...options, context: renderContext === undefined ? 'phase' : renderContext });
+    result = skipped
+      ? { point, activeHooks: [], warnings: [] }
+      : resolveActiveHooksForPoint(ctx, point, { ...options, context: renderContext === undefined ? 'phase' : renderContext });
   } catch (err: unknown) {
     const msg = (err instanceof Error) ? err.message : String(err);
     coreError(msg);
@@ -1046,6 +1131,7 @@ function cmdLoopRenderHooks(
     activeHooks: ActiveHook[];
     rendered: string;
     quickContext?: QuickContext | null;
+    skipped?: string;
     warnings?: string[];
     skippedHooks?: SkippedHook[];
   } = {
@@ -1054,6 +1140,7 @@ function cmdLoopRenderHooks(
     rendered,
   };
   if (renderContext === 'quick') envelope.quickContext = quickContext;
+  if (skipped) envelope.skipped = RESUMED_RUN;
   if (result.warnings.length > 0) {
     envelope.warnings = result.warnings;
   }

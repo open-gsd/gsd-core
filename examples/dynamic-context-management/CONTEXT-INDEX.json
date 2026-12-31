@@ -1537,7 +1537,7 @@
     {
       "id": "RUN_CONTEXT.quick-stored",
       "klass": "RUN_CONTEXT",
-      "value": "task_dir_name,branch_name,annotated_hooks; init.quick stores the first two once, so a template change does not move the branch of a run; it stores annotated_hooks at each call: false for resume and for a run that goes on with a plan, so no annotated hook is dispatched (ADR-6178 D2)",
+      "value": "task_dir_name,branch_name,annotated_hooks; init.quick stores the first two once, so a template change does not move the branch of a run; it stores annotated_hooks at each call: false exactly when the result has the resume key (resume, or a run that goes on with a plan), so no annotated hook is dispatched (ADR-6178 D2); loop render-hooks --context quick --run and quick-tasks-task-json --run read it",
       "line": 195
     },
     {

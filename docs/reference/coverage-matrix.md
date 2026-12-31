@@ -247,7 +247,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `learnings.query` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | 1/1 | — |
 | `list-seeds` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `list-todos` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
-| `loop.render-hooks` | [CLI-TOOLS.md#loop-hooks](../CLI-TOOLS.md#loop-hooks) | Reference | 7/7 | — |
+| `loop.render-hooks` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 7/7 | — |
 | `migrate-config` | [CLI-TOOLS.md#config-commands](../CLI-TOOLS.md#config-commands) | Reference | n/a | — |
 | `milestone.archive-quick` | [CLI-TOOLS.md#milestone-commands](../CLI-TOOLS.md#milestone-commands) | Reference | 1/1 | — |
 | `milestone.complete` | [CLI-TOOLS.md#milestone-complete-refuses-an-untrustworthy-window](../CLI-TOOLS.md#milestone-complete-refuses-an-untrustworthy-window) | Reference | 8/8 | — |
@@ -293,7 +293,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `quick-tasks-append` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 6/6 | — |
 | `quick-tasks-log` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `quick-tasks-migrate` | [CLI-TOOLS.md#quick-tasks-migrate](../CLI-TOOLS.md#quick-tasks-migrate) | Reference | n/a | — |
-| `quick-tasks-task-json` | [CLI-TOOLS.md#quick-tasks-task-json](../CLI-TOOLS.md#quick-tasks-task-json) | Reference | 2/2 | — |
+| `quick-tasks-task-json` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
 | `record-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 7/7 | — |
 | `refactor.accept` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 1/1 | — |
 | `refactor.decline` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 2/2 | — |

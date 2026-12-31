@@ -1870,15 +1870,15 @@ function cmdInitQuick(
       ? quickResume.taskResumeFacts(ctx, taskDir, kept, quickId as string, slug as string)
       : null;
     if (facts) {
-      result['resume'] = facts;
+      // A run that goes on with no plan yet has not passed a hook point that it could skip: it is no resumed task.
+      if (resumed || facts.has_plan) result['resume'] = facts;
       const { has_plan, has_summary, plan_runnable, state_row } = facts;
       result['resume_stage'] = !has_plan ? 'unplanned'
         : has_summary ? (state_row ? 'done' : 'record')
         : plan_runnable ? 'execute' : 'unrunnable';
     }
-    // ADR-6178 D2: a resumed run dispatches no annotated hook. A run that goes on with no plan yet has not passed a
-    // hook point that it could skip, so its hooks and gates run.
-    run.store('annotated_hooks', String(!facts || (!resumed && !facts.has_plan)));
+    // ADR-6178 D2: a result with the `resume` key skips every annotated hook, and no other fact does.
+    run.store('annotated_hooks', String(result['resume'] === undefined));
     // Stored after every refusal. The record names the folder and the branch, so that `@run:task_dir` and
     // `@run:branch_name` have them.
     const dirName = resumed ? resumed.dir_name : slug ? `${quickId as string}-${slug}` : null;

@@ -324,12 +324,12 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     freePositionals: true,
     valueFlags: ['directory', 'quick-id', 'require-branch', 'slug', 'status', 'task'],
   },
-  // #6533 (ADR-6178 D3): the description arrives on stdin, never on argv.
+  // #6533 (ADR-6178 D3): the description is never on argv. #7888: with --run the run holds the task; else the two
+  // flags are needed, which the handler checks, and the description arrives on stdin.
   'quick-tasks-task-json': {
     ...RUN,
     positionals: 1,
     valueFlags: ['quick-id', 'quick-modes'],
-    requiredFlags: ['quick-id', 'quick-modes'],
   },
   'quick-tasks-migrate': { ...RUN, positionals: 1 },
   // #7888: the text comes from the run.

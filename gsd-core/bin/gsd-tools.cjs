@@ -34,10 +34,11 @@
  *   list-todos [area]                  Count and enumerate pending todos
  *   list-seeds [status]                List captured seeds (optional status filter)
  *   verify-path-exists <path>          Check file/directory existence
- *   quick-tasks-task-json --quick-id <id> --quick-modes <set>
+ *   quick-tasks-task-json --run <id> | --quick-id <id> --quick-modes <set>
  *                                      Write the quick task's TASK.json when an
  *                                      annotated hook is scheduled (#6533);
- *                                      the description is read from stdin.
+ *                                      without --run the description is read
+ *                                      from stdin.
  *   quick-tasks-migrate                Migrate STATE.md's "Quick Tasks Completed"
  *                                      table onto the canonical schema (#3730).
  *                                      No-op when absent or already canonical.
@@ -1621,12 +1622,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   // #6533 (ADR-6178 D3): decide whether this quick task schedules an annotated hook, and write its TASK.json when
-  // it does. The description is read from stdin, and only when the file is written.
-  function routeQuickTasksTaskJson({ args, raw, error, ctx }) {
+  // it does. With --run the run holds the task (#7888); else the description is read from stdin, and only when the
+  // file is written.
+  function routeQuickTasksTaskJson({ args, raw, error, ctx, workstreamContext }) {
     const parsed = parseNamedArgsOrExit(args, specFor('quick-tasks-task-json'), error);
     loopResolver.cmdQuickTasksTaskJson(ctx, {
       quickId: parsed['quick-id'],
       quickModes: parsed['quick-modes'],
+      run: quickRunInput(ctx, workstreamContext),
       readDescription: () => fs.readFileSync(0).toString('utf8'),
     }, raw);
   }
@@ -1676,6 +1679,20 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         const stored = require('./lib/run-context.cjs').setRunValue(ctx, id, key, value);
         if (!stored.ok) error(stored.message, stored.reason);
       },
+    };
+  }
+
+  /** The record of `--run` as the two quick hook verbs read it (#7888). */
+  function quickRunInput(ctx, workstreamContext) {
+    const loaded = workstreamContext?.run;
+    if (!loaded) return undefined;
+    const modes = require('./lib/run-context.cjs').runValue(ctx, workstreamContext.runId, 'quick_modes');
+    return {
+      workflow: loaded.record.workflow,
+      steps: loaded.record.steps,
+      values: loaded.record.values,
+      // Only a quick run has a mode set; another run is refused by its workflow.
+      modes: modes.ok ? modes.value : undefined,
     };
   }
 
@@ -4533,7 +4550,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdScaffold(ctx, scaffoldType, scaffoldOptions, raw);
   }
 
-  function routeLoop({ args, cwd, raw, error, ctx }) {
+  function routeLoop({ args, cwd, raw, error, ctx, workstreamContext }) {
     // loop render-hooks <point>
           const loopSubcommand = args[1];
           if (loopSubcommand === 'render-hooks') {
@@ -4555,6 +4572,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               context: loopValue('context'),
               quick: loopValue('quick'),
               quickModes: loopValue('quick-modes'),
+              run: quickRunInput(ctx, workstreamContext),
             });
           } else {
             error(
