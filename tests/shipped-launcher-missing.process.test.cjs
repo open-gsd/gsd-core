@@ -359,6 +359,17 @@ describe('#7876 a failed call stops its block with the status of the call', () =
     });
   }
 
+  test('quick.md isolation record: a failed record call stops its block with status 7', (t) => {
+    const box = sandbox(t);
+    addLaunchers(box, `case "$*" in *dispatch-isolation*) ${FAIL} ;; esac`);
+    const words = '_QUICK_SHOULD_DEGRADE=$(gsd_run';
+    const result = run(box, oneBlock(workflow('quick.md'), words, SETUP.get(words)) + END);
+    assert.ok(callsOf(box).some((call) => call.includes('dispatch-isolation')), result.stderr);
+    assert.equal(result.exitCode, 7, result.stderr);
+    assert.match(result.stderr, /Error: no answer/);
+    assert.equal(wentOn(result), false);
+  });
+
   for (const text of GATE_STEPS) {
     const words = text.endsWith('verify-work.md') ? 'hook_check_query}"' : NAMED_GATE;
     test(`${text}: a failed gate check keeps its status in CHECK_EXIT and its message visible`, (t) => {
@@ -647,7 +658,6 @@ describe('#7876 a best-effort call shows its error and the block goes on', () =>
     ['review.md capability rules', { text: workflow('review.md'), words: 'REVIEW_HOOKS_JSON=$(gsd_run', verb: 'render-hooks' }],
     ['chunked planning config', { text: workflow('plan-phase/steps/chunked-planning-mode.md'), words: 'CHUNKED_PARALLEL_CFG=$(gsd_run', verb: 'planning.chunked_parallel' }],
     ['chunked planning capacity', { text: workflow('plan-phase/steps/chunked-planning-mode.md'), words: 'CHUNKED_PARALLEL_CFG=$(gsd_run', verb: 'dispatch-capacity' }],
-    ['quick.md isolation record', { text: workflow('quick.md'), words: '_QUICK_SHOULD_DEGRADE=$(gsd_run', verb: 'dispatch-isolation' }],
   ]) {
     test(`${name} fails: its error shows, a line says that the work goes on, and the next step runs`, (t) => goesOn(t, options));
   }

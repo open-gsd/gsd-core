@@ -56,7 +56,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook: runHookSeam, runGit } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { createTempDir, createTempProject, createTempGitProject, runGsdTools, cleanup } = require('./helpers.cjs');
+const { createTempDir, createTempProject, createTempGitProject, runGsdTools, runGsdToolsCaptured, cleanup } = require('./helpers.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { SENTINEL_RELATIVE_PATH, SENTINEL_STALE_MS, readSentinel } = require('../hooks/lib/isolation-sentinel.js');
@@ -1155,6 +1155,43 @@ describe('#3045 CORE REDESIGN — dispatch-isolation records as an unconditional
     assert.match(recorded.error, /sentinel directory is a symlink/);
     assert.equal(fs.readdirSync(outside).length, 0);
   });
+
+  for (const form of ['--raw', '--json']) {
+    test(`dispatch-isolation ${form}: a failed write warns on stderr and leaves status and stdout as they are (#7876)`, (t) => {
+      const healthy = createTempProject('gsd-7876-healthy-');
+      const dir = createTempProject('gsd-7876-linked-dir-');
+      const outside = createTempDir('gsd-7876-outside-');
+      t.after(() => { cleanup(healthy); cleanup(dir); cleanup(outside); });
+      try {
+        fs.symlinkSync(outside, path.join(dir, '.gsd'), 'junction');
+      } catch (err) {
+        if (['EPERM', 'EACCES', 'ENOTSUP'].includes(err.code)) return t.skip(`symlink unavailable: ${err.code}`);
+        throw err;
+      }
+      const call = (cwd) => runGsdToolsCaptured(
+        ['query', 'dispatch-isolation', form], cwd,
+        isolatedEnv({ home: cwd, override: { GSD_RUNTIME: 'claude' } }),
+      );
+      const answer = (stdout) => {
+        if (form !== '--json') return stdout;
+        const { decidedAt: _time, ...rest } = JSON.parse(stdout);
+        return rest;
+      };
+
+      const written = call(healthy);
+      assert.equal(written.exitCode, 0, written.stderr);
+      assert.equal(written.stderr, '');
+
+      const failed = call(dir);
+      assert.equal(failed.exitCode, 0, failed.stderr);
+      assert.deepEqual(answer(failed.stdout), answer(written.stdout));
+      assert.match(
+        failed.stderr,
+        /^warning: dispatch-isolation: the decision was not recorded \([^\n]*sentinel directory is a symlink[^\n]*\); an older record can stay in force\n$/,
+      );
+      assert.equal(fs.readdirSync(outside).length, 0);
+    });
+  }
 
   test('a symlinked local ignore file cannot redirect writes (#5086)', (t) => {
     const dir = createTempProject('gsd-5086-linked-ignore-');
