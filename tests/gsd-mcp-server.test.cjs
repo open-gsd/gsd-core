@@ -1347,6 +1347,21 @@ test('config-new-project writes no path outside the project, and refuses a comma
   assertSettingRefused(invoke(['config-new-project', '--dry-run', command], ctx), 'workflow.build_command', '--dry-run');
 });
 
+test('a finite number in args is read as its text, and another type is refused (#7948)', (t) => {
+  const { ctx } = makeCommandProject(t);
+  const get = (args) => toolCall('gsd_invoke_command', { family: 'roadmap', subcommand: 'get-phase', args }, ctx);
+  const asText = get(['1']);
+  assert.notStrictEqual(asText.isError, true, asText.content[0].text);
+  const asNumber = get([1]);
+  assert.notStrictEqual(asNumber.isError, true, asNumber.content[0].text);
+  assert.strictEqual(asNumber.content[0].text, asText.content[0].text);
+  for (const args of [[true], [null], [{}], [[1]]]) {
+    const res = get(args);
+    assert.strictEqual(res.isError, true, JSON.stringify(args));
+    assert.match(res.content[0].text, /"args" must be a list of strings/);
+  }
+});
+
 function assertConfigNotWritten(res, base, label) {
   assert.strictEqual(res.isError, true, `${label}: ${res.content[0].text}`);
   const text = res.content[0].text;
