@@ -129,7 +129,17 @@ describe('check phase-not-started (#7877)', () => {
   const CURRENT = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('2')}`;
   const LATER = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## Milestone v4.0: next\n\n${section('2')}`;
   const UNVERSIONED = `# Roadmap\n\n## Milestone v3.0: now\n\n${section('1', 'A')}\n## 📋 Later\n\n${section('2')}`;
-  const SHIPPED = `# Roadmap\n\n<details>\n<summary>v1.0 (shipped)</summary>\n\n${section('2')}\n</details>\n\n## Milestone v3.0: now\n\n${section('8', 'H')}`;
+  const SHIPPED = `# Roadmap\n\n## ✅ Milestone v1.0: old\n\n${section('2')}\n## Milestone v3.0: now\n\n${section('8', 'H')}`;
+  // get-phase does not look inside <details>.
+  const COLLAPSED = `# Roadmap\n\n<details>\n<summary>v1.0 (shipped)</summary>\n\n${section('2')}\n</details>\n\n## Milestone v3.0: now\n\n${section('8', 'H')}`;
+  const PATCH = `# Roadmap\n\n## ✅ Milestone v1.0.1: old\n\n${section('2')}\n## Milestone v3.0: now\n\n${section('8', 'H')}`;
+  // Headings grouped below a milestone, as the roadmap template writes them.
+  const GROUPED = '# Roadmap\n\n## Phases\n\n### 🚧 v3.0 Now\n\n#### Phase 2: B\n\n**Goal:** g\n';
+  // Shared details below the lists of the milestones.
+  const shared = (inCurrent) => '# Roadmap\n\n## Phases\n\n<details>\n<summary>✅ v1.0 MVP - SHIPPED</summary>\n\n'
+    + `- [x] **Phase 2: B**\n\n</details>\n\n### 🚧 v3.0 Now\n\n- [ ] **Phase ${inCurrent}: H**\n\n## Phase Details\n\n${section('2')}`;
+  const NO_MILESTONE = `# Roadmap\n\n${section('1', 'A')}`;
+  const BULLETS = `# Roadmap\n\n## Milestones\n\n- ✅ **v1.0 MVP** (shipped)\n- 🚧 **v3.0** (in progress)\n\n## Phases\n\n${section('1', 'A')}`;
   const archived = (version, folder) => `milestones/${version}-phases/${folder}`;
 
   /** A phase folder below `.planning`, with a file for each name of `files`. */
@@ -188,6 +198,27 @@ describe('check phase-not-started (#7877)', () => {
     ['only context and research in the folder', 'not_started', { folders: [['phases/02-b', ['CONTEXT', 'RESEARCH']]] }],
     ['bracket ids: the folder of the later section has a plan', 'blocked', bracketed(['phases/GSD.03-02-c'])],
     ['bracket ids: only the same number of another bracket has a plan', 'not_started', bracketed(['phases/GSD.02-02-x'])],
+    ['no milestone heading: an archive does not count', 'not_started',
+      { roadmap: NO_MILESTONE, folders: [[archived('v1.0', '01-old')]] }, '1'],
+    ['milestone bullets without phases: an archive does not count', 'not_started',
+      { roadmap: BULLETS, folders: [[archived('v1.0', '01-old')]] }, '1'],
+    ['shared details, phase listed only by a shipped milestone', 'blocked',
+      { roadmap: shared('8'), folders: [[archived('v1.0', '02-a')]] }],
+    ['shared details, number listed by a shipped and the current milestone', 'not_started',
+      { roadmap: shared('2'), folders: [[archived('v1.0', '02-a')]] }],
+    ['a section below a grouped milestone heading is current', 'not_started',
+      { roadmap: GROUPED, folders: [[archived('v1.0', '02-a')]] }],
+    ['a section inside <details> that get-phase does not find', 'not_started',
+      { roadmap: COLLAPSED, folders: [[archived('v1.0', '02-a')]] }],
+    ['an unversioned other milestone, plan in a dated archive', 'blocked',
+      { roadmap: UNVERSIONED, folders: [['milestones/archived-20260101-phases/02-a']] }],
+    ['custom naming: the folder of AUTH-1 is not a folder of section 1', 'not_started',
+      { roadmap: `# Roadmap\n\n${section('1', 'base')}\n${section('AUTH-1', 'auth')}`, config: { phase_naming: 'custom' }, folders: [['phases/01-base', []], ['phases/AUTH-1-login']] }, '1'],
+    ['a phase that only a checklist names', 'not_started',
+      { roadmap: '# Roadmap\n\n## Milestone v3.0: now\n\n- [ ] **Phase 2: B**\n', folders: [[archived('v1.0', '02-a')]] }],
+    ['an archive label that is a leading part of the version of the heading', 'blocked',
+      { roadmap: PATCH, folders: [[archived('v1.0', '02-a')]] }],
+    ['an archive label without the v', 'blocked', { roadmap: SHIPPED, folders: [[archived('1.0', '02-a')]] }],
   ];
   for (const [name, answer, layout, phase = '2'] of RULE) {
     test(`rule: ${name}`, () => {
@@ -222,7 +253,6 @@ describe('check phase-not-started (#7877)', () => {
   for (const [name, make] of [
     ['a link to a folder', () => { folder('other/02-b'); fs.symlinkSync(at('other', '02-b'), at('phases', '02-b'), 'junction'); }],
     ['a link to nowhere', () => fs.symlinkSync(at('nowhere'), at('phases', '02-b'), 'junction')],
-    ['a file', () => fs.writeFileSync(at('phases', '02-b'), 'x')],
   ]) {
     test(`rule: ${name} with a matching name is unreadable`, () => {
       scene({});
@@ -230,6 +260,14 @@ describe('check phase-not-started (#7877)', () => {
       answers('2', 'unreadable', /02-b/);
     });
   }
+
+  test('rule: a regular file never counts', () => {
+    for (const planned of [true, false]) {
+      scene({ folders: planned ? [['phases/02-b']] : [] });
+      for (const name of ['02-CONTEXT.md', '02-notes.md', '02-b.zip']) fs.writeFileSync(at('phases', name), 'x');
+      answers('2', planned ? 'blocked' : 'not_started');
+    }
+  });
 
   for (const rel of [['phases'], ['milestones'], ['milestones', 'v1.0-phases'], ['milestones', 'ws-old-2026-01-01']]) {
     test(`rule: a ${rel.at(-1)} link that leads nowhere is unreadable`, () => {
@@ -277,14 +315,23 @@ describe('check phase-not-started (#7877)', () => {
       [bracketed([archived('v3.0', 'GSD.03-02-c')]), true],
       [bracketed([archived('v1.0', 'GSD.01-02-a')]), false],
     );
+    const layouts = fc.constantFrom(
+      [{ roadmap: GROUPED }, false],
+      [{ roadmap: GROUPED, folders: [['phases/02-b']] }, true],
+      [{ roadmap: GROUPED, folders: [[archived('v1.0', '02-a')]] }, false],
+      [{ roadmap: shared('8'), folders: [[archived('v1.0', '02-a')]] }, true],
+      [{ roadmap: shared('2'), folders: [[archived('v1.0', '02-a')]] }, false],
+      [{ roadmap: `# Roadmap\n\n${section('2')}`, folders: [[archived('v1.0', '02-a')]] }, false],
+      [{ roadmap: `# Roadmap\n\n${section('2')}`, folders: [['phases/02-b']] }, true],
+    );
     fc.assert(fc.property(
-      fc.oneof(plain, bracket),
+      fc.oneof(plain, bracket, layouts),
       fc.constantFrom('', 'CK-', 'ck-', 'Ck-', 'XX-', 'AUTH-', 'M1-', 'PROJ.01-', 'Phase '),
       fc.constantFrom('', '0', '00'),
       fc.constantFrom('', '-b', '.0', 'A'),
       ([layout, counts], prefix, zeros, tail) => {
         scene(layout);
-        const { config, folders } = layout;
+        const { config, folders = [] } = layout;
         const phase = `${prefix}${zeros}2${tail}`;
         const got = evaluatePhaseNotStarted({ ctx, args: [phase] });
         const isFound = lookupRoadmapPhase(ctx, phase).found === true;
