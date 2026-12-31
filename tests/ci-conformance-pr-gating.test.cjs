@@ -232,6 +232,7 @@ describe('#5604: the required gate tolerates a skipped lane', () => {
     LINT_RESULT: 'success',
     LINT_INSTALLS_RESULT: 'success',
     TEST_RESULT: 'success',
+    EXTRA_SUITES_RESULT: 'success',
     TEST_CONFORMANCE_RESULT: 'success',
     INERT_RESULT: 'skipped',
     COVERAGE_GATE_RESULT: 'success',
@@ -265,6 +266,22 @@ describe('#5604: the required gate tolerates a skipped lane', () => {
       const result = runGate(t, { TEST_CONFORMANCE_RESULT: bad });
       assert.equal(result.exitCode, 1, `TEST_CONFORMANCE_RESULT=${bad}`);
     }
+  });
+
+  test('the gate reads the result of the extra-suites job (#8081)', () => {
+    const { env } = gate.steps.find((step) => typeof step.run === 'string' && step.env);
+    assert.ok(gate.needs.includes('test-extra-suites'));
+    assert.equal(env.EXTRA_SUITES_RESULT, '${{ needs.test-extra-suites.result }}');
+  });
+
+  test('an extra-suites job that did not pass fails the gate (#8081)', (t) => {
+    for (const bad of ['failure', 'cancelled', 'skipped']) {
+      const result = runGate(t, { EXTRA_SUITES_RESULT: bad });
+      assert.equal(result.exitCode, 1, `EXTRA_SUITES_RESULT=${bad}`);
+    }
+    // Like the shards, the job does not run when no product code changed.
+    const inert = runGate(t, { PRODUCT_CHANGED: 'false', EXTRA_SUITES_RESULT: 'skipped', INERT_RESULT: 'success' });
+    assert.equal(inert.exitCode, 0, inert.stderr);
   });
 
   test('the gate reads the result of the install check job (#7539)', () => {

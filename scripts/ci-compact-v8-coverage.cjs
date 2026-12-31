@@ -9,7 +9,7 @@
  * node_modules scripts that c8 discards at report time) and make
  * `c8 report --merge-async` parse and merge all of it twice (lib report +
  * scripts floor). Doing the same filter + merge on each shard, in parallel
- * with the other shards, leaves the gate three small files to merge.
+ * with the other shards, leaves the gate one small file per shard to merge.
  *
  * Exactness: this applies the SAME steps c8's Report applies before it
  * converts to istanbul — `_normalizeProcessCov` (node: urls, file:// urls,
