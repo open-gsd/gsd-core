@@ -22482,3 +22482,34 @@ describe('a removal leftover under phases/ is not a phase (#7521)', () => {
     }
   }
 });
+
+// #7879: a workflow puts a plan id and a plan file name into a shell command, so the index takes a plain name only.
+describe('#7879: the plan index takes plain plan file names only', () => {
+  const index = (t, files) => {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const dir = path.join(tmp, '.planning', 'phases', '03-x');
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), '---\nwave: 1\n---\n# Plan\n');
+    }
+    return runGsdTools(['phase-plan-index', '3'], tmp);
+  };
+
+  for (const file of ['03-01-PLAN.md', '03A-01-PLAN.md', '03.1-01-PLAN.md', 'PLAN.md', 'plans/PLAN-01-setup.md']) {
+    test(`${file} is listed`, (t) => {
+      const result = index(t, [file]);
+      assert.ok(result.success, result.error);
+      assert.equal(JSON.parse(result.output).plans.length, 1);
+    });
+  }
+
+  for (const file of ['03-01 notes-PLAN.md', "03-01'-PLAN.md", '03-$(x)-PLAN.md', 'plans/PLAN-01 a.md']) {
+    test(`${file} is refused and named`, (t) => {
+      const result = index(t, [file]);
+      assert.equal(result.success, false, result.output);
+      assert.match(result.error, /[Rr]ename/);
+      assert.ok(result.error.includes(path.basename(file)), result.error);
+    });
+  }
+});

@@ -1041,6 +1041,9 @@ function cmdInitExecutePhase(
     ctx, run, phaseInfo?.['directory'] ? path.join(cwd, phaseInfo['directory'] as string) : null,
   );
   if (started !== null && !started.ok) error(started.message, started.reason);
+  // #7879: the workflow puts the plan file names of this answer into shell commands.
+  const refusedName = scanPhasePlans.planNameRefusal((phaseInfo?.['plans'] as string[] | undefined) ?? []);
+  if (refusedName !== null) error(refusedName);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when
   // `branching_strategy === 'milestone'`, `milestone['version']`/`['name']`

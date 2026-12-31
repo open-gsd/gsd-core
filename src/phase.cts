@@ -1169,6 +1169,8 @@ function readPlanIndex(ctx: ProjectContext, phase: string): Record<string, unkno
   // root/nested filenames are ever counted or scheduled by this command.
   const phaseScan = scanPhasePlans(phaseDir);
   const planFiles = scheduledPlanFiles(phaseScan);
+  const refusedName = planScanMod.planNameRefusal(planFiles);
+  if (refusedName !== null) error(refusedName, ERROR_REASON.INVALID_ARGUMENT);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
   // supersession — compare against allPlanFiles (every plan-shaped file the

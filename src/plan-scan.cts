@@ -286,6 +286,20 @@ function scheduledPlanFiles(scan: PhaseScanResult, includeSuperseded = false): s
   return (includeSuperseded ? scan.allPlanFiles : scan.planFiles).filter(isCanonicalPlanFile).sort();
 }
 
+/** A plan id of the plan index: one token that is safe in a path, in a shell word and in a commit scope. */
+const PLAN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * #7879: a workflow puts the id and the file name of a plan into shell commands. Why a plan file with another name
+ * is refused, or null. A nested `plans/` entry is read by its file name.
+ */
+function planNameRefusal(files: readonly string[]): string | null {
+  const odd = files.filter(isCanonicalPlanFile).find((file) => !PLAN_ID_RE.test(file.replace(/^plans\//, '')));
+  return odd === undefined ? null
+    : `The plan file "${printableName(odd)}" has a name that a plan id cannot take. Rename it: a letter or a digit first, `
+      + 'then letters, digits, ".", "_" and "-".';
+}
+
 /**
  * #7392: which of `planFiles` have no completion record, for every reader that lists or gates on
  * them. A SUMMARY that declares `status: blocked` is not a completion record; `status: halted` is.
@@ -344,6 +358,8 @@ export = Object.assign(scanPhasePlans, {
   printableName,
   unlistablePlansAdvice,
   scheduledPlanFiles,
+  planNameRefusal,
+  PLAN_ID_RE,
   scanPhasePlans,
   isRootPlanFile,
   isNestedPlanFile,

@@ -69,8 +69,7 @@ function fail<T = never>(reason: Reason, message: string): Result<T> {
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** A plan id of the plan index: one token that is safe in a path and in a commit scope. */
-const PLAN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const { PLAN_ID_RE } = planScan;
 const WAVE_RE = /^[1-9][0-9]*$/;
 
 const git = (cwd: string, args: string[]) => execGit(args, { cwd, env: { GIT_TERMINAL_PROMPT: '0' } });
