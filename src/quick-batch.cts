@@ -1318,11 +1318,11 @@ function headRefusal(
     const cause = !full
       ? { text: `the recorded value "${shownValue(expected)}" is not a full commit id`, lost: true }
       : current === '' ? { text: 'git cannot report the present HEAD', lost: false } : ancestryCause(ctx, expected, current);
-    const next = cause.lost && wayOut !== null
-      ? wayOut
-      : `HEAD must be ${shownValue(expected)} or a descendant of it. Correct the cause and resume again.`;
+    // A recorded name is no revision that HEAD can descend from, so it is not asked for.
+    const needed = full ? `HEAD must be ${shownValue(expected)} or a descendant of it. ` : '';
+    const next = cause.lost && wayOut !== null ? wayOut : `${needed}Correct the cause and resume again.`;
     return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
-      + `current is ${shownValue(current)}. ${next}`;
+      + `current is ${current === '' ? 'unknown' : shownValue(current)}. ${next}`;
   }
   const shallow = execGit(['rev-parse', '--is-shallow-repository'], { cwd: ctx.projectRoot }).stdout.trim() === 'true';
   return `batch ${batchId} base revision diverged: ${recorded}current is ${shownValue(current)}, which does not descend from ${expected}`
