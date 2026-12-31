@@ -188,27 +188,29 @@ describe('quick run key: nothing else is let through (#6596 rows 5-9)', () => {
     });
   });
 
-  test('an aged harness-worktree record is not loosened by the key: keyed and unkeyed answer alike', () => {
+  test('the key does not keep an aged harness-worktree record: keyed and unkeyed answer alike', () => {
     // The writer degrades a forced harness-worktree to none on a project that declares no harness flag, so
-    // the record is placed by hand, the way tests/isolation-aged-none-sentinel.test.cjs does.
+    // the record is placed by hand, the way tests/isolation-aged-none-sentinel.test.cjs does. With worktrees
+    // turned off, the config allows the dispatch and the record refuses it, so the answer shows which decided.
     const record = (phase) => JSON.stringify({
       isolation: 'harness-worktree', harness_flag: 'isolation="worktree"', phase, plan: null, written_at: WRITTEN_AT,
     });
-    const answer = (phase, prompt) => {
+    const answers = (phase, prompt) => {
       const project = createFixture({ prefix: 'gsd-6596-', planning: true, git: true, projectDoc: false });
       try {
-        fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
+        fs.writeFileSync(path.join(project, '.planning', 'config.json'),
+          JSON.stringify({ runtime: 'claude', workflow: { use_worktrees: false } }));
         fs.mkdirSync(path.join(project, KEYED_SENTINEL_DIR), { recursive: true });
         fs.writeFileSync(path.join(project, SENTINEL_RELATIVE_PATH), record(phase));
         if (phase) fs.writeFileSync(path.join(project, KEYED_SENTINEL_DIR, `${phase}.json`), record(phase));
-        return verdicts(project, prompt, 11 * MIN);
+        return [1, 11].map((minutes) => verdictOf(verdicts(project, prompt, minutes * MIN)));
       } finally {
         cleanup(project);
       }
     };
-    const keyed = answer(keyFor(QUICK_ID), executorPrompt(liftMarker(QUICK_ID)));
-    const unkeyed = answer(null, executorPrompt(null));
-    assert.deepEqual(verdictOf(keyed), BLOCK, 'a flag-less executor under a recorded harness-worktree is refused');
+    const keyed = answers(keyFor(QUICK_ID), executorPrompt(liftMarker(QUICK_ID)));
+    const unkeyed = answers(null, executorPrompt(null));
+    assert.deepEqual(keyed, [BLOCK, ALLOW], 'the record decides inside the window, the config after it');
     assert.deepEqual(keyed, unkeyed);
   });
 });

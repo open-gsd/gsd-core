@@ -49,8 +49,10 @@ const { generateSlugInternal } = coreUtils;
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { execGit, posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
-import { commitIsAncestor, commitRepositories, isSafeRefArgument } from './gate-evaluation-scope.cjs';
+import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import {
+  checkoutRepository, commitIsAncestor, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
+} from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import io = require('./io.cjs');
 const { printableArg } = io;
@@ -1282,9 +1284,9 @@ function thrownText(err: unknown): string {
 function commitId(ctx: ProjectContext, revision: string): string | null {
   requireProjectContext(ctx, 'commitId');
   if (!isSafeRefArgument(revision)) return null;
-  const [own, ...subRepos] = commitRepositories(ctx);
-  for (const repo of COMMIT_ID_RE.test(revision) ? [own, ...subRepos] : [own]) {
-    const found = execGit([...repo.leading, 'rev-parse', '--verify', '--quiet', `${revision}^{commit}`], { cwd: repo.dir });
+  const checkout = checkoutRepository(ctx);
+  for (const repo of COMMIT_ID_RE.test(revision) ? [checkout, ...commitRepositories(ctx)] : [checkout]) {
+    const found = repo.git(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`]);
     // `rev-parse --verify` also answers `^<id>` for `^<name>`, which is no commit id.
     if (found.exitCode === 0 && COMMIT_ID_RE.test(found.stdout.trim())) return found.stdout.trim();
   }
@@ -1299,7 +1301,7 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
     if (!isSafeRefArgument(revision)) return { text: `"${shownValue(revision)}" is not a revision`, lost: false };
     const holding: typeof repos = [];
     for (const repo of repos) {
-      const found = execGit([...repo.leading, 'cat-file', '-e', `${revision}^{commit}`], { cwd: repo.dir });
+      const found = repo.git(['cat-file', '-e', `${revision}^{commit}`]);
       if (found.exitCode === 127) return { text: 'git is not available', lost: false };
       if (found.error || found.signal) return { text: 'git did not answer', lost: false };
       if (found.exitCode === 0) holding.push(repo);
@@ -1314,12 +1316,6 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
     : { text: 'no repository of the project holds both commits', lost: true };
 }
 
-/** Whether git says that the project folder has no commit: no repository, or a repository before its first one. */
-function hasNoCommit(ctx: ProjectContext): boolean {
-  const found = execGit(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: ctx.projectRoot });
-  return !found.error && !found.signal && (found.exitCode === 1 || found.exitCode === 128);
-}
-
 /**
  * Why resume refuses the present HEAD, or null when it accepts it: HEAD is `head_revision ?? base_revision` or
  * descends from it (ADR-1239, amendment of 2026-11-24). An answer of git that is neither yes nor no refuses.
@@ -1330,37 +1326,42 @@ function headRefusal(
   manifest: QuickBatchManifest,
   current: string | undefined,
 ): string | null {
-  const expected = manifest.head_revision ?? manifest.base_revision;
-  if (current === undefined || manifest.base_revision === null || expected === null) return null;
+  const { base_revision: base, head_revision: recordedHead } = manifest;
+  const expected = recordedHead ?? base;
+  if (current === undefined || expected === null) return null;
+  // A name is read in the checkout of the batch, as create reads it.
+  const present = current === '' || COMMIT_ID_RE.test(current) ? current : commitId(ctx, current) ?? current;
   const full = COMMIT_ID_RE.test(expected);
-  if (full && current === expected) return null;
+  if (full && present === expected) return null;
+  const state = present === '' || present === 'HEAD' ? headCommit(ctx) : null;
   // The release recorded the text `HEAD` in a repository without a commit; while there is none, nothing has changed.
-  if (expected === 'HEAD' && !COMMIT_ID_RE.test(manifest.base_revision) && (current === '' || current === 'HEAD') && hasNoCommit(ctx)) {
-    return null;
-  }
-  const ancestor = full && current !== '' ? commitIsAncestor(ctx, expected, current) : null;
+  if (expected === 'HEAD' && !(base !== null && COMMIT_ID_RE.test(base)) && state === 'no-commit') return null;
+  const ancestor = full && present !== '' ? commitIsAncestor(ctx, expected, present) : null;
   if (ancestor === true) return null;
   const workstream = process.env.GSD_WORKSTREAM?.trim();
   const scope = workstream ? ` --ws ${printableArg(workstream)}` : '';
-  const recorded = `created against ${shownValue(manifest.base_revision)}, `
-    + (manifest.head_revision !== null ? `last recorded batch head is ${shownValue(manifest.head_revision)}, ` : '');
-  const head = current === '' ? null : commitId(ctx, current);
+  const recorded = base === null
+    ? `recorded with the head ${shownValue(expected)} and no base revision, `
+    : `created against ${shownValue(base)}, ${recordedHead === null ? '' : `last recorded batch head is ${shownValue(recordedHead)}, `}`;
+  const head = present === '' ? null : commitId(ctx, present);
   // The command takes the commit id of the present HEAD, so it is printed only when git gives one.
   const wayOut = head === null ? null
     : 'If the present history holds the work of this batch (after a rebase), record the current head with '
       + `\`quick-batch update --batch ${batchId} --head-revision ${head}${scope}\` and resume again; otherwise start a fresh batch.`;
   if (ancestor === null) {
-    const cause = !full
-      ? { text: `the recorded value "${shownValue(expected)}" is not a full commit id`, lost: true }
-      : current === '' ? { text: 'git cannot report the present HEAD', lost: false } : ancestryCause(ctx, expected, current);
+    const cause = state === 'no-answer'
+      ? { text: 'git did not answer', lost: false }
+      : !full
+        ? { text: `the recorded value "${shownValue(expected)}" is not a full commit id`, lost: true }
+        : present === '' ? { text: 'git cannot report the present HEAD', lost: false } : ancestryCause(ctx, expected, present);
     // A recorded name is no revision that HEAD can descend from, so it is not asked for.
     const needed = full ? `HEAD must be ${shownValue(expected)} or a descendant of it. ` : '';
     const next = cause.lost && wayOut !== null ? wayOut : `${needed}Correct the cause and resume again.`;
     return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
-      + `current is ${current === '' ? 'unknown' : shownValue(current)}. ${next}`;
+      + `current is ${present === '' ? 'unknown' : shownValue(present)}. ${next}`;
   }
-  const shallow = execGit(['rev-parse', '--is-shallow-repository'], { cwd: ctx.projectRoot }).stdout.trim() === 'true';
-  return `batch ${batchId} base revision diverged: ${recorded}current is ${shownValue(current)}, which does not descend from ${expected}`
+  const shallow = isShallowCheckout(ctx);
+  return `batch ${batchId} base revision diverged: ${recorded}current is ${shownValue(present)}, which does not descend from ${expected}`
     + `${shallow ? ' in the history that this shallow clone holds (fetch the full history and resume again)' : ''}. `
     + `Check out a commit that descends from ${expected}. ${wayOut ?? 'Otherwise start a fresh batch.'}`;
 }
@@ -1532,7 +1533,7 @@ function describeItem(
 ): Result<{ quick_id: string; description: string; slug: string; item_dir: string }> {
   requireProjectContext(ctx, 'describeItem');
   const item = manifest.items.find((it) => it.quick_id === quickId);
-  if (!item) return { ok: false, reason: `batch ${manifest.batch_id} has no item ${quickId}` };
+  if (!item) return { ok: false, reason: `batch ${manifest.batch_id} has no item ${shownValue(quickId)}` };
   // The blank counts towards the length limit, as in the folder names that batches on disk already have (they were
   // made with `generate-slug " <description>"`, so that a description starting with `-` was not read as a flag).
   const slug = generateSlugInternal(` ${item.description}`) ?? '';

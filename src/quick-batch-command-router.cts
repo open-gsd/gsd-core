@@ -43,13 +43,14 @@ import cliSurface = require('./cli-surface.cjs');
 import nodeFs = require('node:fs');
 import nodePath from 'node:path';
 import nodeOs from 'node:os';
-import { execGit, platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
+import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
+import { headCommit } from './gate-evaluation-scope.cjs';
 import { realClock } from './clock.cjs';
 // #5118: the writer set is owned by src/verification.cts.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 
-const { output, ERROR_REASON, printableArg } = io;
+const { output, ERROR_REASON, printableArg, printableMessage } = io;
 const { VERIFIER_STATUSES } = verificationMod;
 const { makeInvalidArgs } = commandRoutingHub;
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
@@ -193,7 +194,10 @@ function mergeManifest(
   return { manifest_path: file, missing };
 }
 
-function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, _commitId, ctx, run }: RouteQuickBatchCommandOptions): void {
+function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _quickBatchDispatch, _readStdin, _commitId, ctx, run }: RouteQuickBatchCommandOptions): void {
+  // Every refusal of a verb leaves through this function, so a value of the caller or of a file that it quotes is
+  // shown with its control and invisible characters escaped (#7888). Paths and commands stay as they are.
+  const error: RouteQuickBatchCommandOptions['error'] = (message, ...rest) => fail(printableMessage(message), ...rest);
   const resolveRevision = _commitId ?? (quickBatch.commitId as (context: unknown, revision: string) => string | null);
   const refuseRevision = (flag: string, revision: string) =>
     makeInvalidArgs(flag, `${flag}: git knows no commit "${quickBatch.shownValue(revision)}"`, ERROR_REASON.USAGE);
@@ -232,10 +236,10 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
     }));
   }
 
-  /** The HEAD of the project folder, where resume looks commits up, or undefined when git cannot say. */
+  /** The HEAD of the checkout of the batch, or undefined when it has none or git cannot say. */
   function presentHead(): string | undefined {
-    const head = execGit(['rev-parse', 'HEAD'], { cwd: (ctx as { projectRoot?: string } | undefined)?.projectRoot ?? cwd });
-    return head.exitCode === 0 && head.stdout.trim() !== '' ? head.stdout.trim() : undefined;
+    const head = headCommit(ctx as never);
+    return typeof head === 'object' ? head.id : undefined;
   }
 
   /** `resumeBatch` against `base`, or without the base check when there is none. */

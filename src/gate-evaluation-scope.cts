@@ -85,7 +85,7 @@ export interface ScopeOptions {
   shaChunk?: number;
 }
 
-export type GitRunner = (args: string[], opts?: { cwd?: string }) => SpawnResultOutput;
+export type GitRunner = (args: string[], opts?: { cwd?: string; env?: Record<string, string> }) => SpawnResultOutput;
 
 export interface ScopeCommit {
   sha: string;
@@ -418,12 +418,22 @@ function gitSubcommand(args: readonly string[]): string {
  * repo is checkout content, so no setting that makes a read-only command run a program may apply
  * (an fsmonitor command; `log.showSignature` with a `gpg.program` on a signed commit). Applied to
  * every git call of the sub_repos path, root included; the single-repo path keeps its exact argv.
+ * These options do not cover a fetch of a missing object: `localObjectsOnly` does.
  * Bounded by construction: at most MAX_SUB_REPOS + 1 repos, each a fixed number of calls, each
  * bounded by the runner's timeout.
  */
 const SUB_REPO_GIT_HARDENING: readonly string[] = [
   '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'gpg.program=false',
 ];
+
+/**
+ * A lookup never fetches a missing object (#7888). `GIT_NO_LAZY_FETCH` says so to git. A git that does not know it
+ * obeys `GIT_ALLOW_PROTOCOL`: the empty list allows no transport. Used for every call of the sub_repos path and for
+ * the commit lookups in the project folder. The history reads of the single-repo path keep the user's setup.
+ */
+function localObjectsOnly(runner: GitRunner): GitRunner {
+  return (args, opts) => runner(args, { ...opts, env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } });
+}
 
 /**
  * #6272: every `git log` and `git show` whose output this module parses (a sha, a time, a name list) states
@@ -509,7 +519,8 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
   requireProjectContext(ctx, 'commitIsAncestor');
   const projectDir = ctx.projectRoot;
   if (!isSafeRefArgument(sha) || !isSafeRefArgument(of)) return null;
-  const runner = execGit ?? execGitSeam;
+  // Ancestry is a commit lookup, so it never fetches a missing object, in the project folder or in a sub-repo.
+  const runner = localObjectsOnly(execGit ?? execGitSeam);
   try {
     const names = readSubRepoNames(ctx);
     if (names.length === 0) return isAncestor(makeGit(ctx.projectRoot, runner), sha, of);
@@ -588,19 +599,96 @@ function containedSubRepoDir(ctx: ProjectContext, name: string): string {
   return contained;
 }
 
+// ─── Commit lookups (#7888) ───────────────────────────────────────────────────
+
+/** One repository that commits are looked up in. */
+export interface CommitRepository {
+  git(args: readonly string[]): SpawnResultOutput;
+}
+
+function commitRepository(dir: string, leading: readonly string[] = []): CommitRepository {
+  const runner = localObjectsOnly(execGitSeam);
+  return { git: (args) => runner([...leading, ...args], { cwd: dir }) };
+}
+
 /**
- * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder
- * with the git options for it. A list of sub-repos that cannot be read leaves the project folder alone (#7888).
+ * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder.
+ * A list of sub-repos that cannot be read leaves the project folder alone.
  */
-export function commitRepositories(ctx: ProjectContext): Array<{ dir: string; leading: readonly string[] }> {
+export function commitRepositories(ctx: ProjectContext): CommitRepository[] {
   requireProjectContext(ctx, 'commitRepositories');
-  const own = { dir: ctx.projectRoot, leading: [] as readonly string[] };
+  const own = commitRepository(ctx.projectRoot);
   try {
-    return [own, ...readSubRepoNames(ctx).map((name) => ({ dir: containedSubRepoDir(ctx, name), leading: SUB_REPO_GIT_HARDENING }))];
+    return [own, ...readSubRepoNames(ctx).map((name) => commitRepository(containedSubRepoDir(ctx, name), SUB_REPO_GIT_HARDENING))];
   } catch (error) {
     if (error instanceof ScopeUnreadable) return [own];
     throw error;
   }
+}
+
+const realOrSelf = (dir: string): string => {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
+};
+
+const isInside = (outer: string, dir: string): boolean => {
+  const rel = path.relative(realOrSelf(outer), realOrSelf(dir));
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+/**
+ * The checkout in which the user works, where HEAD and names are read. A linked worktree without its own `.planning`
+ * uses the project of the main checkout, and there the checkout is the worktree. A shell in a sub-repo uses the
+ * project folder.
+ */
+function workingCheckout(ctx: ProjectContext): string {
+  const { projectRoot, worktreeRoot, repoRoot } = ctx;
+  if (!worktreeRoot || !repoRoot || realOrSelf(worktreeRoot) === realOrSelf(repoRoot)) return projectRoot;
+  return isInside(repoRoot, projectRoot) && !isInside(worktreeRoot, projectRoot) ? worktreeRoot : projectRoot;
+}
+
+/** The repository of the checkout in which the user works. */
+export function checkoutRepository(ctx: ProjectContext): CommitRepository {
+  requireProjectContext(ctx, 'checkoutRepository');
+  return commitRepository(workingCheckout(ctx));
+}
+
+/** Whether a `.git` entry is at `dir` or above it, so that git has a repository to read or to refuse there. */
+function hasGitEntry(dir: string): boolean {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    if (lstatEvidence(path.join(at, '.git')).kind !== 'none') return true;
+    if (path.dirname(at) === at) return false;
+  }
+}
+
+/** The present commit; `no-commit` for no repository or one before its first commit; `no-answer` for anything else. */
+export type HeadCommit = { id: string } | 'no-commit' | 'no-answer';
+
+/** The present commit of the checkout in which the user works. */
+export function headCommit(ctx: ProjectContext): HeadCommit {
+  requireProjectContext(ctx, 'headCommit');
+  const dir = workingCheckout(ctx);
+  const git = makeGit(dir, localObjectsOnly(execGitSeam));
+  try {
+    try {
+      return { id: git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).trim() };
+    } catch (error) {
+      if (!(error instanceof ScopeUnreadable)) throw error;
+      if (error.exitCode === 1 && headIsUnborn(git, dir)) return 'no-commit';
+      return error.exitCode === 128 && !hasGitEntry(dir) ? 'no-commit' : 'no-answer';
+    }
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return 'no-answer';
+    throw error;
+  }
+}
+
+/** Whether the history of the checkout ends at a shallow boundary. */
+export function isShallowCheckout(ctx: ProjectContext): boolean {
+  return checkoutRepository(ctx).git(['rev-parse', '--is-shallow-repository']).stdout.trim() === 'true';
 }
 
 interface RepoSource {
@@ -665,7 +753,9 @@ function holdsRef(git: Git, dir: string, ref: string): boolean {
  * cannot be read, or is not the root of its own repo (git would otherwise answer from a parent),
  * makes the whole scope `unresolvable` and names the repo.
  */
-function openSources(ctx: ProjectContext, names: readonly string[], runner: GitRunner, ref: string): RepoSource[] {
+function openSources(ctx: ProjectContext, names: readonly string[], given: GitRunner, ref: string): RepoSource[] {
+  // Every call of the sub_repos path: the root and each sub-repo, through `source.git` too.
+  const runner = localObjectsOnly(given);
   const projectDir = ctx.projectRoot;
   const sources: RepoSource[] = [];
   const seen = new Set<string>();
