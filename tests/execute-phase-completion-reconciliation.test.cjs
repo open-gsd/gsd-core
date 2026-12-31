@@ -23,6 +23,7 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 const FRAGMENT_PATH = path.join(
@@ -459,7 +460,7 @@ describe('#7474: the verdict on a dead worker is read from its own worktree', {
     }));
     const block = extractFencedBashBlockContaining(
       readFileNormalized(path.join(path.dirname(FRAGMENT_PATH), 'executor-isolation-dispatch.md')), 'VERDICT="preserve"',
-    ).replaceAll('{phase_number}', '05').replaceAll('{plan_padded}', '02');
+    ).replaceAll('{phase_number}', '05').replaceAll('{plan_padded}', '02').replaceAll('{run}', runIn(root, '05'));
     // In a session gsd_run is on PATH; here it is bound to this checkout's CLI.
     const out = bash(root, `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }\n${block}`, env);
     return Object.fromEntries(out.split('\n').filter((l) => /^[A-Z_]+=/.test(l))
