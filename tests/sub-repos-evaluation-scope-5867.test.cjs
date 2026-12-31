@@ -741,21 +741,30 @@ describe('#8113 a listed folder must be a repository of its own', () => {
     assert.equal(git.ranIn(dir), false);
   });
 
-  test('a .git entry that git does not accept is never covered by the root source', () => {
-    const ws = makeWorkspace(['api'], { rootIsRepo: true, subRepos: ['sub', 'api'] });
-    write(ws.root, '.gitignore', 'api/\nsub/*\n!sub/a.txt\n');
-    ws.rootRepo.git('add', '.gitignore');
-    ws.rootRepo.gitAt({}, 'commit', '-m', 'docs(01): scaffold');
-    const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
-    const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
-    const dotGit = path.join(folders.makePlainFolder(ws.root, 'sub'), '.git');
-    fs.mkdirSync(dotGit);
-    fs.writeFileSync(path.join(dotGit, 'HEAD'), 'x\n');
-    const scope = planScope(ws, { commitsOnly: true });
-    assert.equal(scope.status, 'unresolvable');
-    assert.equal(scope.reason, 'sub-repo-unreadable:sub:not-a-repo-root');
-    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, green), null);
-  });
+  // Under a root repo git passes over the entry and answers from it; without one git reports no repository.
+  for (const [rootIsRepo, reason] of [
+    [true, 'sub-repo-unreadable:sub:not-a-repo-root'],
+    [false, 'sub-repo-unreadable:sub:git-failed:rev-parse'],
+  ]) {
+    test(`a .git entry that git does not accept gives no answer (root is a repo: ${rootIsRepo})`, () => {
+      const ws = makeWorkspace(['api'], { rootIsRepo, subRepos: ['sub', 'api'] });
+      if (rootIsRepo) {
+        write(ws.root, '.gitignore', 'api/\nsub/*\n!sub/a.txt\n');
+        ws.rootRepo.git('add', '.gitignore');
+        ws.rootRepo.gitAt({}, 'commit', '-m', 'docs(01): scaffold');
+      }
+      const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
+      const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
+      // A tracked plain folder needs a repository to make it in.
+      const dir = rootIsRepo ? folders.makePlainFolder(ws.root, 'sub') : path.join(ws.root, 'sub');
+      fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.git', 'HEAD'), 'x\n');
+      const scope = planScope(ws, { commitsOnly: true });
+      assert.equal(scope.status, 'unresolvable');
+      assert.equal(scope.reason, reason);
+      assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, green), null);
+    });
+  }
 
   test('commitIsAncestor is null for a listed folder that is missing', () => {
     const ws = makeWorkspace(['api'], { subRepos: ['ghost', 'api'] });
