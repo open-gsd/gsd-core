@@ -978,7 +978,7 @@ describe('planning threat-ID revision issues from fresh plans', () => {
   }
   function extractImportCommitBlock() {
     const finalize = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_finalize">')[1] || '';
-    return finalize.split('```bash')[1]?.split('```')[0] || '';
+    return (finalize.split('```bash')[1]?.split('```')[0] || '').replaceAll('{plan}', '47-01');
   }
   function extractPlannerCommitBlock() {
     const section = fs.readFileSync(fragment, 'utf8').split('### Planner commit')[1] || '';

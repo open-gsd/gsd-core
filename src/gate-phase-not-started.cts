@@ -26,9 +26,9 @@ import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: core-utils.cjs is an export= CommonJS module
 import coreUtils = require('./core-utils.cjs');
 
-const { phaseSection, phaseFolderStatus } = roadmap;
-const { sameMilestoneVersion } = roadmapParser;
-const { stripConfiguredProjectCodePrefix } = phaseId;
+const { phaseSection, phaseSectionIds, phaseFolderStatus } = roadmap;
+const { locateMilestoneHeadings } = roadmapParser;
+const { stripConfiguredProjectCodePrefix, samePhaseReference } = phaseId;
 const { lookupPhaseInDir, resolvePhaseDirectoryLookup, phaseDirectoryOptions, phaseDirectoryContextForRoot } = phaseLocator;
 const { planningDir, planningPaths } = planningWorkspace;
 
@@ -67,15 +67,25 @@ function entriesOf(dir: string): fs.Dirent[] {
   }
 }
 
-/** The archive folders that can hold a section of `version`; all of them when the version is not known. */
-function archiveRoots(ctx: ProjectContext, version: string | null): string[] {
+/**
+ * True when `milestone complete <label>` takes the heading of `version`, so it writes `<label>-phases` for it: the
+ * version itself or a leading part of it (`v1.0` for `v1.0.1`), with or without the `v`.
+ */
+const labelTakes = (label: string, version: string): boolean =>
+  locateMilestoneHeadings(`## ${version}`, label.replace(/^v(?=\d)/i, '')).length > 0;
+
+/** The archive folders that can hold a section of `versions`; all of them when no version is known. */
+function archiveRoots(ctx: ProjectContext, versions: string[]): string[] {
   const milestones = path.join(planningDir(ctx), 'milestones');
   const names = entriesOf(milestones)
     .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
     .map((entry) => entry.name);
-  const flat = names.filter((name) => /^v\d.*-phases$/.test(name)
-    && (version === null || sameMilestoneVersion(name.slice(0, -'-phases'.length), version)));
-  const workstreams = version === null ? names.filter((name) => name.startsWith('ws-')) : [];
+  const known = versions.length > 0;
+  // `phases clear` names an archive `archived-<date>` when it knows no version.
+  const flat = names.filter((name) => known
+    ? /^v?\d.*-phases$/i.test(name) && versions.some((version) => labelTakes(name.slice(0, -'-phases'.length), version))
+    : /^(?:v?\d.*|archived-\d+)-phases$/i.test(name));
+  const workstreams = known ? [] : names.filter((name) => name.startsWith('ws-'));
   return [
     ...flat.map((name) => path.join(milestones, name)),
     // The workstream archive is listed first, so a link that leads nowhere is seen.
@@ -91,9 +101,20 @@ function countedFolders(ctx: ProjectContext, typed: string): string[] {
   const section = phaseSection(ctx, typed);
   const directoryContext = phaseDirectoryOptions(ctx);
   const id = stripConfiguredProjectCodePrefix(section?.number ?? typed, directoryContext.projectCode);
-  // As `phase remove` finds a linked folder: the lookup gets all names, so a link or a file is seen.
+  const sectionIds = phaseSectionIds(ctx);
+  // A folder whose own id is the id of another section belongs to that section.
+  const ofAnotherSection = (name: string): boolean => {
+    const bare = stripConfiguredProjectCodePrefix(name, directoryContext.projectCode).toLowerCase();
+    const own = sectionIds
+      .filter((other) => bare === other.toLowerCase() || bare.startsWith(`${other.toLowerCase()}-`))
+      .sort((a, b) => b.length - a.length)[0];
+    return own !== undefined && !samePhaseReference(own, id, directoryContext.projectCode);
+  };
+  // As `phase remove` finds a linked folder: the lookup gets the links too. A regular file holds no plans.
   const matchesIn = (root: string): string[] => {
-    const entries = entriesOf(root).filter((entry) => !coreUtils.isRemovalLeftover(entry.name));
+    const entries = entriesOf(root)
+      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !coreUtils.isRemovalLeftover(entry.name))
+      .filter((entry) => section?.bracket !== undefined || !ofAnotherSection(entry.name));
     const context = phaseDirectoryContextForRoot(directoryContext, root);
     const lookup = resolvePhaseDirectoryLookup(ctx, id, undefined, context);
     // The bracket of the section wins over the current milestone, which the lookup takes by itself.
@@ -102,14 +123,15 @@ function countedFolders(ctx: ProjectContext, typed: string): string[] {
     });
     return matches.map((name) => {
       const folder = path.join(root, name);
-      if (!entries.find((entry) => entry.name === name)?.isDirectory()) throw new Error(`${folder} is a link or not a folder`);
+      if (!entries.find((entry) => entry.name === name)?.isDirectory()) throw new Error(`${folder} is a link`);
       return folder;
     });
   };
   const live = matchesIn(planningPaths(ctx).phases);
   if (live.length > 1) throw new Error(`more than one folder: ${live.join(', ')}`);
-  if (section?.current) return live;
-  return [...live, ...archiveRoots(ctx, section?.version ?? null).flatMap(matchesIn)];
+  // Archives count only for a section of another milestone; a text without a section converts nothing.
+  if (!section || section.current) return live;
+  return [...live, ...archiveRoots(ctx, section.versions).flatMap(matchesIn)];
 }
 
 function folderDiskStatus(ctx: ProjectContext, folder: string): string {

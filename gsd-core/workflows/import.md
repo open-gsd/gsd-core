@@ -45,12 +45,13 @@ Usage: /gsd:import --from <path>
 
 **Validate the file path:**
 
-Verify the path does not contain traversal sequences and the file exists:
+Verify the path does not contain traversal sequences and the file exists.
+In each heredoc of this workflow, `{random}` is new for each call. Use letters and digits. It must not occur in the text.
 
 ```bash
-IFS= read -r PLAN_SOURCE <<'GSD_PATH_END'
+IFS= read -r PLAN_SOURCE <<'GSD_PATH_{random}'
 {FILEPATH}
-GSD_PATH_END
+GSD_PATH_{random}
 case "$PLAN_SOURCE" in
   *..* ) echo "SECURITY_ERROR: path contains traversal sequence"; exit 1 ;;
 esac
@@ -191,9 +192,9 @@ Determine the target directory by querying `init.phase-op` for the phase number 
 
 ```bash
 : "${GSD_WS?}"
-IFS= read -r PHASE <<'GSD_PHASE_END'
+IFS= read -r PHASE <<'GSD_PHASE_{random}'
 {NN}
-GSD_PHASE_END
+GSD_PHASE_{random}
 [[ "$PHASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "ERROR: the plan does not name a phase number." >&2; exit 1; }
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
@@ -292,12 +293,13 @@ PHASE_FOLDER=$(printf '%s' "$PHASE_INIT" | node -e '
 const p=JSON.parse(require("fs").readFileSync("/dev/stdin","utf8"));
 if(!p.phase_dir||p.unsafe_phase_dir_name){console.error("BLOCKED: the phase has no folder that a command can use. Rename the folder, or keep one folder for the phase.");process.exit(1)}
 process.stdout.write(p.phase_dir)') || exit
-IFS= read -r PLAN_ID <<'GSD_PLAN_END'
+IFS= read -r PLAN_ID <<'GSD_PLAN_{random}'
 {plan}
-GSD_PLAN_END
-IFS= read -r PLAN_SOURCE <<'GSD_NAME_END'
+GSD_PLAN_{random}
+[[ "$PLAN_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "ERROR: the text does not name a plan." >&2; exit 1; }
+IFS= read -r PLAN_SOURCE <<'GSD_NAME_{random}'
 {basename FILEPATH}
-GSD_NAME_END
+GSD_NAME_{random}
 gsd_run query commit "docs(${PHASE_FOLDER##*/}): import plan from ${PLAN_SOURCE}" --files "${PHASE_FOLDER}/${PLAN_ID}-PLAN.md" "${PLANNING_ROOT}/ROADMAP.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 

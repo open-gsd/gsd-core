@@ -217,7 +217,7 @@ const fillPlaceholders = (source, values) => source
 // What the model fills in. `$ARGUMENTS` is the typed text.
 const filled = (source, args, phase = '1', { phaseDir = '.', reqIds = 'TBD' } = {}) => fillPlaceholders(
   source.replace('$ARGUMENTS', () => args),
-  { phase_number: phase, phase_dir: phaseDir, phase_req_ids: reqIds, project_root: '.' })
+  { phase_number: phase, phase_dir: phaseDir, phase_req_ids: reqIds, project_root: '.', plan: '01-01' })
   .replaceAll('<PHASE_DIR from the phase-value block above>', () => phaseDir)
   .replaceAll('${hook.check.query}', 'gap-analysis-plan-post')
   .replaceAll('${ref.command}', 'stubfam stubsub')
@@ -255,7 +255,7 @@ function bound(source) {
   const { PHASE, ...rest } = BOUND;
   const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`(^|\\|\\| )${name}=`, 'm').test(source));
   return {
-    ...(source.includes('GSD_PHASE_END') ? {} : { PHASE }),
+    ...(source.includes('GSD_PHASE_{random}') ? {} : { PHASE }),
     ...rest,
     ...Object.fromEntries(unset),
   };
