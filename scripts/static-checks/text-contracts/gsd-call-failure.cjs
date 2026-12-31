@@ -16,6 +16,9 @@
 // captured error output, whether a command other than `rm` reads a redirect file, a read of a saved status without
 // `$`, and which sentence after a block reads the status that `&& RC=0 || RC=$?` saves.
 
+// Known limits too: a function that saves a status or flag and is called in `$( )`, a pipe or a condition;
+// `trap … EXIT`; `coproc`; an array assignment `A=($(call))`; `(call; exit 1)` before a next command.
+
 const { tokenize } = require('../../lib/shipped-command-scan.cjs');
 const { fencedBlocks } = require('../../lib/shipped-markdown.cjs');
 
@@ -485,18 +488,71 @@ function checkShell(source, after = '') {
       const takes = form === 'leave' || (form === 'value' && fds.err === 'capture');
       return takes ? source.slice(handler.start, handler.end) : source.slice(rest);
     };
+    const name = scope.captured;
+    if (fds.err === 'capture' && !name) return true;
+    let rest = offset;
+    let shown;
     if (fds.err === 'capture') {
       // The message is in the captured value: it must be printed before the value is replaced.
-      const name = scope.captured;
-      if (!name) return true;
-      const text = path(offset);
-      const print = text.search(new RegExp(`(echo|printf)[^\\n]*\\$\\{?${name}(?![A-Za-z0-9_])`));
-      const set = text.search(new RegExp(`(?<![\\w$-])${name}\\+?=`));
-      return print === -1 || (set !== -1 && set < print);
+      shown = (text) => {
+        const print = text.search(new RegExp(`(echo|printf)[^\\n]*\\$\\{?${name}(?![A-Za-z0-9_])`));
+        const set = text.search(new RegExp(`(?<![\\w$-])${name}\\+?=`));
+        return print !== -1 && (set === -1 || print < set);
+      };
+    } else {
+      // A file of its own: the block must name it again as a whole word, and a removal does not read it.
+      rest = source.indexOf(fds.err, offset) + fds.err.length;
+      shown = (text) => {
+        const parts = text.replace(/(^|[\n;&|({][ \t]*)rm[ \t][^\n;&|)}]*/g, '$1').split(fds.err);
+        return parts.slice(1).some((next, at) => !/[\w./$-]$/.test(parts[at]) && !/^[\w./-]/.test(next));
+      };
     }
-    // A file of its own: the block must name it again, and a removal does not read it.
-    const rest = source.indexOf(fds.err, offset) + fds.err.length;
-    return !path(rest).replace(/(^|[\n;&|({][ \t]*)rm[ \t][^\n;&|)}]*/g, '$1').includes(fds.err);
+    // With a saved status the block goes on: the message is printed before a statement can leave it.
+    const saved = form === 'saved' || (!branch && scope.status === 'next' && savesStatus(scope.next));
+    // For a `$( )` call the statements after the assignment count, not those inside the substitution.
+    return saved ? !shownBeforeLeaving(name ? scope.outerLater : scope.later, shown) : !shown(path(rest));
+  }
+
+  /**
+   * The one accepted job: `item` keeps `$!`; a later `wait` names that id, or the loop variable over the kept list,
+   * with `|| RC=$?`; then `[ "$RC" -eq 0 ] || exit "$RC"`.
+   */
+  function awaited(item) {
+    const keep = item && soleCommand(item);
+    if (!keep || !onlyAssignments(keep) || keep.words.length !== 1 || !keep.words[0].value.includes('$!')) return false;
+    const id = assignedName(keep.words[0]);
+    const rest = source.slice(item.end).replace(/(^|[ \t;])#.*$/gm, '$1');
+    const named = (name) => `"\\$\\{?${name}\\}?"`;
+    const status = '[ \\t]*\\|\\|[ \\t]*([A-Za-z_]\\w*)=\\$\\?[ \\t]*(?=\\n|;|$)';
+    const wait = new RegExp(`(?:^|\\n)[ \\t]*wait[ \\t]+${named(id)}${status}`).exec(rest)
+      ?? new RegExp(`(?:^|\\n)[ \\t]*for[ \\t]+([A-Za-z_]\\w*)[ \\t]+in[ \\t][^\\n]*\\$\\{?${id}(?!\\w)[^\\n]*?`
+        + `(?:;|\\n)[ \\t\\n]*do[ \\t\\n]+wait[ \\t]+"\\$\\{?\\1\\}?"${status}`).exec(rest);
+    if (!wait) return false;
+    const name = wait[wait.length - 1];
+    const after = rest.slice(wait.index + wait[0].length);
+    const out = new RegExp(`(?:^|\\n)[ \\t]*\\[[ \\t]+${named(name)}[ \\t]+-eq[ \\t]+0[ \\t]+\\][ \\t]*\\|\\|[ \\t]*`
+      + `(?:exit|return)[ \\t]+${named(name)}`).exec(after);
+    return Boolean(out) && !writeOf(name).test(after.slice(0, out.index));
+  }
+
+  const savesStatus =(item) => Boolean(savedName(item?.parts[0].pipeline.cmds[0]));
+
+  /** Whether one of `items` prints the message before any of them can leave the block. */
+  function shownBeforeLeaving(items = [], shown) {
+    const text = (node) => source.slice(node.start, node.end);
+    const list = (body) => (body?.length ? source.slice(body[0].start, body[body.length - 1].end) : '');
+    for (const item of items) {
+      const [first] = item.parts[0].pipeline.cmds;
+      if (first.type === 'if') {
+        // A test of the status alone: the branch that a failed call takes must print. Any other `if`: one branch.
+        const test = list(first.clauses[0].condition);
+        const branches = [list(first.clauses[0].body), list(first.otherwise)];
+        const status = first.clauses.length === 1 && /^\[[^\]&|]* -(ne|eq) 0 \]$/.exec(test)?.[1];
+        if (status ? shown(branches[status === 'ne' ? 0 : 1]) : branches.some(shown)) return true;
+      } else if (shown(text(item)) && !/^\[[^\]]* -eq 0 \][ \t]*&&/.test(text(item))) return true;
+      if (/(?:^|[;{&|\n]|\bthen|\belse|\bdo)[ \t]*(?:exit|return|break|continue)(?![\w-])/.test(text(item))) return false;
+    }
+    return false;
   }
 
   /**
@@ -607,9 +663,9 @@ function checkShell(source, after = '') {
     let { fds } = scope;
     items.forEach((item, index) => {
       const next = items[index + 1];
-      let here = { ...scope, fds };
+      let here = { ...scope, fds, later: items.slice(index + 1) };
       // Nothing reads the status of a statement in the background.
-      if (item.background) here = { ...here, background: true };
+      if (item.background) here = { ...here, background: true, job: next };
       // A later statement follows: only it can read this status.
       else if (next) here = { ...here, status: 'next', next, nextInChild: scope.subshell, handler: null };
       walkAndOr(item, here);
@@ -677,7 +733,7 @@ function checkShell(source, after = '') {
     // What reads the status that the child ends with.
     status: parent.status, kind: parent.kind, next: parent.next, node: parent.node, clause: parent.clause,
     negated: parent.negated, handler: parent.handler, background: parent.background, of: parent.of,
-    saved: parent.saved, nextInChild: parent.nextInChild, loop: parent.loop,
+    saved: parent.saved, later: parent.later, outerLater: parent.outerLater, nextInChild: parent.nextInChild, loop: parent.loop,
   });
 
   // A substitution whose status the outer command does not take.
@@ -696,8 +752,8 @@ function checkShell(source, after = '') {
       if (launcher) calls += 1;
       if (hidden(fds, scope, offset)) report(offset, 'stderr_dropped');
       // A function that exits on failure ends the script, unless it runs in a child shell.
-      // A job in the background loses its status, unless the next line keeps its process id for `wait`.
-      const dropped = scope.background && !/^[ \t]*&[ \t]*\n[^\n]*\$!/.test(source.slice(cmd.end));
+      // A job in the background loses its status, unless the block waits for it as review.md does.
+      const dropped = scope.background && !(/^[ \t]*&/.test(source.slice(cmd.end)) && awaited(scope.job));
       if (launcher || !invoked.exits || scope.subshell || dropped || scope.status === 'lost') {
         settle(cmd, offset, { ...scope, out: fds.out });
       }
@@ -711,7 +767,7 @@ function checkShell(source, after = '') {
         const captured = assignedName(word);
         // Only the status of the last substitution of the word is the status of the assignment.
         word.subs.forEach((sub, at) => walkSubstitutions({ subs: [sub] }, at === word.subs.length - 1
-          ? childScope(scope, { fds: { out: 'capture', err: fds.err }, captured })
+          ? childScope({ ...scope, outerLater: scope.later }, { fds: { out: 'capture', err: fds.err }, captured })
           : dropped(scope, fds, 'status_lost_word')));
       } else {
         const kind = declaration && ASSIGNMENT_RE.test(word.value) ? 'status_lost_declaration' : 'status_lost_word';

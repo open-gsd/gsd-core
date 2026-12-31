@@ -1547,6 +1547,11 @@ the check accepts in `bash`, with a failing call and with a healthy call. The te
   nothing in the loop sets the variable back.
 - A status that a `( )` or `$( )` child shell saves does not count.
 - A captured `2>&1` message, or a `2>file` message, must be printed where a failed call still arrives.
+- With a saved status, print that message before a statement can leave the block. Or print it in the failure branch of
+  that statement.
+- A function call can end with `&` only in one form. The next statement keeps `$!`, for example `PIDS="$PIDS $!"`.
+  Later, `wait "$PID" || RC=$?` waits for that id, or for each id of the list in a `for` loop. Then
+  `[ "$RC" -eq 0 ] || exit "$RC"` reads the status.
 - A call of `f() ( … )`, or of a function with a child shell inside, needs its own accepted form.
 - Do not write `$((gsd_run`. Put a space between the two parentheses.
 - The next statement can read the status only with `RC=$?`. `if [ $? … ]` and `set -e` do not count.

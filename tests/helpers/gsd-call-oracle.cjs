@@ -261,7 +261,7 @@ function messageBlocks() {
     (p) => `[ "$RC" -eq 0 ] || { ${p}; exit 1; }`,
     (p) => `if [ "$RC" -ne 0 ]; then ${p}; exit 1; fi`,
     (p) => `if [ "$RC" -ne 0 ]; then echo failed; exit 1; fi\n${p}`,
-    (p) => `if [ "$RC" -ne 0 ]; then echo failed; fi\n${p}`,
+    (p) => `if [ "$RC" -ne 0 ]; then echo warn failed; fi\n${p}`,
     (p) => `if [ "$RC" -eq 0 ]; then ${p}; fi\nexit "$RC"`,
     (p) => `[ "$RC" -eq 0 ] && ${p}\nexit "$RC"`,
     (p) => `if [ "$RC" -ne 0 ]; then echo warn >&2; else ${p}; fi`,
