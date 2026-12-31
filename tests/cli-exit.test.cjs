@@ -673,7 +673,8 @@ describe('regressions', () => {
       // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 46 -> 47.
       // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 47 -> 48.
       // #7877 adds the thirteen refusals of the run context: 48 -> 61.
-      assert.strictEqual(seen.reasonCount, 61);
+      // #7888 adds the refusals of a batch manifest and of the git verbs of quick and fast: 61 -> 70.
+      assert.strictEqual(seen.reasonCount, 70);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -693,6 +694,8 @@ describe('regressions', () => {
         'UNKNOWN_WORKFLOW', 'UNKNOWN_FLAG', 'FLAG_NEEDS_VALUE', 'FLAG_CONFLICT', 'MISSING_ARGUMENT',
         'UNEXPECTED_ARGUMENT', 'INVALID_ARGUMENT', 'RUN_NOT_FOUND', 'RUN_UNUSABLE',
         'RESUME_CONFLICT', 'PHASE_MOVED', 'UNSAFE_PHASE_FOLDER', 'UNKNOWN_RUN_KEY',
+        'INVALID_BATCH_MODES', 'BATCH_CORRUPT', 'BATCH_MODES_CONFLICT', 'BATCH_SCOPE_CONFLICT', 'BATCH_NOT_FOUND',
+        'BRANCH_BASE_UNAVAILABLE', 'BASE_BRANCH_UNVERIFIED', 'PLAN_COMMIT_FAILED', 'WRONG_BRANCH',
       ].sort());
       assert.deepEqual(seen.phaseReasons, ['phase_id_collision', 'ambiguous_phase_owner', 'phase_naming_not_custom']);
       assert.ok(

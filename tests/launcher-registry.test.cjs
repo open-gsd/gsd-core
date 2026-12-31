@@ -138,6 +138,7 @@ const PROCESS_STARTERS = {
   'src/pristine-baseline.cts': ['git'],
   'src/prohibition-enforcement.cts': ['caller'], // check prohibition-enforcement (gsd_exec)
   'src/project-context.cts': ['git'],
+  'src/quick-batch-command-router.cts': ['git'],
   'src/review-lane-runner.cts': ['git'],
   'src/roadmap-upgrade.cts': ['git'],
   'src/run-context.cts': ['git'],
