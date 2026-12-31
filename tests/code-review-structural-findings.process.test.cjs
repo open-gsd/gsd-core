@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
-const { platformSkip, skipIfNoShell } = require('./helpers/bash-probe.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { normalizeFallowReport } = require('../gsd-core/bin/lib/fallow-runner.cjs');
 
 const OPEN = '<structural_findings>\n';
@@ -104,7 +104,7 @@ describe('#7878: the limits and failures of the structural pre-pass', { skip: h.
   });
 
   test('fallow on without a binary stops with the message (row 12)', (t) => {
-    if (process.platform === 'win32') return platformSkip(t, 'the empty PATH of this case is POSIX');
+    if (process.platform === 'win32') return t.skip('the empty PATH of this case is POSIX');
     const { root } = h.project(t, { config: FALLOW_ON });
     const { res, all } = findings(root);
     assert.notEqual(res.exitCode, 0, all);

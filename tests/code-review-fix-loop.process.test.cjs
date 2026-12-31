@@ -11,7 +11,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { platformSkip, skipIfNoShell } = require('./helpers/bash-probe.cjs');
+const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
 
 const FIX = 'code-review-fix.md';
 const PASSES = 3;
@@ -477,7 +477,7 @@ describe('#7878: review.fix-start', () => {
   });
 
   test('a report path that is a link is refused, for each name that the fix writes (row 25)', (t) => {
-    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
     const names = ['REVIEW', 'REVIEW-FIX', 'REVIEW-FIX.previous', 'REVIEW-CARRIED', 'REVIEW.iter2', 'REVIEW.iter3',
       'REVIEW-FIX.iter2', 'REVIEW-FIX.iter3'];
     for (const name of names) {

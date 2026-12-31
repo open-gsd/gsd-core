@@ -9,7 +9,6 @@ const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { platformSkip } = require('./helpers/bash-probe.cjs');
 
 const messagesOf = (scope) => scope.messages.join('\n');
 const scopeOf = (root, text) => h.verb(root, 'review.scope', h.start(root, text).run);
@@ -29,7 +28,7 @@ describe('#7878: review.scope', () => {
   });
 
   test('--files never takes a link that leads outside the repository (row 8)', (t) => {
-    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
     const { root } = h.project(t);
     const outside = createTempDir('gsd-7878-outside-');
     t.after(() => cleanup(outside));
@@ -69,7 +68,7 @@ describe('#7878: review.scope', () => {
   });
 
   test('a missing file below a directory link that leads outside is outside, not missing (row 8)', (t) => {
-    if (process.platform === 'win32') return platformSkip(t, 'a directory link needs a privilege on Windows');
+    if (process.platform === 'win32') return t.skip('a directory link needs a privilege on Windows');
     const { root } = h.project(t);
     const outside = createTempDir('gsd-7878-outside-dir-');
     t.after(() => cleanup(outside));

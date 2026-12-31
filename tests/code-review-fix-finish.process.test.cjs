@@ -9,7 +9,6 @@ const path = require('node:path');
 
 const h = require('./helpers/code-review-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { platformSkip } = require('./helpers/bash-probe.cjs');
 
 const OLD_COMMIT = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'commit-fix-report.sh'), 'utf-8');
 const OLD_CLEANUP = fs.readFileSync(path.join(__dirname, 'fixtures', 'code-review-fix-ecded80a68', 'cleanup-iteration-backups.sh'), 'utf-8');
@@ -405,7 +404,7 @@ describe('#7878: a review report that is a link', () => {
   };
 
   test('accept and the start of the loop refuse it before a read or a copy', (t) => {
-    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
     const accept = fixture(t);
     linkReview(t, accept);
     refused(accept, 'review.accept');
@@ -417,7 +416,7 @@ describe('#7878: a review report that is a link', () => {
   });
 
   test('a link that the re-review or the fix left is refused too', (t) => {
-    if (process.platform === 'win32') return platformSkip(t, 'a file link needs a privilege on Windows');
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
     for (const after of ['review', 'fix']) {
       const f = fixture(t, { text: '2 --fix --auto' });
       h.write(f.root, f.paths.review, review('issues_found'));

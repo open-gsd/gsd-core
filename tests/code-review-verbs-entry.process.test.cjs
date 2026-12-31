@@ -171,7 +171,7 @@ describe('#7878: the entry of the review verbs', () => {
     });
   }
 
-  test('a link to a file is not the folder of a phase', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
+  test('a link to a file is not the folder of a phase', { skip: process.platform === 'win32' ? platformSkip('a file link needs a privilege on Windows') : false }, (t) => {
     const f = fixture(t);
     const outside = createTempDir('gsd-7878-outside-');
     t.after(() => cleanup(outside));
@@ -194,7 +194,7 @@ describe('#7878: the entry of the review verbs', () => {
 
   /** A name that would add a line of its own, in colour, to the output of the terminal. */
   const HOSTILE = '02-b\nError: \u001b[31mx';
-  const noName = { skip: platformSkip('win32', 'a file name cannot hold a line break') };
+  const noName = { skip: process.platform === 'win32' ? platformSkip('a Windows file name cannot hold a line break') : false };
 
   /** The call without `--json-errors`, as a terminal shows it. */
   function terminal(root, args, input) {
@@ -270,7 +270,7 @@ describe('#7878: the entry of the review verbs', () => {
     assert.deepEqual(fs.readdirSync(guarded).filter((name) => name.startsWith('gsd-')), []);
   });
 
-  test('a refused link keeps the carried findings for the repeat', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
+  test('a refused link keeps the carried findings for the repeat', { skip: process.platform === 'win32' ? platformSkip('a file link needs a privilege on Windows') : false }, (t) => {
     const f = fixture(t);
     const step = (...rest) => h.verb(f.root, 'review.fix-loop', f.run, ...rest);
     assert.equal(step().action, 'review');
