@@ -31,16 +31,22 @@ Otherwise — before gathering new context, surface what you already know. This 
    - Interactive → `mempalace_search(query=<phase topic>, wing=<wing>)` and, when `mempalace.mirror_kg` is on, `mempalace_kg_query` / `mempalace_kg_timeline` for decision facts and their validity windows.
    - In a headless run, use `mempalace search` as the block below shows.
 
-   ```bash
-   GSD_WS="" # the same value as in the block above
-   # The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
-   WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-   case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-   case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-   case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
-   mempalace wake-up --wing "$WING"
-   mempalace search "<phase topic>" --wing "$WING"
-   ```
+```bash
+GSD_WS="" # the same value as in the block above
+# The search text is data: nothing in this quoted heredoc runs.
+IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
+<phase topic>
+GSD_TERM_END
+GSD_TERM=${GSD_TERM%$'\n'}
+# The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+mempalace wake-up --wing "$WING"
+# After `--`, a text that starts with `-` is not read as an option.
+[ -z "$GSD_TERM" ] || mempalace search --wing "$WING" -- "$GSD_TERM"
+```
 4. **Mode awareness** (`mempalace.memory_mode`). `augment` (default): the palace is an *additional* layer — never skip `.planning/graphs/` or STATE. `kg_backend`: query the palace's temporal KG as the *primary* graph source, with `.planning/graphs/` as fallback. `replace`: resolve recall *through the palace as the source of truth*, native memory as fallback. In every mode an unreachable palace falls back to native memory — recall never blocks.
 5. **Surface, don't dump.** Fold the top relevant drawers, decisions, patterns, and *surprises* into the discussion as prior context — cite drawer/fact provenance. Do not paste raw search output.
 

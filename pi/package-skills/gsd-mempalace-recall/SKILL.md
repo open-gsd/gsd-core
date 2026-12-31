@@ -76,16 +76,22 @@ All calls in this step are side-effect-free. On any error or timeout, stop retri
    - Interactive: call `mempalace_search(query=<topic>, wing=<wing>)`.
    - Headless: run `mempalace search` as the block below shows.
 
-   ```bash
-   : "${GSD_WS?}"
-   # The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
-   WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-   case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-   case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
-   case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
-   mempalace wake-up --wing "$WING"
-   mempalace search "<topic>" --wing "$WING"
-   ```
+```bash
+: "${GSD_WS?}"
+# The search text is data: nothing in this quoted heredoc runs.
+IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
+<topic>
+GSD_TERM_END
+GSD_TERM=${GSD_TERM%$'\n'}
+# The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
+WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) WING=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+mempalace wake-up --wing "$WING"
+# After `--`, a text that starts with `-` is not read as an option.
+[ -z "$GSD_TERM" ] || mempalace search --wing "$WING" -- "$GSD_TERM"
+```
 3. **Knowledge-graph facts** (when `config.mempalace.mirror_kg !== false`): The registry default is true, so an absent key means enabled. Call `mempalace_kg_query` or `mempalace_kg_timeline` for relevant decisions and validity windows. Under `augment`, the palace KG *supplements* GSD's native `.planning/graphs/`. Combine both rather than treating the palace as the sole source. Under `kg_backend` or `replace`, the palace KG is the *primary* graph source. Query it first and use `.planning/graphs/` only as a fallback when the palace is unreachable.
 4. **Deduplicate** the returned drawers and facts, and keep the top results.
 

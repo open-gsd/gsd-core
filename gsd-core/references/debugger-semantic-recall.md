@@ -55,11 +55,17 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
+# The search text is data: nothing in this quoted heredoc runs.
+IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
+<symptoms>
+GSD_TERM_END
+GSD_TERM=${GSD_TERM%$'\n'}
 WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
 case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
 case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
-mempalace search "<symptoms>" --wing "$WING"
+# After `--`, a text that starts with `-` is not read as an option.
+[ -z "$GSD_TERM" ] || mempalace search --wing "$WING" -- "$GSD_TERM"
 ```
 
 If the block stops, report the error and use keyword-overlap matching.
