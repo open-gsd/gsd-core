@@ -128,6 +128,27 @@ describe('#7878: review.fix-loop', () => {
     }
   });
 
+  // #4100: only a number 0 in the frontmatter proves that nothing is in scope.
+  test('a value that is not zero in the frontmatter does not stop the loop, and 00 does (row 19)', (t) => {
+    const cases = {
+      negative: '---\nfindings_in_scope: -1\n---\n',
+      blank: '---\nfindings_in_scope: \n---\n',
+      word: '---\nfindings_in_scope: none\n---\n',
+      quoted: '---\nfindings_in_scope: "0"\n---\n',
+      'the first count decides': '---\nfindings_in_scope: 3\nfindings_in_scope: 0\n---\n',
+      unclosed: '---\nfindings_in_scope: 0\n',
+      'no frontmatter': 'findings_in_scope: 0\n',
+      'in the body': '---\nstatus: partial\n---\nfindings_in_scope: 0\n',
+      'zero-padded': '---\nfindings_in_scope: 00\n---\n',
+    };
+    for (const [name, text] of Object.entries(cases)) {
+      const f = fixture(t);
+      f.fixStart();
+      h.write(f.root, f.paths.fix, text);
+      assert.equal(f.loop().action, name === 'zero-padded' ? 'done' : 'review', name);
+    }
+  });
+
   test('clean after a re-review, without and with an earlier open finding (row 20)', (t) => {
     const clean = fixture(t);
     clean.fixStart();
@@ -320,7 +341,7 @@ describe('#7878: review.fix-start', () => {
     for (const name of names) {
       const f = fixture(t);
       const file = path.join(f.root, `${f.phase}/02-${name}.md`);
-      fs.rmSync(file, { force: true });
+      cleanup(file);
       fs.symlinkSync(path.join(f.root, 'nowhere'), file);
       const text = refused(f);
       assert.ok(text.includes(`02-${name}.md is a link. Remove the link and run again.`), `${name}: ${text}`);
@@ -335,7 +356,7 @@ describe('#7878: review.fix-start', () => {
       assert.ok(JSON.stringify(answer).includes(`No issues to fix in Phase 2 REVIEW.md (status: ${status}).`), JSON.stringify(answer));
     }
     const missing = fixture(t);
-    fs.rmSync(path.join(missing.root, missing.paths.review));
+    fs.unlinkSync(path.join(missing.root, missing.paths.review));
     const text = refused(missing);
     assert.ok(text.includes('No REVIEW.md found for Phase 2. Run /gsd') && text.includes('code-review 2 first.'), text);
   });

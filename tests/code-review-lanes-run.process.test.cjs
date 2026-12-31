@@ -122,21 +122,102 @@ describe('#7878: external reviewer lanes', { skip: h.BASH_SKIP }, () => {
       ['2 --codex --fix --auto', '---\nstatus: issues_found\n---\n', true],
       ['2 --codex', '---\nstatus: issues_found\n---\n', false],
       ['2 --codex --fix --auto', '---\nphase: 02-b\n---\n', false],
+      ['2 --codex --fix --auto', null, false],
+      // coderabbit takes no prompt, so this run has no evidence to keep.
+      ['2 --coderabbit --fix --auto', '---\nstatus: issues_found\n---\n', false],
     ]) {
       const { root, phase } = h.project(t);
       const tmp = createTempDir('gsd-7878-tmp-');
       t.after(() => cleanup(tmp));
-      const env = { ...stubLane(root), TMPDIR: tmp };
+      const env = { ...stubLane(root), TMPDIR: tmp, TEMP: tmp, TMP: tmp };
       const { run } = h.start(root, text);
       const call = (args) => h.ok(root, args, { env });
       call(['query', 'review.scope', '--run', run]);
       call(['review-lane', 'dispatch-step', '--run', run]);
-      h.write(root, `${phase}/02-REVIEW.md`, report);
+      if (report !== null) h.write(root, `${phase}/02-REVIEW.md`, report);
       call(['query', 'review.accept', '--run', run]);
       const saved = call(['lane-evidence-read', `${phase}/02-REVIEW.md`]).stdout;
       assert.equal(saved.includes('<external_reviewer_evidence>'), kept, `${text} ${report}: ${saved}`);
       const laneDirs = fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lanes-'));
       assert.equal(laneDirs.length > 0, kept, `${text} ${report}: ${laneDirs.join()}`);
+    }
+  });
+
+  test('a commit of the report that fails is a warning, and the lane dir is still removed', (t) => {
+    const { root, phase } = h.project(t, { config: { commit_docs: true } });
+    const tmp = createTempDir('gsd-7878-tmp-');
+    t.after(() => cleanup(tmp));
+    const env = { ...stubLane(root), TMPDIR: tmp, TEMP: tmp, TMP: tmp };
+    const { run } = h.start(root, '2 --codex');
+    h.ok(root, ['query', 'review.scope', '--run', run], { env });
+    h.ok(root, ['review-lane', 'dispatch-step', '--run', run], { env });
+    h.write(root, `${phase}/02-REVIEW.md`, '---\nstatus: issues_found\n---\n');
+    fs.writeFileSync(path.join(root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const res = h.ok(root, ['query', 'review.accept', '--run', run], { env });
+    assert.match(`${res.stdout}${res.stderr}`, /not committed/);
+    assert.deepEqual(fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lanes-')), []);
+  });
+});
+
+// #5019: the saved evidence lives only while the fix loop can still read it.
+describe('#7878: the saved lane evidence in the later verbs', () => {
+  const BLOCK = 'lane-evidence-marker-5019';
+
+  /** A started run with a saved evidence state that names a lane dir. */
+  function seeded(t, text, { review = 'issues_found', ...project } = {}) {
+    const { root, phase } = h.project(t, project);
+    const tmp = createTempDir('gsd-7878-tmp-');
+    t.after(() => cleanup(tmp));
+    const env = { TMPDIR: tmp, TEMP: tmp, TMP: tmp };
+    const report = `${phase}/02-REVIEW.md`;
+    if (review !== null) h.write(root, report, `---\nstatus: ${review}\nfiles_reviewed_list:\n  - src/a.js\n---\n`);
+    const { run } = h.start(root, text);
+    const lanes = path.join(tmp, 'gsd-review-lanes-AbC123');
+    fs.mkdirSync(lanes);
+    h.ok(root, ['lane-evidence-persist', report, 'AbC123', 'auto'], { input: `${BLOCK}\n`, env });
+    const states = () => fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-'));
+    assert.equal(states().length, 1, 'the fixture has evidence');
+    const call = (name, ...rest) => h.cli(root, ['query', name, '--run', run, ...rest], { env });
+    return { root, phase, lanes, states, call };
+  }
+  const gone = (f, label) => assert.deepEqual([f.states(), fs.existsSync(f.lanes)], [[], false], label);
+
+  test('review.fix-start removes it when there is nothing to fix or no REVIEW.md', (t) => {
+    for (const review of ['clean', null]) {
+      const f = seeded(t, '2 --fix --auto', { review });
+      f.call('review.fix-start');
+      gone(f, `review ${review}`);
+    }
+  });
+
+  test('review.fix-finish removes it', (t) => {
+    for (const text of ['2 --fix', '2 --fix --auto']) {
+      const f = seeded(t, text);
+      const res = f.call('review.fix-finish');
+      assert.equal(res.exitCode, 0, res.stderr);
+      gone(f, text);
+    }
+  });
+
+  test('an empty scope removes it with --fix, and leaves the state of another run without --fix', (t) => {
+    for (const [text, kept] of [['2 --fix', false], ['2', true]]) {
+      const f = seeded(t, text, { sources: [], summary: null });
+      const res = f.call('review.scope');
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.equal(f.states().length === 1, kept, text);
+    }
+  });
+
+  test('the re-review of review.fix-loop gets the saved evidence, and nothing without its lane dir', (t) => {
+    for (const present of [true, false]) {
+      const f = seeded(t, '2 --fix --auto');
+      assert.equal(f.call('review.fix-start').exitCode, 0);
+      h.write(f.root, `${f.phase}/02-REVIEW-FIX.md`, '---\nstatus: partial\nfindings_in_scope: 2\n---\n');
+      if (!present) cleanup(f.lanes);
+      const res = f.call('review.fix-loop');
+      assert.equal(res.exitCode, 0, res.stderr);
+      assert.equal(res.json.action, 'review');
+      assert.equal(res.stdout.includes(BLOCK), present, res.stdout);
     }
   });
 });
