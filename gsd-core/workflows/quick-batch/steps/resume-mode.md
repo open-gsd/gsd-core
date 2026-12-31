@@ -13,7 +13,7 @@ the design's behavior table). `init.quick-batch` gave the modes that the batch s
 gsd_run quick-batch resume --run {run}
 ```
 
-The verb checks the batch against the present HEAD.
+The verb refuses a present HEAD that does not continue the batch.
 
 **If the call fails:** the resume was refused closed — an unknown
 batch id (row 18) or a diverged base revision (row 17, ADR-1239 "Base

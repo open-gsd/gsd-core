@@ -113,6 +113,11 @@ item's status. A batch of a `--ws` run is in `.planning/workstreams/<name>/quick
 after a crash — and the coordinator re-derives which items are still
 runnable:
 
+A resume accepts new commits on top of the last head that the batch recorded. It
+refuses a HEAD that does not descend from that head, for example after a reset, a
+rebase or a change of branch. It also refuses when git cannot tell. The message
+gives the cause and the command to recover.
+
 | Outcome | What happens | Recoverable via `--resume`? |
 |---|---|---|
 | Item completes normally | Marked `complete`; a `Quick Tasks Completed` STATE.md row is appended. | N/A |

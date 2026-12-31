@@ -20,7 +20,7 @@ group: Planning Features
 - REQ-QB-09: System MUST merge items strictly in the deterministic wave order, never completion order
 - REQ-QB-10: System MUST NOT call the STATE.md completion primitive for an item routed to `human_needed`
 - REQ-QB-11: System MUST fail an item routed to `gaps_found`/`merge_failed`/`scope_violation` without rollback, without an automatic retry, and with its worktree preserved
-- REQ-QB-12: System MUST support `--resume <batch-id>` to re-derive eligibility and dispatch only still-runnable items, refusing closed on an unknown batch id or a diverged base revision
+- REQ-QB-12: System MUST support `--resume <batch-id>` to re-derive eligibility and dispatch only still-runnable items, refusing closed on an unknown batch id or a diverged base revision. The base has diverged when the present HEAD does not descend from the last recorded head of the batch (or from its base revision), or when git cannot tell
 - REQ-QB-13: System MUST store the `--validate` and `--research` choice of a batch when it creates the batch. It MUST use the choice on each resume and MUST refuse a resume with a different choice
 - REQ-QB-14: System MUST keep the behavior of a batch without a stored choice
 - REQ-QB-15: System MUST store a new batch of a `--ws` run in that workstream (ADR-1239 amendment)

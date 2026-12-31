@@ -3277,7 +3277,8 @@ node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--o
 # that holds the updates. --record-head takes HEAD from the checkout.
 node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]
 
-# Resume a batch
+# Resume a batch. The revision to check (--current-base-revision, or HEAD with --run) must be the
+# last recorded head of the batch (else its base revision) or a descendant of it.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
 
 # Record one finished item

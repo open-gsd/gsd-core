@@ -49,7 +49,8 @@ const { generateSlugInternal } = coreUtils;
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { execGit, posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { commitIsAncestor, isSafeRefArgument } from './gate-evaluation-scope.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1231,6 +1232,49 @@ interface QuickBatchTransition {
   to: QuickBatchItemStatus;
 }
 
+/** Why git cannot say whether `current` descends from `expected`. */
+function ancestryCause(ctx: ProjectContext, expected: string, current: string): string {
+  for (const revision of [expected, current]) {
+    if (!isSafeRefArgument(revision)) return `${JSON.stringify(revision)} is not a revision`;
+    const found = execGit(['cat-file', '-e', `${revision}^{commit}`], { cwd: ctx.projectRoot });
+    if (found.exitCode === 127) return 'git is not available';
+    if (found.error || found.signal) return 'git did not answer';
+    if (found.exitCode !== 0) return `git has no commit ${revision} in this repository`;
+  }
+  return 'git did not answer';
+}
+
+/**
+ * Why resume refuses the present HEAD, or null when it accepts it: HEAD is `head_revision ?? base_revision` or
+ * descends from it (ADR-1239, amendment of 2026-11-24). An answer of git that is neither yes nor no refuses.
+ */
+function headRefusal(
+  ctx: ProjectContext,
+  batchId: string,
+  manifest: QuickBatchManifest,
+  current: string | undefined,
+): string | null {
+  const expected = manifest.head_revision ?? manifest.base_revision;
+  if (current === undefined || manifest.base_revision === null || expected === null || current === expected) return null;
+  const ancestor = current === '' ? null : commitIsAncestor(ctx, expected, current);
+  if (ancestor === true) return null;
+  const workstream = process.env.GSD_WORKSTREAM?.trim();
+  const scope = workstream ? ` --ws ${workstream}` : '';
+  const recorded = `created against ${manifest.base_revision}, `
+    + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '');
+  if (ancestor === null) {
+    const cause = current === '' ? 'git cannot report the present HEAD' : ancestryCause(ctx, expected, current);
+    return `batch ${batchId} base revision cannot be checked: ${cause}. The batch was ${recorded}`
+      + `and HEAD must be ${expected} or a descendant of it. Correct the cause and resume again.`;
+  }
+  const shallow = execGit(['rev-parse', '--is-shallow-repository'], { cwd: ctx.projectRoot }).stdout.trim() === 'true';
+  return `batch ${batchId} base revision diverged: ${recorded}current is ${current}, which does not descend from ${expected}`
+    + `${shallow ? ' in the history that this shallow clone holds (fetch the full history and resume again)' : ''}. `
+    + `Check out a commit that descends from ${expected}. If the present history holds the work of this batch (after a rebase), `
+    + `record the current head with \`quick-batch update --batch ${batchId} --head-revision ${current}${scope}\` and resume again; `
+    + `otherwise start a fresh batch.`;
+}
+
 /**
  * Resume a batch: skips `complete` items, leaves `failed` items failed (no
  * auto-retry), leaves `blocked` items blocked unless their dependency's
@@ -1245,13 +1289,14 @@ interface QuickBatchTransition {
  * another resume) can never lose an update.
  *
  * When `options.currentBaseRevision` is supplied and the manifest carries a
- * non-null `base_revision`, resume refuses with a recoverable diagnostic when
- * the live HEAD differs from the HEAD the batch expects: the last revision it
- * recorded for itself (`head_revision`, #6203) or, when it recorded none, the
- * one it was created against. It does not guess past the divergence (ADR-1239
- * "Quick-batch binding" § Base divergence). Reconciling the divergence — a
- * rebase, a fresh batch — is a caller (Phase 4) decision; this primitive only
- * detects and reports it. Omit the option to skip the check entirely.
+ * non-null `base_revision`, resume accepts a HEAD that is the revision the
+ * batch expects or descends from it, and refuses every other HEAD with a
+ * recoverable diagnostic (ADR-1239, amendment of 2026-11-24). The expected
+ * revision is the last one the batch recorded for itself (`head_revision`,
+ * #6203) or, when it recorded none, the one it was created against. An empty
+ * value means that git reported no HEAD, which is refused. Reconciling a
+ * divergence — a rebase, a fresh batch — is a caller decision; this primitive
+ * only detects and reports it. Omit the option to skip the check entirely.
  */
 function resumeBatch(
   ctx: ProjectContext,
@@ -1266,27 +1311,8 @@ function resumeBatch(
     if (!loaded.ok) return loaded;
     const manifest = loaded.value;
 
-    // #6203: the HEAD the batch expects is the last one it recorded for itself
-    // (after an executor commit, a wave merge or its final docs commit), else
-    // the one it was created against. The batch's own commits therefore do not
-    // read as divergence; a HEAD moved by anything the batch did not record
-    // still does.
-    const expectedRevision = manifest.head_revision ?? manifest.base_revision;
-    if (
-      options.currentBaseRevision !== undefined
-      && manifest.base_revision !== null
-      && expectedRevision !== options.currentBaseRevision
-    ) {
-      return {
-        ok: false,
-        reason: `batch ${batchId} base revision diverged: created against ${manifest.base_revision}, `
-          + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '')
-          + `current is ${options.currentBaseRevision}. `
-          + `If the commits since then are this batch's own (a step was interrupted before it recorded its head), `
-          + `record the current head with \`quick-batch update --batch ${batchId} --head-revision ${options.currentBaseRevision}\` and resume again; `
-          + `otherwise start a fresh batch.`,
-      };
-    }
+    const refusal = headRefusal(ctx, batchId, manifest, options.currentBaseRevision);
+    if (refusal !== null) return { ok: false, reason: refusal };
 
     // #6531: a schema-1 batch is upgraded only by a resume that writes; its
     // planned marks are judged on the batch as loaded, before any transition,

@@ -241,8 +241,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
   function createFromRun(current: RunInput): void {
     const made = current.steps['batch_id'];
     if (made !== undefined) {
-      // A second call resumes the batch, so a HEAD that the batch did not record is refused (REQ-QB-12).
-      const again = resume(made, presentHead()) as Failed & { ok: boolean; value?: { manifest: LoadedManifest } };
+      // A second call resumes the batch, so a HEAD that does not continue the batch is refused (REQ-QB-12).
+      const again = resume(made, presentHead() ?? '') as Failed & { ok: boolean; value?: { manifest: LoadedManifest } };
       emit(again.ok && again.value ? { ok: true, value: { batch_id: made, batchId: made, manifest: again.value.manifest } } : again);
       return;
     }
@@ -389,7 +389,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         const currentBaseRevision = given(flags['current-base-revision']);
         if (currentBaseRevision === '') return makeInvalidArgs('--current-base-revision', '--current-base-revision needs a revision', ERROR_REASON.USAGE);
         // #7888: a run is checked against the present HEAD (REQ-QB-12).
-        emit(resume(batchId, currentBaseRevision ?? (run ? presentHead() : undefined)));
+        emit(resume(batchId, currentBaseRevision ?? (run ? presentHead() ?? '' : undefined)));
       },
       // `quick-batch complete --batch <id> --quick-id <id> --description <t> --date <d> --commit <sha> [--directory <dir>]`
       complete: () => {
