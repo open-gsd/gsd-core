@@ -14708,7 +14708,8 @@ const CASE_PATTERN_RE = /\bcase[ \t]+(?:"[^"]*"|'[^']*'|[^ \t\n]+)[ \t]+in[ \t]+
 const BEFORE_COMMAND_RE = /^(?:then|if|elif|else|while|until|do|!|trap|-c|-i|\$\{?(?:BASH|SHELL)\}?)$/;
 
 // Whether the substitution that `text` ends with is where a command starts: what it prints is run. The words before it
-// are read with and without the cover of an assigned value, each time with and without the cover of quoted strings.
+// are read as written, with each assigned value covered, and with the quoted strings covered before the assigned
+// values, so a quoted `=${` opens no value. Each reading is also done with the quoted strings covered.
 function startsCommand(text) {
   const opened = text.replace(/["']?(?:\$\(|`)$/, '');
   // `x=$(` is the value of an assignment and `a$(` a part of a word, so no command starts there.
