@@ -88,6 +88,40 @@ function isCommandConfigKey(key: string): boolean {
   return /_(command|script|cmd)$/.test(key) && !DYNAMIC_KEY_PATTERNS.some((family) => family.test(key));
 }
 
+/** The sections that hold a listed command setting. */
+const COMMAND_SECTIONS: ReadonlySet<string> = new Set(COMMAND_CONFIG_KEYS.map((key) => key.slice(0, key.lastIndexOf('.'))));
+
+interface CommandSettingSearch {
+  /** The objects that are read inside each other; the search gives `null` for a config that is deeper. */
+  maxDepth: number;
+  /** Whether a literal dotted key counts as the path that it spells. If not, it names no setting. */
+  dottedKeys: boolean;
+}
+
+/**
+ * The command settings that a parsed config holds, and each value that is not an object at a section of a listed one,
+ * by name (#7948). The one search of a config for command settings.
+ */
+function commandSettingsIn(
+  config: unknown, search: CommandSettingSearch, at = '', depth = 1,
+): Array<[string, unknown]> | null {
+  if (!isConfigSection(config)) return [];
+  if (depth > search.maxDepth) return null;
+  const found: Array<[string, unknown]> = [];
+  for (const [key, value] of Object.entries(config)) {
+    if (!search.dottedKeys && key.includes('.')) continue;
+    const name = at === '' ? key : `${at}.${key}`;
+    if (isCommandConfigKey(name) || (COMMAND_SECTIONS.has(name) && !isConfigSection(value))) {
+      found.push([name, value]);
+      continue;
+    }
+    const below = commandSettingsIn(value, search, name, depth + 1);
+    if (below === null) return null;
+    found.push(...below);
+  }
+  return found;
+}
+
 interface DynamicKeyPattern {
   source: string;
   test: (key: string) => boolean;
@@ -453,10 +487,12 @@ function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskRe
     // reaching writeFileSync at all.
     return { migrated: false, normalizations: [], wrote: null, skipped };
   }
-  const text = JSON.stringify(result, null, 2);
   // Loaded here and not at the top: see the sibling-import note above. Only a full install migrates.
-  const reader = _require('./config-file-read.cjs') as { mcpConfigSizeRefusal: (c: string) => string | null };
-  const refusal = reader.mcpConfigSizeRefusal(text);
+  const reader = _require('./config-file-read.cjs') as {
+    configJsonText: (config: unknown, end: '' | '\n') => { text: string; refusal: string | null };
+  };
+  // This write is in place and adds no line break.
+  const { text, refusal } = reader.configJsonText(result, '');
   if (refusal !== null) throw new Error(refusal);
   try {
     const seam = _require('./shell-command-projection.cjs') as { platformWriteInPlaceSync: (f: string, c: string) => void };
@@ -482,4 +518,5 @@ export {
   COMMAND_CONFIG_KEYS,
   NON_COMMAND_CONFIG_KEYS,
   isCommandConfigKey,
+  commandSettingsIn,
 };

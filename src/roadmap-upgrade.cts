@@ -1259,8 +1259,7 @@ function readMigrationConfig(configPath: string): Record<string, unknown> {
 function migrationConfigText(configPath: string, convention: string): string {
   const configData = readMigrationConfig(configPath);
   configData['phase_id_convention'] = convention;
-  const text = JSON.stringify(configData, null, 2) + '\n';
-  const refusal = configFileReadMod.mcpConfigSizeRefusal(text);
+  const { text, refusal } = configFileReadMod.configJsonText(configData, '\n');
   if (refusal !== null) throw new Error(`config.json cannot be updated: ${refusal}`);
   return text;
 }

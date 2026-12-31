@@ -1121,9 +1121,9 @@ function _readConfigFile(filePath: string):
 function _writeBackConfig(configPath: string, readRaw: string, data: unknown): void {
   try {
     planningWorkspace.tryWithConfigFileLock(configPath, () => {
-      const text = JSON.stringify(data, null, 2);
-      // #7948: an MCP call does not write a config.json that the readers refuse. The write adds one line break.
-      if (configFileReadMod.mcpConfigSizeRefusal(`${text}\n`) !== null) return;
+      // #7948: an MCP call does not write a config.json that the readers refuse.
+      const { text, refusal } = configFileReadMod.configJsonText(data, '\n');
+      if (refusal !== null) return;
       if (readConfigFileForWrite(configPath) === readRaw) platformWriteSync(configPath, text);
     });
   } catch { /* ignore */ }

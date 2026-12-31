@@ -51,7 +51,7 @@ const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime, resolveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
 import {
-  COMMAND_CONFIG_KEYS, isCommandConfigKey, migrateOnDisk, normalizeLegacyKeys, granularityForDepth,
+  COMMAND_CONFIG_KEYS, commandSettingsIn, isCommandConfigKey, migrateOnDisk, normalizeLegacyKeys, granularityForDepth,
 } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
@@ -650,14 +650,12 @@ function writeChosenCommandNulls(config: Record<string, unknown>, explicit: Reco
   }
 }
 
-/** The command settings that `section` holds, by name; a literal dotted key names no setting here. */
-function heldCommandSettings(section: Record<string, unknown>, at = ''): Array<[string, unknown]> {
-  return Object.entries(section).flatMap(([key, value]): Array<[string, unknown]> => {
-    if (key.includes('.')) return [];
-    const name = at === '' ? key : `${at}.${key}`;
-    if (isCommandConfigKey(name)) return [[name, value]];
-    return isPlainObject(value) ? heldCommandSettings(value, name) : [];
-  });
+/** The command settings that `config` holds, by name; a literal dotted key names no setting here. */
+function heldCommandSettings(config: Record<string, unknown>): Array<[string, unknown]> {
+  // With no depth limit, the search gives no `null`.
+  const found = commandSettingsIn(config, { maxDepth: Infinity, dottedKeys: false }) ?? [];
+  // A value at a section of a command setting is not a command setting.
+  return found.filter(([name]) => isCommandConfigKey(name));
 }
 
 /**
@@ -679,9 +677,7 @@ function leaveOutHiddenCommands(config: Record<string, unknown>, ctx: ProjectCon
 
 /** The text of a project or workstream config.json that holds `config`. An MCP call refuses a text too large. */
 function configText(config: unknown): string {
-  const text = JSON.stringify(config, null, 2);
-  // The write ends the file with one line break.
-  const refusal = configFileRead.mcpConfigSizeRefusal(`${text}\n`);
+  const { text, refusal } = configFileRead.configJsonText(config, '\n');
   if (refusal !== null) error(refusal);
   return text;
 }

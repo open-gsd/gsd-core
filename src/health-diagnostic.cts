@@ -447,9 +447,7 @@ function runRepairAction(
         const wf = configParsed['workflow'] as Record<string, unknown>;
         if (wf[key] === undefined) {
           wf[key] = true;
-          const text = JSON.stringify(configParsed, null, 2);
-          // #7948: the write ends the file with one line break.
-          const refusal = configFileReadMod.mcpConfigSizeRefusal(`${text}\n`);
+          const { text, refusal } = configFileReadMod.configJsonText(configParsed, '\n');
           if (refusal !== null) return { success: false, error: refusal };
           platformWriteSync(configPath, text);
         }

@@ -17,7 +17,7 @@ import {
 } from './cli-surface.cjs';
 import type { VerbSpec } from './cli-surface.cjs';
 import { isFlagToken, positionalWords } from './command-arg-projection.cjs';
-import { COMMAND_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isCommandConfigKey } from './configuration.cjs';
+import { commandSettingsIn, DYNAMIC_KEY_PATTERNS, isCommandConfigKey } from './configuration.cjs';
 import { realPathOnDisk, validatePath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: the store is an `export =` module
 import workstreamStore = require('./active-workstream-store.cjs');
@@ -457,9 +457,6 @@ export function resolveMcpCommand(request: McpCommandRequest): McpCommandResolut
 // workstream it hides the value of the root file. A value that is not an object, at a section that holds a command
 // setting, hides the section in the same way. The state tool writes no config.json.
 
-/** The sections that hold a listed command setting. */
-const COMMAND_SECTIONS: ReadonlySet<string> = new Set(COMMAND_CONFIG_KEYS.map((key) => key.slice(0, key.lastIndexOf('.'))));
-
 /** The objects that the check of a config reads inside each other. No setting of GSD is this deep. */
 const MAX_SETTING_DEPTH = 8;
 
@@ -491,26 +488,8 @@ const settingRefusal = (names: string[]) => {
 
 const isObject = (value: unknown): value is object => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/**
- * The command settings that a parsed config holds, and each value that is not an object at a section of a listed one,
- * by name. A dotted literal key counts as the path that it spells. `null` when the config is too deep.
- */
-function heldSettings(config: unknown, at = '', depth = 1): Array<[string, unknown]> | null {
-  if (!isObject(config)) return [];
-  if (depth > MAX_SETTING_DEPTH) return null;
-  const found: Array<[string, unknown]> = [];
-  for (const [key, value] of Object.entries(config)) {
-    const name = at === '' ? key : `${at}.${key}`;
-    if (isCommandConfigKey(name) || (COMMAND_SECTIONS.has(name) && !isObject(value))) {
-      found.push([name, value]);
-      continue;
-    }
-    const below = heldSettings(value, name, depth + 1);
-    if (below === null) return null;
-    found.push(...below);
-  }
-  return found;
-}
+/** `commandSettingsIn` as MCP reads a config: a literal dotted key counts, and a config can be too deep. */
+const heldSettings = (config: unknown) => commandSettingsIn(config, { maxDepth: MAX_SETTING_DEPTH, dottedKeys: true });
 
 /** Whether the name of `file` is config.json on a file system that does not keep letter case or trailing dots. */
 function namesConfig(file: string): boolean {
