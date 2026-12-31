@@ -114,6 +114,7 @@ The five answers are `AGENT_SKILLS_PLANNER`, `AGENT_SKILLS_EXECUTOR`, `AGENT_SKI
 | `QUICK_DIR_REL` | `quick_dir_rel`, the form relative to the checkout |
 | `STATE_PATH`, `PROJECT_PATH` | `state_path`, `project_path` |
 | `DESCRIPTION` | `description`. It is user text: never write it into a shell call. |
+| `TASK_TITLE` | the one-line title that Step 7c stored as `task_text`, else `DESCRIPTION` |
 | `DISCUSS_MODE`, `RESEARCH_MODE`, `VALIDATE_MODE` | true when `modes` holds `discuss`, `research`, `validate` |
 | `FULL_MODE` | true when `modes` holds all three |
 | `SUBMODULE_PATHS` | the entries of `submodule_paths`, one per line |
@@ -638,7 +639,7 @@ The file list is the PLAN, the SUMMARY and `state_path`. Replace `{other_files}`
 gsd_run query commit "docs(quick-{quick_id}): @run:{task_key}" --run {run} --files "@run:task_dir/{quick_id}-PLAN.md" "@run:task_dir/{quick_id}-SUMMARY.md" "@run:state_path" {other_files}
 ```
 
-The `hash` of the answer is `commit_hash`. With `reason` `skipped_no_git_in_project_folder`, tell the user that the records stay uncommitted.
+The `hash` of the answer is `commit_hash`. When `hash` is null, `commit_hash` is the `commit` of the Step 7c answer. With `reason` `skipped_no_git_in_project_folder`, tell the user that the records stay uncommitted.
 
 Display completion output:
 

@@ -1861,13 +1861,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // repo-wide meaning of that field) and, in --raw mode where stdout
           // carries only the row, goes to stderr.
           if (qtaSkipped) {
-            output({ ok: true, skipped: true, reason: 'row_exists', row: null, warnings: [] }, raw, '');
+            output({ ok: true, skipped: true, reason: 'row_exists', row: null, commit, warnings: [] }, raw, '');
             return;
           }
           if (raw) {
             for (const w of mutation.warnings) process.stderr.write(`⚠ quick-tasks-append: ${w}\n`);
           }
-          output({ ok: true, row: mutation.row, variant: mutation.variant, warnings: mutation.warnings }, raw, mutation.row);
+          output({ ok: true, row: mutation.row, commit, variant: mutation.variant, warnings: mutation.warnings }, raw, mutation.row);
   }
 
   /**

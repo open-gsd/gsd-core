@@ -2815,7 +2815,8 @@ node gsd-tools.cjs quick-tasks-log --run <run-id>
 # Refuse with `wrong_branch`, and write nothing, when the checkout is on another branch:
 node gsd-tools.cjs quick-tasks-append --task "<description>" --require-branch <name>
 
-# Append a row to STATE.md's "Quick Tasks Completed" table (schema-backed; #2133)
+# Append a row to STATE.md's "Quick Tasks Completed" table (schema-backed; #2133). The answer's `commit` is the short
+# id of HEAD, or `—` when git gives none; a row that is there already gets the same field (#7888).
 node gsd-tools.cjs quick-tasks-append --task "<description>"
 # Optional (#3356) — supply a real quick id and task directory to write the canonical row the
 # `/gsd-quick` workflow itself renders, instead of a positional `#` and an em-dash `Directory`:
