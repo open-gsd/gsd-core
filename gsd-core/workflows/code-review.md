@@ -39,7 +39,7 @@ gsd_run query init.code-review --run {run}
 
 If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir`, `commit_docs`, `fallow_enabled`, `fallow_mcp` and `section_manifest`.
 
-Parse JSON for: `reviewer_model`, `agent_skills_reviewer` and `reviewer_contributions`. The model is the one that `resolve-model gsd-code-reviewer` gives, so `model_overrides` apply (#2072).
+Parse JSON for: `reviewer_model`, `agent_skills_reviewer`, `reviewer_contributions` and `finish_owed`. The model is the one that `resolve-model gsd-code-reviewer` gives, so `model_overrides` apply (#2072).
 
 If `phase_found` is false, show this error, run step `end_run` and exit:
 
@@ -57,11 +57,19 @@ This check runs before the config gate, so a user sees a wrong phase first.
 gsd_run query config-get workflow.code_review --default true --raw --run {run} || exit
 ```
 
-If the answer is not `true`, show this line, run step `end_run` and exit:
+If the answer is not `true`, show this line:
 
 ```text
 Code review skipped (code-review capability inactive)
 ```
+
+When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Finish it and show each line of `messages`:
+
+```bash
+gsd_run query review.fix-finish --run {run}
+```
+
+Then run step `end_run` and exit.
 
 The default is active. Skip the review only when the configuration turns it off.
 </step>
@@ -73,7 +81,7 @@ One verb computes the file scope and the depth.
 gsd_run query review.scope --run {run}
 ```
 
-The answer holds `action`, `source`, `base`, `files`, `depth` and `messages`. Show each line of `messages` to the user. Keep `files`, `base` and `depth` for the reviewer prompt.
+The answer holds `action`, `source`, `base`, `files`, `depth`, `finish_owed` and `messages`. Show each line of `messages` to the user. Keep `files`, `base` and `depth` for the reviewer prompt.
 
 The scope has three tiers. `--files` comes first and is never widened (#4460). It keeps the base of the start of the phase (#6474). Without it, the lists of the `SUMMARY.md` files come first. The evaluation scope of the phase adds each file that they miss (#2666, #5164). It takes the files of the commits of the phase, not a commit range, so a commit of another phase does not count (#3926, #4563).
 
@@ -84,8 +92,14 @@ The verb writes a `~/` name of a `SUMMARY.md` file as a full path. It leaves out
 | `action` | Do this |
 |---|---|
 | `review` | Continue with `structural_pre_pass`. |
-| `stop` | Run step `end_run` and exit. Do not spawn an agent. |
+| `stop` | Do not spawn an agent. Finish an owed fix as shown below. Then run step `end_run` and exit. |
 | `fix` | Go to `dispatch_fix` at once, with the same run (#4665). There is no new review and nothing to commit. |
+
+With `stop` and `finish_owed` true, a fix of this run is not finished. Finish it and show each line of `messages`:
+
+```bash
+gsd_run query review.fix-finish --run {run}
+```
 
 A refused `--files` list, an unreadable scope and a wrong depth configuration are failed calls. Stop, as `run-context.md` says. Do not spawn an agent.
 </step>

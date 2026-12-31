@@ -37,7 +37,7 @@ gsd_run query init.code-review --run {run}
 
 If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir` and `phase_number`.
 
-Parse JSON for: `fixer_model`, `agent_skills_fixer`, `reviewer_model`, `agent_skills_reviewer` and `reviewer_contributions`. The two models are the ones that `resolve-model` gives, so `model_overrides` apply (#2072).
+Parse JSON for: `fixer_model`, `agent_skills_fixer`, `reviewer_model`, `agent_skills_reviewer`, `reviewer_contributions` and `finish_owed`. The two models are the ones that `resolve-model` gives, so `model_overrides` apply (#2072).
 
 If `phase_found` is false, show this error, run step `end_run` and exit:
 
@@ -63,7 +63,9 @@ If the answer is not `true`, show this line:
 Code review fix skipped (code-review capability inactive)
 ```
 
-Then remove the lane evidence that an earlier review left (#5019), run step `end_run` and exit.
+When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Do not spawn an agent. Go to step `record_disposition` and continue from there, so that the fix gets its finish.
+
+Without an owed finish, remove the lane evidence that an earlier review left (#5019), run step `end_run` and exit.
 
 ```bash
 gsd_run lane-evidence-clear --run {run}
@@ -92,7 +94,7 @@ Show each line of `messages`. A report with status `clean` or `skipped` can have
 | `ended` | The fix has ended. Go to step `record_disposition`. |
 | `done` | There is nothing to fix. Run step `end_run` and exit. |
 
-The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_path`, `fix_scope`, `iteration`, `depth`, `files` and `carried_findings_path`. Each placeholder of the fixer prompt is the field of the same name.
+The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_path`, `fix_scope`, `iteration`, `depth`, `files`, `files_note` and `carried_findings_path`. Each placeholder of the fixer prompt is the field of the same name.
 
 | Placeholder | Value |
 |---|---|
@@ -100,6 +102,7 @@ The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_pa
 | `{CARRIED_PATH}` | `carried_findings_path`. With `none`, drop its two lines. |
 | `${REVIEW_PATH}`, `${PHASE_DIR}`, `${PADDED_PHASE}` | `review_path`, `phase_dir`, `padded_phase` |
 | `${FIX_SCOPE}`, `${FIX_REPORT_PATH}`, `${ITERATION}` | `fix_scope`, `fix_report_path`, `iteration` |
+| `{files_note}` | `files_note`. Omit its line when it is empty. |
 | `{GSD_WS}` | `{workstream_args}` without its first space |
 | `${AGENT_SKILLS_FIXER}` | `agent_skills_fixer` of `init.code-review` |
 
@@ -131,6 +134,7 @@ fix_scope: ${FIX_SCOPE}
 fix_report_path: ${FIX_REPORT_PATH}
 iteration: ${ITERATION}
 </config>
+{files_note}
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md (orchestrator handles that).
@@ -243,6 +247,7 @@ fix_scope: ${FIX_SCOPE}
 fix_report_path: ${FIX_REPORT_PATH}
 iteration: ${ITERATION}
 </config>
+{files_note}
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md.

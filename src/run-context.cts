@@ -151,13 +151,23 @@ const LOOP_STATE: StateField = {
   },
   onContinue: 'keep',
 };
+/** The pass of the fix loop that did not get the result of its agent, or nothing. */
+const isStopped = (value: unknown): boolean => value === null || hasShape(value, {
+  iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
+  waiting: (w) => w === 'review' || w === 'fix',
+});
 /** A fix was started and `review.fix-finish` has not run. `stopped` is the pass that a new review cut off. */
 const OWED_STATE: StateField = {
+  check: (value) => hasShape(value, { stopped: isStopped }),
+  onContinue: 'keep',
+};
+/** What `review.fix-finish` decided, and then what it said. `report`: REVIEW-FIX.md is that of the pass. */
+const FINISHED_STATE: StateField = {
   check: (value) => hasShape(value, {
-    stopped: (s) => s === null || hasShape(s, {
-      iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
-      waiting: (w) => w === 'review' || w === 'fix',
-    }),
+    stopped: isStopped,
+    report: (r) => typeof r === 'boolean',
+    failed: (f) => typeof f === 'boolean',
+    messages: (m) => m === null || (Array.isArray(m) && m.every((line) => typeof line === 'string')),
   }),
   onContinue: 'keep',
 };
@@ -228,7 +238,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     },
     laneFlags: true,
     steps: {},
-    state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE, owed: OWED_STATE },
+    state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE, owed: OWED_STATE, finished: FINISHED_STATE },
     project: 'required',
     command: 'code-review',
   },
