@@ -14714,7 +14714,8 @@ function startsCommand(text) {
   // `x=$(` is the value of an assignment and `a$(` a part of a word, so no command starts there.
   if (!/(?:^|[ \t\n;&|({)])$/.test(opened)) return false;
   // The `(` or `{` of an assigned value does not start the command of the substitution.
-  const reads = [opened, opened.replace(/=(?:\$\{[^{}\n]*\}|\$\([^()\n]*\))/g, '=_')]
+  const cover = (part) => part.replace(/=(?:\$\{[^{}\n]*\}|\$\([^()\n]*\))/g, '=_');
+  const reads = [opened, cover(opened), cover(opened.replace(QUOTED_OR_ESCAPED_RE, '_'))]
     .map((part) => part.replace(CASE_PATTERN_RE, ';').replace(REDIRECT_WORD_RE, ' '));
   return reads.flatMap((read) => [read, read.replace(QUOTED_OR_ESCAPED_RE, '_')]).some((read) => {
     const words = read.slice(Math.max(...[';', '&', '|', '\n', '(', '{'].map((c) => read.lastIndexOf(c))) + 1)
