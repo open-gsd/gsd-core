@@ -7006,6 +7006,7 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
 // leaves out each command setting that is null there.
 
 describe('#7948: a new workstream config keeps the root command settings in effect', () => {
+  const { COMMAND_CONFIG_KEYS } = require('../gsd-core/bin/lib/configuration.cjs');
   const ROOT = { workflow: { code_review_command: './review.sh', plan_bounce_script: './bounce.sh', test_command: 'npm test' } };
   const CREATORS = [['config-new-project'], ['config-ensure-section'], ['config-set-model-profile', 'quality']];
   const NULL_KEYS = ['code_review_command', 'plan_bounce_script'];
@@ -7097,4 +7098,21 @@ describe('#7948: a new workstream config keeps the root command settings in effe
     assert.equal(workflow.code_review_command, null);
     assert.equal(Object.hasOwn(workflow, 'plan_bounce_script'), false);
   });
+
+  // The template holds no key for most command settings, and a user default would fill the key.
+  for (const key of COMMAND_CONFIG_KEYS) {
+    const [section, field] = key.split('.');
+    const choices = JSON.stringify({ [section]: { [field]: null } });
+    for (const [state, defaults] of [['with', { [section]: { [field]: 'make check' } }], ['with no', undefined]]) {
+      test(`a chosen null of ${key} is written ${state} user default, for a workstream and for the root`, (t) => {
+        const root = JSON.stringify({ [section]: { [field]: 'npm test' } });
+        const inWorkstream = makeProject(t, { root, defaults });
+        inWorkstream.run(['config-new-project', choices, '--ws', 'alpha']);
+        assert.equal(JSON.parse(inWorkstream.readWorkstream())[section][field], null);
+        const atRoot = makeProject(t, { defaults });
+        atRoot.run(['config-new-project', choices]);
+        assert.equal(JSON.parse(atRoot.read())[section][field], null);
+      });
+    }
+  }
 });
