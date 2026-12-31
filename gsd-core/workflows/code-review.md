@@ -723,7 +723,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
     --run-dir "$LANE_RUN_DIR" --explicit "$EXPLICIT_JOINED" \
-    --cap-id code-review --point "$CODE_REVIEW_POINT" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+    --cap-id code-review --point "$CODE_REVIEW_POINT" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { rc=$?; rm -rf "$LANE_RUN_DIR"; exit "$rc"; }
 
   # Unwrap the @file: overflow protocol (io.cjs writes a payload over 50000 chars to a temp
   # file and returns its path instead) before parsing, exactly like the `INIT` handling above —
@@ -932,7 +932,7 @@ if [ -f "${REVIEW_PATH}" ]; then
       ( shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
         gsd_run query commit \
           "docs(${PADDED_PHASE}): add code review report" ${GSD_WS:+--ws=${GSD_WS##* }} \
-          --files "${REVIEW_PATH}" "${PHASE_DIR}/${PADDED_PHASE}-REVIEW.pass-"*.md ) || exit
+          --files "${REVIEW_PATH}" "${PHASE_DIR}/${PADDED_PHASE}-REVIEW.pass-"*.md ) || echo "Warning: the review report was not committed (see the error above). The review goes on." >&2
     fi
   else
     echo "Warning: REVIEW.md exists but has invalid or missing frontmatter (no status field)."
