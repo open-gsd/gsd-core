@@ -1203,6 +1203,32 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       assert.deepStrictEqual([fs.existsSync(committed), fs.existsSync(lanes)], [true, false]);
     });
   });
+
+  test('a failed commit of the report is a warning: commit_review still removes the lane dir (real bash, node)', { skip: SKIP_BASH_BLOCK }, (t) => {
+    sandbox(t, (sb) => {
+      const lanes = sb.lane('abc123');
+      fs.writeFileSync(sb.review, '---\nstatus: issues_found\n---\n');
+      const res = bash([`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=true; LANE_RUN_DIR="${lanes}"`,
+        failing('*review.check-ids*) return 0;; *"query commit"*) return 7;;'),
+        stepFence(REVIEW, 'commit_review'), 'echo "@@PAST@@"'].join('\n'));
+      assert.strictEqual(res.exitCode, 0, res.stderr);
+      assert.ok(res.stdout.includes('@@PAST@@'), 'the review goes on');
+      assert.match(res.stderr, /review report was not committed/);
+      assert.strictEqual(fs.existsSync(lanes), false);
+    });
+  });
+
+  test('a failed dispatch-step removes the lane run dir and stops with its status (real bash, node)', { skip: SKIP_BASH_BLOCK }, (t) => {
+    sandbox(t, (sb) => {
+      const seen = path.join(sb.tmp, 'run-dir-seen');
+      const res = bash([`${envOf(sb)}; REPO_ROOT="${sb.dir}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(a.ts)`,
+        failing(`*"review-lane dispatch-step"*) cat >/dev/null; [ -d "$LANE_RUN_DIR" ] && : > "${seen}"; return 7;;`),
+        'set -- --codex', stepFence(REVIEW, 'dispatch_reviewer_lanes'), 'echo "@@PAST@@"'].join('\n'));
+      assert.strictEqual(res.exitCode, 7, res.stderr);
+      assert.ok(!res.stdout.includes('@@PAST@@'), 'nothing runs after the stop');
+      assert.deepStrictEqual([fs.existsSync(seen), laneDirs(sb)], [true, []], 'the run dir existed and is gone');
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
