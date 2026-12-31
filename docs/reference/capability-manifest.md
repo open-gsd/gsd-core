@@ -146,15 +146,15 @@ A step's `consumes` is checked once per host that runs the step. In a quick task
 
 | Artifact | Written by the `quick` host |
 |---|---|
-| `CONTEXT.md` | Only with `--discuss`, so no `plan:pre` or `execute:post` step may consume it |
-| `RESEARCH.md` | Only with `--research`, so no `plan:pre` or `execute:post` step may consume it |
+| `CONTEXT.md` | Only with `--discuss`, so the file of the host satisfies no `plan:pre` or `execute:post` step |
+| `RESEARCH.md` | Only with `--research`, so the file of the host satisfies no `plan:pre` or `execute:post` step |
 | `PLAN.md` | Always, after `plan:pre` |
 | `SUMMARY.md` | Always, by `execute:post` |
-| `VERIFICATION.md` | Only with `--validate`, after `execute:post`, so no `plan:pre` or `execute:post` step may consume it |
+| `VERIFICATION.md` | Only with `--validate`, after `execute:post`, so the file of the host satisfies no `plan:pre` or `execute:post` step |
 
 An artifact that another annotated step `produces` counts too, from the same capability or a different one.
 
-A valid `consumes` entry does not guarantee the file. A producing step leaves none when it is not active, when it finds nothing to do, or when it errors. The host writes no `CONTEXT.md` when the user selects "All clear", and no `RESEARCH.md` when its research agent returns none. The consumer must then degrade gracefully.
+A valid `consumes` entry does not guarantee the file. A producing step leaves none when it is not active, when it finds nothing to do, or when it errors. The consumer must then degrade gracefully.
 
 A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
 
