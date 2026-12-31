@@ -2589,7 +2589,10 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   // and steers the step into its dirty-tree fallback path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2916-step-'));
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  // The step takes the base branch from the real command.
+  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+  const gsdRun = `gsd_run() { ${quote(process.execPath)} ${quote(path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'))} "$@"; }`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\n${gsdRun}\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),

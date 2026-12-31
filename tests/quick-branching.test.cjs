@@ -154,7 +154,10 @@ function runStep(bash, cwd, branchName) {
   // and steers the step into the dirty-tree path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-quick-step-'));
   const scriptPath = path.join(scriptDir, 'step25.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nbranch_name="${branchName}"\n${bash}\n`;
+  // The block takes the base branch from the real command.
+  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+  const gsdRun = `gsd_run() { ${quote(process.execPath)} ${quote(path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'))} "$@"; }`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\n${gsdRun}\nbranch_name="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Step 2.5's script is a bash FAN-OUT (multiple git commands in sequence
