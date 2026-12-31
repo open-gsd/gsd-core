@@ -31,6 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 const { runHook, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runDisposition } = require('./helpers/review-disposition.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
@@ -1239,10 +1240,8 @@ function parseGateCounts(reviewText) {
 // tests pass while the shipped block is broken. Mutation-testing confirmed it — deleting the
 // carried-row logic from the shipped file turned nothing red.
 //
-// So the disposition tests below run the ACTUAL script. It is pure Node (every input arrives
-// through process.env), so extracting it and executing it needs no shell and works on Windows.
-// The only transformation is undoing the two shell escapes the surrounding double-quoted
-// `node -e "…"` string requires: \` -> ` and \$ -> $.
+// The text of the script inside the step file. Only the tests of the shape of that shell read it; #7879 removes the
+// shell, and they go in the change that removes it.
 function shippedDispositionScript() {
   const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8').replace(/\r\n/g, '\n');
   const open = src.indexOf('node -e "');
@@ -1250,22 +1249,19 @@ function shippedDispositionScript() {
   const body = src.slice(open + 'node -e "'.length);
   const end = body.indexOf('\n" || echo ');
   assert.ok(end !== -1, 'the node -e script must still be closed by its || echo fallback');
-  // Undo exactly what the surrounding double-quoted shell string does, in ONE left-to-right
-  // pass: inside "..." a backslash is special only before $ ` " or \\, and everything else is
-  // literal. Doing these as separate passes (or missing \\\\ -> \\) silently hands the test a
-  // DIFFERENT regex from the one that ships — which is how an escaped-pipe case passed here
-  // while failing in the shell.
   return body.slice(0, end).replace(/\\([\\$`"])/g, '$1');
 }
 
-// Run the shipped script against a temp phase dir and return the ledger it wrote (or null).
-function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, padded = '01', reviewTotal }) {
+// So the disposition tests below run the ACTUAL writer. Since #7879 it is the verb `review disposition`, on every
+// platform and without a shell. The verb reads the status and the total from the review's frontmatter; a case that
+// gives a review without frontmatter is about its findings, so it gets the plain `issues_found` head here.
+function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, padded = '01' }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-'));
   try {
     const reviewPath = path.join(dir, padded + '-REVIEW.md');
     const dispPath = path.join(dir, padded + '-REVIEW-DISPOSITION.md');
     const fixPath = path.join(dir, padded + '-REVIEW-FIX.md');
-    fs.writeFileSync(reviewPath, reviewText);
+    fs.writeFileSync(reviewPath, /^---\r?\n/.test(reviewText) ? reviewText : '---\nstatus: issues_found\n---\n' + reviewText);
     if (priorText !== undefined) fs.writeFileSync(dispPath, priorText);
     if (fixText !== undefined) fs.writeFileSync(fixPath, fixText);
     // The --auto loop's per-iteration backups (<NN>-REVIEW-FIX.iterN.md). Keyed by iteration
@@ -1273,23 +1269,10 @@ function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, pa
     for (const [n, text] of Object.entries(iterFixText || {})) {
       fs.writeFileSync(path.join(dir, padded + '-REVIEW-FIX.iter' + n + '.md'), text);
     }
-    // Bounded by construction via the process seam — an unbounded spawn is an indefinite hang.
-    const res = runNode(['-e', shippedDispositionScript()], {
-      env: {
-        ...process.env,
-        REVIEW_FILE: reviewPath,
-        DISPOSITION_FILE: dispPath,
-        FIX_REPORT_FILE: fixPath,
-        PADDED: padded,
-        // The frontmatter total block 2 derives and hands to the script, so the two parsers can
-        // be reconciled. Passed through here so a test can drive the shortfall path.
-        REVIEW_TOTAL: reviewTotal === undefined ? '' : String(reviewTotal),
-      },
-    });
-    assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the shipped script must run to completion');
-    assert.strictEqual(res.exitCode, 0, 'the shipped script must exit 0: ' + res.stderr);
+    const res = runDisposition(dir, padded);
+    assert.strictEqual(res.exitCode, 0, 'the verb must exit 0: ' + res.stderr);
     const ledger = fs.existsSync(dispPath) ? fs.readFileSync(dispPath, 'utf8') : null;
-    return { ledger, stdout: res.stdout, wroteNothing: /disposition unchanged/.test(res.stdout) };
+    return { ledger, stdout: res.record, wroteNothing: /disposition unchanged/.test(res.record) };
   } finally {
     cleanup(dir);
   }
@@ -1383,21 +1366,9 @@ describe('#3829 — code_review_gate severity surfacing', () => {
   });
 
 
-  test('docs-parity: the gate states the counts rather than the countless message alone', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('Code review: ${REVIEW_TOTAL} findings — ${REVIEW_CRITICAL} critical, ${REVIEW_WARNING} warning, ${REVIEW_INFO} info.'),
-      'code_review_gate must display the per-severity breakdown it parsed'
-    );
-  });
-
-  test('docs-parity: every frontmatter scalar read carries a first-match guard', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('grep -m1 "^status:"'),
-      'the status: read must keep its single-match guard (DEFECT.FRONTMATTER-SCALAR-BROAD-GREP)'
-    );
-  });
+  // #7879: the pins on the message text and on the first-match `grep` of the step file have their home in the
+  // rows that compare the whole printed report ("a zero-finding review reports a real breakdown" and the rows
+  // against renderGateMessage) and in the body-line rows above and below.
 });
 
 describe('#3829 — code_review_gate per-finding disposition record', () => {
@@ -1492,15 +1463,7 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
       const reviewPath = path.join(dir, '02-REVIEW.md');
       const reviewText = ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n');
       fs.writeFileSync(reviewPath, reviewText);
-      const res = runNode(['-e', shippedDispositionScript()], {
-        env: {
-          ...process.env,
-          REVIEW_FILE: reviewPath,
-          DISPOSITION_FILE: path.join(dir, '02-REVIEW-DISPOSITION.md'),
-          FIX_REPORT_FILE: path.join(dir, '02-REVIEW-FIX.md'),
-          PADDED: '02',
-        },
-      });
+      const res = runDisposition(dir, '02');
       assert.strictEqual(res.exitCode, 0, res.stderr);
       assert.ok(fs.existsSync(path.join(dir, '02-REVIEW-DISPOSITION.md')),
         'code_review_gate must write the disposition record to a REVIEW-DISPOSITION sibling');
@@ -1539,13 +1502,9 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
     );
   });
 
-  test('docs-parity: the disposition write is non-blocking', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('Code review disposition record skipped (non-blocking).'),
-      'the disposition write must never block execution flow'
-    );
-  });
+  // #7879: "the disposition write is non-blocking" is now the exit code of the verb, held by
+  // tests/execute-run-gates.process.test.cjs ("the disposition verb leaves a ledger it cannot use") and by the
+  // non-regular-file rows below.
 });
 
 // ---------------------------------------------------------------------------
@@ -1577,18 +1536,6 @@ describe('#3829 review round — frontmatter scoping, section anchoring, ledger 
       status: 'issues_found', critical: '1', warning: '0', info: '2', total: '3',
     });
     for (const v of Object.values(parsed)) assert.ok(!/\r/.test(v), 'no value may carry a CR');
-  });
-
-  test('docs-parity: the gate stops at the closing delimiter and strips CR before parsing', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes(`awk 'NR==1{if($0!="---") exit; next} /^---$/{closed=1; exit}`),
-      'the gate must extract only the FIRST frontmatter block, not a re-opening sed range'
-    );
-    assert.ok(
-      src.includes(`tr -d '\\r' < "$REVIEW_FILE"`),
-      'the gate must strip CR so a CRLF review cannot inject one into the message'
-    );
   });
 
   test('a section heading that merely STARTS with "Fixed Issues" does not classify findings', () => {
@@ -2024,7 +1971,7 @@ describe('#3861 round 2 — a finding the heading parser cannot match is SURFACE
       '  critical: 0', '  warning: 0', '  info: 0', '  total: 0', '---', '', 'No issues.'].join('\n');
     const out = runShippedDisposition({ reviewText: clean, reviewTotal: 0 });
     assert.strictEqual(out.ledger, null, 'no findings declared and none parsed — nothing to record');
-    assert.strictEqual(out.stdout.trim(), '', 'and nothing to say');
+    assert.strictEqual(out.stdout.trim(), 'Code review disposition skipped (status: clean)', 'and only the skip to say');
   });
 
   test('a clean review with an unparseable fix report still writes nothing — the later exit must keep firing', () => {
@@ -2215,12 +2162,12 @@ describe('#3829 review round 3 — hostile frontmatter and hand-edited ledgers',
     assert.deepStrictEqual(parsed, { status: '', critical: '', warning: '', info: '', total: '' });
   });
 
-  test('docs-parity: the frontmatter scan emits only when the closing delimiter was seen', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('END{if (closed) printf "%s", buf}'),
-      'an unterminated frontmatter block must yield nothing'
-    );
+  test('the verb reads no value from an unterminated frontmatter block', () => {
+    const out = runShippedGateCounts({
+      reviewText: ['---', 'phase: 01', 'status: issues_found', '', '# body', '', 'total: 777', 'critical: 66'].join('\n'),
+    });
+    assert.match(out.stdout, /^Code review status unparsed: /m);
+    assert.doesNotMatch(out.stdout, /777|66/);
   });
 
 
@@ -2304,23 +2251,8 @@ describe('#3829 review round 3 — stale fix reports, fenced examples, hostile R
   // A\|\|B, a third run to converge, breaking the advertised second-run fixed point), and an escaped
   // backslash before a pipe (A\\|B) hid the pipe behind the wrong parity and left it bare in the
   // rendered table. The generator then emitted at most one bare pipe, so no property reached either; it does now.
-  // Round-3 adversarial pass. The script printed its verdict and then called process.exit(0) on the
-  // 'unchanged' branch only. Node documents process.stdout writes to pipes as ASYNCHRONOUS on
-  // POSIX, and an explicit exit can pre-empt a pending write, so on those lanes the caller can see
-  // exit 0 with no verdict line -- a hardening, not a reproduced defect: the reviewer's empty-stdout
-  // observation turned out to be its own sandbox (a bare console.log child printed nothing there
-  // either), which is stated so nobody re-reads this as evidence the drop was seen. The script now
-  // runs inside main() and leaves by return, so the loop drains stdout before exit.
-  // Shape-pinned deliberately: the property IS the absence of the call, and a behavioural test would
-  // have to race a pipe to fail. Comments are stripped first so a mention is not a match, and the
-  // match covers the dotted, bracketed and whitespace-split spellings; a call built by any other
-  // indirection is outside this pin and is what code review is for.
-  test('the shipped script never calls process.exit -- it returns, so its verdict line is never lost', () => {
-    const code = shippedDispositionScript().replace(/^\s*\/\/.*$/gm, '');
-    assert.doesNotMatch(code, /process\s*(?:\.\s*exit\b|\[\s*['"]exit['"]\s*\])/,
-      'leave main() by return; an explicit exit can drop the verdict line on a piped stdout');
-  });
-
+  // #7879: the round-3 pin "the script never calls process.exit" held the shape of the embedded script. Its property,
+  // a verdict line that is never lost, is what the `disposition unchanged` assertions read on every second run.
   test('adjacent bare pipes and a backslash-then-pipe are escaped in ONE write, then converge', () => {
     const review = ['---', 'status: issues_found', '---', '', '### CR-01: a'].join('\n');
     const prior = '| CR-01 | critical | deferred | A||B and C\\\\|D |';
@@ -2572,17 +2504,7 @@ describe('#3861 round 2 — the shell-sharing guard, EXECUTED', () => {
         fs.writeFileSync(path.join(dir, padded + '-REVIEW.md'),
           ['---', 'phase: ' + padded, 'status: issues_found', '---', '',
             '### CR-01: a finding'].join('\n'));
-        const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-        assert.ok(fence && fence.includes('DISPOSITION_FILE'), 'the disposition block must be fence 2');
-        // Scrub the DERIVED names from the inherited environment, so the claim "given only the
-        // declared inputs" is true rather than merely intended. `...process.env` is still needed
-        // for PATH/HOME, and an adversarial pass was right to call out the earlier wording.
-        const env = { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: phaseNumber, RUNTIME_DIR: ROOT };
-        for (const k of ['PADDED', 'REVIEW_FILE', 'DISPOSITION_FILE', 'FIX_REPORT_FILE']) delete env[k];
-        const res = runHook('-c', ['set -euo pipefail\n' + fence + '\n'], {
-          interpreter: 'bash', env,
-        });
-        assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the block must run to completion');
+        const res = runDisposition(dir, phaseNumber);
         assert.strictEqual(res.exitCode, 0, 'advisory: it must not abort' + drawn + ': ' + res.stderr);
         assert.ok(fs.existsSync(path.join(dir, padded + '-REVIEW-DISPOSITION.md')),
           'the ledger must land at the DERIVED path — a lost derivation writes elsewhere or nowhere' + drawn);
@@ -2639,30 +2561,10 @@ function runShippedGateCounts({ reviewText, padded = '01', writeReview = true, m
     if (plantDir) fs.mkdirSync(reviewPath);
     else if (writeReview) fs.writeFileSync(reviewPath, reviewText);
     if (mode !== undefined) fs.chmodSync(reviewPath, mode);
-    const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[0];
-    assert.ok(fence && fence.includes('REVIEW_COUNTS_OK'), 'the counts block must still be the first fence');
-    // `set -euo pipefail` is the point, not decoration: the step is advisory, so a
-    // non-matching grep or an unreadable review must not take the block down.
-    const script = 'set -euo pipefail\n' + fence + '\n';
-    const res = runHook('-c', [script], {
-      interpreter: 'bash',
-      // `Number(padded)` is deliberate for the integer case (strips the leading zero the way a
-      // caller's parsed phase_number does) but must not mangle a DOTTED phase: Number('03.1') is
-      // 3.1, which is what we want, while a non-numeric padded value would become NaN.
-      // `phaseNumber` overrides the derivation so a test can drive a value `padded` cannot
-      // express -- an unusable one. Otherwise PHASE_NUMBER is derived from `padded` as a caller's
-      // parsed phase_number would be.
-      env: {
-        ...process.env,
-        PHASE_DIR: dir,
-        PHASE_NUMBER: phaseNumber === undefined ? String(Number(padded)) : phaseNumber,
-        // `extraEnv` exists for ONE property: the reads pin LC_ALL=C, and a test that cannot set
-        // the ambient locale cannot prove the pin is doing anything.
-        ...extraEnv,
-      },
-    });
-    assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the counts block must run to completion');
-    return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+    // `Number(padded)` strips the leading zero the way a caller's parsed phase_number does; `phaseNumber` drives a
+    // value that `padded` cannot express. `extraEnv` sets the ambient locale.
+    const res = runDisposition(dir, phaseNumber === undefined ? String(Number(padded)) : phaseNumber, { env: extraEnv });
+    return { exitCode: res.exitCode, stdout: res.report, stderr: res.stderr };
   } finally {
     cleanup(dir);
   }
@@ -2723,15 +2625,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n'));
     return dir;
   };
-  const runAt = (dir) => runNode(['-e', shippedDispositionScript()], {
-    env: {
-      ...process.env,
-      REVIEW_FILE: path.join(dir, '03-REVIEW.md'),
-      DISPOSITION_FILE: path.join(dir, '03-REVIEW-DISPOSITION.md'),
-      FIX_REPORT_FILE: path.join(dir, '03-REVIEW-FIX.md'),
-      PADDED: '03',
-    },
-  });
+  const runAt = (dir) => runDisposition(dir, '03');
 
   // Skipped on win32 per the repo's existing convention for symlink-planting tests:
   // tests/settings-jsonc.test.cjs:389 skips the same class, and
@@ -3377,11 +3271,10 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
   });
 
   test('block 2 names the same distinction: unparsed for a read file, none for an absent one', { skip: !HAS_BASH }, () => {
-    const script = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-    const runBlock2 = (dir, padded) => runHook('-c', ['set -euo pipefail\n' + script + '\n'], {
-      interpreter: 'bash',
-      env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: String(Number(padded)) },
-    });
+    const runBlock2 = (at, padded) => {
+      const res = runDisposition(at, String(Number(padded)));
+      return { exitCode: res.exitCode, stdout: res.record };
+    };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-unparsed-'));
     try {
       // No REVIEW.md, no ledger, no fix report -> skipped (status: none)
@@ -3416,11 +3309,8 @@ describe('#3861 round 12 — block 2 does not compute a shortfall from a self-co
   const review = (fm) => ['---', 'phase: 01', 'status: issues_found', ...fm, '---', ...headings].join('\n');
 
   const runBlock2 = (dir) => {
-    const script = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-    return runHook('-c', ['set -euo pipefail\n' + script + '\n'], {
-      interpreter: 'bash',
-      env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
-    });
+    const res = runDisposition(dir, '1');
+    return { exitCode: res.exitCode, stderr: res.stderr, stdout: res.record };
   };
   const drive = (fm, status) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-r12-'));
@@ -3938,16 +3828,8 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       if (withLedger) fs.writeFileSync(path.join(dir, '01-REVIEW-DISPOSITION.md'), '| CR-01 | critical | deferred | x |\n');
       if (withFix) fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.md'), '## Fixed Issues\n\n### CR-01: a thing\n');
       if (withIterFix) fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.iter2.md'), '## Fixed Issues\n\n### CR-01: a thing\n');
-      const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-      const cut = fence.indexOf('# Built before the command');
-      assert.ok(cut > 0, 'the disposition block must still open with its guard, then the reconcile command');
-      const script = 'set -euo pipefail\n' + fence.slice(0, cut) + '\nprintf "PROCEEDED\\n"\n';
-      const res = runHook('-c', [script], {
-        interpreter: 'bash',
-        env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
-      });
-      assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the guard must run to completion');
-      return { proceeded: /PROCEEDED/.test(res.stdout), stdout: res.stdout, exitCode: res.exitCode };
+      const res = runDisposition(dir, '1');
+      return { proceeded: !/disposition skipped \(status:/.test(res.record), stdout: res.record, exitCode: res.exitCode };
     } finally {
       cleanup(dir);
     }
@@ -4505,15 +4387,7 @@ describe('#3861 round 1 — an absent review still reconciles', () => {
       const dispPath = path.join(dir, '01-REVIEW-DISPOSITION.md');
       fs.writeFileSync(dispPath, ['| CR-01 | critical | deferred | waiting on ADR-9 |',
         '| WR-09 | warning | open | - |'].join('\n'));
-      const res = runNode(['-e', shippedDispositionScript()], {
-        env: {
-          ...process.env,
-          REVIEW_FILE: path.join(dir, '01-REVIEW.md'),   // deliberately absent
-          DISPOSITION_FILE: dispPath,
-          FIX_REPORT_FILE: path.join(dir, '01-REVIEW-FIX.md'),
-          PADDED: '01',
-        },
-      });
+      const res = runDisposition(dir, '01'); // 01-REVIEW.md is deliberately absent
       assert.strictEqual(res.outcome, OUTCOME.EXITED);
       assert.strictEqual(res.exitCode, 0, 'an absent review is not an error: ' + res.stderr);
       const rows = ledgerRows(fs.readFileSync(dispPath, 'utf8'));
@@ -5578,9 +5452,7 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
       const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
       fs.writeFileSync(path.join(dir, '01-REVIEW.md'), SAME);
       fs.symlinkSync(target, ledger);
-      const res = runNode(['-e', shippedDispositionScript()], {
-        env: { ...process.env, REVIEW_FILE: path.join(dir, '01-REVIEW.md'), DISPOSITION_FILE: ledger, FIX_REPORT_FILE: path.join(dir, '01-REVIEW-FIX.md'), PADDED: '01', REVIEW_TOTAL: '' },
-      });
+      const res = runDisposition(dir, '01');
       assert.strictEqual(res.exitCode, 0, res.stderr);
       assert.match(res.stdout, /is not a regular file/);
       assert.strictEqual(fs.existsSync(target), false);

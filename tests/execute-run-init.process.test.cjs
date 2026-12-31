@@ -109,6 +109,22 @@ describe('#7879: the other grammars and verbs without the new options', () => {
   });
 });
 
+// The step, not a verb, decides that no next wave is offered: it reads which plans of the index have no SUMMARY.
+describe('#7879: what the report after a wave decides on', () => {
+  test('the plan index marks the plans of a later wave as open, and none after the last wave', (t) => {
+    const p = project(t, { plans: [] });
+    for (const [plan, wave] of [['01-01', 1], ['01-02', 2]]) {
+      fs.writeFileSync(path.join(p.phaseDir, `${plan}-PLAN.md`), `---\nwave: ${wave}\n---\n# Plan\n`);
+    }
+    const open = () => ok(p.dir, ['query', 'phase-plan-index', '01']).plans
+      .filter((plan) => plan.has_summary !== true).map((plan) => [plan.id, plan.wave]);
+    fs.writeFileSync(path.join(p.phaseDir, '01-01-SUMMARY.md'), '# Summary\n');
+    assert.deepEqual(open(), [['01-02', 2]]);
+    fs.writeFileSync(path.join(p.phaseDir, '01-02-SUMMARY.md'), '# Summary\n');
+    assert.deepEqual(open(), []);
+  });
+});
+
 describe('#7879: the end of a run', () => {
   test('a run that ends is gone; a run that stopped is kept', (t) => {
     const p = project(t, { plans: [] });

@@ -8,9 +8,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { parseArguments } = require('../gsd-core/bin/lib/run-context.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { parseArguments, GRAMMARS } = require('../gsd-core/bin/lib/run-context.cjs');
 const { cli, ok, project, start, record, recordFile } = require('./helpers/execute-run.cjs');
+
+/** A value of every value flag of the exported grammars. A new value flag needs a line here. */
+const SAMPLES = {
+  '--wave': fc.integer({ min: 1, max: 99 }).map(String),
+  '--jobs': fc.integer({ min: 1, max: 9 }).map(String),
+  '--file': fc.constantFrom('tasks.md', 'a b.md'),
+  '--resume': fc.constantFrom('260101-abc'),
+  '--force-mvp-gate': fc.stringMatching(/^[a-z][a-z .,:-]{0,30}[a-z]$/).map((v) => v.replace(/ {2,}/g, ' ')),
+};
+
+/** An argument text of one grammar: its positionals, then a choice of its flags that do not conflict. */
+function textOf(grammar) {
+  const words = grammar.positionals.map((p) => (p.type === 'phase'
+    ? fc.constant('1')
+    : fc.stringMatching(/^[a-z]{1,8}( [a-z]{1,8}){0,3}$/)));
+  const flags = Object.entries(grammar.flags).map(([name, flag]) => {
+    if (flag.type === 'boolean') return fc.constantFrom('', name);
+    assert.ok(SAMPLES[name], `add a sample value for ${name}`);
+    return fc.option(SAMPLES[name].map((v) => (v.includes(' ') ? `${name} "${v}"` : `${name} ${v}`)), { nil: '' });
+  });
+  return fc.tuple(...words, ...flags).map((parts) => parts.filter(Boolean).join(' '));
+}
 
 const parse = (text) => parseArguments('execute-phase', text);
 const values = (text) => {
@@ -91,25 +112,52 @@ describe('#7879: the continue command', () => {
     assert.ok(again.notices.some((n) => n.includes(run)), JSON.stringify(again.notices));
   });
 
-  test('property: the command of any run parses back to the same kept values', () => {
-    const wave = fc.option(fc.integer({ min: 1, max: 99 }).map(String), { nil: null });
-    const reason = fc.option(fc.stringMatching(/^[a-z][a-z .,:-]{0,30}[a-z]$/), { nil: null });
-    const flags = fc.uniqueArray(fc.constantFrom('--gaps-only', '--interactive', '--tdd', '--cross-ai'), { maxLength: 4 });
-    const p = project({ after: () => {} });
-    try {
-      fc.assert(fc.property(wave, reason, flags, (w, r, f) => {
-        const text = ['01', ...f, ...(w === null ? [] : ['--wave', w]), ...(r === null ? [] : [`--force-mvp-gate "${r.replace(/ {2,}/g, ' ')}"`])].join(' ');
-        const started = start(p.dir, text);
-        const again = reparse(resume(p, started.run));
-        assert.equal(again.ok, true, again.message);
-        for (const [key, value] of Object.entries(started.values)) {
-          if (value === false || value === null || key === 'auto' || key === 'no_transition') continue;
-          assert.equal(again.value.values[key], value, `${text}: ${key}`);
+  test('a reason with a line break is kept by the record and left out of the command', (t) => {
+    const p = project(t);
+    const reason = 'first line\nsecond line';
+    const run = start(p.dir, `01 --force-mvp-gate "${reason}"`).run;
+    assert.equal(record(p.planning, run).values.force_mvp_gate, reason);
+    const command = resume(p, run);
+    assert.doesNotMatch(command, /--force-mvp-gate|\n/);
+    assert.ok(command.includes(`--run ${run}`), command);
+  });
+
+  test('property: for every grammar, the command of any run parses back to the same kept values', (t) => {
+    assert.ok(GRAMMARS, 'run-context exports GRAMMARS');
+    const p = project(t, { phase: '01' });
+    for (const [workflow, grammar] of Object.entries(GRAMMARS)) {
+      let checked = 0;
+      fc.assert(fc.property(textOf(grammar), (text) => {
+        // A combination that the grammar refuses (a conflict) is not a run.
+        fc.pre(parseArguments(workflow, text).ok);
+        const started = start(p.dir, text, workflow);
+        const command = resume(p, started.run);
+        const again = parseArguments(workflow, command.slice(command.indexOf(' ') + 1));
+        assert.equal(again.ok, true, `${workflow}: ${command}: ${again.message}`);
+        const kept = [
+          ...grammar.positionals.map((x) => x.key),
+          ...Object.values(grammar.flags).filter((f) => f.onResume !== 'drop').map((f) => f.key),
+        ];
+        for (const key of kept) {
+          const value = started.values[key];
+          if (value === undefined || value === null || value === false) continue;
+          assert.equal(again.value.values[key], value, `${workflow}: ${text}: ${key}`);
         }
         ok(p.dir, ['run', 'end', '--run', started.run]);
-      }), { numRuns: 8 });
-    } finally {
-      cleanup(p.dir);
+        checked += 1;
+      }), { numRuns: 4 });
+      assert.ok(checked > 0, `${workflow} was checked`);
+    }
+  });
+
+  test('every flag of every grammar says what a resume does with it, and a flag it changes is documented', () => {
+    assert.ok(GRAMMARS, 'run-context exports GRAMMARS');
+    const reference = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'references', 'run-context.md'), 'utf-8');
+    for (const [workflow, grammar] of Object.entries(GRAMMARS)) {
+      for (const [name, flag] of Object.entries(grammar.flags)) {
+        assert.ok(['keep', 'drop', 'restate'].includes(flag.onResume), `${workflow} ${name}: onResume`);
+        if (flag.onResume !== 'keep') assert.ok(reference.includes(name), `run-context.md must name ${workflow} ${name}`);
+      }
     }
   });
 });

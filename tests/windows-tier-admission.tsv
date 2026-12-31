@@ -126,6 +126,7 @@ tests/execute-phase-wave.test.cjs	baseline (#6551)
 tests/execute-phase-worktree-guard.test.cjs	baseline (#6551)
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/execute-run-blocks.process.test.cjs	#7879: starts the built CLI, git and a shell, and makes links or folders that need a real OS lane
+tests/execute-run-disposition.process.test.cjs	#7879: runs the old shell and the built CLI over the same folders and compares ledger bytes
 tests/execute-run-gates.process.test.cjs	#7879: starts the built CLI, git and a shell, and makes links or folders that need a real OS lane
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory (the case skips itself when symlink creation fails), path behavior only a real Windows lane proves

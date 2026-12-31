@@ -62,6 +62,23 @@ describe('#7879: completion of a dispatched plan', () => {
     assert.deepEqual(facts(false, true), ['open', false, true]);
   });
 
+  test('commits count on the branch of the dispatch only, and only from the last hour', (t) => {
+    const p = dispatched(t);
+    const main = git(p.dir, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+    summary(p.phaseDir, '01-01');
+    const empty = (subject, env) => git(p.dir, ['commit', '-q', '--allow-empty', '-m', subject], env);
+    const hoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    empty('feat(01-01): two hours old', { GIT_AUTHOR_DATE: hoursAgo, GIT_COMMITTER_DATE: hoursAgo });
+    assert.equal(completion(p).commits_found, false);
+    git(p.dir, ['checkout', '-q', '-b', 'elsewhere']);
+    empty('feat(01-01): on another branch');
+    assert.equal(completion(p).commits_found, false);
+    git(p.dir, ['checkout', '-q', main]);
+    empty('feat(01-01): on the branch of the dispatch');
+    git(p.dir, ['checkout', '-q', 'elsewhere']);
+    assert.equal(completion(p).commits_found, true);
+  });
+
   test('a commit scope that cannot be resolved exits 69 and is never complete', (t) => {
     const p = dispatched(t);
     summary(p.phaseDir, '01-01');
@@ -154,14 +171,15 @@ describe('#7879: the dispatch record', () => {
     assert.equal(progress({ ...p, run }).stalled, false);
   });
 
-  test('an unborn HEAD is stored as HEAD, and both probes answer', (t) => {
+  test('an unborn HEAD is stored as HEAD; its commit scope is unavailable, and progress has no commit', (t) => {
     const p = project(t, { git: false });
     git(p.dir, ['init', '-q']);
     const run = start(p.dir, '01').run;
     assert.equal(ok(p.dir, ['run', 'dispatch', '--run', run, '--plan', '01-01']).branch, 'HEAD');
     const done = cli(p.dir, ['check', 'plan-completion', '--run', run, '--plan', '01-01']);
-    assert.ok([0, 69].includes(done.exitCode), done.stderr);
-    assert.ok(['open', 'unavailable'].includes(done.json.state), done.stdout);
+    // The resolver answers an unborn branch with exit 69 (`git-failed:rev-parse`).
+    assert.equal(done.exitCode, 69, done.stderr);
+    assert.equal(done.json.state, 'unavailable', done.stdout);
     assert.equal(progress({ ...p, run }).last_plan_commit, null);
   });
 

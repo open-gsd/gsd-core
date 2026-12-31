@@ -15,7 +15,8 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook: seamRunHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode, runHook: seamRunHook } = require('./helpers/process-seam.cjs');
+const { runDisposition } = require('./helpers/review-disposition.cjs');
 
 // The shipped blocks run as in a shell that made the workflow's GSD_WS assignment with no workstream named.
 const runHook = (hook, args, options = {}) => seamRunHook(hook, args, { ...options, env: { ...(options.env || process.env), GSD_WS: '' } });
@@ -33,7 +34,6 @@ const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\
 
 const REVIEW_FLOW = read('gsd-core', 'workflows', 'code-review.md');
 const FIX_FLOW = read('gsd-core', 'workflows', 'code-review-fix.md');
-const DISPOSITION_STEP = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'code-review-disposition.md');
 
 // The text of one `<step name="...">` block.
 function step(text, name) {
@@ -43,17 +43,6 @@ function step(text, name) {
   assert.ok(close !== -1, `step ${name} must close`);
   return text.slice(open, close);
 }
-
-// The SHIPPED ledger script, undoing exactly the escapes its double-quoted shell string needs (the issue's repro does the same).
-function shippedLedgerScript() {
-  const open = DISPOSITION_STEP.indexOf('node -e "');
-  assert.ok(open !== -1, 'the disposition step must still embed a node -e script');
-  const body = DISPOSITION_STEP.slice(open + 'node -e "'.length);
-  const end = body.indexOf('\n" || echo ');
-  assert.ok(end !== -1, 'the node -e script must still be closed by its || echo fallback');
-  return body.slice(0, end).replace(/\\([\\$`"])/g, '$1');
-}
-const LEDGER_SCRIPT = shippedLedgerScript();
 
 const SEVERITY_HEADING = { critical: 'Critical Issues', warning: 'Warnings', info: 'Info' };
 
@@ -103,20 +92,10 @@ describe('#6699 review pass history', () => {
   const open = (...flags) => queryJson('review.open-findings', '--phase', '07', ...flags);
   const finding = (id, title, sev) => ({ id, title, sev: sev || { CR: 'critical', BL: 'critical', WR: 'warning', IN: 'info' }[id.slice(0, 2)] });
 
-  // Runs the shipped ledger script exactly as code-review-disposition.md does: the console line and the ledger rows come back.
+  // #7879: the shipped writer is the verb `review disposition`: the console lines and the ledger rows come back.
   function runLedger() {
-    const res = runNode(['-e', LEDGER_SCRIPT], {
-      env: {
-        ...process.env,
-        REVIEW_FILE: path.join(phaseDir, '07-REVIEW.md'),
-        DISPOSITION_FILE: path.join(phaseDir, '07-REVIEW-DISPOSITION.md'),
-        FIX_REPORT_FILE: path.join(phaseDir, '07-REVIEW-FIX.md'),
-        PADDED: '07',
-        REVIEW_TOTAL: '',
-      },
-    });
-    assert.equal(res.outcome, OUTCOME.EXITED, 'the shipped ledger script must run to completion');
-    assert.equal(res.exitCode, 0, `the shipped ledger script must exit 0: ${res.stderr}`);
+    const res = runDisposition(phaseDir, '7');
+    assert.equal(res.exitCode, 0, `the verb must exit 0: ${res.stderr}`);
     const ledger = fs.readFileSync(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'), 'utf8');
     const rows = ledger.split(/\r?\n/).filter((l) => /^\| (?:CR|BL|WR|IN)-/.test(l)).map((l) => l.split('|').map((c) => c.trim()).slice(1, 5));
     return { stdout: res.stdout, rows };

@@ -15,6 +15,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
+const { stepRegion } = require('./helpers/workflow-step.cjs');
 const { ok, project, start } = require('./helpers/execute-run.cjs');
 
 const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
@@ -129,6 +130,50 @@ describe('#7879: the shipped blocks call the verbs', () => {
       }
     }
     assert.deepEqual(bad, []);
+  });
+
+  // The verbs of #7888 and a predicate gate need a capability or a worktree runtime; the stub answers for them.
+  const STUB = [
+    'gsd_run() { case "$*" in *dispatch-gate*|*git.work-branch*|*hook-gate*) printf \'{}\\n\' ;; *) node "$TOOLS" "$@" ;; esac; }',
+    'gsd_exec() { gsd_run "$@"; }',
+  ].join('\n');
+
+  test('each block of this part that calls the launcher runs in a new shell with printed values only', { skip: skipUnless('bash', 'node') }, (t) => {
+    const p = project(t);
+    const run = start(p.dir, '01').run;
+    const printed = {
+      run, phase: '01', phase_number: '01', phase_dir: '.planning/phases/01-x', plan_padded: '01',
+      plan_id: '01-01', plan: '01-01', wave: '1', wave_number: '1', N: '1',
+    };
+    const failed = [];
+    let ran = 0;
+    for (const file of OF_THIS_PART) {
+      for (const fence of fences(file)) {
+        if (OTHERS.test(fence.body) || commandsOf(fence).length === 0) continue;
+        const where = `${path.basename(file)}:${fence.lines[0]?.no}`;
+        const filled = fence.body.replace(/(?<!\$)\{([A-Za-z_]+)\}/g, (all, name) => printed[name] ?? all);
+        const unfilled = filled.match(/(?<!\$)\{[A-Za-z_]+\}/g);
+        if (unfilled) { failed.push(`${where}: not a printed value: ${unfilled.join(' ')}`); continue; }
+        const res = runHook('-c', [`${STUB}\n${filled}`], {
+          interpreter: 'bash', cwd: p.dir, env: isolatedEnv({ home: p.dir, override: { TOOLS: TOOLS_PATH } }),
+        });
+        ran += 1;
+        if (res.exitCode !== 0) failed.push(`${where}: exit ${res.exitCode}: ${res.stderr.trim().split('\n').pop()}`);
+      }
+    }
+    assert.deepEqual(failed, []);
+    assert.ok(ran > 0, 'no block ran');
+  });
+});
+
+describe('#7879: the last step of execute-phase', () => {
+  test('with no_transition it runs the post-processing without offer_next_phase and reports PHASE COMPLETE', () => {
+    const last = stepRegion(fs.readFileSync(HOST, 'utf-8'), 'delegate_post_completion_to_transition');
+    const rule = last.split(/\n\s*\n/).find((paragraph) => paragraph.includes('no_transition'));
+    assert.ok(rule, 'the step names the value no_transition');
+    assert.match(rule, /offer_next_phase/);
+    assert.match(rule, /without|skip|leave out|stop before/i);
+    assert.match(rule, /PHASE COMPLETE/);
   });
 });
 

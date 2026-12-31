@@ -64,6 +64,29 @@ describe('#7879: safe resume', () => {
     assert.equal(ask(p).block, false);
   });
 
+  // The gate of today reads the commits that are reachable from the branch of the orchestrator.
+  test('a linked worktree without commits, and one with unmerged commits and no SUMMARY, pass', (t) => {
+    const p = started(t);
+    const holder = createTempDir('gsd-7879-wt-');
+    t.after(() => cleanup(holder));
+    const tree = path.join(holder, 'agent');
+    git(p.dir, ['worktree', 'add', '-q', '-b', 'worktree-agent-1', tree]);
+    assert.equal(ask(p).block, false);
+    commit(tree, 'feat(01-01): half done');
+    assert.equal(ask(p).block, false);
+    git(p.dir, ['merge', '-q', '--no-ff', '-m', 'chore: merge', 'worktree-agent-1']);
+    assert.equal(ask(p).block, true, 'merged commits without a SUMMARY block');
+  });
+
+  test('commits before the last milestone tag do not count; an unpadded scope does', (t) => {
+    const p = started(t);
+    commit(p.dir, 'feat(01-01): of an earlier milestone');
+    git(p.dir, ['tag', '-a', 'v1.0.0', '-m', 'close']);
+    assert.equal(ask(p).block, false);
+    commit(p.dir, 'feat(1-1): unpadded, this milestone');
+    assert.equal(ask(p).block, true);
+  });
+
   test('an answer that cannot be read blocks', (t) => {
     const p = started(t, { git: false });
     const answer = ask(p);
@@ -97,6 +120,27 @@ describe('#7879: blocking anti-patterns and phase todos', () => {
     assert.deepEqual(fs.readdirSync(pending), ['other.md']);
     assert.deepEqual(fs.readdirSync(path.join(p.planning, 'todos', 'completed')).sort(), ['mine.md', 'padded.md']);
   });
+
+  // #2576: both sides of the comparison are normalized; a blank or unreadable value matches no phase.
+  for (const [phase, matches, others] of [
+    ['05', ['5', '05', '"5"', '"05"'], ['50', '', 'abc']],
+    ['04.1', ['4.1', '04.1'], ['4', '41']],
+    ['03A', ['3A', '03A'], ['3', '3B']],
+    ['00', ['0', '00'], ['', '10']],
+    ['12', ['12', '012'], ['2', '1']],
+  ]) {
+    test(`phase ${phase} closes resolves_phase ${matches.join(', ')} and no other`, (t) => {
+      const p = started(t);
+      const pending = path.join(p.planning, 'todos', 'pending');
+      for (const [kind, values] of [['yes', matches], ['no', others]]) {
+        values.forEach((value, i) => write(path.join(pending, `${kind}-${i}.md`), `---\nresolves_phase: ${value}\n---\nx\n`));
+      }
+      commit(p.dir, 'chore: todos');
+      const answer = ok(p.dir, ['todos', 'close-phase', '--phase', phase]);
+      assert.deepEqual([...answer.closed].sort(), matches.map((_, i) => `yes-${i}.md`));
+      assert.deepEqual(fs.readdirSync(pending).sort(), others.map((_, i) => `no-${i}.md`));
+    });
+  }
 });
 
 describe('#7879: the orchestrator root', () => {
@@ -266,7 +310,10 @@ describe('#7879: a predicate hook gate', () => {
 
 describe('#7879: a predicate of the registry', () => {
   /** A global overlay capability with one predicate gate at execute:pre. The predicate is not passed by the caller. */
-  function overlay(t) {
+  function overlay(t, {
+    onError = 'halt',
+    predicate = { kind: 'artifact-frontmatter-equals', artifact: 'BEADS.md', field: 'blocking_open', equals: 0 },
+  } = {}) {
     const home = createTempDir('gsd-7879-home-');
     t.after(() => cleanup(home));
     write(path.join(home, '.gsd', 'capabilities', 'beads', 'capability.json'), JSON.stringify({
@@ -274,11 +321,23 @@ describe('#7879: a predicate of the registry', () => {
       engines: { gsd: '>=1.7.0' }, requires: [], runtimeCompat: { supported: ['claude'], unsupported: [] },
       skills: [], agents: [], config: {}, steps: [], contributions: [],
       gates: [{
-        point: 'execute:pre', blocking: true, onError: 'halt',
-        check: { predicate: { kind: 'artifact-frontmatter-equals', artifact: 'BEADS.md', field: 'blocking_open', equals: 0 } },
+        point: 'execute:pre', blocking: true, onError,
+        check: { predicate },
       }],
     }));
     return home;
+  }
+
+  // The validator does not read into a predicate; one without `equals` throws when it is evaluated.
+  for (const [onError, block] of [['halt', true], ['skip', false]]) {
+    test(`a predicate that cannot be evaluated, with onError ${onError}: block is ${block}`, (t) => {
+      const p = started(t);
+      const home = overlay(t, { onError, predicate: { kind: 'artifact-frontmatter-equals', artifact: 'BEADS.md', field: 'blocking_open' } });
+      const answer = ok(p.dir, ['check', 'hook-gate', '--point', 'execute:pre', '--cap', 'beads', '--run', p.run],
+        { env: { GSD_HOME: home } });
+      assert.equal(answer.block, block, JSON.stringify(answer));
+      assert.match(answer.message, /equals/);
+    });
   }
 
   for (const [open, block] of [[0, false], [1, true]]) {

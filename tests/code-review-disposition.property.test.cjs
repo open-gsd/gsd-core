@@ -41,8 +41,8 @@
  * Every arbitrary here is built at module scope, not in a `describe` body —
  * the fast-check v4 trap that cancels a whole block.
  *
- * numRuns is lowered from the shared 200 because each case spawns the shipped
- * script twice through the process seam; the seed stays pinned, so failures
+ * numRuns is lowered from the shared 200 because each case spawns the
+ * verb twice through the process seam; the seed stays pinned, so failures
  * still reproduce. Deviating silently would be the worse trade.
  */
 
@@ -52,7 +52,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runDisposition } = require('./helpers/review-disposition.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { computeOpenFindings } = require('../gsd-core/bin/lib/review-history.cjs');
 
@@ -82,39 +82,12 @@ const BLOCK = fc.option(fc.constantFrom(
 ), { nil: null });
 const PLACED = fc.tuple(BLOCK, BLOCK, BLOCK, BLOCK, BLOCK);
 
-const ROOT = path.join(__dirname, '..');
-const DISPOSITION_STEP_PATH = path.join(
-  ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'code-review-disposition.md'
-);
-
 const RUNS = { numRuns: 40 };
 
-// The SHIPPED node script, undoing exactly the two escapes its surrounding
-// double-quoted shell string requires. Deliberately not a model of it.
-function shippedDispositionScript() {
-  const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8').replace(/\r\n/g, '\n');
-  const open = src.indexOf('node -e "');
-  assert.ok(open !== -1, 'the disposition step must still embed a node -e script');
-  const body = src.slice(open + 'node -e "'.length);
-  const end = body.indexOf('\n" || echo ');
-  assert.ok(end !== -1, 'the node -e script must still be closed by its || echo fallback');
-  return body.slice(0, end).replace(/\\([\\$`"])/g, '$1');
-}
-
-const SCRIPT = shippedDispositionScript();
-
+// #7879: the shipped writer is the verb `review disposition`. Deliberately not a model of it.
 function runOnce(dir, padded) {
-  const res = runNode(['-e', SCRIPT], {
-    env: {
-      ...process.env,
-      REVIEW_FILE: path.join(dir, padded + '-REVIEW.md'),
-      DISPOSITION_FILE: path.join(dir, padded + '-REVIEW-DISPOSITION.md'),
-      FIX_REPORT_FILE: path.join(dir, padded + '-REVIEW-FIX.md'),
-      PADDED: padded,
-    },
-  });
-  assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the shipped script must run to completion');
-  assert.strictEqual(res.exitCode, 0, 'the shipped script must exit 0: ' + res.stderr);
+  const res = runDisposition(dir, padded);
+  assert.strictEqual(res.exitCode, 0, 'the verb must exit 0: ' + res.stderr);
   const p = path.join(dir, padded + '-REVIEW-DISPOSITION.md');
   return {
     ledger: fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null,
