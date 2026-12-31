@@ -713,10 +713,10 @@ export function commitAllChanges(
  */
 export const literalPathspec = (name: string): string => `:(literal)${name}`;
 
-/** True for a regular file, or a link to one. */
+/** True for a regular file. False for a link: HEAD holds the link there and not the text that it leads to. */
 function isRegularFile(file: string): boolean {
   try {
-    return fs.statSync(file).isFile();
+    return fs.lstatSync(file).isFile();
   } catch {
     return false;
   }
