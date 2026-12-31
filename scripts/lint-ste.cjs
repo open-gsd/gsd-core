@@ -855,8 +855,8 @@ function walkMarkdown(root, dir, acc, depth = 0) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return acc;
+  } catch (error) {
+    throw new ExitError(2, `lint-ste: cannot read ${dir}: ${error.code || error.message}`);
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -925,6 +925,10 @@ function main() {
     }
   } else if (opts.all) {
     const allFiles = walkMarkdown(opts.root, opts.root, []).sort();
+    // A check of no files would pass.
+    if (allFiles.length === 0) {
+      throw new ExitError(2, `lint-ste: no Markdown file to check in ${opts.root}`);
+    }
     for (const rel of allFiles) {
       filesChecked += 1;
       violations.push(...lintFile(opts.root, rel));
