@@ -2193,6 +2193,27 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(fs.existsSync(path.join(project.planning, 'runs')), false);
   });
 
+  test('complete refuses a sub-repo list that leads outside before it writes, as update does', (t) => {
+    const project = makeProject(t);
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const made = cli(project, ['quick-batch', 'create', '--file', file]).json;
+    writeConfig(project, { planning: { sub_repos: ['../out'] } });
+    const store = () => ['STATE.md', path.join('quick-batches', made.batch_id, 'BATCH.json')]
+      .map((name) => fs.readFileSync(path.join(project.planning, name), 'utf-8'));
+    const before = store();
+    const item = ['--batch', made.batch_id, '--quick-id', made.manifest.items[0].quick_id];
+    const reasonOf = (args) => {
+      const result = cli(project, args);
+      assert.notEqual(result.exitCode, 0, result.output);
+      return JSON.parse(result.stderr.trim().split('\n').pop()).message;
+    };
+    const completed = reasonOf(['quick-batch', 'complete', ...item, '--description', 'd', '--date', '2026-01-01', '--commit', 'abc']);
+    assert.equal(completed, reasonOf(['quick-batch', 'update', '--batch', made.batch_id, '--updates', '[]', '--head-revision', 'x']));
+    assert.match(completed, /sub-repo-escapes-root/);
+    assert.deepEqual(store(), before);
+  });
+
   /** The one `query commit` block of a shipped workflow file, with `fill` put in. */
   function commitBlock(file, fill) {
     const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', ...file), 'utf-8'));
