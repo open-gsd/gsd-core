@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execGit, platformWriteSync, platformReadSync, toNativePath, posixNormalize } from './shell-command-projection.cjs';
+import { execGit, platformEnsureDir, platformWriteSync, platformReadSync, toNativePath, posixNormalize } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
@@ -41,6 +41,7 @@ import phaseIdDisplayMod = require('./phase-id-display.cjs');
 import worktreeSafety = require('./worktree-safety.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import quickResume = require('./quick-resume.cjs');
+import { isWorkBranchName } from './git-base-branch.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888 quick-batch.cjs is an export= CommonJS module
 import quickBatch = require('./quick-batch.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
@@ -1760,11 +1761,13 @@ function cmdInitQuick(
   // #7888: a run keeps the folder of its first call, so a later call gives the same quick id and no second folder.
   const run = options['run'] as InitRunInput | undefined;
   const kept = resumed ? undefined : run?.steps['task_dir_name'];
+  const made = !resumed && !kept && description ? generateSlugInternal(description)?.substring(0, 40) : null;
+  // #7888: a run's task with no slug letters, such as one in Chinese only, still gets a folder.
   const slug = resumed
     ? resumed.slug
     : kept
     ? kept.slice(11)
-    : description ? generateSlugInternal(description)?.substring(0, 40) : null;
+    : made || (run && description ? 'quick' : made);
 
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -1777,13 +1780,17 @@ function cmdInitQuick(
   const quickId = resumed ? resumed.quick_id : kept ? kept.slice(0, 10) : dateStr + '-' + timeEncoded;
   // A legacy `YYYYMMDD-<slug>` task has no quick id; its branch takes the directory's date prefix.
   const branchId = resumed ? resumed.id_prefix : (quickId as string);
-  const branchSlug = slug || 'quick';
   const quickBranchName = config.quick_branch_template
-    ? (config.quick_branch_template as string)
-        .replace('{num}', branchId)
-        .replace('{quick}', branchId)
-        .replace('{slug}', branchSlug)
+    ? quickResume.quickBranchName(config.quick_branch_template as string, branchId, slug || '')
     : null;
+  // #7888: refused here, before a folder or a record holds a name that a later call cannot use.
+  if (quickBranchName !== null && (isUnsafeFolderName(quickBranchName) || !isWorkBranchName(ctx.projectRoot, quickBranchName))) {
+    error(
+      `git.quick_branch_template gives ${JSON.stringify(quickBranchName)}, which is not a usable branch name. `
+      + 'Change git.quick_branch_template.',
+      ERROR_REASON.USAGE,
+    );
+  }
 
   const result: Record<string, unknown> = {
     planner_model: resolveModelInternal(ctx, 'gsd-planner'),
@@ -1844,15 +1851,19 @@ function cmdInitQuick(
   // #7888: what the workflow's shell computed, printed for the call of a run.
   if (run) {
     const taskDir = result['task_dir'] as string | null;
-    if (!resumed && slug && !kept) run.store('task_dir_name', `${quickId as string}-${slug}`);
+    // The record names the folder, so that `@run:task_dir` and `@run:branch_name` have it.
+    const dirName = resumed ? resumed.dir_name : slug ? `${quickId as string}-${slug}` : null;
+    if (dirName !== null && run.steps['task_dir_name'] !== dirName) run.store('task_dir_name', dirName);
+    // The facts can refuse the project, so they come before the folder is made.
     Object.assign(result, runFacts(ctx, taskDir ?? (result['quick_dir'] as string)));
+    if (!resumed && taskDir !== null) platformEnsureDir(taskDir);
     // A resumed task is named by its slug, never by a text from its files.
     if (resumed) result['description'] = resumed.slug;
     result['modes'] = ['discuss', 'research', 'validate'].filter((mode) => sectionManifestOptions[mode] === true);
     // A run that goes on after it made the task folder resumes that task.
     const facts = resumed
       ? resumed.resume
-      : kept && taskDir && fs.existsSync(taskDir)
+      : kept && taskDir
       ? quickResume.taskResumeFacts(ctx, taskDir, kept, quickId as string, slug as string)
       : null;
     if (facts) {
@@ -1889,15 +1900,24 @@ function runFacts(ctx: ProjectContext, dir: string): Record<string, unknown> {
     ['config', '-z', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'],
     { cwd: checkout, timeout: 0 },
   );
+  const submodules = modules.exitCode === 0
+    ? modules.stdout.split('\0').map((entry) => entry.slice(entry.indexOf('\n') + 1).trim()).filter(Boolean)
+    : [];
+  // #7888: the list goes into a shell assignment of the executor's commit guard.
+  const unusable = submodules.find((entry) => isUnsafeFolderName(entry));
+  if (unusable !== undefined) {
+    error(
+      `.gitmodules names the submodule path ${JSON.stringify(unusable)}, which holds a quote, a backtick, "$", a backslash or a control character. Rename the path.`,
+      ERROR_REASON.USAGE,
+    );
+  }
   return {
     state_path: toPosixPath(path.join(planningDir(ctx), 'STATE.md')),
     project_path: toPosixPath(path.join(planningDir(ctx), 'PROJECT.md')),
     quick_dir_rel: toPosixPath(rel.startsWith('..') || path.isAbsolute(rel) ? dir : rel),
     use_worktrees: !planningWorkspace.worktreesOptedOut(ctx),
     runtime: resolveRuntime(ctx.projectRoot),
-    submodule_paths: modules.exitCode === 0
-      ? modules.stdout.split('\0').map((entry) => entry.slice(entry.indexOf('\n') + 1).trim()).filter(Boolean)
-      : [],
+    submodule_paths: submodules,
   };
 }
 
@@ -1929,6 +1949,7 @@ function cmdInitQuickBatch(
   if (ws && !fs.existsSync(planningDir(ctx))) {
     error(`workstream ${formatDiagnosticToken(ws)} does not exist`, ERROR_REASON.INVALID_ARGUMENT);
   }
+  if (options['resume'] === '') error('init quick-batch --resume needs a batch id', ERROR_REASON.USAGE);
   // #7888: a resumed batch is read where it is, with the modes it stores; every path below then names its scope.
   const resumeId = typeof options['resume'] === 'string' && options['resume'] !== '' ? options['resume'] : null;
   const flagModes = quickBatch.QUICK_BATCH_MODES.filter((mode) => options[mode] === true);

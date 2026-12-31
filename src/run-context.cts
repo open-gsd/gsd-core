@@ -28,6 +28,14 @@ import { resolveGsdHome } from './runtime-homes.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: quick-batch.cjs is an export= CommonJS module
+import quickBatch = require('./quick-batch.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: quick-resume.cjs is an export= CommonJS module
+import quickResume = require('./quick-resume.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: config-loader.cjs is an export= CommonJS module
+import configLoader = require('./config-loader.cjs');
+
+const { loadConfig } = configLoader;
 const { ERROR_REASON } = io;
 const { planningDir, planningRoot, planningPaths, withConfigFileLock } = planningWorkspace;
 const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
@@ -67,6 +75,8 @@ interface Grammar {
   refused?: Readonly<Record<string, () => string>>;
   /** `edges`: flags count only before the text and at its end. */
   flagsAt?: 'edges';
+  /** A value flag that cannot stand beside a text in the positionals. */
+  textConflicts?: string;
   /** The flag of the command that leads to this workflow; dropped when it is the first token. */
   entryFlag?: string;
   /** Values that a step of the workflow stores with `run set`, each with the pattern it has, if any. */
@@ -140,10 +150,12 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     },
     flagsAt: 'edges',
     steps: { batch_id: PHASE_RE },
+    // #7888: a list in the text beside --file is a conflict, as two flags are.
+    textConflicts: '--file',
     project: 'required',
     command: 'quick-batch',
   },
-  fast: { positionals: [TASK], flags: {}, steps: { task_text: null }, project: 'optional', command: 'fast' },
+  fast: { positionals: [TASK], flags: {}, steps: { task_text: null, commit_message: null }, project: 'optional', command: 'fast' },
 });
 
 const MAX_TEXT_BYTES = 64 * 1024;
@@ -473,6 +485,11 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
     if (extra.plain.startsWith('--')) return unknownFlag(extra.plain);
     return fail(ERROR_REASON.UNEXPECTED_ARGUMENT, `unexpected argument "${extra.plain}". ${usageOf(workflow, grammar)}`);
   }
+  const beside = grammar.textConflicts;
+  if (beside !== undefined && typeof values[grammar.flags[beside].key] === 'string'
+    && grammar.positionals.some((p) => typeof values[p.key] === 'string')) {
+    return fail(ERROR_REASON.FLAG_CONFLICT, `${beside} cannot stand beside a task list. ${usageOf(workflow, grammar)}`);
+  }
   return good({ values, ws, run });
 }
 
@@ -763,10 +780,39 @@ function resumeLine(ctx: ProjectContext, record: RunRecord): string {
   return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record)].join(' ');
 }
 
-const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string>> = Object.freeze({
+/** The workstream whose planning paths the run uses: that of its batch, which can be in another scope (#7888). */
+function scopeOf(ctx: ProjectContext, record: RunRecord): string | null {
+  const id = record.workflow === 'quick-batch' ? record.steps['batch_id'] ?? record.values['resume'] : null;
+  if (typeof id !== 'string') return record.workstream;
+  const found = quickBatch.findBatchScope(ctx, id);
+  return found.ok ? found.value : record.workstream;
+}
+
+const quickDirOf = (ctx: ProjectContext, record: RunRecord): string =>
+  toPosix(path.join(planningDir(ctx, scopeOf(ctx, record)), 'quick'));
+
+/** The branch of the run's quick task, or null when there is no task folder or no template. */
+function branchNameOf(ctx: ProjectContext, record: RunRecord): string | null {
+  const task = record.workflow === 'quick' ? quickResume.splitTaskDirName(record.steps['task_dir_name'] ?? '') : null;
+  if (task === null) return null;
+  const template: unknown = loadConfig(ctx, { persist: false }).quick_branch_template;
+  return typeof template === 'string' && template !== ''
+    ? quickResume.quickBranchName(template, task.id_prefix, task.slug)
+    : null;
+}
+
+/** `null`: the run has no such value, and `@run:` of it is refused. */
+const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string | null>> = Object.freeze({
   planning_root: (ctx, record) => toPosix(planningDir(ctx, record.workstream)),
   roadmap_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).roadmap),
-  state_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).state),
+  state_path: (ctx, record) => toPosix(planningPaths(ctx, scopeOf(ctx, record)).state),
+  quick_dir: quickDirOf,
+  quick_batches_dir: (ctx, record) => toPosix(path.join(planningDir(ctx, scopeOf(ctx, record)), 'quick-batches')),
+  task_dir: (ctx, record) => {
+    const name = record.workflow === 'quick' ? record.steps['task_dir_name'] : undefined;
+    return name === undefined ? null : `${quickDirOf(ctx, record)}/${name}`;
+  },
+  branch_name: branchNameOf,
   phase_padded: paddedPhase,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
@@ -784,7 +830,10 @@ function valueOf(ctx: ProjectContext, loaded: LoadedRun, key: string): Result<st
     return value === null ? fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} was given no "${key}"`) : good(value);
   }
   if (Object.hasOwn(record.steps, key)) return good(record.steps[key]);
-  if (Object.hasOwn(DERIVED, key)) return good((DERIVED[key])(ctx, record));
+  if (Object.hasOwn(DERIVED, key)) {
+    const value = DERIVED[key](ctx, record);
+    return value === null ? fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} has no value "${key}"`) : good(value);
+  }
   if (key !== 'phase_dir') return fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} has no value "${key}"`);
   const checked = checkedPhaseDir(ctx, record);
   if (!checked.ok) return checked;
@@ -799,6 +848,8 @@ function valueOf(ctx: ProjectContext, loaded: LoadedRun, key: string): Result<st
 function allValues(ctx: ProjectContext, loaded: LoadedRun): Result<{ values: Values; derived: Record<string, string> }> {
   const derived: Record<string, string> = {};
   for (const key of [...Object.keys(DERIVED), 'phase_dir']) {
+    // A value that this run does not have is left out.
+    if (Object.hasOwn(DERIVED, key) && DERIVED[key](ctx, loaded.record) === null) continue;
     const value = valueOf(ctx, loaded, key);
     if (!value.ok) return value;
     derived[key] = String(value.value);
