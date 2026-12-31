@@ -545,20 +545,37 @@ describe('#7888: git.commit-plan commits the artifacts before the dispatch', () 
     assert.equal(out.ok && out.value.committed, true, JSON.stringify(out));
   });
 
-  test('a tracked plan in an ignored folder: unchanged it is in a commit, changed or staged it is left out', (t) => {
-    const project = gateFixture(t);
-    const before = headOf(project);
-    commitPlanFile(project);
-    fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), '.planning/\n');
-    const head = headOf(project);
-    const unchanged = commitPlan(project);
-    assert.deepEqual([unchanged.committed, unchanged.plan_parent, unchanged.plan_in_commit], [false, before, true]);
-    fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
-    notHeld(project);
-    gitIn(project, ['add', '-f', PLAN]);
-    notHeld(project);
-    assert.equal(headOf(project), head);
-  });
+  // A tracked plan is committed although an ignore rule matches it, as in the release for a file pattern.
+  for (const [rule, ignores] of [['folder', '.planning/\n'], ['file pattern', '*-PLAN.md\n']]) {
+    for (const state of ['unchanged', 'changed', 'staged']) {
+      test(`a tracked plan that an ignored ${rule} matches, ${state}: HEAD holds it after the call`, (t) => {
+        const project = gateFixture(t);
+        const first = headOf(project);
+        commitPlanFile(project);
+        fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), ignores);
+        // Staged by the user, and not an artifact of the call.
+        writeFile(project, 'own.txt');
+        gitIn(project, ['add', 'own.txt']);
+        const head = headOf(project);
+        if (state !== 'unchanged') fs.appendFileSync(path.join(project.root, PLAN), 'changed\n');
+        if (state === 'staged') gitIn(project, ['add', '-f', PLAN]);
+        const out = commitPlan(project);
+        const made = state !== 'unchanged';
+        assert.deepEqual([out.committed, out.plan_parent, out.plan_in_commit], [made, made ? head : first, true]);
+        if (made) assert.deepEqual(committed(project), [PLAN]);
+        assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), 'own.txt');
+      });
+    }
+
+    test(`an untracked plan that an ignored ${rule} matches is left out`, (t) => {
+      const project = gateFixture(t);
+      fs.writeFileSync(path.join(project.root, '.git', 'info', 'exclude'), ignores);
+      writeFile(project, PLAN);
+      const head = headOf(project);
+      notHeld(project);
+      assert.equal(headOf(project), head);
+    });
+  }
 
   test('any other failure of git add stays a refusal', (t) => {
     const project = gateFixture(t);
