@@ -295,7 +295,8 @@ describe('#6594 sequential-dispatch check: contract (matrix rows 9-11)', () => {
     const checkAt = step6.findIndex((l) => l.startsWith('**Sequential-dispatch check (#6594):**'));
     assert.ok(checkAt !== -1 && agentAt !== -1 && checkAt < agentAt, 'check precedes Agent()');
     const para = step6.slice(checkAt, agentAt).join('\n');
-    assert.ok(para.includes('ISOLATION=none'));
+    // #7888: the gate is the `isolation` value that `check dispatch-gate` answered; quick keeps no shell value.
+    assert.ok(para.startsWith('**Sequential-dispatch check (#6594):** when `isolation` is `none`,'));
     assert.ok(para.includes('TEXT_MODE'));
     assert.ok(para.includes(MARKER));
     assert.ok(para.includes(SEQUENTIAL_STEP_REF));
