@@ -599,7 +599,14 @@ function commitLedger(cwd: string, ledger: string, padded: string): void {
     [resolveGsdToolsPath(), 'query', 'commit', `docs(${padded}): record code review disposition`, '--files', ledger],
     { cwd },
   );
-  if (committed.exitCode !== 0) process.stderr.write('⚠ The disposition record was not committed; the step goes on without the commit\n');
+  // The verb also ends with 0 when nothing was committed, so its answer is read. `skipped` is the configured choice.
+  let answer: { committed?: unknown; skipped?: unknown; reason?: unknown } = {};
+  if (committed.exitCode === 0) {
+    try { answer = JSON.parse(committed.stdout) as typeof answer; } catch { /* an answer that cannot be read is no commit */ }
+  }
+  if (answer.committed === true || answer.skipped === true) return;
+  const why = typeof answer.reason === 'string' && answer.reason !== '' ? ` (${answer.reason})` : '';
+  process.stderr.write(`⚠ The disposition record was not committed${why}; the step goes on without the commit\n`);
 }
 
 /**
