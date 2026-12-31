@@ -10495,7 +10495,7 @@ function stdinText(segTokens, bodies = [], feeds) {
     if (t.kind === 'op' && !t.namedFd && STDIN_REDIRECT_RE.test(t.text)) last = k;
   }
   let body = null;
-  for (const h of bodies) if (h.fd === '' || h.fd === '0') body = h;
+  for (const h of bodies) if (!h.fd || h.fd === '0') body = h; // one kind of heredoc token has no `fd`
   helperSteps += segTokens.length + bodies.length;
   if (body !== null && (last < 0 || BEFORE_HEREDOC.has(segTokens[last]))) {
     const read = heredocTexts(body);
