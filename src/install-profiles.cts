@@ -29,6 +29,7 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // instead of hand-rolling a new traversal check for capability skill stems.
 import { isPathConfined } from './external-descriptor-trust.cjs';
 import { nameInstalledLaunchers } from './launcher-text.cjs';
+import { stampInstalledContent } from './args-terminator.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1191,7 +1192,9 @@ function stageAgentsForRuntimeWithConverter(
         content = _appendAgentTools(content, grants);
         content = converter(content, isGlobal);
       }
-      installFs().writeFileSync(path.join(stageDir, entry.name), content, 'utf8');
+      // #5637: embedded reference text carries typed-text heredocs, so the agent gets this install's
+      // end word too. The call changes nothing when no install armed one, or on stamped text.
+      installFs().writeFileSync(path.join(stageDir, entry.name), stampInstalledContent(content), 'utf8');
     }
   } catch (err) {
     try { installFs().rmSync(stageDir, { recursive: true, force: true }); } catch { /* best-effort */ }
