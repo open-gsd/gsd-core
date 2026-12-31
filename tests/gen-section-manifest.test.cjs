@@ -712,7 +712,7 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
     ];
     if (flagAtoms.length === 0) continue;
 
-    test(`${workflow}.md forwards [${flagAtoms.join(', ')}] to its gsd_run query init.${workflow} invocation`, () => {
+    test(`${workflow}.md forwards [${flagAtoms.join(', ')}] to its gsd_run query init.${workflow} invocation`, (t) => {
       const workflowMdPath = path.join(ROOT, 'gsd-core', 'workflows', `${workflow}.md`);
       const content = fs.readFileSync(workflowMdPath, 'utf8');
 
@@ -726,6 +726,20 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
       const initLineRe = new RegExp(`^.*gsd_run query init\\.${workflow}\\b.*$`, 'mg');
       const initLineMatches = [...content.matchAll(initLineRe)];
       assert.ok(initLineMatches.length > 0, `${workflow}.md must contain a "gsd_run query init.${workflow}" invocation line`);
+
+      // #7879: a call with `--run {run}` takes the flags from the run record, so the answer itself is asked.
+      if (initLineMatches.some((match) => match[0].includes('--run {run}'))) {
+        const { project, start, ok } = require('./helpers/execute-run.cjs');
+        const { dir } = project(t, { git: false });
+        for (const atomFlag of flagAtoms) {
+          const { run } = start(dir, `01 ${atomFlag}${atomFlag === '--wave' ? ' 2' : ''}`, workflow);
+          const { section_manifest: answer } = ok(dir, ['query', `init.${workflow}`, '@run:phase', '--run', run]);
+          for (const section of sections.filter((s) => s.when === `flag:${atomFlag}`)) {
+            assert.ok(answer.included.includes(section.id), `${atomFlag} must reach init.${workflow}: ${section.id} is excluded`);
+          }
+        }
+        return;
+      }
 
       for (const atomFlag of flagAtoms) {
         const forwardedByAnyInvocation = initLineMatches.some((match) => {

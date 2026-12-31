@@ -56,10 +56,14 @@ describe('execute-phase workflow: wave filtering', () => {
     assert.ok(fs.existsSync(WORKFLOW_PATH), 'workflows/execute-phase.md should exist');
   });
 
-  test('workflow parses WAVE_FILTER from arguments', () => {
+  test('workflow parses WAVE_FILTER from arguments', (t) => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.ok(content.includes('WAVE_FILTER'), 'workflow should reference WAVE_FILTER');
-    assert.ok(content.includes('Optional `--wave N`'), 'workflow should parse --wave N');
+    assert.match(content, /`WAVE_FILTER` is `values\.wave`/, 'workflow should reference WAVE_FILTER');
+    // #7879: `run start` parses the flag.
+    const { project, start } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { git: false });
+    assert.equal(start(dir, '01 --wave 2').values.wave, '2', 'workflow should parse --wave N');
+    assert.equal(start(dir, '01').values.wave, null);
   });
 
   test('workflow enforces lower-wave safety', () => {
@@ -290,14 +294,16 @@ describe('execute-phase workflow: #5843 phase-start STATE write follows plan dis
     assert.ok(callIdx < content.indexOf('<step name="execute_waves">'));
   });
 
-  test('#5843 row 6: the call keeps its --phase, --name and --plans arguments', () => {
-    assert.ok(
-      workflow().includes(
-        // #5861: the verb carries the workstream token so the phase-start write lands in the scoped STATE.md
-        'state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"'
-      ),
-      'the begin-phase arguments are unchanged by the move'
-    );
+  test('#5843 row 6: the call keeps its --phase, --name and --plans arguments', (t) => {
+    // #7879: the verb takes the phase from the run record (#5861: and the workstream), and finds name and count.
+    assert.match(workflow(), /^gsd_run query state\.begin-phase --phase @run:phase --run \{run\}$/m);
+    const { project, start, ok } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { git: false });
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'),
+      '# State\n\n## Current Position\n\nPhase: 0 of 1\nPlan: 0 of 0\nStatus: Ready\nLast activity: none\n');
+    const { run } = start(dir, '01');
+    const result = ok(dir, ['state', 'begin-phase', '--phase', '@run:phase', '--run', run]);
+    assert.deepEqual([result.phase, result.phase_name, result.plan_count], ['01', 'x', 1]);
   });
 
   test('#5843 row 7: verify-only, blocked and filtered-empty exits all precede the call', () => {
@@ -343,16 +349,15 @@ describe('execute-phase docs: user-facing wave flag', () => {
     );
   });
 
-  test('workflow supports use_worktrees config toggle', () => {
+  test('workflow supports use_worktrees config toggle', (t) => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.ok(
-      content.includes('USE_WORKTREES'),
-      'workflow should reference USE_WORKTREES variable'
-    );
-    assert.ok(
-      content.includes('config-get workflow.use_worktrees'),
-      'workflow should read use_worktrees from config'
-    );
+    assert.match(content, /^USE_WORKTREES='\{use_worktrees\}'$/m, 'workflow should reference USE_WORKTREES variable');
+    // #7879: the value comes with the init answer.
+    const { project, start, ok } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { git: false, config: { workflow: { use_worktrees: false } } });
+    const { run } = start(dir, '01');
+    assert.equal(ok(dir, ['query', 'init.execute-phase', '@run:phase', '--run', run]).use_worktrees, false,
+      'workflow should read use_worktrees from config');
     assert.ok(
       content.includes('Sequential mode'),
       'workflow should document sequential mode when worktrees disabled'
