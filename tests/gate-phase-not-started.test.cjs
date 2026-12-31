@@ -379,6 +379,13 @@ describe('check phase-not-started (#7877)', () => {
     ['v1.0 MVP — Phases 1 through 4', ['1', '4'], ['5']],
     ['v1.1 Next (starts after Phase 4)', [], ['4']],
     ['v1.1 Next — continues after Phase 4', [], ['4']],
+    ['v1.1 Next — Phases 2 and Phase 5', ['2', '5'], ['3']],
+    ['v1.1 Next — Phases 2-3 and later', ['2', '3'], ['4']],
+    ['v1.1 Next — Phases 2-3, Phase 1 rework', ['2', '3'], ['1']],
+    ['v1.1 Next — Phases 5, 5.1', ['5', '5.1'], ['4', '5.2']],
+    ['v1.1 Next — Phases 1-4.1', ['1', '2.1', '4.1'], ['4.2', '5']],
+    ['v1.1 Next — Phases 1-4', ['2.1', '4'], ['4.1']],
+    ['v1.1 Next — Phase 1-01', [], ['1']],
   ]) {
     test(`rule: the phase list of \`${line}\``, () => {
       const ids = [...listed, ...unlisted];
@@ -394,9 +401,10 @@ describe('check phase-not-started (#7877)', () => {
   }
 
   test('property: a valid phase list among free text gives exactly its numbers', () => {
-    const number = fc.integer({ min: 1, max: 99 });
+    const number = fc.tuple(fc.integer({ min: 1, max: 99 }), fc.option(fc.integer({ min: 1, max: 12 })))
+      .map(([whole, decimal]) => (decimal === null ? `${whole}` : `${whole}.${decimal}`));
     const item = fc.oneof(
-      number.map((n) => ({ text: `${n}`, range: [n, n] })),
+      number.map((n) => ({ text: n, range: [n, n] })),
       fc.tuple(number, number, fc.constantFrom('-', '–', ' - ', ' — ', ' to ', ' through ')).map(
         ([first, last, joiner]) => ({ text: `${first}${joiner}${last}`, range: [first, last] })),
     );
@@ -405,10 +413,12 @@ describe('check phase-not-started (#7877)', () => {
       number.map((n) => `after Phase ${n}`),
       number.map((n) => `(Phase ${n} rework)`),
     ), { maxLength: 4 }).map((words) => words.join(' '));
-    const items = fc.array(fc.tuple(item, fc.constantFrom(', ', ' and ', ' & ')), { minLength: 1, maxLength: 4 });
+    const separator = fc.tuple(fc.constantFrom(', ', ' and ', ' & '), fc.constantFrom('', 'Phase ', 'Phases '))
+      .map(([mark, word]) => `${mark}${word}`);
+    const items = fc.array(fc.tuple(item, separator), { minLength: 1, maxLength: 4 });
     fc.assert(fc.property(
       free, fc.constantFrom(' — ', ' - ', ' -- ', ' (', ': ', ', '), items,
-      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix'), free,
+      fc.constantFrom('', ' (in progress)', ')', ' - SHIPPED', '; done', '. Done', ', 1 plan', ' and 1 hotfix', ' and later', ', Phase 9 rework'), free,
       (before, opener, list, follower, after) => {
         const text = list.map(([entry, separator], i) => `${i === 0 ? '' : separator}${entry.text}`).join('');
         const line = `v1.0 ${before}${opener}Phases ${text}${follower} ${follower === '' ? '' : after}`.trimEnd();
