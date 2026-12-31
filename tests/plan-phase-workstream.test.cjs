@@ -1088,7 +1088,7 @@ describe('#7474: the files a block hands over are removed after success and kept
         try {
           const env = Object.fromEntries(names.map((name) => [name, path.join(dir, name)]));
           for (const file of Object.values(env)) fs.writeFileSync(file, 'text');
-          const res = sh(`${stub}() { return ${status}; }\n${block(rel, has)}`, dir, env, 'bash');
+          const res = sh(`${stub}() { return ${status}; }\n${block(rel, has)}`, dir, { ...env, GSD_WS: '' }, 'bash');
           assert.equal(res.exitCode, status, `${res.stdout}\n${res.stderr}`);
           assert.deepEqual(names.map((name) => fs.existsSync(env[name])), names.map(() => status !== 0), `status ${status}`);
         } finally {
