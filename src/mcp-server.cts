@@ -293,6 +293,15 @@ function planningStoreState(projectFolder: string, store: string | undefined): P
   }
 }
 
+/** Whether two paths name one folder that is there. */
+function isSameFolder(a: string, b: string): boolean {
+  try {
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * #7948: the configured store when the `.planning` of one of these project folders links to it, so that a setting
  * that no link uses gives a file argument no access.
@@ -361,8 +370,8 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       });
       if (!call.ok) {
         // A store that is not permitted comes first, because its refusal names the setting that corrects the problem.
-        // Only for the folder of the server: the answer tells a client nothing about a folder that the call names.
-        const store = named.folder === null ? storeRefusal(() => root) : null;
+        // Only for the folder of the server: the answer tells a client nothing about another folder that the call names.
+        const store = named.folder === null || isSameFolder(named.folder, root) ? storeRefusal(() => root) : null;
         if (store) return store;
         // With no answer from git, `root` is only the start folder, so a named main checkout reads as outside it. The
         // message then names that cause too.
