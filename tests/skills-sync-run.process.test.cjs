@@ -77,6 +77,7 @@ describe('#7878: skills-sync', () => {
     assert.equal(result.exitCode, 1, result.text);
     assert.ok(result.stderr.includes('source skills root not found: '), result.stderr);
     assert.ok(result.stderr.includes("Is GSD installed globally for the 'claude' runtime?"), result.stderr);
+    assert.ok(result.stderr.includes('npx -y @opengsd/gsd-core@latest --global --claude'), result.stderr);
     assert.ok(!result.stdout.includes('up to date'), result.stdout);
   });
 

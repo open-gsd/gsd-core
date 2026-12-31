@@ -1,0 +1,128 @@
+'use strict';
+
+// #7878: one entry for all review verbs of a run. It checks the phase folder and reads the configuration before a verb
+// reads, writes, commits or removes anything.
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const h = require('./helpers/code-review-run-cli.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { platformSkip } = require('./helpers/bash-probe.cjs');
+const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+
+// These take `--phase` or `--phase-dir` and no run. Each other `review.` verb that is declared is a verb of a run.
+const OF_A_PHASE = ['review.id-seed', 'review.check-ids', 'review.open-findings', 'review.archive-pass'];
+const OF_A_RUN = [
+  ...Object.keys(CLI_SURFACE).filter((name) => name.startsWith('review.') && !OF_A_PHASE.includes(name)),
+  'review-lane.dispatch-step',
+].sort();
+
+const argsOf = (name, run) => (name === 'review-lane.dispatch-step'
+  ? ['review-lane', 'dispatch-step', '--run', run]
+  : ['query', name, '--run', run]);
+
+const REVIEW = '---\nphase: 02-b\nstatus: issues_found\ndepth: standard\nfiles_reviewed_list:\n  - src/a.js\n---\n';
+const REPORT = '---\nphase: 02-b\nstatus: partial\nfindings_in_scope: 1\nfixed: 0\nskipped: 1\niteration: 1\n---\n';
+
+/** A run over a phase that has a review and a fix report, so a verb that went on would have work to do. */
+function fixture(t) {
+  const { root, phase } = h.project(t, { config: { commit_docs: true } });
+  h.write(root, `${phase}/02-REVIEW.md`, REVIEW);
+  h.write(root, `${phase}/02-REVIEW-FIX.md`, REPORT);
+  const { run } = h.start(root, '2 --fix --auto');
+  return { root, phase, run };
+}
+
+/** Every file below `dir` with its text, without the git data. */
+function snapshot(dir, under = '') {
+  return fs.readdirSync(path.join(dir, under), { withFileTypes: true })
+    .filter((entry) => entry.name !== '.git')
+    .flatMap((entry) => {
+      const rel = path.join(under, entry.name);
+      if (entry.isDirectory()) return snapshot(dir, rel);
+      return [[rel, entry.isFile() ? fs.readFileSync(path.join(dir, rel), 'utf-8') : 'link']];
+    })
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** Moves the phases folder out of the project and leaves a link to it. */
+function linkPhases(t, root) {
+  const outside = createTempDir('gsd-7878-outside-');
+  t.after(() => cleanup(outside));
+  const phases = path.join(root, '.planning', 'phases');
+  fs.cpSync(phases, outside, { recursive: true });
+  cleanup(phases);
+  fs.symlinkSync(outside, phases, 'junction');
+  return { outside, phases };
+}
+
+describe('#7878: the entry of the review verbs', () => {
+  test('the table holds the verbs of a run', () => {
+    assert.ok(OF_A_RUN.includes('review.structural-findings') && OF_A_RUN.includes('review.fix-finish'), OF_A_RUN.join());
+  });
+
+  for (const name of OF_A_RUN) {
+    test(`${name} refuses a linked phases folder, names the link and changes nothing outside`, (t) => {
+      const f = fixture(t);
+      const { outside, phases } = linkPhases(t, f.root);
+      const before = snapshot(outside);
+      const head = h.git(f.root, 'rev-parse', 'HEAD');
+      const result = h.cli(f.root, argsOf(name, f.run));
+      assert.notEqual(result.exitCode, 0, result.text);
+      assert.ok(result.stderr.includes('phases is a link. Replace the link with a folder'), result.stderr);
+      assert.ok(fs.lstatSync(phases).isSymbolicLink());
+      assert.deepEqual(snapshot(outside), before);
+      assert.equal(h.git(f.root, 'rev-parse', 'HEAD'), head);
+    });
+
+    test(`${name} ends on a configuration that cannot be read, before anything changes`, (t) => {
+      const f = fixture(t);
+      h.write(f.root, '.planning/config.json', '{ not json');
+      const before = snapshot(f.root);
+      const head = h.git(f.root, 'rev-parse', 'HEAD');
+      const result = h.cli(f.root, argsOf(name, f.run));
+      assert.notEqual(result.exitCode, 0, result.text);
+      assert.match(result.stderr, /config/i);
+      assert.deepEqual(snapshot(f.root), before);
+      assert.equal(h.git(f.root, 'rev-parse', 'HEAD'), head);
+    });
+  }
+
+  test('lane-evidence-clear --run removes the evidence also with a linked phases folder', (t) => {
+    const f = fixture(t);
+    const tmp = createTempDir('gsd-7878-tmp-');
+    t.after(() => cleanup(tmp));
+    const env = { TMPDIR: tmp };
+    const states = () => fs.readdirSync(tmp).filter((name) => name.startsWith('gsd-review-lane-evidence-'));
+    h.ok(f.root, ['lane-evidence-persist', `${f.phase}/02-REVIEW.md`, 'abcdef', 'auto'], { env, input: 'evidence\n' });
+    assert.equal(states().length, 1);
+    const { outside } = linkPhases(t, f.root);
+    const before = snapshot(outside);
+    h.ok(f.root, ['lane-evidence-clear', '--run', f.run], { env });
+    assert.deepEqual(states(), []);
+    assert.deepEqual(snapshot(outside), before);
+  });
+
+  test('a refused link keeps the carried findings for the repeat', { skip: platformSkip('win32', 'a file link needs a privilege') }, (t) => {
+    const f = fixture(t);
+    const step = (...rest) => h.verb(f.root, 'review.fix-loop', f.run, ...rest);
+    assert.equal(step().action, 'review');
+    assert.equal(step('--after', 'review').action, 'fix');
+    const carried = `${f.phase}/02-REVIEW-CARRIED.md`;
+    h.write(f.root, carried, 'WR-01 stays open\n');
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    const link = path.join(f.root, f.phase, '02-REVIEW-FIX.md');
+    fs.symlinkSync(h.write(outside, 'report.md', REPORT), link);
+    const refused = h.cli(f.root, ['query', 'review.fix-loop', '--run', f.run, '--after', 'fix']);
+    assert.notEqual(refused.exitCode, 0, refused.text);
+    assert.ok(h.exists(f.root, carried));
+    fs.unlinkSync(link);
+    const repeat = step();
+    assert.equal(repeat.action, 'fix');
+    assert.ok(repeat.carried_findings_path.endsWith('/02-REVIEW-CARRIED.md'), repeat.carried_findings_path);
+  });
+});
