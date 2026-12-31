@@ -123,7 +123,7 @@ describe('quick workflow: research step', () => {
     assert.ok(plannerStart > researchStart, 'Step 5 should follow Step 4.75');
 
     const researchSection = content.slice(researchStart, plannerStart);
-    const parseStart = content.indexOf('Parse JSON for:');
+    const parseStart = content.indexOf('Parse the JSON for these keys:');
     const parseEnd = content.indexOf('\n\n', parseStart);
     assert.ok(parseStart !== -1, 'init parse-list anchor should exist');
     assert.ok(parseEnd > parseStart, 'init parse list should be non-empty');
