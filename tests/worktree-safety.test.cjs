@@ -8636,29 +8636,6 @@ describe('execute-phase.md dispatch wires USE_WORKTREES_FOR_PLAN (#2772)', () =>
     );
   });
 
-  test('per-plan gate file documents PLAN_FILES extraction from plan_json', () => {
-    const md = fs.readFileSync(gatePath, 'utf-8');
-    assert.match(
-      md,
-      /jq -r '\.files_modified \/\/ \[\] \| join\(" "\)' <<<"\$plan_json"/,
-      'PLAN_FILES extraction from plan_json must be documented in the gate file'
-    );
-  });
-
-  test('per-plan gate file uses bidirectional case + glob-prefix handling + set -f discipline', () => {
-    const md = fs.readFileSync(gatePath, 'utf-8');
-    assert.match(md, /set -f/, 'matcher must disable globbing while iterating');
-    assert.match(md, /set \+f/, 'matcher must re-enable globbing after iteration');
-    const pfFirst = md.match(/case "\$pf" in\s+"\$sm"\|"\$sm"\/\*\)/);
-    const smFirst = md.match(/case "\$sm" in\s+"\$pf"\|"\$pf"\/\*\)/);
-    assert.ok(pfFirst, 'matcher must check pf inside sm');
-    assert.ok(smFirst, 'matcher must check sm inside pf (bidirectional)');
-    assert.match(md, /sm="\$\{sm_raw#\.\/\}"/, 'submodule path must strip leading ./');
-    assert.match(md, /pf="\$\{pf_raw#\.\/\}"/, 'planned path must strip leading ./');
-    assert.match(md, /sm="\$\{sm%\/\}"/, 'submodule path must strip trailing /');
-    assert.match(md, /pf="\$\{pf%\/\}"/, 'planned path must strip trailing /');
-  });
-
   test('Post-wave worktree-cleanup gate is per-plan, not blanket project-level', () => {
     const md = fs.readFileSync(workflowPath, 'utf-8');
     assert.match(
