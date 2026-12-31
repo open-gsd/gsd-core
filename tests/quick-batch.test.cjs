@@ -1701,7 +1701,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(read(), before);
 
     const tasks = path.join(h.project.planning, 'tasks.md');
-    fs.writeFileSync(tasks, '- a task\n');
+    fs.writeFileSync(tasks, '- a task\n- another task\n');
     const made = qb('create', '--file', tasks, '--base-revision', 'HEAD', '--raw');
     assert.ok(made.success, made.error);
     assert.equal(JSON.parse(made.output).manifest.base_revision, h.sibling);
