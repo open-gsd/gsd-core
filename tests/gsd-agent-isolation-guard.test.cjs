@@ -1193,6 +1193,45 @@ describe('#3045 CORE REDESIGN — dispatch-isolation records as an unconditional
     });
   }
 
+  test('dispatch-isolation: a failed write warns on one line when the error text holds control characters (#7876)', (t) => {
+    if (process.platform === 'win32') return t.skip('Windows forbids a line break and an escape character in a file name');
+    const parent = createTempDir('gsd-7876-control-');
+    t.after(() => cleanup(parent));
+    const dir = path.join(parent, 'a\nb\u001bc');
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    // A folder at the record's path: the rename fails, and the file system error holds the path.
+    fs.mkdirSync(path.join(dir, '.gsd', 'dispatch-isolation-sentinel.json'), { recursive: true });
+
+    const result = runGsdToolsCaptured(
+      ['query', 'dispatch-isolation', '--raw'], dir,
+      isolatedEnv({ home: parent, override: { GSD_RUNTIME: 'claude' } }),
+    );
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(result.stderr, /^warning: dispatch-isolation: the decision was not recorded \(\P{Cc}*\\u001b\P{Cc}*\); an older record can stay in force\n$/u);
+  });
+
+  test('dispatch-isolation: a failed keyed write warns, with the same status and stdout (#7876)', (t) => {
+    const healthy = createTempProject('gsd-7876-keyed-healthy-');
+    const dir = createTempProject('gsd-7876-keyed-blocked-');
+    t.after(() => { cleanup(healthy); cleanup(dir); });
+    // A folder at the keyed record's path: only that write fails.
+    fs.mkdirSync(path.join(dir, '.gsd', 'dispatch-isolation', '7.json'), { recursive: true });
+    const call = (cwd) => runGsdToolsCaptured(
+      ['query', 'dispatch-isolation', '--raw', '--phase', '7'], cwd,
+      isolatedEnv({ home: cwd, override: { GSD_RUNTIME: 'claude' } }),
+    );
+
+    const written = call(healthy);
+    assert.equal(written.exitCode, 0, written.stderr);
+    assert.equal(written.stderr, '');
+
+    const failed = call(dir);
+    assert.equal(failed.exitCode, 0, failed.stderr);
+    assert.equal(failed.stdout, written.stdout);
+    assert.equal(failed.stderr, 'warning: dispatch-isolation: the record for this phase or plan was not saved\n');
+    assert.equal(readSentinelRaw(dir).isolation, 'harness-worktree');
+  });
+
   test('a symlinked local ignore file cannot redirect writes (#5086)', (t) => {
     const dir = createTempProject('gsd-5086-linked-ignore-');
     const outside = createTempDir('gsd-5086-ignore-target-');
