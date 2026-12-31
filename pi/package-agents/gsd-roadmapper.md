@@ -550,7 +550,7 @@ Read the two project settings with `config-get`; the config file holds API keys.
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 ```bash
 : "${GSD_WS?}"
-"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }}
+"__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get phase_id_convention --raw --default sequential ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query config-get granularity --raw --default standard ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
