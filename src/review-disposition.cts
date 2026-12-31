@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execTool, platformWriteSync, resolveGsdToolsPath } from './shell-command-projection.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 
 type Severity = 'critical' | 'warning' | 'info';
 type Disposition = 'open' | 'fixed' | 'skipped' | 'deferred';
@@ -72,9 +73,8 @@ function reviewCounts(file: string): ReviewCounts {
     return counts;
   }
   counts.read = true;
-  const lines = text.split('\n');
-  const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
-  const frontmatter = close < 0 ? [] : lines.slice(1, close);
+  const fence = locateFrontmatterFence(text);
+  const frontmatter = fence?.closed ? text.slice(fence.openEnd, fence.bodyEnd).split('\n') : [];
   const findings: string[] = [];
   let inside = false;
   for (const line of frontmatter) {

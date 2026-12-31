@@ -3986,13 +3986,11 @@ function cmdTodoComplete(ctx: ProjectContext, filename: string | undefined, opti
 const phaseNumberToMatch = (value: string): string => value.replace(/"/g, '').replace(/^0*([0-9])/, '$1');
 
 function resolvesPhase(content: string): string {
-  let fences = 0;
-  for (const line of splitLines(content)) {
-    if (line.startsWith('---')) fences += 1;
-    else if (fences === 1 && line.startsWith('resolves_phase:')) return phaseNumberToMatch(line.trim().split(/\s+/)[1] ?? '');
-    if (fences === 2) break;
-  }
-  return '';
+  const fence = locateFrontmatterFence(content);
+  if (!fence) return '';
+  const lines = splitLines(content.slice(fence.openEnd, fence.closed ? fence.bodyEnd : undefined));
+  const line = lines.find((l) => l.startsWith('resolves_phase:'));
+  return line === undefined ? '' : phaseNumberToMatch(line.trim().split(/\s+/)[1] ?? '');
 }
 
 /**
