@@ -43,6 +43,36 @@ describe('#7879: wave state', () => {
     assert.equal(ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', '2']).head_before_merge, null);
   });
 
+  const stored = (p, n) => record(p.planning, p.run).state.waves[String(n)];
+
+  test('an install failure sets the mark and consumes the head; a pass clears both and keeps the count', (t) => {
+    const p = started(t);
+    const wave = (...args) => ok(p.dir, ['run', 'wave', '--run', p.run, '--wave', '1', ...args]);
+    wave('--mark-merge');
+    wave('--failure', 'install');
+    assert.equal(Boolean(stored(p, 1).install_failed), true);
+    assert.equal(wave().head_before_merge, null);
+    wave('--installed');
+    assert.equal(Boolean(stored(p, 1).install_failed), false);
+    assert.equal(wave().failure_count, 1);
+    // One recorded head serves one gate.
+    wave('--mark-merge');
+    wave('--installed');
+    assert.equal(wave().head_before_merge, null);
+    assert.equal(wave().failure_count, 1);
+  });
+
+  test('--installed with --failure is refused and records nothing', (t) => {
+    const p = started(t);
+    const wave = (...args) => cli(p.dir, ['run', 'wave', '--run', p.run, '--wave', '1', ...args]);
+    for (const failure of ['install', 'build', 'test']) {
+      const result = wave('--installed', '--failure', failure);
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.match(result.stderr, /--installed/);
+    }
+    assert.equal(wave().json.failure_count, 0);
+  });
+
   test('two runs in one checkout keep their own counts', (t) => {
     const p = started(t);
     const other = start(p.dir, '01').run;
@@ -378,6 +408,28 @@ describe('#7879: the regression gate', () => {
     const answer = run(p);
     assert.deepEqual([answer.block, answer.exit_code], [true, 124]);
     assert.match(answer.message, /REGRESSION GATE ABORTED/);
+    assert.match(answer.message, /watch\/dev mode/);
+    assert.match(answer.message, /workflow\.test_gate_timeout/);
+  });
+
+  test('the command is normalized to one run before it is run', (t) => {
+    // #1857: the runner token gets `run`; echo keeps the fixture free of a runner.
+    const answer = run(withConfig(t, { test_command: 'echo vitest' }));
+    assert.deepEqual([answer.command, answer.exit_code], ['echo vitest run', 0]);
+  });
+
+  test('a package.json project runs the test script with its own package manager', { skip: process.platform === 'win32' ? 'a shell stub stands in for pnpm' : false }, (t) => {
+    const p = started(t);
+    const manifest = path.join(p.dir, 'package.json');
+    write(manifest, JSON.stringify({ scripts: { test: 'node -e 0' } }));
+    assert.equal(run(p).command, 'npm test');
+    const bin = createTempDir('gsd-7879-bin-');
+    t.after(() => cleanup(bin));
+    write(path.join(bin, 'pnpm'), '#!/bin/sh\nexit 0\n');
+    fs.chmodSync(path.join(bin, 'pnpm'), 0o755);
+    write(manifest, JSON.stringify({ packageManager: 'pnpm@9.0.0' }));
+    const answer = ok(p.dir, ['check', 'regression-gate', '--run', p.run], { env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    assert.deepEqual([answer.command, answer.exit_code], ['pnpm test', 0]);
   });
 });
 

@@ -1284,7 +1284,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           erase(/Probe/g), 'spec-phase-probe-reachability', /\(found 0: \)/],
         // test-gate-watch-mode
         ...[
-          ['regression gate', 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md'],
           ['post-merge gate', 'gsd-core/workflows/execute-phase/steps/post-merge-gate.md'],
           ['audit-fix gate', 'gsd-core/workflows/audit-fix.md'],
         ].flatMap(([label, file]) => [
@@ -1297,6 +1296,15 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           [`--raw gone from the build/test_command config-get of the ${label} (#2350)`, file, swap(' --default "" --raw', ' --default ""'), 'post-merge-gate-watch-mode', /every build\/test_command config-get must pass --raw so an unset key is empty/],
           [`no build/test_command config-get left in the ${label} (#2350)`, file, swap('config-get workflow.', 'config-set workflow.'), 'post-merge-gate-watch-mode', /resolves no build\/test command via config-get/],
         ]),
+        // The regression-run step calls the verb (#7879); these are the words the model still needs.
+        ...[
+          ['the regression-gate call (#1857)', 'gsd_exec check regression-gate --run {run}', /must run the gate through check regression-gate under gsd_exec/],
+          ['REGRESSION GATE ABORTED (#1857)', 'REGRESSION GATE ABORTED', /the regression-run step must name the aborted answer/],
+          ['the HALT on an aborted gate (#1857)', 'HALT', /the regression-run step must halt on an aborted gate/],
+          ['the watch/dev hint (#1857)', 'watch/dev mode', /the regression-run step must name watch\/dev mode/],
+          ['the timeout exit code (#1857)', '124', /the regression-run step must name the timeout exit code/],
+        ].map(([label, token, message]) => [`${label} gone from the regression-run step`,
+          'gsd-core/workflows/execute-phase/steps/regression-gate-run.md', eraseAll(token), 'post-merge-gate-watch-mode', message]),
         ['REGRESSION GATE ABORTED gone from the regression gate (#1857)', 'gsd-core/workflows/execute-phase/steps/regression-gate.md',
           eraseAll('REGRESSION GATE ABORTED'), 'post-merge-gate-watch-mode', /the regression gate must abort \(not continue\) on a watch-mode timeout/],
         ['the discovery-failure HALT gone from the regression gate (#6813)', 'gsd-core/workflows/execute-phase/steps/regression-gate.md',
@@ -1337,10 +1345,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           eraseAll('resolve-package-manager test'), 'post-merge-gate-watch-mode', /post-merge-gate \(test\) must resolve through "resolve-package-manager test"/],
         ['the npm test fallback gone from the post-merge gate (#5346)', 'gsd-core/workflows/execute-phase/steps/post-merge-gate.md',
           swap('"npm test"', '"pnpm test"'), 'post-merge-gate-watch-mode', /post-merge-gate \(test\) must keep the literal "npm test" fallback/],
-        ['the package-manager call gone from the regression-gate run step (#5346)', 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md',
-          eraseAll('resolve-package-manager test'), 'post-merge-gate-watch-mode', /regression-gate-run must resolve through "resolve-package-manager test"/],
-        ['the npm test fallback gone from the regression-gate run step (#5346)', 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md',
-          swap('"npm test"', '"pnpm test"'), 'post-merge-gate-watch-mode', /regression-gate-run must keep the literal "npm test" fallback/],
         ['the package-manager call gone from audit-fix (#5346)', 'gsd-core/workflows/audit-fix.md',
           eraseAll('resolve-package-manager test'), 'post-merge-gate-watch-mode', /audit-fix must resolve through "resolve-package-manager test"/],
         ['the npm test fallback gone from audit-fix (#5346)', 'gsd-core/workflows/audit-fix.md',
@@ -4026,16 +4030,15 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
 
     // test-gate-watch-mode: how the config-get, xcodebuild, skip-arm and sniffed-script scans read a line.
     const POST_MERGE_GATE = 'gsd-core/workflows/execute-phase/steps/post-merge-gate.md';
-    const REGRESSION_GATE_RUN = 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md';
-    passes('tabs and runs of blanks between the config-get tokens still count as the command read', REGRESSION_GATE_RUN,
+    passes('tabs and runs of blanks between the config-get tokens still count as the command read', POST_MERGE_GATE,
       swap('config-get workflow.test_command --default "" --raw', 'config-get\t workflow.test_command \t --default\t"" --raw'), 'post-merge-gate-watch-mode');
-    passes('a config-get of another key is not a build/test command read', REGRESSION_GATE_RUN,
+    passes('a config-get of another key is not a build/test command read', POST_MERGE_GATE,
       append('OTHER=$(gsd_run query config-get workflow.other --default "")'), 'post-merge-gate-watch-mode');
-    passes('a config-get with a non-empty default is not a build/test command read', REGRESSION_GATE_RUN,
+    passes('a config-get with a non-empty default is not a build/test command read', POST_MERGE_GATE,
       append('OTHER=$(gsd_run query config-get workflow.test_command --default "make")'), 'post-merge-gate-watch-mode');
-    findsOne('a second build/test command read without --raw is offending', REGRESSION_GATE_RUN,
+    findsOne('a second build/test command read without --raw is offending', POST_MERGE_GATE,
       append('SECOND=$(gsd_run query config-get workflow.build_command --default "")'), 'post-merge-gate-watch-mode', 'offending: SECOND=$(gsd_run query config-get workflow.build_command --default "")');
-    passes('--raw anywhere on the line is enough', REGRESSION_GATE_RUN,
+    passes('--raw anywhere on the line is enough', POST_MERGE_GATE,
       append('SECOND=$(gsd_run query config-get workflow.build_command --default "" 2>/dev/null --raw)'), 'post-merge-gate-watch-mode');
     findsOne('a fifth xcodebuild construction without -project is offending', POST_MERGE_GATE,
       append("EXTRA=\"xcodebuild build -scheme 'App' -destination 'id=1'\""), 'post-merge-gate-watch-mode', "no -project in: xcodebuild build -scheme 'App' -destination 'id=1'");
@@ -4422,7 +4425,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       findsCount('no phase.tdd-applicable call in the worktree backend is one finding', `${STEPS_DIR}executor-isolation-dispatch.md`, eraseAll('phase.tdd-applicable'), 'tdd-backend-wiring', 1, 'no phase.tdd-applicable call within eight lines');
       findsCount('a missing prune_local_branches block is one finding', 'gsd-core/workflows/cleanup.md', swap('<step name="prune_local_branches">', '<step name="prune_branches">'), 'cleanup-branch-pruning', 1, 'the <prune_local_branches> block is missing');
       findsCount('a missing show_dry_run block is one finding', 'gsd-core/workflows/cleanup.md', swap('<step name="show_dry_run">', '<step name="dry_run">'), 'cleanup-branch-pruning', 1, 'the <show_dry_run> block is missing');
-      findsCount('a gate that never names the normalizer helper is one finding', `${STEPS_DIR}regression-gate-run.md`, eraseAll('normalize-test-command'), 'post-merge-gate-watch-mode', 1, 'must call the shared normalize-test-command helper');
+      findsCount('a gate that never names the normalizer helper is one finding', `${STEPS_DIR}post-merge-gate.md`,eraseAll('normalize-test-command'), 'post-merge-gate-watch-mode', 1, 'must call the shared normalize-test-command helper');
       findsCount('dropping QUICK_PLAN_COMMIT from the executor prompt is one finding', 'gsd-core/workflows/quick.md', within('Execute quick task', 'subagent_type="gsd-executor"', eraseAll('QUICK_PLAN_COMMIT')), 'quick-commit-boundary-context-research', 1, 'it names no QUICK_PLAN_COMMIT');
       findsCount('dropping git show from the executor prompt is one finding', 'gsd-core/workflows/quick.md', within('Execute quick task', 'subagent_type="gsd-executor"', eraseAll('git show')), 'quick-commit-boundary-context-research', 1, 'it has no git show of the plan commit');
       findsCount('a tdd.md line holding TDD_APPLICABLE without the conditional is one finding for the backend', 'gsd-core/workflows/execute-phase.md', swap("${TDD_APPLICABLE ? '- `~/.claude/gsd-core/references/tdd.md`'", "${TDD_APPLICABLE  ? '- `~/.claude/gsd-core/references/tdd.md`'"), 'tdd-backend-wiring', 1, 'the entry is not conditional');
