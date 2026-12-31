@@ -9,6 +9,8 @@ resolution and its fail-closed guard.
 
 In each block, write the run id for `{run}`.
 
+The shared gate file below takes `RUNTIME` from its caller, and `lint-shipped-contract` checks that this file sets it.
+
 ```bash
 RUNTIME=$(gsd_run query config-get runtime --default claude --raw --run {run}) || exit
 ```

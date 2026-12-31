@@ -69,7 +69,7 @@ executor skips them.
 3. Otherwise: check each plan's frontmatter for `cross_ai: true` AND verify config
    `workflow.cross_ai_execution` is `true`. Plans matching both conditions are marked for cross-AI.
 
-Each block can run in a new shell. The last two blocks put their value in a file and print its path, so that no config value is pasted into a command.
+Each block can run in a new shell.
 
 ```bash
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the cross-AI settings were not read" >&2; exit 1; }
@@ -77,23 +77,22 @@ CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --defaul
 printf 'CROSS_AI_ENABLED=%s\n' "$CROSS_AI_ENABLED"
 ```
 
-```bash
-CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw --run {run}) || exit
-command_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-command.XXXXXX") || exit
-printf '%s' "$CROSS_AI_CMD" > "$command_file"
-printf 'CROSS_AI_CMD=%s\ncommand_file=%s\n' "$CROSS_AI_CMD" "$command_file"
-```
-
-```bash
-CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
-timeout_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-timeout.XXXXXX") || exit
-printf '%s' "$CROSS_AI_TIMEOUT" > "$timeout_file"
-printf 'CROSS_AI_TIMEOUT=%s\ntimeout_file=%s\n' "$CROSS_AI_TIMEOUT" "$timeout_file"
-```
-
 **If no plans are marked for cross-AI:** Skip to execute_waves.
 
-**If plans are marked but `cross_ai_command` is empty:** Error — tell user to set
+**If plans are marked:** run the block below. It puts the command and the timeout in files and prints only the two paths, so that no config value is pasted into a command.
+
+```bash
+CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw --run {run}) || exit
+CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
+[ -n "$CROSS_AI_CMD" ] || { echo 'cross_ai_command=empty'; exit 0; }
+command_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-command.XXXXXX") || exit
+timeout_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-timeout.XXXXXX") || { rm -f -- "$command_file"; exit 1; }
+printf '%s' "$CROSS_AI_CMD" > "$command_file"
+printf '%s' "$CROSS_AI_TIMEOUT" > "$timeout_file"
+printf 'command_file=%s\ntimeout_file=%s\n' "$command_file" "$timeout_file"
+```
+
+**If it prints `cross_ai_command=empty`:** Error — tell user to set
 `workflow.cross_ai_command` via `gsd_run query config-set workflow.cross_ai_command "<command>" --run {run}`.
 
 **For each cross-AI plan (sequentially):**
@@ -156,7 +155,7 @@ printf 'CROSS_AI_TIMEOUT=%s\ntimeout_file=%s\n' "$CROSS_AI_TIMEOUT" "$timeout_fi
    ```bash
    rm -f -- "{prompt_file}"
    ```
-   After the last plan, also remove the two files of the config blocks:
+   After the last plan, and on each other exit from this step (also **abort** and an error), also remove the two files of the settings block:
    ```bash
    rm -f -- "{command_file}" "{timeout_file}"
    ```
