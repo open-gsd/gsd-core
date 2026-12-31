@@ -854,6 +854,50 @@ describe('import names the target folder of the phase (#7877)', () => {
     assert.deepEqual([phases(), phases('workstreams', 'alpha')], [[], ['04-four']]);
   });
 
+  /** Adds phase 2 with `title` through phase.add, removes its folder, and returns the name that phase.add gave it. */
+  function addedWithoutFolder(config, title) {
+    fs.writeFileSync(absPlanningPath(root, 'config.json'), JSON.stringify(config));
+    fs.writeFileSync(absPlanningPath(root, 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n\n**Goal:** g\n');
+    const added = runGsdTools(['query', 'phase.add', title], root);
+    assert.ok(added.success, added.error);
+    const made = phases();
+    assert.equal(made.length, 1);
+    cleanup(absPlanningPath(root, 'phases', made[0]));
+    return made[0];
+  }
+
+  for (const config of [{}, { project_code: 'CK' }]) {
+    test(`a title without a slug gets the folder name of phase.add, with ${JSON.stringify(config)}`, () => {
+      const name = addedWithoutFolder(config, '日本語');
+      const expected = posix(absPlanningPath(root, 'phases', name));
+      const init = (verb) => JSON.parse(runGsdTools(['init', verb, '2'], root).output);
+      for (const verb of ['phase-op', 'plan-phase']) {
+        const got = init(verb);
+        assert.deepEqual([got.phase_found, got.phase_dir, got.expected_phase_dir, got.phase_slug], [true, null, expected, null], verb);
+      }
+
+      const imported = runBlocks('2');
+      assert.equal(imported.exitCode, 0, imported.stderr);
+      assert.equal(folderOf(imported), expected);
+      assert.deepEqual(phases(), [name]);
+      for (const verb of ['phase-op', 'plan-phase']) {
+        const got = init(verb);
+        assert.deepEqual([got.phase_dir, got.phase_slug], [expected, null], `${verb} finds the folder again`);
+      }
+
+      cleanup(absPlanningPath(root, 'phases', name));
+      const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core/workflows/plan-phase.md'), 'utf8');
+      const mkdir = workflow.split('**If `phase_dir` is null:**')[1].split('```bash')[1].split('```')[0];
+      const script = path.join(root, 'plan-folder.sh');
+      fs.writeFileSync(script, `expected_phase_dir=$(node "$GSD_TEST_TOOLS" query init.plan-phase 2 --pick expected_phase_dir)\n${mkdir}`);
+      const planned = runHook(script, [], {
+        interpreter: 'bash', cwd: root, env: { ...process.env, GSD_TEST_TOOLS: tools }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      });
+      assert.equal(planned.exitCode, 0, planned.stderr);
+      assert.deepEqual(phases(), [name]);
+    });
+  }
+
   test('a phase that has no folder and no folder name stops, and makes nothing', () => {
     const result = runBlocks('9');
     assert.notEqual(result.exitCode, 0);
