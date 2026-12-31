@@ -157,8 +157,9 @@ describe('installed text runs', { skip: onWindows }, () => {
 
     test('a block that looks for the lib folder finds the one of the install', () => {
         const { configDir, root } = installRuntimeFixture({ runtime: 'codex', scope: 'global' });
-        const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'workflows', 'code-review.md'), 'utf8');
-        const section = /# gsd-resolve-lib begin code-review-flags\.cjs[\s\S]{0,3000}?# gsd-resolve-lib end/.exec(text)[0];
+        // #7878: code-review.md looks for no lib folder any more; review.md still does.
+        const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'workflows', 'review.md'), 'utf8');
+        const section = /# gsd-resolve-lib begin pattern\.cjs[\s\S]{0,3000}?# gsd-resolve-lib end/.exec(text)[0];
         const found = shell(`${section}\nprintf '%s' "$GSD_LIB_DIR"`, root, root);
         assert.strictEqual(fs.realpathSync(found), fs.realpathSync(path.join(configDir, 'gsd-core', 'bin', 'lib')));
     });
@@ -259,13 +260,20 @@ describe('#7876 an installed gate block never reads a failed config read as a se
         const project = createTempDir('gsd-7876-gate-');
         t.after(() => cleanup(project));
         fs.mkdirSync(path.join(project, '.planning'));
+        // #7878: the gate reads its flags from a run, so the run is started first, with a config that can be read.
+        const sh = (script, what) => requireExited(runHook('-c', [script], {
+            interpreter: 'bash', cwd: project, env: isolatedEnv({ home: root }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+        }), what);
+        fs.writeFileSync(path.join(project, '.planning', 'config.json'), '{}');
+        const started = sh(`printf '2\\n' | node '${path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs')}' run start code-review --stdin`, 'run start');
+        assert.strictEqual(started.exitCode, 0, started.stderr);
+        const { run } = JSON.parse(started.stdout);
         fs.writeFileSync(path.join(project, '.planning', 'config.json'), config);
         const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'workflows', 'code-review.md'), 'utf8');
-        const block = shellFences(text).find((f) => f.body.includes('CODE_REVIEW_ENABLED=$(') && f.body.includes('workflow.code_review '));
+        const block = shellFences(text).find((f) => f.body.includes('config-get workflow.code_review '));
         assert.ok(block, 'the installed code-review workflow holds the gate block');
-        return requireExited(runHook('-c', [`GSD_WS=""\n${block.body}\nprintf 'GATE=[%s]\\n' "$CODE_REVIEW_ENABLED"`], {
-            interpreter: 'bash', cwd: project, env: isolatedEnv({ home: root }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-        }), 'gate block');
+        // The block is one call with `|| exit`: the line after it runs only when the config was read.
+        return sh(`${block.body.replace('{run}', run)}\nprintf '\\nAFTER\\n'`, 'gate block');
     }
     const off = JSON.stringify({ workflow: { code_review: false } });
 
@@ -273,14 +281,14 @@ describe('#7876 an installed gate block never reads a failed config read as a se
         test(`${runtime}: code_review false reads as false with status 0`, (t) => {
             const result = gate(t, installRuntimeFixture({ runtime, scope: 'global' }), off);
             assert.strictEqual(result.exitCode, 0, result.stderr);
-            assert.match(result.stdout, /^GATE=\[false\]$/m);
+            assert.strictEqual(result.stdout, 'false\nAFTER\n');
         });
 
         test(`${runtime}: a broken config.json stops the block with status 1 and a visible message`, (t) => {
             const result = gate(t, installRuntimeFixture({ runtime, scope: 'global' }), '{');
             assert.strictEqual(result.exitCode, 1, `${result.stdout}${result.stderr}`);
             assert.match(result.stderr, /Failed to read config\.json/);
-            assert.doesNotMatch(result.stdout, /GATE=/);
+            assert.strictEqual(result.stdout, '');
         });
 
         test(`${runtime}: a removed launcher stops the block, names gsd_run and gives no value`, (t) => {
@@ -290,7 +298,7 @@ describe('#7876 an installed gate block never reads a failed config read as a se
             const result = gate(t, install, off);
             assert.notStrictEqual(result.exitCode, 0, result.stdout);
             assert.match(result.stderr, /gsd_run/);
-            assert.doesNotMatch(result.stdout, /GATE=/);
+            assert.strictEqual(result.stdout, '');
         });
     }
 });

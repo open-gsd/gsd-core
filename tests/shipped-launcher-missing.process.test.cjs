@@ -88,8 +88,9 @@ const BLOCKS = [
   [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
   [workflow('autonomous.md'), 'SKIP_DISCUSS=$(gsd_run'],
   [workflow('autonomous.md'), 'FLATTEN=$(gsd_run'],
-  [workflow('code-review-fix.md'), 'CODE_REVIEW_ENABLED=$(gsd_run'],
-  [workflow('code-review.md'), 'CODE_REVIEW_ENABLED=$(gsd_run'],
+  // #7878: the gate is one call that ends with `|| exit`; the block keeps no value in a shell variable.
+  [workflow('code-review-fix.md'), 'config-get workflow.code_review --default true'],
+  [workflow('code-review.md'), 'config-get workflow.code_review --default true'],
   [workflow('manager.md'), 'FLATTEN=$(gsd_run'],
   [workflow('new-milestone.md'), 'OUTGOING_MILESTONE=$(gsd_run'],
   [workflow('new-milestone.md'), 'COMMIT_DOCS=$(gsd_run'],

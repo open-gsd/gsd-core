@@ -220,6 +220,21 @@ describe('#7878: init.code-review --run gives the values of the reviewer and fix
     assert.ok(rules.includes('WAVE POINT') && !rules.includes('PHASE POINT'), rules);
   });
 
+  // #6925, #4772: the rules are read with the config of the workstream that the run records.
+  test('a run with a workstream reads the contributions of the loop point of that workstream', (t) => {
+    const { root } = h.project(t);
+    const env = homeOf(t);
+    contribute(t, root, env, { id: 'rule-phase', inline: 'PHASE POINT' });
+    contribute(t, root, env, { id: 'rule-wave', inline: 'WAVE POINT', point: 'execute:wave:post' });
+    h.write(root, '.planning/workstreams/foo/config.json', JSON.stringify({ workflow: { code_review_point: 'execute:wave:post' } }));
+    const rulesOf = (args) => {
+      const { run } = h.ok(root, ['run', 'start', 'code-review', '--stdin'], { input: `${args}\n`, env }).json;
+      return h.ok(root, ['query', 'init.code-review', '--run', run], { env }).json.reviewer_contributions;
+    };
+    assert.equal(rulesOf('2'), '<capability_review_rules>\nPHASE POINT\n</capability_review_rules>');
+    assert.equal(rulesOf('2 --ws foo'), '<capability_review_rules>\nWAVE POINT\n</capability_review_rules>');
+  });
+
   test('rules that cannot be rendered are named in a warning and never fail the review', (t) => {
     const { root } = h.project(t);
     const result = initOf(root, noRoster(t));
