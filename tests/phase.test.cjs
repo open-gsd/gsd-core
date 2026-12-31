@@ -22363,7 +22363,6 @@ describe('documented shell blocks do not take a removal leftover for a phase (#7
     ['gsd-core/workflows/import.md', ...loop],
     ['gsd-core/workflows/verify-work.md', ...loop],
     ['gsd-core/workflows/discuss-phase.md', '(shopt -s dotglob||', '(shopt -s dotglob||'],
-    ['gsd-core/workflows/execute-phase/steps/regression-gate.md', 'PRIOR_VERIFICATIONS=$(shopt', 'PRIOR_VERIFICATIONS=$(shopt'],
     ['gsd-core/workflows/progress/steps/forensic-audit.md', 'grep -rl ', 'grep -rl '],
   ];
 
@@ -22379,6 +22378,19 @@ describe('documented shell blocks do not take a removal leftover for a phase (#7
       assert.ok(!result.stdout.includes('.remov'), result.stdout);
     });
   }
+
+  // #7879: the regression gate asks `check prior-verifications`; the same folders, the same result.
+  test('gsd-core/workflows/execute-phase/steps/regression-gate.md lists no file from a leftover', (t) => {
+    const { project, start, ok } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { phase: '02', git: false });
+    for (const folder of ['01-alpha', ...LEFTOVERS]) {
+      fs.mkdirSync(path.join(dir, '.planning', 'phases', folder), { recursive: true });
+      for (const file of FILES) fs.writeFileSync(path.join(dir, '.planning', 'phases', folder, file), 'future phase\n');
+    }
+    const found = JSON.stringify(ok(dir, ['check', 'prior-verifications', '--run', start(dir, '02').run]).verifications);
+    assert.ok(found.includes('01-alpha/'), found);
+    assert.ok(!found.includes('.remov'), found);
+  });
 
   test('gsd-core/workflows/discuss-phase.md still lists a folder that only starts like a leftover', (t) => {
     const { tmpDir, root } = fixture(t);
