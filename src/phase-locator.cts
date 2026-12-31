@@ -33,7 +33,9 @@ import path from 'node:path';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { error, ERROR_REASON, refuseShellUnsafeText } = ioMod;
+const { error, ERROR_REASON, refuseShellUnsafeText, shellUnsafeMessage } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module
+import cliExit = require('./cli-exit.cjs');
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -916,12 +918,29 @@ function notYetCreatedPhase(entry: RoadmapPhaseEntry): NotYetCreatedPhase {
 }
 
 /**
+ * The refusal of a phase folder. It ends a command as each other `ExitError` does, and its `message` is the text
+ * of the refusal, for a caller that catches it and reports why.
+ */
+class PhaseFolderRefusal extends cliExit.ExitError {
+  constructor(code: number, text: string) {
+    super(code);
+    // Set after `super`: `error()` wrote the text already, so the entry point must not write it again.
+    this.message = text;
+  }
+}
+
+/**
  * #7976 (ADR-7874 D3 point 8): refuse a phase folder, or a folder that contains it, whose name cannot go
  * into shell text. Only the names below the planning folder are checked, never the path of the project.
  */
 function refuseUnsafePhaseFolder(ctx: ProjectContext, folderPath: string): void {
   for (const name of path.relative(planningRoot(ctx), folderPath).split(path.sep)) {
-    refuseShellUnsafeText('Folder of a phase', name, 'Rename the folder.');
+    try {
+      refuseShellUnsafeText('Folder of a phase', name, 'Rename the folder.');
+    } catch (cause) {
+      if (!(cause instanceof cliExit.ExitError)) throw cause;
+      throw new PhaseFolderRefusal(cause.code, shellUnsafeMessage('Folder of a phase', name, 'Rename the folder.'));
+    }
   }
 }
 
@@ -1696,6 +1715,7 @@ export = {
   removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
   unfinishedRemovalAdvice,
   createPhaseDirectories,
+  PhaseFolderRefusal,
   refuseUnsafePhaseFolder,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,

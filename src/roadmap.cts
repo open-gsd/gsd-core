@@ -30,7 +30,7 @@ const { milestoneToken } = phaseIdDisplayMod;
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
   phaseDirectoryOptions, findPhaseInternal, listMilestonePhaseDirs, listAllPhaseDirs,
-  resolvePhaseDirectoryLookup, matchPhaseDirsForLookup,
+  resolvePhaseDirectoryLookup, matchPhaseDirsForLookup, PhaseFolderRefusal,
 } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
@@ -1755,7 +1755,15 @@ function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): 
     // and a trailing `## Notes` section does not.
     const next = headings.slice(i + 1).find((h) => h.level <= heading.level);
     const section = visible.slice(heading.offset, next ? next.offset : visible.length);
-    const phaseInfo = findPhaseInternal(ctx, m[1], undefined, directoryContext);
+    let phaseInfo: ReturnType<typeof findPhaseInternal>;
+    try {
+      phaseInfo = findPhaseInternal(ctx, m[1], undefined, directoryContext);
+    } catch (err) {
+      // #7976: a refused folder name is a finding of this phase. The other phases are checked too.
+      if (!(err instanceof PhaseFolderRefusal)) throw err;
+      warnings.push({ code: 'V008', message: `Phase ${formatDiagnosticToken(m[1])}: ${err.message}` });
+      return;
+    }
     if (!phaseInfo) return;
     const prefix = phasePlanPrefix(phaseInfo.directory);
     const listed = new Set(listedPlanRowStems(section, prefix));

@@ -128,7 +128,7 @@ const {
   comparePhaseNum,
   phaseDirectoryName,
   isUnsafeFolderName,
-  projectCodeControlMessage,
+  projectCodeRefusal,
   customPhaseQuery,
   customDirectoryOwner,
   phaseScanTokenSource,
@@ -381,8 +381,12 @@ function getLatestCompletedMilestone(ctx: ProjectContext): { version: string; na
 function refuseUnsafeSetting(key: string, value: unknown, what = 'The setting'): void {
   if (typeof value !== 'string') return;
   const remedy = `Change the setting ${key} in .planning/config.json.`;
-  refuseShellUnsafeText(`${what} ${key}`, value, remedy);
-  if (key === 'project_code' && isUnsafeFolderName(value)) error(projectCodeControlMessage(value, remedy), ERROR_REASON.USAGE);
+  if (key !== 'project_code') {
+    refuseShellUnsafeText(`${what} ${key}`, value, remedy);
+    return;
+  }
+  const refusal = projectCodeRefusal(value, remedy);
+  if (refusal !== null) error(refusal, ERROR_REASON.USAGE);
 }
 
 function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): Record<string, unknown> {

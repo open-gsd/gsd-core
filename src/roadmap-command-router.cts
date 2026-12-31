@@ -280,24 +280,15 @@ function routeRoadmapCommand({ roadmap, args, ctx, raw, error }: RouteRoadmapCom
           warnings.push(...checkW021(roadmapContent));
         }
 
-        const writeWarnings = (): void => {
-          const result = { warnings };
-          process.stdout.write(raw ? JSON.stringify(result) : JSON.stringify(result, null, 2));
-        };
-
         // #6270: a plan row with no PLAN file, or a live PLAN file with no row, in a phase that lists its plans.
         try {
           warnings.push(...roadmap.checkPlanRowsAgainstDisk(ctx, roadmapContent));
-        } catch (err) {
-          // #7976: a refused folder name ends the command, after the warnings that are already collected.
-          if (err instanceof ExitError) {
-            writeWarnings();
-            throw err;
-          }
+        } catch {
           // Best-effort like the scope probe above: a disk read failure must not mask the structural warnings.
         }
 
-        writeWarnings();
+        const result = { warnings };
+        process.stdout.write(raw ? JSON.stringify(result) : JSON.stringify(result, null, 2));
         // #2978: exit non-zero on any warning, per the documented contract
         // ("exits non-zero on any error or warning").
         if (warnings.length > 0) {

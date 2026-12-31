@@ -62,7 +62,7 @@ import { requireProjectContext, type ProjectContext } from './project-context.cj
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7976: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputModule;
-const { isUnsafeFolderName, projectCodeControlMessage } = phaseId;
+const { projectCodeRefusal } = phaseId;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1809,9 +1809,12 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   // #7976: these values go into shell text in workflows.
   const SHELL_TEXT_KEYS = ['git.base_branch', 'git.phase_branch_template', 'git.milestone_branch_template', 'git.quick_branch_template', 'project_code'];
   if (SHELL_TEXT_KEYS.includes(kp) && typeof parsedValue === 'string') {
-    refuseShellUnsafeText(`The setting ${kp}`, parsedValue, 'Use a value without these characters.');
-    if (kp === 'project_code' && isUnsafeFolderName(parsedValue)) {
-      error(projectCodeControlMessage(parsedValue, 'Use a value without these characters.'), ERROR_REASON.USAGE);
+    const remedy = 'Use a value without these characters.';
+    if (kp === 'project_code') {
+      const refusal = projectCodeRefusal(parsedValue, remedy);
+      if (refusal !== null) error(refusal, ERROR_REASON.USAGE);
+    } else {
+      refuseShellUnsafeText(`The setting ${kp}`, parsedValue, remedy);
     }
     if (kp === 'git.base_branch' && parsedValue.trim().startsWith('-')) {
       error(`The setting git.base_branch must not start with "-". Use the name of a branch.`, ERROR_REASON.USAGE);
