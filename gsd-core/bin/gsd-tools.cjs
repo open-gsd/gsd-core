@@ -4360,8 +4360,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routePhasePlanIndex({ args, raw, error, ctx }) {
-    parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
-    phase.cmdPhasePlanIndex(ctx, args[1], raw);
+    const { incomplete } = parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
+    phase.cmdPhasePlanIndex(ctx, args[1], raw, incomplete);
+  }
+
+  function routeTodos({ args, raw, error, ctx }) {
+    if (args[1] !== 'close-phase') error('Unknown todos subcommand. Available: close-phase', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+    const { phase: phaseNumber } = parseNamedArgsOrExit(args, specFor('todos.close-phase'), error);
+    commands.cmdTodosClosePhase(ctx, phaseNumber, raw);
   }
 
   function routeStateSnapshot({ args, raw, error, ctx }) {
@@ -5770,6 +5776,7 @@ const HOST_COMMAND_ROUTERS = {
     'ingest-docs': routeIngestDocs,
     'stats': routeStats,
     'todo': routeTodo,
+    'todos': routeTodos,
     'scaffold': routeScaffold,
     'loop': routeLoop,
     'phase-plan-index': routePhasePlanIndex,
@@ -6136,7 +6143,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, run, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
-  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
+  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, todos, uat,update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
   'Global flags:\n' +
   '  --raw              Emit raw output without post-processing\n' +

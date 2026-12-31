@@ -2795,6 +2795,7 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
+        "incomplete": "boolean",
         "json": "boolean"
       },
       "required": [],
@@ -5365,6 +5366,26 @@
         ]
       ],
       "workstreamScoped": true
+    },
+    {
+      "verb": "todos.close-phase",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value"
+      },
+      "required": [
+        "phase"
+      ],
+      "needs": [
+        [
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
+      "nonEmpty": [
+        "phase"
+      ]
     },
     {
       "verb": "uat.classify-coverage",

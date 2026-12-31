@@ -408,6 +408,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     unknownFlagMessage: 'Unknown flag for todo complete: {flag}',
   },
   'todo.match-phase': { ...RUN, positionals: 3 },
+  'todos.close-phase': { ...RUN, positionals: 2, valueFlags: ['phase'], requiredFlags: ['phase'], nonEmptyFlags: ['phase'] },
   // `--phase` is value; `--name` swallows the words up to the next flag.
   scaffold: { ...RUN, positionals: 2, booleanFlags: ['gitkeep'], valueFlags: ['phase'], multiwordFlags: ['name'] },
   'loop.render-hooks': {
@@ -420,7 +421,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
-  'phase-plan-index': { ...RUN, positionals: 2, booleanFlags: JSON_FLAG },
+  'phase-plan-index': { ...RUN, positionals: 2, booleanFlags: [...JSON_FLAG, 'incomplete'] },
   // #6978: `--milestone` (or `--milestone=`) scopes the lookup to one milestone; a second one is refused. Tokens past
   // the phase were always ignored, so `rest` keeps that (Hyrum's Law); only `--milestone` is read from them.
   'find-phase': {
@@ -1656,7 +1657,7 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'state.milestone-switch', 'state.patch', 'state.planned-phase', 'state.prune', 'state.rebuild',
   'state.record-metric', 'state.record-session', 'state.resolve-blocker', 'state.session-resume',
   'state.signal-resume', 'state.signal-waiting', 'state.sync', 'state.update', 'state.update-progress',
-  'state.validate', 'stats.json', 'teams-status', 'template.fill', 'todo.match-phase', 'uat.complete-session',
+  'state.validate', 'stats.json', 'teams-status', 'template.fill', 'todo.match-phase', 'todos.close-phase', 'uat.complete-session',
   'uat.render-checkpoint', 'validate.agents', 'validate.consistency', 'validate.context', 'validate.health',
   'verification.all-summarized', 'verification.status', 'verify.codebase-drift', 'verify.context-drift',
   'verify.phase-completeness', 'verify.schema-drift', 'write-profile',

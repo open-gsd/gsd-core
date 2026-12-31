@@ -9062,6 +9062,21 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     return;
   }
 
+  // #6258: without --name and --plans the verb finds both, and refuses a phase that neither a directory nor
+  // ROADMAP.md has. Without a ROADMAP.md there is nothing to compare with, and the phase is taken as given (#3573).
+  let named = name;
+  let plans = planCount ?? null;
+  if (name === null && planCount == null) {
+    const directory = phaseLocatorMod.findPhaseInternal(ctx, phase);
+    if (directory !== null) {
+      named = roadmapPhaseName(ctx, phase) ?? directory.phase_slug;
+      plans = directory.plans.length;
+    } else if (fs.existsSync(planningPaths(ctx).roadmap) && lookupRoadmapPhase(ctx, phase).found !== true) {
+      error(`state begin-phase refused: phase ${formatDiagnosticToken(phase)} has no directory and no ROADMAP.md entry. `
+        + 'Nothing was written.', ERROR_REASON.PHASE_NOT_FOUND);
+    }
+  }
+
   const claim: { restore?: () => void } = {};
   const divergedFields: string[] = [];
   // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
@@ -9074,7 +9089,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     ),
     subject: { kind: 'phase', ref: phase },
     pointerMove: 'enter',
-    changes: [{ op: 'begin-phase', phase, name, plans: planCount ?? null, claim }],
+    changes: [{ op: 'begin-phase', phase, name: named, plans, claim }],
   }, { preWriteState, divergedFields, onWriteFailure: () => claim.restore?.() });
 
   // ADR-3408 §8.4 (D4): the transition's own list, reconciled against the bytes on disk.
@@ -9084,7 +9099,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
       updated,
       phase: phaseNumber,
       phase_name: result.data['phase_name'] || null,
-      plan_count: planCount || null,
+      plan_count: plans || null,
       milestone_conflict: result.data['milestone_conflict'],
     },
     raw,

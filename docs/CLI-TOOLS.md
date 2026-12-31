@@ -2193,6 +2193,12 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
 | `check prior-verifications` | `verifications`, the verification reports of every phase but the current one |
 
+`todos close-phase --phase <n>` moves each pending todo with that `resolves_phase` to the completed folder and commits the move, unless `commit_docs` is off. It prints `closed`, the file names.
+
+`phase-plan-index <phase> --incomplete` prints one JSON object on a line for each plan without a SUMMARY, then `END OF INCOMPLETE PLANS`. When the phase cannot be read, the command fails and prints no end mark.
+
+`state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It fails for a phase that has no folder and no entry in `ROADMAP.md`.
+
 `review disposition --phase-dir <dir> --phase-number <n>` prints the code review report of a phase. It also writes the disposition ledger beside the review, and commits it unless `commit_docs` is off. The output is text, and the exit status is always 0. The verb keeps each recorded disposition and each line that a person wrote.
 
 ```bash

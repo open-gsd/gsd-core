@@ -1106,12 +1106,28 @@ function resolvePlanExecutorRuntime(ctx: ProjectContext, phase: string | null, p
   }
 }
 
-function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): void {
+/** The keys of one row of `--incomplete`; a key that the index does not have stays absent. */
+const INCOMPLETE_PLAN_KEYS = ['id', 'wave', 'ready', 'blocked_by', 'unresolved_dependencies', 'gap_closure'];
+
+function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean, incomplete = false): void {
   requireProjectContext(ctx, 'cmdPhasePlanIndex');
   if (!phase) {
     error('phase required for phase-plan-index');
   }
-  output(readPlanIndex(ctx, phase), raw);
+  const index = readPlanIndex(ctx, phase);
+  if (!incomplete) {
+    output(index, raw);
+    return;
+  }
+  // #7879: an inline run reads one line for each plan without a SUMMARY, then the end mark. A failed read prints
+  // no end mark, so it is never taken for a finished phase (#7387).
+  if (typeof index['error'] === 'string') error(index['error'], ERROR_REASON.PHASE_NOT_FOUND);
+  const rows = (index['plans'] as Array<Record<string, unknown>>)
+    .filter((plan) => plan['has_summary'] !== true)
+    .map((plan) => JSON.stringify(Object.fromEntries(
+      INCOMPLETE_PLAN_KEYS.filter((key) => plan[key] !== undefined).map((key) => [key, plan[key]]),
+    )));
+  output(null, true, [...rows, 'END OF INCOMPLETE PLANS'].map((line) => `${line}\n`).join(''));
 }
 
 /** The plan index of one phase as data: what `phase-plan-index` prints, and what the probes of a run read (#7879). */

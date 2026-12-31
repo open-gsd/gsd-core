@@ -8,8 +8,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeEol } from './text-lines.cjs';
-import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
+import { normalizeEol, splitLines } from './text-lines.cjs';
+import { execTool, resolveGsdToolsPath, execGit, GIT_LOCATION_ENV_VARS,platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
@@ -3979,6 +3979,69 @@ function cmdTodoComplete(ctx: ProjectContext, filename: string | undefined, opti
   output({ completed: true, file: filename, date: today }, raw, 'completed');
 }
 
+/**
+ * The `resolves_phase` of a todo, in the form both sides are compared in: the second word of the line of the first
+ * frontmatter block, without double quotes and without leading zeros. '' matches no phase (#2576).
+ */
+const phaseNumberToMatch = (value: string): string => value.replace(/"/g, '').replace(/^0*([0-9])/, '$1');
+
+function resolvesPhase(content: string): string {
+  let fences = 0;
+  for (const line of splitLines(content)) {
+    if (line.startsWith('---')) fences += 1;
+    else if (fences === 1 && line.startsWith('resolves_phase:')) return phaseNumberToMatch(line.trim().split(/\s+/)[1] ?? '');
+    if (fences === 2) break;
+  }
+  return '';
+}
+
+/**
+ * #2433: moves every pending todo whose `resolves_phase` is this phase to the completed folder, and commits the move
+ * through the commit verb, which honours `commit_docs`. A commit that fails does not undo the move.
+ */
+function cmdTodosClosePhase(ctx: ProjectContext, phase: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTodosClosePhase');
+  const todosRoot = todosDir(ctx);
+  const pendingDir = path.join(todosRoot, 'pending'); // allow-handrolled-containment: fixed folder names under the todos root
+  const completedDir = path.join(todosRoot, 'completed'); // allow-handrolled-containment: fixed folder names under the todos root
+  const wanted = phaseNumberToMatch(phase);
+
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(pendingDir).filter((name) => name.endsWith('.md') && !name.startsWith('.')).sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') error(`todos close-phase could not list the pending todos: ${(err as Error).message}`);
+  }
+  const closed = names.filter((name) => {
+    const file = path.join(pendingDir, name); // allow-handrolled-containment: a name that readdir listed
+    try {
+      return wanted !== '' && fs.statSync(file).isFile() && resolvesPhase(fs.readFileSync(file, 'utf-8')) === wanted;
+    } catch {
+      return false;
+    }
+  });
+
+  if (closed.length > 0) {
+    platformEnsureDir(completedDir);
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const name of closed) {
+      const from = path.join(pendingDir, name); // allow-handrolled-containment: a name that readdir listed
+      const to = path.join(completedDir, name); // allow-handrolled-containment: a name that readdir listed
+      retryRenameSync(from, to);
+      added.push(to);
+      removed.push(from);
+    }
+    const committed = execTool(process.execPath, [
+      resolveGsdToolsPath(), 'query', 'commit', `docs(phase-${phase}): close ${closed.length} resolved todo(s)`,
+      '--files', ...added, path.join(planningDir(ctx), 'STATE.md'), // allow-handrolled-containment: a fixed name in the planning folder
+      '--files-removed', ...removed,
+    ], { cwd: ctx.worktreeRoot });
+    if (committed.exitCode !== 0) process.stderr.write('⚠ The closed todos were not committed; the move stays in the working tree\n');
+  }
+  output({ closed }, raw);
+}
+
 function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdScaffold');
   const cwd = ctx.projectRoot;
@@ -4612,6 +4675,7 @@ export = {
   cmdProgressRender,
   cmdTodoComplete,
   cmdTodoMatchPhase,
+  cmdTodosClosePhase,
   cmdScaffold,
   cmdStats,
   cmdCheckCommit,
