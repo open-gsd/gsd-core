@@ -1060,6 +1060,9 @@ function completeQuickItem(
   options: { clock?: Clock } = {},
 ): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> {
   requireProjectContext(ctx, 'completeQuickItem');
+  // #7888: refused before the first write, as `update` refuses it.
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> => {
