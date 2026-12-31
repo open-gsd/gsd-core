@@ -50,7 +50,7 @@ describe('#7878: skills-sync', () => {
       const output = `${result.json?.message ?? ''}\n${result.stderr}`;
       assert.equal(result.exitCode, 1, `${to}: ${output}`);
       for (const words of [`cross-runtime skill sync is not supported (--from ${from} --to ${dest})`,
-        'npx -y @opengsd/gsd-core@latest --global --<runtime>', 'sync only supports identity sync']) {
+        'npx -y @opengsd/gsd-core@latest --global --<runtime>', 'grok has no dedicated installer flag', 'sync only supports identity sync']) {
         assert.ok(output.replaceAll('\\n', '\n').includes(words), `${words}: ${output}`);
       }
     }
