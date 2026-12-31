@@ -493,18 +493,20 @@ git add src/types/user.ts
 
 **3. Commit type:**
 
-| Type       | When                                            |
-| ---------- | ----------------------------------------------- |
-| `feat`     | New feature, endpoint, component                |
-| `fix`      | Bug fix, error correction                       |
-| `test`     | Test-only changes (TDD RED)                     |
-| `refactor` | Code cleanup, no behavior change                |
-| `perf`     | Performance improvement, no behavior change     |
-| `docs`     | Documentation only                              |
-| `style`    | Formatting, whitespace, no logic change         |
-| `chore`    | Config, tooling, dependencies                   |
+| Type | When |
+| --- | --- |
+| `feat` | New feature, endpoint, component |
+| `fix` | Bug fix, error correction |
+| `test` | Test-only changes (TDD RED) |
+| `refactor` | Code cleanup, no behavior change |
+| `perf` | Performance improvement, no behavior change |
+| `docs` | Documentation only |
+| `style` | Formatting, whitespace, no logic change |
+| `chore` | Config, tooling, dependencies |
 
 **4. Commit:**
+
+With a `<commit_unit>` in the prompt, use it for `{phase}-{plan}` in each commit scope.
 
 **If `sub_repos` is configured (non-empty array from init context):** Use `commit-to-subrepo` to route files to their correct sub-repo:
 ```bash

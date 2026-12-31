@@ -349,15 +349,21 @@ function flatNumber(stem: string, forms: readonly string[]): { number: string; p
   return number === undefined ? null : { number, phase: null };
 }
 
-/** The commit unit `<phase>-<number>` of a plan file in the folder `phaseDir`, or null without a plan number. */
+/**
+ * The commit unit `<phase>-<number>` of a plan file in the folder `phaseDir`, or null without a plan number. A unit
+ * goes into shell commands and the phase folder is repository content, so a unit outside `PLAN_ID_RE` is none.
+ */
 function planUnitOf(phaseDir: string, planFile: string): string | null {
   const { custom, padded, forms } = phaseOfFolder(phaseDir);
+  let unit: string | null = null;
   if (planFile.startsWith('plans/')) {
     const number = [...planFile.slice('plans/'.length).replace(/\.md$/i, '').matchAll(NESTED_NUMBER_RE)].pop()?.[1];
-    return number === undefined ? null : `${custom ?? padded}-${number.padStart(2, '0')}`;
+    if (number !== undefined) unit = `${custom ?? padded}-${number.padStart(2, '0')}`;
+  } else {
+    const found = flatNumber(planFile.replace(/(?:-PLAN)?\.md$/i, ''), forms);
+    if (found !== null) unit = `${custom ?? found.phase ?? padded}-${found.number}`;
   }
-  const found = flatNumber(planFile.replace(/(?:-PLAN)?\.md$/i, ''), forms);
-  return found === null ? null : `${custom ?? found.phase ?? padded}-${found.number}`;
+  return unit !== null && PLAN_ID_RE.test(unit) ? unit : null;
 }
 
 /**

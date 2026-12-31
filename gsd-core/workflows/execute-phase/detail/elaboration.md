@@ -131,7 +131,8 @@ printf 'command_file=%s\ntimeout_file=%s\n' "$command_file" "$timeout_file"
    **Success (exit 0 + valid summary):**
    - Read the `{candidate_summary}` file and validate it contains meaningful content
      (not empty, has at least a heading and description — a valid SUMMARY.md structure)
-   - Write it as the plan's SUMMARY.md file
+   - Run `gsd_run run dispatch --plan '{plan_id}' --run {run}`. Write the file at
+     `summary_file` of the answer, relative to the phase folder
    - Update STATE.md plan status to complete
    - Update ROADMAP.md progress
    - Mark plan as handled — skip it in execute_waves

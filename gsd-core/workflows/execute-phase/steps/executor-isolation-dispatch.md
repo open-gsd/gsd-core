@@ -197,7 +197,7 @@ if [ -n "$EXPECTED_BRANCH" ] && [ -n "$DISPATCH_TS" ] && [ -n "$SUMMARY_PATH" ];
     SUMMARY_STATUS=$(jq -r 'if .error == null then (.status | tostring | ascii_downcase) elif .error == "Field not found" then "none" else "unreadable" end' <<<"$SUMMARY_JSON")
     if grep -qE '^##[[:space:]]+Self-Check:[[:space:]]*FAILED' "$SUMMARY_FILE"; then SUMMARY_STATUS="failed"; fi
   fi
-  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw --run {run}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
+  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{unit}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw --run {run}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
   if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMIT_COUNT=$(jq -r '.commits | length' <<<"$COMMITS_SCOPE"); fi
 fi
 VERDICT="preserve"
@@ -217,7 +217,7 @@ Run the loop below once per runnable plan in the wave, **one plan at a time** (`
 
 Set `WAVE_WORKTREE_MANIFEST` and `EXPECTED_BASE` to the values step 3 of `execute-phase.md` captured. The create block takes the plan's declared paths from the plan index by id.
 
-**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path. Replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{summary_file}` (from `run dispatch`), `{phase_name}` with this plan's values. Also replace `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{random}` (new letters and digits on each call), `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`, for the prompt template only). `GSD_WS` is `--ws <name>` or empty. Replace each one wherever a bash block or the prompt template uses it. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step. `$WAVE_WORKTREE_MANIFEST` was initialized above.
+**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path. Replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{summary_file}` and `{unit}` (from `run dispatch`), `{phase_name}` with this plan's values. Also replace `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{run}`, `{random}` (new letters and digits on each call), `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`, for the prompt template only). `GSD_WS` is `--ws <name>` or empty. Replace each one wherever a bash block or the prompt template uses it. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step. `$WAVE_WORKTREE_MANIFEST` was initialized above.
 
 Then, once per wave and before its first worktree, record every plan's declared deletions. An executor can edit a later plan. The create block reads each list back. `{wave_plan_ids}`: each id single-quoted and matching `^(plans/)?[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
@@ -293,6 +293,7 @@ Do NOT update STATE.md or ROADMAP.md — the orchestrator owns those writes afte
 </objective>
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 <summary_file>{summary_file}</summary_file>
+<commit_unit>{unit}</commit_unit>
 
 <execution_context>
 You are the gsd-executor agent running in a git worktree GSD created for you.

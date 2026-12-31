@@ -389,7 +389,7 @@ The verb records the phase and its plan count in STATE.md. A phase that only ROA
 <step name="cross_ai_delegation">
 **Optional step 2.5 — Delegate plans to an external AI runtime.** Activates when `--cross-ai` forces all incomplete plans, `--no-cross-ai` disables it entirely, or (default) a plan's `cross_ai: true` frontmatter agrees with the `workflow.cross_ai_execution` config. **Only `ready` plans are eligible (#4628) — a not-ready plan is never delegated over incomplete predecessors.** If no plan is marked, skip to execute_waves; if marked but `workflow.cross_ai_command` is unset, error and tell the user to set it.
 
-For each marked plan: build a self-contained prompt from its `<objective>`/`<tasks>` and PROJECT.md. Warn on a dirty working tree. Run the command **in `gsd_exec run-with-timeout <cross_ai_timeout> -- <cmd>` (`workflow.cross_ai_timeout`, default 300s), never unbounded**. Pipe the prompt to **stdin, never shell-interpolated, to prevent injection**. On success (exit 0): validate the captured SUMMARY output is non-empty and structurally valid before writing it as the plan's SUMMARY.md, update STATE/ROADMAP, mark handled. On failure (non-zero exit or invalid summary): show the error. Warn about partial edits. Offer **retry** / **skip** (falls back to the normal executor) / **abort** (inline run: then read `execute-phase/steps/inline-run-end.md`). Successfully handled plans are removed from execute_waves' list. Skipped-to-fallback plans remain in it.
+For each marked plan: build a self-contained prompt from its `<objective>`/`<tasks>` and PROJECT.md. Warn on a dirty working tree. Run the command **in `gsd_exec run-with-timeout <cross_ai_timeout> -- <cmd>` (`workflow.cross_ai_timeout`, default 300s), never unbounded**. Pipe the prompt to **stdin, never shell-interpolated, to prevent injection**. On success (exit 0): validate the captured SUMMARY output is non-empty and structurally valid before writing it at the plan's `summary_file`, update STATE/ROADMAP, mark handled. On failure (non-zero exit or invalid summary): show the error. Warn about partial edits. Offer **retry** / **skip** (falls back to the normal executor) / **abort** (inline run: then read `execute-phase/steps/inline-run-end.md`). Successfully handled plans are removed from execute_waves' list. Skipped-to-fallback plans remain in it.
 
 Exact bash and per-branch wording: `gsd-core/workflows/execute-phase/detail/elaboration.md` § 2.
 </step>
@@ -544,7 +544,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
    ```bash
    gsd_run run dispatch --plan {plan_id} --run {run}
    ```
-   The answer has `plan`, `at`, `branch`, `unit`, `summary_file` and `file_part`. `at` is `DISPATCH_TS` and `branch` is `EXPECTED_BRANCH`. The completion and stall checks read them from the record. `summary_file` is the SUMMARY file of the plan, relative to the phase folder: write it for `{summary_file}`.
+   The answer has `plan`, `at`, `branch`, `unit`, `summary_file` and `file_part`. `at` is `DISPATCH_TS` and `branch` is `EXPECTED_BRANCH`. The completion and stall checks read them from the record. `summary_file` is the SUMMARY file of the plan, relative to the phase folder: write it for `{summary_file}`. `unit` is its commit scope: write it for `{unit}`.
 
    **Worktree mode** (`USE_WORKTREES` and `USE_WORKTREES_FOR_PLAN` not `false`):
 
@@ -599,6 +599,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
        </objective>
        <workstream>GSD_WS="{GSD_WS}"</workstream>
        <summary_file>{summary_file}</summary_file>
+       <commit_unit>{unit}</commit_unit>
 
        <worktree_branch_check>
        ORCHESTRATOR build-time embed (NOT a sub-agent runtime step): before this dispatch, read `gsd-core/references/worktree-branch-check.md`, substitute `{EXPECTED_BASE}` with the base SHA captured above ({EXPECTED_BASE}), and replace this note with that fragment's `<worktree_branch_check>` block so the dispatched prompt carries the runnable guard verbatim — do not pass this instruction through in its place.
@@ -972,7 +973,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
 
    For each SUMMARY.md:
    - Verify first 2 files from `key-files.created` exist on disk
-   - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw --run {run}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164). A commit that lives only on another branch does not satisfy the check. Exit `69` means the scope could not be resolved. It fails the spot-check, and never means "no commits yet"
+   - Check `gsd_run check evaluation-scope --plan "{unit}" --commits-only --raw --run {run}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164). A commit that lives only on another branch does not satisfy the check. Exit `69` means the scope could not be resolved. It fails the spot-check, and never means "no commits yet"
    - Check for `## Self-Check: FAILED` marker
 
    If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?"
