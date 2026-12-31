@@ -2261,3 +2261,54 @@ describe('#7888: the direct writes of cli-exit after a first write that is short
     }
   }
 });
+
+// #7888: the retry cap of writeAllSync counts one stall, not the whole answer.
+describe('#7888: writeAllSync and a slow or absent reader', () => {
+  const { writeAllSync } = require(BUILT_CLI_EXIT_PATH);
+  const CAP = 1000;
+  const FD = 987;
+
+  /** Faults the writes to FD: `accept(call)` is a byte count, or null for EAGAIN. No wait takes time. */
+  function slowReader(t, accept) {
+    const real = fs.writeSync.bind(fs);
+    const got = [];
+    const calls = { total: 0 };
+    t.mock.method(Atomics, 'wait', () => 'timed-out');
+    t.mock.method(fs, 'writeSync', (fd, data, offset, length) => {
+      if (fd !== FD) return real(fd, data, offset, length);
+      calls.total += 1;
+      const n = accept(calls.total);
+      if (n === null) throw Object.assign(new Error('injected EAGAIN'), { code: 'EAGAIN' });
+      got.push(Buffer.from(data.subarray(offset, offset + Math.min(n, length))));
+      return Math.min(n, length);
+    });
+    return { calls, text: () => Buffer.concat(got).toString('utf8') };
+  }
+
+  test('a reader that takes one byte after each EAGAIN gets all of an answer longer than the cap', (t) => {
+    const answer = 'x'.repeat(CAP + 200);
+    const reader = slowReader(t, (call) => (call % 2 === 1 ? null : 1));
+    writeAllSync(FD, answer);
+    assert.equal(reader.text(), answer);
+  });
+
+  for (const stall of [CAP - 1, CAP]) {
+    test(`a second stall of ${stall} EAGAIN after progress is waited out`, (t) => {
+      const reader = slowReader(t, (call) => {
+        // A first stall of the same length, one byte, then the second stall.
+        if (call <= stall) return null;
+        if (call === stall + 1) return 1;
+        return call <= 2 * stall + 1 ? null : 100;
+      });
+      writeAllSync(FD, 'answer');
+      assert.equal(reader.text(), 'answer');
+    });
+  }
+
+  test(`a reader that takes nothing gives the error after ${CAP} retries`, (t) => {
+    const reader = slowReader(t, () => null);
+    assert.throws(() => writeAllSync(FD, 'answer'), (err) => err.code === 'EAGAIN');
+    assert.equal(reader.calls.total, CAP + 1);
+    assert.equal(reader.text(), '');
+  });
+});
