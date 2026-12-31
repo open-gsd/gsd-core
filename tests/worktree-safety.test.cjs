@@ -281,6 +281,24 @@ describe('parseWorktreePorcelain', () => {
   });
 });
 
+// #7888: the answer of this call is read by its message, so the call asks git for English.
+describe('the worktree list of a translated git', () => {
+  test('a folder without a repository is read as one', () => {
+    const { listLinkedWorktreePaths } = require(WORKTREE_SAFETY_PATH);
+    const calls = [];
+    const translated = (args, opts = {}) => {
+      calls.push(opts);
+      const stderr = opts.env?.LC_ALL === 'C'
+        ? 'fatal: not a git repository (or any of the parent directories): .git'
+        : 'Schwerwiegend: Kein Git-Repository (oder eines der übergeordneten Verzeichnisse): .git';
+      return { exitCode: 128, stdout: '', stderr, timedOut: false };
+    };
+    const listed = listLinkedWorktreePaths('/repo/main', { execGit: translated });
+    assert.deepEqual(calls.map((opts) => opts.env), [{ LC_ALL: 'C' }]);
+    assert.equal(listed.reason, 'not_a_git_repo');
+  });
+});
+
 // ─── planWorktreePrune ────────────────────────────────────────────────────────
 
 describe('planWorktreePrune', () => {

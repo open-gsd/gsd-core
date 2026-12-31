@@ -842,6 +842,21 @@ describe('#6355: readGitLayout', () => {
     assert.equal(declined.provenance.layout, 'git');
     assert.equal(calls.length, 1);
   });
+
+  // #7888: the answer of this call is read by its message, so the call asks git for English.
+  test('a folder without a repository is read as one although git is translated', (t) => {
+    const calls = [];
+    const translated = (args, opts = {}) => {
+      calls.push(opts);
+      const stderr = opts.env?.LC_ALL === 'C'
+        ? 'fatal: not a git repository (or any of the parent directories): .git'
+        : 'Schwerwiegend: Kein Git-Repository (oder eines der übergeordneten Verzeichnisse): .git';
+      return { exitCode: 128, stdout: '', stderr, signal: null, error: null, timedOut: false };
+    };
+    const ctx = resolveProjectContext(mkTmp(t), { deps: { execGit: translated, readGitLayout: () => null } });
+    assert.deepEqual(calls.map((opts) => opts.env), [{ LC_ALL: 'C' }]);
+    assert.equal(ctx.provenance.reason, 'not_git_repo');
+  });
 });
 
 // ─── #6047 (Phase 5 of #4908, ADR-4908 §6): the seam-owned git probes relocate argv byte-for-byte ───
