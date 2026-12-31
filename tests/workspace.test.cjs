@@ -12,7 +12,9 @@ const path = require('path');
 const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const { detectChildRepos } = require('../gsd-core/bin/lib/init.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -81,20 +83,61 @@ describe('detectChildRepos', () => {
     fs.mkdirSync(path.join(tmpDir, 'empty-git', '.git'), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, 'unreadable'));
     fs.writeFileSync(path.join(tmpDir, 'unreadable', '.git'), 'gitdir: /nonexistent\n');
-    // git passes over a `.git` folder with an invalid HEAD and answers from the parent; the entry is there.
+    // git passes over a `.git` folder with an invalid HEAD and answers from the parent: not listed.
     gitOrThrow(['init', '-q'], { cwd: tmpDir });
     fs.mkdirSync(path.join(tmpDir, 'bad-head', '.git'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, 'bad-head', '.git', 'HEAD'), 'x\n');
-    const listed = [['bad-head', false], ['unreadable', false]];
+    const listed = [['unreadable', false]];
     // A `.git` link to itself cannot be read at all.
     if (process.platform !== 'win32') {
       fs.mkdirSync(path.join(tmpDir, 'looped'));
       fs.symlinkSync('.git', path.join(tmpDir, 'looped', '.git'));
-      listed.splice(1, 0, ['looped', false]);
+      listed.unshift(['looped', false]);
     }
 
     const repos = detectChildRepos(stubProjectContext(tmpDir));
     assert.deepStrictEqual(repos.map(r => [r.name, r.has_uncommitted]).sort(), listed);
+  });
+});
+
+// ─── new-workspace.md section 5: the source repository check ─────────────────
+
+describe('#8113 new-workspace.md: the source check refuses a folder for which git uses a different top level', () => {
+  const folders = require('./helpers/sub-repo-folders.cjs');
+
+  test('the documented block accepts a repository of its own and nothing else', (t) => {
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'new-workspace.md'), 'utf-8');
+    const lines = splitLines(workflow);
+    const fence = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
+      && lines.slice(b.openLineIdx + 1, b.closeLineIdx).some((l) => l.includes('Not a git repo')));
+    assert.ok(fence, 'a bash fence holds the source repository check');
+    const block = lines.slice(fence.openLineIdx + 1, fence.closeLineIdx).join('\n');
+
+    const base = fs.realpathSync.native(createTempDir('gsd-8113-source-'));
+    t.after(() => cleanup(base));
+    const root = folders.makeRepo(path.join(base, 'root'));
+    const at = (name) => path.join(root, name);
+    const worktreeAt = (name, target) => gitOrThrow(['config', 'core.worktree', target], { cwd: folders.makeRepo(at(name)) });
+    folders.makeRepo(at('own'));
+    folders.makePlainFolder(root, 'plain');
+    folders.makeLooseRepositoryFolder(at('loose'));
+    fs.mkdirSync(path.join(folders.makePlainFolder(root, 'bad-head'), '.git'));
+    fs.writeFileSync(path.join(at('bad-head'), '.git', 'HEAD'), 'x\n');
+    fs.mkdirSync(path.join(base, 'elsewhere'));
+    worktreeAt('away', path.join(base, 'elsewhere'));
+    worktreeAt('up', root);
+    fs.mkdirSync(path.join(at('down'), 'inner'), { recursive: true });
+    worktreeAt('down', path.join(at('down'), 'inner'));
+    // Refused before this change too: a `.git` file (#8148).
+    folders.makeLinkedWorktree(at('linked'), path.join(base, 'main'));
+
+    const status = (name) => requireExited(
+      runHook('-c', [block], { interpreter: 'bash', env: { ...process.env, REPO_PATH: at(name) } }),
+    ).exitCode;
+    assert.strictEqual(status('own'), 0);
+    for (const name of ['plain', 'loose', 'bad-head', 'away', 'up', 'down', 'linked']) {
+      assert.strictEqual(status(name), 1, name);
+    }
   });
 });
 

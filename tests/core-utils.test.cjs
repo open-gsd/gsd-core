@@ -43,6 +43,7 @@ const {
   captureFdSync,
 } = require('./helpers.cjs');
 const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { migrateOnDisk } = require('../gsd-core/bin/lib/configuration.cjs');
 const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
 const workstreamNamePolicy = require('../gsd-core/bin/lib/workstream-name-policy.cjs');
 const activeWorkstreamStore = require('../gsd-core/bin/lib/active-workstream-store.cjs');
@@ -170,7 +171,35 @@ describe('detectSubRepos', () => {
     const subDir = path.join(tmpDir, 'myrepo');
     fs.mkdirSync(subDir);
     fs.mkdirSync(path.join(subDir, '.git'));
+    fs.writeFileSync(path.join(subDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['myrepo']);
+  });
+
+  // #8113: the two copies (core-utils, and configuration.cjs, which may not require a sibling) give one answer.
+  test('#8113: both copies list a folder with a .git entry, and one whose entry cannot be read', () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
+    const root = path.join(tmpDir, 'root');
+    const make = (name, ...parts) => {
+      fs.mkdirSync(path.join(root, name, ...parts), { recursive: true });
+      return path.join(root, name);
+    };
+    make('plain');
+    make('empty', '.git');
+    fs.writeFileSync(path.join(make('head', '.git'), '.git', 'HEAD'), 'x\n');
+    fs.writeFileSync(path.join(make('pointer'), '.git'), 'gitdir: /nonexistent\n');
+    fs.writeFileSync(path.join(make('loose'), 'HEAD'), 'ref: refs/heads/main\n');
+    const expected = ['head', 'pointer'];
+    // A `.git` link to itself cannot be read, by root too.
+    if (process.platform !== 'win32') {
+      fs.symlinkSync('.git', path.join(make('looped'), '.git'));
+      expected.splice(1, 0, 'looped');
+    }
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(root)), expected, 'core-utils');
+
+    const configPath = path.join(tmpDir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ multiRepo: true }));
+    migrateOnDisk(resolveProjectContext(root), configPath);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')).planning.sub_repos, expected, 'configuration');
   });
 
   // #4458: a linked git worktree's .git is a FILE (a `gitdir: <path>` pointer),
@@ -208,6 +237,7 @@ describe('detectSubRepos', () => {
       const subDir = path.join(tmpDir, name);
       fs.mkdirSync(subDir);
       fs.mkdirSync(path.join(subDir, '.git'));
+      fs.writeFileSync(path.join(subDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     }
     assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['a-repo', 'm-repo', 'z-repo']);
   });

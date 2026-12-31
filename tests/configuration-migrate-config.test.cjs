@@ -479,10 +479,11 @@ test('mergeDefaults clones defaults without JSON serialization fragility (#321)'
       const dir = track(__project3760(text));
       // A real sub-repo, so detectSubRepos() returns a non-empty list.
       __fs3760.mkdirSync(__path3760.join(dir, 'sub', '.git'), { recursive: true });
+      __fs3760.writeFileSync(__path3760.join(dir, 'sub', '.git', 'HEAD'), 'ref: refs/heads/main\n');
       try {
         let result;
         __emissionsDuring3760(() => { result = __migrate3760(stubProjectContext(dir), require('node:path').join(dir, '.planning', 'config.json')); });
-        __assert3760.strictEqual(result.migrated, false, 'nothing migrated, so nothing written');
+        __assert3760.strictEqual(result.migrated, false,'nothing migrated, so nothing written');
         __assert3760.strictEqual(
           __readConfig3760(dir), text,
           'the file must be byte-identical: planning intact AND multiRepo still present',
@@ -499,6 +500,7 @@ test('mergeDefaults clones defaults without JSON serialization fragility (#321)'
       // Negative space: the block-3 guard must not break the ordinary path.
       const dir = track(__project3760(JSON.stringify({ planning: { commit_docs: true }, multiRepo: true }, null, 2)));
       __fs3760.mkdirSync(__path3760.join(dir, 'sub', '.git'), { recursive: true });
+      __fs3760.writeFileSync(__path3760.join(dir, 'sub', '.git', 'HEAD'), 'ref: refs/heads/main\n');
       try {
         let result;
         __emissionsDuring3760(() => { result = __migrate3760(stubProjectContext(dir), require('node:path').join(dir, '.planning', 'config.json')); });
@@ -515,6 +517,7 @@ test('mergeDefaults clones defaults without JSON serialization fragility (#321)'
     __t3760('multiRepo still migrates normally when planning is absent', () => {
       const dir = track(__project3760(JSON.stringify({ multiRepo: true }, null, 2)));
       __fs3760.mkdirSync(__path3760.join(dir, 'sub', '.git'), { recursive: true });
+      __fs3760.writeFileSync(__path3760.join(dir, 'sub', '.git', 'HEAD'), 'ref: refs/heads/main\n');
       try {
         let result;
         __emissionsDuring3760(() => { result = __migrate3760(stubProjectContext(dir), require('node:path').join(dir, '.planning', 'config.json')); });
