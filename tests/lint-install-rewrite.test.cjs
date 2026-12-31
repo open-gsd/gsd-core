@@ -402,6 +402,8 @@ process.stdout.write(JSON.stringify({
       // No key: with two ways to read each pair, the check would never end.
       read(`${'--a ${GSD_WS}} '.repeat(60)}x`),
       read('--raw ${GSD_WS} runtime'),
+      // An empty default: the read shows the stored value or nothing.
+      read(`workflow.use_worktrees --default "" --raw ${ws}`),
     ].join('\n');
     const result = run(t, installerInBothScopes('.claude', { 'gsd-core/workflows/x.md': text }));
     assert.equal(result.exitCode, 1, result.stderr);
