@@ -46,6 +46,8 @@ const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 5;
  * below checks the converted value is exactly this times 1000.
  */
 const PREDICATE_TIMEOUT_CUSTOM_SECONDS = 90;
+/** NOT a subprocess spawn timeout. Fixture DATA: a declarative timeout that floors to 0 ms. */
+const PREDICATE_TIMEOUT_SUB_MS_SECONDS = 0.0005;
 /** NOT a subprocess spawn timeout. Fixture DATA: a deliberately-invalid (zero) declarative timeout value, proving the predicate validator rejects a non-positive timeout. */
 const INVALID_PREDICATE_TIMEOUT_ZERO = 0;
 /** NOT a subprocess spawn timeout. Fixture DATA: a deliberately-invalid (negative) declarative timeout value, proving the predicate validator rejects a non-positive timeout. */
@@ -172,6 +174,17 @@ describe('evaluatePredicate — command-exit-zero timeout', () => {
       { runBoundedShell: shell.run },
     );
     assert.equal(shell.calls[0].timeoutMs, COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS);
+  });
+
+  // A shell seam reads timeoutMs 0 as no limit.
+  test('a declared timeout below 1 ms still limits the command', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    evaluatePredicate(
+      { kind: 'command-exit-zero', command: 'true', timeout: PREDICATE_TIMEOUT_SUB_MS_SECONDS },
+      baseCtx,
+      { runBoundedShell: shell.run },
+    );
+    assert.equal(shell.calls[0].timeoutMs, 1);
   });
 
   test('custom timeout (seconds) honored and converted to ms', () => {

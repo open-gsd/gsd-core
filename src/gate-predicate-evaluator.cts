@@ -153,7 +153,8 @@ function evaluateCommandExitZero(
     if (typeof rawTimeout !== 'number' || !Number.isFinite(rawTimeout) || rawTimeout <= 0) {
       throw new Error('command-exit-zero predicate "timeout" must be a positive finite number (seconds)');
     }
-    timeoutMs = Math.floor(rawTimeout * 1000);
+    // The shell seam reads 0 as no limit.
+    timeoutMs = Math.max(1, Math.floor(rawTimeout * 1000));
   }
 
   const legacyPlaceholder = LEGACY_CONTEXT_PLACEHOLDER_RE.exec(command);
