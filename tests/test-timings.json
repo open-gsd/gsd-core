@@ -6,9 +6,10 @@
     "ci-calibrated: per-file test:summary durations from the unit shards of merge_group run 50716807840 on next (83604648b; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) replace the prior Docker/ci-calibrated entries for the unit files they cover (#7299). Aux-suite (integration/install/security/slow) entries keep their prior measurements; 69 entries for files no longer on disk are dropped.",
     "manual: gsd-hook-call.test.cjs (#7539) is measured, about 53.8 s for the file in a gsd-test run of 0160cf0ae4 (Linux, Node 24); the next CI-calibrated refresh replaces it.",
     "ci-calibrated: orphaned-hooks.test.cjs (20 -> 188659 ms) is measured on push run 52885527003 on next, and text-contracts.gsd-call-failure.test.cjs on pull request run 52892275479 (GitHub ubuntu-latest, node 24, c8-instrumented) (#7876). The old price put a file of three minutes on the fullest shard as if it cost nothing.",
-    "ci-calibrated: 96 unit files that had no price get the median of their test:summary durations in merge_group run 52915503921, pull request run 52912353178 and push run 52909941234 (GitHub ubuntu-latest, node 24, c8-instrumented) (#8081). Known prices stay: a full refresh puts more files alone in a chunk and makes the slowest shard slower."
+    "ci-calibrated: 96 unit files that had no price get the median of their test:summary durations in merge_group run 52915503921, pull request run 52912353178 and push run 52909941234 (GitHub ubuntu-latest, node 24, c8-instrumented) (#8081). Known prices stay: a full refresh puts more files alone in a chunk and makes the slowest shard slower.",
+    "ci-calibrated: gsd-secret-read-guard-cost-7979.test.cjs gets the median of merge_group run 52917127338 and pull request run 52913424909, the two runs that hold it (GitHub ubuntu-latest, node 24, c8-instrumented) (#8081)."
   ],
-  "file_count": 1317,
+  "file_count": 1318,
   "timings": {
     "4213-progress-helpers.property.test.cjs": 30,
     "4779-opencode-claude-only-rewrites.test.cjs": 2406,
@@ -529,6 +530,7 @@
     "gsd-secret-read-guard-assigned-name-6650.test.cjs": 14664,
     "gsd-secret-read-guard-brace-expansion.test.cjs": 48478,
     "gsd-secret-read-guard-comment-continuation-5945.test.cjs": 13134,
+    "gsd-secret-read-guard-cost-7979.test.cjs": 71814,
     "gsd-secret-read-guard-exempt-readings-6560.test.cjs": 2197,
     "gsd-secret-read-guard-git-config.test.cjs": 245302,
     "gsd-secret-read-guard-glued-brace-6138.test.cjs": 1557,

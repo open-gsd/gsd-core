@@ -41,6 +41,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
 const {
   parseShardSpec,
   isCompleteShardSet,
@@ -359,8 +363,25 @@ test('the merged coverage gate survives sharding (#2952)', async (t) => {
     // The counted names are the names that the compact step writes.
     const compact = workflow.jobs.test.steps.find((s) => String(s.run || '').includes('ci-compact-v8-coverage'));
     assert.match(compact.run, /coverage\/compact\/shard-\$\{\{ strategy\.job-index \}\}\.json/);
-    assert.match(steps[at].run, /-name 'shard-\*\.json'/);
-    assert.match(steps[at].run, /-ne "\$EXPECTED_SHARDS"[^]*exit 1/);
+  });
+
+  await t.test('the count step stops the gate for one shard too few or too many (#8081)', { skip: posixBashSkip() }, () => {
+    const step = workflow.jobs['coverage-gate'].steps.find((s) => s.env && s.env.EXPECTED_SHARDS !== undefined);
+    const expected = step.env.EXPECTED_SHARDS;
+    for (const count of [expected - 1, expected, expected + 1]) {
+      const dir = createTempDir('gsd-8081-shards-');
+      try {
+        const dumps = path.join(dir, 'coverage', 'tmp');
+        fs.mkdirSync(dumps, { recursive: true });
+        for (let i = 0; i < count; i++) fs.writeFileSync(path.join(dumps, `shard-${i}.json`), '{}');
+        const res = runHook('-e', ['-c', step.run], {
+          interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { EXPECTED_SHARDS: String(expected) } }),
+        });
+        assert.equal(res.exitCode, count === expected ? 0 : 1, `${count} dumps: ${res.stdout}\n${res.stderr}`);
+      } finally {
+        cleanup(dir);
+      }
+    }
   });
 
   await t.test('both coverage thresholds are still enforced', () => {
