@@ -20,7 +20,7 @@ import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './fr
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, wholeGitPath, type ProjectContext } from './project-context.cjs';
 import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText, subReposProblem } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
@@ -4576,11 +4576,11 @@ function resolveCommitDocsGuardHooksDir(cwd: string): HooksDirResolution {
   if (gitDirResult.exitCode !== 0) {
     return { ok: false, reason: 'not_a_git_repo' };
   }
-  const hooksPathResult = execGit(['rev-parse', '--git-path', 'hooks'], { cwd });
-  if (hooksPathResult.exitCode !== 0) {
+  // Read whole: a `core.hooksPath` may end in white space (#7888).
+  const hooksDirRaw = wholeGitPath((args) => execGit(args, { cwd }), '--git-path', 'hooks');
+  if (hooksDirRaw === null) {
     return { ok: false, reason: 'not_a_git_repo' };
   }
-  const hooksDirRaw = hooksPathResult.stdout.trim();
   const hooksDir = path.isAbsolute(hooksDirRaw) ? hooksDirRaw : path.join(cwd, hooksDirRaw);
   return { ok: true, dir: hooksDir };
 }

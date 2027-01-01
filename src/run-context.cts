@@ -712,7 +712,7 @@ function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
   yield* workstreamFolders(planning);
   if (ctx.gitCommonDir !== null) {
     const relative = path.relative(ctx.worktreeRoot, planning);
-    for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).entries) {
+    for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).ownOrGone()) {
       const other = path.resolve(checkout, relative);
       if (other !== planning) yield* workstreamFolders(other);
     }

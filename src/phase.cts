@@ -2094,7 +2094,10 @@ function collectSiblingWorktreePhaseNums(
   bracketContext?: BracketWriteContext,
 ): void {
   const cwd = ctx.projectRoot;
-  const { result, entries } = worktreeSafetyMod.listWorktrees(cwd, (args) => {
+  // The context's common git folder is that of `cwd` only where `cwd` is a checkout the context resolved; else the
+  // list asks git for it.
+  const known = [ctx.worktreeRoot, ctx.repoRoot].includes(cwd) ? ctx.gitCommonDir : null;
+  const { result, ownOrGone } = worktreeSafetyMod.listWorktrees(cwd, (args) => {
     try {
       const stdout = execFileSync('git', args, {
         cwd,
@@ -2112,7 +2115,7 @@ function collectSiblingWorktreePhaseNums(
       const { status } = error as { status?: number };
       return { exitCode: status ?? 1, stdout: '', stderr: '', signal: null, error: error as Error, timedOut: false };
     }
-  });
+  }, { commonDir: known });
   if (result.exitCode !== 0) return; // not a git repo / git unavailable — unchanged behavior
   // #4225: the env workstream, read once with planningDir's own discriminator
   // (`?? null` = deliberately no workstream — never re-derived per sibling).
@@ -2121,7 +2124,7 @@ function collectSiblingWorktreePhaseNums(
   // try/catch below still keeps any resolution failure fail-open.
   const ws = process.env['GSD_WORKSTREAM'] ?? null;
   const siblingPlanningDir = (wt: string): string => planningWorkspace.planningDirFrom(wt, ws);
-  for (const { path: wt } of entries) {
+  for (const { path: wt } of ownOrGone()) {
     if (path.resolve(wt) === path.resolve(cwd)) continue;
     try {
       collectPhaseDirNums(path.join(siblingPlanningDir(wt), 'phases'), used, bracketContext);

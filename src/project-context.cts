@@ -972,25 +972,58 @@ export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: O
  * The path that `rev-parse <query>` prints, read whole, or null. A second query prints a fixed line after it, so that
  * the trim of the seam leaves the end of the path, and one line end is removed with that line.
  */
-function wholeGitPath(run: (args: string[]) => SpawnResultOutput, query: string): string | null {
-  const answer = run(['rev-parse', query, '--is-inside-work-tree']);
-  // A carriage return at the end belongs to the path, except on Windows.
-  const pattern = process.platform === 'win32' ? /^([\s\S]+?)\r?\n(?:true|false)$/ : /^([\s\S]+?)\n(?:true|false)$/;
+export function wholeGitPath(run: (args: string[]) => SpawnResultOutput, ...query: string[]): string | null {
+  const answer = run(['rev-parse', ...query, '--is-inside-work-tree']);
+  // A carriage return at the end belongs to the path, except on Windows. The seam trims the last line end; a caller's
+  // own runner may leave it.
+  const pattern = process.platform === 'win32' ? /^([\s\S]+?)\r?\n(?:true|false)(?:\r?\n)?$/ : /^([\s\S]+?)\n(?:true|false)\n?$/;
   return answer.exitCode === 0 ? pattern.exec(String(answer.stdout))?.[1] ?? null : null;
 }
 
 /**
- * Whether a folder is proven to be of the repository whose common git folder is `commonDir`: it is that folder (the
- * main entry of a submodule or of a separate git dir), or its `.git` entry leads there. Read without git. Null for
- * `commonDir` asks git for it from `cwd`.
+ * The repository whose common git folder is `commonDir`, read without git; null asks git for that folder from `start`,
+ * when it is first needed.
+ * `holds`: a folder is proven to be of it, being the common folder (the main entry of a submodule or of a separate git
+ * dir) or having a `.git` entry that leads there.
+ * `folders`: the paths it names, without a look into any of them: its main entry, and what each `gitdir` file of
+ * `worktrees` names.
  */
-export function ofRepository(commonDir: string | null, cwd: string, run: (args: string[]) => SpawnResultOutput): (folder: string) => boolean {
-  const asked = commonDir === null ? wholeGitPath(run, '--git-common-dir') : null;
-  const common = commonDir ?? (asked === null ? null : gitAnswerPath(cwd, asked, fs.realpathSync.native));
-  return (folder) => {
-    if (common === null) return false;
-    const led = commonDirAt(folder);
-    return sameRealPath(folder, common) || (led !== null && sameRealPath(led, common));
+export function repositoryAt(commonDir: string | null, start: string, run: (args: string[]) => SpawnResultOutput) {
+  let known: string | null | undefined;
+  const common = (): string | null => {
+    if (known !== undefined) return known;
+    const asked = commonDir === null ? wholeGitPath(run, '--git-common-dir') : null;
+    known = commonDir ?? (asked === null ? null : gitAnswerPath(start, asked, fs.realpathSync.native));
+    return known;
+  };
+  return {
+    holds(folder: string): boolean {
+      const own = common();
+      if (own === null) return false;
+      const led = commonDirAt(folder);
+      return sameRealPath(folder, own) || (led !== null && sameRealPath(led, own));
+    },
+    folders(): ReadonlySet<string> {
+      const named = new Set<string>();
+      const own = common();
+      if (own === null) return named;
+      let real = path.resolve(own);
+      try { real = fs.realpathSync.native(own); } catch { /* the spelled folder stands */ }
+      for (const dir of [path.resolve(own), real]) {
+        named.add(dir);
+        if (path.basename(dir) === '.git') named.add(path.dirname(dir));
+      }
+      let entries: string[] = [];
+      try { entries = fs.readdirSync(path.join(real, 'worktrees')); } catch { /* no linked worktree */ }
+      for (const entry of entries) {
+        const admin = path.join(real, 'worktrees', entry);
+        const text = readSmallFile(path.join(admin, 'gitdir'), GIT_POINTER_MAX_BYTES);
+        if (text === null) continue;
+        const file = path.resolve(admin, text.replace(/\r?\n$/, ''));
+        named.add(path.basename(file) === '.git' ? path.dirname(file) : file);
+      }
+      return named;
+    },
   };
 }
 
@@ -1074,10 +1107,12 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
 
-  const { result: listed, main } = worktreeSafetyMod.listWorktrees(start, (args) => run(args), { commonDir: gitCommonDir });
+  const worktrees = worktreeSafetyMod.listWorktrees(start, (args) => run(args), { commonDir: gitCommonDir });
+  const listed = worktrees.result;
   if (listed.timedOut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_timed_out', degraded: true, warnings: [GIT_TIMED_OUT_WARNING] };
   if (listed.error) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_unavailable', degraded: true, warnings: [GIT_UNAVAILABLE_WARNING] };
-  // A null main checkout is one that git names but that is not proven to be of this repository.
+  // A null main checkout is one that git names but that is gone, or is not proven to be of this repository.
+  const main = listed.exitCode === 0 ? worktrees.main() : undefined;
   if (listed.exitCode !== 0 || main === null) {
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'worktree_list_failed', degraded: true, warnings: [GIT_WORKTREE_LIST_WARNING] };
   }

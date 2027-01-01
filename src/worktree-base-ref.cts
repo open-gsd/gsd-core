@@ -30,6 +30,8 @@ import cliSurface = require('./cli-surface.cjs');
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: cli-exit.cts is an `export =` module
 import cliExit = require('./cli-exit.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: worktree-safety.cjs is an export= CommonJS module
+import worktreeSafety = require('./worktree-safety.cjs');
 
 /** A call of `base-check` or `set-baseref` that is refused: the CLI answers it as a usage error (exit 2). */
 export class BaseRefUsageError extends Error {}
@@ -628,14 +630,12 @@ export function observeHarnessForkFromHead(deps: {
   //    non-zero exit, or a throwing execGit — is an inconclusive observation,
   //    never a crash: the caller falls through to its existing flow (#4588).
   try {
-    // Loaded at call time: the hooks load this module, and worktree-safety is large.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: loaded only for this probe
-    const { listWorktrees } = require('./worktree-safety.cjs') as typeof import('./worktree-safety.cjs');
-    const { result: list, entries } = listWorktrees(cwd, execGit);
+    const { result: list, ownOrGone } = worktreeSafety.listWorktrees(cwd, execGit);
     if (isExecGitTimeout(list) || list.exitCode !== 0) {
       return { confirmed: false, source: 'none', worktreePath: null, worktreeHead: null };
     }
-    const candidates = entries.map((entry) => entry.path).filter((p) => p.includes('/.claude/worktrees/agent-'));
+    // git runs in each of these folders, so a folder that now holds something else is left out.
+    const candidates = ownOrGone((entry) => entry.path.includes('/.claude/worktrees/agent-')).map((entry) => entry.path);
     for (const wtPath of candidates) {
       const status = execGit(['-C', wtPath, 'status', '--porcelain'], { cwd });
       if (isExecGitTimeout(status) || status.exitCode !== 0) continue;

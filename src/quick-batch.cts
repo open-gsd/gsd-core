@@ -1404,8 +1404,9 @@ function checkoutRefusal(ctx: ProjectContext): { ok: false; reason: string } | n
  * `prunable`, but not when it is locked.
  */
 function checkoutsAt(repo: ReturnType<typeof commitRepositories>['repositories'][number], commit: string): string[] {
-  return worktreeSafetyMod.listWorktrees(repo.dir, (args) => repo.git(args)).entries
-    .filter((entry) => entry.prunable === null && entry.commit === commit && fs.existsSync(entry.path))
+  return worktreeSafetyMod.listWorktrees(repo.dir, (args) => repo.git(args))
+    .ownOrGone((entry) => entry.prunable === null && entry.commit === commit)
+    .filter((entry) => fs.existsSync(entry.path))
     .map((entry) => path.resolve(entry.path));
 }
 
