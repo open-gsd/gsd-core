@@ -2279,7 +2279,7 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     });
   }
 
-  test('a folder that .planning links to is read in the worktree under its own name', (t) => {
+  test('a folder that .planning links to is read in the worktree under its own name', () => {
     const repo = makeRepo({ deferScaffold: true });
     write(repo.dir, 'docs/g.md', 'of the main folder\n');
     repo.git('add', 'docs');
