@@ -14,6 +14,7 @@ const path = require('node:path');
 
 const { STATE, makeProject, writeConfig, gitIn, cli, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
 const { silentText } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -1134,12 +1135,15 @@ describe('#7888: a line break in the path of the project cuts the top level that
           '--branch', 'worktree-agent-a1', '--base', base, '--root', project.home],
         ['worktree', 'cleanup-wave', '--manifest', '.planning/m.json'],
         ['worktree', 'reap-orphans'],
-        ['worktree', 'set-baseref'],
       ];
       for (const call of wave) {
         const result = cli(project, call, { env });
         assert.match(result.output, /line break in the path/, call.join(' '));
       }
+      // It writes a settings file, so only `gsd_exec` runs it.
+      const exec = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-exec.cjs');
+      const set = runNode([exec, 'worktree', 'set-baseref'], { cwd: project.root, env: { ...process.env, ...homeSandboxEnv(project.home), ...env } });
+      assert.match(`${set.stdout}\n${set.stderr}`, /line break in the path/, 'worktree set-baseref');
       assert.deepEqual(theirs(), before);
       assert.equal(fs.existsSync(path.join(project.home, 'wt')), false);
     });
