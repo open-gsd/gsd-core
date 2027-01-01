@@ -150,6 +150,8 @@ describe('quick workflow: branching support', () => {
     assert.equal(gitIn(project, ['branch', '--list', 'quick/none']), '');
   });
 
+  // #7976, moved from the quick.md block: a failed lookup of the base branch stops before any fetch or switch. The
+  // lookup of the verb always names a branch when it succeeds, so there is no empty answer to stop on.
   test('row 30: a base branch that git cannot report refuses the switch and does not use main (#7876)', (t) => {
     const project = branchFixture(t);
     gitIn(project, ['branch', 'main', 'origin/trunk']);
@@ -157,11 +159,16 @@ describe('quick workflow: branching support', () => {
     const real = childProcess.spawnSync;
     const unanswered = (args) => args.includes('refs/remotes/origin/HEAD')
       || args.join(' ').endsWith('remote show origin') || args.join(' ') === 'branch --list main master';
-    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => (command === 'git' && unanswered(args)
-      ? { error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' }
-      : real(command, args, options)));
+    const moved = [];
+    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+      if (command === 'git' && args.some((word) => word === 'fetch' || word === 'checkout')) moved.push(args.join(' '));
+      return command === 'git' && unanswered(args)
+        ? { error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' }
+        : real(command, args, options);
+    });
     refused(project, 'quick/unverified', 'base_branch_unverified');
     spawn.mock.restore();
+    assert.deepEqual(moved, []);
     assert.equal(current(project), 'quick/01-prev-task');
     assert.equal(gitIn(project, ['branch', '--list', 'quick/unverified']), '');
   });
@@ -192,6 +199,8 @@ describe('quick workflow: branching support', () => {
   for (const [kind, configured] of [
     ['an option', (marker) => `--upload-pack=touch ${marker}`],
     ['a refspec', () => 'trunk:refs/heads/other'],
+    // #7976: git permits the name, and GSD refuses it as `git.base-branch` does.
+    ['a name that shell text cannot carry', () => 'trunk$x'],
   ]) {
     test(`row 30: a base branch that is ${kind} is refused, and git changes nothing`, (t) => {
       const project = branchFixture(t);

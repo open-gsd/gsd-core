@@ -400,7 +400,7 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
     t.mock.restoreAll();
     fs.writeFileSync(file, 'an earlier write');
     escaped(VERB, 'quick_task_file_exists');
-    failOn(t, 'statSync', file, 'EACCES');
+    failOn(t, 'lstatSync', file, 'EACCES');
     escaped(RENDER, 'quick_task_unreadable');
   });
 });

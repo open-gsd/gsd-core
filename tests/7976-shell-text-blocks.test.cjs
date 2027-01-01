@@ -98,10 +98,10 @@ function run(t, shell, script, env = {}, folder = 'project') {
 
 const calls = (...args) => run(...args).log;
 
-// The blocks that take the base branch from GSD.
+// The blocks that take the base branch from GSD. quick.md has none: `git.work-branch` reads the base branch itself
+// (#7888), and its rows are in tests/quick-branching.test.cjs.
 const BASE_SITES = [
   'gsd-core/workflows/execute-phase.md',
-  'gsd-core/workflows/quick.md',
   'gsd-core/workflows/pr-branch.md',
   'gsd-core/workflows/ship.md',
   'gsd-core/workflows/complete-milestone.md',
