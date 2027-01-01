@@ -686,14 +686,28 @@ export function switchToWorkBranch(
     : failed('unknown', `could not create ${printableArg(name)} from origin/${printableArg(base)}`, made.stderr);
 }
 
+/**
+ * A listed sub-repo that does not answer: its real path, and the refusal of a commit that would take its files into the
+ * repository of the shell.
+ */
+export interface SilentFolder { realPath: string; message: string }
+
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
 export function commitAllChanges(
   ctx: ProjectContext,
   message: string,
-  options: { commitDocs: boolean; planningPath: string; linkedPath?: string },
+  options: { commitDocs: boolean; planningPath: string; linkedPath?: string; silent?: readonly SilentFolder[] },
 ): GitStep<{ committed: boolean; commit: string }> {
   requireProjectContext(ctx, 'commitAllChanges');
   const cwd = ctx.worktreeRoot;
+  // Before `git add`, so that a refusal leaves the index as it was.
+  for (const repo of options.silent ?? []) {
+    const below = path.relative(fs.realpathSync.native(cwd), repo.realPath);
+    if (below === '' || below.startsWith('..') || path.isAbsolute(below)) continue;
+    const changed = stepGit(cwd, ['status', '--porcelain', '--untracked-files=all', '--',
+      literalPathspec(below.split(path.sep).join('/'))]);
+    if (changed.exitCode !== 0 || changed.stdout.trim() !== '') return failed('unknown', repo.message);
+  }
   const added = stepGit(cwd, ['add', '-A']);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
   if (!options.commitDocs) {
@@ -786,7 +800,7 @@ export function commitPlanFiles(
   message: string,
   plan: string,
   also: readonly string[],
-  options: { commitDocs: boolean; skipHooks: boolean },
+  options: { commitDocs: boolean; skipHooks: boolean; silent?: readonly SilentFolder[] },
 ): GitStep<{ committed: boolean; plan_commit: string; plan_parent: string; plan_in_commit: boolean }> {
   requireProjectContext(ctx, 'commitPlanFiles');
   const cwd = ctx.worktreeRoot;
@@ -807,6 +821,11 @@ export function commitPlanFiles(
     .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file))
     .map((file) => ({ file, tracked: isTracked(file) }))
     .filter(({ file, tracked }) => !cannotBeAdded(ctx, cwd, file, tracked));
+  for (const repo of options.silent ?? []) {
+    const held = wanted.some(({ file }) =>
+      tryWithinRoot(fs.realpathSync.native(path.resolve(cwd, file)), repo.realPath, PathAcceptance.AbsoluteInsideRoot) !== null);
+    if (held) return failed('plan_commit_failed', repo.message);
+  }
   const added = wanted.filter(({ tracked }) => !tracked).map(({ file }) => file);
   const paths = wanted.map(({ file }) => literalPathspec(file));
   let committed = false;

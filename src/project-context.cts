@@ -141,7 +141,7 @@ export function walkUpForPlanning(startDir: string): PlanningWalk {
   // A `.planning` that is itself a symlink is a deliberate hop into a separate
   // tree (the documented "keep planning content out of the tracked repo"
   // convention: `.planning -> ~/.gsd-external-planning/<project>/`, its own git
-  // repo). `fs.existsSync(d + '/.git')` DEREFERENCES `d`, so at `d ===
+  // repo). A look for `d + '/.git'` DEREFERENCES `d`, so at `d ===
   // <the .planning symlink path>` it finds the EXTERNAL store's `.git`, and
   // both isInsideGitRepo/nearestGitRoot misread it as a crossed nested-child-
   // repo boundary (#2843's guard). `fs.lstatSync` does not dereference its
@@ -160,15 +160,12 @@ export function walkUpForPlanning(startDir: string): PlanningWalk {
     }
   }
 
-  // Walk upward, mirroring isInsideGitRepo from the CJS reference.
+  // Walk upward, mirroring isInsideGitRepo from the CJS reference. A border is an entry that detection and git take
+  // (`hasGitEntry`): a folder without HEAD is none, and one that cannot be read is one.
   function isInsideGitRepo(candidateParent: string): boolean {
     let d = resolvedStart;
     while (d !== fsRoot) {
-      try {
-        if (!isSymlinkedPlanningDir(d) && fs.existsSync(d + path.sep + '.git')) return true;
-      } catch {
-        // ignore
-      }
+      if (!isSymlinkedPlanningDir(d) && hasGitEntry(d)) return true;
       if (d === candidateParent) break;
       const next = path.dirname(d);
       if (next === d) break;
@@ -189,11 +186,7 @@ export function walkUpForPlanning(startDir: string): PlanningWalk {
     let d = from;
     while (d !== fsRoot) {
       if (d === upTo) break;
-      try {
-        if (!isSymlinkedPlanningDir(d) && fs.existsSync(d + path.sep + '.git')) return d;
-      } catch {
-        // ignore
-      }
+      if (!isSymlinkedPlanningDir(d) && hasGitEntry(d)) return d;
       const next = path.dirname(d);
       if (next === d) break;
       d = next;

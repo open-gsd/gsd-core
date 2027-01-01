@@ -1005,6 +1005,12 @@ export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
   return checkout?.kind === 'unanswered' ? checkout.silent : null;
 }
 
+/** The `planning.sub_repos` folders that do not answer. A list that cannot be read is `subReposProblem`'s to report. */
+export function silentListedRepositories(ctx: ProjectContext): SilentRepository[] {
+  requireProjectContext(ctx, 'silentListedRepositories');
+  return silentOf(listedRepositories(ctx));
+}
+
 /** The `other` repository in which the user works, or null. */
 export function otherCheckout(ctx: ProjectContext): OtherCheckout | null {
   requireProjectContext(ctx, 'otherCheckout');
@@ -1023,7 +1029,7 @@ export function checkoutRepository(ctx: ProjectContext): CommitRepository | null
  * Whether a `.git` entry (`readRootGitEntry`) is at `dir` or above it, so that git has a repository to read or to
  * refuse there.
  */
-function hasGitEntry(dir: string): boolean {
+function hasGitEntryAtOrAbove(dir: string): boolean {
   for (let at = path.resolve(dir); ; at = path.dirname(at)) {
     if (readRootGitEntry(at).kind !== 'none') return true;
     if (path.dirname(at) === at) return false;
@@ -1046,7 +1052,7 @@ export function headCommit(ctx: ProjectContext): HeadCommit {
     } catch (error) {
       if (!(error instanceof ScopeUnreadable)) throw error;
       if (error.exitCode === 1 && headIsUnborn(git, dir)) return 'no-commit';
-      return error.exitCode === 128 && !hasGitEntry(dir) ? 'no-commit' : 'no-answer';
+      return error.exitCode === 128 && !hasGitEntryAtOrAbove(dir) ? 'no-commit' : 'no-answer';
     }
   } catch (error) {
     if (error instanceof ScopeUnreadable) return 'no-answer';
