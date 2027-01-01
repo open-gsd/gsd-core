@@ -16,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const {
@@ -29,6 +29,7 @@ const {
   parseGitVersion,
   remergeDiffSupported,
   SCOPE_EXCLUSION_PATHSPECS,
+  silentCheckout,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { readModifiedFilesContent } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -2114,7 +2115,34 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     commit(repo, 'src/a.js', 'feat(03-01): a');
     const other = makeRepo();
     repo.git('config', 'core.worktree', other.dir);
-    assert.deepEqual(listed(resolveProjectContext(repo.dir), 'src/a.js'), found(''));
+    const ctx = resolveProjectContext(repo.dir);
+    const unread = 'checkout-unanswered:other-top-level';
+    assert.deepEqual(listed(ctx, 'src/a.js'), { ...found(''), unread });
+    // The note names the listed files, which were not read either.
+    write(repo.dir, '.planning/phases/03-a/03-CONTEXT.md', '<decisions>\n- **D-01:** use tabs\n</decisions>\n');
+    write(repo.dir, '.planning/phases/03-a/03-01-SUMMARY.md', '---\nfiles_modified:\n  - src/a.js\n---\n');
+    const checked = runGsdTools(['check', 'decision-coverage-verify', '.planning/phases/03-a', '.planning/phases/03-a/03-CONTEXT.md'], repo.dir);
+    assert.equal(checked.success, true, checked.error);
+    const { message } = JSON.parse(checked.output);
+    assert.ok(message.includes(`The files that the summaries list were not read (${unread})`), message);
+  });
+
+  test('a top level that names the folder above, which is no repository, is another top level', () => {
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-above-'));
+    dirs.push(holder);
+    const main = path.join(holder, 'main');
+    gitOrThrow(['init', '--initial-branch=main', main], { cwd: holder, env: { ...process.env, ...IDENTITY } });
+    gitOrThrow(['config', 'core.worktree', holder], { cwd: main });
+    assert.equal(silentCheckout(resolveProjectContext(main))?.reason, 'other-top-level');
+  });
+
+  test('a listed sub-repo that is a link is named by its folder, too', (t) => {
+    if (process.platform === 'win32') return t.skip('a folder link needs a privilege on Windows');
+    const { backend, tree } = subRepoTree(false);
+    const workspace = path.dirname(backend);
+    fs.symlinkSync(backend, path.join(workspace, 'api'));
+    write(workspace, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['api', 'backend'] } }));
+    assert.deepEqual(listed(resolveProjectContext(tree), 'api/src/x.js'), found('of the worktree\n'));
   });
 
   test('a listed file that is a pipe is unreadable and is not waited for', (t) => {
