@@ -711,10 +711,19 @@ function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
   const planning = planningDir(ctx, null);
   yield* workstreamFolders(planning);
   if (ctx.gitCommonDir !== null) {
-    const relative = path.relative(ctx.worktreeRoot, planning);
-    for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).ownOrGone()) {
-      const other = path.resolve(checkout, relative);
-      if (other !== planning) yield* workstreamFolders(other);
+    // Another checkout has its own copy only of a folder that lies in this one. A `.planning` above the checkout is
+    // one folder for all of them, and is read already. The checkout and the project folder are compared by their real
+    // paths; `.planning` and what lies below it stay as spelled.
+    const real = (dir: string): string => {
+      try { return fs.realpathSync.native(dir); } catch { return dir; }
+    };
+    const inProject = path.join(real(ctx.projectRoot), path.relative(ctx.projectRoot, planning));
+    const relative = path.relative(real(ctx.worktreeRoot), inProject);
+    if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)) {
+      for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).ownOrGone()) {
+        const other = path.resolve(checkout, relative);
+        if (other !== planning) yield* workstreamFolders(other);
+      }
     }
   }
   yield homeRunsFolder();

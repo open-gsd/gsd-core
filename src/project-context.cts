@@ -1113,7 +1113,8 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
   const listed = worktrees.result;
   if (listed.timedOut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_timed_out', degraded: true, warnings: [GIT_TIMED_OUT_WARNING] };
   if (listed.error) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_unavailable', degraded: true, warnings: [GIT_UNAVAILABLE_WARNING] };
-  // A null main checkout is one that git names but that is gone, or is not proven to be of this repository.
+  // A null main checkout is a path that git names and that is not whole. A first worktree that is gone, or holds
+  // something else, is no failed answer of git: the checkout is then its own repo root, as without a main one.
   const main = listed.exitCode === 0 ? worktrees.main() : undefined;
   if (listed.exitCode !== 0 || main === null) {
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'worktree_list_failed', degraded: true, warnings: [GIT_WORKTREE_LIST_WARNING] };

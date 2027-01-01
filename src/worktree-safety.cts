@@ -229,13 +229,14 @@ function listWorktrees(
   const ownOrGone = (wanted: (entry: WorktreeEntry) => boolean = () => true): WorktreeEntry[] =>
     registered.filter((entry) => wanted(entry) && (!fs.existsSync(entry.path) || repository().holds(entry.path)));
   /**
-   * The first entry that is not bare, when its folder is there and is the own one; undefined without such an entry,
-   * null when git names one that is not.
+   * The first entry that is not bare, when its folder is there and is the own one. Undefined without such an entry;
+   * false when its folder is gone or holds something else; null when its path is not whole.
    */
-  const main = (): WorktreeEntry | null | undefined => {
+  const main = (): WorktreeEntry | false | null | undefined => {
     const first = all.find((entry) => !entry.bare);
     if (first === undefined) return undefined;
-    return registered.includes(first) && fs.existsSync(first.path) && repository().holds(first.path) ? first : null;
+    if (!registered.includes(first)) return null;
+    return fs.existsSync(first.path) && repository().holds(first.path) ? first : false;
   };
   return { result, exact, registered, head: all[0], ownOrGone, main };
 }

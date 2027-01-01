@@ -1048,8 +1048,12 @@ export function silentListedRepositories(ctx: ProjectContext): SilentRepository[
     if (listed.length === 0 || isInside(worktreeRoot, projectRoot)) return silentOf(listed);
     const own = listed.filter((repo) => isInside(worktreeRoot, repo.realPath));
     const probed = new Set(own.map((repo) => repo.realPath));
-    const there = placesBelow(realDir(projectRoot)).flatMap((below) => listed.flatMap(({ name }) => {
-      const dir = path.join(worktreeRoot, below, name);
+    const there = placesBelow(realDir(projectRoot)).flatMap((below) => listed.flatMap(({ name, folder }) => {
+      // The place of the name in the project folder: a name can go out of that folder and back in, and joined to
+      // another checkout as written it would leave that one.
+      const inside = tryWithinRootLexical(folder, projectRoot);
+      if (inside === null) return [];
+      const dir = path.join(worktreeRoot, below, path.relative(projectRoot, inside));
       const stat = statEvidence(dir);
       if (stat.kind !== 'found' || !stat.value.isDirectory()) return [];
       // git names the files by the place of the folder, which is another path where `dir` is a link.
