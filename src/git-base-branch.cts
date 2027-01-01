@@ -508,7 +508,7 @@ export function phaseStartCommit(
     const normalizedPhaseDir = phaseDir.replace(/\\/g, '/');
     const pathspec = `${normalizedPhaseDir}/*-PLAN.md`;
     const r = git(
-      ['log', '--no-show-signature', '--format=%H', '--diff-filter=A', '-1', '--', pathspec],
+      ['--no-literal-pathspecs', 'log', '--no-show-signature', '--format=%H', '--diff-filter=A', '-1', '--', pathspec],
       { cwd, timeout: 15_000 }
     );
     if (r.exitCode !== 0 || !r.stdout) return null;
@@ -845,19 +845,19 @@ function planningEntries(ctx: ProjectContext, planningPath: string, linkedPath: 
  * Takes the planning files out of the index. A failure where one cannot be taken out: the last read of the staged names
  * shows that none is left, whatever the way it got in (#7888).
  */
-function leavePlanningOut(cwd: string, entries: readonly string[]): ReturnType<typeof failed> | null {
+function leavePlanningOut(cwd: string, entries: readonly string[], mainRoot?: string): ReturnType<typeof failed> | null {
   const reset = (names: readonly string[]) => stepGit(cwd, ['reset', '-q', '--', ...names.map(literalPathspec)]);
   // By folder first, which needs the name of no file: a name does not always survive the way through text.
   for (const entry of entries) {
     const unstaged = reset([entry]);
     if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(entry)} out`, unstaged.stderr);
   }
-  const targets = entries.map((entry) => ({ place: path.resolve(cwd, entry), depth: entry.split(path.sep).length }));
+  const targets = entries.map((entry) => ({ entry, place: path.resolve(cwd, entry), depth: entry.split(path.sep).length }));
   const answers = new Map<string, boolean>();
   /** The folder of the index name `name` that is a planning entry of the disk, or null. Each folder is asked once. */
   const folderOf = (name: string): string | null => {
     const parts = name.split('/');
-    for (const { place, depth } of targets) {
+    for (const { entry, place, depth } of targets) {
       if (parts.length < depth) continue;
       const folder = parts.slice(0, depth).join('/');
       const key = `${place}\0${folder}`;
@@ -865,6 +865,13 @@ function leavePlanningOut(cwd: string, entries: readonly string[]): ReturnType<t
       if (planning === undefined) {
         const at = path.resolve(cwd, folder);
         planning = tryWithinRootLexical(at, place) !== null || isSameEntry(at, place);
+        if (!planning && mainRoot !== undefined) {
+          // In a linked worktree the folder can be gone here while the main checkout still names it:
+          // compare `<main>/<folder>` with the planning folder of main (#7888, XX5).
+          const mainAt = path.join(mainRoot, folder);
+          const mainPlace = path.join(mainRoot, entry);
+          planning = tryWithinRootLexical(mainAt, mainPlace) !== null || isSameEntry(mainAt, mainPlace);
+        }
         answers.set(key, planning);
       }
       if (planning) return folder;
@@ -888,7 +895,7 @@ function leavePlanningOut(cwd: string, entries: readonly string[]): ReturnType<t
     now = staged();
   }
   if (now.left === undefined) return now.failure;
-  return now.left.length === 0 ? null : failed('unknown', `${printableArg(now.left[0].name)} is still staged, so nothing is committed`);
+  return now.left.length === 0 ? null : failed('unknown', `${printableArg(now.left[0].name)} is still staged, because git does not match its name. Nothing is committed, and the changes stay staged`);
 }
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
@@ -906,14 +913,22 @@ export function commitAllChanges(
   const added = stepGit(cwd, addWithExclusions(['-A'], excluded.length > 0 ? ['.'] : [], excluded));
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
   if (!options.commitDocs) {
-    const kept = leavePlanningOut(cwd, planningEntries(ctx, options.planningPath, options.linkedPath ?? options.planningPath));
+    const kept = leavePlanningOut(cwd, planningEntries(ctx, options.planningPath, options.linkedPath ?? options.planningPath),
+      ctx.isLinkedWorktree ? placeOf(ctx.repoRoot) : undefined);
     if (kept !== null) return kept;
   }
   // No setting hides a submodule from this question.
   const staged = stepGit(cwd, ['diff', '--cached', '--quiet', '--ignore-submodules=none']).exitCode;
   if (staged !== 0 && staged !== 1) return failed('unknown', 'could not read the staged changes');
+  // An older git applies `diff.ignoreSubmodules` to its own question whether there is something to commit, so the
+  // plain question can say 0 where the one above says 1. Only then does the commit need the override (#7888, XX8);
+  // every other commit keeps its present call, so the hooks of the user see the same configuration.
+  const plain = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;
+  if (plain !== 0 && plain !== 1) return failed('unknown', 'could not read the staged changes');
   if (staged === 1) {
-    const commit = stepGit(cwd, ['commit', '-q', '-m', message]);
+    const commit = stepGit(cwd, plain === 0
+      ? ['-c', 'diff.ignoreSubmodules=none', 'commit', '-q', '-m', message]
+      : ['commit', '-q', '-m', message]);
     if (commit.exitCode !== 0) return failed('unknown', 'git commit failed', commit.stderr || commit.stdout);
   }
   return { ok: true, value: { committed: staged === 1, commit: stepGit(cwd, ['rev-parse', 'HEAD']).stdout.trim() } };
