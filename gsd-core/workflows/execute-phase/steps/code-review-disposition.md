@@ -24,19 +24,16 @@ and REVIEW.md has a single writer, `gsd-code-reviewer`, which this step is not.
 ```bash
 # PADDED must survive a DOTTED phase number, of ANY segment count. This step is dispatched from
 # exactly TWO places: `execute-phase.md` (`code_review_gate`) and `code-review-fix.md`
-# (`record_disposition`). Only the second validates anything -- `code-review-fix.md`'s PADDED_PHASE validator anchors
-# `^[0-9]+[A-Z]?(\.[0-9]+)*$`, an unbounded `*` widened by #4568 and a letter axis widened by #4744, so it accepts `03.1`, `23.1.2` AND `12A`.
-# `execute-phase.md` applies NO shape gate at all, so this fence is not mirroring an upstream
-# guarantee; it IS the guarantee. (`code-review.md`'s own PADDED_PHASE validator is identical but never
-# dispatches this step. It was cited here as a caller for several rounds and is not one.) And
+# (`record_disposition`). Neither validates the shape -- each passes `phase_number` of an init query
+# -- so this fence is not mirroring an upstream guarantee; it IS the guarantee. The accepted shape
+# is `^[0-9]+[A-Z]?(\.[0-9]+)*$` (#4568, #4744), so `03.1`, `23.1.2` AND `12A` pass. And
 # `printf "%02d"` cannot format one: bash prints `invalid number` and exits 1, which under
 # `set -euo pipefail` aborts this step on its FIRST line -- the loudest possible failure from
 # the gate that promises never to block, and it takes the whole phase's review reporting with
 # it. Pad the integer part only and carry the sub-number verbatim, so 3.1 -> 03.1, 23.1.2 ->
 # 23.1.2 and 3 -> 03. The segment count is deliberately NOT bounded here: the canonical
 # grammar in src/phase-id.cts (`PHASE_NUMBER_TOKEN_SOURCE`, #2128) is unbounded in segments,
-# and #4568 widened the one dispatcher that validates to match it on that axis, so a guard
-# narrower than that dispatcher means no ledger for a phase id the dispatcher already accepted.
+# so a narrower guard means no ledger for a phase id that the run already accepted.
 # On failure NO path is built and the fence refuses by name: advisory means advisory, and it
 # also means never probing a path assembled out of a value we just rejected.
 # VALIDATE, THEN FORMAT -- never format and fall back on failure. `printf "%02d" abc` writes
@@ -52,11 +49,8 @@ and REVIEW.md has a single writer, `gsd-code-reviewer`, which this step is not.
 # Carrying an unusable value verbatim was the first draft and it was worse than the bug it
 # replaced: PHASE_NUMBER is interpolated into a file path, so `../../etc/passwd` produced
 # `${PHASE_DIR}/../../etc/passwd-REVIEW.md`, where the old `printf "%02d"` had at least
-# mangled it to `00`. `code-review-fix.md`'s PADDED_PHASE validator already checks `^[0-9]+[A-Z]?(\.[0-9]+)*$` against its
-# own PADDED_PHASE -- the padded form, not the raw PHASE_NUMBER this step is handed -- while
-# `execute-phase.md` validates nothing at all; this step has two call sites and validates for
-# itself rather than trusting either. Anything else yields an EMPTY PADDED and the blocks
-# below refuse to build a path from it.
+# mangled it to `00`. Neither call site validates the value, so this step validates for itself.
+# Anything else yields an EMPTY PADDED and the blocks below refuse to build a path from it.
 # PHASE_DIR is checked for NON-EMPTINESS ONLY. Both inputs come from the caller's init query, so
 # neither is raw user input; only PHASE_NUMBER has a SHAPE (`^[0-9]+[A-Z]?(\.[0-9]+)*$`) to check
 # against. A filesystem path admits `..` and symlinked parents alike, so a shape
@@ -70,8 +64,8 @@ case "$_pn" in
   ''|*[!0-9.A-Z]*) _ok=0 ;;   # empty, or any character outside [0-9.A-Z] -- this is the traversal fence
   .*|*.)           _ok=0 ;;   # leading or trailing dot
   *..*)            _ok=0 ;;   # EMPTY SEGMENT. The three arms plus the letter-axis block below
-                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with the
-                              # callers' ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
+                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with
+                              # ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
                               # the retired `*.*.*` arity bound, which masked `1..2` by accident.
 esac
 # THE LETTER AXIS. The canonical grammar (src/phase-id.cts) is digits, an OPTIONAL single uppercase
@@ -593,19 +587,16 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # as a non-blocking skip, and no ledger is written at all.
 # PADDED must survive a DOTTED phase number, of ANY segment count. This step is dispatched from
 # exactly TWO places: `execute-phase.md` (`code_review_gate`) and `code-review-fix.md`
-# (`record_disposition`). Only the second validates anything -- `code-review-fix.md`'s PADDED_PHASE validator anchors
-# `^[0-9]+[A-Z]?(\.[0-9]+)*$`, an unbounded `*` widened by #4568 and a letter axis widened by #4744, so it accepts `03.1`, `23.1.2` AND `12A`.
-# `execute-phase.md` applies NO shape gate at all, so this fence is not mirroring an upstream
-# guarantee; it IS the guarantee. (`code-review.md`'s own PADDED_PHASE validator is identical but never
-# dispatches this step. It was cited here as a caller for several rounds and is not one.) And
+# (`record_disposition`). Neither validates the shape -- each passes `phase_number` of an init query
+# -- so this fence is not mirroring an upstream guarantee; it IS the guarantee. The accepted shape
+# is `^[0-9]+[A-Z]?(\.[0-9]+)*$` (#4568, #4744), so `03.1`, `23.1.2` AND `12A` pass. And
 # `printf "%02d"` cannot format one: bash prints `invalid number` and exits 1, which under
 # `set -euo pipefail` aborts this step on its FIRST line -- the loudest possible failure from
 # the gate that promises never to block, and it takes the whole phase's review reporting with
 # it. Pad the integer part only and carry the sub-number verbatim, so 3.1 -> 03.1, 23.1.2 ->
 # 23.1.2 and 3 -> 03. The segment count is deliberately NOT bounded here: the canonical
 # grammar in src/phase-id.cts (`PHASE_NUMBER_TOKEN_SOURCE`, #2128) is unbounded in segments,
-# and #4568 widened the one dispatcher that validates to match it on that axis, so a guard
-# narrower than that dispatcher means no ledger for a phase id the dispatcher already accepted.
+# so a narrower guard means no ledger for a phase id that the run already accepted.
 # On failure NO path is built and the fence refuses by name: advisory means advisory, and it
 # also means never probing a path assembled out of a value we just rejected.
 # VALIDATE, THEN FORMAT -- never format and fall back on failure. `printf "%02d" abc` writes
@@ -621,11 +612,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # Carrying an unusable value verbatim was the first draft and it was worse than the bug it
 # replaced: PHASE_NUMBER is interpolated into a file path, so `../../etc/passwd` produced
 # `${PHASE_DIR}/../../etc/passwd-REVIEW.md`, where the old `printf "%02d"` had at least
-# mangled it to `00`. `code-review-fix.md`'s PADDED_PHASE validator already checks `^[0-9]+[A-Z]?(\.[0-9]+)*$` against its
-# own PADDED_PHASE -- the padded form, not the raw PHASE_NUMBER this step is handed -- while
-# `execute-phase.md` validates nothing at all; this step has two call sites and validates for
-# itself rather than trusting either. Anything else yields an EMPTY PADDED and the blocks
-# below refuse to build a path from it.
+# mangled it to `00`. Neither call site validates the value, so this step validates for itself.
+# Anything else yields an EMPTY PADDED and the blocks below refuse to build a path from it.
 # PHASE_DIR is checked for NON-EMPTINESS ONLY. Both inputs come from the caller's init query, so
 # neither is raw user input; only PHASE_NUMBER has a SHAPE (`^[0-9]+[A-Z]?(\.[0-9]+)*$`) to check
 # against. A filesystem path admits `..` and symlinked parents alike, so a shape
@@ -639,8 +627,8 @@ case "$_pn" in
   ''|*[!0-9.A-Z]*) _ok=0 ;;   # empty, or any character outside [0-9.A-Z] -- this is the traversal fence
   .*|*.)           _ok=0 ;;   # leading or trailing dot
   *..*)            _ok=0 ;;   # EMPTY SEGMENT. The three arms plus the letter-axis block below
-                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with the
-                              # callers' ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
+                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with
+                              # ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
                               # the retired `*.*.*` arity bound, which masked `1..2` by accident.
 esac
 # THE LETTER AXIS. The canonical grammar (src/phase-id.cts) is digits, an OPTIONAL single uppercase
@@ -825,8 +813,7 @@ _fix_any=0
 [ -f "${_pd}/${PADDED}-REVIEW-FIX.md" ] && _fix_any=1
 # Backups count too -- a converged loop's earlier iterations live only there. No backup is the
 # common case, and zsh's default NOMATCH aborts an unmatched glob (`no matches found`): nullglob
-# makes it expand to nothing in both shells, via the #2962 idiom of the cleanup_iteration_backups
-# step in code-review-fix.md, which restores the caller's setting.
+# makes it expand to nothing in both shells, via the #2962 idiom, and the caller's setting is restored.
 NG_WAS_SET=false; { shopt -q nullglob || [[ -o NULL_GLOB ]]; } 2>/dev/null && NG_WAS_SET=true
 shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
 # $(printf '%s' "$PADDED") per lint-workflow-shellcheck's #4109 remedy: a bare $VAR in a `for x in`

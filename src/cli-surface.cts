@@ -577,6 +577,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     requiredFlags: ['status'],
   },
   'skills-root': { ...RUN, positionals: 2 },
+  // #7878: `--from` and `--to` come from the record of the run (the global `--run`).
+  'skills-sync': { ...RUN, positionals: 1 },
 
   // ─── review-lane ───────────────────────────────────────────────────────────
   // Every sub reads --run-dir, --repo-root and --selected before branching (gsd-tools.cjs 1673-1799).
@@ -620,6 +622,17 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review.check-ids': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
   'review.open-findings': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
   'review.archive-pass': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+
+  // ─── the verbs of a code-review run (#7878) ────────────────────────────────
+  // Each reads its arguments from the record of the run (the global `--run`).
+  'review.scope': { ...RUN, positionals: 2 },
+  'review.start': { ...RUN, positionals: 2 },
+  // Runs fallow.
+  'review.structural-findings': { ...EXEC, positionals: 2 },
+  'review.accept': { ...RUN, positionals: 2 },
+  'review.fix-start': { ...RUN, positionals: 2 },
+  'review.fix-loop': { ...RUN, positionals: 2, valueFlags: ['after'] },
+  'review.fix-finish': { ...RUN, positionals: 2, booleanFlags: ['agent-failed'] },
 
   // ─── per-session pause (#6796, ADR-4962) ───────────────────────────
   // The session id comes from --session or a runtime key, never a terminal token; with neither, both verbs write and delete nothing.
@@ -1353,7 +1366,8 @@ const NEEDS: Record<string, string[][]> = {
   'intel.extract-exports': [ONE],
   'intel.patch-meta': [ONE],
   'intel.query': [ONE],
-  'lane-evidence-clear': [ONE],
+  // #7878: a path, or the global --run that names the review of a run.
+  'lane-evidence-clear': [['<1>', 'run']],
   'lane-evidence-persist': [['<3>']],
   'lane-evidence-read': [ONE],
   'learnings.delete': [ONE],
@@ -1455,6 +1469,13 @@ const NEEDS: Record<string, string[][]> = {
   'worktree.worker-status': [['path', 'root']],
   'write-profile': each('input'),
 };
+// #7878: each verb of one existing run takes its values from the global `--run`, and stops without it.
+for (const verb of [
+  'review.accept', 'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
+  'review.structural-findings', 'run.end', 'run.get', 'run.resume-command', 'run.set', 'skills-sync',
+]) NEEDS[verb] = [['run']];
+// `run set` also stops without a key, and without a value from either source.
+NEEDS['run.set'].push(['key'], ['value', 'stdin']);
 declare(Object.entries(NEEDS).map(([verb, needs]) => [verb, { needs }] as const));
 declare([['check.predicate', { callSiteFlags: ['phase-dir', 'phase-number', 'phase-req-ids'] }]]);
 
@@ -1492,8 +1513,8 @@ const WRITE_TARGETS: Record<string, WriteTargetSpec[]> = {
   'intel.patch-meta': [wordTarget('scratch', 'cwd', 2)],
   'prompt-budget': [flagTarget('scratch', 'process', 'output-metadata'), flagTarget('scratch', 'process', 'output-prompt')],
   'restore-custom-files': [flagTarget('config-dir', 'process', 'config-dir')],
-  // Without `--run-dir` the handler takes the current folder.
-  'review-lane.dispatch-step': [{ ...flagTarget('scratch', 'process', 'run-dir'), fallback: '.' }],
+  // Without `--run-dir` the handler takes the current folder. `dispatch-step --run` makes its own folder.
+  'review-lane.dispatch-step': [{ ...flagTarget('scratch', 'process', 'run-dir'), fallback: '.', madeByRun: true }],
   'review-lane.invoke': [{ ...flagTarget('scratch', 'process', 'run-dir'), fallback: '.' }],
   'worktree.create': [flagTarget('worktree', 'worktree', 'path'), flagTarget('scratch', 'project', 'manifest')],
   'worktree.record-agent': [flagTarget('scratch', 'project', 'manifest')],
@@ -1637,7 +1658,9 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
   'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
-  'review-lane.plan', 'review-lane.sections', 'review.check-ids', 'review.id-seed', 'review.open-findings',
+  'review-lane.plan', 'review-lane.sections', 'review.accept', 'review.check-ids', 'review.fix-finish',
+  'review.fix-loop', 'review.fix-start', 'review.id-seed', 'review.open-findings', 'review.scope',
+  'review.start', 'review.structural-findings',
   'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
   'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate', 'scaffold', 'smart-entry',
   'stamp-codebase-map', 'state-snapshot', 'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution',
@@ -1670,7 +1693,7 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   // The workstream of a run comes from its argument text and its record (#7877).
   'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
-  'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'state.sessions',
+  'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'skills-sync', 'state.sessions',
   'summary-extract', 'task.is-behavior-adding', 'task.resolve-content', 'template.select', 'todo.complete',
   'uat.classify-coverage', 'update-context', 'user-story.validate', 'verification.append-audit',
   'verification.fingerprint', 'verification.resolve-file', 'verify-path-exists', 'verify-summary',
@@ -1745,7 +1768,8 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
  * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
  * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
- * tell a workflow how to start agents, which an MCP client does not do through GSD.
+ * tell a workflow how to start agents, which an MCP client does not do through GSD. The `review` verbs of a code-review
+ * run and `skills-sync` take their values from a run record (`--run`, #7878), which MCP does not take.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
@@ -1763,9 +1787,11 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
   'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
-  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
+  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'review.accept',
+  'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
+  'review.structural-findings', 'run-with-timeout',
   'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest',
-  'skills-root', 'task.resolve-content', 'update-context', 'websearch',
+  'skills-root', 'skills-sync', 'task.resolve-content', 'update-context', 'websearch',
   'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
   'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
   'worktree.worker-status', 'write-profile',

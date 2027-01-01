@@ -2131,7 +2131,7 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
 
-The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase` and `mvp-phase`.
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `code-review` and `sync-skills`.
 
 ```bash
 # Start a run. The arguments stand after `--`, or come from a quoted heredoc.
@@ -2154,7 +2154,7 @@ gsd_run run list
 gsd_run run end --run <id>
 ```
 
-`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_file_prefix`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
 
 An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
 
@@ -2165,6 +2165,65 @@ A phase folder name must not hold a quote, a backtick, `$`, a backslash or a con
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+### Code review and skill sync
+
+These verbs read the arguments from the record of a `code-review` or `sync-skills` run (#7878). The workflows `code-review` and `code-review --fix` use the `code-review` run.
+
+```bash
+# Print the fields of the review, with the values of the reviewer and fixer prompts
+gsd_run query init.code-review --run <id>
+
+# Print the file scope, the depth and the next action
+gsd_run query review.scope --run <id>
+
+# Send the scope to the external reviewers of the run
+gsd_run review-lane dispatch-step --run <id>
+
+# Archive the last pass and print the id seed, right before the reviewer
+gsd_run query review.start --run <id>
+
+# Print the structural findings of fallow (runs fallow)
+gsd_exec query review.structural-findings --run <id>
+
+# Check and commit REVIEW.md, and print the summary
+gsd_run query review.accept --run <id>
+
+# Start a fix pass, step the --auto loop, and finish the fix
+gsd_run query review.fix-start --run <id>
+gsd_run query review.fix-loop --run <id> [--after review|fix]
+gsd_run query review.fix-finish --run <id> [--agent-failed]
+
+# Remove the reviewer evidence of the review of the run
+gsd_run lane-evidence-clear --run <id>
+
+# Sync the skills of a runtime to itself
+gsd_run skills-sync --run <id>
+```
+
+`review.scope` prints `action` (`review`, `stop` or `fix`), `source`, `base`, `files`, `files_note`, `depth`, `finish_owed` and `messages`. In the top folder of the checkout, `files` holds names that are relative to that folder. In another folder, it holds full paths. A depth rule can name a file from that folder or from the project folder. The `init.code-review --run` answer also holds `finish_owed`. It exits with 69 when no file is in the scope, the scope of the phase cannot be read and no `--files` value is given. With `--fix` and a `REVIEW.md`, it answers `fix` then. Call it before `dispatch-step --run`.
+
+The verb leaves planning files out of the scope and names each one. It reads the place of a file as it was looked up, below the checkout or the project. A file of your home folder that a `SUMMARY.md` names is listed with its full path in `REVIEW.md`.
+
+A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
+
+`review.structural-findings` takes `fallow` from `node_modules/.bin` of the project, then from the same place in the main checkout, then from `PATH`. It searches the main checkout only when the git folder of that checkout lists the worktree. It never runs a program that is inside a linked worktree of a repository, or that a link in such a worktree leads to. It names each one that it does not use.
+
+`review.fix-start` stores the step of the fix. A second call of the run takes it up, with `resumed` true, and does not run an agent whose result is there. It answers `ended` when the fix has ended, with `finished` true after the finish. A fix that was started stays owed until `review.fix-finish`. While it is owed, `review.start` refuses and changes nothing. After the finish, `review.start` removes the stored step, because a new review starts a new loop.
+
+`review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. In the first pass, the fixer is the awaited agent also without `--after`. The loop ends after three review passes.
+
+With `--auto`, `review.fix-finish` shows a partial result when a pass did not get the result of its agent. After a finish, `review.fix-start` answers `ended`, and a second finish changes no file, makes no commit and shows the result again. A finish that was cut off stays owed until a finish ends. A report with the same bytes as the report of an earlier run does not count as the report of the pass. After a finish with `--agent-failed`, `review.fix-start` starts the first pass again. `review.fix-loop` and `review.fix-finish` refuse while the earlier report is not moved aside.
+
+When no fix was started, `review.fix-loop` and `review.fix-finish` say so and change nothing. `review.fix-loop` refuses after a finish with `--agent-failed`, and names `review.fix-start`.
+
+Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. It shows no summary of success. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
+
+`review.accept`, `review.fix-loop` and `review.fix-finish` refuse a report that is a link. A configuration that cannot be read ends a review verb.
+
+`skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime. It fails when the skills folder of the runtime does not exist.
+
+### check phase-not-started
 
 ```bash
 # Answer if a command may convert a phase
@@ -2648,7 +2707,7 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 - **`sections`** prints one `<slug><TAB><reviews section>` line per lane.
 - **`flags`** prints the reviewer flags the roster declares, one per line in roster order, for the first-party and installed lanes (a lane can declare more than one, for example `--antigravity` and `--agy`). Only flags of the form `--` followed by lowercase letters, digits and hyphens are printed, so the output is safe to word-split in a shell loop; with no flag there is no output and no trailing newline.
 - **`availability`** prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`), in roster order. The probe is a bounded GET of `/v1/models` on the host `review.<lane>_host` names, or the lane's built-in default host when that key is unset. A host left at the built-in default counts as `available` only when the listing answers with a 2xx OpenAI-style `/v1/models` response, and warnings go to stderr.
-- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. `--context` is the context the step runs in, with the meaning it has for [`loop render-hooks`](#loop-hooks): pass `quick` for a step dispatched in a quick task. Without it the trait is looked up in the phase loop, where a step that lists only `quick` in `executionContexts` is not found; any other value is a usage error. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
+- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. `--context` is the context the step runs in, with the meaning it has for [`loop render-hooks`](#loop-hooks): pass `quick` for a step dispatched in a quick task. Without it the trait is looked up in the phase loop, where a step that lists only `quick` in `executionContexts` is not found; any other value is a usage error. The changed file paths are read from stdin, one per line (none when stdin is a terminal). With `--run <id>`, all these inputs come from the run record of a code review, and the flags above have no effect.
 - **`invoke`** runs the lane named by `--slug` and prints its result as JSON; an unknown or not-ok lane prints `{ slug, ok: false, reason, detail }`. `--as <name>` runs the lane as a [reviewer instance](CONFIGURATION.md#review-settings) of that name, writing `gsd-review-<name>.md` under `--run-dir`, with `--model` and `--agent` supplying the instance's model and agent. `--prompt-file` substitutes a different prompt. `--explicit` marks the lane as explicitly requested. A prompt over the lane's cap is refused, never trimmed.
 
 ### Review scope

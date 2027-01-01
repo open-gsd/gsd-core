@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { retryRenameSync } from './shell-command-projection.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5019 CJS interop
 import io = require('./io.cjs');
 
@@ -30,9 +31,10 @@ export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 // The header only; the block is the rest of the file.
 const STATE_RE = /^([A-Za-z0-9]{6})\n(auto|once)\n/;
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
-const LANES = 'gsd-review-lanes-';
+/** The name of a folder of the lanes, before its random part. */
+export const LANE_DIR_PREFIX = 'gsd-review-lanes-';
 
-const defaultTmp = (): string => process.env.TMPDIR || (process.platform === 'win32' ? os.tmpdir() : '/tmp');
+export const defaultTmp = (): string => process.env.TMPDIR || (process.platform === 'win32' ? os.tmpdir() : '/tmp');
 
 export function laneStatePath(reviewPath: string, tmpDir: string = defaultTmp()): string {
   const key = crypto.createHash('sha256').update(path.resolve(reviewPath)).digest('hex').slice(0, 16);
@@ -43,7 +45,7 @@ const ownedByCurrentUser = (st: fs.Stats): boolean => process.platform === 'win3
 
 /** The lane dir `suffix` names under tmpDir, or null unless it is a real directory we own. */
 function ownedLaneDir(tmpDir: string, suffix: string): string | null {
-  const dir = path.join(tmpDir, LANES + suffix);
+  const dir = path.join(tmpDir, LANE_DIR_PREFIX + suffix);
   try {
     const st = fs.lstatSync(dir);
     return st.isDirectory() && ownedByCurrentUser(st) ? dir : null;
@@ -126,6 +128,8 @@ export function clearLaneEvidence(reviewPath: string, opts: { keepAuto?: boolean
 export function cmdLaneEvidencePersist(args: string[], error: Report): void {
   const [reviewPath, suffix, mode] = args;
   if (!reviewPath || !suffix || !mode) { error('Usage: lane-evidence-persist <review-path> <suffix> <auto|once>', ERROR_REASON.USAGE); return; }
+  // The call names no place here, so the check of the call saw none. `TMPDIR` can name any folder (#7878).
+  assertWriteAllowed('scratch', defaultTmp(), process.cwd());
   let block: string;
   try { block = fs.readFileSync(0).toString('utf8'); } catch (e) {
     // The reviewer may still cite the lane dir, so keep it now; a `once` state (read ignores it)

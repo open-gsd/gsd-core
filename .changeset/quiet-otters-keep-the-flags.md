@@ -1,0 +1,5 @@
+---
+type: Fixed
+pr: 8141
+---
+**Code review keeps your flags and gives fallow findings to the reviewer** — Before, the findings of fallow reached no reviewer (#7552). The `--fix --auto` loop lost its pass count and its file list in a new shell (#7610). A flag that you typed could be lost or ignored without a message (#7696). Now the workflows read your arguments one time and keep them in a run record. An unknown flag is refused. `/gsd-update --sync` now refuses `--dry-run` together with `--apply`. The copy loop of `/gsd-update --sync` is gone, because the refusal of a sync between runtimes (#3025) made it unreachable. A phase with no listed files whose scope cannot be read now stops with exit code 69, where the review was skipped before. A configuration that cannot be read now stops the review. The review names each file of its scope that is outside the repository, and each file name that it drops. It does not use a phases folder that leads out of the project, or a report that is a link. After a failed fixer, no summary of success is shown. A sync of a runtime without a skills folder says so. A custom phase id now reviews its own files. (#7878)
