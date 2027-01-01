@@ -704,12 +704,17 @@ export interface SilentRepository {
 
 /** How `text` of a refusal names the silent repositories; `show` formats one folder. Null for none. */
 export function silentText(silent: readonly SilentRepository[], show: (dir: string) => string): string | null {
-  const named = (asked: boolean): string => silent
-    .filter((repo) => (repo.reason !== 'not-a-folder') === asked)
+  // For the project folder (`name` '') git answered, and it named another top level.
+  const astray = (repo: SilentRepository): boolean => repo.name === '' && repo.reason === 'other-top-level';
+  const named = (keep: (repo: SilentRepository) => boolean): string => silent
+    .filter(keep)
     .map((repo) => show(repo.realPath))
     .join(' and ');
-  const [asked, other] = [named(true), named(false)];
+  const asked = named((repo) => repo.reason !== 'not-a-folder' && !astray(repo));
+  const other = named((repo) => repo.reason === 'not-a-folder');
+  const elsewhere = named(astray);
   const parts = [
+    ...(elsewhere ? [`git reports another top level for ${elsewhere} (see core.worktree)`] : []),
     ...(asked ? [`git did not answer in ${asked}`] : []),
     ...(other ? [`${other} is no folder that can be read (git was not started there)`] : []),
   ];
@@ -832,8 +837,8 @@ export function otherText(checkout: OtherCheckout, show: (dir: string) => string
  * `.git` entry, and that repository (the common git folder) is the one of the project folder; or there is no `.git`
  * entry from the folder of the shell up to the project folder. A shell in any other repository of its own
  * (`probeOwnRepository`) is `other`. A shell for which git does not answer is `unanswered`, as is a shell in a listed
- * folder that does not answer. A `planning.sub_repos` list that cannot be read is a `ScopeUnreadable`.
- * A project folder whose git reports another top level (`core.worktree`) proves nothing.
+ * folder that does not answer. A `planning.sub_repos` list that cannot be read is a `ScopeUnreadable`. A shell whose
+ * git reports a top level that is not one of its repository (`core.worktree`) proves nothing for the project folder.
  */
 export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   requireProjectContext(ctx, 'workingCheckout');
@@ -884,11 +889,21 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
     return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
   };
   const ofShell = !project && isProjectRepository();
-  // The top level of a shell of the project repository is its own, or that repository is bare and has none.
-  const isOwnTop = (dir: string): boolean => probeSubRepo(dir) === 'own'
-    || localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: dir }).stdout.trim() === 'true';
+  // One rule for all layouts: where a repository answers for the shell, its top level is a repository of its own, or
+  // bare and without one, and it has the same common git folder.
+  const isOwnTop = (): boolean => {
+    const { gitCommonDir } = ctx;
+    if (gitCommonDir === null) return true;
+    const of = resolveProjectContext(worktreeRoot, { explicit: worktreeRoot }).gitCommonDir;
+    if (of === null || !isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return false;
+    return probeSubRepo(worktreeRoot) === 'own'
+      || localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: worktreeRoot }).stdout.trim() === 'true';
+  };
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
-    if (probeSubRepo(projectRoot) === 'other-top-level' || (ofShell && !isOwnTop(worktreeRoot))) return unanswered(projectRoot);
+    if (!isOwnTop()) {
+      const silentFolder = { name: '', folder: projectRoot, realPath: realOf(projectRoot) };
+      return { kind: 'unanswered', silent: { ...silentFolder, reason: 'other-top-level' } };
+    }
     return { kind: 'project', dir: ofShell ? worktreeRoot : projectRoot, leading: [] };
   }
   const first = silent[0] ?? project;

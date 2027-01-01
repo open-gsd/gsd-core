@@ -651,6 +651,10 @@ export function switchToWorkBranch(
   const { branch: base, verified } = resolveBaseBranchDiagnosticsWithConfig(
     resolveProjectContext(cwd, { explicit: cwd }),
     readEffectiveGitConfig(ctx).baseBranch,
+    // The query of the remote stops on a prompt or a stalled transfer, as the fetch below does.
+    { execGit: (args, opts) => (args[0] === 'remote'
+      ? execGitSeam([...STALL_LIMITS, ...args], { ...opts, env: fetchEnv(cwd) })
+      : execGitSeam(args, opts)) },
   );
   if (!verified) {
     return failed('base_branch_unverified', 'git could not report the default branch, so no branch was made');
