@@ -620,7 +620,12 @@ describe('#7878: one name and one rule for each file', () => {
     const sha = h.git(path.join(root, 'frontend'), 'rev-parse', '--short', 'HEAD').trim();
     h.write(root, `${phase}/02-01-SUMMARY.md`, `---\nkey-files:\n  created:\n    - low/a.js\n    - shared/e.js\n---\n\n# Summary\n\n## Task Commits\n\n1. **Task 1: t** - \`${sha}\`\n`);
     h.commit(root, 'docs(02-01): summary', phase);
-    const scope = scopeOf(path.join(root, 'backend'), '2');
+    // The search for the project stops at the home folder, so that is not the sub-repo here.
+    const home = createTempDir('gsd-7878-home-');
+    t.after(() => cleanup(home));
+    const backend = path.join(root, 'backend');
+    const { run } = h.ok(backend, ['run', 'start', 'code-review', '--stdin'], { input: '2\n', home }).json;
+    const scope = h.ok(backend, ['query', 'review.scope', '--run', run], { home }).json;
     assert.equal(scope.depth, 'deep', messagesOf(scope));
     // The files outside the sub-repo of the shell have full paths.
     const others = scope.files.filter((file) => path.isAbsolute(file)).map((file) => file.split('/').slice(-3).join('/')).sort();
