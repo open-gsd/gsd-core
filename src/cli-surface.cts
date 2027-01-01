@@ -1778,23 +1778,28 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * user (`src/config.cts`), and that migration takes no value from the caller. The `run` verbs serve the shell blocks
  * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
  * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
- * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
- * tell a workflow how to start agents, which an MCP client does not do through GSD.
+ * input or from a run, neither of which an MCP call gives; `quick-tasks-log` takes a run only. `check.dispatch-gate`,
+ * the `git.` verbs, `quick-batch.item` and `quick-batch.merge-manifest` serve the shell blocks too: they record a
+ * dispatch, switch or commit in the checkout (its hooks run), or make a folder or a file (#7888).
+ * `dispatch-capacity` and `dispatch-should-flatten` only print a value: they tell a workflow how to start agents,
+ * which an MCP client does not do through GSD.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
   'capability.remove', 'capability.set', 'capability.state', 'capability.trust', 'capability.trust.list',
-  'capability.trust.revoke', 'capability.update', 'check.predicate', 'check.prohibition-enforcement',
+  'capability.trust.revoke', 'capability.update', 'check.dispatch-gate', 'check.predicate',
+  'check.prohibition-enforcement',
   'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
   'claude-orchestration.resolve-wave-dispatch', 'commit-docs-guard.disable', 'commit-docs-guard.enable',
   'commit-to-subrepo', 'config-save-defaults', 'detect-custom-files', 'dispatch-capacity', 'dispatch-isolation',
   'dispatch-should-flatten', 'effort.sync', 'extract-messages', 'generate-claude-md', 'generate-claude-profile',
-  'generate-dev-preferences', 'git.base-branch', 'graphify.build', 'graphify.diff', 'graphify.query',
-  'graphify.status', 'init.list-workspaces', 'init.new-workspace', 'init.remove-workspace', 'init.update',
+  'generate-dev-preferences', 'git.base-branch', 'git.commit-changes', 'git.commit-plan', 'git.work-branch',
+  'graphify.build', 'graphify.diff', 'graphify.query', 'graphify.status','init.list-workspaces', 'init.new-workspace', 'init.remove-workspace', 'init.update',
   'inspect-dispatch-isolation', 'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read',
   'learnings.copy', 'learnings.delete', 'learnings.list', 'learnings.prune', 'learnings.query',
   'normalize-test-command', 'package-legitimacy.check', 'pr-subrepo', 'profile-questionnaire', 'profile-sample',
-  'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
+  'quick-batch.cleanup-entry', 'quick-batch.item', 'quick-batch.merge-manifest', 'quick-tasks-log',
+  'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
   'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
   'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
@@ -1825,7 +1830,7 @@ const MCP_TEXT: Record<string, string[]> = {
   'quick-batch.complete': ['description', 'directory'],
   'quick-batch.merge-routing': ['detail'],
   'quick-batch.parse-args': ['text', '<1+>'],
-  'quick-tasks-append': ['task', 'directory', 'status', '<1>'],
+  'quick-tasks-append': ['task', 'directory', 'status', 'require-branch', '<1>'],
   'refactor.decline': ['reason'],
   scaffold: ['name'],
   'state.add-blocker': ['text'],
