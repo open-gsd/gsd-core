@@ -487,9 +487,8 @@ describe('#7878: review.scope, the folder of a name', () => {
   test('in a linked worktree of a sub-repo a name below that sub-repo is the file of the worktree', (t) => {
     const names = ['backend/src/a.js', 'backend/src/new.js', 'web/src/w.js', 'plain/p.js'];
     const { root } = h.project(t, { sources: [], summary: null, config: { planning: { sub_repos: ['backend', 'web', 'plain'] } } });
-    // Outside the phase commit, which would put the file in the scope.
-    h.write(root, '.gitignore', 'backend/\nweb/\n');
-    h.commit(root, 'chore: ignore the sub-repos');
+    // Not a committed .gitignore: the range of the phase holds every commit since the phase folder was added.
+    h.write(root, '.git/info/exclude', 'backend/\nweb/\n');
     h.write(root, 'plain/p.js', 'x\n');
     h.write(root, '.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', ...names.map((name) => `    - ${name}`), '---', ''].join('\n'));
     h.commit(root, 'docs(02-01): summary');
