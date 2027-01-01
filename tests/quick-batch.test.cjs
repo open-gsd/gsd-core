@@ -1936,6 +1936,74 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(skipped.json.reason, 'skipped_commit_docs_false');
   });
 
+  test('the project folder answers for a shell only when that is proven; each other shell is refused and writes nothing', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const api = subRepo(project, 'api');
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
+    const batches = path.join(project.planning, 'quick-batches');
+    const manifest = path.join(batches, id, 'BATCH.json');
+    const calls = [
+      ['quick-batch', 'update', '--batch', id, '--record-head'],
+      ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD'],
+      ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD'],
+    ];
+    const refusedIn = (cwd, says) => {
+      const before = [fs.readFileSync(manifest, 'utf-8'), fs.readdirSync(batches)];
+      for (const args of calls) {
+        const refused = cli(project, args, { cwd });
+        assert.notEqual(refused.exitCode, 0, `${cwd}: ${args.join(' ')}: ${refused.output}`);
+        assert.match(refused.output, says, `${cwd}: ${args.join(' ')}`);
+      }
+      assert.deepEqual([fs.readFileSync(manifest, 'utf-8'), fs.readdirSync(batches)], before);
+    };
+
+    // A repository below a listed folder that is not listed, healthy and then broken.
+    const tool = subRepo(project, path.join('api', 'tool'));
+    refusedIn(tool, /tool[^,.]*, a repository that is not in planning\.sub_repos/);
+    fs.writeFileSync(path.join(tool, '.git', 'HEAD'), 'junk\n');
+    refusedIn(tool, /repository that is not in planning\.sub_repos|git did not answer/);
+
+    // A linked worktree inside the listed folder whose admin folder is gone.
+    const pruned = path.join(api, 'pruned');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'pruned', pruned], api);
+    cleanup(path.join(api, '.git', 'worktrees', 'pruned'));
+    refusedIn(pruned, /git did not answer/);
+
+    // A linked worktree of the listed folder, after the folder lost its HEAD.
+    const tree = path.join(project.root, 'api-tree');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'work', tree], api);
+    fs.unlinkSync(path.join(api, '.git', 'HEAD'));
+    refusedIn(tree, /git did not answer/);
+
+    // Proven: the project folder, a plain folder of it, one with a `.git` folder without HEAD, and a linked
+    // worktree of its repository.
+    const plain = path.join(project.root, 'docs');
+    fs.mkdirSync(path.join(plain, 'empty', '.git'), { recursive: true });
+    const other = makeProject(t, { planning: false });
+    const linked = path.join(other.root, 'linked');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'linked', linked]);
+    for (const cwd of [project.root, plain, path.join(plain, 'empty'), linked]) {
+      const done = cli(project, ['quick-batch', 'update', '--batch', id, '--record-head'], { cwd });
+      assert.equal(done.exitCode, 0, `${cwd}: ${done.output}`);
+    }
+  });
+
+  test('a shell whose context lookup failed is not answered from the project folder', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const deep = path.join(subRepo(project, 'api'), 'a', 'b');
+    fs.mkdirSync(deep, { recursive: true });
+    const ctx = stubProjectContext(project.root);
+    const created = createBatch(ctx, TWO_ITEMS, {});
+    assert.equal(created.ok, true, created.ok ? '' : created.reason);
+    // What the context holds when git did not answer in the folder of the shell.
+    const lost = { ...ctx, worktreeRoot: deep, repoRoot: deep, gitCommonDir: null, startDir: deep };
+    const refused = resumeBatch(lost, created.value.batchId, { currentBaseRevision: 'HEAD' });
+    assert.equal(refused.ok, false);
+    assert.match(refused.reason, /git did not answer in [^,.]*api/);
+  });
+
   for (const verb of ['update', 'resume']) {
     test(`${verb} names a project folder that does not answer, and prints no command for another repository (#8113)`, (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
