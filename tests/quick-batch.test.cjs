@@ -1957,9 +1957,82 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const refused = cli(project, ['quick-batch', 'update', '--batch', id, '--record-head'], { cwd });
       assert.notEqual(refused.exitCode, 0, `${cwd}: ${refused.output}`);
       assert.match(refused.output, /a repository that is not in planning\.sub_repos/, cwd);
+      // `web` holds only a bare repository, so it does not answer. No refusal advises to list a nested folder (N3).
+      assert.match(refused.output, /\(go to a listed folder or the project folder\)/, cwd);
+      assert.doesNotMatch(refused.output, /list it/, cwd);
     }
     assert.equal(gitIn(project, ['rev-parse', 'HEAD']), head);
     assert.equal(fs.readFileSync(manifest, 'utf-8'), before);
+  });
+
+  test('the words of a refusal in a repository that is not listed follow what is listed and what answers', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    subRepo(project, 'api');
+    const tool = subRepo(project, path.join('api', 'tool'));
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
+    const refusal = () => cli(project, ['quick-batch', 'update', '--batch', id, '--record-head'], { cwd: tool }).output;
+    assert.match(refusal(), /sub_repos \(go to a listed folder or the project folder\), so/);
+    // The same through a link from another folder: the real path of the shell counts (`--cwd`).
+    const link = path.join(project.root, 'link');
+    fs.mkdirSync(path.join(tool, 'src'));
+    fs.symlinkSync(path.join(tool, 'src'), link, 'junction');
+    const linked = cli(project, ['quick-batch', 'update', '--batch', id, '--record-head', '--cwd', link]);
+    assert.notEqual(linked.exitCode, 0, linked.output);
+    assert.match(linked.output, /tool[^,.]*, a repository that is not in planning\.sub_repos/);
+    // With the project folder silent, only a listed folder is left to go to.
+    fs.appendFileSync(path.join(project.root, '.git', 'config'), '[bad\n');
+    assert.match(refusal(), /git did not answer in [^,]*\(go to a listed folder\)/);
+  });
+
+  test('the git verbs commit nothing from a project folder whose repository is not its own, or with an unreadable list', (t) => {
+    const project = makeProject(t, { git: true });
+    const other = makeProject(t, { git: true, planning: false });
+    const verbs = [['git', 'commit-changes', 'feat: x'], ['git', 'work-branch', 'feat/x'], ['git', 'commit-plan', 'm', '--plan', 'p.md']];
+    const head = () => gitIn(project, ['rev-parse', 'HEAD'], other.root);
+    const before = head();
+    gitIn(project, ['config', 'core.worktree', other.root]);
+    fs.writeFileSync(path.join(other.root, 'mine.txt'), 'mine\n');
+    fs.mkdirSync(path.join(project.root, 'src'));
+    for (const cwd of [project.root, path.join(project.root, 'src')]) {
+      for (const args of verbs) {
+        const refused = cli(project, args, { cwd });
+        assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
+        assert.match(refused.output, /git did not answer in/, args.join(' '));
+      }
+    }
+    assert.equal(head(), before);
+    gitIn(project, ['config', '--unset', 'core.worktree']);
+    writeConfig(project, { planning: { sub_repos: ['../outside'] } });
+    for (const args of verbs) {
+      const refused = cli(project, args);
+      assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
+      assert.match(refused.output, /planning\.sub_repos cannot be read/, args.join(' '));
+    }
+  });
+
+  test('git work-branch starts at the default branch of the repository in which it acts', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    // `develop` is the default branch, and `main` is an old one.
+    const upstream = subRepo(project, 'upstream');
+    gitIn(project, ['checkout', '-q', '-b', 'develop'], upstream);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'newer'], upstream);
+    const tip = gitIn(project, ['rev-parse', 'develop'], upstream);
+    const api = path.join(project.root, 'api');
+    gitIn(project, ['clone', '-q', upstream, api]);
+    gitIn(project, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', upstream, 'lib'], api);
+    gitIn(project, ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'lib'], api);
+    for (const cwd of [path.join(api, 'lib'), api]) {
+      const done = cli(project, ['git', 'work-branch', 'feat/x'], { cwd });
+      assert.equal(done.exitCode, 0, `${cwd}: ${done.output}`);
+      assert.equal(gitIn(project, ['rev-parse', 'HEAD'], cwd), tip, cwd);
+    }
+    // A configured branch stays the first source, and the refusal names it and the folder.
+    writeConfig(project, { git: { base_branch: 'release' }, planning: { sub_repos: ['api'] } });
+    const refused = cli(project, ['git', 'work-branch', 'feat/y'], { cwd: api });
+    assert.notEqual(refused.exitCode, 0, refused.output);
+    assert.match(refused.output, /no origin\/release to start the branch from in [^:]*api/);
   });
 
   test('a commit of a run that commit_docs skips does not ask the folder that does not answer', (t) => {
@@ -2001,7 +2074,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const tool = subRepo(project, path.join('api', 'tool'));
     refusedIn(tool, /tool[^,.]*, a repository that is not in planning\.sub_repos/);
     fs.writeFileSync(path.join(tool, '.git', 'HEAD'), 'junk\n');
-    refusedIn(tool, /repository that is not in planning\.sub_repos|git did not answer/);
+    refusedIn(tool, /git did not answer in [^,.]*tool/);
 
     // A linked worktree inside the listed folder whose admin folder is gone.
     const pruned = path.join(api, 'pruned');
