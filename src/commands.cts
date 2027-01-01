@@ -2176,10 +2176,10 @@ function refuseSilentFiles(
   filesRemoved: string[] | undefined,
   amend: boolean,
 ): string[] {
-  const silent = repos.flatMap((repo) => repo.places.map((realPath) => ({
-    realPath,
+  const silent = repos.map((repo) => ({
+    realPath: repo.realPath,
     message: `${silentText([repo], (dir) => ioMod.formatDiagnosticToken(dir))}, and this commit holds files of it, so nothing is committed`,
-  })));
+  }));
   if (silent.length === 0) return [];
   const cwd = ctx.worktreeRoot;
   const removed = filesRemoved ?? [];

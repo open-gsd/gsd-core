@@ -946,7 +946,13 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   }
   const project = silentProject(projectRoot);
   const below = startDir ? repositoryBelow(projectRoot, startDir) : null;
-  const ofShell = !project && passedOver(projectRoot) === null && sharesProjectRepository(ctx);
+  const isProjectRepository = (): boolean => {
+    const { gitCommonDir } = ctx;
+    if (gitCommonDir === null || passedOver(projectRoot) !== null) return false;
+    const of = resolveProjectContext(projectRoot, { explicit: projectRoot }).gitCommonDir;
+    return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
+  };
+  const ofShell = !project && isProjectRepository();
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
     const fault = topFault(ctx.gitCommonDir, worktreeRoot, startDir);
     if (fault !== null) {
@@ -1000,48 +1006,32 @@ export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
 }
 
 /**
- * Whether the repository of the shell (the common git folder) is the one of the project folder. No answer where git
- * names none for one of the two.
+ * The `planning.sub_repos` folders that do not answer, as a commit in the checkout of the shell meets them. Each is
+ * probed where it is.
+ *
+ * In a checkout that holds the project folder, each listed folder counts at its own place. In a checkout that does not
+ * (a linked worktree, or a repository of its own), two places count for each name: the listed folder's own place when
+ * it lies inside that checkout, judged as above; and `<top>/<below>/<name>`, where `below` is the place of the project
+ * folder in its own checkout. The second is silent when it has a `.git` entry and does not answer; a folder without one,
+ * or none, holds only files of the checkout itself.
+ *
+ * A list that cannot be read is `subReposProblem`'s to report.
  */
-function sharesProjectRepository({ gitCommonDir, projectRoot }: ProjectContext): boolean {
-  if (gitCommonDir === null) return false;
-  const of = resolveProjectContext(projectRoot, { explicit: projectRoot }).gitCommonDir;
-  return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
-}
-
-/**
- * The `planning.sub_repos` folders that do not answer, each with the places in which its files can be. In a linked
- * worktree of the project the folder of that name in the worktree counts too, and it can be the silent one. A
- * repository of its own has no such folder, and neither has a checkout for which git cannot say which repository it is
- * of: a commit there must not stop. A listed folder that is not there holds no files of a repository, so only the
- * files that the project tracks or had below its name can come up; where the linked worktree has an ordinary folder of
- * that name, its files are the worktree's own. A list that cannot be read is `subReposProblem`'s to report.
- */
-export function silentListedRepositories(ctx: ProjectContext): Array<SilentRepository & { places: string[] }> {
+export function silentListedRepositories(ctx: ProjectContext): SilentRepository[] {
   requireProjectContext(ctx, 'silentListedRepositories');
   try {
     const listed = listedRepositories(ctx);
-    let other: string | null = null;
-    if (listed.length > 0 && !isInside(ctx.worktreeRoot, ctx.projectRoot) && sharesProjectRepository(ctx)) {
-      const main = path.dirname(ctx.gitCommonDir as string);
-      const below = isInside(main, ctx.projectRoot) ? path.relative(realDir(main), realDir(ctx.projectRoot)) : '';
-      other = path.join(ctx.worktreeRoot, below);
-    }
-    return listed.flatMap((repo) => {
-      const places = [repo];
-      if (other !== null) {
-        const dir = path.join(other, repo.name);
-        const stat = statEvidence(dir);
-        const there = stat.kind === 'found' && stat.value.isDirectory();
-        // A folder that the checkout does not have is not a silent one.
-        const kind = there ? probeSubRepo(dir) : 'no-entry' as const;
-        // 'none' is a listed folder that is not there; one that cannot be read stays silent.
-        if (there && kind === 'no-entry' && statEvidence(repo.realPath).kind === 'none') return [];
-        places.push({ name: repo.name, folder: dir, realPath: dir, kind });
-      }
-      const silent = silentOf(places)[0];
-      return silent ? [{ ...silent, places: places.map((place) => place.realPath) }] : [];
+    const { worktreeRoot, projectRoot } = ctx;
+    if (listed.length === 0 || isInside(worktreeRoot, projectRoot)) return silentOf(listed);
+    const own = resolveProjectContext(projectRoot, { explicit: projectRoot }).worktreeRoot;
+    const below = isInside(own, projectRoot) ? path.relative(realDir(own), realDir(projectRoot)) : '';
+    const there = listed.map(({ name }) => {
+      const dir = path.join(worktreeRoot, below, name);
+      const stat = statEvidence(dir);
+      const kind = stat.kind === 'found' && stat.value.isDirectory() ? probeSubRepo(dir) : 'no-entry' as const;
+      return { name, folder: dir, realPath: dir, kind };
     });
+    return silentOf([...listed.filter((repo) => isInside(worktreeRoot, repo.realPath)), ...there]);
   } catch (error) {
     if (error instanceof ScopeUnreadable) return [];
     throw error;
