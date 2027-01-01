@@ -95,6 +95,8 @@
  *                                    {repo, release, reference, environment, status, tag}) as
  *                                    milestones/vX.Y-RELEASE-MAP.json and record it in MILESTONES.md
  *                                    (#5706; validated before any write, absent = unchanged)
+ *     [--accomplishments-file <file>] Curated MILESTONES.md "Key accomplishments" (JSON array of strings;
+ *                                    #6175; validated before any write; absent = SUMMARY one-liners, repeats dropped)
  *
  *   milestone next-step <version>      Route the milestone-end step from the audit file: {route: audit|gap-closure|close,
  *                                      next_command, ...}; missing/stale/unknown audit -> audit (#6724)
@@ -4294,9 +4296,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
+            // #6175: optional file of curated accomplishments (a JSON array of strings); same
+            // bare-flag contract as --release-map.
+            const accomplishmentsFile = parsed['accomplishments-file'];
+            if (accomplishmentsFile !== null && accomplishmentsFile.trim() === '') {
+              error('milestone complete: --accomplishments-file requires a file path (a JSON array of accomplishment strings) — nothing has been changed.', ERROR_REASON.USAGE);
+            }
             // The version is the first word wherever the flags stand, so `--dry-run v1.0` reads too.
             const version = positionalWords(args, specFor('milestone.complete'), 2)[0];
-            milestone.cmdMilestoneComplete(ctx, version, { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            milestone.cmdMilestoneComplete(ctx, version, { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap, accomplishmentsFile }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion

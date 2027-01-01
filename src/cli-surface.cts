@@ -400,9 +400,9 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     interleavedPositionals: true,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
     booleanFlags: ['archive-phases', 'archive-quick', 'confirm', 'dry-run', 'force', 'no-archive-phases'],
-    // A bare --release-map reads as '' (not null) so the handler can refuse it with today's exit reason.
-    valueFlags: ['release-map'],
-    bareEmptyFlags: ['release-map'],
+    // A bare --release-map / --accomplishments-file reads as '' (not null) so the handler can refuse it with today's exit reason.
+    valueFlags: ['accomplishments-file', 'release-map'],
+    bareEmptyFlags: ['accomplishments-file', 'release-map'],
     multiwordFlags: ['name'],
   },
   'progress.bar': { ...RUN, positionals: 2 },
@@ -1566,7 +1566,7 @@ const READ_PATHS: Record<string, string[]> = {
   'inspect-dispatch-isolation': ['cwd-target', 'prompt-file'],
   'intel.extract-exports': ['#2'],
   'loop.render-hooks': ['config-dir'],
-  'milestone.complete': ['release-map'],
+  'milestone.complete': ['accomplishments-file', 'release-map'],
   'milestone.release-tags': ['map'],
   'phase.tdd-applicable': ['#2'],
   'profile-sample': ['path'],

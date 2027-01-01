@@ -2569,6 +2569,7 @@
       ],
       "positionals": 3,
       "flags": {
+        "accomplishments-file": "value-or-bare",
         "archive-phases": "boolean",
         "archive-quick": "boolean",
         "confirm": "boolean",
@@ -2591,6 +2592,7 @@
       "workstreamScoped": true,
       "interleavedPositionals": true,
       "bareEmpty": [
+        "accomplishments-file",
         "release-map"
       ]
     },

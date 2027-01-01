@@ -37,7 +37,7 @@
  *            SUMMARY.md glob: under a `nullglob`
  *            left set by an earlier block in the SAME shell session (the
  *            `extract_accomplishments` step, a few hundred lines earlier in
- *            this same file), an unmatched glob expands to zero operands,
+ *            this same file, until #6175), an unmatched glob expands to zero operands,
  *            so `cat` reads from stdin instead of erroring — and blocks
  *            forever if that stdin is not already at EOF.
  *
@@ -321,7 +321,7 @@ test('#3409 G4: the milestone summary read does not hang with no summaries', (t)
   //  1. `nullglob` set — not by this fenced block itself (it sets nothing),
   //     but by an EARLIER block in the SAME workflow file/shell session
   //     (`extract_accomplishments`'s `shopt -s nullglob`, a few hundred
-  //     lines above this one). 40-design.md's B11 names this exact
+  //     lines above this one, until #6175 removed that glob). 40-design.md's B11 names this exact
   //     "latent option from a different block" hazard as why Detector B
   //     flags this site even though it never sets the option locally.
   //  2. stdin genuinely blocked, not just closed. Node's spawnSync closes

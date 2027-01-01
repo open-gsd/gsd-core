@@ -737,6 +737,8 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   phase_moved: 'UNAVAILABLE',
   unsafe_phase_folder: 'UNAVAILABLE',
   unknown_run_key: 'USAGE',
+  // #6175 adds the --accomplishments-file refusal of milestone complete: 66 -> 67.
+  accomplishments_file_invalid: 'UNAVAILABLE',
   usage: 'USAGE',
   unknown: 'FAIL',
 };
@@ -749,7 +751,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 66-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 67-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });

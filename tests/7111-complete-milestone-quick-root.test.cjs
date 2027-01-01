@@ -46,11 +46,14 @@ function answerYes(body) {
 
 /** Run one fence in its own shell, with the typed arguments put where the runtime puts them. */
 function runFence(cwd, body, typed) {
+  // The curated list the extract_accomplishments step writes before this one (#6175).
+  fs.writeFileSync(path.join(cwd, 'accomplishments.json'), '["Shipped a"]');
   const script = [
     'gsd_run() { node "$GSD_TOOLS" "$@"; }',
     body
       .replace('\n$ARGUMENTS\nGSD_ARGS_END', () => `\n${typed}\nGSD_ARGS_END`)
-      .replaceAll('v[X.Y]', 'v1.0'),
+      .replaceAll('v[X.Y]', 'v1.0')
+      .replaceAll('[ACCOMPLISHMENTS_FILE]', 'accomplishments.json'),
   ].join('\n');
   const r = runHook('-c', [script], {
     interpreter: 'bash',
@@ -156,6 +159,7 @@ describe('#7111 complete-milestone quick tasks follow the active workstream', ()
     runFence(dir, answerYes(fence('milestone.complete')), 'v1.0 --ws alpha');
     assert.ok(fs.existsSync(path.join(wsDir(dir), 'milestones', 'v1.0-quick', '260101-ws-task')));
     assert.ok(!fs.existsSync(path.join(wsDir(dir), 'quick', '260101-ws-task')));
+    assert.ok(readFileNormalized(path.join(wsDir(dir), 'MILESTONES.md')).split('\n').includes('- Shipped a'), 'the supplied line reaches the entry (#6175)');
     assert.deepEqual(snapshotRoot(dir), before);
   });
 

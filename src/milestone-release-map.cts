@@ -13,6 +13,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { safeJsonParse } from './security.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6796: capability-ledger.cjs is an export= CommonJS module
+import capabilityLedger = require('./capability-ledger.cjs');
+
+const { readSmallRegularFile, LedgerIOError } = capabilityLedger;
 
 /** Maximum number of entries a single release map may carry. */
 export const MAX_RELEASE_MAP_ENTRIES = 256;
@@ -189,37 +193,43 @@ export function serializeReleaseMapArchive(version: string, map: readonly Releas
   return `${JSON.stringify({ version, entries: map }, null, 2)}\n`;
 }
 
+export type BoundedJsonFileRead = { ok: true; value: unknown } | { ok: false; error: string };
+
 /**
- * Read and validate a caller-supplied `--release-map` file. Refuses anything
- * that is not a regular file (directory, FIFO, device), anything over 1 MiB and
- * anything unreadable or unparseable, without ever opening a non-regular file.
+ * Read a caller-supplied JSON input file of at most `maxBytes` bytes and parse
+ * it with `safeJsonParse`. The one reader behind `--release-map` and
+ * `--accomplishments-file` (#6175): it reads through the shared bounded reader
+ * (`readSmallRegularFile`), which opens the path once without blocking and
+ * checks the type and size on that open descriptor, so a FIFO, a device, a
+ * directory, a file over the cap, or a file swapped for a larger one after the
+ * check is refused without an unbounded read. `subject` names the input in
+ * every message (`release map`, `accomplishments`).
+ */
+export function readBoundedJsonFile(filePath: string, maxBytes: number, subject: string): BoundedJsonFileRead {
+  const name = path.basename(filePath);
+  let text: string | null;
+  try {
+    text = readSmallRegularFile(filePath, maxBytes);
+  } catch (err) {
+    const code = err instanceof LedgerIOError ? err.code : (err as NodeJS.ErrnoException).code;
+    if (code === 'EISDIR' || code === 'ENXIO') return { ok: false, error: `${subject} path is not a regular file: ${name}` };
+    if (code === 'EFBIG') return { ok: false, error: `${subject} file is over the size limit; the maximum is ${maxBytes} bytes: ${name}` };
+    return { ok: false, error: `${subject} file cannot be read (${code ?? 'unknown'}): ${name}` };
+  }
+  if (text === null) return { ok: false, error: `${subject} file cannot be read (ENOENT): ${name}` };
+  const parsed = safeJsonParse(text, { maxLength: maxBytes, label: `${subject} file` });
+  if (!parsed.ok) return { ok: false, error: parsed.error ?? `${subject} file: invalid JSON` };
+  return { ok: true, value: parsed.value };
+}
+
+/**
+ * Read and validate a caller-supplied `--release-map` file: a regular file of
+ * at most 1 MiB, read by `readBoundedJsonFile`, then `validateReleaseMap`.
  */
 export function loadReleaseMapFile(filePath: string): ReleaseMapValidation {
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(filePath);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? 'unknown';
-    return { ok: false, errors: [`release map file cannot be read (${code}): ${path.basename(filePath)}`] };
-  }
-  if (!stat.isFile()) {
-    return { ok: false, errors: [`release map path is not a regular file: ${path.basename(filePath)}`] };
-  }
-  if (stat.size > MAX_RELEASE_MAP_FILE_BYTES) {
-    return { ok: false, errors: [`release map file is ${stat.size} bytes; the maximum is ${MAX_RELEASE_MAP_FILE_BYTES}`] };
-  }
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, 'utf-8');
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? 'unknown';
-    return { ok: false, errors: [`release map file cannot be read (${code}): ${path.basename(filePath)}`] };
-  }
-  const parsed = safeJsonParse(text, { maxLength: MAX_RELEASE_MAP_FILE_BYTES, label: 'release map' });
-  if (!parsed.ok) {
-    return { ok: false, errors: [parsed.error ?? 'release map: invalid JSON'] };
-  }
-  return validateReleaseMap(parsed.value);
+  const read = readBoundedJsonFile(filePath, MAX_RELEASE_MAP_FILE_BYTES, 'release map');
+  if (!read.ok) return { ok: false, errors: [read.error] };
+  return validateReleaseMap(read.value);
 }
 
 export type ArchivedReleaseMap =
