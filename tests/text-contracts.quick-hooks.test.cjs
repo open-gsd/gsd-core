@@ -388,6 +388,12 @@ contractSuite('quick-mode-gated-hooks', 'the discuss:* and verify:* call sites k
   ['theSecondReadIsNotRouted', {
     [VERIFICATION]: replaceOnce('If the new `$STATUS` is not `passed`, take its row in the table', 'Report the new `$STATUS`'),
   }, /\(the status is not read again after its hooks\)/],
+  ['theSecondReadBeforeTheHooks', {
+    [VERIFICATION]: moved('A hook can change a file', '**Re-run executor to fix gaps', 'In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_VERIFY_POST_JSON`'),
+  }, /\(the status is not read again after its hooks\)/],
+  ['theSecondReadDispatchesAgain', {
+    [VERIFICATION]: replaceOnce(' Dispatch no `verify:post` hook again for this verifier run.', ''),
+  }, /\(the second read can dispatch its hooks again\)/],
   ['thePassedRowIgnoresTheSecondRead', {
     [VERIFICATION]: replaceOnce(' if the status is still `passed`', ''),
   }, /\(the passed row ignores the second read\)/],

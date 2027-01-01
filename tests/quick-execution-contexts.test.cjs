@@ -18,7 +18,7 @@ const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, runGsdToolsCaptured, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell } = require('./helpers/quick-render-calls.cjs');
+const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell, quote } = require('./helpers/quick-render-calls.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
@@ -1222,7 +1222,7 @@ describe('#6534 the discuss:* and verify:* hooks of /gsd-quick (ADR-6178 D2)', {
     const report = path.join(taskDir, `${QUICK_ID}-VERIFICATION.md`);
     const covered = path.join(project, 'covered.js');
     t.after(() => { cleanup(report); cleanup(covered); });
-    const realCli = `if [ "$1" = query ]; then (cd '${posix(project)}' && '${posix(process.execPath)}' '${posix(TOOLS_PATH)}' "$@"); fi`;
+    const realCli = `if [ "$1" = query ]; then (cd ${quote(posix(project))} && ${quote(posix(process.execPath))} ${quote(posix(TOOLS_PATH))} "$@"); fi`;
     const rendersAfter = () => {
       const { r, made } = runVerifyPost(t, realCli, posix(taskDir));
       assertSeamExit(assert, r);

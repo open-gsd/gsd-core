@@ -84,7 +84,10 @@ module.exports = {
       if (rows.length !== 1 || !rows[0].startsWith('| `passed` |')) return `routed from: ${rows.map((l) => l.split('|')[1].trim()).join(', ') || 'no status'}`;
       if (!rows[0].startsWith('| `passed` | Run **Annotated `verify:post`** below, then store ')) return 'the passed row does not run it';
       if (!rows[0].includes('store `$VERIFICATION_STATUS = "Verified"` if the status is still `passed`')) return 'the passed row ignores the second read';
-      if (!/run the canonical status query above again\. If the new `\$STATUS` is not `passed`, take its row in the table/.test(squash(text.slice(post)))) return 'the status is not read again after its hooks';
+      const dispatch = text.indexOf('from `QUICK_VERIFY_POST_JSON` per', post);
+      const reread = dispatch === -1 ? '' : squash(text.slice(dispatch));
+      if (!/run the canonical status query above again\. If the new `\$STATUS` is not `passed`, take its row in the table\./.test(reread)) return 'the status is not read again after its hooks';
+      if (!reread.includes('Dispatch no `verify:post` hook again for this verifier run.')) return 'the second read can dispatch its hooks again';
       if (!squash(text.slice(table, post)).includes('After each other status, and after "Accept as-is", dispatch nothing')) return 'the text does not limit it to passed';
       return !/kind == "contribution"/.test(text.slice(post)) || 'verify:post takes a contribution';
     }, 'verify:post must run after the verifier and only on its passed verdict');

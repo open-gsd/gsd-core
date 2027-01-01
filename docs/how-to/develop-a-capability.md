@@ -142,9 +142,9 @@ that the file is missing. A `verify:post` hook must not change a file that the v
 is read again after these hooks, and such a change makes the report `stale`. The task is then not recorded as
 `Verified`, and the user can run the verifier again.
 
-Raise the manifest's `engines.gsd` floor to the version in the "Since" column of the generated quick matrix in
-[`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks), since an older GSD would
-never dispatch the hook.
+Raise the manifest's `engines.gsd` floor to the version at which the cell was added, since an older GSD would
+never dispatch the hook. The "Since" column of the generated quick matrix in
+[`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks) gives that version.
 A command step or query gate receives `--quick "<quick_id>" --quick-modes "<set>"` instead of
 `--phase`. A skill, agent or agent-verdict gate receives the `quickContext` object of
 `loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. Either can read

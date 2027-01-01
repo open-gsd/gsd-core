@@ -175,4 +175,4 @@ function evalAssignments(names, vars = {}) {
   return result;
 }
 
-module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell };
+module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell, quote };
