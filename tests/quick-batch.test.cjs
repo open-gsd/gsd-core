@@ -2846,13 +2846,111 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       // The removal of the files that the project tracks there.
       assertRefused(project, changes);
       assertRefused(project, commit('--files-removed', 'app/t.js'));
-      // A linked worktree that has the folder commits its own files there, and refuses their removal.
+      // In a linked worktree the folder there counts. It has no `.git`, so its files are the project's in that
+      // checkout, and so is their removal where the folder is not there either.
       fs.writeFileSync(path.join(tree, 'app', 't.js'), 'edited\n');
       const edit = cli(project, commit('--files', 'app/t.js'), { cwd: tree });
       assert.equal(edit.exitCode, 0, edit.output);
       cleanup(path.join(tree, 'app'));
-      assertRefused(project, changes, tree);
+      const removal = cli(project, changes, { cwd: tree });
+      assert.equal(removal.exitCode, 0, removal.output);
+      assert.match(gitIn(project, ['show', '--name-status', '--format=', 'HEAD'], tree), /^D\tapp\/t\.js$/m);
     });
+
+    // E1: `app` is a submodule, `.planning` is only in the main checkout, and the linked worktree has its own `app`
+    // with a new commit. The state of the main checkout's `app` does not matter there.
+    for (const state of ['missing', 'a .git file that points nowhere']) {
+      test(`a linked worktree commits its own healthy app while the main one is ${state}`, (t) => {
+        const project = makeProject(t, { config: { planning: { sub_repos: ['app'] } } });
+        gitIn(project, ['init', '-q', '-b', 'main']);
+        write(project, '.gitignore', '.planning/\n');
+        const app = subRepo(project, 'app');
+        gitIn(project, ['add', '.gitignore', 'app']);
+        gitIn(project, ['commit', '-q', '-m', 'link']);
+        const tree = path.join(project.home, 'tree');
+        gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+        const inTree = subRepo({ ...project, root: tree }, 'app');
+        if (state === 'missing') cleanup(app);
+        else {
+          cleanup(path.join(app, '.git'));
+          fs.writeFileSync(path.join(app, '.git'), 'gitdir: /nowhere\n');
+        }
+        for (const args of [changes, commit('--files', 'app')]) {
+          gitIn(project, ['commit', '-q', '--allow-empty', '-m', args[1]], inTree);
+          const result = cli(project, args, { cwd: tree });
+          assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+          assert.match(gitIn(project, ['show', '--name-status', '--format=', 'HEAD'], tree), /^M\tapp$/m, args.join(' '));
+        }
+      });
+    }
+
+    /** A project that ignores `.planning` and tracks `app/t.js`, so that a linked worktree holds no project folder. */
+    function trackedApart(t) {
+      const project = makeProject(t, { config: { planning: { sub_repos: ['app'] } } });
+      gitIn(project, ['init', '-q', '-b', 'main']);
+      write(project, '.gitignore', '.planning/\n');
+      write(project, 'app/t.js');
+      gitIn(project, ['add', '.gitignore', 'app/t.js']);
+      gitIn(project, ['commit', '-q', '-m', 'files']);
+      const tree = path.join(project.home, 'tree');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+      return { project, tree };
+    }
+
+    // S1: git cannot read the repository of the main checkout's HEAD, and the linked worktree still works.
+    test('a silent app of a linked worktree is refused while HEAD of the main checkout is no HEAD', (t) => {
+      const { project, tree } = trackedApart(t);
+      fs.writeFileSync(path.join(project.root, '.git', 'HEAD'), 'junk\n');
+      fs.symlinkSync('.git', path.join(tree, 'app', '.git'));
+      fs.writeFileSync(path.join(tree, 'app', 'new.js'), 'x\n');
+      for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args, tree);
+    });
+
+    test('an ordinary folder of a linked worktree is committed while the main app does not answer', (t) => {
+      const { project, tree } = trackedApart(t);
+      fs.symlinkSync('.git', path.join(project.root, 'app', '.git'));
+      for (const args of [changes, plan('app/plan.js'), commit('--files', 'app/t.js')]) {
+        for (const file of ['t.js', 'plan.js']) fs.writeFileSync(path.join(tree, 'app', file), `${args.join(' ')}\n`);
+        const result = cli(project, args, { cwd: tree });
+        assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+      }
+    });
+
+    // S2: the common git folder is a bare repository beside the checkouts, and one of them is inside the project's.
+    test('a bare repository with checkouts: the silent app of the checkout of the commit is refused', (t) => {
+      const project = makeProject(t, { planning: false });
+      gitIn(project, ['init', '-q', '-b', 'seed']);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed']);
+      const bare = path.join(project.home, 'repo.git');
+      gitIn(project, ['clone', '-q', '--bare', project.root, bare]);
+      const main = path.join(project.home, 'main');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'main', main], bare);
+      const below = path.join(main, '.claude', 'w');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'w', below], bare);
+      fs.mkdirSync(path.join(main, '.planning'), { recursive: true });
+      writeConfig({ planning: path.join(main, '.planning') }, { planning: { sub_repos: ['app'] } });
+      fs.mkdirSync(path.join(below, 'app'));
+      fs.symlinkSync('.git', path.join(below, 'app', '.git'));
+      fs.writeFileSync(path.join(below, 'app', 'new.js'), 'x\n');
+      for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args, below);
+    });
+
+    // The listed folder inside a repository of its own counts where it is.
+    for (const [name, listed, shell] of [
+      ['a listed repository', ['web', 'web/lib'], 'web'],
+      ['a repository that is not listed', ['pk/app'], 'pk'],
+    ]) {
+      test(`a silent listed folder inside ${name} is refused from its shell`, (t) => {
+        const project = makeProject(t, { git: true, config: { planning: { sub_repos: listed } } });
+        const repo = subRepo(project, shell);
+        const inner = path.join(project.root, listed[listed.length - 1]);
+        fs.mkdirSync(inner, { recursive: true });
+        fs.symlinkSync('.git', path.join(inner, '.git'));
+        fs.writeFileSync(path.join(inner, 'new.js'), 'x\n');
+        const file = path.relative(repo, path.join(inner, 'new.js'));
+        for (const args of [changes, plan(file)]) assertRefused(project, args, repo);
+      });
+    }
 
     test('a list that cannot be read is named, and `query commit` commits', (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['../out'] } } });
