@@ -1491,7 +1491,8 @@ describe('#7888: a line break in the path of the project cuts the top level that
     for (const dir of [neighbour, own]) { fs.mkdirSync(dir); planned({ ...project, root: dir }, dir); }
     fs.writeFileSync(path.join(neighbour, '.gitmodules'), '[submodule "f"]\n\tpath = foreign-sub\n\turl = x\n');
     const answer = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'mine')]);
-    assert.deepEqual([answer.submodule_paths, answer.quick_dir_rel], [[], '.planning/quick']);
+    // Relative to the own project, and the folder of this run.
+    assert.deepEqual([answer.submodule_paths, answer.quick_dir_rel], [[], `.planning/quick/${answer.quick_id}-mine`]);
   });
 
   test('init.quick keeps a final space of a submodule path', { skip }, (t) => {
