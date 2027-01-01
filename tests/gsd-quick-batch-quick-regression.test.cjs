@@ -370,6 +370,7 @@ const QUICK_VALIDATE_ADDED_7297 = {
   ]),
   'gsd-core/workflows/quick.md': new Set([
     '- `--skip-validate` flag: not part of the description. A new task then runs without the validation that `workflow.quick_validate` adds (#7297)',
+    'if [ "${VALIDATE_MODE:?}" = true ]; then case ",$QUICK_MODES," in *,validate,*) ;; ,none,) QUICK_MODES=validate;; *) QUICK_MODES="$QUICK_MODES,validate";; esac; fi # #7297: init may add validate',
     'Banners by active modes (Step 2 displays the matching one, once `modes` is known):',
     '`modes` holds the modes of this run: its flags, plus `validate` when `workflow.quick_validate` adds it (#7297). From here on it replaces the flags. In each block that reads them, set `DISCUSS_MODE`, `RESEARCH_MODE` and `VALIDATE_MODE` to `true` when it holds the mode, else `false`. Normalize `$FULL_MODE` as in Step 1, then display the matching banner of Step 1.',
   ]),

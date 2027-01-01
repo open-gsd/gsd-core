@@ -57,12 +57,12 @@ const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'QUICK_DIR', 'DESCRIPTION'
 const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 
 /**
- * The first lines of a fence's own shell: `quick_id` and `task_dir` from Step 2's "Parse JSON for" list and the
- * description file of Step 1. Any other variable a fence reads before it sets it is an error (`set -u`).
+ * The first lines of a fence's own shell: `quick_id` and `task_dir` from Step 2's "Parse JSON for" list, whether
+ * init's `modes` hold `validate` (#7297), and the description file of Step 1. Any other variable a fence reads before it sets it is an error (`set -u`).
  */
-const fenceShell = ({ quickId = '260101-abc', taskDir, descriptionFile }) => [
+const fenceShell = ({ quickId = '260101-abc', taskDir, descriptionFile, validateMode = false }) => [
   `unset ${FENCE_LOCALS.join(' ')}`,
-  `quick_id=${quote(quickId)}; task_dir=${quote(taskDir)}; DESCRIPTION_FILE=${quote(descriptionFile)}`,
+  `quick_id=${quote(quickId)}; task_dir=${quote(taskDir)}; DESCRIPTION_FILE=${quote(descriptionFile)}; VALIDATE_MODE=${validateMode}`,
   'set -u',
 ];
 
@@ -87,7 +87,7 @@ function fenceLines(call, args, { whole = false } = {}) {
  * Run each call with its own fence under a stub gsd_run and return, per call line, the argument vectors it passed.
  *
  * @param {Array<{file: string, line: number, text: string}>} calls
- * @param {{quickId?: string, modes?: string, resumed?: boolean, args?: string, description?: string}} vars
+ * @param {{quickId?: string, modes?: string, resumed?: boolean, args?: string, description?: string, validateMode?: boolean}} vars
  *   `args` is the typed text; without it, it is built from `modes` and `resumed`
  * @returns {Map<string, string[][]>} `<file>:<line>` → the argv of each gsd_run call the line made
  */
@@ -99,7 +99,7 @@ function recordInvocations(calls, vars = {}) {
   const script = [
     // A tab separates the arguments: no shipped call passes one. Only the two verbs under test are recorded.
     `gsd_run() { case "$1 $2" in 'loop render-hooks'|'quick-tasks-task-json '*) ;; *) return 0;; esac; printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
-    ...fenceShell({ quickId: vars.quickId, taskDir: posix(dir), descriptionFile: posix(descriptionFile) }),
+    ...fenceShell({ quickId: vars.quickId, taskDir: posix(dir), descriptionFile: posix(descriptionFile), validateMode: vars.validateMode }),
     ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceLines(c, args).join('\n')}\n) || exit 1`),
   ].join('\n');
   let out;
