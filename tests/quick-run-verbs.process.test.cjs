@@ -1482,6 +1482,104 @@ describe('#7888: a line break in the path of the project cuts the top level that
     assert.equal(cli({ ...project, root: alias }, ['run', 'list']).output.includes(ofLinked), true);
   });
 
+  test('init.quick in "p " beside "p" reads no submodule of "p"', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-space-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const [neighbour, own] = ['p', 'p '].map((name) => path.join(holder, name));
+    const project = { root: own, home, planning: path.join(own, '.planning') };
+    for (const dir of [neighbour, own]) { fs.mkdirSync(dir); planned({ ...project, root: dir }, dir); }
+    fs.writeFileSync(path.join(neighbour, '.gitmodules'), '[submodule "f"]\n\tpath = foreign-sub\n\turl = x\n');
+    const answer = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'mine')]);
+    assert.deepEqual([answer.submodule_paths, answer.quick_dir_rel], [[], '.planning/quick']);
+  });
+
+  test('init.quick keeps a final space of a submodule path', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-space-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const project = { root: holder, home, planning: path.join(holder, '.planning') };
+    planned(project, holder);
+    fs.writeFileSync(path.join(holder, '.gitmodules'), '[submodule "s"]\n\tpath = "sub "\n\turl = x\n');
+    const answer = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'mine')]);
+    assert.deepEqual(answer.submodule_paths, ['sub ']);
+  });
+
+  // The way from another checkout down to its `.planning`: no step of it leads elsewhere.
+  const ELSEWHERE = {
+    '.planning is a link to that of another project': (project, app, theirs) => {
+      fs.mkdirSync(app);
+      fs.symlinkSync(path.join(theirs, '.planning'), path.join(app, '.planning'), 'junction');
+      return theirs;
+    },
+    'the project folder is a link to another project': (project, app, theirs) => {
+      fs.symlinkSync(theirs, app, 'junction');
+      return theirs;
+    },
+    'the project folder is a repository of its own': (project, app) => {
+      fs.mkdirSync(app);
+      planned(project, app);
+      return app;
+    },
+    'the project folder is a plain folder': (project, app) => {
+      writePlanning(app);
+      return app;
+    },
+  };
+  for (const [form, make] of Object.entries(ELSEWHERE)) {
+    test(`a run in a linked worktree is listed from the main checkout only when no step to it leads elsewhere: ${form}`, { skip }, (t) => {
+      const holder = fs.realpathSync.native(createTempDir('gsd-7888-step-'));
+      const home = createTempDir('gsd-7888-home-');
+      t.after(() => { cleanup(holder); cleanup(home); });
+      const main = path.join(holder, 'main');
+      const linked = path.join(holder, 'lw');
+      const theirs = path.join(holder, 'other', 'app');
+      const project = { root: path.join(main, 'app'), home, planning: path.join(main, 'app', '.planning') };
+      fs.mkdirSync(main);
+      gitIn(project, ['init', '-q', '-b', 'main'], main);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], main);
+      writePlanning(project.root);
+      writePlanning(theirs);
+      gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+      const root = make(project, path.join(linked, 'app'), theirs);
+      const planning = path.join(root, '.planning');
+      const run = startRun({ root, home, planning }, 'quick', 'theirs');
+      const plain = form === 'the project folder is a plain folder';
+      const before = filesOf(planning);
+
+      const listed = cli(project, ['run', 'list']);
+      assert.equal(listed.exitCode, 0, listed.output);
+      assert.equal(listed.output.includes(run), plain, listed.output);
+      if (!plain) {
+        cli(project, ['query', 'init.quick', '--run', run]);
+        assert.deepEqual(filesOf(planning), before);
+      }
+    });
+  }
+
+  test('the own .planning may be a link, and a linked one of another worktree gives no phase number', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-step-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const main = path.join(holder, 'main');
+    const linked = path.join(holder, 'lw');
+    const store = path.join(holder, 'store');
+    const other = path.join(holder, 'other');
+    const project = { root: main, home, planning: path.join(main, '.planning') };
+    fs.mkdirSync(main);
+    planned(project, main);
+    fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n');
+    fs.renameSync(project.planning, store);
+    fs.symlinkSync(store, project.planning, 'junction');
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+    writePlanning(other);
+    fs.mkdirSync(path.join(other, '.planning', 'phases', '07-theirs'), { recursive: true });
+    fs.symlinkSync(path.join(other, '.planning'), path.join(linked, '.planning'), 'junction');
+    const run = startRun(project, 'quick', 'mine');
+    assert.equal(cli(project, ['run', 'list']).output.includes(run), true);
+    assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 2);
+  });
+
   // Layouts in which the first worktree is the own one, though its path or its `.git` file is not the plain form.
   const LAYOUTS = {
     'a relative gitdir': (project, holder, bare) => {

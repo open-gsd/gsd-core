@@ -107,6 +107,20 @@ describe('resolveEvaluationScope — phase unit', () => {
     assert.deepEqual(scope.unreachable, []);
   });
 
+  test('a project folder "p " beside a repository "p" has the scope of its own commits', (t) => {
+    if (process.platform === 'win32') return t.skip('Windows drops a trailing space of a file name');
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-space-'));
+    dirs.push(holder);
+    const env = { ...process.env, ...IDENTITY };
+    for (const name of ['p', 'p ']) gitOrThrow(['init', '--initial-branch=main', path.join(holder, name)], { cwd: holder, env });
+    const dir = path.join(holder, 'p ');
+    const repo = { dir, git: (...args) => gitOrThrow(args, { cwd: dir, env }).trim() };
+    write(dir, '.planning/config.json', '{}');
+    commit(repo, `${PHASE_DIR}/03-CONTEXT.md`, 'docs(03): scaffold phase');
+    summarize(repo, [commit(repo, 'src/a.js', 'feat(03-01): a')]);
+    assert.deepEqual(resolveEvaluationScope(resolveProjectContext(dir), { kind: 'phase', phase: '3' }).files, ['src/a.js']);
+  });
+
   test('[regression #3926] interleaved non-phase commits stay out of scope and are named', () => {
     const repo = makeRepo();
     const a = commit(repo, 'src/a.js', 'feat(03-01): a');
