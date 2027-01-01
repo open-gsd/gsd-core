@@ -386,7 +386,7 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
       assert.equal(refused.stdout, '');
     }
     assert.throws(
-      () => evaluatePredicate({ kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_DIR" && ! env | grep -q "^GSD_GATE_QUICK"' }, {}, { runBoundedShell: () => ({ exitCode: 0 }) }),
+      () => evaluatePredicate({ kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_DIR" && ! env | grep -q "^GSD_GATE_QUICK"' }, { cwd: __dirname }, { runBoundedShell: () => ({ exitCode: 0 }) }),
       { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER },
     );
   });
