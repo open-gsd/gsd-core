@@ -2720,9 +2720,10 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
         plant(project, app, program);
         gitIn(project, ['config', 'core.worktree', elsewhere], app);
 
-        for (const args of [changes, plan('plan.md'), commit('--files', 'b.js')]) {
-          write(project, 'plan.md', `${args[1]}\n`);
-          write(project, 'b.js', `${args[1]}\n`);
+        const calls = [changes, plan('plan.md'), commit('--files', 'b.js'), commit('--files', '.'), commit(), commit()];
+        for (const args of calls) {
+          write(project, 'plan.md', `${args.join(' ')}\n`);
+          write(project, 'b.js', `${args.join(' ')}\n`);
           cli(project, args);
           assert.equal(fs.existsSync(marker), false, args.join(' '));
         }
@@ -2730,6 +2731,102 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
         assert.equal(fs.existsSync(marker), true, 'control: a plain status starts the program');
       });
     }
+
+    // An entry that takes files out of the others, and a file that `status` does not name.
+    test('an exclude entry beside a file of the folder', (t) => {
+      const { project } = silentFolder(t);
+      write(project, 'app/new.js');
+      write(project, ':!app');
+      const args = commit('--files', 'app/new.js', ':!app');
+      assertRefused(project, args);
+      assertRefused(project, [...args, '--amend']);
+      gitIn(project, ['checkout', '-q', '-b', 'side']);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'side']);
+      gitIn(project, ['checkout', '-q', 'main']);
+      gitIn(project, ['merge', '-q', '--no-ff', '--no-commit', 'side']);
+      assertRefused(project, args);
+    });
+
+    test('a file of the folder that git takes for unchanged', (t) => {
+      const { project } = silentFolder(t);
+      gitIn(project, ['update-index', '--assume-unchanged', 'app/t.js']);
+      write(project, 'app/t.js', 'changed\n');
+      for (const entry of ['app/t.js', 'app', '.']) assertRefused(project, commit('--files', entry));
+    });
+
+    // The folder is a submodule entry of the project whose `.git` file points nowhere.
+    test('a silent submodule entry does not stop a commit of other files', (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['app'] } } });
+      const app = subRepo(project, 'app');
+      gitIn(project, ['add', 'app']);
+      gitIn(project, ['commit', '-q', '-m', 'link']);
+      cleanup(path.join(app, '.git'));
+      fs.writeFileSync(path.join(app, '.git'), 'gitdir: /nowhere\n');
+      const head = () => gitIn(project, ['rev-parse', 'HEAD']);
+      for (const args of [changes, plan('.planning/plan.md'), commit()]) {
+        write(project, '.planning/plan.md', `${args.join(' ')}\n`);
+        write(project, '.planning/note.md', `${args.join(' ')}\n`);
+        const before = head();
+        const result = cli(project, args);
+        assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+        assert.notEqual(head(), before, args.join(' '));
+      }
+    });
+
+    // `web` is a repository of its own with an ordinary folder `app`; the listed `app` of the project is not there, or
+    // does not answer.
+    for (const state of ['missing', 'silent']) {
+      test(`in a listed repository, its own folder named as a ${state} one is committed`, (t) => {
+        const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['app', 'web'] } } });
+        const web = subRepo(project, 'web');
+        if (state === 'silent') {
+          fs.mkdirSync(path.join(project.root, 'app'));
+          fs.symlinkSync('.git', path.join(project.root, 'app', '.git'));
+        }
+        const head = () => gitIn(project, ['rev-parse', 'HEAD'], web);
+        for (const args of [changes, plan('app/plan.md'), commit('--files', 'app/page.js')]) {
+          write(project, 'web/app/page.js', `${args.join(' ')}\n`);
+          write(project, 'web/app/plan.md', `${args.join(' ')}\n`);
+          const before = head();
+          const result = cli(project, args, { cwd: web });
+          assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+          assert.notEqual(head(), before, args.join(' '));
+        }
+      });
+    }
+
+    test('a listed folder that is not there: only the project files below its name are refused', (t) => {
+      const { project, dir } = silentFolder(t);
+      const tree = path.join(project.home, 'tree');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+      cleanup(dir);
+      write(project, '.planning/note.md');
+      assert.equal(cli(project, commit('--files', '.planning/note.md')).exitCode, 0);
+      // The removal of the files that the project tracks there.
+      assertRefused(project, changes);
+      assertRefused(project, commit('--files-removed', 'app/t.js'));
+      // A linked worktree that has the folder commits its own files there, and refuses their removal.
+      fs.writeFileSync(path.join(tree, 'app', 't.js'), 'edited\n');
+      const edit = cli(project, commit('--files', 'app/t.js'), { cwd: tree });
+      assert.equal(edit.exitCode, 0, edit.output);
+      cleanup(path.join(tree, 'app'));
+      assertRefused(project, changes, tree);
+    });
+
+    test('a list that cannot be read is named, and `query commit` commits', (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['../out'] } } });
+      write(project, '.planning/note.md');
+      const result = cli(project, commit('--files', '.planning/note.md'));
+      assert.equal(result.exitCode, 0, result.output);
+      assert.match(result.stderr, /planning\.sub_repos cannot be read/);
+    });
+
+    test('a list of names longer than 1 MB is read', (t) => {
+      const { project } = silentFolder(t);
+      for (let i = 0; i < 5000; i += 1) write(project, `many/${'n'.repeat(220)}${i}`);
+      const result = cli(project, changes);
+      assert.equal(result.exitCode, 0, result.output);
+    });
 
     test('only files outside the folder are committed', (t) => {
       const { project } = silentFolder(t);
