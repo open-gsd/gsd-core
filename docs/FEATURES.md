@@ -2527,6 +2527,8 @@ Escalation is **whole-review, not per-file**: depth is a single scalar handed to
 
 v1 supports **directory-prefix matching only, not glob syntax**. A path containing `*` or `?` (e.g. `src/auth/**`) is a configuration error rather than a silent near-miss (see [why no globs](explanation/review-pipeline-design.md)). See [Scope code review depth by path](how-to/scope-code-review-depth-by-path.md) for the resolution order, error table, and a worked example.
 
+**Arguments:** both commands read the typed arguments one time. An unknown flag, a flag without a value and a second phase number are refused, and no review starts. With `code_quality.fallow.enabled`, the findings of fallow reach the reviewer in one `<structural_findings>` element (#7552). The `--fix --auto` loop keeps its pass count and its file list on disk (#7610).
+
 **Optional external reviewer lanes (#4209):** `/gsd-code-review` accepts the same reviewer-lane flags as `/gsd-review` — any flag the roster declares (run `gsd_run review-lane flags` to list them for your installation, e.g. `--codex`, `--agy`). No reviewer-lane flag is the default and is byte-for-byte unchanged from before #4209: zero lane selection, plan, or invoke calls, and only the internal `gsd-code-reviewer` agent runs. Passing one or more flags asks those lanes to independently review the same already-resolved file scope alongside the internal agent, through the same shared capability-trait interpreter and `review-lane plan`/`invoke` machinery `/gsd-review` uses — no second implementation. Each lane's prompt carries only the repository root, canonical file paths, review depth, and base SHA, never source file contents, under four fixed prohibitions (no source mutation, no test execution, no background processes, no polling). External findings are unverified corroborating evidence: `gsd-code-reviewer` independently re-verifies every claim against the actual source before writing it to `REVIEW.md`, so there remains exactly one `REVIEW.md` schema regardless of how many lanes ran. An explicitly requested lane that is unavailable or fails is reported as a warning, never silently dropped and never a raw-CLI fallback. This is separate from `/gsd-review`, which reviews `PLAN.md` files before execution, not source code.
 **In-phase review reporting and disposition**
 
@@ -4759,11 +4761,24 @@ default location.
 
 ### 5019. Lane Evidence Persist, Read and Clear
 
-**Command:** `gsd_run lane-evidence-persist <review-path> <suffix> <auto|once>` (block on stdin), `gsd_run lane-evidence-read <review-path>`, `gsd_run lane-evidence-clear <review-path> [--keep-auto]`
+**Command:** `gsd_run lane-evidence-persist <review-path> <suffix> <auto|once>` (block on stdin), `gsd_run lane-evidence-read <review-path>`, `gsd_run lane-evidence-clear <review-path> [--keep-auto]`, `gsd_run lane-evidence-clear --run <id> [--keep-auto]`
 
 **Purpose:** `/gsd-code-review` carries the external-reviewer evidence into the `code-review-fix` workflow's `--auto` re-reviews. The evidence is kept under the temp directory, keyed to the review file, so nothing is written into the project or its git metadata; the three verbs are its single owner.
 
-**Behavior:** a `--fix --auto` `code-review` run persists the block at dispatch (a dispatch with no evidence persists nothing and removes its lane directory; a run without `--fix --auto` persists nothing and keeps its single lane-directory removal in `commit_review`), `code-review-fix` reads it back before each re-review, and both clear it: `code-review` at `check_empty_scope` (any `--fix` run), in `commit_review` (with `--keep-auto`, which keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise it clears it), and when the reviewer agent fails; `code-review-fix` at every exit after `REVIEW_PATH` is computed. The state is `<suffix>\n<auto|once>\n<block>`, where only a 6-character alphanumeric suffix names a `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when unset, `os.tmpdir()` on Windows) directory. A symlinked or foreign-owned state, a malformed state, a state that is not `auto`, a state whose lane directory is missing, or one idle for 6 hours is not read; a rejected state read prints a warning, and only a usable read refreshes the mtime. Clearing a malformed state removes the state file but keeps the lane directory it may name, because its suffix cannot be trusted. The verbs exit 0 whether or not there was anything to do; non-zero only for a usage error and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears; `commit_review` also removes the lane directory when a `--fix --auto` run with a valid REVIEW.md finds no readable state, while its shell holds `LANE_RUN_DIR`).
+**Behavior:** The verbs of a code-review run keep and remove the evidence (#7878). `review-lane dispatch-step --run` saves the block after the dispatch. A run with `--fix --auto` saves it in the mode `auto`, for the re-reviews of the fix pass. Any other run saves it in the mode `once`, so that `review.accept` can find and remove the lane directory. A dispatch with no evidence saves nothing and removes its lane directory. The run record keeps the path of the report. The evidence is thus found again after the phase folder was renamed or deleted.
+
+These verbs remove the evidence:
+
+- `review.scope` with `--fix`, before a new review.
+- `review.accept`. An `--auto` run with a valid REVIEW.md keeps the evidence.
+- `review.fix-start`, when there is nothing to fix.
+- `review.fix-finish`.
+- Each verb whose failure ends the review or the fix.
+- `lane-evidence-clear --run`, after a failed reviewer agent.
+
+The state is `<suffix>\n<auto|once>\n<block>`. Only a suffix of 6 letters or digits names a directory `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when `TMPDIR` is not set, `os.tmpdir()` on Windows). These states are not read: a link, a file of another user, a malformed state, and a `once` state. A state without its lane directory is not read. A state that was idle for 6 hours is not read. A rejected state prints a warning. Only a usable read starts the 6 hours again.
+
+The removal of a malformed state keeps the lane directory that it can name, because its suffix cannot be trusted. When the evidence cannot be saved, the verb prints a warning and the lane directory stays in the temporary folder. The three verbs exit 0 also when there was nothing to do. They fail for a usage error. `lane-evidence-persist` also fails when it cannot read the block from standard input. The lane directory then stays under a `once` state, which `review.accept` removes.
 
 **Reference:** [`lane-evidence-persist`, `lane-evidence-read`, `lane-evidence-clear`](COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear)
 

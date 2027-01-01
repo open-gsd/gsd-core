@@ -71,7 +71,7 @@ into the `--discuss`/`--research`/`--validate` facts before evaluation) and
 | `state:has-prior-phases` | Applicable when prior phases (and their `VERIFICATION.md` files) exist. |
 | `flag:--auto` | Applicable when the workflow runs with `--auto`. |
 | `flag:--discuss` | Applicable when the workflow runs with `--discuss`. |
-| `flag:--fix` | Applicable when the workflow runs with `--fix` (`code-review.md`'s resolved fix decision — `--fix` itself, or `--all`/`--auto` implying it via `code-review-flags.cjs`). |
+| `flag:--fix` | Applicable when the workflow runs with `--fix` (`code-review.md`'s resolved fix decision — `--fix` itself, or `--all`/`--auto` implying it in the `code-review` grammar of `src/run-context.cts`). |
 | `flag:--forensic` | Applicable when the workflow runs with `--forensic`. |
 | `flag:--ingest` | Applicable when the workflow runs with `--ingest <path-or-glob>`. |
 | `flag:--prd` | Applicable when the workflow runs with `--prd <file>`. |
@@ -479,39 +479,27 @@ reference `$MVP_MODE` as a runtime variable, so the resolver keeps a live
 consumer outside the gate.
 
 `code-review.md` marks two sections: `structural-pre-pass` (`state:fallow-enabled`)
-and `dispatch-fix` (`flag:--fix`). `structural-pre-pass`'s own body used to
-re-resolve its own gating fact via four `gsd_run query config-get
-code_quality.fallow.*` calls — circular, for the same reason `progress.md`'s
-pre-hoist `mvp-display` was: a section's body re-deriving the exact condition
-that gated its own inclusion is self-disabling the moment the init seam's
-computation and the body's computation drift. `cmdInitCodeReview` now resolves
-`code_quality.fallow.{enabled,scope,profile,mcp}` once (`detectFallowConfig`,
-`src/init.cts`) and exposes them as top-level `fallow_enabled`/`fallow_scope`/
-`fallow_profile`/`fallow_mcp`/`fallow_max_crap` init-bundle fields; the
-unconditional part of the `structural_pre_pass` step now just parses those
-fields, and only the fallow-binary-resolve-and-execute portion (which produces
-`FALLOW.json`) is gated behind the marker — the `FALLOW_JSON_PATH=""`
-disabled-path fallback stays OUTSIDE the marker, directly after it, for the
-same reason `verify-work.md`'s MVP false-branch note does (deleting it would
-break the common, fallow-disabled case). `dispatch-fix` moves the entire
-`--fix`-gated step wholesale (mirroring `progress.md`'s `forensic-audit`
-extraction) — `code-review.md`'s `initialize` step now resolves the RESOLVED
-fix decision (`--fix` itself, or `--all`/`--auto` implying it, via
-`code-review-flags.cjs`) before the `init.code-review` call, so the
-section-manifest gate matches the flags module's own implication logic rather
-than a raw `--fix` token scan.
+and `dispatch-fix` (`flag:--fix`). The gated step must not compute the fact that
+includes it. That is the reason `progress.md` moved `mvp-display` out of its
+section. `cmdInitCodeReview` resolves `code_quality.fallow.{enabled,scope,profile,mcp}`
+one time (`detectFallowConfig`, `src/init.cts`). It gives them as the
+`fallow_enabled`, `fallow_scope`, `fallow_profile`, `fallow_mcp` and
+`fallow_max_crap` fields. The gated step is one call of
+`review.structural-findings`, which runs fallow and prints the findings.
+`dispatch-fix` moves the whole `--fix`-gated step, like the `forensic-audit`
+section of `progress.md`. `run start` reads `--fix` one time, and `--all` and
+`--auto` set it. So the manifest gate and the workflow agree (#7878).
 
 `complete-milestone.md` marks one section: `git-tag` (`state:git-create-tag`).
-The `git_tag` step's own `<config-check>` sub-tag used to re-resolve
-`git.create_tag` via `gsd-tools.cjs query config-get` to decide whether to
-skip the step — again a section (here, a whole step) gating its own inclusion
-on a fact its own body computed. `cmdInitCompleteMilestone` now resolves it
-once (`detectGitCreateTag`, `src/init.cts`, fail-OPEN default `true` — an
-unset key means "create the tag", the inverse polarity of `detectFallowConfig`'s
-fail-closed default, mirroring the two source resolvers' own opposite
-defaults) and exposes it as the init-bundle's `git_create_tag` field; the
-entire `git_tag` step moves to its step file wholesale, with no
-`<config-check>` left to re-derive. `complete-milestone.md` gains an
+The `git_tag` step had a `<config-check>` sub-tag. It read `git.create_tag`
+with `gsd-tools.cjs query config-get` to decide whether to skip the step. So the
+whole step gated its own inclusion on a fact that its own body computed.
+`cmdInitCompleteMilestone` now resolves it one time
+(`detectGitCreateTag`, `src/init.cts`). Its default is fail-OPEN `true`: an
+unset key means "create the tag". The default of `detectFallowConfig` is
+fail-closed, so the two resolvers have opposite defaults. The verb gives the
+value as the `git_create_tag` field of the init bundle. The full `git_tag` step
+moves to its step file. No `<config-check>` stays to compute the value again. `complete-milestone.md` gains an
 ADDITIVE `init.complete-milestone` call (in the `handle_branches` step,
 alongside its pre-existing `init.manager` and `init.execute-phase` calls,
 neither of which is removed) purely to carry `git_create_tag` and

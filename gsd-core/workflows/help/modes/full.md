@@ -621,9 +621,9 @@ Usage: `/gsd:help --brief debug`
 **`/gsd:update [--sync] [--reapply] [--next | --rc]`**
 Update GSD to latest version with changelog preview.
 
-- `--sync` — sync managed GSD skills across runtime roots (replaces the former `gsd-sync-skills`)
+- `--sync` — check the managed GSD skills of one runtime (replaces the former `gsd-sync-skills`). `--from <runtime>` and `--to <runtime>` must name that same runtime. The check writes no file, with `--dry-run` (default) or `--apply`.
 - `--reapply` — reapply local modifications after an update (replaces the former `gsd-reapply-patches`)
-- `--next` (alias `--rc`) — install/refresh from the `@next` RC dist-tag instead of `@latest` (ADR #660); omit for the stable channel
+- `--next` (alias `--rc`) — install/refresh from the `@next` RC dist-tag instead of `@latest` (ADR #660). Omit it for the stable channel.
 
 - Shows installed vs latest version comparison
 - Displays changelog entries for versions you've missed

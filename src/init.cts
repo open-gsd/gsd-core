@@ -5051,4 +5051,5 @@ export = {
   buildSkillManifest,
   cmdSkillManifest,
   renderPendingTodosMarkdown,
+  detectFallowConfig,
 };

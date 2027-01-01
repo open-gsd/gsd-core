@@ -1143,12 +1143,12 @@ AI システムの構築を含むフェーズの AI-SPEC.md デザインコン�
 
 | フラグ | 説明 |
 |------|-------------|
-| `--sync` | 更新後に GSD レジストリからスキルを同期 |
+| `--sync --from <runtime> --to <runtime>` | 1 つのランタイムの GSD スキルを確認する。`--to` には `--from` と同じランタイムを指定する |
 | `--reapply` | 更新後にローカルの変更（パッチ）を復元 |
 
 ```bash
 /gsd-update                         # 更新を確認してインストール
-/gsd-update --sync                  # 更新してスキルを同期
+/gsd-update --sync --from claude --to claude   # 1 つのランタイムのスキルを確認
 /gsd-update --reapply               # 更新してローカルパッチを再適用
 ```
 
