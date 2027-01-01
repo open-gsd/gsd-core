@@ -13,7 +13,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { STATE, makeProject, writeConfig, gitIn, cli, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
-const { silentText } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { parseWorktreeEntries } = require('../gsd-core/bin/lib/worktree-safety.cjs');
+const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
@@ -849,7 +850,7 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     assert.deepEqual(quickDirs(project), []);
   });
 
-  // `core.worktree` makes GSD ask git for the top, and git's answer is read line by line.
+  // `core.worktree` makes GSD ask git for the top, and git prints one path on a line.
   test('a line break in the path of the repository does not make a good branch name unusable',
     { skip: process.platform === 'win32' ? 'a Windows folder name cannot hold a line break' : false }, (t) => {
       const made = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{slug}' } } });
@@ -860,9 +861,9 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
       gitIn({ ...made, root }, ['config', 'core.worktree', root]);
       const project = { ...made, root, planning: path.join(root, '.planning') };
       assert.equal(ok(project, initOfRun(project, 'Fix it')).branch_name, 'quick/fix-it');
-      // The git verbs still stop there, and say why: the line break, not only `core.worktree`.
-      const { error } = refused(project, ['query', 'git.work-branch', 'quick/fix-it'], 'usage');
-      assert.match(error.message, /line break in the path/);
+      gitIn(project, ['branch', 'quick/fix-it']);
+      // The top is read whole, so the git verbs work there too.
+      assert.equal(ok(project, ['query', 'git.work-branch', 'quick/fix-it']).branch, 'quick/fix-it');
     });
 
   // The name check needs no repository, so a project folder that git cannot read does not make a name unusable.
@@ -1058,7 +1059,7 @@ describe('#7888: a line break in the path of the project cuts the top level that
   /**
    * A project with a listed sub-repo `web` whose path holds a line break, and what is at the path cut there: nothing,
    * a plain folder, or a repository of another owner. With `end` "/" the cut path is the folder that holds the
-   * project. `GIT_CEILING_DIRECTORIES` makes the resolver ask git, whose answer is split by lines.
+   * project. `GIT_CEILING_DIRECTORIES` makes the resolver ask git, which prints one path on a line.
    */
   function cutFixture(t, kind, end = '') {
     const holder = fs.realpathSync.native(createTempDir('gsd-7888-cut-'));
@@ -1086,6 +1087,7 @@ describe('#7888: a line break in the path of the project cuts the top level that
     init(root);
     const web = path.join(root, 'web');
     init(web);
+    for (const dir of [root, web]) gitIn(project, ['branch', 'quick/a'], dir);
     fs.mkdirSync(project.planning);
     writeConfig(project, { planning: { sub_repos: ['web'] } });
     fs.writeFileSync(path.join(project.planning, 'STATE.md'), STATE);
@@ -1099,8 +1101,16 @@ describe('#7888: a line break in the path of the project cuts the top level that
       return [files, ...[['symbolic-ref', 'HEAD'], ['for-each-ref'], ['ls-files', '-s'], ['worktree', 'list', '--porcelain']]
         .map((args) => gitIn(project, args, cut))];
     };
-    return { project, web, cut, env, theirs };
+    return { project, holder, web, cut, env, theirs };
   }
+
+  /** A call of `gsd_exec`, which runs the verbs that write a git hook or a settings file. */
+  const exec = (project, env, args) => runNode([path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-exec.cjs'), ...args],
+    { cwd: project.root, env: { ...process.env, ...homeSandboxEnv(project.home), ...env } });
+  /** The worktree that `worktree create` is asked for, beside the project: `gsd_run` writes nowhere farther off. */
+  const create = (project, holder) => ['worktree', 'create', '--manifest', '.planning/m.json', '--agent-id', 'a1',
+    '--path', path.join(holder, 'agent'), '--branch', 'worktree-agent-a1', '--base', gitIn(project, ['rev-parse', 'HEAD']), '--root', holder];
+  const answerOf = (call, result) => `${call.join(' ')}: ${result.output}`;
 
   const layouts = [['absent', ''], ['plain folder', ''], ['repository', ''], ['plain folder', '/'], ['repository', '/']];
   const calls = [
@@ -1113,46 +1123,146 @@ describe('#7888: a line break in the path of the project cuts the top level that
   ];
   for (const [kind, end] of layouts) {
     const where = end === '' ? 'beside the project' : 'around the project';
-    test(`the git verbs refuse and write nothing at a cut path ${where}: ${kind}`, { skip }, (t) => {
+    test(`the git verbs work on their own repository, and nothing is written at a cut path ${where}: ${kind}`, { skip }, (t) => {
       const { project, web, env, theirs } = cutFixture(t, kind, end);
       const before = theirs();
-      for (const cwd of [project.root, web]) {
-        for (const call of calls) {
-          const { error } = refused(project, call, 'usage', { env, cwd });
-          assert.match(error.message, /line break in the path/, `${call.join(' ')} in ${JSON.stringify(cwd)}`);
-        }
+      for (const call of calls) {
+        fs.appendFileSync(path.join(project.planning, 'STATE.md'), 'x\n');
+        const result = cli(project, call, { env });
+        assert.equal(result.exitCode, 0, answerOf(call, result));
       }
+      for (const call of calls.slice(0, 2)) {
+        const result = cli(project, call, { env, cwd: web });
+        assert.equal(result.exitCode, 0, answerOf(call, result));
+      }
+      assert.equal(gitIn(project, ['symbolic-ref', '--short', 'HEAD']), 'quick/a');
       assert.deepEqual(theirs(), before);
     });
 
-    test(`the worktree verbs refuse and write nothing at a cut path ${where}: ${kind}`, { skip }, (t) => {
-      const { project, env, theirs } = cutFixture(t, kind, end);
+    test(`the worktree verbs work on their own repository, and nothing is written at a cut path ${where}: ${kind}`, { skip }, (t) => {
+      const { project, holder, env, theirs } = cutFixture(t, kind, end);
       fs.writeFileSync(path.join(project.planning, 'm.json'), '{"worktrees":[]}');
-      const base = gitIn(project, ['rev-parse', 'HEAD']);
       const before = theirs();
-      const wave = [
-        ['worktree', 'create', '--manifest', '.planning/m.json', '--agent-id', 'a1', '--path', path.join(project.home, 'wt'),
-          '--branch', 'worktree-agent-a1', '--base', base, '--root', project.home],
-        ['worktree', 'cleanup-wave', '--manifest', '.planning/m.json'],
-        ['worktree', 'reap-orphans'],
-      ];
-      for (const call of wave) {
+      const empty = cli(project, ['worktree', 'cleanup-wave', '--manifest', '.planning/m.json'], { env });
+      assert.equal(empty.json?.plan?.reason, 'empty_manifest', empty.output);
+      for (const call of [create(project, holder), ['worktree', 'reap-orphans']]) {
         const result = cli(project, call, { env });
-        assert.match(result.output, /line break in the path/, call.join(' '));
+        assert.equal(result.json?.ok, true, answerOf(call, result));
       }
-      // It writes a settings file, so only `gsd_exec` runs it.
-      const exec = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-exec.cjs');
-      const set = runNode([exec, 'worktree', 'set-baseref'], { cwd: project.root, env: { ...process.env, ...homeSandboxEnv(project.home), ...env } });
-      assert.match(`${set.stdout}\n${set.stderr}`, /line break in the path/, 'worktree set-baseref');
+      const set = exec(project, env, ['worktree', 'set-baseref']);
+      assert.equal(set.exitCode, 0, `${set.stdout}\n${set.stderr}`);
+      assert.equal(fs.existsSync(path.join(project.root, '.claude', 'settings.local.json')), true);
       assert.deepEqual(theirs(), before);
-      assert.equal(fs.existsSync(path.join(project.home, 'wt')), false);
+    });
+
+    test(`the commit guard verbs work on their own repository, not at a cut path ${where}: ${kind}`, { skip }, (t) => {
+      const { project, cut, env, theirs } = cutFixture(t, kind, end);
+      writeConfig(project, { commit_docs: false });
+      gitIn(project, ['add', '-f', '.planning/STATE.md']);
+      const before = theirs();
+      const theirHook = path.join(cut, '.git', 'hooks', 'pre-commit');
+      const ownHook = path.join(project.root, '.git', 'hooks', 'pre-commit');
+      const checked = cli(project, ['query', 'check-commit'], { env });
+      assert.match(checked.output, /commit_docs is false/, checked.output);
+      const enabled = exec(project, env, ['query', 'commit-docs-guard', 'enable']);
+      assert.equal(fs.existsSync(ownHook), true, `${enabled.stdout}\n${enabled.stderr}`);
+      assert.equal(fs.existsSync(theirHook), false);
+      const disabled = exec(project, env, ['query', 'commit-docs-guard', 'disable']);
+      assert.equal(fs.existsSync(ownHook), false, `${disabled.stdout}\n${disabled.stderr}`);
+      assert.deepEqual(theirs(), before);
     });
   }
 
-  test('a refusal with both causes names each for its repository', () => {
-    const silent = (folder) => ({ name: '', folder, realPath: folder, reason: 'other-top-level' });
-    const text = silentText([silent('/a\nb'), silent('/c')], (dir) => JSON.stringify(dir));
-    assert.equal(text, 'git reports another top level for "/a\\nb" (a line break in the path of the repository cuts the answer of git short)'
-      + ' and git reports another top level for "/c" (see core.worktree)');
+  /** A project with a `.planning` folder at `dir`, in a repository of its own when `dir` has none. */
+  const planned = (project, dir) => {
+    gitIn(project, ['init', '-q', '-b', 'main'], dir);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], dir);
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"commit_docs":false}');
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), STATE);
+  };
+
+  test('a linked worktree of a checkout with a line break in its path writes nothing into the project at the cut path', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-cut-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const cut = path.join(holder, 'cut');
+    const main = `${cut}\nr`;
+    const linked = path.join(holder, 'wt');
+    const project = { root: linked, home, planning: path.join(linked, '.planning') };
+    for (const dir of [cut, main]) {
+      fs.mkdirSync(dir);
+      planned(project, dir);
+    }
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+    fs.writeFileSync(path.join(linked, 'm.json'), '{"worktrees":[]}');
+    const env = { GIT_CEILING_DIRECTORIES: path.join(holder, 'no-such') };
+    const before = [snapshot(path.join(cut, '.planning')), snapshot(path.join(main, '.planning'))];
+    cli(project, ['query', 'state.update', 'Status', 'Executing'], { env });
+    ok(project, ['query', 'config-set', 'commit_docs', 'true'], { env });
+    startRun(project, 'quick', 'probe', [], { env });
+    const made = cli(project, ['worktree', 'create', '--manifest', 'm.json', '--agent-id', 'a1', '--path', path.join(holder, 'agent'),
+      '--branch', 'worktree-agent-a1', '--base', gitIn(project, ['rev-parse', 'HEAD']), '--root', holder], { env });
+    assert.equal(made.json?.ok, true, made.output);
+    assert.deepEqual([snapshot(path.join(cut, '.planning')), snapshot(path.join(main, '.planning'))], before);
+    assert.equal(fs.existsSync(path.join(cut, '.planning', 'runs')), false);
+  });
+
+  test('a linked worktree without its own .planning writes into that of its main checkout', (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-linked-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const main = path.join(holder, 'main');
+    const linked = path.join(holder, 'wt');
+    const project = { root: linked, home, planning: path.join(linked, '.planning') };
+    fs.mkdirSync(main);
+    planned(project, main);
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+    ok(project, ['query', 'config-set', 'commit_docs', 'true'], { env: { GIT_CEILING_DIRECTORIES: path.join(holder, 'no-such') } });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(main, '.planning', 'config.json'), 'utf8')).commit_docs, true);
+    assert.equal(fs.existsSync(project.planning), false);
+  });
+
+  test('a project folder whose name ends in a space is used whole',
+    { skip: process.platform === 'win32' && 'Windows drops a trailing space of a file name' }, (t) => {
+      const holder = fs.realpathSync.native(createTempDir('gsd-7888-space-'));
+      const home = createTempDir('gsd-7888-home-');
+      t.after(() => { cleanup(holder); cleanup(home); });
+      const root = path.join(holder, 'proj ');
+      const web = path.join(root, 'web');
+      const project = { root, home, planning: path.join(root, '.planning') };
+      fs.mkdirSync(root);
+      planned(project, root);
+      writeConfig(project, { planning: { sub_repos: ['web'] } });
+      fs.mkdirSync(web);
+      gitIn(project, ['init', '-q', '-b', 'main'], web);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], web);
+      for (const dir of [root, web]) gitIn(project, ['branch', 'quick/a'], dir);
+      fs.writeFileSync(path.join(project.planning, 'm.json'), '{"worktrees":[]}');
+      const env = { GIT_CEILING_DIRECTORIES: path.join(holder, 'no-such') };
+      for (const cwd of [root, web]) ok(project, ['query', 'git.work-branch', 'quick/a'], { env, cwd });
+      const made = cli(project, create(project, holder), { env });
+      assert.equal(made.json?.ok, true, made.output);
+      assert.equal(fs.existsSync(path.join(holder, 'proj')), false);
+    });
+
+  test('a worktree path that git lists over two lines is left out, and one that ends in a space is kept whole', () => {
+    const porcelain = 'worktree /a\nHEAD 1\nbranch refs/heads/main\n\nworktree /cut\nr/wt\nHEAD 2\ndetached\n\nworktree /b \nHEAD 3\ndetached\n';
+    assert.deepEqual(parseWorktreeEntries(porcelain).map((entry) => entry.path), ['/a', '/b ']);
+  });
+
+  test('no exclude line is written from an answer of git that a line break cuts', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-exclude-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const main = path.join(holder, 'm\nn');
+    const linked = path.join(holder, 'lw');
+    const project = { root: linked, home, planning: path.join(linked, '.planning') };
+    fs.mkdirSync(main);
+    gitIn(project, ['init', '-q', '-b', 'main'], main);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], main);
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+    assert.equal(excludeFromGit(linked, 'f'), false);
+    assert.equal(fs.existsSync(path.join(linked, 'n')), false);
   });
 });
