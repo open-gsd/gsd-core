@@ -413,11 +413,11 @@ class ScopeUnreadable extends Error {
 
 type Git = (args: string[], cwd?: string) => string;
 
-/** The git subcommand of `args`: the first argument after any leading `-c <key=value>` pairs and a leading `--no-literal-pathspecs` (a top-level option, so it precedes the subcommand). */
+/** The git subcommand of `args`: the first argument after any leading `-c <key=value>` pairs and a leading top-level long option (`--no-literal-pathspecs`, which precedes the subcommand). */
 function gitSubcommand(args: readonly string[]): string {
   let index = 0;
   while (args[index] === '-c') index += 2;
-  if (args[index] === '--no-literal-pathspecs') index += 1;
+  if (args[index]?.startsWith('--')) index += 1;
   return args[index] ?? '';
 }
 
