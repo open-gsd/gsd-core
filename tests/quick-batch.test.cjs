@@ -1905,13 +1905,16 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
         ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD'],
         ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD'],
         ['quick-batch', 'resume', '--batch', id, '--current-base-revision', apiHead],
-        ['git', 'commit-changes', 'feat: x'],
       ]) {
         const refused = cli(project, args, { cwd });
         assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
         assert.match(refused.output, /git did not answer in [^,.]*api/, args.join(' '));
       }
     }
+    // No git verb runs in the folder itself; its linked worktree is a repository of its own.
+    const refused = cli(project, ['git', 'commit-changes', 'feat: x'], { cwd: api });
+    assert.notEqual(refused.exitCode, 0, refused.output);
+    assert.match(refused.output, /git did not answer in [^,.]*api/);
     assert.equal(fs.readFileSync(manifest, 'utf-8'), before);
     assert.deepEqual(fs.readdirSync(batches), [id]);
     // A shell in the project folder goes on beside the folder that does not answer.
@@ -1922,6 +1925,41 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const done = cli(project, args);
       assert.equal(done.exitCode, 0, `${args.join(' ')}: ${done.output}`);
     }
+  });
+
+  test('in a repository that is not listed the git verbs commit there, and no commit of it is recorded', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api', 'web'] } } });
+    const api = subRepo(project, 'api');
+    const source = subRepo(project, 'source');
+    gitIn(project, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'lib'], api);
+    gitIn(project, ['commit', '-q', '-m', 'lib'], api);
+    // A folder that holds only a bare repository and its worktree.
+    const web = path.join(project.root, 'web');
+    gitIn(project, ['clone', '-q', '--bare', source, path.join(web, '.bare')]);
+    fs.writeFileSync(path.join(web, '.git'), 'gitdir: ./.bare\n');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'work', path.join(web, 'main2')], web);
+    const repos = [path.join(api, 'lib'), subRepo(project, path.join('api', 'tool')), path.join(web, 'main2')];
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
+    const manifest = path.join(project.planning, 'quick-batches', id, 'BATCH.json');
+    const before = fs.readFileSync(manifest, 'utf-8');
+    const head = gitIn(project, ['rev-parse', 'HEAD']);
+    for (const cwd of repos) {
+      for (const [key, value] of [['user.name', 't'], ['user.email', 't@example.test'], ['commit.gpgsign', 'false']]) {
+        gitIn(project, ['config', key, value], cwd);
+      }
+      fs.writeFileSync(path.join(cwd, 'new.txt'), 'new\n');
+      const done = cli(project, ['git', 'commit-changes', 'feat: x'], { cwd });
+      assert.equal(done.exitCode, 0, `${cwd}: ${done.output}`);
+      assert.equal(done.json.commit, gitIn(project, ['rev-parse', 'HEAD'], cwd), cwd);
+      assert.equal(done.json.folder, fs.realpathSync.native(cwd), cwd);
+      const refused = cli(project, ['quick-batch', 'update', '--batch', id, '--record-head'], { cwd });
+      assert.notEqual(refused.exitCode, 0, `${cwd}: ${refused.output}`);
+      assert.match(refused.output, /a repository that is not in planning\.sub_repos/, cwd);
+    }
+    assert.equal(gitIn(project, ['rev-parse', 'HEAD']), head);
+    assert.equal(fs.readFileSync(manifest, 'utf-8'), before);
   });
 
   test('a commit of a run that commit_docs skips does not ask the folder that does not answer', (t) => {
