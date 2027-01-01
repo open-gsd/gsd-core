@@ -2926,14 +2926,14 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
 
     // U3: the project folder is `at` in its repository, and `<at>/wt` is a linked worktree of that repository. An entry
     // at `s/.git` that is no repository must not decide where the folders of the list are looked for.
-    const planted = [
+    const noRepositories = [
       ['an empty folder', (entry) => fs.mkdirSync(entry)],
       ['a file that points nowhere', (entry) => fs.writeFileSync(entry, 'gitdir: /nowhere\n')],
     ];
     const heads = [['a good', false], ['a garbage', true]];
     for (const [at, [what, plant], [head, garbage]] of [
-      ...planted.flatMap((entry) => heads.map((state) => ['s', entry, state])),
-      ['s/u', planted[0], heads[0]],
+      ...noRepositories.flatMap((entry) => heads.map((state) => ['s', entry, state])),
+      ['s/u', noRepositories[0], heads[0]],
     ]) {
       test(`${what} at s/.git, ${head} main HEAD, project ${at}: the silent folder of a linked worktree is refused`, (t) => {
         const project = makeProject(t, { planning: false });
