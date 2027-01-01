@@ -417,7 +417,6 @@ type Git = (args: string[], cwd?: string) => string;
 function gitSubcommand(args: readonly string[]): string {
   let index = 0;
   while (args[index] === '-c') index += 2;
-  if (args[index] === '--no-literal-pathspecs') index += 1;
   return args[index] ?? '';
 }
 

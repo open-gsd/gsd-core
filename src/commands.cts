@@ -17,7 +17,7 @@ import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
-import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
+import { requireSafePath, sanitizeForDisplay, tryWithinRoot, tryWithinRootLexical, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, wholeGitPath, type ProjectContext } from './project-context.cjs';
@@ -2524,7 +2524,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       const relevant = excluded.filter((entry) => {
         const name = entry.slice(entry.indexOf(')') + 1).replace(/\\/g, '/');
         const named = file.replace(/\\/g, '/').replace(/\/+$/, '');
-        return named === '.' || named === '' || named === name || named.startsWith(`${name}/`) || name.startsWith(`${named}/`);
+        if (named === '.' || named === '' || named === name) return true;
+        const namedAbs = path.resolve(cwd, named);
+        const nameAbs = path.resolve(cwd, name);
+        return tryWithinRootLexical(namedAbs, nameAbs) !== null || tryWithinRootLexical(nameAbs, namedAbs) !== null;
       });
       const addResult = execGit(addWithExclusions([], [file], relevant), { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
