@@ -338,7 +338,7 @@ function usageOf(workflow: string, grammar: Grammar): string {
   return `Usage: ${workflow} ${[...subcommands, ...positionals, ...flags, '[--ws <name>]', '[--run <id>]'].join(' ')}`;
 }
 
-const missingFlag =(workflow: string, grammar: Grammar, flag: Flag): Result<never> => {
+const missingFlag = (workflow: string, grammar: Grammar, flag: Flag): Result<never> => {
   const name = Object.keys(grammar.flags).find((f) => grammar.flags[f] === flag);
   return fail(ERROR_REASON.MISSING_ARGUMENT, `${name} is missing. ${usageOf(workflow, grammar)}`);
 };

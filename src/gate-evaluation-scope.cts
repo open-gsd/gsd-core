@@ -799,6 +799,20 @@ function repositoryBelow(root: string, dir: string): string | null {
   return null;
 }
 
+/**
+ * One rule for all layouts: where a repository answers for a folder, its top level contains the folder, is a
+ * repository of its own, or bare and without one, and has the same common git folder.
+ */
+function isOwnTop(gitCommonDir: string | null, top: string, folder: string): boolean {
+  if (gitCommonDir === null) return true;
+  // `core.worktree` can name a linked worktree of the same repository, which only this tells apart.
+  if (!isInside(top, folder)) return false;
+  const of = resolveProjectContext(top, { explicit: top }).gitCommonDir;
+  if (of === null || !isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return false;
+  return probeSubRepo(top) === 'own'
+    || localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: top }).stdout.trim() === 'true';
+}
+
 /** What `workingCheckout` answers. `dir` is where git runs; `folder` and `realPath` are the listed sub-repo. */
 export type WorkingCheckout =
   | { kind: 'project'; dir: string; leading: readonly string[] }
@@ -889,20 +903,8 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
     return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
   };
   const ofShell = !project && isProjectRepository();
-  // One rule for all layouts: where a repository answers for the shell, its top level contains the folder of the shell,
-  // is a repository of its own, or bare and without one, and has the same common git folder.
-  const isOwnTop = (): boolean => {
-    const { gitCommonDir } = ctx;
-    if (gitCommonDir === null) return true;
-    // `core.worktree` can name a linked worktree of the same repository, which only this tells apart.
-    if (!isInside(worktreeRoot, startDir)) return false;
-    const of = resolveProjectContext(worktreeRoot, { explicit: worktreeRoot }).gitCommonDir;
-    if (of === null || !isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return false;
-    return probeSubRepo(worktreeRoot) === 'own'
-      || localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: worktreeRoot }).stdout.trim() === 'true';
-  };
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
-    if (!isOwnTop()) {
+    if (!isOwnTop(ctx.gitCommonDir, worktreeRoot, startDir)) {
       const silentFolder = { name: '', folder: projectRoot, realPath: realOf(projectRoot) };
       return { kind: 'unanswered', silent: { ...silentFolder, reason: 'other-top-level' } };
     }
@@ -1106,7 +1108,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
   if (rootTop !== null && realDir(rootTop) === realDir(rootDir)) {
     seen.add(realDir(projectDir));
     try {
-      if (holdsRef(rootGit, rootDir, ref))sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
+      if (holdsRef(rootGit, rootDir, ref)) sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
     } catch (error) {
       if (error instanceof ScopeUnreadable && error.reason === 'broken-head') throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`);
       throw error;
@@ -1381,10 +1383,56 @@ function historyFolder(ctx: ProjectContext): { dir: string } | { reason: string 
   const top = realDir(resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot }).worktreeRoot);
   const shellTop = realDir(checkout.dir);
   if (top === shellTop) return own;
-  // A project below the top of its repository is in the same folder of the other checkout.
+  // The same folder of the other checkout. For a project below the top of its repository this is a guard only: the
+  // project of the main checkout is not found from such a worktree.
   const dir = path.join(shellTop, path.relative(top, realDir(ctx.projectRoot)));
   const stat = statEvidence(dir);
-  return stat.kind === 'found' && stat.value.isDirectory() ? { dir } : { reason: 'project-folder-not-in-checkout' };
+  // `core.worktree` can name another top for the project, and a folder can be a link: git must answer in `dir` for the
+  // checkout of the shell.
+  const proven = stat.kind === 'found' && stat.value.isDirectory()
+    && isOwnTop(ctx.gitCommonDir, shellTop, dir) && isTopOf(shellTop, dir);
+  return proven ? { dir } : { reason: 'project-folder-not-in-checkout' };
+}
+
+/** Whether git reports `top` as the top level of `folder`. */
+function isTopOf(top: string, folder: string): boolean {
+  try {
+    const of = topLevelOf(folder, localObjectsOnly(execGitSeam));
+    return isInside(of, top) && isInside(top, of);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return false;
+    throw error;
+  }
+}
+
+/**
+ * #7888: where a file that a SUMMARY lists is read: in the folder of the history (`historyFolder`), a file of the
+ * sub-repo of a linked worktree in that worktree. `root` is the folder that the file must be in.
+ */
+export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => { candidate: string; root: string } } | { reason: string } {
+  requireProjectContext(ctx, 'historyFilePlaces');
+  let at: ReturnType<typeof historyFolder>;
+  try {
+    at = historyFolder(ctx);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return { reason: error.reason };
+    throw error;
+  }
+  if ('reason' in at) return at;
+  const { dir } = at;
+  const worktree = subRepoWorktree(ctx);
+  return {
+    of: (file) => {
+      if (path.isAbsolute(file)) return { candidate: file, root: dir };
+      if (worktree !== null) {
+        const inSubRepo = tryWithinRoot(path.resolve(realDir(ctx.projectRoot), file), worktree.subRepo, PathAcceptance.AbsoluteInsideRoot);
+        if (inSubRepo !== null) {
+          return { candidate: path.join(worktree.dir, path.relative(worktree.subRepo, inSubRepo)), root: worktree.dir };
+        }
+      }
+      return { candidate: path.join(dir, file), root: dir };
+    },
+  };
 }
 
 export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, options: ScopeOptions = {}): EvaluationScope {
@@ -1407,15 +1455,16 @@ export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, opt
       if ('reason' in at) throw new ScopeUnreadable(at.reason);
       return resolveAcrossSources(ctx, unit, options, sources, ref);
     }
-    git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
     const at = historyFolder(ctx);
-    if ('reason' in at) throw new ScopeUnreadable(at.reason);
     let history = git;
-    if (at.dir !== ctx.projectRoot) {
+    if ('dir' in at && at.dir !== ctx.projectRoot) {
       history = makeGit(at.dir, runner);
       otherCheckoutGits.add(history);
-      history(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
     }
+    // `ref` is read where the history is: the main checkout can be on a branch without a commit. For a checkout that
+    // does not answer, the project folder is asked first, so a project without git keeps its reason.
+    history(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    if ('reason' in at) throw new ScopeUnreadable(at.reason);
     const repoRoot = topLevelOf(at.dir, runner);
 
     if (unit.kind === 'phase') resolvePhase(ctx, unit, scope, history, ref, options, repoRoot);
@@ -1674,6 +1723,9 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * anchor is the empty tree — `<empty>..<ref>` then includes the root commit's own files.
  */
 function phaseRangeBase(git: Git, phaseDir: string, ref: string): string | null {
+  // #7888: the main checkout can be on a branch without a commit; then no commit there dates the folder.
+  const here = (args: string[]): string => git(args, phaseDir);
+  if (otherCheckoutGits.has(git) && gitOrNo(here, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) === null) return null;
   const first = listNames((renames) => git(
     [...LISTING_SETTINGS, 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir))
     .split('\n').filter(Boolean).pop();

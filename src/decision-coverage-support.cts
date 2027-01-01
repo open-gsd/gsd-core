@@ -24,7 +24,7 @@ import { collectSections, extractXmlTagBodies } from './markdown-sectionizer.cjs
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import { readDirEvidence, readTextEvidence, statEvidence, evidenceFound } from './gate-evidence.cjs';
 import type { Evidence, Observed } from './gate-evidence.cjs';
-import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
+import { historyFilePlaces, resolveEvaluationScope } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 const { rawFrontmatterField, frontmatterKeyBlockText } = frontmatterMod;
@@ -277,12 +277,13 @@ const MODIFIED_FILES_MAX_COUNT = 50;
 const MODIFIED_FILES_MAX_BYTES = 256 * 1024;
 
 /**
- * The contents of every file the SUMMARYs list under frontmatter `files_modified`, contained to
- * `projectDir` and capped at `MODIFIED_FILES_MAX_COUNT` files / `MODIFIED_FILES_MAX_BYTES` each.
+ * The contents of every file the SUMMARYs list under frontmatter `files_modified`, read where the commits are read
+ * (`historyFilePlaces`, #7888), contained to that folder and capped at `MODIFIED_FILES_MAX_COUNT` files /
+ * `MODIFIED_FILES_MAX_BYTES` each.
  */
 export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> {
   requireProjectContext(ctx, 'readModifiedFilesContent');
-  const projectDir = ctx.projectRoot;
+  let places: ReturnType<typeof historyFilePlaces> | undefined;
   const out: string[] = [];
   let total = 0;
   for (const summary of summaries) {
@@ -299,8 +300,10 @@ export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[
       // step via the canonical realpath predicate — the eventual read below follows
       // symlinks, so containment must be decided on the resolved target, not a lexical
       // prefix. Read the value the predicate RETURNED; do not re-derive the path.
-      const candidate = path.isAbsolute(file) ? file : path.join(projectDir, file);
-      const contained = tryWithinRoot(candidate, projectDir, PathAcceptance.AbsoluteInsideRoot);
+      places ??= historyFilePlaces(ctx);
+      if ('reason' in places) return { kind: 'unreadable', reason: places.reason };
+      const { candidate, root } = places.of(file);
+      const contained = tryWithinRoot(candidate, root, PathAcceptance.AbsoluteInsideRoot);
       if (contained === null) continue;
       // An absent listed file contributes nothing readable (`''`); one that exists but cannot be
       // read is `unreadable` — the decision it may cite was never seen (#5170).
