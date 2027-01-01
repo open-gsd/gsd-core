@@ -21,7 +21,7 @@ import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, i
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, type ProjectContext } from './project-context.cjs';
-import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText } from './gate-evaluation-scope.cjs';
+import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText, subReposProblem } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -2166,7 +2166,8 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
 /**
  * Refuse a `commit` that holds a file of a silent listed repository (`heldSilentFolder`). git gets the declared files
  * that exist and the declared removals, or `.planning/` without them; without `--files`, on `--amend` and during a
- * merge it takes the whole index too. No git runs here where no listed repository is silent.
+ * merge it takes the whole index too. No git runs here where no listed repository is silent. Otherwise returns the
+ * exclude entries that each `git add` of this call gets (`silentEntryExclusions`).
  */
 function refuseSilentFiles(
   ctx: ProjectContext,
@@ -2174,27 +2175,31 @@ function refuseSilentFiles(
   files: string[] | undefined,
   filesRemoved: string[] | undefined,
   amend: boolean,
-): void {
+): string[] {
   const silent = repos.flatMap((repo) => repo.places.map((realPath) => ({
     realPath,
     message: `${silentText([repo], (dir) => ioMod.formatDiagnosticToken(dir))}, and this commit holds files of it, so nothing is committed`,
   })));
-  if (silent.length === 0) return;
+  if (silent.length === 0) return [];
   const cwd = ctx.worktreeRoot;
   const removed = filesRemoved ?? [];
   const explicit = (files && files.length > 0) || removed.length > 0;
+  const named = (files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file)));
   const entries = explicit
     // A removal is a path and a `--files` entry is what `git add` makes of it: see the staging below.
-    ? [...(files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file))), ...removed.map((file) => `:(literal)${file}`)]
+    ? [...named, ...removed.map((file) => `:(literal)${file}`)]
     : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
+  const own = explicit ? [...named, ...removed] : [];
   const index = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
   /* eslint-disable @typescript-eslint/no-require-imports -- #7888: loaded only where a listed repository is silent */
-  const { heldSilentFolder } = require('./git-base-branch.cjs') as {
-    heldSilentFolder: (cwd: string, folders: typeof silent, takes: { entries: string[]; index: boolean }) => { message: string } | null;
+  const { heldSilentFolder, silentEntryExclusions } = require('./git-base-branch.cjs') as {
+    heldSilentFolder: (cwd: string, folders: typeof silent, takes: { entries: string[]; index: boolean; own: string[] }) => { message: string } | null;
+    silentEntryExclusions: (cwd: string, folders: typeof silent) => string[];
   };
   /* eslint-enable @typescript-eslint/no-require-imports */
-  const held = heldSilentFolder(cwd, silent, { entries, index });
+  const held = heldSilentFolder(cwd, silent, { entries, index, own });
   if (held !== null) error(held.message, ERROR_REASON.USAGE, { committed: false, hash: null });
+  return silentEntryExclusions(cwd, silent);
 }
 
 function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
@@ -2223,6 +2228,11 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
 
   // Read before `loadConfig`, which can rewrite `planning.sub_repos` (#7888).
   const silentRepos = silentListedRepositories(ctx);
+  // A list that cannot be read stops the git verbs; this one also commits the records of GSD, so it says so and goes on.
+  const listProblem = subReposProblem(ctx);
+  if (listProblem !== null) {
+    process.stderr.write(`warning: planning.sub_repos cannot be read (${ioMod.formatDiagnosticToken(listProblem)}), so no listed sub-repo is checked\n`);
+  }
   const config = loadConfig(ctx);
 
   // Check commit_docs config — #3587: resolved through the tier 1
@@ -2271,7 +2281,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
 
   // #7888: no file of a listed sub-repo that does not answer is committed into the repository of the checkout. Before
   // any branch or index change.
-  refuseSilentFiles(ctx, silentRepos, files, filesRemoved, amend);
+  const excluded = refuseSilentFiles(ctx, silentRepos, files, filesRemoved, amend);
 
   // Ensure branching strategy branch exists before first commit (#1278).
   // Pre-execution workflows (discuss, plan, research) commit artifacts but the branch
@@ -2508,7 +2518,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         });
       }
     } else {
-      const addResult = execGit(['add', '--', file], { cwd }); // #6256: `--` so a dash-leading path is never an option
+      const addResult = execGit(['add', '--', file, ...excluded], { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
       // out-of-repo edge) must not enter the commit pathspec (#2523). Mirrors
       // cmdCommitToSubrepo's exitCode-gated push.
@@ -2874,7 +2884,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       && !listed.stdout.split('\n').some((line) => /^[a-z] /.test(line))) return false;
     const dryRun = execGit(
       ['commit', '--dry-run', '--porcelain', '--no-verify', '-m', sanitizedMessage as string, '--', ...stagedPaths.map(asPathspec)],
-      { cwd },
+      // Its status must not enter a silent folder, as the commit below does not (#7888).
+      { cwd, ...(excluded.length > 0 ? { env: withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty') } : {}) },
     );
     // Only a CONFIRMED "nothing to record" closes the path: rc 1 from a git
     // that actually answered. This is the one probe in the guard whose rc 0

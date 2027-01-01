@@ -2784,7 +2784,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
           fs.symlinkSync('.git', path.join(project.root, 'app', '.git'));
         }
         const head = () => gitIn(project, ['rev-parse', 'HEAD'], web);
-        for (const args of [changes, plan('app/plan.md'), commit('--files', 'app/page.js')]) {
+        for (const args of [changes, plan('app/plan.md')]) {
           write(project, 'web/app/page.js', `${args.join(' ')}\n`);
           write(project, 'web/app/plan.md', `${args.join(' ')}\n`);
           const before = head();
@@ -2792,6 +2792,10 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
           assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
           assert.notEqual(head(), before, args.join(' '));
         }
+        // `query commit` does not commit from a shell in a listed repository, with or without a silent one.
+        const result = cli(project, commit('--files', 'app/page.js'), { cwd: web });
+        assert.match(result.output, /is outside the worktree/);
+        assert.doesNotMatch(result.output, /this commit holds files of it/);
       });
     }
 

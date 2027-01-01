@@ -694,54 +694,99 @@ export interface SilentFolder { realPath: string; message: string }
 
 /**
  * What a commit takes, as git is asked for it: the entries that `git add` or `git commit` gets (`all` for the whole
- * working tree), and whether it takes the whole index.
+ * working tree), whether it takes the whole index, and the paths that the caller named itself (`own`).
  */
-export interface CommitTakes { entries: readonly string[] | 'all'; index: boolean }
+export interface CommitTakes { entries: readonly string[] | 'all'; index: boolean; own?: readonly string[] }
+
+/** The limit of one list of names; git's untracked files alone can pass the default of 1 MB. */
+const NAME_LIST_BUFFER = 64 * 1024 * 1024;
+
+const listGit = (cwd: string, args: string[]) => execGitSeam(args, { cwd, timeout: 0, maxBuffer: NAME_LIST_BUFFER });
+
+/** Where a path is. A link on its last part is not followed: git commits the link itself. */
+function placeOf(file: string): string {
+  try {
+    if (fs.lstatSync(file).isDirectory()) return fs.realpathSync.native(file);
+  } catch { /* not there: its nearest folder that is gives the place */ }
+  return resolveThroughAncestor(file, fs.realpathSync.native);
+}
+
+// Whole path parts, so that `..app` is a folder like each other one.
+const isAtOrBelow = (outer: string, file: string) => tryWithinRootLexical(file, outer) !== null;
 
 /**
- * The first silent folder that holds a path of a commit, or null. git names the paths, so that it expands each pattern
- * and gives both names of a rename; they are compared with the folder by place. A folder that holds the whole checkout
- * is none. Where git cannot name the paths, the answer says so. git runs only where `silent` is not empty, and starts
- * no program of a folder's own settings (`--ignore-submodules=dirty`).
+ * The exclude entries that keep `git add` out of each silent folder with a submodule entry in the index. For such an
+ * entry `git add` runs `git status` in the folder, which starts a program of its settings and can fail. A commit that
+ * takes a path of the folder is refused before (`heldSilentFolder`).
+ */
+export function silentEntryExclusions(cwd: string, silent: readonly SilentFolder[]): string[] {
+  if (silent.length === 0) return [];
+  const checkout = placeOf(cwd);
+  return silent.flatMap((repo) => {
+    const folder = placeOf(repo.realPath);
+    if (folder === checkout || !isAtOrBelow(checkout, folder)) return [];
+    const name = path.relative(checkout, folder).split(path.sep).join('/');
+    const entries = listGit(cwd, ['ls-files', '-s', '-z', '--', literalPathspec(name)]).stdout.split('\0');
+    return entries.some((entry) => entry.startsWith('160000 ')) ? [`:(exclude,top,literal)${name}`] : [];
+  });
+}
+
+/**
+ * The first silent folder that holds a path of a commit, or null. A named path in a folder is refused at once, by its
+ * place. git names all other paths, asked for each entry on its own, so that it expands each pattern, gives both names
+ * of a rename, and an exclude entry takes nothing from another one; for a named entry also the files that git takes
+ * for unchanged, which `status` omits. A folder that holds the whole checkout is none. Where git cannot name the paths,
+ * the answer says so. git runs only where `silent` is not empty, and starts no program of a folder's own settings
+ * (`--ignore-submodules=dirty`).
  */
 export function heldSilentFolder(cwd: string, silent: readonly SilentFolder[], takes: CommitTakes): { message: string } | null {
   if (silent.length === 0) return null;
-  const unknown = (stderr: string) => ({
-    message: `git could not say which files this commit takes (${printableArg(stderr.trim())}), so nothing is committed`,
+  const unknown = (cause: string) => ({
+    message: `git could not say which files this commit takes (${printableArg(cause.trim())}), so nothing is committed`,
   });
+  const holder = (files: readonly string[], checkout: string) => silent.find((repo) => {
+    const folder = placeOf(repo.realPath);
+    return !isAtOrBelow(folder, checkout) && files.some((file) => isAtOrBelow(folder, file));
+  }) ?? null;
+  const own = takes.own ?? [];
+  const byPlace = holder(own.map((file) => placeOf(path.resolve(cwd, file))), placeOf(cwd));
+  if (byPlace !== null) return byPlace;
+
   const top = probeGitTopLevel(cwd, execGitSeam);
   if (top.exitCode !== 0) return unknown(top.stderr);
-  const queries: string[][] = [];
-  if (takes.entries === 'all' || takes.entries.length > 0) {
-    queries.push(['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all',
-      '--ignore-submodules=dirty', '--', ...(takes.entries === 'all' ? [] : takes.entries)]);
+  const named: string[] = [];
+  /** Adds the names that git gives, each through `nameOf`; the answer when git gives none. */
+  const ask = (args: string[], nameOf: (record: string) => string | null): { message: string } | null => {
+    const answer = listGit(cwd, args);
+    if (answer.exitCode !== 0) {
+      // `message` of a failed spawn names the code, such as ENOBUFS.
+      return unknown([answer.error?.message, answer.stderr].filter(Boolean).join(' '));
+    }
+    for (const record of answer.stdout.split('\0').filter(Boolean)) {
+      const name = nameOf(record);
+      if (name !== null) named.push(placeOf(path.resolve(top.stdout.trim(), name)));
+    }
+    return null;
+  };
+  // `status` puts two state letters before each path; the first one may have lost its leading space.
+  const ofStatus = (record: string) => record.replace(/^[ MADRCUT?!]{1,2} /, '');
+  const status = ['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all',
+    '--ignore-submodules=dirty', '--'];
+  for (const entry of takes.entries === 'all' ? [null] : takes.entries) {
+    const entries = entry === null ? [] : [entry];
+    const failure = ask([...status, ...entries], ofStatus)
+      // A lowercase letter is a file that git takes for unchanged; `git commit` of its path takes it all the same.
+      ?? (entry !== null && own.length > 0
+        ? ask(['ls-files', '-v', '-z', '--full-name', '--', entry], (record) => (/^[a-z] /.test(record) ? record.slice(2) : null))
+        : null);
+    if (failure !== null) return failure;
   }
   if (takes.index) {
-    queries.push(['diff', '--cached', '--name-only', '--no-renames', '--no-relative', '-z', '--ignore-submodules=dirty']);
+    const failure = ask(['diff', '--cached', '--name-only', '--no-renames', '--no-relative', '-z', '--ignore-submodules=dirty'],
+      (record) => record);
+    if (failure !== null) return failure;
   }
-  // A link on the last part of a path is not followed: git commits the link itself.
-  const place = (file: string): string => {
-    try {
-      if (fs.lstatSync(file).isDirectory()) return fs.realpathSync.native(file);
-    } catch { /* not there: its nearest folder that is gives the place */ }
-    return resolveThroughAncestor(file, fs.realpathSync.native);
-  };
-  const named: string[] = [];
-  for (const query of queries) {
-    const answer = stepGit(cwd, query);
-    if (answer.exitCode !== 0) return unknown(answer.stderr);
-    // `status` puts two state letters before each path; the first one may have lost its leading space.
-    const names = answer.stdout.split('\0').filter(Boolean)
-      .map((entry) => (query.includes('status') ? entry.replace(/^[ MADRCUT?!]{1,2} /, '') : entry));
-    named.push(...names.map((name) => place(path.resolve(top.stdout.trim(), name))));
-  }
-  // Whole path parts, so that `..app` is a folder like each other one.
-  const inside = (outer: string, file: string) => tryWithinRootLexical(file, outer) !== null;
-  const checkout = place(top.stdout.trim());
-  return silent.find((repo) => {
-    const folder = place(repo.realPath);
-    return !inside(folder, checkout) && named.some((file) => inside(folder, file));
-  }) ?? null;
+  return holder(named, placeOf(top.stdout.trim()));
 }
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
@@ -755,7 +800,8 @@ export function commitAllChanges(
   // Before `git add`, so that a refusal leaves the index as it was.
   const held = heldSilentFolder(cwd, options.silent ?? [], { entries: 'all', index: false });
   if (held !== null) return failed('unknown', held.message);
-  const added = stepGit(cwd, ['add', '-A']);
+  const excluded = silentEntryExclusions(cwd, options.silent ?? []);
+  const added = stepGit(cwd, ['add', '-A', ...(excluded.length > 0 ? ['--', '.', ...excluded] : [])]);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
   if (!options.commitDocs) {
     // `planningPath` is where the planning folder is, and `linkedPath` is how the checkout names it: with a link, git
@@ -868,7 +914,8 @@ export function commitPlanFiles(
     .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file))
     .map((file) => ({ file, tracked: isTracked(file) }))
     .filter(({ file, tracked }) => !cannotBeAdded(ctx, cwd, file, tracked));
-  const held = heldSilentFolder(cwd, options.silent ?? [], { entries: wanted.map(({ file }) => literalPathspec(file)), index: false });
+  const own = wanted.map(({ file }) => file);
+  const held = heldSilentFolder(cwd, options.silent ?? [], { entries: own.map(literalPathspec), index: false, own });
   if (held !== null) return failed('plan_commit_failed', held.message);
   const added = wanted.filter(({ tracked }) => !tracked).map(({ file }) => file);
   const paths = wanted.map(({ file }) => literalPathspec(file));
