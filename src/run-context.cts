@@ -27,7 +27,7 @@ import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: worktree-safety.cjs is an export= CommonJS module
 import worktreeSafety = require('./worktree-safety.cjs');
 import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync, saysNoRepository } from './shell-command-projection.cjs';
-import { plainDescent, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, staysInCheckout, type ProjectContext } from './project-context.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
@@ -710,7 +710,8 @@ const homeRunsFolder = (): RunsFolder => ({ dir: path.join(resolveGsdHome(), '.g
 function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
   const planning = planningDir(ctx, null);
   yield* workstreamFolders(planning);
-  if (ctx.gitCommonDir !== null) {
+  const commonDir = ctx.gitCommonDir;
+  if (commonDir !== null) {
     // Another checkout has its own copy only of a folder that lies in this one. A `.planning` above the checkout is
     // one folder for all of them, and is read already. The checkout and the project folder are compared by their real
     // paths; `.planning` and what lies below it stay as spelled.
@@ -720,10 +721,14 @@ function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
     const inProject = path.join(real(ctx.projectRoot), path.relative(ctx.projectRoot, planning));
     const relative = path.relative(real(ctx.worktreeRoot), inProject);
     if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)) {
-      for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).ownOrGone()) {
+      for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir }).ownOrGone()) {
         const other = path.resolve(checkout, relative);
-        // A folder behind a link, or of a repository inside that worktree, can be that of another project (#7888).
-        if (other !== planning && plainDescent(checkout, other)) yield* workstreamFolders(other);
+        if (other === planning) continue;
+        // A folder that leads out of that worktree, or lies in another repository, can be that of another project; each
+        // runs folder is asked (#7888).
+        for (const folder of workstreamFolders(other)) {
+          if (staysInCheckout(checkout, folder.dir, commonDir)) yield folder;
+        }
       }
     }
   }

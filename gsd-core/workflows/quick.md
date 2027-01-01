@@ -438,23 +438,13 @@ list, so the guard runs at commit time:
 
 \`\`\`bash
 SUBMODULE_PATHS=\"${SUBMODULE_PATHS}\"
-if [ -n \"\$SUBMODULE_PATHS\" ]; then
-  STAGED=\$(git diff --cached --name-only)
-  for sm_raw in \$SUBMODULE_PATHS; do
-    sm=\"\${sm_raw#./}\"
-    sm=\"\${sm%/}\"
-    [ -z \"\$sm\" ] && continue
-    for f_raw in \$STAGED; do
-      f=\"\${f_raw#./}\"
-      f=\"\${f%/}\"
-      case \"\$f\" in
-        \"\$sm\"|\"\$sm\"/*)
-          echo \"ABORT: staged path \$f_raw falls inside submodule \$sm — worktree-isolated commits cannot safely span submodule boundaries. Re-run with workflow.use_worktrees=false.\" >&2
-          exit 1 ;;
-      esac
-    done
-  done
-fi
+printf '%s\n' \"\$SUBMODULE_PATHS\" | while IFS= read -r sm; do
+  sm=\"\${sm#./}\"
+  sm=\"\${sm%/}\"
+  [ -z \"\$sm\" ] && continue
+  hit=\$(git diff --cached --name-only --no-relative --ignore-submodules=none -- \":(top,literal)\$sm\") || { echo \"ABORT: git could not list the staged files.\" >&2; exit 1; }
+  [ -z \"\$hit\" ] || { echo \"ABORT: staged path \$hit falls inside submodule \$sm — worktree-isolated commits cannot safely span submodule boundaries. Re-run with workflow.use_worktrees=false.\" >&2; exit 1; }
+done || exit 1
 \`\`\`
 
 If the guard aborts, do NOT attempt the commit, do NOT remove the staged files,

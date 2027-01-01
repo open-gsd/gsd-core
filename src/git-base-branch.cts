@@ -470,11 +470,12 @@ export function gitWorktreeInfoInternal(
     if (insideStdout !== 'true') {
       return { inside: false, worktreeRoot: null };
     }
-    const rootResult = probeGitTopLevel(cwd, execGit, { timeout: 5000 });
+    // Read whole: onboarding writes and commits below this folder, and "p " must not become "p" (#7888).
+    const rootResult = probeGitTopLevel(cwd, execGit, { timeout: 5000, whole: true });
     if (rootResult.exitCode !== 0) {
       return { inside: true, worktreeRoot: null };
     }
-    const root = String(rootResult.stdout || '').trim();
+    const root = String(rootResult.stdout || '');
     return { inside: true, worktreeRoot: root || null };
   } catch {
     return { inside: false, worktreeRoot: null };

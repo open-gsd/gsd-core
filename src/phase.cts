@@ -2134,7 +2134,10 @@ function collectSiblingWorktreePhaseNums(
       /* worktree has no .planning (or no copy of this scope) — normal, contributes nothing */
     }
     try {
-      const content = fs.readFileSync(path.join(siblingPlanningDir(wt), 'ROADMAP.md'), 'utf-8');
+      const roadmap = path.join(siblingPlanningDir(wt), 'ROADMAP.md');
+      // Another worktree's file is not waited for: a FIFO or a device is not read (#7888).
+      if (!fs.statSync(roadmap).isFile()) continue;
+      const content = fs.readFileSync(roadmap, 'utf-8');
       if (bracketContext) {
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no

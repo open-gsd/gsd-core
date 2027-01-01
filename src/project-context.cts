@@ -996,12 +996,21 @@ export function wholeGitPath(run: (args: string[]) => SpawnResultOutput, ...quer
 }
 
 /**
- * Whether the way from the work tree `checkout` down to `target`, a folder in it, stays in that work tree: no step of it
- * is a link (a junction counts as one), and no folder below the top has a `.git` entry. A step that is not there ends the
- * way; one that cannot be read does not count as plain. For the folders of ANOTHER work tree: what lies behind such a
+ * Whether the way from the work tree `checkout` down to `target`, a folder in it, stays with that work tree and the
+ * repository `commonDir`. A link (a junction counts as one) must lead to a place in the work tree, whose way is asked in
+ * the same way. A folder below the top with a `.git` entry must be a submodule of that repository: its git folder lies
+ * below `modules`, of the common folder or of one of its worktrees. A step that is not there ends the way; a loop of
+ * links, or a step that cannot be read, does not stay. For the folders of ANOTHER work tree: what lies behind another
  * step can be that of another project (#7888).
  */
-export function plainDescent(checkout: string, target: string): boolean {
+export function staysInCheckout(checkout: string, target: string, commonDir: string): boolean {
+  const real = (at: string): string | null => {
+    try {
+      return fs.realpathSync.native(at);
+    } catch {
+      return null;
+    }
+  };
   /** null: nothing is there. undefined: it cannot be read. */
   const entry = (at: string): fs.Stats | null | undefined => {
     try {
@@ -1011,14 +1020,44 @@ export function plainDescent(checkout: string, target: string): boolean {
       return code === 'ENOENT' || code === 'ENOTDIR' ? null : undefined;
     }
   };
-  let at = checkout;
-  for (const step of path.relative(checkout, target).split(path.sep).filter(Boolean)) {
-    at = path.join(at, step);
-    const found = entry(at);
-    if (found === null) return true;
-    if (found === undefined || found.isSymbolicLink() || entry(path.join(at, '.git')) !== null) return false;
-  }
-  return true;
+  const root = real(checkout);
+  const common = real(commonDir);
+  if (root === null || common === null) return false;
+  /** The steps from `base` down to `at`, or null where `at` does not lie in it. */
+  const below = (base: string, at: string): string[] | null => {
+    const relative = path.relative(base, at);
+    const steps = relative.split(path.sep).filter(Boolean);
+    return path.isAbsolute(relative) || steps[0] === '..' ? null : steps;
+  };
+  const ownSubmodule = (folder: string): boolean => {
+    const gitDir = gitDirAt(folder);
+    const led = gitDir === null ? null : real(gitDir);
+    const steps = led === null ? null : below(common, led);
+    if (steps === null) return false;
+    return (steps[0] === 'modules' && steps.length > 1)
+      || (steps[0] === 'worktrees' && steps[2] === 'modules' && steps.length > 3);
+  };
+  const walk = (steps: readonly string[]): boolean => {
+    let at = root;
+    for (const step of steps) {
+      at = path.join(at, step);
+      const found = entry(at);
+      if (found === null) return true;
+      if (found === undefined) return false;
+      if (found.isSymbolicLink()) {
+        // A real path holds no link, so the walk of it ends.
+        const led = real(at);
+        const inside = led === null ? null : below(root, led);
+        if (led === null || inside === null || !walk(inside)) return false;
+        at = led;
+        continue;
+      }
+      const dotGit = entry(path.join(at, '.git'));
+      if (dotGit === undefined || (dotGit !== null && !ownSubmodule(at))) return false;
+    }
+    return true;
+  };
+  return walk(path.relative(checkout, target).split(path.sep).filter(Boolean));
 }
 
 /**
@@ -1068,16 +1107,21 @@ export function repositoryAt(commonDir: string | null, start: string, run: (args
   };
 }
 
-/** The common git folder that the `.git` entry of `folder` leads to, or null where there is none to read. */
-function commonDirAt(folder: string): string | null {
+/** The git folder that the `.git` entry of `folder` names, or null where there is none to read. */
+function gitDirAt(folder: string): string | null {
   const dotGit = path.join(folder, '.git');
   const entry = lstatOrNull(dotGit);
   if (entry?.isDirectory()) return dotGit;
   // Read whole: the path may hold a line break, and git takes off only the line ends at the end.
   const pointer = entry?.isFile() ? readSmallFile(dotGit, GIT_POINTER_MAX_BYTES) : null;
   const named = pointer === null ? null : (/^gitdir: ([\s\S]+?)[\r\n]*$/.exec(pointer)?.[1] ?? null);
-  if (named === null) return null;
-  const gitDir = path.resolve(folder, named);
+  return named === null ? null : path.resolve(folder, named);
+}
+
+/** The common git folder that the `.git` entry of `folder` leads to, or null where there is none to read. */
+function commonDirAt(folder: string): string | null {
+  const gitDir = gitDirAt(folder);
+  if (gitDir === null || gitDir === path.join(folder, '.git')) return gitDir;
   const common = readSmallFile(path.join(gitDir, 'commondir'), GIT_POINTER_MAX_BYTES);
   return common === null ? gitDir : path.resolve(gitDir, common.replace(/\r?\n$/, ''));
 }
