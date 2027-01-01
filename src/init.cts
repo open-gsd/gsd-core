@@ -1044,16 +1044,7 @@ function cmdInitExecutePhase(
   // Finding 2) so the key is never silently omitted from the JSON bundle.
   const milestone = milestoneRecord(ctx);
 
-  // #4731: multiline-aware — the Requirements field may hard-wrap, so the
-  // value is extracted past the line break before the ID scan.
-  const phaseSection = roadmapPhase?.['section'] as string | undefined;
-  const reqLine = phaseSection
-    ? roadmapParser.extractPhaseFieldMultiline(phaseSection, 'Requirements')
-    : null;
-  const reqExtracted = reqLine
-    ? reqLine.replace(/[\[\]]/g, '').split(',').map((s) => s.trim()).filter(Boolean).join(', ')
-    : null;
-  const phase_req_ids = reqExtracted && reqExtracted !== 'TBD' ? reqExtracted : null;
+  const phase_req_ids = roadmapParser.phaseRequirementIds(roadmapPhase?.['section'] as string | undefined);
 
   // #3188: these paths are null when the file is absent, matching the contract
   // the conditional sibling fields (context_path, patterns_path, ...) already
@@ -1223,16 +1214,7 @@ function cmdInitPlanPhase(
   const config = loadConfig(ctx);
   // #2056/#2104: foreign-prefixed queries must not collapse to numeric phases.
   const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
-  // #4731: multiline-aware — the Requirements field may hard-wrap, so the
-  // value is extracted past the line break before the ID scan.
-  const phaseSection = roadmapPhase?.['section'] as string | undefined;
-  const reqLine = phaseSection
-    ? roadmapParser.extractPhaseFieldMultiline(phaseSection, 'Requirements')
-    : null;
-  const reqExtracted = reqLine
-    ? reqLine.replace(/[\[\]]/g, '').split(',').map((s) => s.trim()).filter(Boolean).join(', ')
-    : null;
-  const phase_req_ids = reqExtracted && reqExtracted !== 'TBD' ? reqExtracted : null;
+  const phase_req_ids = roadmapParser.phaseRequirementIds(roadmapPhase?.['section'] as string | undefined);
 
   const phaseDirPlan = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumberPlan = (phaseInfo?.['phase_number'] as string | undefined) || null;

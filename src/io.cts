@@ -485,6 +485,11 @@ const ERROR_REASON = Object.freeze({
   // human_needed`) — verification.cts's VerificationStatusError, translated
   // once, centrally, by gsd-tools.cjs. Never read as "no result" at exit 0.
   VERIFICATION_STATUS_INVALID: 'verification_status_invalid',
+  // milestone complete (#5482): a blocking ship:pre predicate gate refused the
+  // one-way door; `blocked` lists each gate. A gate is re-checked once per
+  // milestone phase when the phases are readable; when they are not, or no phase
+  // directory exists, only an `onError: halt` gate refuses, once, with phase `*`.
+  MILESTONE_GATE_BLOCKED: 'milestone_gate_blocked',
   // state begin-phase --plans (#6399): STATE.md carries no `Total Plans in Phase` field and no `Plan:` line to hold the
   // count, so the command refuses before any write instead of exiting 0 without recording it.
   STATE_PLANS_NO_LINE: 'plans_no_line',
@@ -659,8 +664,8 @@ function printableMessage(message: string): string {
 
 /**
  * Map an ERROR_REASON wire value onto a declared outcome name (#3912,
- * ADR-3889 §4). Closed over the 27-member enum: every reason gets an
- * explicit entry below, so a 28th member added without a mapping falls
+ * ADR-3889 §4). Closed over the ERROR_REASON enum: every reason gets an
+ * explicit entry below, so a member added without a mapping falls
  * through to the `?? 'FAIL'` default rather than silently mis-projecting —
  * and tests/A1 iterates `Object.values(ERROR_REASON)`, so that default is
  * exactly what makes an unmapped addition visible instead of invisible.
@@ -740,6 +745,11 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   // the reader accepts — a broken prerequisite of the query, the same shape
   // as SUMMARY_EXTRACT_UNPARSEABLE just above.
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
+  // #5482: a prerequisite of the close (no open work reported by a blocking
+  // ship:pre predicate gate) is unmet. UNAVAILABLE follows the sibling refusals
+  // PHASE_VERIFICATION_INCOMPLETE and PHASE_PLAN_COVERAGE_INCOMPLETE above: they too
+  // refuse after a check ran.
+  [ERROR_REASON.MILESTONE_GATE_BLOCKED]: 'UNAVAILABLE',
   // #4863: the phase directory or REVIEWS.md could not be read — a broken prerequisite.
   [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
   // #6533: two directories hold the quick id, or the task's directory or files cannot be read. The argv is right; the project is not.

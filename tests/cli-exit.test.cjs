@@ -674,7 +674,8 @@ describe('regressions', () => {
       // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 51 -> 52.
       // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 52 -> 53.
       // #7877 adds the thirteen refusals of the run context: 53 -> 66.
-      assert.strictEqual(seen.reasonCount, 66);
+      // #5482 adds MILESTONE_GATE_BLOCKED for `milestone complete`'s ship-gate refusal: 66 -> 67.
+      assert.strictEqual(seen.reasonCount, 67);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -684,7 +685,7 @@ describe('regressions', () => {
         'HOOKS_OPT_OUT', 'COMMIT_DOCS_GUARD_NOT_A_REPO', 'COMMIT_DOCS_GUARD_FOREIGN_HOOK',
         'COMMIT_DOCS_GUARD_HOOKS_PATH_SET', 'SECURITY_SCAN_FAILED', 'PICK_FIELD_ABSENT',
         'PICK_OUTPUT_NOT_JSON', 'SUMMARY_EXTRACT_UNPARSEABLE', 'VERIFICATION_STATUS_INVALID',
-        'USAGE', 'UNKNOWN', 'PHASE_ID_COLLISION', 'AMBIGUOUS_PHASE_OWNER', 'PHASE_NAMING_NOT_CUSTOM',
+        'MILESTONE_GATE_BLOCKED', 'USAGE', 'UNKNOWN', 'PHASE_ID_COLLISION', 'AMBIGUOUS_PHASE_OWNER', 'PHASE_NAMING_NOT_CUSTOM',
         'CONFIG_DEFAULTS_INVALID', 'CONFIG_DEFAULTS_WRITE_FAILED', 'CONFIG_DEFAULTS_LOCK_UNAVAILABLE',
         'CONFIG_DEFAULTS_LOCK_RELEASE_FAILED', 'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE', 'STATE_PLANS_NO_LINE',
         'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS', 'LOCK_UNAVAILABLE',

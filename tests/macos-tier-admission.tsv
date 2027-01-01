@@ -133,6 +133,8 @@ tests/gate-decision-coverage-verify.unit.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
 tests/gate-gap-analysis-plan-post.unit.test.cjs	baseline (#6551)
 tests/gate-phase-not-started.test.cjs	#7877: makes real folder links, one of which leads nowhere, and asserts how the gate lists and refuses them on macOS
+tests/gate-predicate-evaluator.test.cjs	#5482: the zsh-dispatch word signal matches a refused zsh -c row; the test starts no zsh
+tests/gate-predicate-phase-env.process.test.cjs	#5482: hands the GSD_GATE_PHASE_* values to the macOS sh -c, through a symlinked ancestor
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence-containment.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence.unit.test.cjs	baseline (#6551)
@@ -229,6 +231,7 @@ tests/markdown-sectionizer.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
 tests/mcp-command-policy.test.cjs	#7948: joins the tier: path values are compared by real path through directory links (junctions on Windows, the /var to /private/var temp root on macOS)
 tests/merge-commit-pr.test.cjs	baseline (#6551)
+tests/milestone-archive.process.test.cjs	#5482: spawns milestone complete over hostile project roots, and checks that a symlinked phase directory is not enumerated
 tests/milestone-archive.test.cjs	baseline (#6551)
 tests/milestone-release-tags.test.cjs	baseline (#6551)
 tests/milestone-window-single-owner.test.cjs	baseline (#6551)

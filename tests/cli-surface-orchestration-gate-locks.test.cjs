@@ -859,7 +859,7 @@ const LAST_WINS = [
   row('check.predicate', 'predicate', ['check', 'predicate'], 'bad', HOLDS),
   predicateRow('phase-number', 'test "$GSD_GATE_PHASE_NUMBER" = 2', '1', '2'),
   predicateRow('phase-req-ids', 'test "$GSD_GATE_PHASE_REQ_IDS" = B', 'A', 'B'),
-  predicateRow('phase-dir', 'test "${GSD_GATE_PHASE_DIR##*/}" = 03-gamma', '.planning/phases/01-alpha', GAMMA),
+  predicateRow('phase-dir', 'test -e "$GSD_GATE_PHASE_DIR/03-01-PLAN.md"', '.planning/phases/01-alpha', GAMMA),
   row('check.verify-command-paths', 'dir', ['check', 'verify-command-paths', '3'], 'nope', GAMMA),
 ];
 

@@ -124,7 +124,8 @@ const PROCESS_STARTERS = {
   'src/config-loader.cts': ['git'],
   'src/gate-codebase-drift.cts': ['git'],
   'src/gate-evaluation-scope.cts': ['git'],
-  'src/gate-predicate.cts': ['caller'], // check predicate (gsd_exec)
+  // caller: check predicate (gsd_exec). capability: milestone complete runs installed ship:pre gate commands (gsd_run).
+  'src/gate-predicate.cts': ['capability', 'caller'],
   'src/git-base-branch.cts': ['git'],
   'src/git-info-exclude.cts': ['git'],
   'src/graphify.cts': ['fixed', 'git'],

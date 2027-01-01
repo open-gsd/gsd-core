@@ -1013,6 +1013,24 @@ function sliceMilestoneWindow(content: string, version: string): string | null {
   return content.slice(selected.index, computeMilestoneSectionEnd(content, selected[0], selected.index));
 }
 
+/**
+ * `content` without the milestone sections that name a version other than `version`. A `Phase Details` heading at the
+ * section's level or above ends what is removed: it holds the phase sections of every milestone.
+ */
+function withoutOtherMilestones(content: string, version: string): string {
+  const headings = tokenizeHeadings(content);
+  let kept = '';
+  let at = 0;
+  for (const section of milestoneSections(content)) {
+    if (section.version === null || sameMilestoneVersion(section.version, version)) continue;
+    const level = headings.find((h) => h.offset === section.start)?.level ?? 0;
+    const details = headings.find((h) => h.offset > section.start && h.offset < section.end && h.level <= level && /^Phase Details\b/i.test(h.text));
+    kept += content.slice(at, section.start);
+    at = Math.max(at, details?.offset ?? section.end);
+  }
+  return kept + content.slice(at);
+}
+
 interface MilestoneSection {
   start: number;
   end: number;
@@ -2172,6 +2190,11 @@ function extractCurrentMilestone(content: string, ctx?: ProjectContext, ws?: str
   return extractCurrentMilestoneScoped(content, ctx, ws).value;
 }
 
+/** One window per version (ADR-3180 Decision 4(c)): the version's own slice, else the current-milestone window of a free-form roadmap. Shared by milestone complete's unstarted-phase guard and the ship gate token map. */
+function milestoneWindow(ctx: ProjectContext, content: string, version: string): string {
+  return sliceMilestoneWindow(content, version) ?? extractCurrentMilestone(content, ctx);
+}
+
 /**
  * Same-length copy of `s` with HTML comments blanked. An unterminated `<!--`, or
  * one whose `-->` lies beyond the next heading, is bounded at the end of its own
@@ -2551,6 +2574,15 @@ function findRoadmapPhaseInContent(content: string, phaseNum: unknown, phaseSour
     goal,
     section,
   };
+}
+
+/** The heading section of `phaseNum` in `content`, over the shared lookup sources. */
+function findRoadmapPhaseSection(content: string, phaseNum: unknown): string | undefined {
+  for (const source of roadmapPhaseLookupSources(phaseNum)) {
+    const hit = findRoadmapPhaseInContent(content, phaseNum, source);
+    if (hit) return hit.section;
+  }
+  return undefined;
 }
 
 // #3577: markdown-table row fallback. Mirrors the #2199 bullet fallback's
@@ -3673,6 +3705,7 @@ export = {
   // own doc comment. milestone.cts's destructive-consumer guard consumes
   // this instead of composing locate+select+section-end itself.
   sliceMilestoneWindow,
+  milestoneWindow,
   milestoneSections,
   hasVersionedMilestones,
   hasMilestoneSectioning,
@@ -3698,6 +3731,9 @@ export = {
   // validate's V004 document-level check routes through the same single
   // owner (and its convention gate) instead of a private inline copy.
   extractPhaseFieldMultiline,
+  phaseRequirementIds,
+  findRoadmapPhaseSection,
+  withoutOtherMilestones,
   hasPhaseEntries,
   isPhaseEntryHeading,
   // #4304: exported so `phase.cts`'s milestone-marker
@@ -3737,6 +3773,14 @@ export = {
   isPhaseHeadingText,
 };
 
+
+/** The `phase_req_ids` of a roadmap phase section: comma-separated ids, or null when the field is absent or `TBD`. */
+function phaseRequirementIds(section: string | undefined): string | null {
+  // #4731: the Requirements field may hard-wrap, so the value is extracted past the line break.
+  const line = section ? extractPhaseFieldMultiline(section, 'Requirements') : null;
+  const ids = line ? line.replace(/[\[\]]/g, '').split(',').map((s) => s.trim()).filter(Boolean).join(', ') : null;
+  return ids && ids !== 'TBD' ? ids : null;
+}
 
 /**
  * #4731 — extract a bold-labeled phase field (Goal, Requirements, ...) reading

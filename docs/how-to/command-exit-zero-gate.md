@@ -48,6 +48,9 @@ project path first, because a project can hold its own file at that path.
 A command with a project path, installed with the global scope, runs the file
 that each project has at that path.
 
+The global path holds a variable, so its command may not also hold a phase
+variable. Let the script read `GSD_GATE_PHASE_DIR` from its environment.
+
 Read loop context from the namespaced environment variables provided to the
 child. Quote their shell expansion so each value is passed as literal data:
 
@@ -60,8 +63,10 @@ child. Quote their shell expansion so each value is passed as literal data:
 For example, `test -d "$GSD_GATE_PHASE_DIR"` passes the directory
 as one argument even if its name contains spaces, quotes, backticks or `$(...)`.
 GSD never rewrites the command text. Missing phase values are empty strings and
-override any inherited variables with these names. Other variables (`${HOME}`,
-`$VAR`, etc.) remain available through the inherited environment.
+override any inherited variables with these names. A gate command that holds a
+phase variable may not hold another variable (`${HOME}`, `$VAR`): the check
+refuses the text (see "Allowed positions" in the reference). Read such a variable
+inside a script that the command runs.
 
 Existing manifests using `${PHASE_NUMBER}`, `${PHASE_DIR}` or `${PHASE_REQ_IDS}`
 or bare `$PHASE_*` expansions must migrate. Parameter expansions such as
@@ -70,9 +75,10 @@ also rejected, even for a manifest's own variables with those reserved names. Th
 must migrate to the corresponding quoted shell expansions above. The old
 spellings are rejected before the command runs, with the replacement named in
 the diagnostic. See the [ADR-2008 amendment](../adr/2008-command-exit-zero-gate.md#amendment--2026-10-14-phase-context-is-environment-data).
-Migrate manifests before upgrading: a blocking gate that keeps a retired spelling
-and declares `onError: "skip"` degrades to a warning, so it temporarily stops
-enforcing its block until the command uses `GSD_GATE_PHASE_*`.
+Migrate manifests before upgrading. Look for a retired spelling, and for a placeholder or other text that the "Allowed positions" rule refuses.
+With `onError: "skip"`, a blocking gate that keeps one only warns. So it temporarily stops
+enforcing its block until the command uses `"${GSD_GATE_PHASE_*}"` in an allowed
+position.
 
 ## Step 2 — declare the gate
 
@@ -161,6 +167,21 @@ A workflow sets `GSD_WS` from its `--ws <name>` argument; in a call by hand, pas
 ```bash
 gsd_run loop render-hooks ship:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw
 ```
+
+A blocking `ship:pre` predicate gate (except `security` and `broken-windows`,
+which `ship.md` enforces itself) also guards the milestone close:
+`milestone complete --confirm` re-checks it once per milestone phase and refuses
+while it blocks. Each run gets the phase variables of that phase. When the phases
+cannot be read, or no phase directory exists, only an `onError: halt` gate refuses
+(one block). The others warn. A capability that
+fails to load does
+[not refuse the close](../adr/2008-command-exit-zero-gate.md#a-capability-that-fails-to-load-does-not-refuse-the-close).
+`--force` does
+not bypass it. `--dry-run --check-gates` runs it too. (Plain `--dry-run`
+runs no gate command.) `would_refuse` lists every gate the close would refuse
+on. `gate_warnings` lists gates skipped without refusing, so an empty
+`would_refuse` with a non-empty `gate_warnings` is not "no open work". Your command therefore
+runs again at close, once per phase, so keep it read-only and idempotent.
 
 ## Gotchas
 

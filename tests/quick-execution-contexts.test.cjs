@@ -31,6 +31,7 @@ const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions
 const loopResolver = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { evaluatePredicate, PHASE_REFUSAL_REASON } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
 
 /** The first version of the shipped quick cells, from their table. */
 const HOST_VERSION = QUICK_CELL_VERSIONS[0].since;
@@ -373,11 +374,21 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
   });
 
   test('a predicate gate runs with no phase and no quick identity, and refuses the quick flags', () => {
-    const predicate = JSON.stringify({ kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_NUMBER$GSD_GATE_PHASE_DIR$GSD_GATE_PHASE_REQ_IDS" && ! env | grep -q "^GSD_GATE_QUICK"' });
-    assert.equal(json(check('predicate', '--predicate', predicate), 'predicate').block, false);
-    const refused = check('predicate', '--predicate', predicate, ...QUICK_FLAGS);
-    assert.notEqual(refused.exitCode, 0);
-    assert.equal(refused.stdout, '');
+    // Two gates: a text with a phase variable cannot also hold a pipe (gate-predicates.md, "Allowed positions").
+    for (const command of [
+      'test -z "$GSD_GATE_PHASE_NUMBER" && test -z "$GSD_GATE_PHASE_DIR" && test -z "$GSD_GATE_PHASE_REQ_IDS"',
+      '! env | grep -q "^GSD_GATE_QUICK"',
+    ]) {
+      const predicate = JSON.stringify({ kind: 'command-exit-zero', command });
+      assert.equal(json(check('predicate', '--predicate', predicate), command).block, false, command);
+      const refused = check('predicate', '--predicate', predicate, ...QUICK_FLAGS);
+      assert.notEqual(refused.exitCode, 0);
+      assert.equal(refused.stdout, '');
+    }
+    assert.throws(
+      () => evaluatePredicate({ kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_DIR" && ! env | grep -q "^GSD_GATE_QUICK"' }, { cwd: __dirname }, { runBoundedShell: () => ({ exitCode: 0 }) }),
+      { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER },
+    );
   });
 
   test('the dispatch reference names the launcher that runs a predicate check', () => {

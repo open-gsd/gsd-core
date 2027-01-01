@@ -2570,6 +2570,7 @@
       "flags": {
         "archive-phases": "boolean",
         "archive-quick": "boolean",
+        "check-gates": "boolean",
         "confirm": "boolean",
         "dry-run": "boolean",
         "force": "boolean",

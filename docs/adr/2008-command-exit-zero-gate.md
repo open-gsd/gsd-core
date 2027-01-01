@@ -214,6 +214,32 @@ Recorded as a dated section because ADRs here are append-only. The Output cap ro
 
 The 2000-character cap on the whole `message`, prefix included, is unchanged. What changed is the end that survives: the evaluator now keeps the tail of stderr or stdout. On a timeout with empty or whitespace-only stderr it keeps the head of the command, so the program name survives. Whitespace-only stderr counts as empty, so a non-zero exit then shows stdout.
 
+## Amendment (2026-11-18): the evaluator refuses an unprovable placeholder position (#5482)
+
+The amendment of 2026-10-14 passes the phase values as environment data, so a value never becomes command text. A value can still run as code where the shell reads it as code: `PS4="$GSD_GATE_PHASE_DIR"; set -x`, `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval` and `trap` all re-parse it.
+
+The evaluator throws (`unevaluable`) unless every `GSD_GATE_PHASE_*` variable is provably in plain double quotes, in an allowed position. It also throws for a used phase variable whose value starts with `-`, because the command would read it as an option.
+
+The check reads no quote and no escape. It cuts each `"$GSD_GATE_PHASE_DIR"` out of the text. A path may stand beside the variable inside its quotes. The check judges what remains by one list of bytes. The list holds letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. Any other byte refuses the whole text. Examples are a backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or `&>`. Four Major bypasses in one round (`'..'"| sh"`, `\>&`, `\||`, `$0`) came from reading quotes and escapes by hand, so none is read.
+
+A variable name alone counts as a use, because `$((NAME))` reads the value by name and bash runs code from it. `<` and `>` must start their word. `>&` and `<&` take only digits or `-`, because `eval>f` and `>& f` split where the byte list does not.
+
+A text with a variable is refused when it holds `[[`, `let`, `declare`, `typeset`, `local` or `printf -v`. It is also refused when it holds `alias` or `hash`, which make a command name run another program. The same applies to a subscript (`a[d]`) and to the name of a bash integer variable. Those names are `BASHPID`, `EPOCHSECONDS`, `HISTCMD`, `LINENO`, `MAILCHECK`, `OPTIND`, `RANDOM`, `SECONDS` and `SRANDOM`. Bash reads a name there as arithmetic, and `_` and `PWD` hold the value without an assignment. So is a text that assigns a phase variable and also assigns an uppercase or underscore name (`PS4=x`).
+
+The check accepts a double-quoted variable only in an allowed position. This is an allow rule and not a list of refused commands, because a refuse list missed `node -r mod -e` and `ruby -C dir -e`. [gate-predicates](../reference/gate-predicates.md) ("Allowed positions") names the allowed set once. This follows the maintainer reviews of 2026-11-08 and 2026-11-18. The first says "Throw unless every non-inert placeholder is provably in the double-quote state". The second says to refuse "a gate that passes a placeholder inside the argument of a re-parsing consumer". The check also refuses some commands that are correct. The fix is to move the refused part into a script and pass the variable as its argument (`sh check.sh "$GSD_GATE_PHASE_DIR"`):
+
+- `sh check.sh "$GSD_GATE_PHASE_REQ_IDS"` replaces `for id in $GSD_GATE_PHASE_REQ_IDS; do ...; done`. The script splits the value as its author wants.
+- `sh check.sh "$GSD_GATE_PHASE_DIR"` replaces `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval "test -d \"$GSD_GATE_PHASE_DIR\""` and `trap "rm $GSD_GATE_PHASE_DIR" EXIT`. The value is an argument, which the script reads as data.
+- `ls "$GSD_GATE_PHASE_DIR"` replaces `echo "$GSD_GATE_PHASE_DIR" | xargs ls`.
+
+## Amendment (2026-11-18): the milestone engine backstop (#5482)
+
+A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559). It is the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable. It skips the `security` and `broken-windows` gates, which `ship.md` enforces. When the phases cannot be read or no phase directory exists, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
+
+### A capability that fails to load does not refuse the close
+
+The close keeps the fail-open rule of [ADR-1244](1244-capability-ecosystem.md) D2 and issue 2009. A skipped gate is not enforced. The engine warns `capability_load_failed` once for each skipped `ship:pre` gate. The warning names the capability, the load error, the point and the remedy `gsd capability remove <id>`. A gate of a copy whose id also loaded is not skipped and gets no warning.
+
 ## Amendment (2026-12-29): the command that runs a predicate
 
 Since [ADR-7874](7874-workflow-run-context.md) D7 point 5, `check predicate` runs through `gsd_exec`, not through `gsd_run`. Where this record says `gsd_run check predicate`, run `gsd_exec check predicate`. `gsd_run` refuses the verb.
