@@ -409,14 +409,6 @@ export function cmdWorktreeSetBaseRef(
 ): { changed: boolean; skipped: null | 'already-head' | 'explicit-other'; previous: string | null; file: string; baseRef: string } {
   requireProjectContext(ctx, 'cmdWorktreeSetBaseRef');
   baseRefFlags(args, 'set-baseref');
-  // #7888: the file goes into the checkout of the shell, so git's top must be the top of it. Loaded at call time:
-  // gate-evaluation-scope is large, and the hooks load this module.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: loaded only for this verb
-  const { astrayCheckout, silentText } = require('./gate-evaluation-scope.cjs') as typeof import('./gate-evaluation-scope.cjs');
-  const astray = astrayCheckout(ctx);
-  if (astray !== null) {
-    throw new BaseRefUsageError(`${silentText([astray], (dir) => io.formatDiagnosticToken(dir))}, so nothing is written`);
-  }
   const file = path.join(ctx.worktreeRoot, '.claude', 'settings.local.json');
   const readFile: (p: string) => string | null = deps?.readFile ??
     ((p: string) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } });

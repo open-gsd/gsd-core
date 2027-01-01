@@ -36,17 +36,6 @@ function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTop
   const { probeGitTopLevel, probeGitDirs } = require('./project-context.cjs') as typeof import('./project-context.cjs');
   return { probeGitTopLevel, probeGitDirs };
 }
-
-/**
- * #7888: why a verb must not run git in `ctx.worktreeRoot`, as a refusal says it, or null. Loaded at call time:
- * gate-evaluation-scope sits above project-context (#6878).
- */
-function astrayText(ctx: ProjectContext): string | null {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above
-  const { astrayCheckout, silentText } = require('./gate-evaluation-scope.cjs') as typeof import('./gate-evaluation-scope.cjs');
-  const astray = astrayCheckout(ctx);
-  return astray === null ? null : silentText([astray], (dir) => ioMod.formatDiagnosticToken(dir));
-}
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 io.cts is an `export =` module, which only `import x = require` can name
 import ioMod = require('./io.cjs');
 
@@ -177,9 +166,13 @@ function parseWorktreeEntries(porcelain: string): WorktreeEntry[] {
   const blocks = String(porcelain || '').split('\n\n').filter(Boolean);
   for (const block of blocks) {
     const lines = block.split('\n');
-    const worktreeLine = lines.find((l) => l.startsWith('worktree '));
-    if (!worktreeLine) continue;
-    const worktreePath = worktreeLine.slice('worktree '.length).trim();
+    const at = lines.findIndex((l) => l.startsWith('worktree '));
+    if (at < 0) continue;
+    // A path with a line break is cut here, and what is left of it is a folder of another owner: the next line is then
+    // not one of git's. Nothing else is taken off a path, since a folder name can end in a space.
+    if (!/^(?:$|HEAD |branch |bare\b|detached\b|locked\b|prunable\b)/.test(lines[at + 1] ?? '')) continue;
+    const text = lines[at].slice('worktree '.length);
+    const worktreePath = process.platform === 'win32' ? text.replace(/\r$/, '') : text;
     if (!worktreePath) continue;
     const branchLine = lines.find((l) => l.startsWith('branch refs/heads/'));
     const branch = branchLine ? branchLine.slice('branch refs/heads/'.length).trim() : null;
@@ -2286,13 +2279,6 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = []): void 
     return;
   }
 
-  const astray = astrayText(ctx);
-  if (astray !== null) {
-    process.stdout.write(`${JSON.stringify({ ok: false, reason: 'checkout_unanswered', error: `${astray}, so git did nothing` }, null, 2)}\n`);
-    process.exitCode = 1;
-    return;
-  }
-
   let manifest: string;
   try {
     manifest = fs.readFileSync(path.resolve(ctx.projectRoot, manifestPath), 'utf8');
@@ -2883,15 +2869,6 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree create --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> --root <dir> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
     process.exitCode = 2;
     return { ok: false, reason: 'usage' };
-  }
-
-  const astray = astrayText(ctx);
-  if (astray !== null) {
-    const hint = `${astray}, so git did nothing`;
-    writeErr(`[gsd] worktree.create: checkout_unanswered — ${hint}\n`);
-    write(`${JSON.stringify({ ok: false, reason: 'checkout_unanswered', hint }, null, 2)}\n`);
-    process.exitCode = 1;
-    return { ok: false, reason: 'checkout_unanswered', hint };
   }
 
   // 1. Read the manifest (no side effect yet).
@@ -4134,13 +4111,6 @@ function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & 
   requireProjectContext(ctx, 'cmdWorktreeReapOrphans');
   const write = deps.write || ((s: string) => process.stdout.write(s));
   const writeErr = deps.writeErr || ((s: string) => process.stderr.write(s));
-  const astray = astrayText(ctx);
-  if (astray !== null) {
-    // Exit zero as for a failed reap below, so that workflows go on.
-    writeErr(`[gsd] worktree.reap-orphans: ${astray}, so git did nothing\n`);
-    write(`${JSON.stringify({ ok: false, reason: 'checkout_unanswered', reaped: 0, entries: [], scan: null }, null, 2)}\n`);
-    return;
-  }
   let result: ReapResult[];
   let scan: ReapScan | null = null;
   try {

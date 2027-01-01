@@ -959,8 +959,22 @@ export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: O
   if (entry.kind === 'unreadable') return entry;
   const result = probeGitTopLevel(dir, runner, { ...opts, leading: [...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? [])] });
   if (result.exitCode !== 0) return { kind: 'no-answer', result };
+  // The seam trims what git prints, so the top of a folder whose name ends in white space is asked for again.
+  const whole = /\s$/.test(dir)
+    ? wholeGitPath((args) => runner([...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? []), ...args], probeOpts(dir, opts)), '--show-toplevel')
+    : null;
+  const topLevel = whole ?? result.stdout;
   // `.native` (in `sameRealPath`) expands Windows 8.3 short names the way git's long-form path does.
-  return { kind: sameRealPath(result.stdout, dir) ? 'own' : 'other-top-level', topLevel: result.stdout };
+  return { kind: sameRealPath(topLevel, dir) ? 'own' : 'other-top-level', topLevel };
+}
+
+/**
+ * The path that `rev-parse <query>` prints, read whole, or null. A second query prints a fixed line after it, so that
+ * the trim of the seam leaves the end of the path, and one line end is removed with that line.
+ */
+function wholeGitPath(run: (args: string[]) => SpawnResultOutput, query: string): string | null {
+  const answer = run(['rev-parse', query, '--is-inside-work-tree']);
+  return answer.exitCode === 0 ? /^([\s\S]+?)\r?\n(?:true|false)$/.exec(String(answer.stdout))?.[1] ?? null : null;
 }
 
 /** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
@@ -1004,9 +1018,17 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
     if (saysNoRepository(rev.stderr)) return lexicalFacts(start, 'not_git_repo', false, []);
     return lexicalFacts(start, 'git_error', true, [GIT_ERROR_WARNING]);
   }
-  const [topText = '', gitDirText = '', commonText = ''] = String(rev.stdout || '')
-    .split(/\r?\n/)
-    .map((line) => line.trim());
+  // git prints one path on a line and escapes none, so a line break in a path adds a line. Three lines are three whole
+  // paths, and nothing is taken off them, since a folder name can end in a space. With more lines the paths are cut,
+  // and each is asked for on its own.
+  let lines = String(rev.stdout || '').replace(/\r?\n$/, '').split(process.platform === 'win32' ? /\r?\n/ : '\n');
+  const cut = lines.length > 3;
+  if (cut) {
+    const whole = ['--show-toplevel', '--git-dir', '--git-common-dir'].map((query) => wholeGitPath(run, query));
+    if (whole.includes(null)) return lexicalFacts(start, 'git_error', true, [GIT_ERROR_WARNING]);
+    lines = whole as string[];
+  }
+  const [topText = '', gitDirText = '', commonText = ''] = lines;
   if (topText === '') return lexicalFacts(start, 'not_git_repo', false, []);
   const worktreeRoot = path.resolve(start, topText);
   const gitCommonDir = commonText !== '' ? gitAnswerPath(start, commonText, realpath) : null;
@@ -1021,6 +1043,9 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
   if (!linked) {
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
+
+  // `git worktree list` cuts at a line break too (`-z` needs git 2.36), so no main checkout is taken from it.
+  if (cut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'worktree_list_failed', degraded: true, warnings: [GIT_WORKTREE_LIST_WARNING] };
 
   const listed = run(['worktree', 'list', '--porcelain']);
   if (listed.timedOut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_timed_out', degraded: true, warnings: [GIT_TIMED_OUT_WARNING] };
