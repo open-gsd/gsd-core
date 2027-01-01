@@ -244,7 +244,7 @@ printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
   gets `error` and the host continues, a gate follows its `onError`.
 - The `discuss:*` points run only with `--discuss`, the `verify:*` points only with `--validate`. `--full`
   sets both. `discuss:post` also runs after "All clear", when no CONTEXT.md exists. `verify:post` runs only
-  after a `passed` verification.
+  after a `passed` verification, and the host reads the status again after its hooks.
 - A gate stops the task as in the phase loop. `/gsd:quick` then prints its stop report and
   records nothing.
 

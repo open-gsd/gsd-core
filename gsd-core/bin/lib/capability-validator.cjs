@@ -3219,8 +3219,8 @@ function collectQuickCellWarnings(cap, cells) {
       const serving = cellsForShape(all, hook, kind);
       if (serving.length === 0) continue;
       if (kind === 'gate' && hook.check && typeof hook.check === 'object' && Object.prototype.hasOwnProperty.call(hook.check, 'query')) {
-        const modes = [...new Set(serving.map((c) => c.mode))];
-        const tasks = 'every quick task that reaches ' + hook.point + (modes.includes('always') ? '' : ' (with --' + modes.join(' or --') + ')');
+        const { mode } = serving[0]; // ADR-6178 D2: a point has the same condition on every quick host
+        const tasks = 'every quick task that reaches ' + hook.point + (mode === 'always' ? '' : ' (with --' + mode + ')');
         warnings.push('capability "' + cap.id + '" ' + label + ': no core check answers a query gate for a quick task yet, so check.query ' +
           JSON.stringify(hook.check.query) + ' always errors there and ' +
           (hook.onError === 'halt' ? 'onError "halt" stops ' + tasks : 'onError "skip" lets ' + tasks + ' pass') +

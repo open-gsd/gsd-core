@@ -77,7 +77,7 @@ The query is **total** over the closed VerificationStatus set (#5118): beyond th
 
 | `$STATUS` | Action |
 |--------|--------|
-| `passed` | Run **Annotated `verify:post`** below, then store `$VERIFICATION_STATUS = "Verified"`, continue to step 7 |
+| `passed` | Run **Annotated `verify:post`** below, then store `$VERIFICATION_STATUS = "Verified"` if the status is still `passed`, and continue to step 7 |
 | `human_needed` | Display items needing manual check, store `$VERIFICATION_STATUS = "Needs Review"`, continue |
 | `gaps_found` | Display gap summary, offer: 1) Re-run executor to fix gaps, 2) Accept as-is. Store `$VERIFICATION_STATUS = "Gaps"` |
 | anything else — `missing`, `stale`, `unparseable`, `phase_dir_not_found` | Do **not** improvise a result. Report that verification produced no usable status, naming `$STATUS`, then offer: 1) Re-run the verifier, 2) Accept as-is without verification. Store `$VERIFICATION_STATUS = "Unverified (${STATUS})"` |
@@ -99,6 +99,8 @@ printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_VERIFY_POST_JSON"
 ```
 
 In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_VERIFY_POST_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6 of `quick.md`.
+
+A hook can change a file that the verification covered. When at least one of these hooks ran, run the canonical status query above again. If the new `$STATUS` is not `passed`, take its row in the table. Dispatch no `verify:post` hook again for this verifier run.
 
 **Re-run executor to fix gaps (`gaps_found`, ADR-6178 D2):** run Step 6 again under the same isolation. An isolated re-run spawns a new executor worktree and merges it back as Step 6 does. The re-run succeeds when the executor returned success and, when isolated, its merge-back succeeded. Then the annotated `execute:post` dispatch at the end of Step 6 runs again. Then this verification runs again from its start, with its annotated `verify:*` hooks. "Re-run the verifier" also runs this step again from its start. Whether Step 6.25 runs again is unchanged.
 

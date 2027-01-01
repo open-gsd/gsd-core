@@ -382,6 +382,15 @@ contractSuite('quick-mode-gated-hooks', 'the discuss:* and verify:* call sites k
   ['acceptAsIsCountsAsPassed', {
     [VERIFICATION]: replaceOnce(', and after "Accept as-is", dispatch nothing', ', dispatch nothing'),
   }, /\(the text does not limit it to passed\)/],
+  ['verifiedWithoutASecondRead', {
+    [VERIFICATION]: replaceOnce('run the canonical status query above again', 'continue'),
+  }, /\(the status is not read again after its hooks\)/],
+  ['theSecondReadIsNotRouted', {
+    [VERIFICATION]: replaceOnce('If the new `$STATUS` is not `passed`, take its row in the table', 'Report the new `$STATUS`'),
+  }, /\(the status is not read again after its hooks\)/],
+  ['thePassedRowIgnoresTheSecondRead', {
+    [VERIFICATION]: replaceOnce(' if the status is still `passed`', ''),
+  }, /\(the passed row ignores the second read\)/],
   ['verifyPostTakesAContribution', {
     [VERIFICATION]: (text) => `${text}\nInject every \`kind == "contribution"\` entry.\n`,
   }, /\(verify:post takes a contribution\)/],

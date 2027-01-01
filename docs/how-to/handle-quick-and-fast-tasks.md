@@ -96,7 +96,8 @@ The other points need a flag, and `--full` sets both flags:
 - With `--discuss`, `discuss:pre` hooks run before the first question. `discuss:post` hooks run after the
   discussion, also when you select "All clear".
 - With `--validate`, `verify:pre` hooks run before the verifier. `verify:post` hooks run after it, but only when
-  the verification passed.
+  the verification passed. If such a hook changes a file that the verification covered, the task is not recorded as
+  `Verified`.
 
 Contributions at `discuss:pre` and `verify:pre` go to the agent that runs `/gsd-quick`, never to the verifier.
 Hooks without the field behave as before.

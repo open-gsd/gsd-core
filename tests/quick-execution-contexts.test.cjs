@@ -19,7 +19,7 @@ const path = require('node:path');
 const { createTempProject, createTempDir, cleanup, runGsdToolsCaptured, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell } = require('./helpers/quick-render-calls.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveAtFileOutput, captureStdoutMaybeSync } = require('../gsd-core/bin/lib/io.cjs');
@@ -1205,29 +1205,41 @@ describe('#6534 the discuss:* and verify:* hooks of /gsd-quick (ADR-6178 D2)', {
     }
   });
 
-  test('the verdict comes from the report in the task directory, read by the real CLI', (t) => {
-    const report = path.join(taskDir, `${QUICK_ID}-VERIFICATION.md`);
-    t.after(() => cleanup(report));
-    const status = () => cli(['query', 'verification.status', taskDir, '--pick', 'status'], { home }).stdout.trim();
-    assert.equal(status(), 'missing');
-    for (const verdict of ['passed', 'gaps_found', 'human_needed']) {
-      fs.writeFileSync(report, `---\nstatus: ${verdict}\n---\n# Verification\n`);
-      assert.equal(status(), verdict);
-    }
-  });
-
-  /** Run the whole verify:post fence with `gsdRun` as the stub's body, and return its result and the calls it made. */
-  function runVerifyPost(t, gsdRun) {
+  /** Run the whole verify:post fence on `quickDir` with `gsdRun` as the stub's body, and return its result and the calls it made. */
+  function runVerifyPost(t, gsdRun, quickDir = '.') {
     const dir = createTempDir('gsd-6534-verify-post-');
     t.after(() => cleanup(dir));
     const script = path.join(dir, 'fence.sh');
     const call = calls.find((c) => c.text.includes('render-hooks verify:post'));
     assert.ok(call, 'the verify:post call exists');
     fs.writeFileSync(script, [`gsd_run() { echo "$1 $2" >> calls.txt; ${gsdRun}; }`,
-      ...fenceShell({ quickId: QUICK_ID, taskDir: '.', descriptionFile: 'd.txt' }), ...fenceLines(call, 'demo --validate', { whole: true }), ''].join('\n'));
+      ...fenceShell({ quickId: QUICK_ID, taskDir: quickDir, descriptionFile: 'd.txt' }), ...fenceLines(call, 'demo --validate', { whole: true }), ''].join('\n'));
     const r = runHook(posix(script), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
     return { r, made: splitLines(fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim()) };
   }
+
+  test('the verify:post block takes the verdict of the report in the task directory from the real CLI, and a covered edit ends `passed`', (t) => {
+    const report = path.join(taskDir, `${QUICK_ID}-VERIFICATION.md`);
+    const covered = path.join(project, 'covered.js');
+    t.after(() => { cleanup(report); cleanup(covered); });
+    const realCli = `if [ "$1" = query ]; then (cd '${posix(project)}' && '${posix(process.execPath)}' '${posix(TOOLS_PATH)}' "$@"); fi`;
+    const rendersAfter = () => {
+      const { r, made } = runVerifyPost(t, realCli, posix(taskDir));
+      assertSeamExit(assert, r);
+      return made.includes('loop render-hooks');
+    };
+    assert.equal(rendersAfter(), false, 'missing');
+    for (const verdict of ['gaps_found', 'human_needed', 'passed']) {
+      fs.writeFileSync(report, `---\nstatus: ${verdict}\n---\n# Verification\n`);
+      assert.equal(rendersAfter(), verdict === 'passed', verdict);
+    }
+    fs.writeFileSync(covered, 'a=1\n');
+    const print = json(cli(['query', 'verification.fingerprint', taskDir, 'covered.js'], { home }), 'fingerprint');
+    fs.writeFileSync(report, ['---', 'status: passed', 'covered_files:', ...print.covered_files.map((f) => `  - ${f}`), `covered_digest: "${print.covered_digest}"`, '---', ''].join('\n'));
+    assert.equal(rendersAfter(), true, 'control: the report is fresh');
+    fs.writeFileSync(covered, 'a = 1\n');
+    assert.equal(rendersAfter(), false, 'stale');
+  });
 
   test('a verdict that cannot be read stops the verify:post block with its error, and nothing is rendered', (t) => {
     const { r, made } = runVerifyPost(t, 'echo "bad report" >&2; return 1');
