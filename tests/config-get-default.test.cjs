@@ -2064,6 +2064,7 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
     // config, and a top-level alias it rejects stays rejected, so `check
     // auto-mode` answers what config-get answers. A file whose only top-level
     // key is the setting cannot hold the other spelling (`parallelization`).
+    // `planning.sub_repos` is the one exception: the gates read the older key `sub_repos` too, so config-get does.
     for (const alias of RESOLVER) {
       const nestedKey = `${alias.section}.${alias.field}`;
       const v = probeValues(alias);
@@ -2071,7 +2072,7 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
         writeConfig({ [alias.key]: v.single });
         assert.equal(configGet(alias.key), String(v.single));
         if (alias.key !== alias.section) {
-          assert.equal(configGet(nestedKey, 'fallback-5470'), 'fallback-5470');
+          assert.equal(configGet(nestedKey, 'fallback-5470'), alias.key === 'sub_repos' ? String(v.single) : 'fallback-5470');
           writeConfig({ [alias.section]: { [alias.field]: v.single } });
           assert.equal(configGet(nestedKey), String(v.single));
           assert.equal(configGet(alias.key, 'fallback-5470'), 'fallback-5470');

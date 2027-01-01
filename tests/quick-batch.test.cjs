@@ -2418,6 +2418,159 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
+  // The states of a `.git` entry that git passes over, and those that are a repository or that git refuses. The root
+  // search takes the second group alone for the border of a project (`hasGitEntry`), as detection does.
+  const passedOver = {
+    'an empty folder': (entry) => fs.mkdirSync(entry),
+    'a folder without HEAD': (entry) => fs.mkdirSync(path.join(entry, 'info'), { recursive: true }),
+    'a link to a folder without HEAD': (entry) => {
+      fs.mkdirSync(`${entry}-target`);
+      fs.symlinkSync(`${entry}-target`, entry, 'junction');
+    },
+    ...(process.platform === 'win32' ? {} : {
+      'a FIFO': (entry) => assert.equal(runHook(entry, [], { interpreter: 'mkfifo' }).exitCode, 0),
+    }),
+  };
+  const border = {
+    'a HEAD that names nothing': (entry) => {
+      fs.mkdirSync(entry);
+      fs.writeFileSync(path.join(entry, 'HEAD'), 'junk\n');
+    },
+    'a file that names no repository': (entry) => fs.writeFileSync(entry, 'gitdir: ../nowhere\n'),
+    // The portable form of an entry that cannot be read.
+    ...(process.platform === 'win32' ? {} : { 'a link that loops': (entry) => fs.symlinkSync('.git', entry) }),
+  };
+
+  /** A workspace with `commit_docs: false`, a sub-repo `web` and a folder `api` whose `.git` is `make`. */
+  function workspaceWithApi(t, make, listed) {
+    const subRepos = listed ? ['api', 'web'] : ['web'];
+    const project = makeProject(t, { git: true, config: { commit_docs: false, sub_repos: subRepos } });
+    const web = subRepo(project, 'web');
+    const api = path.join(project.root, 'api');
+    fs.mkdirSync(path.join(api, 'src'), { recursive: true });
+    make(path.join(api, '.git'));
+    return { project, web, api };
+  }
+
+  for (const [state, make] of Object.entries(passedOver)) {
+    for (const listed of [true, false]) {
+      test(`from a ${listed ? 'listed' : 'unlisted'} folder with ${state} for .git, the git verbs keep .planning out`, (t) => {
+        const { project, api } = workspaceWithApi(t, make, listed);
+        // A command at the top reads the config, and drops a listed folder that holds no repository.
+        assert.equal(cli(project, ['state', 'load']).exitCode, 0);
+        fs.writeFileSync(path.join(api, 'src', 'x.js'), 'x\n');
+        fs.writeFileSync(path.join(project.planning, 'STATE.md'), '# State\n\nchanged\n');
+        fs.writeFileSync(path.join(project.planning, 'plan.md'), '# Plan\n');
+        const committed = () => gitIn(project, ['show', '--name-only', '--format=', 'HEAD']).split('\n');
+        const all = cli(project, ['git', 'commit-changes', 'feat: x'], { cwd: api });
+        assert.equal(all.exitCode, 0, all.output);
+        assert.ok(committed().includes('api/src/x.js'), committed().join(' '));
+        assert.deepEqual(committed().filter((file) => file.startsWith('.planning/')), []);
+        const head = gitIn(project, ['rev-parse', 'HEAD']);
+        const plan = cli(project, ['git', 'commit-plan', 'docs: plan', '--plan', '.planning/plan.md'], { cwd: api });
+        assert.equal(plan.exitCode, 0, plan.output);
+        assert.equal(plan.json.committed, false);
+        assert.equal(gitIn(project, ['rev-parse', 'HEAD']), head);
+      });
+    }
+
+    test(`quick-batch resume finds its batch from a folder with ${state} for .git`, (t) => {
+      const { project, api } = workspaceWithApi(t, make, false);
+      const file = path.join(project.planning, 'tasks.md');
+      fs.writeFileSync(file, '- one\n- two\n');
+      const id = cli(project, ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD']).json.batch_id;
+      const resumed = cli(project, ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD'], { cwd: api });
+      assert.equal(resumed.exitCode, 0, resumed.output);
+    });
+  }
+
+  test('the root search passes a .git that git passes over, and stops at each other one', (t) => {
+    const { walkUpForPlanning } = require('../gsd-core/bin/lib/project-context.cjs');
+    const project = makeProject(t, { git: true });
+    const web = subRepo(project, 'web');
+    const at = (name, make) => {
+      const dir = path.join(project.root, name);
+      fs.mkdirSync(dir);
+      make(path.join(dir, '.git'));
+      return path.resolve(walkUpForPlanning(dir).root);
+    };
+    for (const [index, [state, make]] of Object.entries(passedOver).entries()) {
+      assert.equal(at(`over-${index}`, make), path.resolve(project.root), state);
+    }
+    for (const [index, [state, make]] of Object.entries(border).entries()) {
+      assert.equal(at(`border-${index}`, make), path.join(path.resolve(project.root), `border-${index}`), state);
+    }
+    // A `.git` file of a linked worktree or of a submodule.
+    const tree = path.join(project.root, 'tree');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree], web);
+    assert.equal(path.resolve(walkUpForPlanning(tree).root), path.resolve(tree));
+  });
+
+  // A listed folder that does not answer is never committed as a part of the project folder.
+  const silences = {
+    'git reports another top level': (project, app) => gitIn(project, ['config', 'core.worktree', project.root], app),
+    ...(process.platform === 'win32' ? {} : {
+      'its .git cannot be read': (project, app) => {
+        fs.renameSync(path.join(app, '.git'), path.join(project.home, 'app.git'));
+        fs.symlinkSync('.git', path.join(app, '.git'));
+      },
+    }),
+  };
+  for (const [state, silence] of Object.entries(silences)) {
+    test(`commit-changes and commit-plan refuse the files of a listed sub-repo where ${state}`, (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['app'] } } });
+      const app = subRepo(project, 'app');
+      silence(project, app);
+      fs.writeFileSync(path.join(app, 'plan.md'), '# Plan\n');
+      const head = gitIn(project, ['rev-parse', 'HEAD']);
+      for (const args of [['git', 'commit-changes', 'feat: x'], ['git', 'commit-plan', 'm', '--plan', 'app/plan.md']]) {
+        const refused = cli(project, args);
+        assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
+        assert.match(refused.output, /app[^,]*, and this commit holds files of it, so git did nothing/, args.join(' '));
+      }
+      assert.equal(gitIn(project, ['rev-parse', 'HEAD']), head);
+      assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), '');
+      // With no file of it in the commit, the project folder commits.
+      fs.appendFileSync(path.join(project.root, '.git', 'info', 'exclude'), 'app/\n');
+      fs.writeFileSync(path.join(project.root, 'own.txt'), 'x\n');
+      const done = cli(project, ['git', 'commit-changes', 'feat: own']);
+      assert.equal(done.exitCode, 0, done.output);
+      assert.equal(done.json.committed, true);
+    });
+  }
+
+  test('config-get planning.sub_repos reads the older key of each config file, as the gates do', (t) => {
+    const { readSubRepoNames } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+    const project = makeProject(t, { workstreams: ['ws'] });
+    const workstreamConfig = path.join(project.planning, 'workstreams', 'ws', 'config.json');
+    const names = () => {
+      const before = process.env.GSD_WORKSTREAM;
+      process.env.GSD_WORKSTREAM = 'ws';
+      try {
+        return readSubRepoNames(resolveProjectContext(project.root));
+      } finally {
+        if (before === undefined) delete process.env.GSD_WORKSTREAM;
+        else process.env.GSD_WORKSTREAM = before;
+      }
+    };
+    for (const [root, workstream, expected] of [
+      [{}, { sub_repos: ['api'] }, ['api']],
+      [{ planning: { sub_repos: ['web'] } }, { sub_repos: ['api'] }, ['api']],
+      [{ sub_repos: ['web'] }, {}, ['web']],
+      [{}, { sub_repos: ['api'], planning: { sub_repos: ['web'] } }, ['web']],
+    ]) {
+      writeConfig(project, root);
+      fs.writeFileSync(workstreamConfig, JSON.stringify(workstream));
+      const got = cli(project, ['config-get', 'planning.sub_repos', '--default', '[]'], { env: { GSD_WORKSTREAM: 'ws' } });
+      assert.deepEqual(got.json, expected, `${JSON.stringify({ root, workstream })}: ${got.output}`);
+      assert.deepEqual(names(), expected, JSON.stringify({ root, workstream }));
+    }
+    // Without a workstream the root file is the file of the scope.
+    writeConfig(project, { sub_repos: ['web'] });
+    assert.deepEqual(cli(project, ['config-get', 'planning.sub_repos', '--default', '[]']).json, ['web']);
+  });
+
   for (const list of [['../out', 'api'], ['api', '../out']]) {
     test(`a planning.sub_repos list that cannot be read is refused with the reason, ${JSON.stringify(list)}`, (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });

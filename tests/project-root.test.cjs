@@ -36,6 +36,12 @@ function mkDeep(base, ...segments) {
   return full;
 }
 
+/** A `.git` folder that counts as a repository: the walk takes one without HEAD for a plain folder (#7888). */
+function makeGitEntry(dir) {
+  fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+}
+
 // ─── describe block ──────────────────────────────────────────────────────────
 
 describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
@@ -208,7 +214,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
       );
       const childDir = path.join(workspaceRoot, 'child');
       fs.mkdirSync(path.join(childDir, '.planning'), { recursive: true });
-      fs.mkdirSync(path.join(childDir, '.git'), { recursive: true });
+      makeGitEntry(childDir);
       const childSrc = mkDeep(childDir, 'src');
 
       const result = findProjectRoot(childSrc);
@@ -233,7 +239,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
       );
       const childDir = path.join(workspaceRoot, 'child');
       fs.mkdirSync(path.join(childDir, '.planning'), { recursive: true });
-      fs.mkdirSync(path.join(childDir, '.git'), { recursive: true });
+      makeGitEntry(childDir);
       const deepChild = mkDeep(childDir, 'src', 'lib', 'utils');
 
       const result = findProjectRoot(deepChild);
@@ -263,7 +269,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
         JSON.stringify({ multiRepo: true })
       );
       const childDir = path.join(workspaceRoot, 'child');
-      fs.mkdirSync(path.join(childDir, '.git'), { recursive: true });
+      makeGitEntry(childDir);
       const childSrc = mkDeep(childDir, 'src');
 
       // Run once to observe actual behavior, then assert that value to lock it.
@@ -300,7 +306,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
     const parentGsd = mkDeep(tmpDir, 'parent-gsd');
     fs.mkdirSync(path.join(parentGsd, '.planning'), { recursive: true });
     const childApp = mkDeep(parentGsd, 'child-app');
-    fs.mkdirSync(path.join(childApp, '.git'), { recursive: true });
+    makeGitEntry(childApp);
     const startDir = mkDeep(childApp, 'src');
 
     const result = findProjectRoot(startDir);
@@ -317,7 +323,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
   test('#2843 negative-space: a co-located .git + .planning (normal single-repo) still resolves to the project root', () => {
     // The normal case: .git and .planning at the SAME level. The caller's .git
     // IS the project's .git, so the boundary check passes (no nested child repo).
-    fs.mkdirSync(path.join(tmpDir, '.git'), { recursive: true });
+    makeGitEntry(tmpDir);
     fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
     const nested = mkDeep(tmpDir, 'src', 'lib');
 
@@ -347,9 +353,9 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
     // externalStore/                   (sibling directory, NOT an ancestor
     //   .git/                            or descendant of tmpDir)
     //   phases/01-x/
-    fs.mkdirSync(path.join(tmpDir, '.git'), { recursive: true });
+    makeGitEntry(tmpDir);
     const externalStore = mkDeep(tmpDir, '..', 'external-planning-store');
-    fs.mkdirSync(path.join(externalStore, '.git'), { recursive: true });
+    makeGitEntry(externalStore);
     fs.mkdirSync(path.join(externalStore, 'phases', '01-x'), { recursive: true });
     fs.symlinkSync(externalStore, path.join(tmpDir, '.planning'), process.platform === 'win32' ? 'junction' : 'dir');
     const startDir = mkDeep(tmpDir, 'src', 'lib');
@@ -364,9 +370,9 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
     // Same shape as above, but startDir is a path INSIDE the symlinked
     // .planning/ (e.g. a phase directory) — the shape verification.cjs's
     // computeCoveredDigest actually invokes findProjectRoot with.
-    fs.mkdirSync(path.join(tmpDir, '.git'), { recursive: true });
+    makeGitEntry(tmpDir);
     const externalStore = mkDeep(tmpDir, '..', 'external-planning-store-2');
-    fs.mkdirSync(path.join(externalStore, '.git'), { recursive: true });
+    makeGitEntry(externalStore);
     fs.mkdirSync(path.join(externalStore, 'phases', '01-x'), { recursive: true });
     fs.symlinkSync(externalStore, path.join(tmpDir, '.planning'), process.platform === 'win32' ? 'junction' : 'dir');
     const startDir = path.join(tmpDir, '.planning', 'phases', '01-x');
@@ -389,7 +395,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
     const parentGsd = mkDeep(tmpDir, 'parent-gsd');
     fs.mkdirSync(path.join(parentGsd, '.planning'), { recursive: true });
     const realChild = mkDeep(tmpDir, 'real-child');
-    fs.mkdirSync(path.join(realChild, '.git'), { recursive: true });
+    makeGitEntry(realChild);
     mkDeep(realChild, 'src');
     fs.symlinkSync(realChild, path.join(parentGsd, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
     const startDir = path.join(parentGsd, 'link', 'src');
@@ -446,7 +452,7 @@ describe('findProjectRoot nearest-.planning resolution (#1414)', () => {
         claimHomeFromAbove();
         const ws = mkDeep(cwdHome, 'ws');
         fs.mkdirSync(path.join(ws, '.planning'));
-        fs.mkdirSync(path.join(ws, '.git'));
+        makeGitEntry(ws);
         const start = mkDeep(ws, 'sub');
         assert.strictEqual(findProjectRoot(start), ws,
           'the lookahead must keep the repo-owned .planning/, not hand the cwd to a claim above $HOME');
