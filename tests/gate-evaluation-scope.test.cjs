@@ -1986,7 +1986,10 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     const scope = resolveEvaluationScope(ctx, PHASE);
     assert.equal(scope.rangeBase, fork);
     assert.deepEqual(scope.files, ['proj/src/wt.js']);
-    assert.deepEqual(resolveEvaluationScope(ctx, PLAN).commits.map((c) => c.sha), [work]);
+    // A plan is found by its subject in the whole log; its files are those of the project folder.
+    const plan = resolveEvaluationScope(ctx, PLAN);
+    assert.deepEqual(plan.files, ['proj/src/wt.js']);
+    assert.ok(plan.commits.some((c) => c.sha === work));
   });
 
   test('a worktree that does not have the folder of the project is a reason', () => {
@@ -2000,7 +2003,7 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
   });
 
   test('the main checkout is read as before', () => {
-    const { repo, main } = worktreeFixture();
+    const { repo } = worktreeFixture();
     const scope = resolveFrom(repo.dir, PHASE);
     assert.equal(scope.status, 'degraded', scope.reason);
     assert.deepEqual(scope.files, ['src/main.js']);

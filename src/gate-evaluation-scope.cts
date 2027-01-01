@@ -1069,7 +1069,7 @@ function nearestGitEntryDir(name: string, start: string, stop: string): string |
  * cannot be read, or is not a repository of its own (`probeOwnRepository`, #8113),
  * makes the whole scope `unresolvable` and names the repo.
  */
-function openSources(ctx: ProjectContext, names: readonly string[], given: GitRunner, ref: string): RepoSource[] {
+function openSources(ctx: ProjectContext, names: readonly string[], given: GitRunner, ref: string, rootDir: string): RepoSource[] {
   // Every call of the sub_repos path: the root and each sub-repo, through `source.git` too.
   const runner = localObjectsOnly(given);
   const projectDir = ctx.projectRoot;
@@ -1078,10 +1078,12 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
   const rootEntry = readRootGitEntry(projectDir);
   // git passes over an entry that cannot be read and can answer from a parent, so it is not asked.
   if (rootEntry.kind === 'unreadable') throw new ScopeUnreadable(`workspace-root-unreadable:${rootEntry.reason}`);
-  const rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
+  // #7888: the history of the root is read in `rootDir` (`historyFolder`).
+  const rootGit = makeGit(rootDir, runner, SUB_REPO_GIT_HARDENING);
+  if (rootDir !== projectDir) otherCheckoutGits.add(rootGit);
   let rootTop: string | null = null;
   try {
-    rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
+    rootTop = topLevelOf(rootDir, runner, SUB_REPO_GIT_HARDENING);
   } catch (error) {
     // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing, as does a bare one, which has
     // no work tree. Otherwise git refuses the repository (dubious ownership) or its `.git` is broken (#7317).
@@ -1090,10 +1092,10 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
       throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
     }
   }
-  if (rootTop !== null && realDir(rootTop) === realDir(projectDir)) {
+  if (rootTop !== null && realDir(rootTop) === realDir(rootDir)) {
     seen.add(realDir(projectDir));
     try {
-      if (holdsRef(rootGit, projectDir, ref)) sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
+      if (holdsRef(rootGit, rootDir, ref))sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
     } catch (error) {
       if (error instanceof ScopeUnreadable && error.reason === 'broken-head') throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`);
       throw error;
@@ -1347,6 +1349,28 @@ function resolvePhaseAcrossSources(
   return merged;
 }
 
+/** #7888: the `Git` of another checkout than that of the project folder; the start of its range is on its own branch. */
+const otherCheckoutGits = new WeakSet<Git>();
+
+/**
+ * #7888: the folder in which git answers for the history of the project: the project folder, or the same folder of the
+ * checkout in which the shell works, when that is another checkout of the repository. A shell in a sub-repo, or in a
+ * repository that is not of the project, reads the project folder. A checkout that does not answer is a reason.
+ */
+function historyFolder(ctx: ProjectContext): { dir: string } | { reason: string } {
+  const checkout = workingCheckout(ctx);
+  if (checkout.kind === 'unanswered') return { reason: `checkout-unanswered:${checkout.silent.reason}` };
+  const own = { dir: ctx.projectRoot };
+  if (checkout.kind !== 'project' || checkout.dir === ctx.projectRoot) return own;
+  const top = realDir(resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot }).worktreeRoot);
+  const shellTop = realDir(checkout.dir);
+  if (top === shellTop) return own;
+  // A project below the top of its repository is in the same folder of the other checkout.
+  const dir = path.join(shellTop, path.relative(top, realDir(ctx.projectRoot)));
+  const stat = statEvidence(dir);
+  return stat.kind === 'found' && stat.value.isDirectory() ? { dir } : { reason: 'project-folder-not-in-checkout' };
+}
+
 export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, options: ScopeOptions = {}): EvaluationScope {
   requireProjectContext(ctx, 'resolveEvaluationScope');
   const scope = emptyScope(unit);
@@ -1360,12 +1384,26 @@ export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, opt
     if (options.allBranches === true && unit.kind === 'phase') throw new ScopeUnreadable('all-branches-needs-plan-or-quick');
     // #5867: a `planning.sub_repos` workspace keeps its history in the sub-repos, not at the root.
     const subRepoNames = readSubRepoNames(ctx);
-    if (subRepoNames.length > 0) return resolveAcrossSources(ctx, unit, options, openSources(ctx, subRepoNames, runner, ref), ref);
+    if (subRepoNames.length > 0) {
+      const at = historyFolder(ctx);
+      // A repository that cannot be read is named first, with its own reason.
+      const sources = openSources(ctx, subRepoNames, runner, ref, 'dir' in at ? at.dir : ctx.projectRoot);
+      if ('reason' in at) throw new ScopeUnreadable(at.reason);
+      return resolveAcrossSources(ctx, unit, options, sources, ref);
+    }
     git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-    const repoRoot = topLevelOf(ctx.projectRoot, runner);
+    const at = historyFolder(ctx);
+    if ('reason' in at) throw new ScopeUnreadable(at.reason);
+    let history = git;
+    if (at.dir !== ctx.projectRoot) {
+      history = makeGit(at.dir, runner);
+      otherCheckoutGits.add(history);
+      history(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    }
+    const repoRoot = topLevelOf(at.dir, runner);
 
-    if (unit.kind === 'phase') resolvePhase(ctx, unit, scope, git, ref, options, repoRoot);
-    else resolveBySubject(ctx, unit, scope, git, ref, options, repoRoot);
+    if (unit.kind === 'phase') resolvePhase(ctx, unit, scope, history, ref, options, repoRoot);
+    else resolveBySubject(ctx, unit, scope, history, ref, options, repoRoot);
     return scope;
   } catch (error) {
     const reason = error instanceof ScopeUnreadable ? error.reason : 'resolver-error';
@@ -1701,7 +1739,10 @@ function resolvePhase(
     shas.push(full);
   }
   scope.unreachable = unreachable.sort();
-  scope.rangeBase = options.since ?? (anchored ? phaseRangeBase(git, phaseDir, ref) : null);
+  let base = options.since ?? (anchored ? phaseRangeBase(git, phaseDir, ref) : null);
+  // #7888: the phase folder and `since` can be of the main checkout, whose branch went on after the worktree left it.
+  if (base !== null && base !== EMPTY_TREE && otherCheckoutGits.has(git)) base = gitOrNo(git, ['merge-base', base, ref]) ?? EMPTY_TREE;
+  scope.rangeBase = base;
 
   const union = new Set<string>();
   const merges: string[] = [];
