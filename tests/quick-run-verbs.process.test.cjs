@@ -858,7 +858,31 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
       gitIn({ ...made, root }, ['config', 'core.worktree', root]);
       const project = { ...made, root, planning: path.join(root, '.planning') };
       assert.equal(ok(project, initOfRun(project, 'Fix it')).branch_name, 'quick/fix-it');
+      // The git verbs still stop there, and say why: the line break, not only `core.worktree`.
+      const { error } = refused(project, ['query', 'git.work-branch', 'quick/fix-it'], 'usage');
+      assert.match(error.message, /line break in the path/);
     });
+
+  // The name check needs no repository, so a project folder that git cannot read does not make a name unusable.
+  test('a broken .git file in the project folder does not make a good branch name unusable', (t) => {
+    const project = makeProject(t, { config: { planning: { sub_repos: ['web'] }, git: { quick_branch_template: 'quick/{slug}' } } });
+    fs.writeFileSync(path.join(project.root, '.git'), 'gitdir: /nonexistent/x\n');
+    const web = path.join(project.root, 'web');
+    fs.mkdirSync(web);
+    for (const args of [['init', '-q', '-b', 'main'], ['commit', '-q', '--allow-empty', '-m', 'seed'], ['branch', 'quick/a']]) {
+      gitIn(project, args, web);
+    }
+    assert.equal(ok(project, ['query', 'git.work-branch', 'quick/a'], { cwd: web }).branch, 'quick/a');
+    assert.equal(ok(project, initOfRun(project, 'Fix it')).branch_name, 'quick/fix-it');
+  });
+
+  test('a typed branch name with --run is not told to start a new run', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{slug}' } } });
+    const run = startRun(project, 'quick', 'Fix it');
+    ok(project, ['query', 'init.quick', '--run', run]);
+    const { error } = refused(project, ['query', 'git.work-branch', 'quick/a$b', '--run', run], 'usage');
+    assert.match(error.message, /Give a different branch name\./);
+  });
 
   // #7976: the verb checks a recorded name too; a run can hold one from an earlier version.
   for (const branch of ['quick/a$b', 'quick/a`b', 'quick/a\\b', 'quick/a\u0000b']) {

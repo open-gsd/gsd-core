@@ -241,6 +241,14 @@ describe('quick workflow: branching support', () => {
     });
   }
 
+  // `@{-1}` stands for another branch, and `HEAD` for the current one.
+  for (const name of ['HEAD', '@{-1}']) {
+    test(`row 30: ${name} is not a branch name`, (t) => {
+      const project = branchFixture(t);
+      assert.match(refusalText(project, name, 'usage'), /not a branch name/);
+    });
+  }
+
   test('row 30: the fetch of a plain base branch updates origin/<base>, and the new branch starts there', (t) => {
     const project = branchFixture(t);
     const other = path.join(project.home, 'other');
