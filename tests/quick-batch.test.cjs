@@ -2640,9 +2640,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const { project } = silentFolder(t);
       gitIn(project, ['config', 'diff.renames', 'copies']);
       gitIn(project, ['mv', 'app/t.js', 'moved.js']);
-      for (const args of [changes, commit(), commit('--amend'), plan('moved.js')]) {
-        if (args[1] !== 'commit-plan') assertRefused(project, args);
-      }
+      for (const args of [changes, commit(), commit('--amend')]) assertRefused(project, args);
       gitIn(project, ['mv', 'moved.js', 'app/t.js']);
       gitIn(project, ['mv', 'r.js', 'app/r.js']);
       for (const args of [changes, plan('app/r.js'), commit(), commit('--amend')]) assertRefused(project, args);

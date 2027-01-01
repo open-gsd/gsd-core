@@ -2164,36 +2164,40 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
 }
 
 /**
- * Refuse a `commit` that holds a file of a silent listed repository (`heldSilentFolder`). Its files are the declared
- * ones that exist and the declared removals, or `.planning/` without them; without `--files`, on `--amend` and during a
- * merge git takes the whole index, so the staged files too. No git runs here where no listed repository is silent.
+ * Refuse a `commit` that holds a file of a silent listed repository (`heldSilentFolder`). git gets the declared files
+ * that exist and the declared removals, or `.planning/` without them; without `--files`, on `--amend` and during a
+ * merge it takes the whole index too. No git runs here where no listed repository is silent.
  */
-function refuseSilentFiles(ctx: ProjectContext, files: string[] | undefined, filesRemoved: string[] | undefined, amend: boolean): void {
-  const silent = silentListedRepositories(ctx).map((repo) => ({
-    realPath: repo.realPath,
+function refuseSilentFiles(
+  ctx: ProjectContext,
+  repos: ReturnType<typeof silentListedRepositories>,
+  files: string[] | undefined,
+  filesRemoved: string[] | undefined,
+  amend: boolean,
+): void {
+  const silent = repos.flatMap((repo) => repo.places.map((realPath) => ({
+    realPath,
     message: `${silentText([repo], (dir) => ioMod.formatDiagnosticToken(dir))}, and this commit holds files of it, so nothing is committed`,
-  }));
+  })));
   if (silent.length === 0) return;
   const cwd = ctx.worktreeRoot;
   const removed = filesRemoved ?? [];
   const explicit = (files && files.length > 0) || removed.length > 0;
-  const paths = explicit
-    ? [...(files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file))), ...removed]
+  const entries = explicit
+    // A removal is a path and a `--files` entry is what `git add` makes of it: see the staging below.
+    ? [...(files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file))), ...removed.map((file) => `:(literal)${file}`)]
     : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
-  const wholeIndex = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
-  if (wholeIndex) {
-    paths.push(...execGit(['diff', '--cached', '--name-only', '-z', '--relative'], { cwd }).stdout.split('\0').filter(Boolean));
-  }
+  const index = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
   /* eslint-disable @typescript-eslint/no-require-imports -- #7888: loaded only where a listed repository is silent */
   const { heldSilentFolder } = require('./git-base-branch.cjs') as {
-    heldSilentFolder: (cwd: string, folders: typeof silent, paths: readonly string[]) => (typeof silent)[number] | null;
+    heldSilentFolder: (cwd: string, folders: typeof silent, takes: { entries: string[]; index: boolean }) => { message: string } | null;
   };
   /* eslint-enable @typescript-eslint/no-require-imports */
-  const held = heldSilentFolder(cwd, silent, paths);
+  const held = heldSilentFolder(cwd, silent, { entries, index });
   if (held !== null) error(held.message, ERROR_REASON.USAGE, { committed: false, hash: null });
 }
 
-function cmdCommit(ctx: ProjectContext,message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
+function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
   requireProjectContext(ctx, 'cmdCommit');
   // #7888: the records of a run are in the project folder, so a run commits them there from a shell in a configured
   // sub-repo. `--project-dir` wins over this. A repository of the shell that does not answer commits nothing; one that is
@@ -2217,6 +2221,8 @@ function cmdCommit(ctx: ProjectContext,message: string | undefined, files: strin
     sanitizedMessage = sanitizeForPrompt(sanitizedMessage);
   }
 
+  // Read before `loadConfig`, which can rewrite `planning.sub_repos` (#7888).
+  const silentRepos = silentListedRepositories(ctx);
   const config = loadConfig(ctx);
 
   // Check commit_docs config — #3587: resolved through the tier 1
@@ -2265,7 +2271,7 @@ function cmdCommit(ctx: ProjectContext,message: string | undefined, files: strin
 
   // #7888: no file of a listed sub-repo that does not answer is committed into the repository of the checkout. Before
   // any branch or index change.
-  refuseSilentFiles(ctx, files, filesRemoved, amend);
+  refuseSilentFiles(ctx, silentRepos, files, filesRemoved, amend);
 
   // Ensure branching strategy branch exists before first commit (#1278).
   // Pre-execution workflows (discuss, plan, research) commit artifacts but the branch

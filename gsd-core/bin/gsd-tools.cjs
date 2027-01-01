@@ -872,10 +872,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // In a repository that is not of the project the verb acts all the same, and the answer names the folder.
     const other = otherCheckout(ctx);
     // A commit takes no file of a listed sub-repo that does not answer into another repository.
-    const silentFolders = () => silentListedRepositories(ctx).map((repo) => ({
-      realPath: repo.realPath,
+    const silentFolders = () => silentListedRepositories(ctx).flatMap((repo) => repo.places.map((realPath) => ({
+      realPath,
       message: `${silentText([repo], formatDiagnosticToken)}, and this commit holds files of it, so git did nothing`,
-    }));
+    })));
     let step;
     if (subcommand === 'work-branch') {
       if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);

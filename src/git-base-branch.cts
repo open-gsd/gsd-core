@@ -693,28 +693,55 @@ export function switchToWorkBranch(
 export interface SilentFolder { realPath: string; message: string }
 
 /**
- * The first silent folder below `cwd` that holds a file of a commit of `paths`, or null. A path in the folder is one;
- * a folder above it holds one when git reports a change in the silent folder. A link on the path's last part is not
- * followed: git commits the link itself.
+ * What a commit takes, as git is asked for it: the entries that `git add` or `git commit` gets (`all` for the whole
+ * working tree), and whether it takes the whole index.
  */
-export function heldSilentFolder(cwd: string, silent: readonly SilentFolder[], paths: readonly string[]): SilentFolder | null {
-  const contains = (root: string, target: string) => tryWithinRoot(target, root, PathAcceptance.AbsoluteInsideRoot) !== null;
-  for (const repo of silent) {
-    const below = path.relative(fs.realpathSync.native(cwd), repo.realPath);
-    if (below === '' || below.startsWith('..') || path.isAbsolute(below)) continue;
-    for (const entry of paths) {
-      const full = path.resolve(cwd, entry);
-      const target = fs.existsSync(full) && fs.lstatSync(full).isDirectory()
-        ? fs.realpathSync.native(full)
-        : resolveThroughAncestor(full, fs.realpathSync.native);
-      if (contains(repo.realPath, target)) return repo;
-      if (!contains(target, repo.realPath)) continue;
-      const changed = stepGit(cwd, ['status', '--porcelain', '--untracked-files=all', '--',
-        literalPathspec(below.split(path.sep).join('/'))]);
-      if (changed.exitCode !== 0 || changed.stdout.trim() !== '') return repo;
-    }
+export interface CommitTakes { entries: readonly string[] | 'all'; index: boolean }
+
+/**
+ * The first silent folder that holds a path of a commit, or null. git names the paths, so that it expands each pattern
+ * and gives both names of a rename; they are compared with the folder by place. A folder that holds the whole checkout
+ * is none. Where git cannot name the paths, the answer says so. git runs only where `silent` is not empty, and starts
+ * no program of a folder's own settings (`--ignore-submodules=dirty`).
+ */
+export function heldSilentFolder(cwd: string, silent: readonly SilentFolder[], takes: CommitTakes): { message: string } | null {
+  if (silent.length === 0) return null;
+  const unknown = (stderr: string) => ({
+    message: `git could not say which files this commit takes (${printableArg(stderr.trim())}), so nothing is committed`,
+  });
+  const top = probeGitTopLevel(cwd, execGitSeam);
+  if (top.exitCode !== 0) return unknown(top.stderr);
+  const queries: string[][] = [];
+  if (takes.entries === 'all' || takes.entries.length > 0) {
+    queries.push(['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all',
+      '--ignore-submodules=dirty', '--', ...(takes.entries === 'all' ? [] : takes.entries)]);
   }
-  return null;
+  if (takes.index) {
+    queries.push(['diff', '--cached', '--name-only', '--no-renames', '--no-relative', '-z', '--ignore-submodules=dirty']);
+  }
+  // A link on the last part of a path is not followed: git commits the link itself.
+  const place = (file: string): string => {
+    try {
+      if (fs.lstatSync(file).isDirectory()) return fs.realpathSync.native(file);
+    } catch { /* not there: its nearest folder that is gives the place */ }
+    return resolveThroughAncestor(file, fs.realpathSync.native);
+  };
+  const named: string[] = [];
+  for (const query of queries) {
+    const answer = stepGit(cwd, query);
+    if (answer.exitCode !== 0) return unknown(answer.stderr);
+    // `status` puts two state letters before each path; the first one may have lost its leading space.
+    const names = answer.stdout.split('\0').filter(Boolean)
+      .map((entry) => (query.includes('status') ? entry.replace(/^[ MADRCUT?!]{1,2} /, '') : entry));
+    named.push(...names.map((name) => place(path.resolve(top.stdout.trim(), name))));
+  }
+  // Whole path parts, so that `..app` is a folder like each other one.
+  const inside = (outer: string, file: string) => tryWithinRootLexical(file, outer) !== null;
+  const checkout = place(top.stdout.trim());
+  return silent.find((repo) => {
+    const folder = place(repo.realPath);
+    return !inside(folder, checkout) && named.some((file) => inside(folder, file));
+  }) ?? null;
 }
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
@@ -726,7 +753,7 @@ export function commitAllChanges(
   requireProjectContext(ctx, 'commitAllChanges');
   const cwd = ctx.worktreeRoot;
   // Before `git add`, so that a refusal leaves the index as it was.
-  const held = heldSilentFolder(cwd, options.silent ?? [], ['.']);
+  const held = heldSilentFolder(cwd, options.silent ?? [], { entries: 'all', index: false });
   if (held !== null) return failed('unknown', held.message);
   const added = stepGit(cwd, ['add', '-A']);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
@@ -841,7 +868,7 @@ export function commitPlanFiles(
     .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file))
     .map((file) => ({ file, tracked: isTracked(file) }))
     .filter(({ file, tracked }) => !cannotBeAdded(ctx, cwd, file, tracked));
-  const held = heldSilentFolder(cwd, options.silent ?? [], wanted.map(({ file }) => file));
+  const held = heldSilentFolder(cwd, options.silent ?? [], { entries: wanted.map(({ file }) => literalPathspec(file)), index: false });
   if (held !== null) return failed('plan_commit_failed', held.message);
   const added = wanted.filter(({ tracked }) => !tracked).map(({ file }) => file);
   const paths = wanted.map(({ file }) => literalPathspec(file));

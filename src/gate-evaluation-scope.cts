@@ -1005,11 +1005,32 @@ export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
   return checkout?.kind === 'unanswered' ? checkout.silent : null;
 }
 
-/** The `planning.sub_repos` folders that do not answer. A list that cannot be read is `subReposProblem`'s to report. */
-export function silentListedRepositories(ctx: ProjectContext): SilentRepository[] {
+/**
+ * The `planning.sub_repos` folders that do not answer, each with the places in which its files can be. In a checkout
+ * that does not hold the project folder (a linked worktree) the folder of that name below it counts too, and it can be
+ * the silent one. A list that cannot be read is `subReposProblem`'s to report.
+ */
+export function silentListedRepositories(ctx: ProjectContext): Array<SilentRepository & { places: string[] }> {
   requireProjectContext(ctx, 'silentListedRepositories');
   try {
-    return silentOf(listedRepositories(ctx));
+    let other: string | null = null;
+    if (!isInside(ctx.worktreeRoot, ctx.projectRoot)) {
+      const main = ctx.gitCommonDir ? path.dirname(ctx.gitCommonDir) : null;
+      const below = main !== null && isInside(main, ctx.projectRoot) ? path.relative(realDir(main), realDir(ctx.projectRoot)) : '';
+      other = path.join(ctx.worktreeRoot, below);
+    }
+    return listedRepositories(ctx).flatMap((repo) => {
+      const places = [repo];
+      if (other !== null) {
+        const dir = path.join(other, repo.name);
+        const stat = statEvidence(dir);
+        // A folder that the checkout does not have is not a silent one.
+        const kind = stat.kind === 'found' && stat.value.isDirectory() ? probeSubRepo(dir) : 'no-entry' as const;
+        places.push({ name: repo.name, folder: dir, realPath: dir, kind });
+      }
+      const silent = silentOf(places)[0];
+      return silent ? [{ ...silent, places: places.map((place) => place.realPath) }] : [];
+    });
   } catch (error) {
     if (error instanceof ScopeUnreadable) return [];
     throw error;

@@ -105,6 +105,26 @@ function sameRealPath(a, b) {
   }
 }
 
+/**
+ * Whether `dir` has a `.git` entry that git does not pass over: a file, a folder with HEAD, or an entry that cannot be
+ * read. The copy of `hasGitEntry` in `src/project-context.cts`, which a hook cannot load (#7888).
+ */
+function hasGitEntry(dir) {
+  const dotGit = path.join(dir, '.git');
+  try {
+    if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+    try {
+      fs.lstatSync(dotGit);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 // A `.git` file is followed only when it is the one `git worktree add` wrote:
 // its gitdir is <commondir>/worktrees/<name> and that directory's `gitdir`
 // back-pointer names this very `.git` file. A planted file fails one of the two.
@@ -471,4 +491,4 @@ function headTreeEntry(startDir, relPath, limits) {
 // Exposed so tests can drive the parsers with hand-built buffers; not a public API.
 const _internal = { applyDelta, idxLookup, packEntry, lookupRef, locateGit, resolveLimits };
 
-module.exports = { headTreeEntry, locateGit, LIMITS, _internal };
+module.exports = { headTreeEntry, locateGit, hasGitEntry, LIMITS, _internal };
