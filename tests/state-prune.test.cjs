@@ -1797,6 +1797,18 @@ describe('#6389: state prune --keep-recent-quick', () => {
   });
 
   for (const [label, opts] of [['quick only', { keepRecentQuick: 1 }], ['phases only', { keepRecent: 3 }]]) {
+    test(`${label}: an archive that is a folder is refused with a direction override in its path escaped`, (t) => {
+      const odd = fs.realpathSync(createTempProject('gsd-prune-\u202e-'));
+      t.after(() => cleanup(odd));
+      fs.writeFileSync(path.join(odd, '.planning', 'STATE.md'), stateDoc());
+      fs.mkdirSync(path.join(odd, '.planning', 'STATE-ARCHIVE.md'));
+      assert.throws(() => stateLib.cmdStatePrune(stubProjectContext(odd), { dryRun: false, silent: true, ...opts }, true), (err) => {
+        assert.match(err.message, /is not a regular file; refusing to archive into it/);
+        assert.ok(!err.message.includes('\u202e') && err.message.includes('\\u202e'), JSON.stringify(err.message));
+        return true;
+      });
+    });
+
     test(`${label}: a STATE.md that disappears under the lock is named with a direction override in its path escaped`, (t) => {
       const odd = fs.realpathSync(createTempProject('gsd-prune-\u202e-'));
       t.after(() => cleanup(odd));

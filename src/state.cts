@@ -10665,7 +10665,7 @@ function readArchiveSnapshot(archivePath: string): Buffer | null {
     const archiveStat = fs.lstatSync(archivePath);
     if (!archiveStat.isFile()) {
       throw new Error(
-        `state prune: ${archivePath} is ${archiveStat.isSymbolicLink() ? 'a symlink' : 'not a regular file'}; ` +
+        `state prune: ${printableArg(archivePath)} is ${archiveStat.isSymbolicLink() ? 'a symlink' : 'not a regular file'}; ` +
         'refusing to archive into it. STATE.md was not changed.',
       );
     }
