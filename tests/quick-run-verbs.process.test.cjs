@@ -1173,6 +1173,14 @@ describe('#7888: a line break in the path of the project cuts the top level that
     });
   }
 
+  /** The `.planning` folder of `dir`, without git: in a worktree of a bare repository `git init` would end its bareness. */
+  const writePlanning = (dir) => {
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"commit_docs":false}');
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), STATE);
+  };
+  const assertBare = (project, bare) => assert.match(gitIn(project, ['worktree', 'list', '--porcelain'], bare), /^bare$/m);
+
   /** A project with a `.planning` folder at `dir`, in a repository of its own when `dir` has none. */
   const planned = (project, dir) => {
     gitIn(project, ['init', '-q', '-b', 'main'], dir);
@@ -1229,8 +1237,9 @@ describe('#7888: a line break in the path of the project cuts the top level that
             planned(project, seed);
             gitIn(project, ['clone', '-q', '--bare', seed, bare], holder);
             gitIn(project, ['worktree', 'add', '-q', own, '-b', 'one'], bare);
-            planned(project, own);
+            writePlanning(own);
             gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], bare);
+            assertBare(project, bare);
           }
           fs.writeFileSync(path.join(linked, 'm.json'), '{"worktrees":[]}');
           const env = envOf(holder, git);
@@ -1280,14 +1289,26 @@ describe('#7888: a line break in the path of the project cuts the top level that
     });
   }
 
+  for (const git of GITS) {
+    test(`the runs of a linked worktree of a project with a line break in its path are listed, ${git}`, { skip }, (t) => {
+      const { holder, home } = besideForeign(t);
+      const main = path.join(holder, 'cut\nr');
+      const linked = path.join(holder, 'lw');
+      const project = { root: main, home, planning: path.join(main, '.planning') };
+      fs.mkdirSync(main);
+      planned(project, main);
+      gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+      writePlanning(linked);
+      const run = startRun({ root: linked, home, planning: path.join(linked, '.planning') }, 'quick', 'mine');
+      const listed = cli(project, ['run', 'list'], { env: envOf(holder, git) });
+      assert.equal(listed.exitCode, 0, listed.output);
+      assert.equal(listed.output.includes(run), true, listed.output);
+    });
+  }
+
   // A registered path, and what its folder holds now. Only a folder of the own repository is read or written (#7888).
   const STATES = ['intact', 'half removed', 'replaced by another repository', 'replaced by a clone of the project',
     'replaced by a plain folder with .planning', 'gone'];
-  const writePlanning = (dir) => {
-    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"commit_docs":false}');
-    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), STATE);
-  };
   const turnInto = (project, state, dir, source) => {
     if (state === 'intact') return;
     if (state === 'half removed') { cleanup(path.join(dir, '.git')); return; }
@@ -1334,6 +1355,7 @@ describe('#7888: a line break in the path of the project cuts the top level that
     gitIn(project, ['clone', '-q', '--bare', seed, bare], holder);
     const first = add(project, holder, bare);
     gitIn(project, ['worktree', 'add', '-q', shell, '-b', 'side'], bare);
+    assertBare(project, bare);
     return { holder, home, project, bare, first, shell };
   }
   const plainAdd = (project, holder, bare) => {
@@ -1517,8 +1539,9 @@ describe('#7888: a line break in the path of the project cuts the top level that
           const bare = path.join(holder, 'bare.git');
           planned(project, seed);
           gitIn(project, ['clone', '-q', '--bare', seed, bare], holder);
-          planned(project, add(bare, named, 'one'));
+          writePlanning(add(bare, named, 'one'));
           [shell, own] = [add(bare, path.join(holder, 'zz'), 'side'), named];
+          assertBare(project, bare);
         }
         const saved = { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES };
         const restore = () => {

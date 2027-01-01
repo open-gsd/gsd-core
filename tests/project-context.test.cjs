@@ -360,7 +360,7 @@ describe('project-context: git degradation', () => {
         readGitLayout: () => null,
         execGit: (args) => {
           const out = (exitCode, stdout, stderr = '') => ({ exitCode, stdout, stderr, signal: null, error: null, timedOut: false });
-          if (args[0] === 'rev-parse') return out(0, `${start}\n${start}/.git/worktrees/w\n${start}/.git\n`);
+          if (args[0] === 'rev-parse') return out(0, `${start}\n${start}/.git/worktrees/w\n${start}/.git\ntrue`);
           return out(128, '', 'fatal: unable to read worktrees');
         },
       },
@@ -430,7 +430,7 @@ describe('project-context: repository shapes', () => {
         readGitLayout: () => null,
         execGit: (args) => {
           const out = (stdout) => ({ exitCode: 0, stdout, stderr: '', signal: null, error: null, timedOut: false });
-          if (args[0] === 'rev-parse') return out(`${start}\n${start}/.git/worktrees/w\n${start}/.git\n`);
+          if (args[0] === 'rev-parse') return out(`${start}\n${start}/.git/worktrees/w\n${start}/.git\ntrue`);
           if (args[0] === 'worktree') return out(bareOnly);
           return TIMED_OUT;
         },
