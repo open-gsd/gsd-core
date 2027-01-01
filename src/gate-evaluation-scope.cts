@@ -506,6 +506,7 @@ function isAncestor(git: Git, sha: string, of: string): boolean {
  * git could not answer (missing, hung, a bad object): the caller must not read that as "no".
  */
 export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, execGit?: GitRunner): boolean | null {
+  requireProjectContext(ctx, 'commitIsAncestor');
   return createAncestryCheck(ctx, execGit)(sha, of);
 }
 
