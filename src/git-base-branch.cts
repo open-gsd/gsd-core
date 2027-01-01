@@ -828,29 +828,67 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
 }
 
 /**
- * Whether the index name `name` is the entry `folder` of the checkout `cwd`, or lies below it: by the words, or because a
- * folder on the way is that entry of the disk. A removed file is decided by the folders above it.
+ * The places of the checkout that a commit leaves out when `commit_docs` is false: where the planning folder is, how the
+ * checkout names it (with a link, git stages the link under the second name), and, in a linked worktree, where the
+ * planning folder of the project of the main checkout would be here. A path outside this checkout has nothing staged.
  */
-function isAtOrInEntry(cwd: string, name: string, folder: string): boolean {
-  const target = path.resolve(cwd, folder);
-  if (tryWithinRootLexical(path.resolve(cwd, name), target) !== null) return true;
-  const parts = name.split('/');
-  return parts.some((_part, index) => isSameEntry(path.resolve(cwd, ...parts.slice(0, index + 1)), target));
+function planningEntries(ctx: ProjectContext, planningPath: string, linkedPath: string): string[] {
+  const entries = [planningPath, linkedPath];
+  if (ctx.isLinkedWorktree) {
+    const main = placeOf(ctx.repoRoot);
+    entries.push(path.relative(main, placeOf(ctx.planningRoot)), path.relative(main, path.join(placeOf(ctx.projectRoot), '.planning')));
+  }
+  return [...new Set(entries)].filter((entry) => entry !== '' && !entry.startsWith('..') && !path.isAbsolute(entry));
 }
 
-/** `args` in groups that each fit on one command line (Windows takes 32,767 characters). */
-function argvGroups(args: readonly string[]): string[][] {
-  const groups: string[][] = [];
-  let length = 0;
-  for (const arg of args) {
-    if (groups.length === 0 || length + arg.length > 28_000) {
-      groups.push([]);
-      length = 0;
-    }
-    groups[groups.length - 1].push(arg);
-    length += arg.length + 1;
+/**
+ * Takes the planning files out of the index. A failure where one cannot be taken out: the last read of the staged names
+ * shows that none is left, whatever the way it got in (#7888).
+ */
+function leavePlanningOut(cwd: string, entries: readonly string[]): ReturnType<typeof failed> | null {
+  const reset = (names: readonly string[]) => stepGit(cwd, ['reset', '-q', '--', ...names.map(literalPathspec)]);
+  // By folder first, which needs the name of no file: a name does not always survive the way through text.
+  for (const entry of entries) {
+    const unstaged = reset([entry]);
+    if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(entry)} out`, unstaged.stderr);
   }
-  return groups;
+  const targets = entries.map((entry) => ({ place: path.resolve(cwd, entry), depth: entry.split(path.sep).length }));
+  const answers = new Map<string, boolean>();
+  /** The folder of the index name `name` that is a planning entry of the disk, or null. Each folder is asked once. */
+  const folderOf = (name: string): string | null => {
+    const parts = name.split('/');
+    for (const { place, depth } of targets) {
+      if (parts.length < depth) continue;
+      const folder = parts.slice(0, depth).join('/');
+      const key = `${place}\0${folder}`;
+      let planning = answers.get(key);
+      if (planning === undefined) {
+        const at = path.resolve(cwd, folder);
+        planning = tryWithinRootLexical(at, place) !== null || isSameEntry(at, place);
+        answers.set(key, planning);
+      }
+      if (planning) return folder;
+    }
+    return null;
+  };
+  const staged = () => {
+    // `diff.relative=false`: see `heldSilentFolder`. No setting hides a submodule.
+    const listed = listGit(cwd, ['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '--no-renames', '-z',
+      '--ignore-submodules=none']);
+    if (listed.exitCode !== 0) return { failure: failed('unknown', 'could not read the staged changes', listed.stderr) };
+    const left = listed.stdout.split('\0').filter(Boolean)
+      .flatMap((name) => { const folder = folderOf(name); return folder === null ? [] : [{ name, folder }]; });
+    return { left };
+  };
+  let now = staged();
+  if (now.left !== undefined && now.left.length > 0) {
+    // The index names the folder otherwise than the disk does, such as `.Planning`: out by the name of the index.
+    const unstaged = reset([...new Set(now.left.map(({ folder }) => folder))]);
+    if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(entries[0])} out`, unstaged.stderr);
+    now = staged();
+  }
+  if (now.left === undefined) return now.failure;
+  return now.left.length === 0 ? null : failed('unknown', `${printableArg(now.left[0].name)} is still staged, so nothing is committed`);
 }
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
@@ -865,24 +903,14 @@ export function commitAllChanges(
   const held = heldSilentFolder(ctx, options.silent ?? [], { entries: 'all', index: false });
   if (held !== null) return failed('unknown', held.message);
   const excluded = silentEntryExclusions(ctx, options.silent ?? []);
-  const added = stepGit(cwd, ['add', '-A', ...(excluded.length > 0 ? ['--', '.', ...excluded] : [])]);
+  const added = stepGit(cwd, addWithExclusions(['-A'], excluded.length > 0 ? ['.'] : [], excluded));
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
   if (!options.commitDocs) {
-    // `planningPath` is where the planning folder is, and `linkedPath` is how the checkout names it: with a link, git
-    // stages the link under the second name. A path outside this checkout has nothing staged here.
-    const inside = [...new Set([options.planningPath, options.linkedPath ?? options.planningPath])]
-      .filter((entry) => entry !== '' && !entry.startsWith('..') && !path.isAbsolute(entry));
-    // The names are read whole, since a pathspec keeps the letter case apart: the index can name the folder
-    // `.Planning` where the disk names it `.planning` (#7888). `diff.relative=false`: see `heldSilentFolder`.
-    const listed = listGit(cwd, ['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '--no-renames', '-z']);
-    if (listed.exitCode !== 0) return failed('unknown', 'could not read the staged changes', listed.stderr);
-    const names = listed.stdout.split('\0').filter((name) => name !== '' && inside.some((entry) => isAtOrInEntry(cwd, name, entry)));
-    for (const group of argvGroups(names.map(literalPathspec))) {
-      const unstaged = stepGit(cwd, ['reset', '-q', '--', ...group]);
-      if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(inside[0])} out`, unstaged.stderr);
-    }
+    const kept = leavePlanningOut(cwd, planningEntries(ctx, options.planningPath, options.linkedPath ?? options.planningPath));
+    if (kept !== null) return kept;
   }
-  const staged = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;
+  // No setting hides a submodule from this question.
+  const staged = stepGit(cwd, ['diff', '--cached', '--quiet', '--ignore-submodules=none']).exitCode;
   if (staged !== 0 && staged !== 1) return failed('unknown', 'could not read the staged changes');
   if (staged === 1) {
     const commit = stepGit(cwd, ['commit', '-q', '-m', message]);
@@ -891,11 +919,25 @@ export function commitAllChanges(
   return { ok: true, value: { committed: staged === 1, commit: stepGit(cwd, ['rev-parse', 'HEAD']).stdout.trim() } };
 }
 
+/** True where the environment makes git take each pathspec as plain text, magic included. */
+const literalByEnvironment = (): boolean => !/^(|0|false|no|off)$/i.test(process.env['GIT_LITERAL_PATHSPECS'] ?? '');
+
 /**
  * A name as git takes it for that file only, never as a pattern or another part of the checkout. The magic is put on
- * each name: the global option of git sets a variable that the commit hooks of the project would inherit.
+ * each name: the global option of git sets a variable that the commit hooks of the project would inherit. Where the
+ * environment already takes each name as it is, the magic would be part of the name, and none is put on.
  */
-export const literalPathspec = (name: string): string => `:(literal)${name}`;
+export const literalPathspec = (name: string): string => (literalByEnvironment() ? name : `:(literal)${name}`);
+
+/**
+ * The arguments of a `git add` of `paths` with the exclude entries of `silentEntryExclusions`. Those are magic, which git
+ * must then read also where the environment says not to; `paths` stay what they were.
+ */
+export function addWithExclusions(flags: readonly string[], paths: readonly string[], excluded: readonly string[]): string[] {
+  if (excluded.length === 0) return ['add', ...flags, ...(paths.length > 0 ? ['--', ...paths] : [])];
+  const kept = literalByEnvironment() ? paths.map((file) => (file === '.' ? file : `:(literal)${file}`)) : paths;
+  return ['--no-literal-pathspecs', 'add', ...flags, '--', ...kept, ...excluded];
+}
 
 /** True for a regular file. False for a link: HEAD holds the link there and not the text that it leads to. */
 function isRegularFile(file: string): boolean {

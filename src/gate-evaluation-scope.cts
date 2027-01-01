@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, isSameEntry, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, isSameOnDisk, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -1562,10 +1562,11 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
       if (inside !== null) return path.relative(folder, inside);
     }
     if (!typed) return null;
-    for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) {
-      if (folders.some((folder) => isSameEntry(at, folder))) return path.relative(at, file);
-    }
-    return null;
+    const above: string[] = [];
+    for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) above.unshift(at);
+    // The highest one, so that a link further down that leads back to the folder is not taken for it.
+    const found = above.find((at) => fs.existsSync(at) && folders.some((folder) => isSameOnDisk(at, folder)));
+    return found === undefined ? null : path.relative(found, file);
   };
   // The worktree of the shell (`top`), what it stands for, and the folder of `top` that takes that place.
   let tree: { top: string; stands: string[]; place: string } | null = null;

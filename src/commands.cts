@@ -22,6 +22,7 @@ import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, wholeGitPath, type ProjectContext } from './project-context.cjs';
 import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText, subReposProblem } from './gate-evaluation-scope.cjs';
+import { addWithExclusions, heldSilentFolder, literalPathspec, silentEntryExclusions } from './git-base-branch.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -1827,7 +1828,7 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
   // exits 0, and the entry silently survives a removal this call then claims.
   // `:(literal)` disables every other magic, including globbing, so the operand
   // means the file it names.
-  const lit = (p: string): string => `:(literal)${p}`;
+  const lit = literalPathspec;
   const notARemoval = (e: IndexEntry): string | null => {
     if (e.mode === '160000') return 'a submodule gitlink, not a file';
     if (e.tag === 'S') return 'skip-worktree (sparse-checkout): absent by checkout, not removed';
@@ -2187,16 +2188,10 @@ function refuseSilentFiles(
   const named = (files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file)));
   const entries = explicit
     // A removal is a path and a `--files` entry is what `git add` makes of it: see the staging below.
-    ? [...named, ...removed.map((file) => `:(literal)${file}`)]
+    ? [...named, ...removed.map(literalPathspec)]
     : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
   const own = explicit ? [...named, ...removed] : [];
   const index = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
-  /* eslint-disable @typescript-eslint/no-require-imports -- #7888: loaded only where a listed repository is silent */
-  const { heldSilentFolder, silentEntryExclusions } = require('./git-base-branch.cjs') as {
-    heldSilentFolder: (ctx: ProjectContext, folders: typeof silent, takes: { entries: string[]; index: boolean; own: string[] }) => { message: string } | null;
-    silentEntryExclusions: (ctx: ProjectContext, folders: typeof silent) => string[];
-  };
-  /* eslint-enable @typescript-eslint/no-require-imports */
   const held = heldSilentFolder(ctx, silent, { entries, index, own });
   if (held !== null) error(held.message, ERROR_REASON.USAGE, { committed: false, hash: null });
   return silentEntryExclusions(ctx, silent);
@@ -2521,7 +2516,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         });
       }
     } else {
-      const addResult = execGit(['add', '--', file, ...excluded], { cwd }); // #6256: `--` so a dash-leading path is never an option
+      const addResult = execGit(addWithExclusions([], [file], excluded), { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
       // out-of-repo edge) must not enter the commit pathspec (#2523). Mirrors
       // cmdCommitToSubrepo's exitCode-gated push.
@@ -2554,7 +2549,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // entries keep whatever pathspec behaviour they have today, which is not this
   // change's to alter.
   const removalPathspecs = new Set(declaredRemovals.removedPathspec);
-  const asPathspec = (p: string): string => (removalPathspecs.has(p) ? `:(literal)${p}` : p);
+  const asPathspec = (p: string): string => (removalPathspecs.has(p) ? literalPathspec(p) : p);
 
   // Put every entry this call removed back, exactly — mode and blob. Called
   // from EVERY exit that mutated the index and then records nothing, not just
@@ -2588,7 +2583,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     // non-ASCII name as `"caf\303\251.md"`, which never equals the raw path, so
     // an exactly-restored `café.md` (and any name carrying a tab or a newline)
     // read as NOT restored. Driven on all three shapes.
-    const back = execGit(['ls-files', '-s', '-z', '--', ...removedEntries.map(e => `:(literal)${e.path}`)], { cwd });
+    const back = execGit(['ls-files', '-s', '-z', '--', ...removedEntries.map(e => literalPathspec(e.path))], { cwd });
     if (back.exitCode !== 0) return 'unverified';   // no observation — never an assertion of failure
     // COMPARE THE WHOLE ENTRY, not just the path. `--cacheinfo` restores mode,
     // blob and stage; a path present at a DIFFERENT mode or blob is not the
