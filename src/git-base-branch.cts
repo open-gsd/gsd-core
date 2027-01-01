@@ -715,20 +715,27 @@ function placeOf(file: string): string {
 const isAtOrBelow = (outer: string, file: string) => tryWithinRootLexical(file, outer) !== null;
 
 /**
- * The exclude entries that keep `git add` out of each silent folder with a submodule entry in the index. For such an
- * entry `git add` runs `git status` in the folder, which starts a program of its settings and can fail. A commit that
- * takes a path of the folder is refused before (`heldSilentFolder`).
+ * The exclude entries that keep `git add` out of each submodule entry of the index at or below a silent folder. For
+ * such an entry `git add` runs `git status` in the folder, which starts a program of its settings and can fail. The
+ * entries are compared with the folder by place, since the index can spell a name in another letter case than the disk,
+ * and each is excluded as the index names it. A commit that takes a path of the folder is refused before
+ * (`heldSilentFolder`).
  */
 export function silentEntryExclusions(cwd: string, silent: readonly SilentFolder[]): string[] {
   if (silent.length === 0) return [];
   const checkout = placeOf(cwd);
-  return silent.flatMap((repo) => {
-    const folder = placeOf(repo.realPath);
-    if (folder === checkout || !isAtOrBelow(checkout, folder)) return [];
-    const name = path.relative(checkout, folder).split(path.sep).join('/');
-    const entries = listGit(cwd, ['ls-files', '-s', '-z', '--', literalPathspec(name)]).stdout.split('\0');
-    return entries.some((entry) => entry.startsWith('160000 ')) ? [`:(exclude,top,literal)${name}`] : [];
-  });
+  const folders = silent.map((repo) => placeOf(repo.realPath))
+    .filter((folder) => folder !== checkout && isAtOrBelow(checkout, folder));
+  if (folders.length === 0) return [];
+  // `ls-files` gives `<mode> <object> <stage>TAB<name>`; 160000 is the mode of a submodule entry.
+  return listGit(cwd, ['ls-files', '-s', '-z', '--full-name']).stdout.split('\0')
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+    .filter((name) => {
+      const place = placeOf(path.resolve(checkout, name));
+      return folders.some((folder) => isAtOrBelow(folder, place));
+    })
+    .map((name) => `:(exclude,top,literal)${name}`);
 }
 
 /**

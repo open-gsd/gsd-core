@@ -2231,7 +2231,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // A list that cannot be read stops the git verbs; this one also commits the records of GSD, so it says so and goes on.
   const listProblem = subReposProblem(ctx);
   if (listProblem !== null) {
-    process.stderr.write(`warning: planning.sub_repos cannot be read (${ioMod.formatDiagnosticToken(listProblem)}), so no listed sub-repo is checked\n`);
+    process.stderr.write(`warning: planning.sub_repos cannot be read (${ioMod.formatDiagnosticToken(listProblem.slice(0, 100))}), so no listed sub-repo is checked\n`);
   }
   const config = loadConfig(ctx);
 
