@@ -499,6 +499,46 @@ describe('project-context: invariants property', () => {
   });
 });
 
+// git names the common folder relative to the real folder, so `..` through a link would leave another folder.
+describe('#7888: the common git folder from a start that is a link', { skip: process.platform === 'win32' && 'needs symlink privilege' }, () => {
+  const WAYS = { filesystem: {}, git: { deps: { readGitLayout: () => null } } };
+
+  function link(root, target) {
+    const at = path.join(root, 'main', 'link');
+    fs.symlinkSync(target, at, 'dir');
+    return at;
+  }
+
+  for (const [way, options] of Object.entries(WAYS)) {
+    test(`by the ${way} way: a link to a folder below the top of another repository names that repository`, (t) => {
+      const root = mkHome(t);
+      mkRepo(path.join(root, 'main'));
+      const other = mkRepo(path.join(root, 'other'));
+      fs.mkdirSync(path.join(other, 'src'));
+      const ctx = resolveProjectContext(link(root, path.join(other, 'src')), options);
+      assert.equal(ctx.provenance.layout, way);
+      assert.equal(ctx.worktreeRoot, other);
+      assert.equal(ctx.gitCommonDir, path.join(other, '.git'));
+    });
+
+    test(`by the ${way} way: a link to a deeper folder of the same repository names its .git`, (t) => {
+      const root = mkHome(t);
+      const main = mkRepo(path.join(root, 'main'));
+      const ctx = resolveProjectContext(link(root, subdir(main, 3)), options);
+      assert.equal(ctx.gitCommonDir, path.join(main, '.git'));
+      assert.equal(ctx.isLinkedWorktree, false);
+    });
+
+    test(`by the ${way} way: a link to the top of a repository keeps its spelling`, (t) => {
+      const root = mkHome(t);
+      mkRepo(path.join(root, 'main'));
+      const other = mkRepo(path.join(root, 'other'));
+      const at = link(root, other);
+      assert.equal(resolveProjectContext(at, options).gitCommonDir, path.join(at, '.git'));
+    });
+  }
+});
+
 // ─── #6355: the git layout read from the filesystem ─────────────────────────
 //
 // That the reader agrees with real git is proved over git-built fixtures in

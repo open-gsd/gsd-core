@@ -1854,12 +1854,11 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
 
   test('a context that names a repository where none is found is not told of another top level', (t) => {
     const project = makeProject(t);
-    // The real path: through a link the shell's repository is asked anew.
-    const real = resolveProjectContext(fs.realpathSync.native(project.root));
+    const real = resolveProjectContext(project.root);
     const created = createBatch(real, TWO_ITEMS, {});
     assert.equal(created.ok, true, created.ok ? '' : created.reason);
     // As where the `.git` is removed after the context was made.
-    const ctx = { ...real, gitCommonDir: path.join(real.projectRoot, '.git') };
+    const ctx = { ...real, gitCommonDir: path.join(project.root, '.git') };
     const r = resumeBatch(ctx, created.value.batchId, { currentBaseRevision: '' });
     assert.equal(r.ok, false);
     assert.match(r.reason, /git did not answer/);
