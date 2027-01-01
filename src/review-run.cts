@@ -25,7 +25,7 @@ import loopResolver = require('./loop-resolver.cjs');
 import { execGit, platformRemoveSync, platformWriteSync, retryRenameSync, resolveExecutableBinary } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
-import { resolveEvaluationScope, type EvaluationScope } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, subRepoWorktree, type EvaluationScope } from './gate-evaluation-scope.cjs';
 import { resolveCodeReviewDepth } from './code-review-depth.cjs';
 import { assertWriteAllowed } from './write-target.cjs';
 import { normalizeFallowReport } from './fallow-runner.cjs';
@@ -157,11 +157,21 @@ function nativeDrive(value: string, pathImpl: path.PlatformPath = path): string 
     : value;
 }
 
-/** The path of `name` in the first of `folders` that has that file, else its path in the first folder. */
-function locateFile(name: string, folders: string[], pathImpl: path.PlatformPath = path, exists: (file: string) => boolean = isFile): string {
+/**
+ * The path of `name` in the first of `folders` that has that file, else its path in the first folder. `at` gives the
+ * path that counts for a relative name (`inWorktree`).
+ */
+function locateFile(
+  name: string,
+  folders: string[],
+  pathImpl: path.PlatformPath = path,
+  exists: (file: string) => boolean = isFile,
+  at: (file: string) => string = (file) => file,
+): string {
   const native = nativeDrive(name, pathImpl);
   const tried = folders.map((folder) => pathImpl.resolve(folder, native));
-  return tried.find(exists) ?? tried[0];
+  const counted = pathImpl.isAbsolute(native) ? tried : tried.map(at);
+  return counted.find(exists) ?? counted[0];
 }
 
 /** Lexical containment of a `--files` entry. */
@@ -602,6 +612,21 @@ function nameFolders(run: Run): string[] {
 const placeOf = (file: string): string => path.join(realExisting(path.dirname(file)), path.basename(file));
 
 /**
+ * #7888: in a linked worktree of a sub-repo, a path below the folder of that sub-repo is the same file of the worktree.
+ * A worktree can be below that folder, so a path that is already in it stays.
+ */
+function inWorktree(run: RunRef): (file: string) => string {
+  const worktree = subRepoWorktree(run.ctx);
+  if (worktree === null) return (file) => file;
+  const dir = realExisting(worktree.dir);
+  return (file) => {
+    const at = placeOf(file);
+    if (isInsideRepository(at, dir) || !isInsideRepository(at, worktree.subRepo)) return file;
+    return path.join(worktree.dir, path.relative(worktree.subRepo, at));
+  };
+}
+
+/**
  * The stored name of a found file: relative to the top folder of the checkout with `/`, else its full path. The run
  * record, the answers, the lanes and the depth rules all read this one name.
  */
@@ -648,7 +673,8 @@ const filesNote = (run: RunRef, agent: 'reviewer' | 'fixer'): string => {
 /** The stored names of the files that a REVIEW.md lists. The top folder comes first: that is how it lists them. */
 function fromReview(run: Run, names: string[]): { names: string[]; notes: string[] } {
   const folders = [checkoutOf(run), ...nameFolders(run)];
-  return storedNames(run, names.map((name) => ({ name, file: locateFile(name, folders) })));
+  const at = inWorktree(run);
+  return storedNames(run, names.map((name) => ({ name, file: locateFile(name, folders, path, isFile, at) })));
 }
 
 /**
@@ -682,13 +708,14 @@ function overrideFiles(run: Run, messages: string[]): ScopeFile[] {
   const { dir, project } = workingCheckout(run);
   const roots = run.ctx.worktreeRoot === '' ? [] : [dir, ...(project === null ? [] : [project])];
   const folders = nameFolders(run);
+  const at = inWorktree(run);
   const planning = planningFiles(run);
   // A name that the last report lists is relative to the top folder.
   const listed = new Set(reviewedFiles(readText(run.artifact('REVIEW')) ?? ''));
   const found: ScopeFile[] = [];
   for (const entry of run.files.split(',').map((name) => name.trim()).filter(Boolean)) {
     const name = nativeDrive(entry);
-    const file = locateFile(name, listed.has(name) ? [dir, ...folders] : folders);
+    const file = locateFile(name, listed.has(name) ? [dir, ...folders] : folders, path, isFile, at);
     // A planning file is left out of the scope and named there, also when its folder is a link to a folder outside.
     if (!roots.some((root) => within(file, root)) && !(roots.length > 0 && planning.below(file))) {
       messages.push(`Error: File path outside repository, skipping: ${printableArg(entry)}`);
@@ -757,7 +784,8 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
 
   let source = override ? '--files override' : 'SUMMARY.md';
   const home = process.env['HOME'] ?? '';
-  const located = (name: string, folders: string[]): ScopeFile => ({ name, file: locateFile(name, folders) });
+  const at = inWorktree(run);
+  const located = (name: string, folders: string[]): ScopeFile => ({ name, file: locateFile(name, folders, path, isFile, at) });
   // A SUMMARY can name a file of the home folder. A name from git is a path of the checkout, also with "~".
   const expanded = (name: string): string => (home !== '' && name.startsWith('~/') ? `${toPosix(home)}${name.slice(1)}` : name);
   if (!override) {

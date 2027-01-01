@@ -933,6 +933,17 @@ function readableCheckout(ctx: ProjectContext): WorkingCheckout | null {
   }
 }
 
+/**
+ * #7888: the linked worktree of a listed sub-repo in which the shell works (`dir`), and the folder of that sub-repo
+ * (`subRepo`, a real path). Null elsewhere, also for a folder that is no repository of its own (#8113).
+ */
+export function subRepoWorktree(ctx: ProjectContext): { dir: string; subRepo: string } | null {
+  requireProjectContext(ctx, 'subRepoWorktree');
+  const checkout = readableCheckout(ctx);
+  if (checkout?.kind !== 'sub-repo' || realDir(checkout.dir) === realDir(checkout.realPath)) return null;
+  return { dir: checkout.dir, subRepo: realDir(checkout.realPath) };
+}
+
 /** The repository that does not answer and in which the user works, or null. */
 export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
   requireProjectContext(ctx, 'silentCheckout');
@@ -1102,15 +1113,19 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
     }
   }
   const rootCovers = seen.has(realDir(projectDir));
+  // #7888: the sub-repo of a linked worktree in which the shell works is read there.
+  const worktree = subRepoWorktree(ctx);
   for (const name of names) {
     const dir = containedSubRepoDir(ctx, name);
     const stat = statEvidence(dir);
     if (stat.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${stat.reason}`);
     if (stat.kind === 'none' || !stat.value.isDirectory()) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-directory`);
-    const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
+    const at = worktree !== null && worktree.subRepo === realDir(dir) ? worktree.dir : dir;
+    const git = makeGit(at, runner, SUB_REPO_GIT_HARDENING);
+    if (at !== dir) otherCheckoutGits.add(git);
     subRepoMergeGits.set(git, () => {
       const env = driverOverrideEnv(ownDriverNames(git));
-      return makeGit(dir, (args, opts) => runner(args, { ...opts, env }), SUB_REPO_GIT_HARDENING);
+      return makeGit(at, (args, opts) => runner(args, { ...opts, env }), SUB_REPO_GIT_HARDENING);
     });
     const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
     // Never covered by the root: git would pass over the entry and answer from a parent.
@@ -1126,6 +1141,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
     let top: string;
     try {
       top = own.kind === 'no-answer' ? stdoutOrThrow(own.result, ['rev-parse']) : own.topLevel;
+      if (at !== dir) top = topLevelOf(at, runner, SUB_REPO_GIT_HARDENING);
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
@@ -1134,7 +1150,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
     seen.add(realDir(dir));
     // An empty repo, or a ref only another repo has, holds nothing to scope.
     try {
-      if (!holdsRef(git, dir, ref)) continue;
+      if (!holdsRef(git, at, ref)) continue;
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
