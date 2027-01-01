@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, isSameOnDisk, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, isSameOnDisk, isSameEntry, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -417,6 +417,7 @@ type Git = (args: string[], cwd?: string) => string;
 function gitSubcommand(args: readonly string[]): string {
   let index = 0;
   while (args[index] === '-c') index += 2;
+  if (args[index] === '--no-literal-pathspecs') index += 1;
   return args[index] ?? '';
 }
 
@@ -1556,7 +1557,7 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
    * also spell the folder itself otherwise (#7888): the folder on its way that is that entry of the disk counts, as in
    * `typedRoot` of git-base-branch.cts. Below it the words count all the same.
    */
-  const below = (file: string, folders: string[], typed: boolean): string | null => {
+  const below = (file: string, folders: string[], typed: boolean, entryOnly = false): string | null => {
     for (const folder of folders) {
       const inside = tryWithinRootLexical(file, folder);
       if (inside !== null) return path.relative(folder, inside);
@@ -1566,7 +1567,10 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
     for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) above.unshift(at);
     // The highest one, so that a link further down that leads back to the folder is not taken for it.
     // A name that is not there keeps its words in `isSameOnDisk`, and the words matched no folder above.
-    const found = above.find((at) => folders.some((folder) => isSameOnDisk(at, folder)));
+    // The `planning` list only takes the entry itself: a `.planning` that links to a folder inside the project
+    // must not make that folder's files read as planning files (#7888, XX2).
+    const same = entryOnly ? isSameEntry : isSameOnDisk;
+    const found = above.find((at) => folders.some((folder) => same(at, folder)));
     return found === undefined ? null : path.relative(found, file);
   };
   // The worktree of the shell (`top`), what it stands for, and the folder of `top` that takes that place.
@@ -1583,7 +1587,7 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
       const typed = path.isAbsolute(file);
       if (tree !== null) {
         if (below(full, spellings(tree.top), typed) !== null) return { candidate: full, root: tree.top };
-        if (below(full, planning, typed) === null) {
+        if (below(full, planning, typed, true) === null) {
           const rest = below(full, tree.stands, typed);
           if (rest !== null) return { candidate: path.join(tree.place, rest), root: tree.top };
         }
@@ -1710,18 +1714,18 @@ function commitFiles(git: Git, sha: string, parents: number): string[] {
     // `--remerge-diff` makes the merge again.
     const merging = subRepoMergeGits.get(git)?.() ?? git;
     return splitNul(listNames((renames) => merging(
-      [...LISTING_SETTINGS, 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+      [...LISTING_SETTINGS, '--no-literal-pathspecs', 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
     )));
   }
   const out = listNames((renames) => git(
-    [...LISTING_SETTINGS, 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    [...LISTING_SETTINGS, '--no-literal-pathspecs', 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
   ));
   return splitNul(out);
 }
 
 function rangeFiles(git: Git, base: string, tip: string): string[] {
   const out = listNames((renames) => git(
-    [...LISTING_SETTINGS, 'diff', ...LISTING_OPTIONS, ...renames, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    [...LISTING_SETTINGS, '--no-literal-pathspecs', 'diff', ...LISTING_OPTIONS, ...renames, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
   ));
   return splitNul(out);
 }
@@ -1803,7 +1807,7 @@ function forkedAtOrBeforePhaseStart(git: Git, p1: string, p2: string, rangeBase:
 function phaseSideFiles(git: Git, tip: string, p2: string, rangeBase: string, mergeSha: string): Set<string> {
   const files = new Set<string>();
   const out = listNames((renames) => git([
-    ...LISTING_SETTINGS, 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
+    ...LISTING_SETTINGS, '--no-literal-pathspecs', 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
     ...(rangeBase === EMPTY_TREE ? [] : [`^${rangeBase}`]), '--', '.', ...SCOPE_EXCLUSION_PATHSPECS,
   ]));
   let own = false;
@@ -2075,7 +2079,7 @@ function lookupSubjectCommits(
   }
   const rangeArgs = options.allBranches === true ? ['--branches'] : [range];
   const out = git(
-    ['log', NO_SHOW_SIGNATURE, ...rangeArgs, logFormat(withBody), '-n', String(max * 2), ...sinceArgs, ...grepArgs, '--', ...pathspecs],
+    ['--no-literal-pathspecs', 'log', NO_SHOW_SIGNATURE, ...rangeArgs, logFormat(withBody), '-n', String(max * 2), ...sinceArgs, ...grepArgs, '--', ...pathspecs],
   );
   // `--grep` matches ANY message line; a plan lookup is subject-anchored, so filter on the subject.
   const parentsOf: ParentMap = new Map();
