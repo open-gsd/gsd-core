@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, tryWithinRootLexical, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -1375,7 +1375,7 @@ const otherCheckoutGits = new WeakSet<Git>();
  * checkout in which the shell works, when that is another checkout of the repository. A shell in a sub-repo, or in a
  * repository that is not of the project, reads the project folder. A checkout that does not answer is a reason.
  */
-function historyFolder(ctx: ProjectContext): { dir: string } | { reason: string } {
+function historyFolder(ctx: ProjectContext): { dir: string; top?: string } | { reason: string } {
   const checkout = workingCheckout(ctx);
   if (checkout.kind === 'unanswered') return { reason: `checkout-unanswered:${checkout.silent.reason}` };
   const own = { dir: ctx.projectRoot };
@@ -1391,7 +1391,8 @@ function historyFolder(ctx: ProjectContext): { dir: string } | { reason: string 
   // checkout of the shell.
   const proven = stat.kind === 'found' && stat.value.isDirectory()
     && isOwnTop(ctx.gitCommonDir, shellTop, dir) && isTopOf(shellTop, dir);
-  return proven ? { dir } : { reason: 'project-folder-not-in-checkout' };
+  // `top` is set for another checkout only.
+  return proven ? { dir, top: checkout.dir } : { reason: 'project-folder-not-in-checkout' };
 }
 
 /** Whether git reports `top` as the top level of `folder`. */
@@ -1406,8 +1407,14 @@ function isTopOf(top: string, folder: string): boolean {
 }
 
 /**
- * #7888: where a file that a SUMMARY lists is read: in the folder of the history (`historyFolder`), a file of the
- * sub-repo of a linked worktree in that worktree. `root` is the folder that the file must be in.
+ * #7888: where a file that a SUMMARY lists is read (`candidate`), and the folder that it must be in (`root`). The place
+ * follows from the words of the path; the containment check of the caller resolves the links. A relative path starts at
+ * the project folder. In a linked worktree, "the folder that the worktree stands for" is the project folder, or the
+ * folder of its sub-repo.
+ *   1. In the worktree of the shell: there.
+ *   2. Else in the planning folder of the project: in the project folder.
+ *   3. Else in the folder that the worktree stands for: the same place of the worktree.
+ *   4. Else, and with no such worktree: in the project folder.
  */
 export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => { candidate: string; root: string } } | { reason: string } {
   requireProjectContext(ctx, 'historyFilePlaces');
@@ -1419,18 +1426,38 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
     throw error;
   }
   if ('reason' in at) return at;
-  const { dir } = at;
-  const worktree = subRepoWorktree(ctx);
+  const project = ctx.projectRoot;
+  const realProject = realDir(project);
+  // A folder is named as the context has it, or by its real path.
+  const spellings = (folder: string): string[] => [folder, realDir(folder)];
+  const planning = [path.join(project, '.planning'), path.join(realProject, '.planning')];
+  /** The path of `file` below the first spelling that holds it, by its words, or null. */
+  const below = (file: string, folders: string[]): string | null => {
+    for (const folder of folders) {
+      const inside = tryWithinRootLexical(file, folder);
+      if (inside !== null) return path.relative(folder, inside);
+    }
+    return null;
+  };
+  // The worktree of the shell (`top`), what it stands for, and the folder of `top` that takes that place.
+  let tree: { top: string; stands: string[]; place: string } | null = null;
+  const worktree = at.top === undefined ? subRepoWorktree(ctx) : null;
+  if (at.top !== undefined) tree = { top: at.top, stands: [project, realProject], place: at.dir };
+  else if (worktree !== null) {
+    const given = path.join(project, path.relative(realProject, worktree.subRepo));
+    tree = { top: worktree.dir, stands: [given, worktree.subRepo], place: worktree.dir };
+  }
   return {
     of: (file) => {
-      if (path.isAbsolute(file)) return { candidate: file, root: dir };
-      if (worktree !== null) {
-        const inSubRepo = tryWithinRoot(path.resolve(realDir(ctx.projectRoot), file), worktree.subRepo, PathAcceptance.AbsoluteInsideRoot);
-        if (inSubRepo !== null) {
-          return { candidate: path.join(worktree.dir, path.relative(worktree.subRepo, inSubRepo)), root: worktree.dir };
+      const full = path.resolve(project, file);
+      if (tree !== null) {
+        if (below(full, spellings(tree.top)) !== null) return { candidate: full, root: tree.top };
+        if (below(full, planning) === null) {
+          const rest = below(full, tree.stands);
+          if (rest !== null) return { candidate: path.join(tree.place, rest), root: tree.top };
         }
       }
-      return { candidate: path.join(dir, file), root: dir };
+      return { candidate: full, root: project };
     },
   };
 }
@@ -1723,7 +1750,7 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * anchor is the empty tree — `<empty>..<ref>` then includes the root commit's own files.
  */
 function phaseRangeBase(git: Git, phaseDir: string, ref: string): string | null {
-  // #7888: the main checkout can be on a branch without a commit; then no commit there dates the folder.
+  // #7888: where the checkout of the folder has no commit at `ref`, unborn or broken, no commit there dates the folder.
   const here = (args: string[]): string => git(args, phaseDir);
   if (otherCheckoutGits.has(git) && gitOrNo(here, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) === null) return null;
   const first = listNames((renames) => git(

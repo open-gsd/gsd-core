@@ -22,7 +22,10 @@ import type { Decision } from './decisions.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { collectSections, extractXmlTagBodies } from './markdown-sectionizer.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
-import { readDirEvidence, readTextEvidence, statEvidence, evidenceFound } from './gate-evidence.cjs';
+import { readDirEvidence, readTextEvidence, statEvidence, evidenceFound, evidenceFromError } from './gate-evidence.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import capabilityLedgerMod = require('./capability-ledger.cjs');
+const { readSmallRegularFile } = capabilityLedgerMod;
 import type { Evidence, Observed } from './gate-evidence.cjs';
 import { historyFilePlaces, resolveEvaluationScope } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -301,16 +304,22 @@ export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[
       // symlinks, so containment must be decided on the resolved target, not a lexical
       // prefix. Read the value the predicate RETURNED; do not re-derive the path.
       places ??= historyFilePlaces(ctx);
-      if ('reason' in places) return { kind: 'unreadable', reason: places.reason };
+      // As with unread commits (#7317): the other evidence counts, and the gate notes what it did not see.
+      if ('reason' in places) return evidenceFound('');
       const { candidate, root } = places.of(file);
       const contained = tryWithinRoot(candidate, root, PathAcceptance.AbsoluteInsideRoot);
       if (contained === null) continue;
       // An absent listed file contributes nothing readable (`''`); one that exists but cannot be
       // read is `unreadable` — the decision it may cite was never seen (#5170).
-      const read = readTextEvidence(contained);
-      if (read.kind === 'unreadable') return read;
-      const content = read.kind === 'found' ? read.value : '';
-      out.push(content.length > MODIFIED_FILES_MAX_BYTES ? content.slice(0, MODIFIED_FILES_MAX_BYTES) : content);
+      // A pipe or a device is refused without a wait, and a large file is read up to the limit.
+      let content = '';
+      try {
+        content = readSmallRegularFile(contained, MODIFIED_FILES_MAX_BYTES, { cut: true }) ?? '';
+      } catch (error) {
+        const failed = evidenceFromError<string>(error, contained);
+        if (failed.kind === 'unreadable') return failed;
+      }
+      out.push(content);
       total++;
     }
   }
