@@ -2046,7 +2046,9 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     fs.writeFileSync(file, '- one\n- two\n');
     const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
     const link = path.join(project.root, 'link');
-    fs.symlinkSync(other.root, link, 'junction');
+    // The link leads below the top of the other repository, so the way up from the link still finds this project.
+    fs.mkdirSync(path.join(other.root, 'src'));
+    fs.symlinkSync(path.join(other.root, 'src'), link, 'junction');
     const refusal = () => cli(project, ['quick-batch', 'update', '--batch', id, '--record-head', '--cwd', link]).output;
     assert.match(refusal(), /not in planning\.sub_repos \(go to the project folder\), so/);
     fs.appendFileSync(path.join(project.root, '.git', 'config'), '[bad\n');
