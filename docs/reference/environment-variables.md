@@ -86,6 +86,7 @@ See [Installer flags](installer-flags.md) for the flags.
 | Variable | Read by | Effect |
 |----------|---------|--------|
 | `GSD_MCP_PLANNING_STORE` | `gsd-mcp-server` | Full path of the planning store outside the project that `.planning` links to. The two state tools apply it to `<cwd>/.planning`. `gsd_invoke_command` applies it to the `.planning` of the project folder that the call names with `--project-dir`, or else of the one that it finds. The tool does not run the commands that need `gsd_exec`, such as `run-with-timeout`. Without the variable, the MCP tools refuse such a link. Set it in the server configuration. See [How to connect a host to the GSD companion MCP server](../how-to/connect-gsd-mcp-server.md#a-planning-store-outside-the-project). |
+| `GSD_MCP_CALL` | `gsd-tools` | `gsd-mcp-server` sets it for each command that it starts. Such a command does not write a `config.json` larger than 1 MiB. It takes no `--run`, because the server refuses that flag. Do not set it. |
 
 ## Hook safety switches
 

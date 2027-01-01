@@ -545,6 +545,7 @@
       "markdown-sectionizer.cjs",
       "markdown-table.cjs",
       "mcp-catalog.cjs",
+      "mcp-command-policy.cjs",
       "mcp-server.cjs",
       "milestone-lock.cjs",
       "milestone-next-step.cjs",

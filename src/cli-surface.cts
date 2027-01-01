@@ -20,6 +20,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import projection = require('./command-arg-projection.cjs');
+import { NON_FAMILY_COMMAND_ALIASES } from './command-aliases.cjs';
 
 type NamedArgSpec = projection.NamedArgSpec;
 
@@ -63,6 +64,13 @@ export interface VerbSpec extends NamedArgSpec {
   handlerPaths?: readonly string[];
   /** Path inputs that the verb only reads or records, in the same notation. */
   readPaths?: readonly string[];
+  /** The MCP command tool starts this verb only when this is `true` (#7948). */
+  mcp?: boolean;
+  /**
+   * For the MCP command tool: the values that are text and not a path, as flag names, and `<1>`, `<2>`, `<1+>` or
+   * `<2+>` for the words after the verb tokens. Each other value must resolve inside the project.
+   */
+  mcpText?: readonly string[];
 }
 
 export interface GlobalFlags {
@@ -1677,6 +1685,143 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
 declare(WORKSTREAM_DEPENDENT.map((verb) => [verb, { workstreamScoped: true }] as const));
 declare(WORKSTREAM_INDEPENDENT.map((verb) => [verb, { workstreamScoped: false }] as const));
 
+// The verbs that the MCP command tool starts (#7948): they read or change the planning files of the project.
+// A new verb goes in one of these two lists; a verb in neither one does not start from MCP.
+export const MCP_COMMANDS: readonly string[] = deepFreeze([
+  'agent-skills', 'agent.classify-failure', 'assumption-delta.scan', 'audit-open', 'audit-open.acknowledge',
+  'audit-uat', 'check-commit', 'check.api-coverage-verify-pre', 'check.auto-mode', 'check.decision-coverage-plan',
+  'check.decision-coverage-verify', 'check.decision-format', 'check.evaluation-scope',
+  'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.tdd-red-evidence',
+  'check.tdd-review-checkpoint', 'check.ui-plan-gate', 'check.ui-safety-gate', 'check.verify-codebase-drift',
+  'check.verify-command-paths', 'check.verify-context-drift',
+  'check.verify-failure-directions', 'check.verify-schema-drift', 'commit', 'config-ensure-section', 'config-get',
+  'config-new-project', 'config-path', 'config-set', 'config-set-model-profile', 'context-predicates',
+  'current-timestamp', 'docs-init', 'drift-guard.authority', 'drift-guard.phase-status', 'drift-guard.severity',
+  'estimate-calibrate', 'estimate-calibration', 'estimate-check', 'eval.score', 'find-phase', 'from-gsd2',
+  'frontmatter.get', 'frontmatter.merge', 'frontmatter.set', 'frontmatter.validate', 'gap-analysis',
+  'generate-slug', 'history-digest', 'ingest-docs.cycle-check', 'init.autonomous', 'init.code-review',
+  'init.complete-milestone', 'init.debug', 'init.discuss-phase-assumptions', 'init.docs-update',
+  'init.execute-phase', 'init.ingest-docs', 'init.manager', 'init.map-codebase', 'init.milestone-op',
+  'init.new-milestone', 'init.new-project', 'init.onboard', 'init.phase-op', 'init.plan-phase', 'init.progress',
+  'init.quick', 'init.quick-batch', 'init.resume', 'init.review', 'init.todos', 'init.transition',
+  'init.verify-work', 'intel.api-surface', 'intel.diff', 'intel.extract-exports', 'intel.patch-meta', 'intel.query',
+  'intel.snapshot', 'intel.status', 'intel.update', 'intel.validate', 'list-seeds', 'list-todos',
+  'loop.render-hooks', 'migrate-config', 'milestone.archive-quick', 'milestone.complete', 'milestone.next-step',
+  'milestone.release-tags', 'phase-plan-index', 'phase.add', 'phase.add-batch', 'phase.complete', 'phase.insert',
+  'phase.list-plans', 'phase.mvp-mode', 'phase.next-decimal', 'phase.remove', 'phase.tdd-applicable',
+  'phase.uat-passed', 'phases.clear', 'phases.list', 'planning.inspect', 'progress.bar', 'project-context',
+  'project-instruction-file', 'prompt-budget', 'quick-batch.complete', 'quick-batch.create',
+  'quick-batch.effective-concurrency', 'quick-batch.filter-executed', 'quick-batch.merge-eligible',
+  'quick-batch.merge-routing', 'quick-batch.parse-args', 'quick-batch.resume', 'quick-batch.spawn-plan',
+  'quick-batch.update', 'quick-batch.verification-routing', 'quick-tasks-append', 'quick-tasks-migrate',
+  'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status', 'requirements.mark-complete',
+  'requirements.ready-ids', 'requirements.revert-phase', 'research-plan', 'resolve-agent', 'resolve-dispatch-type',
+  'resolve-execution', 'resolve-granularity', 'resolve-model', 'resolve-package-manager', 'review-scope.append',
+  'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'review.check-ids', 'review.id-seed',
+  'review.open-findings', 'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase',
+  'roadmap.milestone-scope', 'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate',
+  'runtime-identity', 'scaffold', 'select-revert-commits', 'smart-entry', 'stamp-codebase-map', 'state-snapshot',
+  'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution', 'state.advance-plan',
+  'state.begin-phase', 'state.complete-phase', 'state.get', 'state.json', 'state.load', 'state.milestone-switch',
+  'state.patch', 'state.planned-phase', 'state.prune', 'state.rebuild', 'state.record-metric',
+  'state.record-session', 'state.resolve-blocker', 'state.session-resume', 'state.sessions', 'state.signal-resume',
+  'state.signal-waiting', 'state.sync', 'state.update', 'state.update-progress', 'state.validate', 'stats.json',
+  'summary-extract', 'task.is-behavior-adding', 'teams-status', 'template.fill', 'template.select', 'todo.complete',
+  'todo.match-phase', 'uat.classify-coverage', 'uat.complete-session', 'uat.render-checkpoint',
+  'user-story.validate', 'validate.agents', 'validate.consistency', 'validate.context', 'validate.health',
+  'verification.all-summarized', 'verification.append-audit', 'verification.fingerprint',
+  'verification.resolve-file', 'verification.status', 'verify-path-exists', 'verify-summary', 'verify.artifacts',
+  'verify.codebase-drift', 'verify.commits', 'verify.context-drift', 'verify.key-links',
+  'verify.phase-completeness', 'verify.plan-structure', 'verify.references', 'verify.schema-drift',
+  'windows.append', 'windows.fixed', 'windows.status', 'windows.waive', 'workstream.complete', 'workstream.create',
+  'workstream.get', 'workstream.list', 'workstream.progress', 'workstream.set', 'workstream.status',
+] as string[]);
+
+/**
+ * The other verbs: they start a program, install a capability, work on worktrees, or write the files of the user
+ * with values of the caller (profile, knowledge and defaults files). `config-new-project`, `config-ensure-section`
+ * and `config-set-model-profile` are not here: each one can rename the old key `depth` in the defaults file of the
+ * user (`src/config.cts`), and that migration takes no value from the caller. The `run` verbs serve the shell blocks
+ * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
+ * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
+ * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
+ * tell a workflow how to start agents, which an MCP client does not do through GSD.
+ */
+export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
+  'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
+  'capability.remove', 'capability.set', 'capability.state', 'capability.trust', 'capability.trust.list',
+  'capability.trust.revoke', 'capability.update', 'check.predicate', 'check.prohibition-enforcement',
+  'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
+  'claude-orchestration.resolve-wave-dispatch', 'commit-docs-guard.disable', 'commit-docs-guard.enable',
+  'commit-to-subrepo', 'config-save-defaults', 'detect-custom-files', 'dispatch-capacity', 'dispatch-isolation',
+  'dispatch-should-flatten', 'effort.sync', 'extract-messages', 'generate-claude-md', 'generate-claude-profile',
+  'generate-dev-preferences', 'git.base-branch', 'graphify.build', 'graphify.diff', 'graphify.query',
+  'graphify.status', 'init.list-workspaces', 'init.new-workspace', 'init.remove-workspace', 'init.update',
+  'inspect-dispatch-isolation', 'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read',
+  'learnings.copy', 'learnings.delete', 'learnings.list', 'learnings.prune', 'learnings.query',
+  'normalize-test-command', 'package-legitimacy.check', 'pr-subrepo', 'profile-questionnaire', 'profile-sample',
+  'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
+  'research-store.put',
+  'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
+  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
+  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest',
+  'skills-root', 'task.resolve-content', 'update-context', 'websearch',
+  'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
+  'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
+  'worktree.worker-status', 'write-profile',
+] as string[]);
+
+// The values of an MCP command that a handler only stores, prints, compares or makes a slug of: never a path it opens
+// or joins as written.
+const MCP_TEXT: Record<string, string[]> = {
+  'agent.classify-failure': ['<1+>'],
+  'assumption-delta.scan': ['terms'],
+  'audit-open.acknowledge': ['text'],
+  commit: ['<1+>'],
+  'context-predicates': ['contains'],
+  'frontmatter.merge': ['data'],
+  'frontmatter.set': ['value'],
+  'generate-slug': ['<1>'],
+  'init.quick': ['<1+>'],
+  'intel.query': ['<1>'],
+  'milestone.complete': ['name'],
+  'phase.add': ['<1+>'],
+  'phase.add-batch': ['<1+>', 'descriptions'],
+  'phase.insert': ['<2+>'],
+  'quick-batch.complete': ['description', 'directory'],
+  'quick-batch.merge-routing': ['detail'],
+  'quick-batch.parse-args': ['text', '<1+>'],
+  'quick-tasks-append': ['task', 'directory', 'status', '<1>'],
+  'refactor.decline': ['reason'],
+  scaffold: ['name'],
+  'state.add-blocker': ['text'],
+  'state.add-decision': ['summary', 'rationale'],
+  'state.add-roadmap-evolution': ['note', 'action'],
+  'state.begin-phase': ['name'],
+  'state.milestone-switch': ['name'],
+  'state.patch': ['<1+>'],
+  'state.planned-phase': ['name'],
+  'state.record-metric': ['duration'],
+  'state.record-session': ['stopped-at', 'role'],
+  'state.resolve-blocker': ['text'],
+  'state.session-resume': ['action', 'role'],
+  'state.sessions': ['role'],
+  'state.signal-waiting': ['question', 'options'],
+  'state.update': ['<2>'],
+  'task.is-behavior-adding': ['task-content'],
+  'template.fill': ['fields', 'name'],
+  'uat.complete-session': ['message'],
+  'user-story.validate': ['story'],
+  'verification.append-audit': ['heading', 'rows'],
+  'windows.append': ['description'],
+  'windows.waive': ['<2>'],
+  'workstream.create': ['migrate-name', '<1>'],
+};
+
+declare(MCP_COMMANDS.map((verb) => [verb, { mcp: true }] as const));
+declare(MCP_REFUSED_COMMANDS.map((verb) => [verb, { mcp: false }] as const));
+declare(Object.entries(MCP_TEXT).map(([verb, mcpText]) => [verb, { mcpText }] as const));
+
 export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
 
 /**
@@ -1708,6 +1853,74 @@ export function withoutIgnoredFlags(args: string[]): string[] {
     inValueSlot = !takesAny && named(token, valueFlags);
   }
   return kept;
+}
+
+/**
+ * `args` with a declared two-word alias of a one-word verb replaced by that verb: `verify summary` is
+ * `verify-summary` (#7948). `main()` and the MCP command policy read a command through this.
+ */
+export function canonicalVerbWords(args: string[]): string[] {
+  const spoken = `${args[0]} ${args[1]}`;
+  const alias = NON_FAMILY_COMMAND_ALIASES.find(
+    (entry) => entry.canonical !== `${args[0]}.${args[1]}` && entry.aliases.includes(spoken),
+  );
+  return alias ? [alias.canonical, ...args.slice(2)] : args;
+}
+
+// How `main()` reads the tokens before dispatch. `main()` and the MCP command policy both read them through these
+// functions (#7948). The MCP server also reads `--cwd` and `--project-dir` by hand, before the policy
+// (`readCallFolder`, `src/mcp-server.cts`): it refuses `--cwd` and checks the planning store of the named folder.
+
+/**
+ * The index of the bare `--` from which the verb owns every token (`passthroughAfter`), or -1. The verb is named by
+ * the words before it, with `query` and the global flags skipped.
+ */
+export function ownedPassthroughAt(args: readonly string[]): number {
+  const dashes = args.indexOf('--');
+  if (dashes === -1) return -1;
+  const words: string[] = [];
+  for (let i = 0; i < dashes && words.length < 3; i++) {
+    if (args[i] === 'query' && words.length === 0) continue;
+    if (args[i].startsWith('-')) {
+      if (GLOBAL_FLAGS.valueFlags.includes(args[i].slice(2))) i++;
+      continue;
+    }
+    words.push(args[i]);
+  }
+  const owns = (key: string) => Object.hasOwn(CLI_SURFACE, key) && CLI_SURFACE[key].passthroughAfter === '--';
+  return (words.length >= 2 && owns(`${words[0]}.${words[1]}`)) || (words.length >= 1 && owns(words[0])) ? dashes : -1;
+}
+
+export interface GlobalValueRead {
+  /** The place of the flag and the number of tokens that it takes. */
+  at: number;
+  count: number;
+  /** `null` when the flag has no value. */
+  value: string | null;
+}
+
+/**
+ * The global value flag `flag` in `args`, or `null` when it is not there. The `=` form is read only for a flag of
+ * `GLOBAL_FLAGS.eqFlags`, and wins over the two-word form; `--default` takes any next token.
+ */
+export function readGlobalValue(args: readonly string[], flag: string): GlobalValueRead | null {
+  const prefix = `--${flag}=`;
+  const eqAt = GLOBAL_FLAGS.eqFlags.includes(flag) ? args.findIndex((arg) => arg.startsWith(prefix)) : -1;
+  if (eqAt !== -1) return { at: eqAt, count: 1, value: args[eqAt].slice(prefix.length).trim() || null };
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #7948: the reader of the global flags, for main() and the MCP command policy, before the verb is known
+  const at = args.indexOf(`--${flag}`);
+  if (at === -1) return null;
+  const next = args[at + 1];
+  if (flag === 'default') return { at, count: 2, value: next ?? '' };
+  return { at, count: 2, value: !next || next.startsWith('--') ? null : next };
+}
+
+/** `args` with a dotted first word as two words: `state.update` is `state update` (#3243). */
+export function splitDottedCommand(args: string[]): string[] {
+  const command = args[0];
+  const dotAt = typeof command === 'string' ? command.indexOf('.') : -1;
+  if (dotAt <= 0 || dotAt === command.length - 1) return args;
+  return [command.slice(0, dotAt), command.slice(dotAt + 1), ...args.slice(1)];
 }
 
 /** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor `CLI_SURFACE`. */
