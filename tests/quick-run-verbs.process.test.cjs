@@ -847,6 +847,19 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     assert.deepEqual(quickDirs(project), []);
   });
 
+  // `core.worktree` makes GSD ask git for the top, and git's answer is read line by line.
+  test('a line break in the path of the repository does not make a good branch name unusable',
+    { skip: process.platform === 'win32' ? 'a Windows folder name cannot hold a line break' : false }, (t) => {
+      const made = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{slug}' } } });
+      const parent = createTempDir('gsd-7888-lines-');
+      t.after(() => cleanup(parent));
+      const root = path.join(parent, 'a\nb');
+      fs.renameSync(made.root, root);
+      gitIn({ ...made, root }, ['config', 'core.worktree', root]);
+      const project = { ...made, root, planning: path.join(root, '.planning') };
+      assert.equal(ok(project, initOfRun(project, 'Fix it')).branch_name, 'quick/fix-it');
+    });
+
   // #7976: the verb checks a recorded name too; a run can hold one from an earlier version.
   for (const branch of ['quick/a$b', 'quick/a`b', 'quick/a\\b', 'quick/a\u0000b']) {
     test(`git.work-branch refuses the recorded name ${JSON.stringify(branch)} with a new run as the way out`, (t) => {
