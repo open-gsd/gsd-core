@@ -132,8 +132,8 @@ describe('each string setting is classified as run or not run', () => {
     statusline.show_state_freshness statusline.state_format tavily_search webrouter_search
     workflow.context_guard_mode workflow.cross_ai_execution workflow.cross_ai_timeout workflow.discuss_mode
     workflow.human_verify_mode workflow.mvp_mode workflow.plan_chunked workflow.plan_review_convergence
-    workflow.post_merge_gate workflow.specless_probe_fallback workflow.test_gate_timeout workflow.use_worktrees
-    workflow.worktree_skip_hooks
+    workflow.post_merge_gate workflow.quick_validate workflow.specless_probe_fallback workflow.test_gate_timeout
+    workflow.use_worktrees workflow.worktree_skip_hooks
     claude_orchestration.min_agent_sdk_version external_job.artifact_dir review.effort.claude
     review.effort.codex review.effort.opencode review.llama_cpp_host review.lm_studio_host review.models.agy
     review.models.claude review.models.codex review.models.cursor review.models.kimi-code review.models.llama_cpp

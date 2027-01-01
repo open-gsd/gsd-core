@@ -224,7 +224,7 @@ export const MCP_TEXT_SETTINGS: readonly string[] = Object.freeze([
   'workflow.node_repair', 'workflow.node_repair_budget', 'workflow.nyquist_validation',
   'workflow.pattern_mapper', 'workflow.plan_bounce', 'workflow.plan_bounce_passes', 'workflow.plan_check',
   'workflow.plan_chunked', 'workflow.plan_drift_precheck', 'workflow.plan_review_convergence',
-  'workflow.post_merge_gate', 'workflow.post_planning_gaps', 'workflow.research',
+  'workflow.post_merge_gate', 'workflow.post_planning_gaps', 'workflow.quick_validate', 'workflow.research',
   'workflow.research_before_questions', 'workflow.schema_drift_gate', 'workflow.schema_push_detection',
   'workflow.security_asvs_level', 'workflow.security_block_on', 'workflow.security_enforcement',
   'workflow.skip_discuss', 'workflow.smart_zone_tokens', 'workflow.specless_probe_fallback',
