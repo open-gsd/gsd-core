@@ -43,7 +43,6 @@ const { planningDir, planningRoot, planningPaths, withConfigFileLock } = plannin
 const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
 const { normalizePhaseName, samePhaseReference, stripConfiguredProjectCodePrefix, isCustomPhaseId, isUnsafeFolderName } = phaseId;
 const { readSmallRegularFile } = capabilityLedger;
-const { parseWorktreeEntries } = worktreeSafety;
 
 type Reason = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason; message: string };
@@ -712,13 +711,10 @@ function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
   const planning = planningDir(ctx, null);
   yield* workstreamFolders(planning);
   if (ctx.gitCommonDir !== null) {
-    const listed = execGit(['worktree', 'list', '--porcelain'], { cwd: ctx.worktreeRoot });
-    if (listed.exitCode === 0) {
-      const relative = path.relative(ctx.worktreeRoot, planning);
-      for (const { path: checkout } of parseWorktreeEntries(listed.stdout)) {
-        const other = path.resolve(checkout, relative);
-        if (other !== planning) yield* workstreamFolders(other);
-      }
+    const relative = path.relative(ctx.worktreeRoot, planning);
+    for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).entries) {
+      const other = path.resolve(checkout, relative);
+      if (other !== planning) yield* workstreamFolders(other);
     }
   }
   yield homeRunsFolder();

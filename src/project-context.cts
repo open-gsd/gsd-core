@@ -974,7 +974,36 @@ export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: O
  */
 function wholeGitPath(run: (args: string[]) => SpawnResultOutput, query: string): string | null {
   const answer = run(['rev-parse', query, '--is-inside-work-tree']);
-  return answer.exitCode === 0 ? /^([\s\S]+?)\r?\n(?:true|false)$/.exec(String(answer.stdout))?.[1] ?? null : null;
+  // A carriage return at the end belongs to the path, except on Windows.
+  const pattern = process.platform === 'win32' ? /^([\s\S]+?)\r?\n(?:true|false)$/ : /^([\s\S]+?)\n(?:true|false)$/;
+  return answer.exitCode === 0 ? pattern.exec(String(answer.stdout))?.[1] ?? null : null;
+}
+
+/**
+ * Whether a folder is proven to be of the repository whose common git folder is `commonDir`: it is that folder (the
+ * main entry of a submodule or of a separate git dir), or its `.git` entry leads there. Read without git. Null for
+ * `commonDir` asks git for it from `cwd`.
+ */
+export function ofRepository(commonDir: string | null, cwd: string, run: (args: string[]) => SpawnResultOutput): (folder: string) => boolean {
+  const asked = commonDir === null ? wholeGitPath(run, '--git-common-dir') : null;
+  const common = commonDir ?? (asked === null ? null : gitAnswerPath(cwd, asked, fs.realpathSync.native));
+  return (folder) => {
+    if (common === null) return false;
+    const led = commonDirAt(folder);
+    return sameRealPath(folder, common) || (led !== null && sameRealPath(led, common));
+  };
+}
+
+/** The common git folder that the `.git` entry of `folder` leads to, or null where there is none to read. */
+function commonDirAt(folder: string): string | null {
+  const dotGit = path.join(folder, '.git');
+  const entry = lstatOrNull(dotGit);
+  if (entry?.isDirectory()) return dotGit;
+  const named = entry?.isFile() ? readGitPointer(dotGit) : null;
+  if (named === null) return null;
+  const gitDir = path.resolve(folder, named);
+  const common = readSmallFile(path.join(gitDir, 'commondir'), GIT_POINTER_MAX_BYTES);
+  return common === null ? gitDir : path.resolve(gitDir, common.replace(/\r?\n$/, ''));
 }
 
 /** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
@@ -1009,7 +1038,8 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
   };
 
   // English: `saysNoRepository` below reads the message.
-  const rev = run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], { LC_ALL: 'C' });
+  // The last query prints `true` after the paths, so that the trim of the seam takes nothing off a path.
+  const rev = run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir', '--is-inside-work-tree'], { LC_ALL: 'C' });
   if (rev.timedOut) return lexicalFacts(start, 'git_timed_out', true, [GIT_TIMED_OUT_WARNING]);
   if (rev.error) return lexicalFacts(start, 'git_unavailable', true, [GIT_UNAVAILABLE_WARNING]);
   if (rev.exitCode !== 0) {
@@ -1021,9 +1051,9 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
   // git prints one path on a line and escapes none, so a line break in a path adds a line. Three lines are three whole
   // paths, and nothing is taken off them, since a folder name can end in a space. With more lines the paths are cut,
   // and each is asked for on its own.
-  let lines = String(rev.stdout || '').replace(/\r?\n$/, '').split(process.platform === 'win32' ? /\r?\n/ : '\n');
-  const cut = lines.length > 3;
-  if (cut) {
+  let lines = String(rev.stdout || '').split(process.platform === 'win32' ? /\r?\n/ : '\n');
+  if (lines[lines.length - 1] === 'true' || lines[lines.length - 1] === 'false') lines.pop();
+  if (lines.length > 3) {
     const whole = ['--show-toplevel', '--git-dir', '--git-common-dir'].map((query) => wholeGitPath(run, query));
     if (whole.includes(null)) return lexicalFacts(start, 'git_error', true, [GIT_ERROR_WARNING]);
     lines = whole as string[];
@@ -1044,18 +1074,15 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
 
-  // `git worktree list` cuts at a line break too (`-z` needs git 2.36), so no main checkout is taken from it.
-  if (cut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'worktree_list_failed', degraded: true, warnings: [GIT_WORKTREE_LIST_WARNING] };
-
-  const listed = run(['worktree', 'list', '--porcelain']);
+  const { result: listed, main } = worktreeSafetyMod.listWorktrees(start, (args) => run(args), { commonDir: gitCommonDir });
   if (listed.timedOut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_timed_out', degraded: true, warnings: [GIT_TIMED_OUT_WARNING] };
   if (listed.error) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_unavailable', degraded: true, warnings: [GIT_UNAVAILABLE_WARNING] };
-  if (listed.exitCode !== 0) {
+  // A null main checkout is one that git names but that is not proven to be of this repository.
+  if (listed.exitCode !== 0 || main === null) {
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'worktree_list_failed', degraded: true, warnings: [GIT_WORKTREE_LIST_WARNING] };
   }
-  const firstNonBare = parseWorktreeEntries(listed.stdout).find((entry) => !entry.bare);
-  if (firstNonBare) {
-    return { worktreeRoot, repoRoot: path.resolve(start, firstNonBare.path), gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
+  if (main) {
+    return { worktreeRoot, repoRoot: path.resolve(start, main.path), gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
   return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'bare_main_worktree', degraded: false, warnings: [] };
 }

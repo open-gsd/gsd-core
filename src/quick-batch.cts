@@ -66,6 +66,8 @@ import stateMod = require('./state.cjs');
 const { readModifyWriteStateMd } = stateMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
+import worktreeSafetyMod = require('./worktree-safety.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { partitionByFileOverlap } = fileOverlapPartitioner;
 // `verifier_status` holds the verifier's own vocabulary; src/verification.cts owns that set (#5118).
@@ -1402,14 +1404,9 @@ function checkoutRefusal(ctx: ProjectContext): { ok: false; reason: string } | n
  * `prunable`, but not when it is locked.
  */
 function checkoutsAt(repo: ReturnType<typeof commitRepositories>['repositories'][number], commit: string): string[] {
-  const listed = repo.git(['worktree', 'list', '--porcelain']);
-  if (listed.exitCode !== 0) return [];
-  return listed.stdout.split(/\r?\n\r?\n/).flatMap((entry) => {
-    const lines = entry.split(/\r?\n/);
-    const folder = lines.find((line) => line.startsWith('worktree '))?.slice('worktree '.length);
-    const gone = lines.some((line) => line === 'prunable' || line.startsWith('prunable '));
-    return folder !== undefined && !gone && fs.existsSync(folder) && lines.includes(`HEAD ${commit}`) ? [path.resolve(folder)] : [];
-  });
+  return worktreeSafetyMod.listWorktrees(repo.dir, (args) => repo.git(args)).entries
+    .filter((entry) => entry.prunable === null && entry.commit === commit && fs.existsSync(entry.path))
+    .map((entry) => path.resolve(entry.path));
 }
 
 /** A folder name in a message: in quotes, so that it reads as one name, and escaped, a quote in the name too. */

@@ -152,6 +152,7 @@ interface WorktreeEntry {
   prunable: string | null;
   /** #6043: the porcelain marks a bare repository entry with a bare `bare` line. */
   bare: boolean;
+  commit: string | null;
 }
 
 function parseWorktreePorcelain(porcelain: string): WorktreeBranchEntry[] {
@@ -163,17 +164,19 @@ function parseWorktreePorcelain(porcelain: string): WorktreeBranchEntry[] {
 
 function parseWorktreeEntries(porcelain: string): WorktreeEntry[] {
   const entries: WorktreeEntry[] = [];
-  const blocks = String(porcelain || '').split('\n\n').filter(Boolean);
+  const text = String(porcelain || '');
+  // `-z` ends each line with NUL; without the option, a line end does.
+  const end = text.includes('\0') ? '\0' : '\n';
+  const blocks = text.split(end + end).filter(Boolean);
   for (const block of blocks) {
-    const lines = block.split('\n');
-    const at = lines.findIndex((l) => l.startsWith('worktree '));
-    if (at < 0) continue;
-    // A path with a line break is cut here, and what is left of it is a folder of another owner: the next line is then
-    // not one of git's. Nothing else is taken off a path, since a folder name can end in a space.
-    if (!/^(?:$|HEAD |branch |bare\b|detached\b|locked\b|prunable\b)/.test(lines[at + 1] ?? '')) continue;
-    const text = lines[at].slice('worktree '.length);
-    const worktreePath = process.platform === 'win32' ? text.replace(/\r$/, '') : text;
+    const lines = block.split(end);
+    const line = lines.find((l) => l.startsWith('worktree '));
+    if (!line) continue;
+    // Nothing is taken off a path, since a folder name can end in a space.
+    const named = line.slice('worktree '.length);
+    const worktreePath = end === '\n' && process.platform === 'win32' ? named.replace(/\r$/, '') : named;
     if (!worktreePath) continue;
+    const commit = lines.find((l) => l.startsWith('HEAD '))?.slice('HEAD '.length).trim() ?? null;
     const branchLine = lines.find((l) => l.startsWith('branch refs/heads/'));
     const branch = branchLine ? branchLine.slice('branch refs/heads/'.length).trim() : null;
     // #4415: `prunable` appears either bare or with a reason. Keep the reason
@@ -184,9 +187,36 @@ function parseWorktreeEntries(porcelain: string): WorktreeEntry[] {
       ? (prunableLine.slice('prunable'.length).trim() || 'prunable')
       : null;
     const bare = lines.some((l) => l === 'bare');
-    entries.push({ path: worktreePath, branch, prunable, bare });
+    entries.push({ path: worktreePath, branch, prunable, bare, commit });
   }
   return entries;
+}
+
+/**
+ * The worktrees of the repository of `cwd`: the one reader of `git worktree list`. With `-z` no path can be cut. An
+ * older git gives lines, and a line break cuts a path there, so that only an entry whose folder is gone or is proven to
+ * be of this repository is in `entries`. `head` is git's first entry; `main` is the first one that is not bare,
+ * undefined without one and null when it is not proven.
+ */
+function listWorktrees(
+  cwd: string,
+  execGit: ExecGitFn,
+  { commonDir = null, ...options }: { commonDir?: string | null; env?: Record<string, string> } = {},
+) {
+  const run = (args: string[]) => execGit(args, { cwd, ...options });
+  let result = run(['worktree', 'list', '--porcelain', '-z']);
+  // 129: git does not know the option (before 2.36).
+  const exact = result.exitCode !== 129;
+  if (!exact) result = run(['worktree', 'list', '--porcelain']);
+  const all = result.exitCode === 0 ? parseWorktreeEntries(result.stdout) : [];
+  const first = all.find((entry) => !entry.bare);
+  if (exact || all.length === 0) return { result, exact, entries: all, head: all[0], main: first };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above
+  const { ofRepository } = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  const proven = ofRepository(commonDir, cwd, run);
+  const entries = all.filter((entry) => !fs.existsSync(entry.path) || proven(entry.path));
+  const main = first === undefined ? undefined : entries.includes(first) && fs.existsSync(first.path) ? first : null;
+  return { result, exact, entries, head: all[0], main };
 }
 
 function parseWorktreeListPaths(porcelain: string): string[] {
@@ -198,6 +228,7 @@ interface WorktreeListResult {
   reason: string;
   porcelain: string;
   entries: WorktreeEntry[];
+  head?: WorktreeEntry;
 }
 
 interface WorktreeDeps {
@@ -239,7 +270,7 @@ interface WorktreeDeps {
 function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeListResult {
   const execGit = deps.execGit || execGitDefault;
   // English: `saysNoRepository` below reads the message.
-  const listResult = execGit(['worktree', 'list', '--porcelain'], { cwd: repoRoot, env: { LC_ALL: 'C' } });
+  const { result: listResult, entries, head } = listWorktrees(repoRoot, execGit, { env: { LC_ALL: 'C' } });
   if (listResult.timedOut) {
     // AC2 / AC4: surface timeout as a distinct reason so callers can emit a
     // structured warning rather than silently treating the failure as a generic
@@ -267,7 +298,8 @@ function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeLi
     ok: true,
     reason: 'ok',
     porcelain: listResult.stdout,
-    entries: parseWorktreeEntries(listResult.stdout),
+    entries,
+    head,
   };
 }
 
@@ -381,12 +413,12 @@ function listLinkedWorktreePaths(repoRoot: string, deps: WorktreeDeps = {}): Lin
     };
   }
 
-  const allPaths = listed.entries.map((entry) => entry.path);
-  // git worktree list always includes the current/main worktree first.
+  // git lists the main worktree first. It is dropped as that entry, not by its place in `entries`, which leaves out
+  // what is not proven.
   return {
     ok: true,
     reason: 'ok',
-    paths: allPaths.slice(1),
+    paths: listed.entries.filter((entry) => entry !== listed.head).map((entry) => entry.path),
   };
 }
 
@@ -3150,20 +3182,13 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   }
 
   // 3. Build a canonical-path → listed-path index from git worktree list.
-  const listedResult = execGit(['worktree', 'list', '--porcelain'], { cwd: repoRoot });
   const canonicalToListed = new Map<string, string>();
-  if (gitResultOk(listedResult)) {
-    const normalizedListed = listedResult.stdout.replace(/\r\n/g, '\n');
-    for (const block of normalizedListed.split('\n\n').filter(Boolean)) {
-      const wtLine = block.split('\n').find((l) => l.startsWith('worktree '));
-      if (!wtLine) continue;
-      const listed = wtLine.slice('worktree '.length).trim();
-      try {
-        const canonical = fs.realpathSync.native(listed);
-        canonicalToListed.set(canonical, listed);
-      } catch {
-        // If the path doesn't exist (already removed), skip silently.
-      }
+  for (const { path: listed } of listWorktrees(repoRoot, execGit).entries) {
+    try {
+      const canonical = fs.realpathSync.native(listed);
+      canonicalToListed.set(canonical, listed);
+    } catch {
+      // If the path doesn't exist (already removed), skip silently.
     }
   }
 
@@ -3428,13 +3453,12 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const names = readDirSafe(root);
   if (names === null) return { scan: 'unreadable', sweep: null };
 
-  const listed = execGit(['worktree', 'list', '--porcelain', '-z'], { cwd: topLevel });
+  // A registration protects a folder, so only a list that cannot cut a path counts.
+  const { result: listed, exact, entries } = listWorktrees(topLevel, execGit);
   let registered: Set<string> | null = null;
-  if (gitResultOk(listed)) {
+  if (exact && gitResultOk(listed)) {
     registered = new Set<string>();
-    for (const field of listed.stdout.split('\0')) {
-      if (!field.startsWith('worktree ')) continue;
-      const listedPath = field.slice('worktree '.length);
+    for (const { path: listedPath } of entries) {
       registered.add(canonicalPath(listedPath));
       registered.add(path.resolve(listedPath));
     }
@@ -4474,6 +4498,7 @@ export = {
   DEFAULT_GIT_TIMEOUT_MS,
   parseWorktreeEntries,
   parseWorktreePorcelain,
+  listWorktrees,
   planWorktreePrune,
   executeWorktreePrunePlan,
   listLinkedWorktreePaths,

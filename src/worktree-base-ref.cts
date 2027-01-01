@@ -628,14 +628,14 @@ export function observeHarnessForkFromHead(deps: {
   //    non-zero exit, or a throwing execGit — is an inconclusive observation,
   //    never a crash: the caller falls through to its existing flow (#4588).
   try {
-    const list = execGit(['worktree', 'list', '--porcelain'], { cwd });
+    // Loaded at call time: the hooks load this module, and worktree-safety is large.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: loaded only for this probe
+    const { listWorktrees } = require('./worktree-safety.cjs') as typeof import('./worktree-safety.cjs');
+    const { result: list, entries } = listWorktrees(cwd, execGit);
     if (isExecGitTimeout(list) || list.exitCode !== 0) {
       return { confirmed: false, source: 'none', worktreePath: null, worktreeHead: null };
     }
-    const candidates = String(list.stdout || '')
-      .split('\n\n')
-      .map((block) => block.split('\n').find((l) => l.startsWith('worktree '))?.slice('worktree '.length).trim())
-      .filter((p): p is string => !!p && p.includes('/.claude/worktrees/agent-'));
+    const candidates = entries.map((entry) => entry.path).filter((p) => p.includes('/.claude/worktrees/agent-'));
     for (const wtPath of candidates) {
       const status = execGit(['-C', wtPath, 'status', '--porcelain'], { cwd });
       if (isExecGitTimeout(status) || status.exitCode !== 0) continue;

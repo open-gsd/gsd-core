@@ -94,6 +94,8 @@ const {
   phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
   resolvePhaseDirectoryLookup, lookupPhaseInDir, refuseUnsafePhaseFolder,
 } = phaseLocatorMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: worktree-safety.cjs is an export= CommonJS module
+import worktreeSafetyMod = require('./worktree-safety.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- cli-exit.cjs is an export= CommonJS module (#7976)
 import cliExitMod = require('./cli-exit.cjs');
 const { ExitError } = cliExitMod;
@@ -2092,21 +2094,26 @@ function collectSiblingWorktreePhaseNums(
   bracketContext?: BracketWriteContext,
 ): void {
   const cwd = ctx.projectRoot;
-  let porcelain: string;
-  try {
-    porcelain = execFileSync('git', ['worktree', 'list', '--porcelain'], {
-      cwd,
-      env: scrubGitLocationEnv(process.env),
-      encoding: 'utf-8',
-      // Same subprocess band as the other git call sites (smart-entry, check-command-router):
-      // inside the 5-30s git window, hidden console window on Windows, bounded buffer.
-      timeout: 10_000,
-      windowsHide: true,
-      maxBuffer: 4 * 1024 * 1024,
-    }); // allow-index-refresh: lists worktrees from .git metadata, never opens the index
-  } catch {
-    return; // not a git repo / git unavailable — unchanged behavior
-  }
+  const { result, entries } = worktreeSafetyMod.listWorktrees(cwd, (args) => {
+    try {
+      const stdout = execFileSync('git', args, {
+        cwd,
+        env: scrubGitLocationEnv(process.env),
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // Same subprocess band as the other git call sites (smart-entry, check-command-router):
+        // inside the 5-30s git window, hidden console window on Windows, bounded buffer.
+        timeout: 10_000,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+      }); // allow-index-refresh: lists worktrees from .git metadata, never opens the index
+      return { exitCode: 0, stdout, stderr: '', signal: null, error: null, timedOut: false };
+    } catch (error) {
+      const { status } = error as { status?: number };
+      return { exitCode: status ?? 1, stdout: '', stderr: '', signal: null, error: error as Error, timedOut: false };
+    }
+  });
+  if (result.exitCode !== 0) return; // not a git repo / git unavailable — unchanged behavior
   // #4225: the env workstream, read once with planningDir's own discriminator
   // (`?? null` = deliberately no workstream — never re-derived per sibling).
   // A poisoned value would already have thrown at the local `planningDir(cwd)`
@@ -2114,10 +2121,8 @@ function collectSiblingWorktreePhaseNums(
   // try/catch below still keeps any resolution failure fail-open.
   const ws = process.env['GSD_WORKSTREAM'] ?? null;
   const siblingPlanningDir = (wt: string): string => planningWorkspace.planningDirFrom(wt, ws);
-  for (const line of porcelain.split('\n')) {
-    if (!line.startsWith('worktree ')) continue;
-    const wt = line.slice('worktree '.length).trim();
-    if (!wt || path.resolve(wt) === path.resolve(cwd)) continue;
+  for (const { path: wt } of entries) {
+    if (path.resolve(wt) === path.resolve(cwd)) continue;
     try {
       collectPhaseDirNums(path.join(siblingPlanningDir(wt), 'phases'), used, bracketContext);
     } catch {
