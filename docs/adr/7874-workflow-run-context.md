@@ -101,6 +101,8 @@ The id is unique, so a lookup finds one record or none. The verb looks in this o
 
 Step 2 is necessary. An executor in a linked worktree with a committed `.planning/` resolves to its own copy, and git does not put an ignored record there. This is a named exception to the root rules of ADR-4908. It applies only to files in `runs/`.
 
+In another worktree, a run behind a link, or in a folder that is a repository of its own, is not found from here. The command in that worktree finds it.
+
 ### D5. The files beside the record
 
 | File | Holds | Written by |

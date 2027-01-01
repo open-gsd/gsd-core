@@ -27,7 +27,7 @@ import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: worktree-safety.cjs is an export= CommonJS module
 import worktreeSafety = require('./worktree-safety.cjs');
 import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync, saysNoRepository } from './shell-command-projection.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { plainDescent, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
@@ -722,7 +722,8 @@ function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
     if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)) {
       for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir: ctx.gitCommonDir }).ownOrGone()) {
         const other = path.resolve(checkout, relative);
-        if (other !== planning) yield* workstreamFolders(other);
+        // A folder behind a link, or of a repository inside that worktree, can be that of another project (#7888).
+        if (other !== planning && plainDescent(checkout, other)) yield* workstreamFolders(other);
       }
     }
   }

@@ -1966,8 +1966,9 @@ function runFacts(ctx: ProjectContext, dir: string): Record<string, unknown> {
   const real = (p: string): string => {
     try { return fs.realpathSync.native(p); } catch { return p; }
   };
-  const top = probeGitTopLevel(ctx.projectRoot, execGit, { timeout: 0 });
-  const checkout = top.exitCode === 0 && top.stdout.trim() !== '' ? top.stdout.trim() : ctx.projectRoot;
+  // Read whole: `.gitmodules` of a folder "p" must not stand in for that of "p " (#7888).
+  const top = probeGitTopLevel(ctx.projectRoot, execGit, { timeout: 0, whole: true });
+  const checkout = top.exitCode === 0 && top.stdout !== '' ? top.stdout : ctx.projectRoot;
   const inProject = path.join(real(ctx.projectRoot), path.relative(ctx.projectRoot, dir));
   const rel = path.relative(real(checkout), inProject);
   const modules = execGit(
@@ -1975,7 +1976,7 @@ function runFacts(ctx: ProjectContext, dir: string): Record<string, unknown> {
     { cwd: checkout, timeout: 0 },
   );
   const submodules = modules.exitCode === 0
-    ? modules.stdout.split('\0').map((entry) => entry.slice(entry.indexOf('\n') + 1).trim()).filter(Boolean)
+    ? modules.stdout.split('\0').map((entry) => entry.slice(entry.indexOf('\n') + 1)).filter(Boolean)
     : [];
   // #7888: the list goes into a shell assignment of the executor's commit guard.
   const unusable = submodules.find((entry) => isUnsafeFolderName(entry));

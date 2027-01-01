@@ -788,7 +788,7 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
   const byPlace = holder(own.map((file) => placeOf(path.resolve(cwd, file))), placeOf(cwd));
   if (byPlace !== null) return byPlace;
 
-  const top = probeGitTopLevel(cwd, execGitSeam);
+  const top = probeGitTopLevel(cwd, execGitSeam, { whole: true });
   if (top.exitCode !== 0) return unknown(top.stderr);
   const named: string[] = [];
   /** Adds the names that git gives, each through `nameOf`; the answer when git gives none. */
@@ -800,7 +800,7 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
     }
     for (const record of answer.stdout.split('\0').filter(Boolean)) {
       const name = nameOf(record);
-      if (name !== null) named.push(placeOf(path.resolve(top.stdout.trim(), name)));
+      if (name !== null) named.push(placeOf(path.resolve(top.stdout, name)));
     }
     return null;
   };
@@ -822,7 +822,7 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
       (record) => record);
     if (failure !== null) return failure;
   }
-  return holder(named, placeOf(top.stdout.trim()));
+  return holder(named, placeOf(top.stdout));
 }
 
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */

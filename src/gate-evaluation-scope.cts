@@ -531,7 +531,7 @@ function makeGit(dir: string, runner: GitRunner, leading: readonly string[] = []
 
 /** The top level of the work tree that owns `dir`, asked through the seam's probe (ADR-4908 §6) and judged like every other git answer here. */
 function topLevelOf(dir: string, runner: GitRunner, leading: readonly string[] = []): string {
-  return stdoutOrThrow(probeGitTopLevel(dir, runner, { leading }), ['rev-parse']);
+  return stdoutOrThrow(probeGitTopLevel(dir, runner, { leading, whole: true }), ['rev-parse']);
 }
 
 /**

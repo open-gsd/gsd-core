@@ -3451,21 +3451,17 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const readDirSafe = deps.readDirSafe || defaultReadDirSafe;
 
   const probes = seamProbes();
-  const top = probes.probeGitTopLevel(repoRoot, execGit);
-  const dirs = probes.probeGitDirs(repoRoot, execGit);
+  // Read whole: a folder name can end in white space (#7888).
+  const top = probes.probeGitTopLevel(repoRoot, execGit, { whole: true });
+  const dirs = probes.probeGitDirs(repoRoot, execGit, { whole: true });
   if (!gitResultOk(top) || !gitResultOk(dirs)) return { scan: 'top_unresolved', sweep: null };
-  const [gitDirRaw, commonDirRaw] = dirs.stdout.replace(/\r\n/g, '\n').split('\n');
-  if (!gitDirRaw || !commonDirRaw || !top.stdout.trim()) return { scan: 'top_unresolved', sweep: null };
-  let topLevel = canonicalPath(top.stdout.trim());
-  const gitDir = canonicalPath(path.resolve(repoRoot, gitDirRaw.trim()));
-  const commonDir = canonicalPath(path.resolve(repoRoot, commonDirRaw.trim()));
+  const [gitDirRaw, commonDirRaw] = dirs.stdout.split(process.platform === 'win32' ? /\r?\n/ : '\n');
+  if (!gitDirRaw || !commonDirRaw || !top.stdout) return { scan: 'top_unresolved', sweep: null };
+  const topLevel = canonicalPath(top.stdout);
+  const gitDir = canonicalPath(path.resolve(repoRoot, gitDirRaw));
+  const commonDir = canonicalPath(path.resolve(repoRoot, commonDirRaw));
   if (gitDir !== commonDir) return { scan: 'not_main_checkout', sweep: null };
-  if (commonDir !== path.join(topLevel, '.git')) {
-    // The seam trims what git prints: a top whose name ends in white space is asked for again, whole.
-    const whole = probes.wholeGitPath((args) => execGit(args, { cwd: repoRoot }), '--show-toplevel');
-    if (whole !== null) topLevel = canonicalPath(whole);
-    if (commonDir !== path.join(topLevel, '.git')) return { scan: 'git_mismatch', sweep: null };
-  }
+  if (commonDir !== path.join(topLevel, '.git')) return { scan: 'git_mismatch', sweep: null };
 
   const claudeDir = path.join(topLevel, '.claude');
   const root = path.join(claudeDir, 'worktrees');

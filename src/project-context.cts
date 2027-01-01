@@ -863,15 +863,30 @@ export interface GitProbeOptions {
    * with the top level keeps its single-spawn budget this way.
    */
   readonly queries?: readonly string[];
+  /**
+   * stdout holds the paths as git printed them, less the last line end: a fixed line is asked for after them, so that
+   * the trim of the seam takes nothing off a path (#7888). The call stays one.
+   */
+  readonly whole?: boolean;
 }
 
 function probeOpts(dir: string, opts: GitProbeOptions | undefined): { cwd: string; timeout?: number } {
   return opts?.timeout === undefined ? { cwd: dir } : { cwd: dir, timeout: opts.timeout };
 }
 
+/** The line that `--is-inside-work-tree` adds. A carriage return before it belongs to a path, except on Windows. */
+const LAST_LINE = process.platform === 'win32' ? /\r?\n(?:true|false)(?:\r?\n)?$/ : /\n(?:true|false)\n?$/;
+
+function probe(dir: string, runner: GitProbeRunner, queries: readonly string[], opts: GitProbeOptions | undefined): SpawnResultOutput {
+  const args = [...(opts?.leading ?? []), 'rev-parse', ...queries];
+  if (!opts?.whole) return runner(args, probeOpts(dir, opts));
+  const answer = runner([...args, '--is-inside-work-tree'], probeOpts(dir, opts));
+  return answer.exitCode === 0 ? { ...answer, stdout: String(answer.stdout).replace(LAST_LINE, '') } : answer;
+}
+
 /** `git rev-parse --show-toplevel` in `dir`: the top level of the work tree that owns `dir`. */
 export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
-  return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
+  return probe(dir, runner, [...(opts?.queries ?? []), '--show-toplevel'], opts);
 }
 
 /** The answer of `probeOwnRepository`. */
@@ -981,6 +996,32 @@ export function wholeGitPath(run: (args: string[]) => SpawnResultOutput, ...quer
 }
 
 /**
+ * Whether the way from the work tree `checkout` down to `target`, a folder in it, stays in that work tree: no step of it
+ * is a link (a junction counts as one), and no folder below the top has a `.git` entry. A step that is not there ends the
+ * way; one that cannot be read does not count as plain. For the folders of ANOTHER work tree: what lies behind such a
+ * step can be that of another project (#7888).
+ */
+export function plainDescent(checkout: string, target: string): boolean {
+  /** null: nothing is there. undefined: it cannot be read. */
+  const entry = (at: string): fs.Stats | null | undefined => {
+    try {
+      return fs.lstatSync(at);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? null : undefined;
+    }
+  };
+  let at = checkout;
+  for (const step of path.relative(checkout, target).split(path.sep).filter(Boolean)) {
+    at = path.join(at, step);
+    const found = entry(at);
+    if (found === null) return true;
+    if (found === undefined || found.isSymbolicLink() || entry(path.join(at, '.git')) !== null) return false;
+  }
+  return true;
+}
+
+/**
  * The repository whose common git folder is `commonDir`, read without git; null asks git for that folder from `start`,
  * when it is first needed.
  * `holds`: a folder is proven to be of it, being the common folder (the main entry of a submodule or of a separate git
@@ -1043,7 +1084,7 @@ function commonDirAt(folder: string): string | null {
 
 /** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
 export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
-  return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
+  return probe(dir, runner, ['--git-dir', '--git-common-dir'], opts);
 }
 
 /**

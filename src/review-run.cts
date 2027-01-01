@@ -41,7 +41,7 @@ const { scanPhasePlans } = planScan;
 const { isDirectory } = runContext;
 import { clearLaneEvidence, persistLaneEvidence, readLaneEvidence, defaultTmp, LANE_DIR_PREFIX } from './lane-evidence.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
-import { probeGitDirs, gitAnswerPath, type ProjectContext } from './project-context.cjs';
+import { wholeGitPath, gitAnswerPath, type ProjectContext } from './project-context.cjs';
 
 const { output, captureStdoutMaybeSync, resolveAtFileOutput, error, ERROR_REASON, printableArg } = io;
 
@@ -589,10 +589,8 @@ function workingCheckout(run: RunRef): { dir: string; project: string | null } {
   const { projectRoot, gitCommonDir } = run.ctx;
   const dir = checkoutOf(run);
   if (insideCheckout(run, projectRoot)) return { dir, project: projectRoot };
-  const found = probeGitDirs(projectRoot, (args, opts) => execGit(args, { ...opts, env: { GIT_TERMINAL_PROMPT: '0' } }));
-  // The second line is the common git folder.
-  const common = found.exitCode === 0 ? found.stdout.trim().split('\n')[1]?.trim() : undefined;
-  const other = common !== undefined && gitCommonDir !== null
+  const common = wholeGitPath((args) => execGit(args, { cwd: projectRoot, env: { GIT_TERMINAL_PROMPT: '0' } }), '--git-common-dir');
+  const other = common !== null && gitCommonDir !== null
     && realExisting(gitAnswerPath(projectRoot, common, fs.realpathSync.native)) === realExisting(gitCommonDir);
   return { dir, project: other ? null : projectRoot };
 }
