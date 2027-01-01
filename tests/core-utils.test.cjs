@@ -221,7 +221,7 @@ describe('detectSubRepos', () => {
   });
 
   // #4458: a linked git worktree's .git is a FILE (a `gitdir: <path>` pointer),
-  // not a directory. detectSubRepos uses fs.existsSync (type-agnostic), so this
+  // not a directory. detectSubRepos takes a `.git` file (`hasGitEntry`), and this
   // was already correct before #4458 — this test proves it explicitly, since
   // the actual #4458 defect was new-project.md's own `find -exec test -d
   // "{}/.git"` predicate never calling this helper at all.
