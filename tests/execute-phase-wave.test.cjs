@@ -2295,9 +2295,8 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
 // commit after `skip`. These run the rule's blocks from ready-wave-gate.md in a real repository with a real hook.
 {
 const { runHook: runDelegationShell, runGit: delegationGit, requireExited: delegationExited } = require('./helpers/process-seam.cjs');
-const { createTempGitProject: delegationProject, cleanup: delegationCleanup } = require('./helpers.cjs');
+const { createTempGitProject: delegationProject, cleanup: delegationCleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const DELEGATION_RULE = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'ready-wave-gate.md');
-const DELEGATION_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 
 /** One of the rule's blocks, by its gsd-handoff name, filled in as the orchestrator does. */
 function delegationBlock(name) {
@@ -2309,6 +2308,9 @@ function delegationBlock(name) {
 }
 
 function delegationFixture(t, { inSubfolder = false } = {}) {
+  // Before any git call: a global ignore file that lists `.env` would hide a file these rows make.
+  t.after(isolateGitConfigEnv());
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
   const top = delegationProject();
   t.after(() => delegationCleanup(top));
   const dir = inSubfolder ? path.join(top, 'app') : top;
@@ -2318,14 +2320,14 @@ function delegationFixture(t, { inSubfolder = false } = {}) {
     fs.writeFileSync(path.join(dir, file), text);
   };
   const git = (...args) => {
-    const r = delegationExited(delegationGit(args, { cwd: dir, env: DELEGATION_ENV }), `git ${args.join(' ')}`);
+    const r = delegationExited(delegationGit(args, { cwd: dir, env }), `git ${args.join(' ')}`);
     assert.equal(r.exitCode, 0, r.stderr);
     return r.stdout;
   };
   for (const [file, text] of [['kept.txt', 'kept\n'], ['gone.txt', 'gone\n'], ['mine.txt', 'mine\n'], ['.planning/NOTE.md', 'note\n']]) write(file, text);
   git('add', '-A');
   git('commit', '-q', '-m', 'seed');
-  const run = (name) => delegationExited(runDelegationShell('-c', [delegationBlock(name)], { interpreter: 'bash', cwd: dir, env: DELEGATION_ENV }), name);
+  const run = (name) => delegationExited(runDelegationShell('-c', [delegationBlock(name)], { interpreter: 'bash', cwd: dir, env }), name);
   const ok = (name) => {
     const r = run(name);
     assert.equal(r.exitCode, 0, `${name}: ${r.stderr}`);
@@ -2346,7 +2348,7 @@ function delegationFixture(t, { inSubfolder = false } = {}) {
     write('self.txt', 'self\n');
     git('add', 'self.txt');
   };
-  return { dir, write, git, run, ok, hook, staged, attempt };
+  return { dir, env, write, git, run, ok, hook, staged, attempt };
 }
 const ATTEMPT_FILES = ['gone.txt', 'kept.txt', 'self.txt', 'src/[id] page.ts', 'src/i'];
 
@@ -2638,7 +2640,7 @@ describe('#5966: a cross-AI delegation\'s commit and its refusal, run under bash
   });
 
   test('a merge that the command left open stops the block', (t) => {
-    const { write, git, run, ok } = delegationFixture(t);
+    const { env, write, git, run, ok } = delegationFixture(t);
     git('checkout', '-q', '-b', 'other');
     write('mine.txt', 'other\n');
     git('commit', '-q', '-am', 'other');
@@ -2646,7 +2648,7 @@ describe('#5966: a cross-AI delegation\'s commit and its refusal, run under bash
     write('mine.txt', 'here\n');
     git('commit', '-q', '-am', 'here');
     ok('delegation-index-before');
-    assert.notEqual(delegationGit(['merge', 'other'], { cwd: path.join(git('rev-parse', '--show-toplevel').trim()), env: DELEGATION_ENV }).exitCode, 0);
+    assert.notEqual(delegationGit(['merge', 'other'], { cwd: path.join(git('rev-parse', '--show-toplevel').trim()), env }).exitCode, 0);
     const before = git('ls-files', '--stage');
     const stopped = run('delegation-unstage');
     assert.equal(stopped.exitCode, 1);
