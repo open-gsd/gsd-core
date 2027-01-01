@@ -64,7 +64,7 @@ that should be delegated to an external AI command and executes them via stdin-b
 delivery. Plans handled here are removed from the execute_waves plan list so the normal
 executor skips them.
 
-**Activation logic:** only a plan that step 1's skips left in its selection can be marked, never one with an
+**Activation logic:** only a plan that step 1's skips left in its selection can be marked. Never mark one with an
 external job or one the user chose to `mark-and-skip` (`gsd-core/workflows/execute-phase/steps/ready-wave-gate.md`, #5966).
 
 1. If `CROSS_AI_DISABLED` is true (`--no-cross-ai` flag): skip this step entirely.
@@ -100,7 +100,7 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    git status --porcelain -uall --ignore-submodules=none -- ':!.planning'
    ```
    If it lists anything before the plan's first attempt, ask as the **Cross-AI delegation** rule of
-   `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md` says (#5966): what the external command changes cannot
+   `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md` says (#5966). What the external command changes cannot
    be told from uncommitted changes that are already there. Then note and record what the rule says.
 
 3. **Run the external command** from the project root, writing the prompt to stdin.
@@ -158,8 +158,8 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    ```
 
 5. **When every selected plan of a wave has been handled here** (none left for the normal executor): run step 5.6
-   (post-merge build & test gate), then step 5.8, of `execute_waves` for that wave before the next cross-AI plan, the
-   wave-boundary refresh or `execute_waves` starts (#5966). No executor runs in such a wave, so nothing else would
+   (post-merge build & test gate), then step 5.8, of `execute_waves` for that wave. Do this before the next cross-AI plan,
+   the wave-boundary refresh or `execute_waves` starts (#5966). No executor runs in such a wave, so nothing else would
    notice a build it broke. A wave with a plan left for the normal executor is gated by its own `execute_waves` pass.
 
 6. **After all cross-AI plans processed:** Remove successfully handled plans from the

@@ -19,16 +19,15 @@ Apply the same "incomplete" filtering rules as earlier:
 - if `--gaps-only`, only consider `gap_closure: true` plans (a plan object with no `gap_closure` key is the same STOP as in `discover_and_group_plans`, never an empty selection)
 
 **If a failure in the wave is unresolved** (a plan failed, no retry completed it, and the user did not choose
-to continue): the run ended at step 9 of `execute_waves`, whatever the index lists: it can count a failed
+to continue): the run ended at step 9 of `execute_waves`, whatever the index lists. The index can count a failed
 plan that wrote a `SUMMARY.md` as complete, so no case below applies.
 - Do NOT run phase verification
 - Do NOT mark the phase complete in ROADMAP/STATE
 - Name each failed plan, in the report and footer of § When the run stops in
   `gsd-core/workflows/execute-phase/steps/wave-refresh.md`. If step 9 did not print them, do it now.
 
-**Otherwise, if step 1 skipped a plan of wave {WAVE_FILTER} for its external job, or because the user chose to
-`mark-and-skip` it** (with `--gaps-only`, only a plan that filter keeps counts): the wave is not finished, so neither
-case below applies. The run ends by the rule in `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md`.
+**Otherwise, if step 1 skipped a plan of wave {WAVE_FILTER} for its external job or for `mark-and-skip`** (with
+`--gaps-only`, only a plan that filter keeps counts): the wave is not finished. Neither case below applies. The run ends by the rule in `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md`.
 - Do NOT run phase verification
 - Do NOT mark the phase complete in ROADMAP/STATE
 - Name each skipped plan with its reason, in the report headed `Execution Stopped` that the rule describes. If the

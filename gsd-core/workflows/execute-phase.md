@@ -452,7 +452,7 @@ Exact bash and per-branch wording: `gsd-core/workflows/execute-phase/detail/elab
 </step>
 
 <step name="execute_waves">
-Execute the earliest selected wave; step 9 picks any next one (#5966). Within a wave: parallel if `PARALLELIZATION=true`, sequential if `false`.
+Execute the earliest selected wave. Step 9 picks any next one (#5966). Within a wave: parallel if `PARALLELIZATION=true`, sequential if `false`.
 
 **Orchestrator cwd-drift guard (FIRST ACTION at execute_waves entry — #48):**
 
@@ -1130,7 +1130,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    **Step 7.2 — `class == "classify-handoff-bug"`:**
    If error contains `classifyHandoffIfNeeded is not defined`, treat as Claude runtime bug. Run the same step-5 spot-checks; PASS => treat as success, FAIL => fall through.
    **Step 7.3 — `class == "unknown-failure"`:**
-   Report failed plan and ask Continue/Stop (no Continue if the whole wave failed); continuing never dispatches its dependents in this run (#4628).
+   Report failed plan and ask Continue/Stop (no Continue if the whole wave failed). Continuing never dispatches its dependents in this run (#4628).
 
 @~/.claude/gsd-core/references/execute-phase-quota-recovery.md
 
