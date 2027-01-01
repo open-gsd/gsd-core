@@ -2134,10 +2134,12 @@ function collectSiblingWorktreePhaseNums(
       /* worktree has no .planning (or no copy of this scope) — normal, contributes nothing */
     }
     try {
-      const roadmap = path.join(siblingPlanningDir(wt), 'ROADMAP.md');
-      // Another worktree's file is not waited for: a FIFO or a device is not read (#7888).
-      if (!fs.statSync(roadmap).isFile()) continue;
-      const content = fs.readFileSync(roadmap, 'utf-8');
+      // Another worktree's files are not waited for (#7888): each one read below, ROADMAP.md and with bracket names
+      // STATE.md, must be a regular file where it is there. `config.json` is read with a bound of its own.
+      const scope = siblingPlanningDir(wt);
+      const read = bracketContext ? ['ROADMAP.md', 'STATE.md'] : ['ROADMAP.md'];
+      if (read.some((name) => fs.statSync(path.join(scope, name), { throwIfNoEntry: false })?.isFile() === false)) continue;
+      const content = fs.readFileSync(path.join(scope, 'ROADMAP.md'), 'utf-8');
       if (bracketContext) {
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no

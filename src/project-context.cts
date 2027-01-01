@@ -998,8 +998,9 @@ export function wholeGitPath(run: (args: string[]) => SpawnResultOutput, ...quer
 /**
  * Whether the way from the work tree `checkout` down to `target`, a folder in it, stays with that work tree and the
  * repository `commonDir`. A link (a junction counts as one) must lead to a place in the work tree, whose way is asked in
- * the same way. A folder below the top with a `.git` entry must be a submodule of that repository: its git folder lies
- * below `modules`, of the common folder or of one of its worktrees. A step that is not there ends the way; a loop of
+ * the same way. A folder below the top with a `.git` entry must be of that repository: one of its work trees, whose
+ * common folder it is, or a submodule, whose git folder lies below `modules` of the common folder or of one of its
+ * worktrees. A step that is not there ends the way; a loop of
  * links, or a step that cannot be read, does not stay. For the folders of ANOTHER work tree: what lies behind another
  * step can be that of another project (#7888).
  */
@@ -1029,10 +1030,14 @@ export function staysInCheckout(checkout: string, target: string, commonDir: str
     const steps = relative.split(path.sep).filter(Boolean);
     return path.isAbsolute(relative) || steps[0] === '..' ? null : steps;
   };
-  const ownSubmodule = (folder: string): boolean => {
+  /** Whether the `.git` entry of `folder` is of this repository: one of its work trees, or a submodule of it. */
+  const ofThisRepository = (folder: string): boolean => {
+    const led = commonDirAt(folder);
+    const shared = led === null ? null : real(led);
+    if (shared !== null && below(common, shared)?.length === 0) return true;
     const gitDir = gitDirAt(folder);
-    const led = gitDir === null ? null : real(gitDir);
-    const steps = led === null ? null : below(common, led);
+    const own = gitDir === null ? null : real(gitDir);
+    const steps = own === null ? null : below(common, own);
     if (steps === null) return false;
     return (steps[0] === 'modules' && steps.length > 1)
       || (steps[0] === 'worktrees' && steps[2] === 'modules' && steps.length > 3);
@@ -1053,7 +1058,7 @@ export function staysInCheckout(checkout: string, target: string, commonDir: str
         continue;
       }
       const dotGit = entry(path.join(at, '.git'));
-      if (dotGit === undefined || (dotGit !== null && !ownSubmodule(at))) return false;
+      if (dotGit === undefined || (dotGit !== null && !ofThisRepository(at))) return false;
     }
     return true;
   };

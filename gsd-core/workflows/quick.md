@@ -442,7 +442,7 @@ printf '%s\n' \"\$SUBMODULE_PATHS\" | while IFS= read -r sm; do
   sm=\"\${sm#./}\"
   sm=\"\${sm%/}\"
   [ -z \"\$sm\" ] && continue
-  hit=\$(git diff --cached --name-only --no-relative --ignore-submodules=none -- \":(top,literal)\$sm\") || { echo \"ABORT: git could not list the staged files.\" >&2; exit 1; }
+  hit=\$(git --no-literal-pathspecs -c diff.relative=false diff --cached --name-only --ignore-submodules=none -- \":(top,literal)\$sm\") || { echo \"ABORT: git could not list the staged files.\" >&2; exit 1; }
   [ -z \"\$hit\" ] || { echo \"ABORT: staged path \$hit falls inside submodule \$sm — worktree-isolated commits cannot safely span submodule boundaries. Re-run with workflow.use_worktrees=false.\" >&2; exit 1; }
 done || exit 1
 \`\`\`

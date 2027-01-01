@@ -819,7 +819,8 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
     if (failure !== null) return failure;
   }
   if (takes.index) {
-    const failure = ask(['diff', '--cached', '--name-only', '--no-renames', '--no-relative', '-z', '--ignore-submodules=dirty'],
+    // `diff.relative=false`, not `--no-relative`: git before 2.28 rejects the option and ignores the setting.
+    const failure = ask(['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '--no-renames', '-z', '--ignore-submodules=dirty'],
       (record) => record);
     if (failure !== null) return failure;
   }
