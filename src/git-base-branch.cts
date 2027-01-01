@@ -721,8 +721,10 @@ const isAtOrBelow = (outer: string, file: string) => tryWithinRootLexical(file, 
  * and each is excluded as the index names it. A commit that takes a path of the folder is refused before
  * (`heldSilentFolder`).
  */
-export function silentEntryExclusions(cwd: string, silent: readonly SilentFolder[]): string[] {
+export function silentEntryExclusions(ctx: ProjectContext, silent: readonly SilentFolder[]): string[] {
+  requireProjectContext(ctx, 'silentEntryExclusions');
   if (silent.length === 0) return [];
+  const cwd = ctx.worktreeRoot;
   const checkout = placeOf(cwd);
   const folders = silent.map((repo) => placeOf(repo.realPath))
     .filter((folder) => folder !== checkout && isAtOrBelow(checkout, folder));
@@ -746,8 +748,10 @@ export function silentEntryExclusions(cwd: string, silent: readonly SilentFolder
  * the answer says so. git runs only where `silent` is not empty, and starts no program of a folder's own settings
  * (`--ignore-submodules=dirty`).
  */
-export function heldSilentFolder(cwd: string, silent: readonly SilentFolder[], takes: CommitTakes): { message: string } | null {
+export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFolder[], takes: CommitTakes): { message: string } | null {
+  requireProjectContext(ctx, 'heldSilentFolder');
   if (silent.length === 0) return null;
+  const cwd = ctx.worktreeRoot;
   const unknown = (cause: string) => ({
     message: `git could not say which files this commit takes (${printableArg(cause.trim())}), so nothing is committed`,
   });
@@ -805,9 +809,9 @@ export function commitAllChanges(
   requireProjectContext(ctx, 'commitAllChanges');
   const cwd = ctx.worktreeRoot;
   // Before `git add`, so that a refusal leaves the index as it was.
-  const held = heldSilentFolder(cwd, options.silent ?? [], { entries: 'all', index: false });
+  const held = heldSilentFolder(ctx, options.silent ?? [], { entries: 'all', index: false });
   if (held !== null) return failed('unknown', held.message);
-  const excluded = silentEntryExclusions(cwd, options.silent ?? []);
+  const excluded = silentEntryExclusions(ctx, options.silent ?? []);
   const added = stepGit(cwd, ['add', '-A', ...(excluded.length > 0 ? ['--', '.', ...excluded] : [])]);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
   if (!options.commitDocs) {
@@ -922,7 +926,7 @@ export function commitPlanFiles(
     .map((file) => ({ file, tracked: isTracked(file) }))
     .filter(({ file, tracked }) => !cannotBeAdded(ctx, cwd, file, tracked));
   const own = wanted.map(({ file }) => file);
-  const held = heldSilentFolder(cwd, options.silent ?? [], { entries: own.map(literalPathspec), index: false, own });
+  const held = heldSilentFolder(ctx, options.silent ?? [], { entries: own.map(literalPathspec), index: false, own });
   if (held !== null) return failed('plan_commit_failed', held.message);
   const added = wanted.filter(({ tracked }) => !tracked).map(({ file }) => file);
   const paths = wanted.map(({ file }) => literalPathspec(file));

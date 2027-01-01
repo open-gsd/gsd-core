@@ -2193,13 +2193,13 @@ function refuseSilentFiles(
   const index = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
   /* eslint-disable @typescript-eslint/no-require-imports -- #7888: loaded only where a listed repository is silent */
   const { heldSilentFolder, silentEntryExclusions } = require('./git-base-branch.cjs') as {
-    heldSilentFolder: (cwd: string, folders: typeof silent, takes: { entries: string[]; index: boolean; own: string[] }) => { message: string } | null;
-    silentEntryExclusions: (cwd: string, folders: typeof silent) => string[];
+    heldSilentFolder: (ctx: ProjectContext, folders: typeof silent, takes: { entries: string[]; index: boolean; own: string[] }) => { message: string } | null;
+    silentEntryExclusions: (ctx: ProjectContext, folders: typeof silent) => string[];
   };
   /* eslint-enable @typescript-eslint/no-require-imports */
-  const held = heldSilentFolder(cwd, silent, { entries, index, own });
+  const held = heldSilentFolder(ctx, silent, { entries, index, own });
   if (held !== null) error(held.message, ERROR_REASON.USAGE, { committed: false, hash: null });
-  return silentEntryExclusions(cwd, silent);
+  return silentEntryExclusions(ctx, silent);
 }
 
 function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
