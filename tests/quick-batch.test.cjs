@@ -1999,7 +1999,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       for (const args of verbs) {
         const refused = cli(project, args, { cwd });
         assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
-        assert.match(refused.output, /git did not answer in/, args.join(' '));
+        assert.match(refused.output, /git reports another top level for [^,]* \(see core\.worktree\)/, args.join(' '));
       }
     }
     assert.equal(head(), before);
@@ -2010,6 +2010,47 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
       assert.match(refused.output, /planning\.sub_repos cannot be read/, args.join(' '));
     }
+  });
+
+  test('a project in a subfolder of its repository is proven only when git reports that repository for it', (t) => {
+    const repo = makeProject(t, { git: true, planning: false });
+    const app = { root: path.join(repo.root, 'app'), home: repo.home, planning: path.join(repo.root, 'app', '.planning') };
+    fs.mkdirSync(app.planning, { recursive: true });
+    fs.writeFileSync(path.join(app.planning, 'STATE.md'), '# State\n');
+    fs.writeFileSync(path.join(app.planning, 'ROADMAP.md'), '# Roadmap\n');
+    const file = path.join(app.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(app, ['quick-batch', 'create', '--file', file]).json.batch_id;
+    const record = () => cli(app, ['quick-batch', 'update', '--batch', id, '--record-head']);
+    const healthy = cli(app, ['git', 'commit-changes', 'feat: app']);
+    assert.equal(healthy.exitCode, 0, healthy.output);
+    assert.equal(healthy.json.commit, gitIn(repo, ['rev-parse', 'HEAD']));
+    assert.equal(record().exitCode, 0);
+    const other = makeProject(t, { git: true, planning: false });
+    const before = gitIn(repo, ['rev-parse', 'HEAD'], other.root);
+    gitIn(repo, ['config', 'core.worktree', other.root]);
+    fs.writeFileSync(path.join(other.root, 'mine.txt'), 'mine\n');
+    const verbs = [['git', 'commit-changes', 'feat: x'], ['git', 'work-branch', 'feat/x'], ['git', 'commit-plan', 'm', '--plan', 'p.md']];
+    for (const args of [...verbs, ['quick-batch', 'update', '--batch', id, '--record-head']]) {
+      const refused = cli(app, args);
+      assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
+      assert.match(refused.output, /git reports another top level for [^,]*app/, args.join(' '));
+    }
+    assert.equal(gitIn(repo, ['rev-parse', 'HEAD'], other.root), before);
+  });
+
+  test('with no listed folder, a refusal names the project folder only while it answers', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: [] } } });
+    const other = makeProject(t, { git: true, planning: false });
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
+    const link = path.join(project.root, 'link');
+    fs.symlinkSync(other.root, link, 'junction');
+    const refusal = () => cli(project, ['quick-batch', 'update', '--batch', id, '--record-head', '--cwd', link]).output;
+    assert.match(refusal(), /not in planning\.sub_repos \(go to the project folder\), so/);
+    fs.appendFileSync(path.join(project.root, '.git', 'config'), '[bad\n');
+    assert.match(refusal(), /not in planning\.sub_repos, and git did not answer in [^,(]*, so/);
   });
 
   test('git work-branch starts at the default branch of the repository in which it acts', (t) => {

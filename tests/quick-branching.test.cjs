@@ -156,7 +156,7 @@ describe('quick workflow: branching support', () => {
     // The three queries that resolve the base branch cannot be started; every other git call is real.
     const real = childProcess.spawnSync;
     const unanswered = (args) => args.includes('refs/remotes/origin/HEAD')
-      || args.join(' ') === 'remote show origin' || args.join(' ') === 'branch --list main master';
+      || args.join(' ').endsWith('remote show origin') || args.join(' ') === 'branch --list main master';
     const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => (command === 'git' && unanswered(args)
       ? { error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' }
       : real(command, args, options)));
@@ -164,6 +164,21 @@ describe('quick workflow: branching support', () => {
     spawn.mock.restore();
     assert.equal(current(project), 'quick/01-prev-task');
     assert.equal(gitIn(project, ['branch', '--list', 'quick/unverified']), '');
+  });
+
+  test('row 30: the query of the remote for its default branch stops on a stalled transfer', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+    const real = childProcess.spawnSync;
+    const asked = [];
+    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+      if (command === 'git' && args.join(' ').endsWith('remote show origin')) asked.push(args.join(' '));
+      return real(command, args, options);
+    });
+    ok(project, 'quick/limited');
+    spawn.mock.restore();
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], /http\.lowSpeedLimit=\d+ -c http\.lowSpeedTime=\d+/);
   });
 
   // #7888: git.base_branch is read as the name of a branch only.
