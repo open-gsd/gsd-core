@@ -131,6 +131,7 @@ function detectSubRepos(ctx: ProjectContext): string[] {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
       const gitPath = path.join(cwd, entry.name, '.git');
       try {
+        // Any `.git` counts: loadConfig writes this list back, so a stricter test would drop a folder that the user listed.
         if (fs.existsSync(gitPath)) {
           results.push(entry.name);
         }

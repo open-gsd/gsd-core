@@ -51,7 +51,7 @@ import type { Result } from './write-set.cjs';
 import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
 import {
   checkoutRepository, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
-  subReposProblem,
+  silentCheckout, silentText, subReposProblem, type SilentRepository,
 } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import io = require('./io.cjs');
@@ -658,8 +658,8 @@ function createBatch(
     const modes = validateBatchModes(options.batchOptions['modes']);
     if (!modes.ok) return modes;
   }
-  const unreadable = subReposRefusal(ctx);
-  if (unreadable !== null) return unreadable;
+  const refused = checkoutRefusal(ctx);
+  if (refused !== null) return refused;
 
   const clock = options.clock ?? realClock;
   try {
@@ -1206,8 +1206,8 @@ function updateBatchItems(
   options: { clock?: Clock; headRevision?: string } = {},
 ): Result<{ manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'updateBatchItems');
-  const unreadable = subReposRefusal(ctx);
-  if (unreadable !== null) return unreadable;
+  const refused = checkoutRefusal(ctx);
+  if (refused !== null) return refused;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ manifest: QuickBatchManifest }> => {
@@ -1349,6 +1349,7 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
   if (!isSafeRefArgument(revision)) return null;
   if (subReposProblem(ctx) !== null) return revision;
   const checkout = checkoutRepository(ctx);
+  if (checkout === null) return null;
   for (const repo of COMMIT_ID_RE.test(revision) ? [checkout, ...commitRepositories(ctx).repositories] : [checkout]) {
     const found = repo.git(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`]);
     // `rev-parse --verify` also answers `^<id>` for `^<name>`, which is no commit id.
@@ -1358,18 +1359,32 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
 }
 
 /**
- * Why `commitId` cannot tell that no commit `revision` exists: the listed folders that did not answer. Null when each
- * one answered, and for a name, which is read in the checkout only.
+ * Why `commitId` cannot tell that no commit `revision` exists: the repositories that did not answer. The one in which
+ * the user works counts for a name and for an id, the others for an id only. Null when each one answered.
  */
 function noAnswerCause(ctx: ProjectContext, revision: string): string | null {
   requireProjectContext(ctx, 'noAnswerCause');
-  if (!COMMIT_ID_RE.test(revision) || subReposProblem(ctx) !== null) return null;
-  return unansweredText(commitRepositories(ctx).unanswered);
+  if (subReposProblem(ctx) !== null) return null;
+  const silent = silentCheckout(ctx);
+  if (silent !== null) return unansweredText([silent]);
+  return COMMIT_ID_RE.test(revision) ? unansweredText(commitRepositories(ctx).unanswered) : null;
 }
 
-/** `git did not answer in "a" and "b"`, or null for no folder. */
-const unansweredText = (folders: readonly string[]): string | null =>
-  folders.length === 0 ? null : `git did not answer in ${folders.map(shownFolder).join(' and ')}`;
+/** `git did not answer in "a" and "b"`, or null for none. */
+const unansweredText = (silent: readonly SilentRepository[]): string | null => silentText(silent, shownFolder);
+
+/**
+ * The refusal of `create`, `update` and `resume` before they touch the store: a `planning.sub_repos` list that cannot
+ * be read, or a repository in which the user works that does not answer. Null when neither.
+ */
+function checkoutRefusal(ctx: ProjectContext): { ok: false; reason: string } | null {
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
+  const silent = silentCheckout(ctx);
+  return silent === null
+    ? null
+    : { ok: false, reason: `${unansweredText([silent])}, so the checkout of the batch cannot be read; nothing was written` };
+}
 
 /**
  * The checkouts of the repository that have `commit` as their HEAD. One whose folder is gone is left out; git calls it
@@ -1394,7 +1409,7 @@ const shownFolder = (dir: string): string => formatDiagnosticToken(dir);
  * `folders` when the two commits are in two repositories: where the recorded one is (each checkout at it, else each
  * repository that holds it), then where the present one is.
  */
-function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean; folders?: [string, string] } {
+function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean; folders?: [string, string]; silent?: boolean } {
   const { repositories: repos, unanswered } = commitRepositories(ctx);
   const holders: Array<typeof repos> = [];
   for (const revision of [expected, current]) {
@@ -1418,9 +1433,10 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
   const at = holders[0].flatMap((repo) => checkoutsAt(repo, expected));
   const recordedIn = at.length > 0 ? at : holders[0].map((repo) => repo.dir);
   const shell = checkoutRepository(ctx);
-  const presentIn = shell.git(['cat-file', '-e', `${current}^{commit}`]).exitCode === 0 ? shell.dir : holders[1][0].dir;
+  const presentIn = shell?.git(['cat-file', '-e', `${current}^{commit}`]).exitCode === 0 ? shell.dir : holders[1][0].dir;
   const folders: [string, string] = [recordedIn.map(shownFolder).join(' or '), shownFolder(presentIn)];
-  return { text: `the recorded commit is in ${folders[0]} and the present commit is in ${folders[1]}`, lost: false, folders };
+  const text = `the recorded commit is in ${folders[0]} and the present commit is in ${folders[1]}`;
+  return { text, lost: false, folders, silent: unanswered.length > 0 };
 }
 
 /**
@@ -1429,8 +1445,8 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
  */
 function descends(ctx: ProjectContext, expected: string, present: string): boolean | null {
   if (!isSafeRefArgument(present)) return null;
-  const answer = checkoutRepository(ctx).git(['merge-base', '--is-ancestor', expected, present]);
-  if (answer.error || answer.signal) return null;
+  const answer = checkoutRepository(ctx)?.git(['merge-base', '--is-ancestor', expected, present]);
+  if (!answer || answer.error || answer.signal) return null;
   return answer.exitCode === 0 ? true : answer.exitCode === 1 ? false : null;
 }
 
@@ -1480,7 +1496,8 @@ function headRefusal(
     if ('folders' in cause && cause.folders !== undefined) {
       const [recordedIn, presentIn] = cause.folders;
       next = `Resume from ${recordedIn}.`
-        + (command === null ? '' : ` To move the batch to the repository in ${presentIn} instead, record its commit with ${command} and resume again.`);
+        // A repository that does not answer can be the one of the batch, so no command moves the batch then.
+        + (command === null || ('silent' in cause && cause.silent) ? '' :` To move the batch to the repository in ${presentIn} instead, record its commit with ${command} and resume again.`);
     }
     return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
       + `current is ${present === '' ? 'unknown' : shownValue(present)}. ${next}`;
@@ -1520,8 +1537,8 @@ function resumeBatch(
   options: { clock?: Clock; currentBaseRevision?: string } = {},
 ): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'resumeBatch');
-  const unreadable = subReposRefusal(ctx);
-  if (unreadable !== null) return unreadable;
+  const refused = checkoutRefusal(ctx);
+  if (refused !== null) return refused;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
@@ -1707,7 +1724,7 @@ export = {
   computeWaves,
   commitId,
   noAnswerCause,
-  subReposRefusal,
+  checkoutRefusal,
   shownValue,
   resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) => {
     requireProjectContext(ctx, 'resumeBatch');

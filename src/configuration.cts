@@ -169,6 +169,7 @@ function detectSubRepos(ctx: ProjectContext): string[] {
         continue;
       const gitPath = join(cwd, entry.name, '.git');
       try {
+        // Any `.git` counts: loadConfig writes this list back, so a stricter test would drop a folder that the user listed.
         if (existsSync(gitPath)) {
           results.push(entry.name);
         }

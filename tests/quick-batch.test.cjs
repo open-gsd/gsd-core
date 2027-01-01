@@ -1877,7 +1877,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(elsewhere.exitCode, 0, elsewhere.output);
     // A listed folder that is not there leaves the question unanswered too; a plain folder does not.
     cleanup(api);
-    assert.match(update(apiHead).output, /api[^,.]* is no folder that can be read, so git was not started there/);
+    assert.match(update(apiHead).output, /api[^,.]* is no folder that can be read \(git was not started there\)/);
     fs.mkdirSync(api);
     assert.match(update(apiHead).output, /git knows no commit/);
   });

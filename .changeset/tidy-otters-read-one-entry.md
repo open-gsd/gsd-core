@@ -2,4 +2,4 @@
 type: Fixed
 pr: 8151
 ---
-**GSD reads an empty `.git` folder as git reads it** — git passes over a `.git` folder without `HEAD`. GSD took it as a repository. It could stamp the commit of a parent repository in `STATE.md` and stop the scope of a `sub_repos` workspace. Such a folder is now no repository.
+**GSD reads an empty `.git` folder as git reads it** — git passes over a `.git` folder without `HEAD`, but GSD took it as a repository. The commit stamp in `STATE.md`, the scope of the gates, the list of `new-workspace` and the quick-batch and commit verbs now read such a folder as git does.

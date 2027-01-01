@@ -434,9 +434,10 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]', ERROR_REASON.USAGE);
         }
         if (recordHead && !headRevision) {
-          // git reports no HEAD when `planning.sub_repos` cannot be read, so that is the reason to give.
-          const unreadable = quickBatch.subReposRefusal(ctx as never);
-          if (unreadable !== null) return emit(unreadable);
+          // git reports no HEAD when `planning.sub_repos` cannot be read or the repository does not answer, so that is
+          // the reason to give.
+          const refused = quickBatch.checkoutRefusal(ctx as never);
+          if (refused !== null) return emit(refused);
           return makeInvalidArgs('--record-head', '--record-head: git cannot report HEAD', ERROR_REASON.USAGE);
         }
         if (headRaw) {

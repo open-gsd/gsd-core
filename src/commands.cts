@@ -21,7 +21,7 @@ import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, i
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, type ProjectContext } from './project-context.cjs';
-import { isSubRepoShell } from './gate-evaluation-scope.cjs';
+import { isSubRepoShell, silentCheckout, silentText } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -2165,7 +2165,9 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
 function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
   requireProjectContext(ctx, 'cmdCommit');
   // #7888: the records of a run are in the project folder, so a run commits them there from a shell in a configured
-  // sub-repo. `--project-dir` wins over this.
+  // sub-repo. `--project-dir` wins over this. A repository of the shell that does not answer commits nothing.
+  const silent = ofRun ? silentCheckout(ctx) : null;
+  if (silent !== null) error(`${silentText([silent], (dir) => ioMod.formatDiagnosticToken(dir))}, so nothing is committed`, ERROR_REASON.USAGE);
   const toProject = ofRun && ctx.provenance.source !== 'explicit' && isSubRepoShell(ctx);
   if (toProject) ctx = resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot });
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config

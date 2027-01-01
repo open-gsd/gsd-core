@@ -4337,7 +4337,7 @@ function cmdInitNewWorkspace(ctx: ProjectContext, raw: boolean): void {
     child_repos: childRepos,
     child_repo_count: childRepos.length,
     worktree_available: worktreeAvailable,
-    is_git_repo: readOwnGitEntry(ctx.projectRoot).kind !== 'none',
+    is_git_repo: readOwnGitEntry(ctx.projectRoot).kind === 'found',
     cwd_repo_name: path.basename(cwd),
   };
 

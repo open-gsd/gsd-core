@@ -862,6 +862,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const word = args[2] && !args[2].startsWith('--') ? args[2] : '';
     const git = require('./lib/git-base-branch.cjs');
     const config = () => require('./lib/config-loader.cjs').loadConfig(ctx, { persist: false });
+    // #7888: git would run in the checkout of the shell, and it can answer there from another repository.
+    const { silentCheckout, silentText } = require('./lib/gate-evaluation-scope.cjs');
+    const silent = silentCheckout(ctx);
+    if (silent !== null) error(`${silentText([silent], formatDiagnosticToken)}, so git did nothing`, ERROR_REASON.USAGE);
     let step;
     if (subcommand === 'work-branch') {
       if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);

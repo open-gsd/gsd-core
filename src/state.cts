@@ -4401,7 +4401,7 @@ const STATE_HEAD_HASH_RE = /^[0-9a-f]{4,40}$/i;
  * #2573 D5. `git rev-parse HEAD` walks UP from cwd and stops at the FIRST
  * enclosing `.git`. So the repo that answered is the project's own exactly when
  * the project root itself carries a `.git` entry — a directory for a normal
- * clone, a file for a worktree or submodule, both of which `existsSync` accepts.
+ * clone, a file for a worktree or submodule, both of which `readOwnGitEntry` finds.
  * If it does not, the answer necessarily came from an ancestor repo and the
  * stamp would assert provenance the project cannot claim.
  *

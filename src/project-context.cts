@@ -60,6 +60,8 @@ export interface ProjectContext {
   readonly gitCommonDir: string | null;
   /** Invariant: isLinkedWorktree ⇔ worktreeRoot !== repoRoot. */
   readonly isLinkedWorktree: boolean;
+  /** The directory that the context was resolved from (the shell's, or `--project-dir`). Absent in a built stand-in. */
+  readonly startDir?: string;
   readonly provenance: ProjectContextProvenance;
 }
 
@@ -919,15 +921,22 @@ export function readOwnGitEntry(dir: string): OwnGitEntry {
 
 /**
  * `readOwnGitEntry` for a project root, where a `.git` link that leads nowhere is an entry that git cannot use, not
- * an absent one (#7317).
+ * an absent one (#7317). A link to a folder without `HEAD` is `none`, as that folder is.
  */
 export function readRootGitEntry(dir: string): OwnGitEntry {
   const entry = readOwnGitEntry(dir);
   if (entry.kind !== 'none') return entry;
+  const dotGit = path.join(dir, '.git');
   try {
-    return fs.lstatSync(path.join(dir, '.git')).isSymbolicLink() ? { kind: 'found' } : entry;
+    if (!fs.lstatSync(dotGit).isSymbolicLink()) return entry;
   } catch {
     return entry;
+  }
+  try {
+    fs.statSync(dotGit);
+    return entry;
+  } catch {
+    return { kind: 'found' };
   }
 }
 
@@ -1088,6 +1097,7 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
     repoRoot: facts.repoRoot,
     gitCommonDir: facts.gitCommonDir,
     isLinkedWorktree,
+    startDir: start,
     provenance,
   });
 }
