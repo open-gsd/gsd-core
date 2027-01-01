@@ -169,16 +169,23 @@ describe('quick workflow: branching support', () => {
   test('row 30: the query of the remote for its default branch stops on a stalled transfer', (t) => {
     const project = branchFixture(t);
     gitIn(project, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+    // An ssh command of the user's own is left as it is, so the row clears it.
+    for (const name of ['GIT_SSH_COMMAND', 'GIT_SSH']) {
+      const value = process.env[name];
+      delete process.env[name];
+      t.after(() => { if (value !== undefined) process.env[name] = value; });
+    }
     const real = childProcess.spawnSync;
     const asked = [];
     const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
-      if (command === 'git' && args.join(' ').endsWith('remote show origin')) asked.push(args.join(' '));
+      if (command === 'git' && args.join(' ').endsWith('remote show origin')) asked.push({ args: args.join(' '), env: options.env });
       return real(command, args, options);
     });
     ok(project, 'quick/limited');
     spawn.mock.restore();
     assert.equal(asked.length, 1);
-    assert.match(asked[0], /http\.lowSpeedLimit=\d+ -c http\.lowSpeedTime=\d+/);
+    assert.match(asked[0].args, /http\.lowSpeedLimit=\d+ -c http\.lowSpeedTime=\d+/);
+    assert.match(String(asked[0].env?.GIT_SSH_COMMAND), /BatchMode=yes/);
   });
 
   // #7888: git.base_branch is read as the name of a branch only.

@@ -2039,6 +2039,35 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(gitIn(repo, ['rev-parse', 'HEAD'], other.root), before);
   });
 
+  for (const [label, sub] of [['the project folder', ''], ['a project in a subfolder', 'app']]) {
+    test(`core.worktree that names a linked worktree of the same repository refuses in ${label}`, (t) => {
+      const repo = makeProject(t, { git: true, planning: false });
+      const root = path.join(repo.root, sub);
+      const project = { root, home: repo.home, planning: path.join(root, '.planning') };
+      fs.mkdirSync(project.planning, { recursive: true });
+      fs.writeFileSync(path.join(project.planning, 'STATE.md'), '# State\n');
+      fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap\n');
+      const file = path.join(project.planning, 'tasks.md');
+      fs.writeFileSync(file, '- one\n- two\n');
+      const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
+      const manifest = path.join(project.planning, 'quick-batches', id, 'BATCH.json');
+      const before = fs.readFileSync(manifest, 'utf-8');
+      const other = makeProject(t, { planning: false });
+      const tree = path.join(other.root, 'tree');
+      gitIn(repo, ['worktree', 'add', '-q', '-b', 'work', tree]);
+      const head = gitIn(repo, ['rev-parse', 'HEAD'], tree);
+      gitIn(repo, ['config', 'core.worktree', tree]);
+      fs.writeFileSync(path.join(tree, 'mine.txt'), 'mine\n');
+      for (const args of [['git', 'commit-changes', 'feat: x'], ['quick-batch', 'update', '--batch', id, '--record-head']]) {
+        const refused = cli(project, args);
+        assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
+        assert.match(refused.output, /git reports another top level for/, args.join(' '));
+      }
+      assert.equal(gitIn(repo, ['rev-parse', 'HEAD'], tree), head);
+      assert.equal(fs.readFileSync(manifest, 'utf-8'), before);
+    });
+  }
+
   test('with no listed folder, a refusal names the project folder only while it answers', (t) => {
     const project = makeProject(t, { git: true, config: { planning: { sub_repos: [] } } });
     const other = makeProject(t, { git: true, planning: false });
