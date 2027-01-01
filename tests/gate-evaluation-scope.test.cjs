@@ -1925,3 +1925,104 @@ describe('resolveEvaluationScope — TDD rows and unparsed SUMMARYs (#6215)', ()
     assert.deepEqual(resolveEvaluationScope(resolveProjectContext(repo.dir), { kind: 'plan', planId: '03-01' }).unparsedSummaries, []);
   });
 });
+
+// #7888: in a linked worktree without its own `.planning`, the project folder is in the main checkout and the work of
+// the shell is on the branch of the worktree.
+describe('resolveEvaluationScope — a linked worktree of the project', () => {
+  const PHASE = { kind: 'phase', phase: '3' };
+  const PLAN = { kind: 'plan', planId: '03-01' };
+  const resolveFrom = (dir, unit, options) => resolveEvaluationScope(resolveProjectContext(dir), unit, options);
+
+  /** The worktree leaves `main` before the phase folder is committed there, so it has no `.planning`. */
+  function worktreeFixture(project = '') {
+    const repo = makeRepo({ deferScaffold: true });
+    const fork = commit(repo, path.posix.join(project, 'README.md'), 'chore: base');
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-wt-'));
+    dirs.push(holder);
+    const tree = path.join(holder, 'wt');
+    repo.git('worktree', 'add', '-b', 'feature', tree);
+    const inTree = { dir: tree, git: (...args) => gitOrThrow(args, { cwd: tree, env: { ...process.env, ...IDENTITY } }).trim() };
+    const planning = path.posix.join(project, '.planning');
+    write(repo.dir, `${planning}/config.json`, '{}');
+    write(repo.dir, path.posix.join(project, PHASE_DIR, '03-CONTEXT.md'), 'context\n');
+    repo.git('add', planning);
+    repo.git('commit', '-m', 'docs(03): scaffold phase');
+    const main = commit(repo, path.posix.join(project, 'src/main.js'), 'feat(03-01): main');
+    const work = commit(inTree, path.posix.join(project, 'src/wt.js'), 'feat(03-01): wt');
+    return { repo, inTree, fork, main, work };
+  }
+
+  test('the scope holds the change of the worktree and not the change of the main checkout', () => {
+    const { repo, inTree, main, work } = worktreeFixture();
+    summarize(repo, [main, work]);
+    const scope = resolveFrom(inTree.dir, PHASE);
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.files, ['src/wt.js']);
+    assert.deepEqual(scope.unreachable, [main]);
+    assert.deepEqual(resolveFrom(inTree.dir, PLAN).commits.map((c) => c.sha), [work]);
+  });
+
+  test('a branch that left main before the phase began has its fork point as the start of the range', () => {
+    const { inTree, fork } = worktreeFixture();
+    const scope = resolveFrom(inTree.dir, PHASE);
+    assert.equal(scope.status, 'degraded', scope.reason);
+    assert.equal(scope.rangeBase, fork);
+    assert.deepEqual(scope.files, ['src/wt.js']);
+  });
+
+  test('a `since` commit of the main checkout adds no change of the main checkout', () => {
+    const { repo, inTree, fork, main } = worktreeFixture();
+    const scope = resolveFrom(inTree.dir, PHASE, { since: main });
+    assert.equal(scope.rangeBase, fork);
+    assert.deepEqual(scope.files, ['src/wt.js']);
+    assert.equal(repo.git('rev-parse', 'HEAD'), main);
+  });
+
+  test('a project below the top of its repository is read in the same folder of the worktree', () => {
+    const { repo, inTree, fork, work } = worktreeFixture('proj');
+    commit(inTree, 'outside/x.js', 'feat(03-01): outside the project');
+    // The project folder of the main checkout, and a shell in the worktree.
+    const ctx = { ...resolveProjectContext(inTree.dir), projectRoot: path.join(repo.dir, 'proj') };
+    const scope = resolveEvaluationScope(ctx, PHASE);
+    assert.equal(scope.rangeBase, fork);
+    assert.deepEqual(scope.files, ['proj/src/wt.js']);
+    assert.deepEqual(resolveEvaluationScope(ctx, PLAN).commits.map((c) => c.sha), [work]);
+  });
+
+  test('a worktree that does not have the folder of the project is a reason', () => {
+    const { repo, inTree } = worktreeFixture('proj');
+    inTree.git('rm', '-r', '-q', 'proj');
+    inTree.git('commit', '-q', '-m', 'chore: drop the project');
+    const ctx = { ...resolveProjectContext(inTree.dir), projectRoot: path.join(repo.dir, 'proj') };
+    const scope = resolveEvaluationScope(ctx, PLAN);
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'project-folder-not-in-checkout');
+  });
+
+  test('the main checkout is read as before', () => {
+    const { repo, main } = worktreeFixture();
+    const scope = resolveFrom(repo.dir, PHASE);
+    assert.equal(scope.status, 'degraded', scope.reason);
+    assert.deepEqual(scope.files, ['src/main.js']);
+  });
+
+  test('a checkout for which git reports another top level is a reason, not an empty scope', () => {
+    const repo = makeRepo();
+    commit(repo, 'src/a.js', 'feat(03-01): a');
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-top-'));
+    dirs.push(elsewhere);
+    repo.git('config', 'core.worktree', elsewhere);
+    const scope = resolveFrom(repo.dir, PLAN);
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'checkout-unanswered:other-top-level');
+  });
+
+  test('from a repository of its own that is not of the project, the project folder is read', () => {
+    const repo = makeRepo();
+    const a = commit(repo, 'src/a.js', 'feat(03-01): a');
+    const vendor = path.join(repo.dir, 'vendor');
+    gitOrThrow(['init', vendor], { cwd: repo.dir, env: { ...process.env, ...IDENTITY } });
+    const ctx = { ...resolveProjectContext(vendor), projectRoot: repo.dir };
+    assert.deepEqual(resolveEvaluationScope(ctx, PLAN).commits.map((c) => c.sha), [a]);
+  });
+});
