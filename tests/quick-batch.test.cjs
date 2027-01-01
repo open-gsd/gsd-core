@@ -2580,6 +2580,116 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
+  // What a commit takes is what git names for it, compared with the silent folder by place.
+  describe('the commit verbs judge the paths that git names, not the typed text', { skip: process.platform === 'win32' }, () => {
+    /** A project that tracks `<name>/t.js`; the folder is then a listed repository whose `.git` cannot be read. */
+    function silentFolder(t, name = 'app', listed = [name]) {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: listed } } });
+      const dir = path.join(project.root, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 't.js'), 'one\ntwo\nthree\n');
+      fs.writeFileSync(path.join(project.root, 'r.js'), 'root\n');
+      gitIn(project, ['add', '--', `${name}/t.js`, 'r.js']);
+      gitIn(project, ['commit', '-q', '-m', 'files']);
+      fs.symlinkSync('.git', path.join(dir, '.git'));
+      return { project, dir };
+    }
+    const state = (project, cwd) => [['rev-parse', 'HEAD'], ['diff', '--cached', '--name-status', '--no-renames']]
+      .map((args) => gitIn(project, args, cwd));
+    const assertRefused = (project, args, cwd = project.root) => {
+      const before = state(project, cwd);
+      const result = cli(project, args, { cwd });
+      assert.notEqual(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+      assert.match(result.output, /and this commit holds files of it, so/, args.join(' '));
+      assert.deepEqual(state(project, cwd), before, args.join(' '));
+    };
+    const changes = ['git', 'commit-changes', 'm'];
+    const plan = (file) => ['git', 'commit-plan', 'm', '--plan', file];
+    const commit = (...more) => ['query', 'commit', 'm', ...more];
+    const write = (project, file, text = 'x\n') => {
+      fs.mkdirSync(path.dirname(path.join(project.root, file)), { recursive: true });
+      fs.writeFileSync(path.join(project.root, file), text);
+    };
+
+    for (const [name, listed] of [['..app', ['..app']], ['pk/app', ['pk/app', 'lib']]]) {
+      test(`a folder listed as ${name}`, (t) => {
+        const { project } = silentFolder(t, name, listed);
+        write(project, `${name}/new.js`);
+        for (const args of [changes, plan(`${name}/new.js`), commit('--files', `${name}/new.js`)]) assertRefused(project, args);
+      });
+    }
+
+    test('a folder listed in another letter case, where the disk ignores case', (t) => {
+      const { project } = silentFolder(t, 'app', ['APP']);
+      if (!fs.existsSync(path.join(project.root, 'APP'))) return t.skip('the disk tells letter cases apart');
+      write(project, 'app/new.js');
+      for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args);
+    });
+
+    // Each pattern is also the name of a file, so the verb hands it to git, and git reads it as a pattern.
+    for (const pattern of ['*', 'a*', 'ap[p]/new.js', ':/app']) {
+      test(`--files ${pattern} with a file of that name`, (t) => {
+        const { project } = silentFolder(t);
+        write(project, 'app/new.js');
+        write(project, pattern);
+        assertRefused(project, commit('--files', pattern));
+      });
+    }
+
+    test('a staged rename out of the folder, and a copy or rename into it', (t) => {
+      const { project } = silentFolder(t);
+      gitIn(project, ['config', 'diff.renames', 'copies']);
+      gitIn(project, ['mv', 'app/t.js', 'moved.js']);
+      for (const args of [changes, commit(), commit('--amend'), plan('moved.js')]) {
+        if (args[1] !== 'commit-plan') assertRefused(project, args);
+      }
+      gitIn(project, ['mv', 'moved.js', 'app/t.js']);
+      gitIn(project, ['mv', 'r.js', 'app/r.js']);
+      for (const args of [changes, plan('app/r.js'), commit(), commit('--amend')]) assertRefused(project, args);
+    });
+
+    test('during a merge, --files takes the whole index', (t) => {
+      const { project } = silentFolder(t);
+      gitIn(project, ['checkout', '-q', '-b', 'side']);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'side']);
+      gitIn(project, ['checkout', '-q', 'main']);
+      gitIn(project, ['merge', '-q', '--no-ff', '--no-commit', 'side']);
+      write(project, 'app/new.js');
+      gitIn(project, ['add', 'app/new.js']);
+      write(project, '.planning/note.md');
+      for (const args of [changes, plan('app/new.js'), commit(), commit('--files', '.planning/note.md')]) {
+        assertRefused(project, args);
+      }
+    });
+
+    test('a linked worktree with its own folder of that name', (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['app'] } } });
+      subRepo(project, 'app');
+      const tree = path.join(project.home, 'tree');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+      fs.mkdirSync(path.join(tree, 'app'), { recursive: true });
+      fs.symlinkSync('.git', path.join(tree, 'app', '.git'));
+      fs.writeFileSync(path.join(tree, 'app', 'new.js'), 'x\n');
+      for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args, tree);
+    });
+
+    test('only files outside the folder are committed', (t) => {
+      const { project } = silentFolder(t);
+      write(project, 'app/new.js');
+      write(project, 'appx.js');
+      const head = () => gitIn(project, ['rev-parse', 'HEAD']);
+      for (const args of [plan('appx.js'), commit('--files', 'appx*')]) {
+        write(project, 'appx.js', `${args.join(' ')}\n`);
+        write(project, 'appx*');
+        const before = head();
+        const result = cli(project, args);
+        assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+        assert.notEqual(head(), before, args.join(' '));
+        assert.doesNotMatch(gitIn(project, ['show', '--name-only', '--format=', 'HEAD']), /app\//);
+      }
+    });
+  });
+
   for (const list of [['../out', 'api'], ['api', '../out']]) {
     test(`a planning.sub_repos list that cannot be read is refused with the reason, ${JSON.stringify(list)}`, (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
