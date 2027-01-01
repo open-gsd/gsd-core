@@ -30,6 +30,7 @@ const {
   remergeDiffSupported,
   SCOPE_EXCLUSION_PATHSPECS,
   silentCheckout,
+  silentListedRepositories,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { readModifiedFilesContent } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -2162,6 +2163,22 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     const { p } = nested();
     fs.writeFileSync(path.join(p, '.git', 'HEAD'), 'garbage\n');
     assert.equal(silentCheckout(resolveProjectContext(p))?.reason, 'no-answer');
+  });
+
+  test('a sub-repo named out of the project folder and back is not looked for outside a linked worktree', () => {
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-back-'));
+    dirs.push(holder);
+    const env = { ...process.env, ...IDENTITY };
+    const project = path.join(holder, 'holder', 'proj');
+    const tree = path.join(holder, 'other', 'wt');
+    gitOrThrow(['init', '--initial-branch=main', project], { cwd: holder, env });
+    gitOrThrow(['commit', '-q', '--allow-empty', '-m', 'seed'], { cwd: project, env });
+    fs.mkdirSync(path.join(holder, 'other'));
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'side', tree], { cwd: project, env });
+    write(project, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['../proj/app'] } }));
+    // A folder of another project, at the place that the name gives beside the worktree.
+    write(holder, 'other/proj/app/.git', 'gitdir: /nonexistent\n');
+    assert.deepEqual(silentListedRepositories(resolveProjectContext(tree)), []);
   });
 
   test('a listed sub-repo that is a link is named by its folder, too', (t) => {

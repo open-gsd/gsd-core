@@ -1372,6 +1372,10 @@ describe('#7888: a line break in the path of the project cuts the top level that
       if (state !== 'intact' && fs.existsSync(first)) writePlanning(first);
       const want = state === 'intact' ? first : shell;
       for (const [reader, root] of repoRoots(t, holder, shell)) assert.equal(root, want, reader);
+      // A first worktree that is gone, or holds something else, is not a failed answer of git.
+      const { provenance } = resolveProjectContext(shell);
+      assert.deepEqual([provenance.reason, provenance.degraded, [...provenance.warnings]],
+        [state === 'intact' ? 'ok' : 'bare_main_worktree', false, []]);
     });
 
     for (const git of GITS) {
@@ -1408,6 +1412,74 @@ describe('#7888: a line break in the path of the project cuts the top level that
       });
     }
   }
+
+  for (const state of ['gone', 'replaced by a plain folder with .planning']) {
+    test(`a commit of a path in another worktree is refused when the first worktree is ${state}`, { skip }, (t) => {
+      const { holder, project, bare, first, shell } = bareLayout(t, plainAdd);
+      const third = path.join(holder, 'third');
+      gitIn(project, ['worktree', 'add', '-q', third, '-b', 'three'], bare);
+      fs.writeFileSync(path.join(third, 'a.txt'), 'a\n');
+      turnInto(project, state, first, bare);
+      const refused = cli({ ...project, root: shell }, ['query', 'commit', 'm', '--files', '../third/a.txt']);
+      assert.match(refused.output, /outside the worktree/);
+    });
+  }
+
+  test('the MCP server takes a call in a worktree without .planning when the first worktree is gone', { skip }, (t) => {
+    const { project, bare, first, shell } = bareLayout(t, plainAdd);
+    turnInto(project, 'gone', first, bare);
+    const { handleMessage } = require('../gsd-core/bin/lib/mcp-server.cjs');
+    const params = { name: 'gsd_invoke_command', arguments: { family: 'generate-slug', args: ['Add auth'] } };
+    const { result } = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }, { cwd: shell });
+    assert.notEqual(result.isError, true, result.content[0].text);
+    assert.match(result.content[0].text, /add-auth/);
+  });
+
+  test('a run of another project beside a linked worktree is neither listed nor rewritten', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-beside-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const workspace = path.join(holder, 'holder');
+    const app = path.join(workspace, 'app');
+    const other = path.join(holder, 'other');
+    const linked = path.join(other, 'wt');
+    const project = { root: app, home, planning: path.join(workspace, '.planning') };
+    fs.mkdirSync(app, { recursive: true });
+    writePlanning(workspace);
+    fs.writeFileSync(path.join(project.planning, 'config.json'), '{"commit_docs":false,"planning":{"sub_repos":["app"]}}');
+    gitIn(project, ['init', '-q', '-b', 'main'], app);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], app);
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], app);
+    writePlanning(other);
+    const theirs = startRun({ root: other, home, planning: path.join(other, '.planning') }, 'quick', 'theirs');
+    const before = filesOf(path.join(other, '.planning'));
+
+    const listed = cli(project, ['run', 'list']);
+    assert.equal(listed.exitCode, 0, listed.output);
+    assert.equal(listed.output.includes(theirs), false, listed.output);
+    cli(project, ['query', 'init.quick', '--run', theirs]);
+    assert.deepEqual(filesOf(path.join(other, '.planning')), before);
+  });
+
+  test('a linked worktree lists the run of the main checkout, and a main checkout named through a link lists the run of the linked one', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-guard-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const main = path.join(holder, 'main');
+    const linked = path.join(holder, 'lw');
+    const alias = path.join(holder, 'alias');
+    const project = { root: main, home, planning: path.join(main, '.planning') };
+    const inLinked = { root: linked, home, planning: path.join(linked, '.planning') };
+    fs.mkdirSync(main);
+    planned(project, main);
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+    writePlanning(linked);
+    const ofMain = startRun(project, 'quick', 'mine');
+    const ofLinked = startRun(inLinked, 'quick', 'other');
+    assert.equal(cli(inLinked, ['run', 'list']).output.includes(ofMain), true);
+    fs.symlinkSync(main, alias, 'junction');
+    assert.equal(cli({ ...project, root: alias }, ['run', 'list']).output.includes(ofLinked), true);
+  });
 
   // Layouts in which the first worktree is the own one, though its path or its `.git` file is not the plain form.
   const LAYOUTS = {

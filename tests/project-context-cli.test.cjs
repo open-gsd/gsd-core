@@ -946,6 +946,23 @@ describe('project-context CLI: workspace and verb', () => {
       assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
     });
 
+    test('verify plan-structure --replay stays in the worktree when the first worktree of a bare repository is gone', (t) => {
+      const workspace = mkTmp(t);
+      const seed = mkRepo(path.join(mkTmp(t), 'seed'));
+      const bare = path.join(workspace, 'bare.git');
+      git(['clone', '-q', '--bare', seed, bare], workspace);
+      const first = addWorktree(bare, path.join(workspace, 'old'), 'one');
+      const shell = addWorktree(bare, path.join(workspace, 'zz'), 'side');
+      fs.rmSync(first, { recursive: true, force: true });
+      // The project folder is the workspace above the repository, which is no checkout.
+      write(path.join(workspace, '.planning', 'config.json'), '{"planning":{"sub_repos":["zz"]}}');
+      const plan = path.join(workspace, 'PLAN.md');
+      write(plan, '---\nphase: 1\nplan: 1\ntype: execute\nwave: 1\ndepends_on: []\nfiles_modified: []\nautonomous: true\nmust_haves:\n  truths: []\n---\n');
+      const res = run(['verify', 'plan-structure', plan, '--replay'], shell, workspace);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(shell)));
+    });
+
     test('verify-summary checks the files a summary claims against the worktree it runs in, not the root holding .planning', (t) => {
       const tmp = mkTmp(t);
       const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
