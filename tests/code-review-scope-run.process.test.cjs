@@ -483,6 +483,39 @@ describe('#7878: review.scope, the folder of a name', () => {
     }
   });
 
+  // #7888: only the sub-repo of the worktree is read there. `web` has its own repository, `plain` has none (#8113).
+  test('in a linked worktree of a sub-repo a name below that sub-repo is the file of the worktree', (t) => {
+    const names = ['backend/src/a.js', 'backend/src/new.js', 'web/src/w.js', 'plain/p.js'];
+    const { root } = h.project(t, { sources: [], summary: null, config: { planning: { sub_repos: ['backend', 'web', 'plain'] } } });
+    h.write(root, '.gitignore', 'backend/\nweb/\n');
+    h.write(root, 'plain/p.js', 'x\n');
+    h.write(root, '.planning/phases/02-b/02-01-SUMMARY.md', ['---', 'key-files:', '  created:', ...names.map((name) => `    - ${name}`), '---', ''].join('\n'));
+    h.commit(root, 'docs(02-01): summary');
+    for (const [folder, file] of [['backend', 'src/a.js'], ['web', 'src/w.js']]) {
+      h.write(path.join(root, folder), file, 'x\n');
+      h.git(path.join(root, folder), 'init', '-q');
+      h.commit(path.join(root, folder), 'chore: base');
+    }
+    const parent = createTempDir('gsd-7888-sub-tree-');
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(parent); cleanup(home); });
+    const tree = path.join(parent, 'wt');
+    h.git(path.join(root, 'backend'), 'worktree', 'add', '-q', tree, '-b', 'feature');
+    h.write(tree, 'src/new.js', 'x\n');
+    h.commit(tree, 'feat(02-01): work');
+
+    const full = (rel) => fs.realpathSync.native(path.join(root, rel)).replace(/\\/g, '/');
+    for (const [text, wanted] of [
+      // Names of the worktree are relative to its top folder; the other files are outside it and keep full paths.
+      ['2', ['src/a.js', 'src/new.js', full('web/src/w.js'), full('plain/p.js')]],
+      ['2 --files backend/src/new.js', ['src/new.js']],
+    ]) {
+      const run = h.ok(tree, ['run', 'start', 'code-review', '--stdin'], { input: `${text}\n`, home }).json.run;
+      const scope = h.ok(tree, ['query', 'review.scope', '--run', run], { home }).json;
+      assert.deepEqual([...scope.files].sort(), [...wanted].sort(), `${text}\n${messagesOf(scope)}`);
+    }
+  });
+
   test('a Git Bash drive name is stored in the form of the system (#5519)', () => {
     const { nativeDrive, locateFile } = require('../gsd-core/bin/lib/review-run.cjs');
     const name = nativeDrive('/c/R/src/a.js', path.win32);

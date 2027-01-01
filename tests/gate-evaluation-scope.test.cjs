@@ -2029,3 +2029,31 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     assert.deepEqual(resolveEvaluationScope(ctx, PLAN).commits.map((c) => c.sha), [a]);
   });
 });
+
+describe('resolveEvaluationScope — a linked worktree of a sub-repo', () => {
+  test('the history of that sub-repo is read in the worktree', () => {
+    const workspace = makeRepo({ deferScaffold: true });
+    write(workspace.dir, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['backend'] } }));
+    write(workspace.dir, `${PHASE_DIR}/03-CONTEXT.md`, 'context\n');
+    write(workspace.dir, '.gitignore', 'backend/\n');
+    workspace.git('add', '.');
+    workspace.git('commit', '-m', 'docs(03): scaffold phase');
+    const backend = path.join(workspace.dir, 'backend');
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-sub-'));
+    dirs.push(holder);
+    const tree = path.join(holder, 'wt');
+    const repo = { dir: backend, git: (...args) => gitOrThrow(args, { cwd: backend, env: { ...process.env, ...IDENTITY } }).trim() };
+    gitOrThrow(['init', '--initial-branch=main', backend], { cwd: workspace.dir, env: { ...process.env, ...IDENTITY } });
+    commit(repo, 'src/base.js', 'chore: base');
+    repo.git('worktree', 'add', '-q', '-b', 'feature', tree);
+    const inTree = { dir: tree, git: (...args) => gitOrThrow(args, { cwd: tree, env: { ...process.env, ...IDENTITY } }).trim() };
+    const main = commit(repo, 'src/main.js', 'feat(03-01): main');
+    const work = commit(inTree, 'src/wt.js', 'feat(03-01): wt');
+
+    const scope = resolveFrom(tree, PLAN);
+    assert.deepEqual(scope.files, ['backend/src/wt.js']);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [work]);
+    // From the sub-repo itself, its own branch is read as before.
+    assert.deepEqual(resolveFrom(backend, PLAN).commits.map((c) => c.sha), [main]);
+  });
+});
