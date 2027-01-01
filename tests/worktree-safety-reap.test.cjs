@@ -1367,6 +1367,32 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
   });
 });
 
+// ─── Suite: a git folder whose name ends in white space ──────────────────────
+
+describe('#7888 reapOrphanWorktrees reads its git folder whole', () => {
+  test('with a git folder "g " beside another "g", only the own worktree is reaped',
+    { skip: process.platform === 'win32' && 'Windows drops a trailing space of a file name' }, (t) => {
+      const holder = fs.mkdtempSync(path.join(resolvedTmpDir(), 'gsd-7888-gitdir-'));
+      t.after(() => cleanup(holder));
+      const [own, theirs] = [['own', 'g '], ['theirs', 'g']].map(([name, store]) => {
+        const dir = path.join(holder, name);
+        const wtDir = path.join(holder, `wt-${name}`);
+        fs.mkdirSync(dir);
+        git(['init', '-q', `--separate-git-dir=${path.join(holder, store)}`], dir);
+        git(['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 's'], dir);
+        git(['worktree', 'add', '-q', wtDir, '-b', 'worktree-agent-x'], dir);
+        const locked = path.join(holder, store, 'worktrees', `wt-${name}`, 'locked');
+        fs.writeFileSync(locked, LOCK_OWNER_PID);
+        return { dir, wtDir, locked };
+      });
+
+      const row = onlyRow(reapOrphanWorktrees(own.dir, deadOwnerDeps()));
+
+      assert.deepStrictEqual([path.basename(row.path), row.status], ['wt-own', 'reaped']);
+      assert.deepStrictEqual([fs.existsSync(theirs.wtDir), fs.existsSync(theirs.locked)], [true, true]);
+    });
+});
+
 // ─── Suite: CLI wrappers ─────────────────────────────────────────────────────
 
 describe('#3057 cmdWorktreeReapOrphans / pruneOrphanedWorktrees output verdicts', () => {
@@ -1456,7 +1482,7 @@ describe('#3057 cmdWorktreeReapOrphans / pruneOrphanedWorktrees output verdicts'
 
   test('pruneOrphanedWorktrees hands the porcelain to a caller-supplied parseWorktreePorcelain', () => {
     const f = makeFixture(tmpBase, 'pruneparser');
-    const realPorcelain = git(['worktree', 'list', '--porcelain'], f.repoDir);
+    const realPorcelain = git(['worktree', 'list', '--porcelain', '-z'], f.repoDir);
     const seen = [];
     const faultyGit = makeFaultyGit({ passthrough: realExecGit });
 
@@ -1879,7 +1905,7 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
   });
 
   describe('D4 ignored secrets and user data', () => {
-    for (const rel of ['.env', '.env.local', '.env.example', path.join('app', '.env'), path.join('.secrets', 'token'), path.join('.planning', 'STATE.md')]) {
+    for (const rel of ['.env', '.env.local', '.env.example', path.join('app', '.env'), path.join('.secrets', 'token'), path.join('.planning', 'STATE.md'), path.join('sub', '.planning', 'STATE.md')]) {
       test(`[regression] an ignored ${rel.replace(/\\/g, '/')} the harness did not create keeps the directory as residue_has_user_data`, () => {
         const repo = adrRepo();
         const wt = residueDir(repo);
@@ -1898,6 +1924,16 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
       assert.deepStrictEqual(rows(repo), [[NAME, 'skipped', 'residue_has_user_data']]);
 
       fs.writeFileSync(path.join(repo, '.env'), 'SECRET=1\n');
+      assert.deepStrictEqual(rows(repo), [[NAME, 'reaped', 'unregistered_residue']]);
+    });
+
+    test('[independence] a sub/.planning file that the harness copied is not user data', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      for (const root of [wt, repo]) {
+        fs.mkdirSync(path.join(root, 'sub', '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'sub', '.planning', 'STATE.md'), 'state\n');
+      }
       assert.deepStrictEqual(rows(repo), [[NAME, 'reaped', 'unregistered_residue']]);
     });
 

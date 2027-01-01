@@ -2714,7 +2714,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         + `\nworktree ${WT}\nHEAD deadbeef\nbranch refs/heads/${BR}\nprunable\n`;
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: absentWorktreeGit({ 'worktree list --porcelain': { exitCode: 0, stdout: bare, stderr: '' } }),
+        execGit: absentWorktreeGit({ 'worktree list --porcelain -z': { exitCode: 0, stdout: bare, stderr: '' } }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed');
@@ -2734,7 +2734,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // must block. Noted as untested in Codex review round 4.
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: absentWorktreeGit({ 'worktree list --porcelain': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' } }),
+        execGit: absentWorktreeGit({ 'worktree list --porcelain -z': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' } }),
       });
 
       assert.equal(result.entries[0].status, 'blocked');
@@ -4132,10 +4132,10 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         // git checks a branch out once, so a second folder on the entry's own branch is added to the list it prints.
         const renamed = path.join(fs.realpathSync.native(fx.root), 'other-place', 'renamed');
         fs.mkdirSync(renamed, { recursive: true });
-        const block = `worktree ${renamed}\nHEAD ${fx.entries[0].expected_base}\nbranch refs/heads/${fx.entries[0].branch}`;
+        const block = `worktree ${renamed}\0HEAD ${fx.entries[0].expected_base}\0branch refs/heads/${fx.entries[0].branch}`;
         const execGit = (args, opts) => {
           const real = execGitSeam(args, opts);
-          return args[1] === 'list' ? { ...real, stdout: `${block}\n\n${real.stdout}` } : real;
+          return args[1] === 'list' ? { ...real, stdout: `${block}\0\0${real.stdout}` } : real;
         };
         cleanup(fx.entries[0].worktree_path);
         const asked = recordRealpath(t);

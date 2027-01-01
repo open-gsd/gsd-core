@@ -1121,19 +1121,27 @@ describe('#6919 readGitFacts decides linked by directory identity, not path spel
     assertOneRevParse(result);
   });
 
-  test('4: a genuinely linked worktree still runs worktree list and takes repoRoot from the first non-bare entry', () => {
+  /** A main checkout that exists: the resolver takes no main entry whose folder does not (#7888). */
+  function realMain(t) {
+    const main = path.join(real(mkTmp(t)), 'main');
+    fs.mkdirSync(path.join(main, '.git'), { recursive: true });
+    return { main, mainGit: path.join(main, '.git') };
+  }
+
+  test('4: a genuinely linked worktree still runs worktree list and takes repoRoot from the first non-bare entry', (t) => {
+    const { main, mainGit } = realMain(t);
     const wt = path.join(ROOT, 'wt');
     const result = resolveWith({
       start: wt,
       top: wt,
-      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
-      common: MAIN_GIT,
-      list: porcelain(MAIN, wt),
+      gitDir: path.join(mainGit, 'worktrees', 'wt'),
+      common: mainGit,
+      list: porcelain(main, wt),
       realpathOf: (p) => p,
     });
     assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
     assert.equal(result.ctx.isLinkedWorktree, true);
-    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.repoRoot, main);
     assert.equal(result.ctx.worktreeRoot, wt);
   });
 
@@ -1193,20 +1201,21 @@ describe('#6919 readGitFacts decides linked by directory identity, not path spel
     assert.equal(result.ctx.gitCommonDir, MAIN_GIT);
   });
 
-  test('10: a linked worktree reached through a symlink still runs worktree list', () => {
+  test('10: a linked worktree reached through a symlink still runs worktree list', (t) => {
+    const { main, mainGit } = realMain(t);
     const alias = path.join(ROOT, 'wt-link');
     const wt = path.join(ROOT, 'wt');
     const result = resolveWith({
       start: alias,
       top: wt,
-      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
-      common: MAIN_GIT,
-      list: porcelain(MAIN, wt),
+      gitDir: path.join(mainGit, 'worktrees', 'wt'),
+      common: mainGit,
+      list: porcelain(main, wt),
       realpathOf: (p) => (p === alias ? wt : p),
     });
     assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
     assert.equal(result.ctx.isLinkedWorktree, true);
-    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.repoRoot, main);
   });
 
   test('8: property: two spellings the seam maps to one directory cost one git call, to two directories cost two', () => {

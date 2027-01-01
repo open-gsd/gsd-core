@@ -1280,6 +1280,183 @@ describe('#7888: a line break in the path of the project cuts the top level that
     });
   }
 
+  // A registered path, and what its folder holds now. Only a folder of the own repository is read or written (#7888).
+  const STATES = ['intact', 'half removed', 'replaced by another repository', 'replaced by a clone of the project',
+    'replaced by a plain folder with .planning', 'gone'];
+  const writePlanning = (dir) => {
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"commit_docs":false}');
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), STATE);
+  };
+  const turnInto = (project, state, dir, source) => {
+    if (state === 'intact') return;
+    if (state === 'half removed') { cleanup(path.join(dir, '.git')); return; }
+    cleanup(dir);
+    if (state === 'gone') return;
+    if (state === 'replaced by a clone of the project') gitIn(project, ['clone', '-q', source, dir], path.dirname(dir));
+    else fs.mkdirSync(dir);
+    if (state === 'replaced by another repository') gitIn(project, ['init', '-q', '-b', 'main'], dir);
+  };
+  const filesOf = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort()
+    .filter((name) => fs.statSync(path.join(dir, name)).isFile())
+    .map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+  /** `repoRoot` from `shell` by the own reader, by git and by git before 2.36. */
+  const repoRoots = (t, holder, shell) => {
+    const saved = { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES };
+    const restore = () => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    };
+    t.after(restore);
+    const old = envOf(holder, GITS[1]);
+    return [['own reader', {}], ['git', { GIT_CEILING_DIRECTORIES: old.GIT_CEILING_DIRECTORIES }], [GITS[1], old]]
+      .map(([reader, env]) => {
+        restore();
+        Object.assign(process.env, env);
+        const root = resolveProjectContext(shell).repoRoot;
+        restore();
+        return [reader, root];
+      });
+  };
+  /** A bare repository with the worktrees `old`, made by `add`, and `zz`, which holds no `.planning`. */
+  function bareLayout(t, add) {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-state-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const project = { root: holder, home, planning: path.join(holder, '.planning') };
+    const seed = path.join(holder, 'seed');
+    const bare = path.join(holder, 'bare.git');
+    const shell = path.join(holder, 'zz');
+    fs.mkdirSync(seed);
+    planned(project, seed);
+    gitIn(project, ['clone', '-q', '--bare', seed, bare], holder);
+    const first = add(project, holder, bare);
+    gitIn(project, ['worktree', 'add', '-q', shell, '-b', 'side'], bare);
+    return { holder, home, project, bare, first, shell };
+  }
+  const plainAdd = (project, holder, bare) => {
+    const first = path.join(holder, 'old');
+    gitIn(project, ['worktree', 'add', '-q', first, '-b', 'one'], bare);
+    writePlanning(first);
+    return first;
+  };
+
+  for (const state of STATES) {
+    test(`the project root is the first worktree of a bare repository only while it is the own one: ${state}`, { skip }, (t) => {
+      const { holder, project, bare, first, shell } = bareLayout(t, plainAdd);
+      turnInto(project, state, first, bare);
+      if (state !== 'intact' && fs.existsSync(first)) writePlanning(first);
+      const want = state === 'intact' ? first : shell;
+      for (const [reader, root] of repoRoots(t, holder, shell)) assert.equal(root, want, reader);
+    });
+
+    for (const git of GITS) {
+      test(`a linked worktree gives runs and phase numbers only while it is the own one: ${state}, ${git}`, { skip }, (t) => {
+        const holder = fs.realpathSync.native(createTempDir('gsd-7888-state-'));
+        const home = createTempDir('gsd-7888-home-');
+        t.after(() => { cleanup(holder); cleanup(home); });
+        const main = path.join(holder, 'main');
+        const linked = path.join(holder, 'lw');
+        const project = { root: main, home, planning: path.join(main, '.planning') };
+        fs.mkdirSync(main);
+        planned(project, main);
+        fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n');
+        gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+        turnInto(project, state, linked, main);
+        const env = envOf(holder, git);
+        const theirs = { root: linked, home, planning: path.join(linked, '.planning') };
+        let run = null;
+        if (fs.existsSync(linked)) {
+          writePlanning(linked);
+          run = startRun(theirs, 'quick', 'theirs');
+          fs.mkdirSync(path.join(theirs.planning, 'phases', '07-theirs'), { recursive: true });
+        }
+        const before = run === null ? null : filesOf(theirs.planning);
+        const listed = cli(project, ['run', 'list'], { env });
+        assert.equal(listed.exitCode, 0, listed.output);
+        if (run !== null) assert.equal(listed.output.includes(run), state === 'intact', listed.output);
+        if (run !== null && state !== 'intact') {
+          cli(project, ['query', 'init.quick', '--run', run], { env });
+          assert.deepEqual(filesOf(theirs.planning), before);
+        }
+        const added = ok(project, ['phase', 'add', 'Add auth'], { env });
+        assert.equal(added.phase_number, state === 'intact' ? 8 : 2, JSON.stringify(added));
+      });
+    }
+  }
+
+  // Layouts in which the first worktree is the own one, though its path or its `.git` file is not the plain form.
+  const LAYOUTS = {
+    'a relative gitdir': (project, holder, bare) => {
+      const first = path.join(holder, 'old');
+      gitIn(project, ['-c', 'worktree.useRelativePaths=true', 'worktree', 'add', '-q', first, '-b', 'one'], bare);
+      return first;
+    },
+    'a parent that is a link': (project, holder, bare) => {
+      fs.mkdirSync(path.join(holder, 'real'));
+      fs.symlinkSync(path.join(holder, 'real'), path.join(holder, 'alias'), 'junction');
+      gitIn(project, ['worktree', 'add', '-q', path.join(holder, 'alias', 'old'), '-b', 'one'], bare);
+      return path.join(holder, 'real', 'old');
+    },
+    'a folder moved by hand and repaired': (project, holder, bare) => {
+      const first = path.join(holder, 'old');
+      gitIn(project, ['worktree', 'add', '-q', path.join(holder, 'was'), '-b', 'one'], bare);
+      fs.renameSync(path.join(holder, 'was'), first);
+      gitIn(project, ['worktree', 'repair', first], bare);
+      return first;
+    },
+    'a .git file with CR LF': (project, holder, bare) => {
+      const first = path.join(holder, 'old');
+      gitIn(project, ['worktree', 'add', '-q', first, '-b', 'one'], bare);
+      const pointer = path.join(first, '.git');
+      fs.writeFileSync(pointer, `${fs.readFileSync(pointer, 'utf8').trimEnd()}\r\n`);
+      return first;
+    },
+    // On a file system that keeps the case apart, the renamed folder does not answer to the listed name.
+    'another case of the name': (project, holder, bare) => {
+      const first = path.join(holder, 'Old');
+      gitIn(project, ['worktree', 'add', '-q', first, '-b', 'one'], bare);
+      fs.renameSync(first, path.join(holder, 'old'));
+      if (!fs.existsSync(first)) fs.renameSync(path.join(holder, 'old'), first);
+      return first;
+    },
+  };
+  for (const [layout, add] of Object.entries(LAYOUTS)) {
+    test(`the first worktree of a bare repository stays the project root with ${layout}`, { skip }, (t) => {
+      const { holder, first, shell } = bareLayout(t, (project, holder, bare) => {
+        const made = add(project, holder, bare);
+        writePlanning(made);
+        return made;
+      });
+      const whole = (p) => fs.realpathSync.native(p);
+      for (const [reader, root] of repoRoots(t, holder, shell)) assert.equal(whole(root), whole(first), reader);
+    });
+  }
+
+  test('the main entry of a submodule and of a checkout with core.worktree stays as git lists it', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-main-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const project = { root: holder, home, planning: path.join(holder, '.planning') };
+    const [source, parent, main] = ['source', 'super', 'main'].map((name) => {
+      const dir = path.join(holder, name);
+      fs.mkdirSync(dir);
+      planned(project, dir);
+      return dir;
+    });
+    gitIn(project, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'mod'], parent);
+    const inSubmodule = path.join(holder, 'wt-sub');
+    gitIn(project, ['worktree', 'add', '-q', inSubmodule, '-b', 'side'], path.join(parent, 'mod'));
+    const inMain = path.join(holder, 'wt-main');
+    gitIn(project, ['worktree', 'add', '-q', inMain, '-b', 'side'], main);
+    gitIn(project, ['config', 'core.worktree', path.join(holder, 'elsewhere')], main);
+    for (const [shell, want] of [[inSubmodule, path.join(parent, '.git', 'modules', 'mod')], [inMain, main]]) {
+      for (const [reader, root] of repoRoots(t, holder, shell)) assert.equal(root, want, `${shell}: ${reader}`);
+    }
+  });
+
   // The table of folder names: each as the project, its git folder, its main checkout, a linked worktree, the first
   // worktree of a bare repository and a submodule, read by the own reader, by git and by git before 2.36.
   const NAMES = ['a\nb', 'a\n\nb', 'a\nHEAD x', 'a\nbranch x', 'a ', ' a', 'a\t', 'a\r', 'a\nb\r', 'a\n', 'plain'];
@@ -1405,6 +1582,11 @@ describe('#7888: a line break in the path of the project cuts the top level that
     const paths = (porcelain) => parseWorktreeEntries(porcelain).map((entry) => entry.path);
     assert.deepEqual(paths('worktree /a\0HEAD 1\0\0worktree /cut\n\nr\0HEAD 2\0\0worktree /b \0HEAD 3\0\0'), ['/a', '/cut\n\nr', '/b ']);
     assert.deepEqual(paths('worktree /a\nbranch refs/heads/main\n\nworktree /b \nHEAD 3\ndetached\n'), ['/a', '/b ']);
+  });
+
+  test('a locked entry keeps its whole reason', () => {
+    const locked = parseWorktreeEntries('worktree /a\0locked why\nso\0\0worktree /b\0locked\0\0worktree /c\0\0').map((entry) => entry.locked);
+    assert.deepEqual(locked, ['why\nso', '', null]);
   });
 
   test('no exclude line is written from an answer of git that a line break cuts', { skip }, (t) => {
