@@ -48,7 +48,7 @@ dispatched together.
 |------|-------------|
 | `--jobs auto\|N` | `auto` (default) uses the negotiated dispatch capacity as-is. `N` caps effective concurrency at `min(task count, N, capacity)` — never more than the number of tasks, never more than what the runtime negotiated. A non-numeric or non-positive `N` is rejected before any dispatch. |
 | `--validate` | Enables the per-item plan-checker loop (max 2 iterations, same cap as `/gsd-quick --validate`) and post-merge verification. `workflow.quick_validate: true` turns it on for every new batch. |
-| `--skip-validate` | Leaves out, for this batch, the validation that `workflow.quick_validate` adds. An explicit `--validate` wins. |
+| `--skip-validate` | Leaves out, for this batch, the validation that `workflow.quick_validate` adds. It counts only before the task text. An explicit `--validate` wins. |
 | `--research` | Dispatches a focused researcher per item before planning. |
 | `--resume <batch-id>` | Skips task-list parsing and batch creation entirely — loads the existing batch and dispatches only its still-eligible items. |
 

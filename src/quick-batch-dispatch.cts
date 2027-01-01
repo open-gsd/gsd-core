@@ -41,11 +41,40 @@ const { parsePlanDocument } = planDocumentMod;
 interface QuickBatchArgs {
   jobs: 'auto' | number;
   validate: boolean;
-  /** `--skip-validate`: this run opts out of the project's `workflow.quick_validate` (#7297). */
+  /** `--skip-validate` before the task text: this run opts out of the project's `workflow.quick_validate` (#7297). */
   skip_validate: boolean;
   research: boolean;
   /** `--resume <batch-id>`, or null when omitted. */
   resume: string | null;
+}
+
+/** The flags of `/gsd:quick-batch` that stand alone, and those whose next token is their value. */
+// eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
+const SWITCHES = new Set(['--validate', '--skip-validate', '--research', '--text']);
+// eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
+const VALUE_FLAGS = new Set(['--jobs', '--file', '--resume', '--ws']);
+const INLINE_VALUE = /^--(?:file|ws)=/;
+
+/** The index after the value that starts at `start`. A quoted value, such as a path with a space, ends with its quote. */
+function valueEnd(args: string[], start: number): number {
+  const value = (args[start] ?? '').replace(INLINE_VALUE, '');
+  const quote = /^["']/.exec(value)?.[0];
+  if (quote === undefined) return start + 1;
+  const close = args.findIndex((token, i) => i >= start && token.endsWith(quote) && (i > start || value.length > 1));
+  return (close === -1 ? start : close) + 1;
+}
+
+/** The switches before the task text, which starts at the first token that is no flag and no value of one. */
+function leadingSwitches(args: string[]): string[] {
+  const switches: string[] = [];
+  let i = 0;
+  while (i < args.length) {
+    if (SWITCHES.has(args[i])) switches.push(args[i++]);
+    else if (INLINE_VALUE.test(args[i])) i = valueEnd(args, i);
+    else if (VALUE_FLAGS.has(args[i])) i = valueEnd(args, i + 1);
+    else break;
+  }
+  return switches;
 }
 
 /**
@@ -54,7 +83,8 @@ interface QuickBatchArgs {
  * mixed valid+rejected-flag invocation is still rejected: presence alone is
  * sufficient, regardless of other flags), and rejects a malformed `--jobs`
  * value (non-numeric or <= 0, row 5/9) before any dispatch. `--jobs` omitted
- * defaults to `'auto'` (row 10).
+ * defaults to `'auto'` (row 10). `--skip-validate` turns a check off, so a task text that
+ * names it must not set it: it counts only before the text (#7297).
  */
 function parseQuickBatchArgs(args: string[]): Result<QuickBatchArgs> {
   if (!Array.isArray(args)) {
@@ -91,7 +121,7 @@ function parseQuickBatchArgs(args: string[]): Result<QuickBatchArgs> {
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const validate = args.includes('--validate');
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
-  const skipValidate = args.includes('--skip-validate');
+  const skipValidate = leadingSwitches(args).includes('--skip-validate');
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const research = args.includes('--research');
 

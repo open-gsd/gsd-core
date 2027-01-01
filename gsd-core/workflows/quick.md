@@ -34,7 +34,7 @@ Parse `$ARGUMENTS` for:
 - `--validate` flag → store `$VALIDATE_MODE=true`
 - `--discuss` flag → store `$DISCUSS_MODE=true`
 - `--research` flag → store `$RESEARCH_MODE=true`
-- `--skip-validate` flag: not part of the description. A new task then runs without the validation that `workflow.quick_validate` adds (#7297)
+- `--skip-validate` flag before the description: not part of it. A new task then runs without the validation that `workflow.quick_validate` adds (#7297). Later in the text it is a word of the description
 - Remaining text → use as `$DESCRIPTION` if non-empty; `resume <slug>` (from `/gsd:quick resume`) is no description: Step 2 sets `$DESCRIPTION` to the slug
 
 After parsing, normalize: if `$DISCUSS_MODE` and `$RESEARCH_MODE` and `$VALIDATE_MODE` are all true, set `$FULL_MODE=true`. This ensures `--discuss --research --validate` is treated identically to `--full`.
@@ -130,7 +130,7 @@ DISCUSS_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--discuss([[:space:]]|$) ]
 RESEARCH_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--research([[:space:]]|$) ]]; then RESEARCH_PARAM="--research"; fi
 VALIDATE_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--validate([[:space:]]|$) ]]; then VALIDATE_PARAM="--validate"; fi
 FULL_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--full([[:space:]]|$) ]]; then FULL_PARAM="--full"; fi
-SKIP_VALIDATE_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--skip-validate([[:space:]]|$) ]]; then SKIP_VALIDATE_PARAM="--skip-validate"; fi
+SKIP_VALIDATE_PARAM=""; if [[ "$GSD_ARGS" =~ ^[[:space:]]*(--(ws([[:space:]]+|=)[^[:space:]]+|discuss|research|validate|full|text)[[:space:]]+)*--skip-validate([[:space:]]|$) ]]; then SKIP_VALIDATE_PARAM="--skip-validate"; fi
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 RESUME_SLUG=""; if [[ "$GSD_ARGS" =~ ^resume[[:space:]]+([^[:space:]]*) ]]; then RESUME_SLUG="${BASH_REMATCH[1]}"; [[ "$RESUME_SLUG" =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]] || { echo "Invalid session slug." >&2; exit 1; }; DESCRIPTION="$RESUME_SLUG"; fi # #6530: /gsd:quick resume <slug>

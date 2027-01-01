@@ -28,7 +28,7 @@ const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { createBatch, updateBatchItems } = require('../gsd-core/bin/lib/quick-batch.cjs');
-const { computeMergeOrder, computeSpawnPlan } = require('../gsd-core/bin/lib/quick-batch-dispatch.cjs');
+const { computeMergeOrder, computeSpawnPlan, parseQuickBatchArgs } = require('../gsd-core/bin/lib/quick-batch-dispatch.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -166,5 +166,23 @@ describe('quick-batch-dispatch: property — spawn backpressure never exceeds ca
         }
       },
     ), { numRuns: 100 });
+  });
+});
+
+describe('quick-batch-dispatch property: parseQuickBatchArgs and the task text (#7297)', () => {
+  const flagArb = fc.constantFrom(['--validate'], ['--research'], ['--skip-validate'], ['--jobs', '3'], ['--file', 'tasks.md'], ['--file', '"my', '--skip-validate', 'tasks.md"'], ['--file=tasks.md'], ['--file="my', '--skip-validate', 'tasks.md"'], ['--ws', 'alpha'], ['--ws=alpha']);
+  const wordArb = fc.constantFrom('-', '--', 'fix', 'the', 'flag', '--skip-validate', '--file');
+
+  test('--skip-validate counts exactly when it stands before the first word of the text', () => {
+    fc.assert(fc.property(
+      fc.array(flagArb, { maxLength: 5 }),
+      fc.constantFrom('-', '--', '1.', 'document', '--dry-run'),
+      fc.array(wordArb, { maxLength: 6 }),
+      (flags, firstWord, words) => {
+        const result = parseQuickBatchArgs([...flags.flat(), firstWord, ...words]);
+        assert.equal(result.ok, true);
+        assert.equal(result.value.skip_validate, flags.some(([name]) => name === '--skip-validate'));
+      },
+    ));
   });
 });

@@ -366,10 +366,10 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
 // and the same line in another file, still trips row 48.
 const QUICK_VALIDATE_ADDED_7297 = {
   'commands/gsd/quick.md': new Set([
-    '**`--skip-validate` flag:** Leaves out, for one task, the validation that `workflow.quick_validate: true` adds to every new quick task. An explicit `--validate` or `--full` wins, and a resume uses its own flags only.',
+    '**`--skip-validate` flag:** Leaves out, for one task, the validation that `workflow.quick_validate: true` adds to every new quick task. It counts only before the task text. An explicit `--validate` or `--full` wins, and a resume uses its own flags only.',
   ]),
   'gsd-core/workflows/quick.md': new Set([
-    '- `--skip-validate` flag: not part of the description. A new task then runs without the validation that `workflow.quick_validate` adds (#7297)',
+    '- `--skip-validate` flag before the description: not part of it. A new task then runs without the validation that `workflow.quick_validate` adds (#7297). Later in the text it is a word of the description',
     'if [ "${VALIDATE_MODE:?}" = true ]; then case ",$QUICK_MODES," in *,validate,*) ;; ,none,) QUICK_MODES=validate;; *) QUICK_MODES="$QUICK_MODES,validate";; esac; fi # #7297: init may add validate',
     'Banners by active modes (Step 2 displays the matching one, once `modes` is known):',
     '`modes` holds the modes of this run: its flags, plus `validate` when `workflow.quick_validate` adds it (#7297). From here on it replaces the flags. In each block that reads them, set `DISCUSS_MODE`, `RESEARCH_MODE` and `VALIDATE_MODE` to `true` when it holds the mode, else `false`. Normalize `$FULL_MODE` as in Step 1, then display the matching banner of Step 1.',

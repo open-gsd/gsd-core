@@ -555,7 +555,7 @@
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution
 - REQ-QUICK-10: System MUST run capability hooks that list `"quick"` in `executionContexts`, whatever flags are passed. They run at `plan:pre` (steps, gates and planner contributions) and `execute:post` (steps and gates). A failing blocking gate MUST stop the task
-- REQ-QUICK-11: With `workflow.quick_validate: true`, System MUST run every new quick task without `--skip-validate` as if `--validate` had been given. An explicit `--validate` or `--full` wins over `--skip-validate`
+- REQ-QUICK-11: With `workflow.quick_validate: true`, System MUST run every new quick task as if `--validate` had been given, unless `--skip-validate` comes before the task text. An explicit `--validate` or `--full` wins over it
 
 ---
 
@@ -713,7 +713,7 @@ not migrated or flagged.
 - REQ-QB-10: System MUST NOT call the STATE.md completion primitive for an item routed to `human_needed`
 - REQ-QB-11: System MUST fail an item routed to `gaps_found`/`merge_failed`/`scope_violation` without rollback, without an automatic retry, and with its worktree preserved
 - REQ-QB-12: System MUST support `--resume <batch-id>` to re-derive eligibility and dispatch only still-runnable items, refusing closed on an unknown batch id or a diverged base revision
-- REQ-QB-13: With `workflow.quick_validate: true`, System MUST run every new batch as if `--validate` had been given, unless `--skip-validate` is passed without an explicit `--validate`
+- REQ-QB-13: With `workflow.quick_validate: true`, System MUST run every new batch as if `--validate` had been given. `--skip-validate` before the task text MUST turn that off, unless `--validate` is given too
 
 
 ---

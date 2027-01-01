@@ -52,9 +52,21 @@ describe('#7297: bash runs the init lines of the quick workflows with the key on
   test('quick.md: a new task validates, --skip-validate and a resume do not', () => {
     const modes = (args) => runInitLines('gsd-core/workflows/quick.md', 'DISCUSS_PARAM=""', { GSD_ARGS: args, DESCRIPTION: 'fix the login' });
     fs.mkdirSync(path.join(tmpDir, '.planning', 'quick', '260101-abc-fix-login'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'alpha'), { recursive: true });
     assert.deepEqual(modes('fix the login'), ['validate']);
     assert.deepEqual(modes('--skip-validate fix the login'), []);
+    assert.deepEqual(modes('--research --skip-validate fix the login'), ['research']);
+    assert.deepEqual(modes('--ws alpha --skip-validate fix the login'), []);
+    assert.deepEqual(modes('--ws=alpha --skip-validate fix the login'), []);
     assert.deepEqual(modes('resume fix-login'), []);
+  });
+
+  test('quick.md: a task text that names --skip-validate still validates', () => {
+    const modes = (flags, text) => runInitLines('gsd-core/workflows/quick.md', 'DISCUSS_PARAM=""', { GSD_ARGS: `${flags}${text}`, DESCRIPTION: text });
+    assert.deepEqual(modes('', 'document the --skip-validate flag'), ['validate']);
+    assert.deepEqual(modes('--research ', 'document the --skip-validate flag'), ['research', 'validate']);
+    assert.deepEqual(modes('', 'fix the login --skip-validate'), ['validate']);
+    assert.deepEqual(modes('', '--dry-run and --skip-validate must not go together'), ['validate']);
   });
 
   test('quick-batch.md: a new batch validates, --skip-validate and a resume do not', () => {

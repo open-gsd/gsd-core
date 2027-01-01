@@ -34,8 +34,8 @@ dispatch.
 iterations) and post-merge verification.
 
 **`--skip-validate` flag:** Leaves out, for this batch, the validation that
-`workflow.quick_validate: true` adds to every new batch. An explicit
-`--validate` wins, and a resumed batch uses its own flags only.
+`workflow.quick_validate: true` adds to every new batch. It counts only before
+the task text. An explicit `--validate` wins, and a resumed batch uses its own flags only.
 
 **`--research` flag:** Dispatches a focused researcher per item before
 planning.

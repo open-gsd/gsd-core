@@ -125,6 +125,8 @@ suite('#6089 rows 9, 10, 13, 14: quick-batch parse-args', [
   parseArgs('--text', ['--text', '--jobs 2 --validate'], parsed(2, true, false)),
   parseArgs('-- tokens', ['--', '--jobs', '4', '--research'], parsed(4, false, true)),
   parseArgs('--skip-validate', ['--text', '--jobs 2 --skip-validate'], parsed(2, false, false, true)),
+  parseArgs('--skip-validate after --file', ['--text', '--file tasks.md --skip-validate'], parsed('auto', false, false, true)),
+  parseArgs('--skip-validate in the task text', ['--text', '--research - document the --skip-validate flag'], parsed('auto', false, true)),
   parseArgs('nothing', [], parsed('auto', false, false)),
   parseArgs('--text empty', ['--text', ''], parsed('auto', false, false)),
   parseArgs('--text --', ['--text', '--'], parsed('auto', false, false)),

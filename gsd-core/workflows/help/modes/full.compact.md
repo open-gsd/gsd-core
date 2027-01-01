@@ -80,7 +80,7 @@ Usage: `/gsd:progress --do "fix the login button"`
 
 ### Quick Mode
 
-**`/gsd:quick [--full] [--validate] [--skip-validate] [--discuss] [--research]`** — Small ad-hoc tasks in `.planning/quick/` (updates STATE.md, not ROADMAP.md). Spawns planner+executor only by default. `--full` = discuss+research+plan-check+verify. `--validate` = plan-check + post-execution verify (`workflow.quick_validate: true` makes it the default, `--skip-validate` skips that for one run). `--discuss`/`--research` add one step each. Flags compose.
+**`/gsd:quick [--full] [--validate] [--skip-validate] [--discuss] [--research]`** — Small ad-hoc tasks in `.planning/quick/` (updates STATE.md, not ROADMAP.md). Spawns planner+executor only by default. `--full` = discuss+research+plan-check+verify. `--validate` = plan-check + post-execution verify (`workflow.quick_validate: true` makes it the default, `--skip-validate` before the text skips that for one run). `--discuss`/`--research` add one step each. Flags compose.
 
 Usage: `/gsd:quick`
 Result: Creates `.planning/quick/NNN-slug/PLAN.md`, `.planning/quick/NNN-slug/NNN-slug-SUMMARY.md`

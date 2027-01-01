@@ -74,6 +74,8 @@ Every new `/gsd-quick` task and every new `/gsd-quick-batch` run then behaves as
 /gsd-quick --skip-validate "fix a typo in the footer"
 ```
 
+Put the flag before the task text. Later it counts as a part of the text, and the task runs with the checks.
+
 ### Listing and resuming quick tasks
 
 ```bash

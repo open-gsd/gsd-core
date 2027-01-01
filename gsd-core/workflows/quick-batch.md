@@ -57,7 +57,7 @@ if [[ "$QB_PARSE_JSON" == @file:* ]]; then QB_PARSE_JSON=$(cat "${QB_PARSE_JSON#
 
 Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `skip_validate` (bool), `research` (bool), `resume` (batch id or null). Set `JOBS`, `VALIDATE_MODE`, `SKIP_VALIDATE`, `RESEARCH_MODE` and `RESUME_BATCH_ID` to those values in each block that reads them. `RESUME_BATCH_ID` is empty for null. Write a resume id only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
 
-Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--skip-validate`, `--research`, `--resume <id>`, or `--file <path>`'s own flag pair).
+Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--skip-validate`, `--research`, `--resume <id>`, or `--file <path>`'s own flag pair). A `--skip-validate` after the start of the task text is a part of that text.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
