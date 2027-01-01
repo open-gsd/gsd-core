@@ -744,18 +744,26 @@ const silentOf = (listed: ReturnType<typeof listedRepositories>): SilentReposito
   listed.flatMap(({ kind, ...repo }) => (kind === 'own' || kind === 'no-entry' ? [] : [{ ...repo, reason: kind }]));
 
 /**
- * The project folder as a silent repository: its `.git` entry cannot be read, or git does not answer from it. Null
- * without an entry, and without git, which the lookups report themselves.
+ * The project folder as a silent repository: its `.git` entry cannot be read, git does not answer from it, or git
+ * takes the entry and names a top level above it (`other-top-level`). Null without an entry, and without git, which
+ * the lookups report themselves. A `.git` file (linked worktree, submodule) names another folder than itself, so
+ * there the reason stays `no-answer`.
  */
 function silentProject(root: string): SilentRepository | null {
   const entry = readRootGitEntry(root);
   if (entry.kind === 'none') return null;
   const silent = (reason: SilentRepository['reason']): SilentRepository => ({ name: '', folder: root, realPath: root, reason });
   if (entry.kind === 'unreadable') return silent('unreadable');
-  // A prefix says that git passed over the entry and answered from a folder above.
-  const answer = localObjectsOnly(execGitSeam)([...NO_PLANTED_REPOSITORY, 'rev-parse', '--show-prefix'], { cwd: root });
-  if (answer.exitCode === 127 || (answer.exitCode === 0 && answer.stdout.trim() === '')) return null;
-  return silent('no-answer');
+  // A prefix says that git answered from a folder above: it passed over the entry, or the top level is above. It ends
+  // in `/`. The git folder is asked first, since an empty last line is lost when the output is trimmed.
+  const query = [...NO_PLANTED_REPOSITORY, 'rev-parse', '--absolute-git-dir', '--show-prefix'];
+  const answer = localObjectsOnly(execGitSeam)(query, { cwd: root });
+  if (answer.exitCode === 127 || (answer.exitCode === 0 && !answer.stdout.trimEnd().endsWith('/'))) return null;
+  if (answer.exitCode !== 0) return silent('no-answer');
+  // A folder name can hold a line break: the git folder has as many lines as the path of the entry.
+  const dotGit = path.join(realDir(root), '.git');
+  const gitDir = answer.stdout.split('\n').slice(0, dotGit.split('\n').length).join('\n');
+  return silent(isInside(gitDir, dotGit) && isInside(dotGit, gitDir) ? 'other-top-level' : 'no-answer');
 }
 
 /**
