@@ -2206,20 +2206,20 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
 
   test('--show-toplevel succeeds with blank stdout → {inside:true, worktreeRoot:null}', () => {
     const git = makeFaultyGit({
-      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '   \n' : 'true\n' }),
+      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '\ntrue\n' : 'true\n' }),
     });
     assert.deepStrictEqual(
       gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
       { inside: true, worktreeRoot: null });
   });
 
-  test('--show-toplevel succeeds → the trimmed path is returned', () => {
+  test('--show-toplevel succeeds → the path is returned whole, with its final space', () => {
     const git = makeFaultyGit({
-      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '  /repo/root  \n' : 'true\n' }),
+      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root \ntrue\n' : 'true\n' }),
     });
     assert.deepStrictEqual(
       gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
-      { inside: true, worktreeRoot: '/repo/root' });
+      { inside: true, worktreeRoot: '/repo/root ' });
   });
 
   test('execGit THROWS → {inside:false, worktreeRoot:null} (catch arm)', () => {
@@ -2230,12 +2230,12 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
 
   test('both worktree probes are bounded and receive the caller cwd', () => {
     const git = makeFaultyGit({
-      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root\n' : 'true\n' }),
+      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root\ntrue\n' : 'true\n' }),
     });
     gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/some/cwd'), { execGit: git });
     assert.deepStrictEqual(git.calls, [
       { args: ['rev-parse', '--is-inside-work-tree'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
-      { args: ['rev-parse', '--show-toplevel'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
+      { args: ['rev-parse', '--show-toplevel', '--is-inside-work-tree'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
     ]);
   });
 });

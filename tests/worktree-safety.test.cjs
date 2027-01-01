@@ -8337,18 +8337,9 @@ const fs = require('fs');
 const path = require('path');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 const { runHook: seamRunHookGate } = require('./helpers/process-seam.cjs');
-const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-// Bash guard snippets in this block are exercised via `bash -c`, matching
-// the pre-migration execFileSync('bash', ...) throw-on-non-zero idiom the
-// tests below are written against (some catch and read err.status/
-// err.stderr explicitly). Uses the shared tests/helpers/git-fixture.cjs
-// throw mechanism, for a non-git (`bash`) target.
-function runBashOrThrow(script, opts) {
-  const r = seamRunHookGate('-c', [script], { interpreter: 'bash', ...opts });
-  throwIfFailed(r, 'bash -c <script>');
-  return r.stdout;
-}
 
 // Bash snippet extracted from execute-phase.md (the SUBMODULE_PATHS parse +
 // per-plan intersection logic with normalization + bidirectional matching).
@@ -8820,101 +8811,61 @@ describe('quick.md executor pre-commit submodule guard (#2772)', () => {
     );
   });
 
-  // Behavioral: extract the guard logic and run it against a fixture repo.
-  // We simulate the executor's commit-time guard and assert it aborts when a
-  // staged path falls inside a SUBMODULE_PATHS entry, and passes otherwise.
-  const QUICK_GUARD_SNIPPET = [
-    'set +e',
-    'STAGED=$(git diff --cached --name-only)',
-    'if [ -n "$SUBMODULE_PATHS" ]; then',
-    '  for sm_raw in $SUBMODULE_PATHS; do',
-    '    sm="${sm_raw#./}"',
-    '    sm="${sm%/}"',
-    '    [ -z "$sm" ] && continue',
-    '    for f_raw in $STAGED; do',
-    '      f="${f_raw#./}"',
-    '      f="${f%/}"',
-    '      case "$f" in',
-    '        "$sm"|"$sm"/*)',
-    '          echo "ABORT: staged path $f_raw falls inside submodule $sm — re-run with workflow.use_worktrees=false" >&2',
-    '          exit 1 ;;',
-    '      esac',
-    '    done',
-    '  done',
-    'fi',
-    'echo "OK"',
-  ].join('\n');
-
-  test('guard ABORTs when a staged path falls inside a submodule', () => {
-    const repo = createTempGitProject('gsd-test-2772-quick-abort-');
-    try {
-      // Create a file inside the submodule path and stage it.
-      fs.mkdirSync(path.join(repo, 'vendor', 'foo'), { recursive: true });
-      fs.writeFileSync(path.join(repo, 'vendor', 'foo', 'bar.ts'), 'export {};\n');
-      gitOrThrow(['add', 'vendor/foo/bar.ts'], { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS });
-
-      let err;
-      try {
-        runBashOrThrow(QUICK_GUARD_SNIPPET, {
-          cwd: repo,
-          timeoutMs: SUBPROCESS_TIMEOUT_MS,
-          env: { ...process.env, SUBMODULE_PATHS: 'vendor/foo' },
+  // Behavioral: the block is taken from quick.md, its prompt escapes are removed, and it runs in a fixture repository,
+  // in bash and in zsh (which does not split an unquoted variable).
+  const guardBlock = () => {
+    const lines = splitLines(fs.readFileSync(quickPath, 'utf-8'));
+    const tag = lines.indexOf('<submodule_commit_guard>');
+    const open = lines.indexOf('\\`\\`\\`bash', tag);
+    const close = lines.indexOf('\\`\\`\\`', open + 1);
+    assert.ok(tag >= 0 && open > tag && close > open, 'quick.md holds a bash block in <submodule_commit_guard>');
+    return lines.slice(open + 1, close).join('\n').replace(/\\([$"`])/g, '$1');
+  };
+  const stageFile = (rel) => (repo, git) => {
+    fs.mkdirSync(path.join(repo, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), 'x\n');
+    git('add', '--', rel);
+  };
+  const CASES = [
+    { name: 'no staged path is in a submodule', modules: 'vendor/foo\nmy sub', stage: stageFile('vendor/foobar.ts') },
+    { name: 'a staged file is in a submodule', modules: './vendor/foo/', stage: stageFile('vendor/foo/bar.ts'), hit: 'vendor/foo/bar.ts' },
+    {
+      name: 'the submodule entry itself is staged',
+      modules: 'vendor/foo',
+      stage: (repo, git) => git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD').trim()},vendor/foo`),
+      hit: 'vendor/foo',
+    },
+    { name: 'the second of two submodules is hit', modules: 'vendor/foo\nlib/two', stage: stageFile('lib/two/a.js'), hit: 'lib/two/a.js' },
+    { name: 'the submodule name holds a space', modules: 'my sub', stage: stageFile('my sub/a.js'), hit: 'my sub/a.js' },
+    { name: 'the submodule name is outside ASCII', modules: 'm\u00f3dulo', stage: stageFile('m\u00f3dulo/a.js'), hit: 'dulo' },
+    { name: 'the call is made in a subfolder', modules: 'vendor/foo', stage: stageFile('vendor/foo/bar.ts'), at: 'vendor', hit: 'bar.ts' },
+    { name: 'git cannot list the staged files', modules: 'vendor/foo', stage: () => {}, brokenIndex: true, fails: true },
+  ];
+  const hasShell = (shell) => seamRunHookGate('-c', ['exit 0'], { interpreter: shell }).exitCode === 0;
+  for (const shell of ['bash', 'zsh']) {
+    for (const { name, modules, stage, at = '.', hit, brokenIndex, fails } of CASES) {
+      test(`guard in ${shell}: ${name}`, (t) => {
+        if (!hasShell(shell)) return t.skip(`${shell} is not installed`);
+        const repo = createTempGitProject('gsd-test-2772-quick-guard-');
+        t.after(() => cleanup(repo));
+        stage(repo, (...args) => gitOrThrow(args, { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS }));
+        const env = { ...process.env, SUBMODULE_PATHS: modules };
+        if (brokenIndex) {
+          env.GIT_INDEX_FILE = path.join(repo, 'broken-index');
+          fs.writeFileSync(env.GIT_INDEX_FILE, 'not an index\n');
+        }
+        const result = seamRunHookGate('-c', [guardBlock()], {
+          interpreter: shell, cwd: path.join(repo, at), timeoutMs: SUBPROCESS_TIMEOUT_MS, env,
         });
-      } catch (e) {
-        err = e;
-      }
-      assert.ok(err, 'guard must exit non-zero when staged path is inside submodule');
-      assert.equal(err.status, 1, 'guard must exit with status 1');
-      const stderr = err.stderr ? err.stderr.toString() : '';
-      assert.match(stderr, /ABORT: staged path vendor\/foo\/bar\.ts/);
-      assert.match(stderr, /vendor\/foo/);
-    } finally {
-      cleanup(repo);
-    }
-  });
-
-  test('guard passes when no staged path falls inside a submodule', () => {
-    const repo = createTempGitProject('gsd-test-2772-quick-pass-');
-    try {
-      fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(repo, 'src', 'index.ts'), 'export {};\n');
-      gitOrThrow(['add', 'src/index.ts'], { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS });
-
-      const out = runBashOrThrow(QUICK_GUARD_SNIPPET, {
-        cwd: repo,
-        timeoutMs: SUBPROCESS_TIMEOUT_MS,
-        env: { ...process.env, SUBMODULE_PATHS: 'vendor/foo' },
+        assert.equal(result.exitCode, hit || fails ? 1 : 0, result.stderr);
+        if (hit) {
+          assert.match(result.stderr, /ABORT: staged path .*falls inside submodule .*workflow\.use_worktrees=false/);
+          assert.equal(result.stderr.includes(hit), true, result.stderr);
+        }
+        if (fails) assert.match(result.stderr, /ABORT: git could not list the staged files\./);
       });
-      assert.match(out, /OK/);
-    } finally {
-      cleanup(repo);
     }
-  });
-
-  test('guard normalizes leading "./" on staged paths and still ABORTs', () => {
-    const repo = createTempGitProject('gsd-test-2772-quick-norm-');
-    try {
-      fs.mkdirSync(path.join(repo, 'vendor', 'foo'), { recursive: true });
-      fs.writeFileSync(path.join(repo, 'vendor', 'foo', 'bar.ts'), 'export {};\n');
-      gitOrThrow(['add', 'vendor/foo/bar.ts'], { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS });
-
-      let err;
-      try {
-        // Submodule path declared with ./ prefix — must still match.
-        runBashOrThrow(QUICK_GUARD_SNIPPET, {
-          cwd: repo,
-          timeoutMs: SUBPROCESS_TIMEOUT_MS,
-          env: { ...process.env, SUBMODULE_PATHS: './vendor/foo' },
-        });
-      } catch (e) {
-        err = e;
-      }
-      assert.ok(err, 'guard must abort even when SUBMODULE_PATHS uses ./ prefix');
-      assert.equal(err.status, 1);
-    } finally {
-      cleanup(repo);
-    }
-  });
+  }
 });
   });
 }

@@ -15,7 +15,7 @@ const path = require('node:path');
 const { STATE, makeProject, writeConfig, gitIn, cli, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
 const { parseWorktreeEntries, listLinkedWorktreePaths } = require('../gsd-core/bin/lib/worktree-safety.cjs');
 const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -1556,6 +1556,133 @@ describe('#7888: a line break in the path of the project cuts the top level that
       }
     });
   }
+
+  /** A main checkout at `main` and its linked worktree at `lw`, removed when the test `t` ends. */
+  function twoCheckouts(t, prefix, fill) {
+    const holder = fs.realpathSync.native(createTempDir(prefix));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const main = path.join(holder, 'main');
+    const linked = path.join(holder, 'lw');
+    const project = { root: main, home, planning: path.join(main, '.planning') };
+    const inLinked = { root: linked, home, planning: path.join(linked, '.planning') };
+    fs.mkdirSync(main);
+    gitIn(project, ['init', '-q', '-b', 'main'], main);
+    fill(project, holder);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], main);
+    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
+    return { holder, home, main, linked, project, inLinked };
+  }
+  const LOCAL = ['-c', 'protocol.file.allow=always'];
+  const addPlanningSubmodule = (project, holder) => {
+    const source = path.join(holder, 'plans');
+    fs.mkdirSync(source);
+    gitIn(project, ['init', '-q', '-b', 'main'], source);
+    fs.writeFileSync(path.join(source, 'config.json'), '{"commit_docs":false}');
+    fs.writeFileSync(path.join(source, 'STATE.md'), STATE);
+    gitIn(project, ['add', '-A'], source);
+    gitIn(project, ['commit', '-q', '-m', 'seed'], source);
+    gitIn(project, [...LOCAL, 'submodule', 'add', '-q', source, '.planning']);
+  };
+
+  // `.planning` leads to another place of the own checkout, or into a submodule of the own repository.
+  const OWN_FORMS = {
+    'a submodule, empty in the linked worktree': { fill: addPlanningSubmodule },
+    'a submodule, initialised in the linked worktree': {
+      fill: addPlanningSubmodule,
+      after: (project, linked) => gitIn(project, [...LOCAL, 'submodule', 'update', '--init', '-q'], linked),
+    },
+    'a tracked link to a folder of the repository': {
+      fill: (project) => {
+        const data = path.join(project.root, 'data');
+        fs.mkdirSync(data);
+        fs.writeFileSync(path.join(data, 'config.json'), '{"commit_docs":false}');
+        fs.writeFileSync(path.join(data, 'STATE.md'), STATE);
+        fs.symlinkSync('data', project.planning, 'dir');
+        gitIn(project, ['add', '-A']);
+      },
+    },
+  };
+  for (const [form, { fill, after }] of Object.entries(OWN_FORMS)) {
+    test(`each checkout lists the run of the other one when .planning is ${form}`, { skip }, (t) => {
+      const { linked, project, inLinked } = twoCheckouts(t, 'gsd-7888-own-', fill);
+      after?.(project, linked);
+      const ofMain = startRun(project, 'quick', 'mine');
+      const ofLinked = startRun(inLinked, 'quick', 'other');
+      assert.equal(cli(inLinked, ['run', 'list']).output.includes(ofMain), true, 'the run of the main checkout');
+      assert.equal(cli(project, ['run', 'list']).output.includes(ofLinked), true, 'the run of the linked worktree');
+    });
+  }
+
+  // Each run folder of another worktree is asked, not only its `.planning`.
+  const WORKSTREAMS = {
+    'workstreams is a link to that of another project': (project, planning, theirs) => {
+      fs.symlinkSync(path.join(theirs, 'workstreams'), path.join(planning, 'workstreams'), 'junction');
+      return false;
+    },
+    'the workstream is a link to that of another project': (project, planning, theirs) => {
+      fs.mkdirSync(path.join(planning, 'workstreams'));
+      fs.symlinkSync(path.join(theirs, 'workstreams', 'x'), path.join(planning, 'workstreams', 'x'), 'junction');
+      return false;
+    },
+    'the workstream is a repository of its own': (project, planning) => {
+      const own = path.join(planning, 'workstreams', 'x');
+      fs.mkdirSync(own, { recursive: true });
+      fs.writeFileSync(path.join(own, 'STATE.md'), STATE);
+      gitIn(project, ['init', '-q', '-b', 'main'], own);
+      return false;
+    },
+    'the workstream is a plain folder': (project, planning) => {
+      fs.mkdirSync(path.join(planning, 'workstreams', 'x'), { recursive: true });
+      fs.writeFileSync(path.join(planning, 'workstreams', 'x', 'STATE.md'), STATE);
+      return true;
+    },
+  };
+  for (const [form, make] of Object.entries(WORKSTREAMS)) {
+    test(`a run of a workstream of a linked worktree is listed only when its folder is of that checkout: ${form}`, { skip }, (t) => {
+      const { holder, project, inLinked } = twoCheckouts(t, 'gsd-7888-ws-', () => {});
+      writePlanning(project.root);
+      writePlanning(inLinked.root);
+      const other = path.join(holder, 'other');
+      writePlanning(other);
+      fs.mkdirSync(path.join(other, '.planning', 'workstreams', 'x'), { recursive: true });
+      fs.writeFileSync(path.join(other, '.planning', 'workstreams', 'x', 'STATE.md'), STATE);
+      const plain = make(project, inLinked.planning, path.join(other, '.planning'));
+      const starts = form.includes('another project') ? { ...inLinked, root: other } : inLinked;
+      const run = startRun(starts, 'quick', 'theirs', ['--ws', 'x']);
+      const folder = path.join(starts.root, '.planning', 'workstreams', 'x');
+      const before = filesOf(folder);
+
+      const listed = cli(project, ['run', 'list']);
+      assert.equal(listed.exitCode, 0, listed.output);
+      assert.equal(listed.output.includes(run), plain, listed.output);
+      if (!plain) {
+        cli(project, ['query', 'init.quick', '--run', run]);
+        cli(project, ['run', 'end', '--run', run]);
+        assert.deepEqual(filesOf(folder), before);
+      }
+    });
+  }
+
+  test('phase add does not wait at a ROADMAP.md of another worktree that is a FIFO', { skip }, (t) => {
+    const { project, inLinked } = twoCheckouts(t, 'gsd-7888-fifo-', () => {});
+    writePlanning(project.root);
+    fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n');
+    fs.mkdirSync(inLinked.planning);
+    const made = runHook(path.join(inLinked.planning, 'ROADMAP.md'), [], { interpreter: 'mkfifo' });
+    assert.equal(made.exitCode, 0, made.stderr);
+    assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 2);
+  });
+
+  test('init.onboard in "p " beside "p" names "p " as the git worktree root', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-space-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const [neighbour, own] = ['p', 'p '].map((name) => path.join(holder, name));
+    const project = { root: own, home, planning: path.join(own, '.planning') };
+    for (const dir of [neighbour, own]) { fs.mkdirSync(dir); planned({ ...project, root: dir }, dir); }
+    assert.equal(ok(project, ['query', 'init.onboard']).git_worktree_root, own);
+  });
 
   test('the own .planning may be a link, and the phase numbers behind a linked one of another worktree stay taken', { skip }, (t) => {
     const holder = fs.realpathSync.native(createTempDir('gsd-7888-step-'));
