@@ -21,7 +21,7 @@ import { extractDecisions, citesDecisionId } from './decisions.cjs';
 import type { Decision } from './decisions.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { collectSections, extractXmlTagBodies } from './markdown-sectionizer.cjs';
-import { tryWithinRoot, PathAcceptance } from './security.cjs';
+import { tryWithinOnDisk } from './security.cjs';
 import { readDirEvidence, readTextEvidence, statEvidence, evidenceFound, evidenceFromError } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import capabilityLedgerMod = require('./capability-ledger.cjs');
@@ -307,7 +307,8 @@ export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[
       // As with unread commits (#7317): the other evidence counts, and the gate notes what it did not see.
       if ('reason' in places) return { ...evidenceFound(''), unread: places.reason };
       const { candidate, root } = places.of(file);
-      const contained = tryWithinRoot(candidate, root, PathAcceptance.AbsoluteInsideRoot);
+      // On disk names (#7888): `root` can be git's answer and `candidate` spelled as the project is.
+      const contained = tryWithinOnDisk(candidate, root);
       if (contained === null) continue;
       // An absent listed file contributes nothing readable (`''`); one that exists but cannot be
       // read is `unreadable` — the decision it may cite was never seen (#5170).

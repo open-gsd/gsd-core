@@ -38,7 +38,7 @@ import configLoader = require('./config-loader.cjs');
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
 import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
-import { sanitizeLabel, PathAcceptance, tryWithinRoot, tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
+import { sanitizeLabel, tryWithinOnDisk, isSameOnDisk, tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -883,7 +883,7 @@ function typedRoot(root: string, full: string): string | null {
   if (tryWithinRootLexical(full, root) !== null) return root;
   const above: string[] = [];
   for (let at = path.dirname(full); at !== path.dirname(at); at = path.dirname(at)) above.unshift(at);
-  return above.find((folder) => fs.existsSync(folder) && fs.realpathSync.native(folder) === root) ?? null;
+  return above.find((folder) => fs.existsSync(folder) && isSameOnDisk(folder, root)) ?? null;
 }
 
 /**
@@ -913,8 +913,8 @@ function cannotBeAdded(ctx: ProjectContext, cwd: string, file: string, tracked: 
   const full = path.resolve(cwd, file);
   if (linkOnPath(cwd, full) || linkOnPath(ctx.planningRoot, full)) return true;
   if (!fs.existsSync(full)) return false;
-  const real = fs.realpathSync.native(full);
-  const inside = (root: string) => tryWithinRoot(real, root, PathAcceptance.AbsoluteInsideRoot) !== null;
+  // `cwd` is git's answer and the planning folder is spelled as the project is (#7888).
+  const inside = (root: string) => tryWithinOnDisk(full, root) !== null;
   if (!inside(cwd)) return inside(ctx.planningRoot);
   // check-ignore takes no literal magic, and reads a leading colon as magic.
   return !tracked && stepGit(cwd, ['check-ignore', '-q', '--', file.startsWith(':') ? `./${file}` : file]).exitCode === 0;

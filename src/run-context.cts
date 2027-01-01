@@ -29,6 +29,7 @@ import worktreeSafety = require('./worktree-safety.cjs');
 import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync, saysNoRepository } from './shell-command-projection.cjs';
 import { requireProjectContext, staysInCheckout, type ProjectContext } from './project-context.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
+import { isSameOnDisk } from './security.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
 import { REVIEWER_LANES, LANE_SLUG_RE, mergeReviewerLanes } from './review-lane-descriptor.cjs';
@@ -723,7 +724,8 @@ function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
     if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)) {
       for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir }).ownOrGone()) {
         const other = path.resolve(checkout, relative);
-        if (other === planning) continue;
+        // On disk names: git's `checkout` and the project's `planning` can spell this checkout's own folder apart.
+        if (isSameOnDisk(other, planning)) continue;
         // A folder that leads out of that worktree, or lies in another repository, can be that of another project; each
         // runs folder is asked (#7888).
         for (const folder of workstreamFolders(other)) {

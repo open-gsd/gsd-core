@@ -302,6 +302,20 @@ export function tryWithinRoot(candidate: unknown, root: unknown, policy: PathAcc
 }
 
 /**
+ * `candidate` resolved, when it is `folder` or below it as the disk names them; else null (#7888). git prints a folder
+ * as the disk names it, while a shell or a flag can spell it otherwise: by a short name on Windows, or in another letter
+ * case. The default of `tryWithinRoot` keeps both spellings, so a comparison with an answer of git uses this one.
+ */
+export function tryWithinOnDisk(candidate: string, folder: string, realpath: (file: string) => string = realPathOnDisk): ContainedPath | null {
+  const result = validatePath(candidate, folder, { allowAbsolute: true, realpath });
+  return result.safe ? (result.resolved as ContainedPath) : null;
+}
+
+/** Whether two spellings name one folder or file (`tryWithinOnDisk`). */
+export const isSameOnDisk = (a: string, b: string, realpath: (file: string) => string = realPathOnDisk): boolean =>
+  tryWithinOnDisk(a, b, realpath) !== null && tryWithinOnDisk(b, a, realpath) !== null;
+
+/**
  * Validate a file path and throw on traversal attempt.
  * Convenience wrapper around validatePath for use in CLI commands.
  *

@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, tryWithinRootLexical, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -819,8 +819,8 @@ export function commitRepositories(ctx: ProjectContext): { repositories: CommitR
   return { repositories, unanswered };
 }
 
-/** Whether `dir` is `outer` or below it, with symlinks resolved. */
-const isInside = (outer: string, dir: string): boolean => tryWithinRoot(dir, outer, PathAcceptance.AbsoluteInsideRoot) !== null;
+/** Whether `dir` is `outer` or below it, as the disk names them: one of the two can be an answer of git. */
+const isInside = (outer: string, dir: string): boolean => tryWithinOnDisk(dir, outer) !== null;
 
 /** Why `planning.sub_repos` cannot be read, or null when it can. */
 export function subReposProblem(ctx: ProjectContext): string | null {
@@ -1047,7 +1047,8 @@ export function silentListedRepositories(ctx: ProjectContext): SilentRepository[
     const { worktreeRoot, projectRoot } = ctx;
     if (listed.length === 0 || isInside(worktreeRoot, projectRoot)) return silentOf(listed);
     const own = listed.filter((repo) => isInside(worktreeRoot, repo.realPath));
-    const probed = new Set(own.map((repo) => repo.realPath));
+    // As the disk names them, since `realDir` below does; a folder that cannot be resolved stays as it is.
+    const probed = new Set<string>(own.map((repo) => tryWithinOnDisk(repo.realPath, repo.realPath) ?? repo.realPath));
     const there = placesBelow(realDir(projectRoot)).flatMap((below) => listed.flatMap(({ name, folder }) => {
       // The place of the name in the project folder: a name can go out of that folder and back in, and joined to
       // another checkout as written it would leave that one.
