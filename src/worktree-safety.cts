@@ -3639,7 +3639,9 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
       const tracked = new Set<string>();
       const gitlinks: string[] = [];
       for (let from = 0; from < topNames.length; from += 100) {
-        const staged = run(['ls-files', '-s', '-z', '--', ...topNames.slice(from, from + 100).map((n) => `:(literal)${n}`)]);
+        // With `GIT_LITERAL_PATHSPECS` of the user the magic would be part of each name: nothing would be listed, and a
+        // submodule path with files would pass for empty. No hook of the user inherits the option (see `run`).
+        const staged = run(['--no-literal-pathspecs', 'ls-files', '-s', '-z', '--', ...topNames.slice(from, from + 100).map((n) => `:(literal)${n}`)]);
         if (!gitResultOk(staged)) return unverified();
         for (const record of staged.stdout.split('\0')) {
           const tab = record.indexOf('\t');
@@ -3699,7 +3701,8 @@ function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: stri
  * is a copy, so that planning files a project does not commit do not keep every folder.
  */
 function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>, rescued?: Set<string>): 'none' | 'present' | 'unverified' {
-  const list = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS];
+  // The patterns are magic: read as plain names (`GIT_LITERAL_PATHSPECS`) they find no secret.
+  const list = ['--no-literal-pathspecs', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS];
   const listed = rescued !== undefined
     ? execGit(['-c', 'core.fsmonitor=false', '-C', dir, ...list], { cwd: topLevel })
     : withThrowawayIndex<GitResult | null>((index) => execGit(
@@ -3870,7 +3873,7 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
     }
 
     // D3 disqualifiers.
-    const tracked = execGit(['ls-files', '-z', '--', `:(icase,literal).claude/worktrees/${name}`], { cwd: sweep.topLevel });
+    const tracked = execGit(['--no-literal-pathspecs', 'ls-files', '-z', '--', `:(icase,literal).claude/worktrees/${name}`], { cwd: sweep.topLevel });
     if (!gitResultOk(tracked)) { skip(dir, 'residue_unverified'); continue; }
     if (tracked.stdout !== '') { skip(dir, 'residue_tracked'); continue; }
     const realDir = canonicalPath(dir);
@@ -3948,7 +3951,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   // D3 disqualifiers, except the age guard.
   const rel = path.relative(top, dir);
   if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-    const tracked = execGit(['ls-files', '-z', '--', `:(icase,literal)${rel.split(path.sep).join('/')}`], { cwd: top });
+    const tracked = execGit(['--no-literal-pathspecs', 'ls-files', '-z', '--', `:(icase,literal)${rel.split(path.sep).join('/')}`], { cwd: top });
     if (!gitResultOk(tracked)) return unverified('whether the main checkout tracks it');
     if (tracked.stdout !== '') return holds('the main checkout tracks files at its path', []);
   }
