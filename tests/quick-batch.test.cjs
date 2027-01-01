@@ -1877,10 +1877,74 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(elsewhere.exitCode, 0, elsewhere.output);
     // A listed folder that is not there leaves the question unanswered too; a plain folder does not.
     cleanup(api);
-    assert.match(update(apiHead).output, /git did not answer in [^,.]*api/);
+    assert.match(update(apiHead).output, /api[^,.]* is no folder that can be read, so git was not started there/);
     fs.mkdirSync(api);
     assert.match(update(apiHead).output, /git knows no commit/);
   });
+
+  test('from a sub_repos folder that does not answer, and from its linked worktree, create, update and resume write nothing (#8113)', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const api = subRepo(project, 'api');
+    const apiHead = gitIn(project, ['rev-parse', 'HEAD'], api);
+    const tree = path.join(project.root, 'api-tree');
+    gitIn(project, ['worktree', 'add', '-q', '-b', 'work', tree], api);
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file], { cwd: api }).json.batch_id;
+    const batches = path.join(project.planning, 'quick-batches');
+    const manifest = path.join(batches, id, 'BATCH.json');
+    // git now reports the project folder as the top level of `api`, so `api` is not a repository of its own.
+    gitIn(project, ['config', 'core.worktree', project.root], api);
+    const before = fs.readFileSync(manifest, 'utf-8');
+    for (const cwd of [api, tree]) {
+      for (const args of [
+        ['quick-batch', 'update', '--batch', id, '--record-head'],
+        ['quick-batch', 'update', '--batch', id, '--updates', '[]', '--head-revision', 'HEAD'],
+        ['quick-batch', 'update', '--batch', id, '--updates', '[]', '--head-revision', apiHead],
+        ['quick-batch', 'create', '--file', file],
+        ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD'],
+        ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD'],
+        ['quick-batch', 'resume', '--batch', id, '--current-base-revision', apiHead],
+        ['git', 'commit-changes', 'feat: x'],
+      ]) {
+        const refused = cli(project, args, { cwd });
+        assert.notEqual(refused.exitCode, 0, `${args.join(' ')}: ${refused.output}`);
+        assert.match(refused.output, /git did not answer in [^,.]*api/, args.join(' '));
+      }
+    }
+    assert.equal(fs.readFileSync(manifest, 'utf-8'), before);
+    assert.deepEqual(fs.readdirSync(batches), [id]);
+    // A shell in the project folder goes on beside the folder that does not answer.
+    for (const args of [
+      ['quick-batch', 'update', '--batch', id, '--record-head'],
+      ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD'],
+    ]) {
+      const done = cli(project, args);
+      assert.equal(done.exitCode, 0, `${args.join(' ')}: ${done.output}`);
+    }
+  });
+
+  for (const verb of ['update', 'resume']) {
+    test(`${verb} names a project folder that does not answer, and prints no command for another repository (#8113)`, (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+      const api = subRepo(project, 'api');
+      const rootHead = gitIn(project, ['rev-parse', 'HEAD']);
+      const file = path.join(project.planning, 'tasks.md');
+      fs.writeFileSync(file, '- one\n- two\n');
+      const id = cli(project, ['quick-batch', 'create', '--file', file, '--base-revision', 'HEAD']).json.batch_id;
+      const manifest = path.join(project.planning, 'quick-batches', id, 'BATCH.json');
+      const before = fs.readFileSync(manifest, 'utf-8');
+      fs.appendFileSync(path.join(project.root, '.git', 'config'), '[bad\n');
+      const args = verb === 'update'
+        ? ['--updates', '[]', '--head-revision', rootHead]
+        : ['--current-base-revision', 'HEAD'];
+      const refused = cli(project, ['quick-batch', verb, '--batch', id, ...args], { cwd: api });
+      assert.notEqual(refused.exitCode, 0, refused.output);
+      assert.match(refused.output, /git did not answer in [^,.]*gsd-7888-/);
+      assert.doesNotMatch(refused.output, /git (knows|has) no commit|--head-revision [0-9a-f]{40}/);
+      assert.equal(fs.readFileSync(manifest, 'utf-8'), before);
+    });
+  }
 
   // The main checkout holds `.planning`, which git ignores, and the user works in a linked worktree.
   for (const [label, where] of [['beside the main checkout', null], ['inside the main checkout', '.wt']]) {
