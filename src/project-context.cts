@@ -30,7 +30,7 @@ import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAccepta
 import { onlyBareRepositoryConfig } from './read-only-git-env.cjs';
 import { NO_PLANTED_REPOSITORY } from './git-info-exclude.cjs';
 const { readConfigFileBounded } = configFileReadMod;
-const { DEFAULT_GIT_TIMEOUT_MS, parseWorktreeEntries } = worktreeSafetyMod;
+const { DEFAULT_GIT_TIMEOUT_MS } = worktreeSafetyMod;
 
 const FIND_PROJECT_ROOT_MAX_DEPTH = 10;
 
