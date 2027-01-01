@@ -693,7 +693,7 @@ function commitRepository(dir: string, leading: readonly string[] = []): CommitR
 const probeSubRepo = (dir: string) =>
   probeOwnRepository(dir, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING }).kind;
 
-/** A repository that cannot be asked: the project folder (`name` '') or a `planning.sub_repos` folder. */
+/** A repository that cannot be asked: the project folder or the folder of the shell (`name` ''), or a listed one. */
 export interface SilentRepository {
   name: string;
   folder: string;
@@ -785,28 +785,50 @@ export function subReposProblem(ctx: ProjectContext): string | null {
   }
 }
 
-/** Whether `dir` is a folder of `root` with no `.git` entry of its own between the two, or `root` itself. */
-function isPlainFolderOf(root: string, dir: string): boolean {
-  if (!isInside(root, dir)) return false;
+/** The nearest folder from `dir` up to, but not including, `root` that has a `.git` entry (`readRootGitEntry`). */
+function repositoryBelow(root: string, dir: string): string | null {
   for (let at = path.resolve(dir); !isInside(at, root); at = path.dirname(at)) {
-    if (readRootGitEntry(at).kind !== 'none' || path.dirname(at) === at) return false;
+    if (readRootGitEntry(at).kind !== 'none') return at;
+    if (path.dirname(at) === at) break;
   }
-  return true;
+  return null;
 }
 
 /** What `workingCheckout` answers. `dir` is where git runs; `folder` and `realPath` are the listed sub-repo. */
 export type WorkingCheckout =
   | { kind: 'project'; dir: string; leading: readonly string[] }
   | { kind: 'sub-repo'; dir: string; leading: readonly string[]; name: string; folder: string; realPath: string }
+  | OtherCheckout
   | { kind: 'unanswered'; silent: SilentRepository };
 
 /**
+ * A repository of its own in which the shell works and that is neither the project folder's nor a listed one that
+ * answered. It has no `dir`: no commit of a batch is read or recorded there. `beside` is the silent repository below or
+ * beside which it stands, or null when it is only not listed.
+ */
+export interface OtherCheckout {
+  kind: 'other';
+  folder: string;
+  realPath: string;
+  beside: SilentRepository | null;
+}
+
+/** How a refusal of a batch command names an `other` checkout; `show` formats one folder. */
+export function otherText(checkout: OtherCheckout, show: (dir: string) => string): string {
+  const shell = `the shell is in ${show(checkout.realPath)}, a repository that is not in planning.sub_repos`;
+  return checkout.beside === null
+    ? `${shell} (list it in planning.sub_repos, or go to a listed folder or the project folder)`
+    : `${shell}, and ${silentText([checkout.beside], show)} (go to a listed folder or the project folder)`;
+}
+
+/**
  * The checkout in which the user works, where HEAD and names are read, and where the git verbs and a merge of a batch
- * run. It is the checkout of the shell when the repository of the shell is that of a configured sub-repo or of the
- * project folder, so a linked worktree of either counts. Else it is the project folder. It is `unanswered`, never the
- * project folder, when the repository in which the shell works does not answer: a listed folder in which the shell
- * stands, or the project folder, or, for a shell of neither, any silent one. A `planning.sub_repos` list that cannot be
- * read is a `ScopeUnreadable`.
+ * run. It is the checkout of the shell when its repository is that of a configured sub-repo, linked worktrees included.
+ * The project folder is an answer only when it is proven, in one of two ways: git answers for the shell from its nearest
+ * `.git` entry, and that repository (the common git folder) is the one of the project folder; or there is no `.git`
+ * entry from the folder of the shell up to the project folder. A shell in any other repository of its own
+ * (`probeOwnRepository`) is `other`. A shell for which git does not answer is `unanswered`, as is a shell in a listed
+ * folder that does not answer. A `planning.sub_repos` list that cannot be read is a `ScopeUnreadable`.
  */
 export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   requireProjectContext(ctx, 'workingCheckout');
@@ -821,21 +843,46 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   };
   const own = listed.find((repo) => repo.kind === 'own' && isOfShell(repo.realPath));
   const stands = startDir ? silent.find((repo) => isInside(repo.realPath, startDir)) : undefined;
+  // A `.git` entry below `root` that git passed over: it did not answer for the folder of the shell.
+  const passedOver = (root: string): string | null => {
+    const entry = startDir ? repositoryBelow(root, startDir) : null;
+    return entry === null || (isInside(entry, worktreeRoot) && isInside(worktreeRoot, entry)) ? null : entry;
+  };
+  const realOf = (folder: string): string => tryWithinRoot(folder, folder, PathAcceptance.AbsoluteInsideRoot) ?? folder;
+  const unanswered = (folder: string): WorkingCheckout =>
+    ({ kind: 'unanswered', silent: { name: '', folder, realPath: realOf(folder), reason: 'no-answer' } });
+  // Git answers for the shell from its nearest `.git` entry, and that checkout is a repository of its own.
+  const other = (beside: SilentRepository | null): WorkingCheckout | null => {
+    const entry = startDir ? repositoryBelow(projectRoot, startDir) : null;
+    if (ctx.gitCommonDir === null || entry === null || passedOver(projectRoot) !== null) return null;
+    return probeSubRepo(worktreeRoot) === 'own'
+      ? { kind: 'other', folder: worktreeRoot, realPath: realOf(worktreeRoot), beside }
+      : null;
+  };
   // A sub-repo of the shell that is inside the silent folder answers for the shell.
-  if (stands && !(own && isInside(stands.realPath, own.realPath))) return { kind: 'unanswered', silent: stands };
+  if (stands && !(own && isInside(stands.realPath, own.realPath))) {
+    return other(stands) ?? { kind: 'unanswered', silent: stands };
+  }
   if (own) {
+    const broken = passedOver(own.realPath);
+    if (broken !== null) return unanswered(broken);
     const { name, folder, realPath } = own;
     return { kind: 'sub-repo', dir: worktreeRoot, leading: SUB_REPO_GIT_HARDENING, name, folder, realPath };
   }
-  const ofProject = isOfShell(projectRoot);
   const project = silentProject(projectRoot);
-  if (ofProject || (startDir && isPlainFolderOf(projectRoot, startDir))) {
-    return project
-      ? { kind: 'unanswered', silent: project }
-      : { kind: 'project', dir: ofProject ? worktreeRoot : projectRoot, leading: [] };
+  const below = startDir ? repositoryBelow(projectRoot, startDir) : null;
+  const isProjectRepository = (): boolean => {
+    const { gitCommonDir } = ctx;
+    if (gitCommonDir === null || passedOver(projectRoot) !== null) return false;
+    const of = resolveProjectContext(projectRoot, { explicit: projectRoot }).gitCommonDir;
+    return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
+  };
+  const ofShell = !project && isProjectRepository();
+  if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
+    return { kind: 'project', dir: ofShell ? worktreeRoot : projectRoot, leading: [] };
   }
   const first = silent[0] ?? project;
-  return first ? { kind: 'unanswered', silent: first } : { kind: 'project', dir: projectRoot, leading: [] };
+  return other(first) ?? (first ? { kind: 'unanswered', silent: first } : unanswered(below ?? worktreeRoot));
 }
 
 /** Whether the repository of the shell is that of a configured sub-repo. A list that cannot be read names none. */
@@ -849,26 +896,35 @@ export function isSubRepoShell(ctx: ProjectContext): boolean {
   }
 }
 
-/**
- * The repository that does not answer and in which the user works, or null. A `planning.sub_repos` list that cannot be
- * read gives null: `subReposProblem` names it.
- */
-export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
-  requireProjectContext(ctx, 'silentCheckout');
+/** `workingCheckout`, or null for a `planning.sub_repos` list that cannot be read: `subReposProblem` names it. */
+function readableCheckout(ctx: ProjectContext): WorkingCheckout | null {
   try {
-    const checkout = workingCheckout(ctx);
-    return checkout.kind === 'unanswered' ? checkout.silent : null;
+    return workingCheckout(ctx);
   } catch (error) {
     if (error instanceof ScopeUnreadable) return null;
     throw error;
   }
 }
 
-/** The repository of the checkout in which the user works; null when it does not answer (`silentCheckout`). */
+/** The repository that does not answer and in which the user works, or null. */
+export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
+  requireProjectContext(ctx, 'silentCheckout');
+  const checkout = readableCheckout(ctx);
+  return checkout?.kind === 'unanswered' ? checkout.silent : null;
+}
+
+/** The `other` repository in which the user works, or null. */
+export function otherCheckout(ctx: ProjectContext): OtherCheckout | null {
+  requireProjectContext(ctx, 'otherCheckout');
+  const checkout = readableCheckout(ctx);
+  return checkout?.kind === 'other' ? checkout : null;
+}
+
+/** The repository of the checkout in which a batch reads commits; null for an `other` or `unanswered` one. */
 export function checkoutRepository(ctx: ProjectContext): CommitRepository | null {
   requireProjectContext(ctx, 'checkoutRepository');
   const checkout = workingCheckout(ctx);
-  return checkout.kind === 'unanswered' ? null : commitRepository(checkout.dir, checkout.leading);
+  return checkout.kind === 'unanswered' || checkout.kind === 'other' ? null : commitRepository(checkout.dir, checkout.leading);
 }
 
 /**
@@ -890,7 +946,7 @@ export function headCommit(ctx: ProjectContext): HeadCommit {
   requireProjectContext(ctx, 'headCommit');
   try {
     const checkout = workingCheckout(ctx);
-    if (checkout.kind === 'unanswered') return 'no-answer';
+    if (checkout.kind === 'unanswered' || checkout.kind === 'other') return 'no-answer';
     const { dir, leading } = checkout;
     const git = makeGit(dir, localObjectsOnly(execGitSeam), leading);
     try {

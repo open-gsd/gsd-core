@@ -119,6 +119,10 @@ Under §2.4 this is a **visible behavior change**. Today, a planning commit made
 - the matching workflow updates
 - a `Changed` changeset
 
+#### Amendment (#7888): the start directory
+
+The context also holds `startDir`, the resolved start directory, which says in which repository the shell works. It is not one of the fields of §3 that `query project-context` prints: the verb writes those by name.
+
 #### Amendment (#6898): library functions take the context too
 
 Typing the verbs (Phases 2a to 2c-2) is not enough on its own: a library function that still takes `cwd: string` and calls a `planning-workspace` helper reintroduces a hand-resolved root one layer down. The program of #6898 therefore moves the layers below the verbs onto the context as well, by expand then contract:

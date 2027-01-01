@@ -51,7 +51,7 @@ import type { Result } from './write-set.cjs';
 import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
 import {
   checkoutRepository, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
-  silentCheckout, silentText, subReposProblem, type SilentRepository,
+  otherCheckout, otherText, silentCheckout, silentText, subReposProblem, type SilentRepository,
 } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
 import io = require('./io.cjs');
@@ -1365,8 +1365,8 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
 function noAnswerCause(ctx: ProjectContext, revision: string): string | null {
   requireProjectContext(ctx, 'noAnswerCause');
   if (subReposProblem(ctx) !== null) return null;
-  const silent = silentCheckout(ctx);
-  if (silent !== null) return unansweredText([silent]);
+  const cause = shellCause(ctx);
+  if (cause !== null) return cause;
   return COMMIT_ID_RE.test(revision) ? unansweredText(commitRepositories(ctx).unanswered) : null;
 }
 
@@ -1374,16 +1374,27 @@ function noAnswerCause(ctx: ProjectContext, revision: string): string | null {
 const unansweredText = (silent: readonly SilentRepository[]): string | null => silentText(silent, shownFolder);
 
 /**
+ * Why a batch command cannot read or record a commit in the checkout of the shell: its repository does not answer, or
+ * it is not one of the project (`otherCheckout`). Null when it can.
+ */
+function shellCause(ctx: ProjectContext): string | null {
+  const silent = silentCheckout(ctx);
+  if (silent !== null) return unansweredText([silent]);
+  const other = otherCheckout(ctx);
+  return other === null ? null : otherText(other, shownFolder);
+}
+
+/**
  * The refusal of `create`, `update` and `resume` before they touch the store: a `planning.sub_repos` list that cannot
- * be read, or a repository in which the user works that does not answer. Null when neither.
+ * be read, or a checkout of the shell that gives no commit of the batch (`shellCause`). Null when neither.
  */
 function checkoutRefusal(ctx: ProjectContext): { ok: false; reason: string } | null {
   const unreadable = subReposRefusal(ctx);
   if (unreadable !== null) return unreadable;
-  const silent = silentCheckout(ctx);
-  return silent === null
+  const cause = shellCause(ctx);
+  return cause === null
     ? null
-    : { ok: false, reason: `${unansweredText([silent])}, so the checkout of the batch cannot be read; nothing was written` };
+    : { ok: false, reason: `${cause}, so the checkout of the batch cannot be read; nothing was written` };
 }
 
 /**
@@ -1497,7 +1508,7 @@ function headRefusal(
       const [recordedIn, presentIn] = cause.folders;
       next = `Resume from ${recordedIn}.`
         // A repository that does not answer can be the one of the batch, so no command moves the batch then.
-        + (command === null || ('silent' in cause && cause.silent) ? '' :` To move the batch to the repository in ${presentIn} instead, record its commit with ${command} and resume again.`);
+        + (command === null || ('silent' in cause && cause.silent) ? '' : ` To move the batch to the repository in ${presentIn} instead, record its commit with ${command} and resume again.`);
     }
     return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
       + `current is ${present === '' ? 'unknown' : shownValue(present)}. ${next}`;

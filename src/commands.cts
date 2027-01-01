@@ -2165,9 +2165,9 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
 function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
   requireProjectContext(ctx, 'cmdCommit');
   // #7888: the records of a run are in the project folder, so a run commits them there from a shell in a configured
-  // sub-repo. `--project-dir` wins over this. A repository of the shell that does not answer commits nothing.
+  // sub-repo. `--project-dir` wins over this. A repository of the shell that does not answer commits nothing; one that is
+  // not of the project is refused by `commitRefusal`, as outside the worktree.
   const silent = ofRun ? silentCheckout(ctx) : null;
-  if (silent !== null) error(`${silentText([silent], (dir) => ioMod.formatDiagnosticToken(dir))}, so nothing is committed`, ERROR_REASON.USAGE);
   const toProject = ofRun && ctx.provenance.source !== 'explicit' && isSubRepoShell(ctx);
   if (toProject) ctx = resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot });
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config
@@ -2207,6 +2207,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     output(result, raw, 'skipped');
     return;
   }
+
+  // After the skips that need no git.
+  if (silent !== null) error(`${silentText([silent], (dir) => ioMod.formatDiagnosticToken(dir))}, so nothing is committed`, ERROR_REASON.USAGE);
 
   // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change. A
   // `.git` that git cannot use is not that case: it is refused below, as from the project folder.

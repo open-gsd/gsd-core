@@ -863,9 +863,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const git = require('./lib/git-base-branch.cjs');
     const config = () => require('./lib/config-loader.cjs').loadConfig(ctx, { persist: false });
     // #7888: git would run in the checkout of the shell, and it can answer there from another repository.
-    const { silentCheckout, silentText } = require('./lib/gate-evaluation-scope.cjs');
+    const { otherCheckout, silentCheckout, silentText } = require('./lib/gate-evaluation-scope.cjs');
     const silent = silentCheckout(ctx);
     if (silent !== null) error(`${silentText([silent], formatDiagnosticToken)}, so git did nothing`, ERROR_REASON.USAGE);
+    // In a repository that is not of the project the verb acts all the same, and the answer names the folder.
+    const other = otherCheckout(ctx);
     let step;
     if (subcommand === 'work-branch') {
       if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);
@@ -889,7 +891,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       });
     }
     if (!step.ok) error(step.message, step.reason);
-    output(step.value, raw);
+    output(other === null ? step.value : { ...step.value, folder: other.realPath }, raw);
   }
 
   /** `workflow.worktree_skip_hooks` as `config-get` reads it: the config of the active scope, strictly true. */
@@ -1327,7 +1329,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   // `--raw` prints the worktree root.
   function routeProjectContext({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('project-context'), error);
-    output(ctx, raw, ctx.worktreeRoot);
+    // By name: a field that the context holds for GSD alone does not reach the output.
+    const { projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance } = ctx;
+    output({ projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance }, raw, worktreeRoot);
   }
 
   function routeCommit({ args, cwd, raw, error, ctx, workstreamContext }) {

@@ -2013,7 +2013,8 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const tree = path.join(project.root, 'api-tree');
     gitIn(project, ['worktree', 'add', '-q', '-b', 'work', tree], api);
     fs.unlinkSync(path.join(api, '.git', 'HEAD'));
-    refusedIn(tree, /git did not answer/);
+    // git answers for the worktree, and `api` is now a folder without a repository (#8113).
+    refusedIn(tree, /a repository that is not in planning\.sub_repos/);
 
     // Proven: the project folder, a plain folder of it, and a linked worktree of its repository without .planning.
     const plain = path.join(project.root, 'docs');

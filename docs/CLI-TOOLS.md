@@ -2291,7 +2291,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `query commit <message> --run <id> --files <path>...` | From a shell in a configured `planning.sub_repos` folder, commits in the project folder. With no git there, prints `reason: skipped_no_git_in_project_folder` and exits 0. A `.git` folder without `HEAD` counts as no git. `--project-dir` wins. Commits nothing when git does not answer in the repository of your shell. |
 | `check dispatch-gate [--phase <key>] [--single-agent] [--host-only] [--commit-paths <path>...]` | With `--host-only` the verdict says only if the host can dispatch: no record and no base check. One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
 | `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
-| `git commit-changes <message>` | Commits all changes. `work-branch`, `commit-changes` and `commit-plan` do nothing when git does not answer in the repository of your shell. `.planning/` stays out when `commit_docs` is false. |
+| `git commit-changes <message>` | Commits all changes. `work-branch`, `commit-changes` and `commit-plan` do nothing when git does not answer in the repository of your shell. In a repository that is neither the project folder's nor a listed one they act there, and print its `folder`. `.planning/` stays out when `commit_docs` is false. |
 | `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out an untracked ignored file, and each file behind a link. Another tracked file that changed is committed. Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
 
 A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found`, `lock_unavailable` or `usage`. Without `--run`, `resume`, `update` and `complete`
@@ -3303,17 +3303,19 @@ node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates
 # must be a full commit id. If it is not, the refusal prints the command that records the present HEAD.
 # A recorded empty value is no revision. A recorded head is checked also without a base revision.
 # A recorded `HEAD` is accepted while the folder has no commit.
-# HEAD and names are read in the checkout of your shell. This applies when its repository is that of
-# the project folder or of a configured planning.sub_repos folder, linked worktrees included. Else
-# they are read in the project folder. Create, record, merge and resume a batch from the same
-# checkout. If the recorded commit is in another repository, the refusal names each folder in quotes.
-# A full commit id of a sub-repo is also a known commit. A planning.sub_repos list that cannot be
-# read is refused with the reason. A listed folder answers when it is a repository of its own, or
-# when it has no .git entry. create, update and resume write nothing when git does not answer in the
-# repository of your shell, and they name the folder. That repository is a listed folder in which
-# your shell stands, or the project folder. A shell in neither is refused for any folder that does
-# not answer. When another repository does not answer, and no repository has the commit, the refusal
-# says that git did not answer and names the folder.
+# HEAD and names are read in the checkout of your shell when its repository is that of the project
+# folder or of a configured planning.sub_repos folder, linked worktrees included. A folder of the
+# project folder with no .git entry up to it counts as the project folder. Create, record, merge and
+# resume a batch from the same checkout. If the recorded commit is in another repository, the refusal
+# names each folder in quotes. A full commit id of a sub-repo is also a known commit. A
+# planning.sub_repos list that cannot be read is refused with the reason. A listed folder answers
+# when it is a repository of its own, or when it has no .git entry.
+# create, update and resume write nothing from a shell in any other repository, and they name it: a
+# submodule, a repository that is not listed, or a worktree of a folder that holds only a bare
+# repository. Such a folder is not supported in planning.sub_repos for batches. They write nothing
+# also when git does not answer for your shell, or in the listed folder in which your shell stands,
+# or in the project folder. When another repository does not answer, and no repository has the
+# commit, the refusal says that git did not answer and names the folder.
 # A lookup never fetches a missing object. `check evaluation-scope` in a partial sub-repo clone can
 # report: a needed object is not in this clone.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
