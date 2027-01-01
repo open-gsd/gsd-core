@@ -32,6 +32,7 @@ const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
 const { loadConfig, isGitIgnored } = configLoaderMod;
+import { readSubRepoNames } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
 const { toPosixPath, generateSlugInternal, extractOneLinerFromBody } = coreUtilsMod;
@@ -3058,6 +3059,19 @@ function requireOwnRepository(repo: string, dir: string): void {
   error(`Sub-repo "${repo}" is not a git repository of its own. Run \`git init\` in it, or remove it from planning.sub_repos.`);
 }
 
+/**
+ * Stop unless each listed folder of `repos` is inside the workspace root and is a repository of its own.
+ * #7875: the names come from the project config. Each path is checked before git runs in any of them.
+ */
+function requireOwnSubRepos(repos: string[], cwd: string): void {
+  for (const repo of repos) {
+    if (tryWithinRoot(repo, cwd) === null || namesGitEntry(repo.replace(/\\/g, '/'))) {
+      error(`Sub-repo path is unsafe: "${repo}" in sub_repos is not a folder inside the workspace root`);
+    }
+  }
+  for (const repo of repos) requireOwnRepository(repo, path.join(cwd, repo));
+}
+
 function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdCommitToSubrepo');
   // ADR-4908 §3: `sub_repos` names are relative to the workspace that holds `.planning`.
@@ -3065,6 +3079,12 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
   if (!message) {
     error('commit message required');
   }
+
+  // #8113: loadConfig can replace the written list by the detected folders, and writes config.json. So a
+  // written folder that a file of this call uses is judged before loadConfig.
+  const spelled = (files ?? []).map((file) => path.posix.normalize(file.replace(/\\/g, '/')));
+  const written = Object.keys(groupFilesBySubrepo(spelled, readSubRepoNames(ctx, { tolerant: true })).grouped);
+  requireOwnSubRepos(written, cwd);
 
   const config = loadConfig(ctx);
   const commitTimeout = commitTimeoutMs(config.commit_timeout_ms);
@@ -3085,13 +3105,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     process.stderr.write(`Warning: ${unmatched.length} file(s) did not match any sub-repo prefix: ${unmatched.join(', ')}\n`);
   }
 
-  // #7875: the names come from the project config. Each is checked before git runs in any of them.
-  for (const repo of Object.keys(grouped)) {
-    if (tryWithinRoot(repo, cwd) === null || namesGitEntry(repo.replace(/\\/g, '/'))) {
-      error(`Sub-repo path is unsafe: "${repo}" in sub_repos is not a folder inside the workspace root`);
-    }
-  }
-  for (const repo of Object.keys(grouped)) requireOwnRepository(repo, path.join(cwd, repo));
+  requireOwnSubRepos(Object.keys(grouped).filter((repo) => !written.includes(repo)), cwd);
 
   const repos: Record<string, CommitToSubrepoRepoResult> = {};
   for (const [repo, repoFiles] of Object.entries(grouped)) {

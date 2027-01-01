@@ -21,7 +21,9 @@ const {
   evaluateEvaluationScope,
   commitIsAncestor,
   driverOverrideEnv,
+  createAncestryCheck,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const IDENTITY = {
@@ -1043,5 +1045,30 @@ describe('#8113 a listed folder must be a repository of its own', () => {
     const ws = makeWorkspace(['api'], { subRepos: ['ghost', 'api'] });
     const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
     assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, red), null);
+  });
+
+  test('#8113: one check run looks for the repositories once, however many questions it asks', () => {
+    const ws = makeWorkspace(['web', 'api'], { rootIsRepo: true });
+    commit(ws.repos.web, 'w.js', 'feat(01-01): web', 1_700_000_000);
+    const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
+    const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
+    const ctx = resolveProjectContext(ws.root);
+    const questions = [[red, green, true], [green, red, false], ['f'.repeat(40), green, null]];
+    const probesFor = (count) => {
+      let probes = 0;
+      const ask = createAncestryCheck(ctx, (args, opts) => {
+        if (args.includes('--show-toplevel')) probes += 1;
+        return execGit(args, opts);
+      });
+      for (let i = 0; i < count; i += 1) {
+        const [sha, of, expected] = questions[i % questions.length];
+        assert.equal(ask(sha, of), expected);
+        assert.equal(commitIsAncestor(ctx, sha, of), expected);
+      }
+      return probes;
+    };
+    const once = probesFor(1);
+    assert.ok(once > 0, 'the runner sees the probes');
+    assert.equal(probesFor(12), once);
   });
 });

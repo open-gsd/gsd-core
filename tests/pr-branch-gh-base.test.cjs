@@ -38,11 +38,13 @@ const GIT = 'git -c commit.gpgsign=false -c user.email=t@example.test -c user.na
  * `main` (so a base chosen from the sub-repo's default branch is distinguishable from the requested one). The target
  * fence runs with `target` as its first argument, then the companion-PR fence runs against `repoRel`.
  */
-function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash', prepare = () => {} }) {
+function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash', prepare = () => {}, control = false, inherited = '' }) {
   const dir = createTempDir('gsd-5972-');
+  // git itself records every git process here, also those that the node blocks start. Outside every repository.
+  const traceDir = createTempDir('gsd-5972-trace-');
   try {
     const out = path.join(dir, 'out.log');
-    const gitLog = path.join(dir, 'git.log');
+    const trace = path.join(traceDir, 'git-trace.jsonl');
     prepare(dir);
     const script = [
       'gsd_run() { echo main; }',
@@ -57,14 +59,16 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       runCompanion ? [
         `ROOT="$PWD"; REPO_REL="${repoRel}"; SUB_BRANCH=feature-sub-pr; COMMIT_MSG=m`,
         `RESULT='{"remote_slug":"o/r"}'`,
-        'git() { printf "%s\\n" "$*" >> "$GIT_LOG"; command git "$@"; }',
+        inherited,
         COMPANION_FENCE,
+        // The same block again for the repository of its own, so that the record is known to see its calls.
+        control ? `REPO_REL=sub; GH_ARGS="$GH_ARGS.control"\n${COMPANION_FENCE}` : '',
       ].join('\n') : '',
     ].join('\n');
     const res = runHook('-c', [script], {
       interpreter,
       cwd: dir,
-      env: { ...process.env, TARGET_ARG: target, GH_ARGS: out, PR_BASE_OUT: path.join(dir, 'base.txt'), GIT_LOG: gitLog },
+      env: { ...process.env, TARGET_ARG: target, GH_ARGS: out, PR_BASE_OUT: path.join(dir, 'base.txt'), GIT_TRACE2_EVENT: trace },
     });
     assert.equal(res.exitCode, 0, res.stderr);
     const base = fs.readFileSync(path.join(dir, 'base.txt'), 'utf8');
@@ -73,10 +77,19 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       const argv = splitLines(fs.readFileSync(out, 'utf8'));
       ghBase = argv[argv.indexOf('--base') + 1];
     }
-    const gitCalls = fs.existsSync(gitLog) ? splitLines(fs.readFileSync(gitLog, 'utf8')).filter(Boolean) : [];
+    // The folder (with `/` separators) and the subcommand of each `git -C <folder>` call.
+    const gitCalls = (fs.existsSync(trace) ? splitLines(fs.readFileSync(trace, 'utf8')).filter(Boolean) : [])
+      .map((line) => JSON.parse(line))
+      .filter((event) => event.event === 'start' && event.argv.includes('-C'))
+      .map((event) => {
+        let at = event.argv.indexOf('-C') + 2;
+        while (event.argv[at] === '-c') at += 2;
+        return { folder: event.argv[event.argv.indexOf('-C') + 1].replaceAll('\\', '/'), subcommand: event.argv[at] };
+      });
     return { prBase: base, ghBase, gitCalls, stderr: res.stderr };
   } finally {
     cleanup(dir);
+    cleanup(traceDir);
   }
 }
 
@@ -105,13 +118,20 @@ describe('#5972: gh receives the bare base branch, derived once from the target'
       }],
     ];
     for (const [repoRel, prepare] of kinds) {
-      const r = run({ target: 'main', repoRel, prepare });
-      assert.deepEqual(r.gitCalls.filter((call) => call.startsWith('-C ')), [], repoRel);
+      const r = run({ target: 'main', repoRel, prepare, control: true });
+      const callsIn = (name) => r.gitCalls.filter((call) => call.folder.endsWith(`/${name}`)).map((call) => call.subcommand);
+      assert.ok(callsIn('sub').length > 0, `${repoRel}: the record holds the calls in the repository of its own`);
+      // With a `.git` folder that holds HEAD, the check itself asks git. No other call reaches a refused folder.
+      const permitted = repoRel === 'parent/invalid' ? ['rev-parse'] : [];
+      assert.deepEqual(callsIn(repoRel).filter((subcommand) => !permitted.includes(subcommand)), [], repoRel);
       assert.match(r.stderr, new RegExp(`Refusing .*${repoRel}`));
       assert.equal(r.ghBase, 'main', repoRel);
     }
-    const own = run({ target: 'main' });
-    assert.ok(own.gitCalls.some((call) => call.startsWith('-C ')), 'the own repository is asked for the base branch');
+    // A repository-location variable from the caller does not change the answer.
+    for (const [repoRel, prepare] of kinds.filter(([name]) => name === 'empty' || name === 'parent/invalid')) {
+      const r = run({ target: 'main', repoRel, prepare, inherited: 'export GIT_DIR="$PWD/sub/.git"' });
+      assert.match(r.stderr, new RegExp(`Refusing .*${repoRel}`), `GIT_DIR: ${repoRel}`);
+    }
   });
 
   test('target main is unchanged', () => {

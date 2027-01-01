@@ -1307,6 +1307,7 @@ describe('init new-project: sub_repos_detected (#4458)', () => {
     tmpDir = fs.realpathSync(createTempProject());
     const cloneDir = path.join(tmpDir, 'child-clone');
     fs.mkdirSync(path.join(cloneDir, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(cloneDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
 
     const result = runGsdTools('init new-project', tmpDir);
     assert.ok(result.success, `init new-project failed: ${result.error}`);
