@@ -21,7 +21,7 @@ import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, i
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, type ProjectContext } from './project-context.cjs';
-import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText, subReposProblem } from './gate-evaluation-scope.cjs';
+import { astrayCheckout, isSubRepoShell, silentCheckout, silentListedRepositories, silentText, subReposProblem } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -2259,7 +2259,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   }
 
   // After the skips that need no git.
-  if (silent !== null) error(`${silentText([silent], (dir) => ioMod.formatDiagnosticToken(dir))}, so nothing is committed`, ERROR_REASON.USAGE);
+  // Without `--run` too: git runs in `worktreeRoot`, which must be the top of the repository of the shell.
+  const astray = silent ?? astrayCheckout(ctx);
+  if (astray !== null) error(`${silentText([astray], (dir) => ioMod.formatDiagnosticToken(dir))}, so nothing is committed`, ERROR_REASON.USAGE);
 
   // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change. A
   // `.git` that git cannot use is not that case: it is refused below, as from the project folder.

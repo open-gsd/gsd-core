@@ -629,13 +629,13 @@ function fetchEnv(cwd: string): Record<string, string> | undefined {
 
 /**
  * Whether `name` can be given to git as the name of a new or existing branch. The check of the full ref name reads no
- * repository, so a broken one gives the same answer, and `@{-1}` is not expanded. That form accepts `HEAD` and a
- * leading `-`, which are refused here. git is asked in the project folder: the top of the checkout is a line of git's
+ * repository, so a broken one gives the same answer, and `@{-1}` is not expanded. That form accepts `HEAD`, `@`
+ * (git reads it as `HEAD`) and a leading `-`, which are refused here. git is asked in the project folder: the top of the checkout is a line of git's
  * answer, which a line break in its path cuts short.
  */
 export function isWorkBranchName(ctx: ProjectContext, name: string): boolean {
   requireProjectContext(ctx, 'isWorkBranchName');
-  return !name.startsWith('-') && name !== 'HEAD'
+  return !name.startsWith('-') && name !== 'HEAD' && name !== '@'
     && stepGit(ctx.projectRoot, ['check-ref-format', `refs/heads/${name}`]).exitCode === 0;
 }
 

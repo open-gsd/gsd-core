@@ -748,13 +748,14 @@ export function silentText(silent: readonly SilentRepository[], show: (dir: stri
     .join(' and ');
   const asked = named((repo) => repo.reason !== 'not-a-folder' && !astray(repo));
   const other = named((repo) => repo.reason === 'not-a-folder');
-  const elsewhere = named(astray);
   // A path with a line break cuts the top level in git's answer short, with no setting involved.
-  const why = silent.some((repo) => astray(repo) && /[\r\n]/.test(repo.realPath))
-    ? 'a line break in the path of the repository cuts the answer of git short'
-    : 'see core.worktree';
+  const cut = (repo: SilentRepository): boolean => /[\r\n]/.test(repo.realPath);
+  const causes: Array<[string, string]> = [
+    [named((repo) => astray(repo) && cut(repo)), 'a line break in the path of the repository cuts the answer of git short'],
+    [named((repo) => astray(repo) && !cut(repo)), 'see core.worktree'],
+  ];
   const parts = [
-    ...(elsewhere ? [`git reports another top level for ${elsewhere} (${why})`] : []),
+    ...causes.flatMap(([folders, why]) => (folders ? [`git reports another top level for ${folders} (${why})`] : [])),
     ...(asked ? [`git did not answer in ${asked}`] : []),
     ...(other ? [`${other} is no folder that can be read (git was not started there)`] : []),
   ];
@@ -858,7 +859,8 @@ function topFault(gitCommonDir: string | null, top: string, folder: string): 'ot
   if (!isInside(top, folder)) return 'other-top-level';
   const of = resolveProjectContext(top, { explicit: top }).gitCommonDir;
   // No repository is found at the top level: git can still name it (`core.worktree` on the folder above).
-  if (of === null) return isTopOf(top, folder) ? 'other-top-level' : 'no-answer';
+  // With a line break in the path git answers, and its answer cut to one line names another folder.
+  if (of === null) return /[\r\n]/.test(folder) || isTopOf(top, folder) ? 'other-top-level' : 'no-answer';
   if (!isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return 'other-top-level';
   const own = probeOwnRepository(top, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING });
   if (own.kind === 'own' || (own.kind === 'no-answer' && own.result.exitCode === 127)) return null;
@@ -898,6 +900,31 @@ export function otherText(checkout: OtherCheckout, show: (dir: string) => string
   return `${why} (go to ${listed ? 'a listed folder or ' : ''}the project folder)`;
 }
 
+/** `folder` with its links resolved, or as it is where that cannot be done. */
+const realOf = (folder: string): string => tryWithinRoot(folder, folder, PathAcceptance.AbsoluteInsideRoot) ?? folder;
+
+/**
+ * Why git's answer for the top level of the checkout of the shell (`topFault`) cannot be used, as the silent repository
+ * to name; null where it can. git prints the top on one line, so a line break in the path cuts it short and it can name
+ * another folder, and `core.worktree` moves it.
+ */
+function faultOfShell(ctx: ProjectContext): SilentRepository | null {
+  const startDir = realOf(ctx.startDir ?? ctx.worktreeRoot);
+  const fault = topFault(ctx.gitCommonDir, ctx.worktreeRoot, startDir);
+  if (fault === null) return null;
+  const folder = (startDir && repositoryBelow(ctx.projectRoot, startDir)) || ctx.projectRoot;
+  return { name: '', folder, realPath: realOf(folder), reason: fault };
+}
+
+/**
+ * What a caller asks before it writes in `ctx.worktreeRoot`: the repository to refuse for, or null. The filesystem
+ * reader (`readGitLayout`) takes the top from the place of the `.git` entry, so only an answer of git can be astray.
+ */
+export function astrayCheckout(ctx: ProjectContext): SilentRepository | null {
+  requireProjectContext(ctx, 'astrayCheckout');
+  return ctx.provenance.layout === 'filesystem' ? null : faultOfShell(ctx);
+}
+
 /**
  * The checkout in which the user works, where HEAD and names are read, and where the git verbs and a merge of a batch
  * run. It is the checkout of the shell when its repository is that of a configured sub-repo, linked worktrees included.
@@ -911,7 +938,6 @@ export function otherText(checkout: OtherCheckout, show: (dir: string) => string
 export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   requireProjectContext(ctx, 'workingCheckout');
   const { projectRoot, worktreeRoot, repoRoot } = ctx;
-  const realOf = (folder: string): string => tryWithinRoot(folder, folder, PathAcceptance.AbsoluteInsideRoot) ?? folder;
   // The real path: a link into another repository shows no `.git` entry on its own way up.
   const startDir = realOf(ctx.startDir ?? worktreeRoot);
   const listed = listedRepositories(ctx);
@@ -923,6 +949,9 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   };
   const own = listed.find((repo) => repo.kind === 'own' && isOfShell(repo.realPath));
   const stands = startDir ? silent.find((repo) => isInside(repo.realPath, startDir)) : undefined;
+  // Asked once, before a branch below can answer with a folder: the comparisons below take git's top as read.
+  const astray = faultOfShell(ctx);
+  if (astray !== null) return { kind: 'unanswered', silent: stands ?? astray };
   // A `.git` entry below `root` that git passed over: it did not answer for the folder of the shell.
   const passedOver = (root: string): string | null => {
     const entry = startDir ? repositoryBelow(root, startDir) : null;
@@ -958,11 +987,6 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   };
   const ofShell = !project && isProjectRepository();
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
-    const fault = topFault(ctx.gitCommonDir, worktreeRoot, startDir);
-    if (fault !== null) {
-      const silentFolder = { name: '', folder: projectRoot, realPath: realOf(projectRoot) };
-      return { kind: 'unanswered', silent: { ...silentFolder, reason: fault } };
-    }
     return { kind: 'project', dir: ofShell ? worktreeRoot : projectRoot, leading: [] };
   }
   const first = silent[0] ?? project;
