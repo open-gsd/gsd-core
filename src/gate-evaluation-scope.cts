@@ -688,15 +688,20 @@ function commitRepository(dir: string, leading: readonly string[] = []): CommitR
   };
 }
 
+/** Whether a `planning.sub_repos` folder is a repository of its own, so that git may run in it (#8113). */
+const isOwnSubRepo = (dir: string): boolean =>
+  probeOwnRepository(dir, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING }).kind === 'own';
+
 /**
- * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder.
- * A list of sub-repos that cannot be read leaves the project folder alone.
+ * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder
+ * that is a repository of its own. A list of sub-repos that cannot be read leaves the project folder alone.
  */
 export function commitRepositories(ctx: ProjectContext): CommitRepository[] {
   requireProjectContext(ctx, 'commitRepositories');
   const own = commitRepository(ctx.projectRoot);
   try {
-    return [own, ...readSubRepoNames(ctx).map((name) => commitRepository(containedSubRepoDir(ctx, name), SUB_REPO_GIT_HARDENING))];
+    const folders = readSubRepoNames(ctx).map((name) => containedSubRepoDir(ctx, name)).filter(isOwnSubRepo);
+    return [own, ...folders.map((dir) => commitRepository(dir, SUB_REPO_GIT_HARDENING))];
   } catch (error) {
     if (error instanceof ScopeUnreadable) return [own];
     throw error;
@@ -732,8 +737,8 @@ function workingCheckout(ctx: ProjectContext): { dir: string; leading: readonly 
       const of = resolveProjectContext(dir, { explicit: dir }).repoRoot;
       return isInside(of, repoRoot) && isInside(repoRoot, of);
     };
-    // A folder without `.git` is no repository of its own.
-    if (subRepos.some((dir) => lstatEvidence(path.join(dir, '.git')).kind !== 'none' && isOfShell(dir))) {
+    // Git is not started in a listed folder that is not a repository of its own (#8113).
+    if (subRepos.some((dir) => isOwnSubRepo(dir) && isOfShell(dir))) {
       return { dir: worktreeRoot, leading: SUB_REPO_GIT_HARDENING };
     }
     if (isOfShell(projectRoot)) return { dir: worktreeRoot, leading: [] };
@@ -759,10 +764,13 @@ export function checkoutRepository(ctx: ProjectContext): CommitRepository {
   return commitRepository(dir, leading);
 }
 
-/** Whether a `.git` entry is at `dir` or above it, so that git has a repository to read or to refuse there. */
+/**
+ * Whether a `.git` entry (`readOwnGitEntry`, #8113) is at `dir` or above it, so that git has a repository to read or
+ * to refuse there.
+ */
 function hasGitEntry(dir: string): boolean {
   for (let at = path.resolve(dir); ; at = path.dirname(at)) {
-    if (lstatEvidence(path.join(at, '.git')).kind !== 'none') return true;
+    if (readOwnGitEntry(at).kind !== 'none') return true;
     if (path.dirname(at) === at) return false;
   }
 }

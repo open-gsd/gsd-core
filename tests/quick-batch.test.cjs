@@ -1846,6 +1846,28 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     const r = resumeBatch(ctx, id, { currentBaseRevision: '' });
     assert.equal(r.ok, false);
     assert.match(r.reason, /git did not answer/);
+    // A `.git` folder without HEAD is no entry (#8113): there is no repository, as before the first commit.
+    fs.unlinkSync(path.join(project.root, '.git'));
+    fs.mkdirSync(path.join(project.root, '.git'));
+    const empty = resumeBatch(ctx, id, { currentBaseRevision: '' });
+    assert.equal(empty.ok, true, empty.ok ? '' : empty.reason);
+  });
+
+  test('a sub_repos folder that is not a repository of its own is asked for no commit (#8113)', (t) => {
+    const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    const api = subRepo(project, 'api');
+    const apiHead = gitIn(project, ['rev-parse', 'HEAD'], api);
+    const file = path.join(project.planning, 'tasks.md');
+    fs.writeFileSync(file, '- one\n- two\n');
+    const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
+    const update = () => cli(project, ['quick-batch', 'update', '--batch', id, '--updates', '[]', '--head-revision', apiHead]);
+    const own = update();
+    assert.equal(own.exitCode, 0, own.output);
+    // git now reports the workspace root as the top level of `api`.
+    gitIn(project, ['config', 'core.worktree', project.root], api);
+    const other = update();
+    assert.notEqual(other.exitCode, 0, other.output);
+    assert.match(other.output, /git knows no commit/);
   });
 
   // The main checkout holds `.planning`, which git ignores, and the user works in a linked worktree.
@@ -2323,6 +2345,16 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       assert.equal(listLinkedWorktreePaths(project.root, { execGit: broken }).reason, 'not_a_git_repo');
     });
   }
+
+  test('an empty .git folder in the project folder counts as no git for a commit of a run (#8113)', (t) => {
+    const project = makeProject(t, { config: { planning: { sub_repos: ['api'] } } });
+    const api = subRepo(project, 'api');
+    const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
+    fs.mkdirSync(path.join(project.root, '.git'));
+    const file = path.join(project.planning, 'STATE.md');
+    const result = cli(project, ['query', 'commit', 'docs: records', '--run', run, '--files', file], { cwd: api });
+    assert.equal(result.json?.reason, 'skipped_no_git_in_project_folder', result.output);
+  });
 
   test('there is no repository only when every fatal line says so', () => {
     const { saysNoRepository } = shellProjection;
