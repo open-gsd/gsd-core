@@ -2769,6 +2769,66 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       assert.ok(warning && warning.length < 300, result.stderr);
     });
 
+    // The reason is cut after 100 code points, so that no character is cut in half, and the cut is shown.
+    for (const length of [99, 100, 101]) {
+      test(`the warning of a list that cannot be read, with a reason of ${length} code points`, (t) => {
+        const prefix = 'sub-repo-escapes-root:';
+        const name = `../${'😀'.repeat(length - prefix.length - 3)}`;
+        const project = makeProject(t, { git: true, config: { planning: { sub_repos: [name] } } });
+        write(project, '.planning/note.md');
+        const result = cli(project, commit('--files', '.planning/note.md'));
+        assert.equal(result.exitCode, 0, result.output);
+        const points = [...`${prefix}${name}`];
+        assert.equal(points.length, length);
+        const shown = length > 100 ? `${points.slice(0, 100).join('')}…` : points.join('');
+        assert.ok(result.stderr.includes(`cannot be read (${JSON.stringify(shown)})`), result.stderr);
+      });
+    }
+
+    // T1: the project tracks the link `app -> lib/app`, and git names the files of the silent folder as `lib/app/...`.
+    test('a tracked link to a silent folder of a linked worktree: the files of the folder are refused', (t) => {
+      const project = makeProject(t, { config: { commit_docs: true, planning: { sub_repos: ['app'] } } });
+      gitIn(project, ['init', '-q', '-b', 'main']);
+      write(project, '.gitignore', '.planning/\n');
+      write(project, 'lib/app/a.js');
+      fs.symlinkSync(path.join('lib', 'app'), path.join(project.root, 'app'));
+      gitIn(project, ['add', '.gitignore', 'lib/app/a.js', 'app']);
+      gitIn(project, ['commit', '-q', '-m', 'files']);
+      const tree = path.join(project.home, 'tree');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+      fs.symlinkSync('.git', path.join(tree, 'lib', 'app', '.git'));
+      for (const file of ['a.js', 'new.js']) fs.writeFileSync(path.join(tree, 'lib', 'app', file), 'edited\n');
+      fs.writeFileSync(path.join(tree, 'plan.md'), 'plan\n');
+      for (const args of [changes, [...plan('plan.md'), '--also', 'lib/app/new.js']]) assertRefused(project, args, tree);
+    });
+
+    // T2: the project folder is `s` of its repository, and `s/wt` is a linked worktree of that repository. The top of the
+    // project is read from the folders, since git does not give it in these three states.
+    for (const [state, breakMain] of [
+      ['HEAD holds no HEAD', (project) => fs.writeFileSync(path.join(project.root, '.git', 'HEAD'), 'junk\n')],
+      ['HEAD is not there', (project) => cleanup(path.join(project.root, '.git', 'HEAD'))],
+      ['core.worktree is another folder', (project) => gitIn(project, ['config', 'core.worktree', project.home])],
+    ]) {
+      test(`a silent folder of a linked worktree is refused where, in the main checkout, ${state}`, (t) => {
+        const project = makeProject(t, { planning: false });
+        gitIn(project, ['init', '-q', '-b', 'main']);
+        write(project, 's/f.js');
+        gitIn(project, ['add', 's/f.js']);
+        gitIn(project, ['commit', '-q', '-m', 'files']);
+        const folder = path.join(project.root, 's');
+        const tree = path.join(folder, 'wt');
+        gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+        fs.mkdirSync(path.join(folder, '.planning'), { recursive: true });
+        writeConfig({ planning: path.join(folder, '.planning') }, { commit_docs: true, planning: { sub_repos: ['wt', 'app'] } });
+        const app = path.join(tree, 's', 'app');
+        fs.mkdirSync(app);
+        fs.symlinkSync('.git', path.join(app, '.git'));
+        fs.writeFileSync(path.join(app, 'new.js'), 'x\n');
+        breakMain(project);
+        for (const args of [changes, plan('s/app/new.js')]) assertRefused(project, args, tree);
+      });
+    }
+
     // An entry that takes files out of the others, and a file that `status` does not name.
     test('an exclude entry beside a file of the folder', (t) => {
       const { project } = silentFolder(t);
