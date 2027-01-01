@@ -2906,16 +2906,55 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       // The removal of the files that the project tracks there.
       assertRefused(project, changes);
       assertRefused(project, commit('--files-removed', 'app/t.js'));
-      // In a linked worktree the folder there counts. It has no `.git`, so its files are the project's in that
-      // checkout, and so is their removal where the folder is not there either.
+      // A linked worktree that has the folder commits its own files there, and refuses their removal: it holds the
+      // tracked `.planning`, so it holds the project folder.
       fs.writeFileSync(path.join(tree, 'app', 't.js'), 'edited\n');
       const edit = cli(project, commit('--files', 'app/t.js'), { cwd: tree });
       assert.equal(edit.exitCode, 0, edit.output);
+      cleanup(path.join(tree, 'app'));
+      assertRefused(project, changes, tree);
+    });
+
+    test('a linked worktree without the project folder commits the removal of tracked files below a missing name', (t) => {
+      const { project, tree } = trackedApart(t);
+      cleanup(path.join(project.root, 'app'));
       cleanup(path.join(tree, 'app'));
       const removal = cli(project, changes, { cwd: tree });
       assert.equal(removal.exitCode, 0, removal.output);
       assert.match(gitIn(project, ['show', '--name-status', '--format=', 'HEAD'], tree), /^D\tapp\/t\.js$/m);
     });
+
+    // U3: the project folder is `at` in its repository, and `<at>/wt` is a linked worktree of that repository. An entry
+    // at `s/.git` that is no repository must not decide where the folders of the list are looked for.
+    const planted = [
+      ['an empty folder', (entry) => fs.mkdirSync(entry)],
+      ['a file that points nowhere', (entry) => fs.writeFileSync(entry, 'gitdir: /nowhere\n')],
+    ];
+    const heads = [['a good', false], ['a garbage', true]];
+    for (const [at, [what, plant], [head, garbage]] of [
+      ...planted.flatMap((entry) => heads.map((state) => ['s', entry, state])),
+      ['s/u', planted[0], heads[0]],
+    ]) {
+      test(`${what} at s/.git, ${head} main HEAD, project ${at}: the silent folder of a linked worktree is refused`, (t) => {
+        const project = makeProject(t, { planning: false });
+        gitIn(project, ['init', '-q', '-b', 'main']);
+        write(project, `${at}/f.js`);
+        gitIn(project, ['add', `${at}/f.js`]);
+        gitIn(project, ['commit', '-q', '-m', 'files']);
+        const folder = path.join(project.root, at);
+        const tree = path.join(folder, 'wt');
+        gitIn(project, ['worktree', 'add', '-q', '-b', 'wt', tree]);
+        fs.mkdirSync(path.join(folder, '.planning'), { recursive: true });
+        writeConfig({ planning: path.join(folder, '.planning') }, { commit_docs: true, planning: { sub_repos: ['wt', 'app'] } });
+        const app = path.join(tree, at, 'app');
+        fs.mkdirSync(app);
+        fs.symlinkSync('.git', path.join(app, '.git'));
+        fs.writeFileSync(path.join(app, 'new.js'), 'x\n');
+        plant(path.join(project.root, 's', '.git'));
+        if (garbage) fs.writeFileSync(path.join(project.root, '.git', 'HEAD'), 'junk\n');
+        for (const args of [changes, plan(`${at}/app/new.js`)]) assertRefused(project, args, tree);
+      });
+    }
 
     // E1: `app` is a submodule, `.planning` is only in the main checkout, and the linked worktree has its own `app`
     // with a new commit. The state of the main checkout's `app` does not matter there.
