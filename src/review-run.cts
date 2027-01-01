@@ -474,7 +474,11 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
   const project = realExisting(run.ctx.projectRoot);
   const top = realExisting(checkoutOf(run));
   const aliases = files
-    .map((name) => ({ name, alias: toPosix(path.relative(project, placeOf(path.resolve(top, name)))) }))
+    .flatMap((name) => {
+      // As typed and as it really is: a rule can name a link of the project, and the project can be reached through one.
+      const at = path.resolve(top, name);
+      return [run.ctx.projectRoot, project].flatMap((from) => [at, placeOf(at)].map((to) => ({ name, alias: toPosix(path.relative(from, to)) })));
+    })
     .filter(({ name, alias }) => alias !== name && alias !== '..' && !alias.startsWith('../') && !path.isAbsolute(alias))
     .map(({ alias }) => alias);
   const result = resolveCodeReviewDepth({
@@ -780,8 +784,9 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
         messages.push(`Warning: SUMMARY scope was missing ${missing.length} in-scope file(s) the evaluation scope surfaced; adding them to the review scope:`,
           ...missing.map((entry) => `  - ${printableArg(entry.name)}`));
       }
-      // Each file of git, not only the missing ones: no name in a SUMMARY takes one out. storedNames drops the doubles.
-      files.push(...changed);
+      // The files of git come first, with their own names: no name in a SUMMARY takes one out or renames it.
+      const places = new Set(changed.map((entry) => placeOf(entry.file)));
+      files = [...changed, ...files.filter((entry) => !places.has(placeOf(entry.file)))];
     }
   }
 
