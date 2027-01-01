@@ -1005,14 +1005,12 @@ export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
   return checkout?.kind === 'unanswered' ? checkout.silent : null;
 }
 
-/**
- * The nearest folder at or above `dir` with a `.git` entry, or null. Read from the folders, since git may not answer
- * there. A `.git` folder without `HEAD` counts, because its linked worktrees still work: so this is not `hasGitEntry`.
- */
-function topWithGitEntry(dir: string): string | null {
+/** The place of `dir` below itself and below each folder above it: `''` first, then ever longer paths. */
+function placesBelow(dir: string): string[] {
+  const places: string[] = [];
   for (let at = dir; ; at = path.dirname(at)) {
-    if (lstatEvidence(path.join(at, '.git')).kind !== 'none') return at;
-    if (path.dirname(at) === at) return null;
+    places.push(path.relative(at, dir));
+    if (path.dirname(at) === at) return places;
   }
 }
 
@@ -1020,11 +1018,13 @@ function topWithGitEntry(dir: string): string | null {
  * The `planning.sub_repos` folders that do not answer, as a commit in the checkout of the shell meets them. Each is
  * probed where it is.
  *
- * In a checkout that holds the project folder, each listed folder counts at its own place. In a checkout that does not
- * (a linked worktree, or a repository of its own), two places count for each name: the listed folder's own place when
- * it lies inside that checkout, judged as above; and `<top>/<below>/<name>`, where `below` is the place of the project
- * folder in its own checkout. The second is silent when it has a `.git` entry and does not answer; a folder without one,
- * or none, holds only files of the checkout itself.
+ * In a checkout that holds the project folder, each listed folder counts at its own place, also when it is not there.
+ * In a checkout that does not (a linked worktree without the project folder, or a repository of its own), these places
+ * count for each name: the listed folder's own place when it lies inside that checkout, judged as above; and
+ * `<top>/<below>/<name>`, where `below` is the place of the project folder below itself or below any folder above it. No
+ * one top of the project is chosen, and no `.git` entry is asked for on the way up, since a planted one would decide
+ * the place. Such a folder is silent when it has a `.git` entry and does not answer; a folder without one, or none,
+ * holds only files of the checkout itself.
  *
  * A list that cannot be read is `subReposProblem`'s to report.
  */
@@ -1034,17 +1034,19 @@ export function silentListedRepositories(ctx: ProjectContext): SilentRepository[
     const listed = listedRepositories(ctx);
     const { worktreeRoot, projectRoot } = ctx;
     if (listed.length === 0 || isInside(worktreeRoot, projectRoot)) return silentOf(listed);
-    const project = realDir(projectRoot);
-    const own = topWithGitEntry(project);
-    const below = own === null ? '' : path.relative(own, project);
-    const there = listed.map(({ name }) => {
+    const own = listed.filter((repo) => isInside(worktreeRoot, repo.realPath));
+    const probed = new Set(own.map((repo) => repo.realPath));
+    const there = placesBelow(realDir(projectRoot)).flatMap((below) => listed.flatMap(({ name }) => {
       const dir = path.join(worktreeRoot, below, name);
       const stat = statEvidence(dir);
-      if (stat.kind !== 'found' || !stat.value.isDirectory()) return { name, folder: dir, realPath: dir, kind: 'no-entry' as const };
+      if (stat.kind !== 'found' || !stat.value.isDirectory()) return [];
       // git names the files by the place of the folder, which is another path where `dir` is a link.
-      return { name, folder: dir, realPath: realDir(dir), kind: probeSubRepo(dir) };
-    });
-    return silentOf([...listed.filter((repo) => isInside(worktreeRoot, repo.realPath)), ...there]);
+      const realPath = realDir(dir);
+      if (probed.has(realPath)) return [];
+      probed.add(realPath);
+      return [{ name, folder: dir, realPath, kind: probeSubRepo(dir) }];
+    }));
+    return silentOf([...own, ...there]);
   } catch (error) {
     if (error instanceof ScopeUnreadable) return [];
     throw error;

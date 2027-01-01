@@ -2356,9 +2356,9 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 Limits of `planning.sub_repos` for the commit verbs:
 
 - GSD reads `\` in a name as `/`. Thus, you cannot list a folder with a name that has a `\`.
-- A listed folder can be in a repository that is not listed, for example `pk/app` in `pk`. From a shell in `pk`, GSD uses `pk` as the project folder and reads no list. Also list `pk`.
-- The project folder can be a sub-folder of its repository with an untracked `.planning/`. GSD then does not find the project folder from a linked worktree and reads no list there.
-- In a linked worktree, a listed name can be missing. Then `git commit-changes` commits the removal of the tracked files below that name.
+- A listed folder can be in a repository that is not listed, for example `pk/app` in `pk`. From a shell in `pk`, GSD uses `pk` as the project folder and reads no list. Thus, GSD does not check the listed sub-repos there. Also list `pk`.
+- The project folder can be a sub-folder of its repository with an untracked `.planning/`. GSD then does not find the project folder from a linked worktree and reads no list there. Thus, GSD does not check the listed sub-repos there.
+- A listed name can be missing. In a linked worktree that does not hold the project folder, `git commit-changes` then commits the removal of the tracked files below that name. In a checkout that holds the project folder, GSD refuses that commit.
 
 A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found`, `lock_unavailable` or `usage`. Without `--run`, `resume`, `update` and `complete`
 report a missing batch as `usage`.
