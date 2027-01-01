@@ -291,16 +291,24 @@ const CASES = [
       h.w(dir, '.planning/phases/01-x/01-01-PLAN.md', '<objective>Unrelated work</objective>\n');
       h.w(dir, '.planning/phases/01-x/01-01-SUMMARY.md', ['---', 'files_modified:', '  - src/store.js', '---', 'Done.', ''].join('\n'));
       h.w(dir, 'src/store.js', '// implements D-01\n');
-      const real = fs.readFileSync;
-      fs.readFileSync = function (p, ...rest) {
-        if (String(p).endsWith('store.js')) {
+      // The listed file is read by `openSync` and `readSync` (the bounded reader), so the failure is put there.
+      const { openSync, readSync } = fs;
+      const listed = new Set();
+      fs.openSync = function (p, ...rest) {
+        const fd = openSync.call(fs, p, ...rest);
+        if (String(p).endsWith('store.js')) listed.add(fd);
+        else listed.delete(fd);
+        return fd;
+      };
+      fs.readSync = function (fd, ...rest) {
+        if (listed.has(fd)) {
           const err = new Error('EIO: simulated read failure');
           err.code = 'EIO';
           throw err;
         }
-        return real.call(fs, p, ...rest);
+        return readSync.call(fs, fd, ...rest);
       };
-      return function restore() { fs.readFileSync = real; };
+      return function restore() { Object.assign(fs, { openSync, readSync }); };
     },
     args() { return ['.planning/phases/01-x', '.planning/phases/01-x/01-CONTEXT.md']; },
     outcome: 'unreadable',
