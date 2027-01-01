@@ -1996,7 +1996,8 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     t.mock.method(childProcess, 'spawnSync', (cmd, args, opts) => {
       if (cmd === 'git' && Array.isArray(args)) {
         if (args.includes('ls-files')) lsFilesCalls += 1;
-        if (args.includes('rev-parse') && args.includes('--is-inside-work-tree')) revParseProbeCalls += 1;
+        // The probe alone: the context reader sends the same query as the last of its own (#7888).
+        if (args.at(-2) === 'rev-parse' && args.at(-1) === '--is-inside-work-tree') revParseProbeCalls += 1;
       }
       return originalSpawnSync.call(childProcess, cmd, args, opts);
     });

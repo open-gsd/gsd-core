@@ -1982,3 +1982,84 @@ describe('#7888: a line break in the path of the project cuts the top level that
     assert.equal(fs.existsSync(path.join(linked, 'n')), false);
   });
 });
+
+// git prints a top level as the disk names it. A folder can be named otherwise: in another letter case on a disk that
+// ignores case, and by a short name on Windows, which the temporary folder of CI has.
+describe('#7888: a project folder that --cwd names in another letter case', () => {
+  /** `dir` with the last part in the other letter case; null, and the test is skipped, where the disk keeps case apart. */
+  const otherCase = (t, dir) => {
+    const name = path.basename(dir).replace(/[a-z]/gi, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+    const other = path.join(path.dirname(dir), name);
+    if (fs.existsSync(other)) return other;
+    t.skip('the disk keeps the letter case apart');
+    return null;
+  };
+  /** The project, its repository and the folder as `--cwd` gets it. */
+  const project = (t, options) => {
+    const made = makeProject(t, { git: true, ...options });
+    const other = otherCase(t, made.root);
+    return other === null ? null : { made, call: (args) => ok(made, ['--cwd', other, ...args]) };
+  };
+  const write = (made, rel) => {
+    fs.mkdirSync(path.dirname(path.join(made.root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(made.root, rel), `${rel}\n`);
+  };
+  const lastFiles = (made) => gitIn(made, ['show', '--name-only', '--format=', 'HEAD']).split('\n');
+
+  test('git.work-branch switches the branch', (t) => {
+    const p = project(t);
+    if (p === null) return;
+    assert.equal(p.call(['query', 'git.work-branch', 'three']).branch, 'three');
+    assert.equal(gitIn(p.made, ['branch', '--show-current']), 'three');
+  });
+
+  test('git.commit-changes commits the change', (t) => {
+    const p = project(t);
+    if (p === null) return;
+    write(p.made, 'src/a.js');
+    assert.equal(p.call(['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(lastFiles(p.made), ['src/a.js']);
+  });
+
+  test('git.commit-plan commits the plan', (t) => {
+    const p = project(t);
+    if (p === null) return;
+    const plan = '.planning/quick/261021-abc-PLAN.md';
+    write(p.made, plan);
+    assert.equal(p.call(['query', 'git.commit-plan', 'docs: plan', '--plan', plan]).committed, true);
+    assert.deepEqual(lastFiles(p.made), [plan]);
+  });
+
+  test('quick-batch create stores a batch, and resume reads it', (t) => {
+    const p = project(t);
+    if (p === null) return;
+    fs.writeFileSync(path.join(p.made.planning, 'tasks.md'), '- first task\n- second task\n');
+    const { batch_id: id } = p.call(['quick-batch', 'create', '--file', 'tasks.md']);
+    assert.equal(p.call(['quick-batch', 'resume', '--batch', id]).batch_id, id);
+  });
+
+  test('check evaluation-scope reads the commits of the plan', (t) => {
+    const p = project(t);
+    if (p === null) return;
+    write(p.made, 'src/a.js');
+    gitIn(p.made, ['add', 'src/a.js']);
+    gitIn(p.made, ['commit', '-q', '-m', 'feat(03-01): a']);
+    const scope = p.call(['check', 'evaluation-scope', '--plan', '03-01', '--raw']);
+    assert.deepEqual([scope.status, scope.files], ['resolved', ['src/a.js']]);
+  });
+
+  test('from a linked worktree, the run of the main checkout is listed and a branch is made', (t) => {
+    const made = makeProject(t, { git: true });
+    const holder = createTempDir('gsd-7888-spelled-');
+    t.after(() => cleanup(holder));
+    const linked = path.join(holder, 'linked');
+    gitIn(made, ['worktree', 'add', '-q', linked, '-b', 'side']);
+    const other = otherCase(t, linked);
+    if (other === null) return;
+    const id = startRun(made, 'quick', 'mine');
+    const inLinked = { ...made, root: linked, planning: path.join(linked, '.planning') };
+    const listed = ok(inLinked, ['--cwd', other, 'run', 'list']).runs.filter((run) => run.run === id);
+    assert.equal(listed.length, 1);
+    assert.equal(ok(inLinked, ['--cwd', other, 'query', 'git.work-branch', 'three']).branch, 'three');
+  });
+});

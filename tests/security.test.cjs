@@ -36,7 +36,29 @@ const {
   PathAcceptance,
   validatePlanNumber,
 } = require('../gsd-core/bin/lib/security.cjs');
+const { tryWithinOnDisk, isSameOnDisk } = require('../gsd-core/bin/lib/security.cjs');
 const { extractCanonicalPlanId } = require('../gsd-core/bin/lib/core-utils.cjs');
+
+// #7888: Windows gives a folder a short name beside its long one, and git prints the long one.
+describe('tryWithinOnDisk and isSameOnDisk: two spellings of one folder are one folder', () => {
+  const base = path.resolve('/gsd-7888-spelling');
+  /** Stands for the real path of a disk that gives the long name of the short name `RUNNER~1`. */
+  const long = (file) => file.split('RUNNER~1').join('runneradmin');
+  const short = path.join(base, 'RUNNER~1', 'project');
+  const full = path.join(base, 'runneradmin', 'project');
+
+  test('a folder named by its short name is in the folder named by its long name, both ways', () => {
+    assert.equal(tryWithinOnDisk(short, path.dirname(full), long), full);
+    assert.equal(tryWithinOnDisk(full, path.dirname(short), long), full);
+    assert.equal(isSameOnDisk(short, full, long), true);
+  });
+
+  test('a neighbour and a folder above are not in it', () => {
+    assert.equal(tryWithinOnDisk(path.join(base, 'other'), short, long), null);
+    assert.equal(tryWithinOnDisk(base, short, long), null);
+    assert.equal(isSameOnDisk(short, path.dirname(full), long), false);
+  });
+});
 
 // ─── Path Traversal Prevention ──────────────────────────────────────────────
 
