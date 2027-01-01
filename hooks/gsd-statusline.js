@@ -20,6 +20,7 @@ const childProcess = require('child_process');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
 const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
 const { gitEnv } = require('./lib/git-probe.js');
+const { contextFileName, contextTempDir, writeContextFile } = require('./lib/private-temp.js');
 
 // This hook's build-seam outer catch (require.main guard just below) has
 // always exited 0 (fail open — the statusline renders on EVERY prompt, so a
@@ -1390,7 +1391,9 @@ function runStatusline() {
       const sessionSafe = session && !/[/\\]|\.\./.test(session);
       if (sessionSafe) {
         try {
-          const bridgePath = path.join(os.tmpdir(), `claude-ctx-${session}.json`);
+          // #7975: the context folder is the temporary directory itself when
+          // only this user has access to it, else its private `gsd` folder.
+          const bridgePath = path.join(contextTempDir(), contextFileName(session));
           // The bridge is on the bar's scale: remaining_percentage counts down
           // to the auto-compact threshold, so the monitor's WARNING/CRITICAL
           // fire before compaction rather than after it (#4985). The token
@@ -1407,7 +1410,7 @@ function runStatusline() {
             }),
             timestamp: Math.floor(Date.now() / 1000)
           });
-          fs.writeFileSync(bridgePath, bridgeData);
+          writeContextFile(bridgePath, bridgeData);
         } catch (e) {
           // Silent fail -- bridge is best-effort, don't break statusline
         }

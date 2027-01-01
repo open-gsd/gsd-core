@@ -19,10 +19,26 @@ half-state:
    externalized.
 2. **Submit via the scheduler adapter** (default `external_job.backend: slurm`):
    ```bash
-   node scripts/slurm-adapter.cjs submit \
-     --plan <plan_id> --phase <phase> -- sbatch --parsable \
+   # gsd-resolve-lib begin slurm-adapter.cjs (#7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
+   _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
+   case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+   SLURM_ADAPTER=""
+   if [ -n "$_gsd_gr" ]; then
+     _gsd_bin="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")"
+     [ -f "$_gsd_bin/slurm-adapter.cjs" ] && SLURM_ADAPTER="$_gsd_bin/slurm-adapter.cjs"
+   fi
+   [ -n "$SLURM_ADAPTER" ] || { echo "ERROR: slurm-adapter.cjs not found beside gsd_run: the job was not submitted" >&2; exit 1; }
+   # gsd-resolve-lib end
+   node "$SLURM_ADAPTER" submit \
+     --plan <plan_id> --phase <phase> \
+     --expected "<path>[,<path>]" --verify '<command>' \
+     -- sbatch --parsable \
      --output=Artifacts/jobs/%j/out.log ./run.sh
    ```
+   The adapter refuses the call without `--expected` and `--verify`.
+   Keep `--verify` in single quotes. In double quotes, the shell runs `$(...)`
+   and expands `$VAR` at submit time. The manifest then holds the result, not
+   the command. Write a single quote inside the command as `'\''`.
    The helper writes `.planning/async-jobs/<job>.json` (the versioned stability
    contract — `docs/reference/planning-artifacts.md`) and refuses to create a
    second non-terminal manifest for a `plan_id` that already has one

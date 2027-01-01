@@ -529,11 +529,10 @@ describe('plan-review-convergence: #2315 respects review.default_reviewers (no-f
 describe('plan-review-convergence workflow: initialization (#2306)', () => {
   const workflow = fs.readFileSync(WORKFLOW_PATH, 'utf8');
 
-  test('workflow calls gsd-tools.cjs init plan-phase for initialization', () => {
-    assert.ok(
-      workflow.includes('gsd-tools.cjs') && workflow.includes('init') && workflow.includes('plan-phase'),
-      'workflow must initialize via gsd-tools.cjs init plan-phase'
-    );
+  test('workflow initializes with gsd_run init plan-phase', () => {
+    const initializes = (text) => /^INIT=\$\(gsd_run init plan-phase /m.test(text);
+    assert.ok(initializes(workflow), 'workflow must initialize via gsd_run init plan-phase');
+    assert.ok(!initializes(workflow.replace('gsd_run init plan-phase', 'gsd_run init execute-phase')), 'the check reads the verb');
   });
 
   test('workflow parses --max-cycles with default of 3', () => {
@@ -2802,8 +2801,6 @@ describe('#3899 REVIEWS.md path resolution is path-safe and fails closed', () =>
 describe('plan-review-convergence workflow: converged planned-phase records the live plan count (#6122)', () => {
   const { splitLines: splitWorkflowLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-  const JQ_SHIM = 'jq() { node -e "let s=\'\';process.stdin.on(\'data\',d=>s+=d).on(\'end\',()=>{const k=process.argv[1].replace(/^\\./,\'\').replace(/ \\/\\/ 0$/,\'\');const v=JSON.parse(s)[k];process.stdout.write(String(v??0))})" "$2"; }';
-
   function convergedFence() {
     const lines = splitWorkflowLines(fs.readFileSync(WORKFLOW_PATH, 'utf8'));
     const head = lines.findIndex((line) => line.startsWith('**If HIGH_COUNT == 0 and ACTIONABLE_COUNT == 0 and OPEN_CONFLICTS == 0 (converged):**'));
@@ -2815,12 +2812,10 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
   }
 
   // the run as the orchestrator has it: the stale pre-loop physical count, the phase, the real find-phase, and a
-  // recording stand-in for the state writer (the state writer itself is out of scope). `jq` is a test-local reader
-  // of the one `.field // 0` expression the fence uses, because the bench image carries no jq.
+  // recording stand-in for the state writer (the state writer itself is out of scope).
   function runConverged(project, staleCount) {
     const script = [
       'gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }',
-      JQ_SHIM,
       `PHASE='08'; phase_name='demo'; PLAN_COUNT='${staleCount}'`,
       convergedFence(),
     ].join('\n');
@@ -2863,8 +2858,7 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     const open = lines.indexOf('```bash');
     const close = lines.findIndex((line, i) => i > open && line === '```');
     assert.ok(open > 0 && close > open, 'step 13b carries its bash fence');
-    // Without the CLI bootstrap line, which would replace the gsd_run stub below.
-    const fence = lines.slice(open + 1, close).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const fence = lines.slice(open + 1, close).join('\n');
     const project = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded'], ['08-03-PLAN.md', null]]);
     // #6257: the fence assigns its own phase number from the runtime placeholder and reads the curated name from the
     // ROADMAP and the live count from find-phase, so nothing is preset here: an unassigned variable would be an error.
@@ -2902,7 +2896,6 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     const run = (args) => {
       const script = [
         'gsd_run() { printf "%s\\n" "$*" >>calls.log; node "$GSD_TOOLS_PATH" "$@"; }',
-        JQ_SHIM,
         "PHASE='08'",
         initialCountFence().replace('$ARGUMENTS', () => args),
         'printf "%s" "$PLAN_COUNT"',
@@ -2912,8 +2905,8 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
       assert.equal(res.exitCode, 0, res.stderr);
       return { count: res.stdout, calls: splitWorkflowLines(fs.readFileSync(path.join(project, 'calls.log'), 'utf8')).filter((line) => line !== '') };
     };
-    assert.deepEqual(run('08'), { count: '2', calls: ['query find-phase 08'] });
-    assert.deepEqual(run('08 --ws foo'), { count: '3', calls: ['query find-phase --ws=foo 08'] });
+    assert.deepEqual(run('08'), { count: '2', calls: ['query find-phase 08 --pick plan_count_all'] });
+    assert.deepEqual(run('08 --ws foo'), { count: '3', calls: ['query find-phase --ws=foo 08 --pick plan_count_all'] });
   });
 });
 

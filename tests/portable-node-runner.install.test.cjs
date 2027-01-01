@@ -1,4 +1,4 @@
-const { describe, test } = require('node:test');
+const { describe, test, before } = require('node:test');
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,8 +8,12 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv, homePair, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runMinimalInstall } = require('./helpers/install-shared.cjs');
+const { ensureHooksDist } = require('./helpers/hooks-dist.cjs');
 
 const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
+const { NODE_CHAIN_HEAD, NODE_CHAIN_TAIL } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { HOOKS_TO_COPY } = require('../scripts/build-hooks.js');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -357,7 +361,7 @@ describe('#3662 runtime-resolving managed hook runners', () => {
     });
 
     test('rewriter is idempotent and leaves resolving shapes alone', () => {
-      const chainCommand = `"$(for n in "${FOREIGN_NODE}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)" "/home/u/.claude/hooks/gsd-statusline.js"`;
+      const chainCommand = `${hooksSurface.buildNodeRunnerChainToken({ execPath: FOREIGN_NODE })} "/home/u/.claude/hooks/gsd-statusline.js"`;
       const resolverCommand = `bash "/home/u/.claude/hooks/${RESOLVER_HOOK}" "${FOREIGN_NODE}" "/home/u/.claude/hooks/gsd-statusline.js"`;
       const settings = settingsWith([chainCommand, resolverCommand]);
       const changed = hooksSurface.rewriteLegacyManagedNodeHookCommands(
@@ -547,6 +551,123 @@ describe('#3662 runtime-resolving managed hook runners', () => {
       });
       assert.equal(result.exitCode, 0, `command: ${foreign}\nstderr: ${result.stderr}`);
       assert.equal(result.stdout, 'hook-ran-ok');
+    });
+  });
+});
+
+// #7974: the inline chain and the runner script use one rule to find Node.js.
+
+/** The tail that releases from PR #3790 up to #7974 wrote after the baked path. */
+const OLDER_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
+
+describe('#7974 one rule to find Node.js for a hook', () => {
+  // The parity of the chain and the runner is in tests/node-chain-parity.process.test.cjs.
+  describe('an older chain gets the new form', () => {
+    before(() => ensureHooksDist());
+
+    const olderChain = (baked) => `${NODE_CHAIN_HEAD}${baked}${OLDER_CHAIN_TAIL}`;
+    const CONFIG_FILES = new Set(['settings.json', 'settings.local.json', 'hooks.json', 'config.toml']);
+    // Both settings.json and Kimi's TOML hold a command with JSON's escapes.
+    const inFile = (text) => JSON.stringify(text).slice(1, -1);
+
+    /** The files below `dir` that register a hook through the chain, with their text. */
+    function chainFiles(dir, found = new Map()) {
+      for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, item.name);
+        if (item.isDirectory()) chainFiles(file, found);
+        else if (CONFIG_FILES.has(item.name)) {
+          const text = fs.readFileSync(file, 'utf8');
+          if (text.includes(NODE_CHAIN_HEAD.slice(1, -1))) found.set(file, text);
+        }
+      }
+      return found;
+    }
+
+    /** Write `files` back as an older release wrote them. */
+    function age(files) {
+      for (const [file, text] of files) {
+        const aged = text.split(inFile(NODE_CHAIN_TAIL)).join(inFile(OLDER_CHAIN_TAIL));
+        assert.notEqual(aged, text, `${file} holds no chain of this release`);
+        fs.writeFileSync(file, aged);
+      }
+    }
+
+    function installer(t, { runtime, scope }) {
+      const root = createTempDir(`gsd7974-${runtime}-${scope}`);
+      t.after(() => cleanup(root));
+      return { root, run: (...extraArgs) => runMinimalInstall({ runtime, scope, root, extraArgs }) };
+    }
+
+    /** As an older release registered the opt-in update banner: the update check's command, for the banner. */
+    function addBanner(root) {
+      for (const [file, text] of chainFiles(root)) {
+        const settings = JSON.parse(text);
+        const check = settings.hooks.SessionStart.flatMap((group) => group.hooks)
+          .find((hook) => hook.command.includes('gsd-check-update.js'));
+        settings.hooks.SessionStart.push({ hooks: [{ type: 'command', command: check.command.replace('gsd-check-update.js', 'gsd-update-banner.js') }] });
+        fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
+      }
+    }
+
+    const parsed = (files) => [...files].map(([file, text]) => [file, file.endsWith('.json') ? JSON.parse(text) : text])
+      .sort(([a], [b]) => a.localeCompare(b));
+
+    const SURFACES = [
+      { name: 'Claude global, hooks, statusLine and update banner', runtime: 'claude', scope: 'global', banner: true },
+      { name: 'Claude local, hooks, statusLine and update banner', runtime: 'claude', scope: 'local', banner: true, first: ['--force-statusline'] },
+      { name: 'Kimi config.toml', runtime: 'kimi', scope: 'global' },
+      { name: 'Antigravity hooks.json', runtime: 'antigravity', scope: 'global' },
+      { name: 'Cursor hooks.json', runtime: 'cursor', scope: 'global' },
+      { name: 'Windsurf hooks.json', runtime: 'windsurf', scope: 'global' },
+    ];
+
+    for (const { name, banner, first = [], ...surface } of SURFACES) {
+      test(`${name}: one row for each hook, and a second install changes nothing`, (t) => {
+        if (skipOnWin32(t, 'the chain is the POSIX hosts\' form')) return;
+        const { root, run } = installer(t, surface);
+        run(...first);
+        if (banner) addBanner(root);
+        const fresh = chainFiles(root);
+        assert.ok(fresh.size > 0, 'the install registered no chain');
+        age(fresh);
+        for (const round of [1, 2]) {
+          run();
+          assert.deepStrictEqual(parsed(chainFiles(root)), parsed(fresh), `install ${round} over the older chain`);
+        }
+      });
+
+      test(`${name}: uninstall removes an older row`, (t) => {
+        if (skipOnWin32(t, 'the chain is the POSIX hosts\' form')) return;
+        const { root, run } = installer(t, surface);
+        run(...first);
+        if (banner) addBanner(root);
+        age(chainFiles(root));
+        run('--uninstall');
+        assert.deepStrictEqual([...chainFiles(root).keys()], []);
+      });
+    }
+
+    const rewritten = (hook) => {
+      const settings = { hooks: { PreToolUse: [{ hooks: [{ type: 'command', ...hook }] }] } };
+      hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(),
+        { platform: 'linux', runtime: 'claude' });
+      return settings.hooks.PreToolUse[0].hooks[0].command;
+    };
+    const script = '"/home/u/.claude/hooks/gsd-write-guard.js"';
+
+    test('the baked path and the script stay, and the command is still GSD\'s own', () => {
+      const older = `${olderChain('/old/release/bin/node')} ${script}`;
+      assert.equal(projection.isManagedHookCommand(older, { surface: 'settings-json' }), true);
+      assert.equal(rewritten({ command: older }),
+        `${hooksSurface.buildNodeRunnerChainToken({ execPath: '/old/release/bin/node' })} ${script}`);
+    });
+
+    test('an older chain with a command of the user\'s, or a condition, stays as written', () => {
+      for (const hook of [
+        { command: `${olderChain('/usr/bin/node')} ${script}; team-audit` },
+        { command: `${olderChain('/usr/bin/node')} ${script}`, if: 'Bash(git *)' },
+        { command: `${olderChain('$(team-audit)')} ${script}` },
+      ]) assert.equal(rewritten(hook), hook.command);
     });
   });
 });

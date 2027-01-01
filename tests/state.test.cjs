@@ -703,6 +703,26 @@ None
     assert.match(state, /- Vendor quote updated from \$1\.00 to \$2\.00 pending approval/);
   });
 
+  // #7896: the parent section is found as its subsection is, so the entry is written and not refused.
+  for (const [name, before, after] of [
+    ['is the last line, without a final line break', '# Project State\n\n## Accumulated Context',
+      '# Project State\n\n## Accumulated Context\n\n### Roadmap Evolution\n\n- Phase 1 inserted: one\n- Phase 2 inserted: two\n'],
+    ['has two spaces in its name', '# Project State\n\n## Accumulated  Context\n\nText\n\n## Next\n\nKeep\n',
+      '# Project State\n\n## Accumulated  Context\n\nText\n\n### Roadmap Evolution\n\n'
+        + '- Phase 1 inserted: one\n- Phase 2 inserted: two\n\n## Next\n\nKeep\n'],
+  ]) {
+    test(`#7896 add-roadmap-evolution writes into an Accumulated Context section that ${name}`, () => {
+      const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+      fs.writeFileSync(statePath, before);
+      for (const [phase, note] of [['1', 'one'], ['2', 'two']]) {
+        const result = runGsdTools(['state', 'add-roadmap-evolution', '--phase', phase, '--action', 'inserted', '--note', note], tmpDir);
+        assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
+      }
+      const written = fs.readFileSync(statePath, 'utf-8');
+      assert.strictEqual(written.slice(written.indexOf('# Project State')), after);
+    });
+  }
+
   // #4926: the text-file flags take a read-once INPUT, so a readable file
   // anywhere is accepted (it used to be confined to the project root). Every
   // refusal from these three verbs goes through the fault path: an unreadable

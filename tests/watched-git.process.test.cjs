@@ -13,7 +13,9 @@ const { spawn } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
-const { runWatchedGit, monitorGit, spawnLooker } = require('../gsd-core/bin/lib/watched-git.cjs');
+const {
+  runWatchedGit, monitorGit, spawnLooker, REMOVE_STALL_MS, REMOVE_LOOK_MS,
+} = require('../gsd-core/bin/lib/watched-git.cjs');
 
 describe('#7318 runWatchedGit in real processes: the monitor, the looker and their pipes are the subject', () => {
   function makeRoot(t) {
@@ -139,5 +141,39 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     assert.equal(result.error.code, 'ENOENT');
     assert.equal(result.stalled, false);
     assert.equal(result.stillRunning, false);
+  });
+
+  test('the monitor takes its request from the first line alone (#7912)', async (t) => {
+    const root = makeRoot(t);
+    const monitor = spawn(process.execPath, [require.resolve('../gsd-core/bin/lib/watched-git.cjs'), '--monitor'], {
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+    t.after(() => {
+      monitor.stdin.destroy();
+      if (monitor.exitCode === null && monitor.signalCode === null) monitor.kill('SIGKILL');
+    });
+    // The monitor may end before the write is through; the answer below is what is judged.
+    monitor.stdin.on('error', () => {});
+    const stdout = [];
+    const stderr = [];
+    monitor.stdout.on('data', (chunk) => stdout.push(chunk));
+    monitor.stderr.on('data', (chunk) => stderr.push(chunk));
+    const closed = new Promise((resolve, reject) => {
+      monitor.on('error', reject);
+      monitor.on('close', resolve);
+    });
+
+    // A monitor that parses past the newline fails on the second line at once. Stdin does end, so that such a
+    // monitor cannot hang this test.
+    monitor.stdin.end(`${JSON.stringify({
+      program: 'git', args: ['--version'], cwd: root, dir: root, stallMs: REMOVE_STALL_MS, lookMs: REMOVE_LOOK_MS,
+    })}\nnot a request`);
+    const code = await closed;
+
+    assert.equal(code, 0, Buffer.concat(stderr).toString('utf8'));
+    const answer = JSON.parse(Buffer.concat(stdout).toString('utf8'));
+    assert.equal(answer.status, 0, answer.stderr);
+    assert.equal(answer.stalled, false);
+    assert.match(answer.stdout, /git version/);
   });
 });

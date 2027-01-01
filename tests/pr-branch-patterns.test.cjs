@@ -20,11 +20,11 @@ const {
 } = require('../gsd-core/bin/lib/pr-branch-patterns.cjs');
 
 describe('src/pr-branch-patterns.cts', () => {
-  test('TRANSIENT_DIRS_SRC lists the 9 known transient dirs, space-separated', () => {
+  test('TRANSIENT_DIRS_SRC lists the 10 known transient dirs, space-separated', () => {
     const dirs = TRANSIENT_DIRS_SRC.split(/\s+/).filter(Boolean);
-    assert.strictEqual(dirs.length, 9);
+    assert.strictEqual(dirs.length, 10);
     assert.deepStrictEqual(dirs, [
-      'phases', 'quick', 'research', 'threads', 'todos', 'debug', 'seeds', 'codebase', 'ui-reviews',
+      'phases', 'quick', 'research', 'threads', 'todos', 'debug', 'seeds', 'codebase', 'ui-reviews', 'tmp',
     ]);
   });
 

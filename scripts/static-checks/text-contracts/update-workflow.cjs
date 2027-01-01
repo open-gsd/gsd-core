@@ -3,7 +3,8 @@
 // The /gsd:update workflow and command (#498, #815, #2470, #3130, #4153): an unresolved update target exits before any
 // mutating step; the latest-version parse is Node-only with a false default; the backup step takes RUNTIME_DIR from
 // GSD_DIR (no LOCAL_DIR/GLOBAL_DIR) and gates detect-custom-files on it; --next/--rc selects the @next tag through the
-// check and the two install lines (never a hardcoded dist-tag); no bare ~/.claude path and no bare `npx -y @opengsd/...`
+// check and the install line (never a hardcoded dist-tag); run_update makes a new folder, runs npm there and then the
+// installer of that folder, and starts no npx in the project (#7875); no bare ~/.claude path and no bare `npx -y @opengsd/...`
 // form; the PREFERRED_RUNTIME prose lists the same runtime -> dir pairs as RUNTIME_DIRS (read from the shipped
 // update-context module). The old regexes with a dot, a negated class or a `\s+` are linear walks with the same stop
 // characters. The old test asserted the plain @latest install literal and then the @latest|next|beta|canary|rc
@@ -22,9 +23,9 @@ const UPDATE_CONTEXT = 'gsd-core/bin/lib/update-context.cjs';
 const REAL_ROOT = path.join(__dirname, '..', '..', '..');
 const WS = /\s/;
 const INFER_MARKER = 'Infer `PREFERRED_RUNTIME` from the path';
-const ROBUST_PREFIX = 'npx -y --package=@opengsd/gsd-core@';
-const ROBUST_SUFFIX = ' -- gsd-core';
-const TAGGED_INSTALL = 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core';
+const NEW_FOLDER = 'PKG_DIR="$(mktemp -d)"';
+const TAGGED_INSTALL = 'npm install --workspaces=false --ignore-scripts --no-audit --no-fund "@opengsd/gsd-core@$TAG"';
+const RUN_INSTALLER = 'node "$PKG_DIR/node_modules/@opengsd/gsd-core/bin/install.js" "$RUNTIME_FLAG"';
 const STALE_PREFIX = 'npx -y @opengsd/gsd-core@';
 const CAPTURE_HEAD = 'if LATEST_RESULT="$(node ';
 const CAPTURE_TAIL = ')"; then';
@@ -32,7 +33,7 @@ const CAPTURE_PARTS = ['LATEST_STATUS=0', 'else', 'LATEST_STATUS=$?', 'fi'];
 const SPIES = [
   ['version check', 'check-latest-version.cjs'],
   ['custom-file detection', 'detect-custom-files --config-dir'],
-  ['resolved installer', 'npx -y --package=@opengsd/gsd-core@"$TAG" -- gsd-core "$RUNTIME_FLAG"'],
+  ['resolved installer', RUN_INSTALLER],
   ['update-cache removal', 'rm -f "$HOME/.cache/gsd/gsd-update-check"'],
   ['restore apply', 'restore-custom-files --config-dir "$GSD_DIR" --apply'],
   ['patch check', 'check_local_patches'],
@@ -114,22 +115,6 @@ function staleNpxForms(text) {
     at = end - 1;
   }
   return found;
-}
-
-// How many times /npx -y --package=@opengsd\/gsd-core@\S+ -- gsd-core/ matches: the prefix, a run of non-blank characters,
-// then a space and the suffix.
-function robustInstalls(text) {
-  let count = 0;
-  for (let at = text.indexOf(ROBUST_PREFIX); at !== -1; at = text.indexOf(ROBUST_PREFIX, at + 1)) {
-    const from = at + ROBUST_PREFIX.length;
-    let end = from;
-    while (end < text.length && !WS.test(text[end])) end += 1;
-    if (end > from && text.startsWith(ROBUST_SUFFIX, end)) {
-      count += 1;
-      at = end + ROBUST_SUFFIX.length - 1;
-    }
-  }
-  return count;
 }
 
 // How many times the literal `needle` occurs, without overlap.
@@ -291,10 +276,7 @@ function buildCheck({ loadSectionizer, loadUpdateContext }) {
       .has('TAG="next"', 'the workflow must set TAG="next" for the RC channel')
       .has('TAG="latest"', 'the workflow must default TAG="latest"')
       .has(/check-latest-version\.cjs"? --json --tag "\$TAG"/, 'the version check must thread the tag through check-latest-version.cjs')
-      .satisfies((text) => {
-        const n = countOf(text, TAGGED_INSTALL);
-        return n >= 2 || `expected at least 2 tag-parameterized npx invocations, found ${n}`;
-      }, 'the install must use the selected tag')
+      .has(TAGGED_INSTALL, 'the install must use the selected tag')
       .satisfies((text) => {
         const bare = bareClaudePaths(text);
         return bare.length === 0 || JSON.stringify(bare);
@@ -304,12 +286,26 @@ function buildCheck({ loadSectionizer, loadUpdateContext }) {
         return stale.length === 0 || stale.join('; ');
       }, 'update.md must use the --package= form of npx, never the stale cache-prone form');
     update.step('run_update')
-      .lacks(/--package=@opengsd\/gsd-core@(?:latest|next|beta|canary|rc) -- gsd-core/,
-        'install lines must use the $TAG variable, never a hardcoded dist-tag literal')
+      .lacks(/@opengsd\/gsd-core@(?:latest|next|beta|canary|rc)/,
+        'the install line must use the $TAG variable, never a hardcoded dist-tag literal')
+      .lacks('npx -y', 'run_update must not start npx: npx reads the npm configuration of the project')
       .satisfies((text) => {
-        const n = robustInstalls(text);
-        return n === 2 || `found ${n}`;
-      }, 'run_update must hold exactly two resolved-install npx invocations');
+        const n = countOf(text, TAGGED_INSTALL);
+        return n === 1 || `found ${n}`;
+      }, 'run_update must hold exactly one npm install of the selected tag')
+      .has(NEW_FOLDER, 'run_update must make a new folder for npm')
+      .has(RUN_INSTALLER, 'run_update must run the installer of the new folder')
+      .satisfies((text) => {
+        const n = countOf(text, RUN_INSTALLER);
+        return n < 2 || `found ${n}`;
+      }, 'run_update must start the installer exactly once')
+      .satisfies((text) => {
+        const lines = text.split('\n').map((line) => line.trim());
+        return lines.every((line) => !line.startsWith('cd ') && (!line.includes(RUN_INSTALLER) || line.startsWith(RUN_INSTALLER)))
+          || 'a change of folder or a command precedes it';
+      }, 'the installer must run in the project')
+      .satisfies(ordered(NEW_FOLDER, TAGGED_INSTALL), 'npm must start after the new folder exists')
+      .satisfies(ordered(TAGGED_INSTALL, RUN_INSTALLER), 'the installer must run after npm');
     update.satisfies((text) => {
       const line = inferenceLineOf(text);
       if (line === undefined) return 'the PREFERRED_RUNTIME inference line must exist';
@@ -331,7 +327,7 @@ module.exports = {
   // The linear walkers and the loader seam, exported for the differential properties and the loader cases of
   // tests/text-contracts.batch11.test.cjs.
   walkers: {
-    hasWord, definesUcField, capturesLatestStatus, bareClaudePaths, staleNpxForms, robustInstalls, countOf, slashDirs,
+    hasWord, definesUcField, capturesLatestStatus, bareClaudePaths, staleNpxForms, countOf, slashDirs,
     tickedWord, docPairsOf, parityProblems, buildCheck,
   },
   id: 'update-workflow',

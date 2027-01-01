@@ -683,7 +683,6 @@ describe('#4728 Gemini CLI prose retired from localized docs and runtime-loaded 
     //   - Google model ids are lowercase and hyphenated: gemini-3.1-pro-preview,
     //     gemini-2.5-flash-lite
     //   - env vars are uppercase: GEMINI_CONFIG_DIR, GEMINI_SESSION_ID, GEMINI_API_KEY
-    //   - the generated runtime-launcher preamble only ever uses GEMINI_CONFIG_DIR / $HOME/.gemini
     // So a bare capitalised `Gemini` anywhere under gsd-core/workflows/ can only mean the retired
     // RUNTIME is being named — which is exactly the defect this test exists to catch. These files
     // are runtime-loaded (read by the agent at execution time), so a stale "Gemini" mention here
@@ -744,6 +743,21 @@ describe('#4728 Gemini CLI prose retired from localized docs and runtime-loaded 
       'a runtime-loaded workflow file under gsd-core/workflows/ still names the retired Gemini '
         + 'runtime, steering the agent (these files are read at execution time, not just by a '
         + `reader) toward a retired runtime. Offenders:\n  ${offenders.join('\n  ')}`);
+  });
+
+  test('no shipped workflow, agent or command carries GEMINI_CONFIG_DIR (#4347)', () => {
+    const offenders = [];
+    let scanned = 0;
+    for (const dir of ['gsd-core/workflows', 'agents', 'commands']) {
+      for (const name of fs.readdirSync(path.join(ROOT, dir), { recursive: true })) {
+        if (!name.endsWith('.md')) continue;
+        scanned += 1;
+        const file = path.join(ROOT, dir, name);
+        if (fs.readFileSync(file, 'utf8').includes('GEMINI_CONFIG_DIR')) offenders.push(relPath(file));
+      }
+    }
+    assert.ok(scanned >= 100, `the walk found only ${scanned} files`);
+    assert.deepStrictEqual(offenders, []);
   });
 
   test('PRESERVE: Antigravity survives in every surface the removal above touches (over-reach guard)', () => {

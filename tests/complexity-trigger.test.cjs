@@ -1029,3 +1029,19 @@ describe('complexity-trigger: proposal frontmatter is the block the one fence ow
     assert.equal(parseProposal(rendered.replace('\nstatus: proposed\n', '\nstatus: proposed\n--- x\n')), null);
   });
 });
+
+describe('#7875 writeBaseline writes through the guarded seam', () => {
+  test('a write that the link check of gsd_run refuses leaves no baseline', (t) => {
+    const { setWriteLinkGuard } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const tmp = createTempDir('complexity-trigger-');
+    t.after(() => cleanup(tmp));
+    t.after(() => setWriteLinkGuard(null));
+    setWriteLinkGuard(() => { throw new Error('refused'); });
+
+    const r = writeBaseline(tmp, { 'a.js::f': { score: 5 } });
+
+    assert.equal(r.ok, false);
+    assert.equal(r.reason, REASON.REFACTOR_BASELINE_WRITE_FAILED);
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  });
+});

@@ -684,7 +684,7 @@
 - REQ-CTX-08：所有钩子必须静默失败，绝不阻止工具执行
 
 **架构：** 双部分桥接系统：
-1. 状态行将指标写入 `/tmp/claude-ctx-{session}.json`
+1. 状态行将指标写入 `<context folder>/claude-ctx-{session}.json`
 2. 上下文监控器读取指标并注入 `additionalContext` 警告
 
 ---

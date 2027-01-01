@@ -28,6 +28,8 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // #2322: reuse the existing pure path-containment seam (ADR-1239 Phase C-2)
 // instead of hand-rolling a new traversal check for capability skill stems.
 import { isPathConfined } from './external-descriptor-trust.cjs';
+import { nameInstalledLaunchers } from './launcher-text.cjs';
+import { stampInstalledContent } from './args-terminator.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -161,8 +163,8 @@ function parseRequires(content: string): string[] {
  *
  * The caller is responsible for filtering by which agents actually exist —
  * this function returns all syntactically valid `gsd-*` matches, except the
- * package and CLI names: the `gsd_run` resolver snippet carries both, and a
- * skill that only holds that snippet spawns no agent (#7417).
+ * package and CLI names: a text that names a GSD launcher or package by these
+ * names spawns no agent (#7417).
  */
 const NOT_AGENT_NAMES = new Set(['gsd-core', 'gsd-tools']);
 function parseCallsAgents(content: string): string[] {
@@ -1102,6 +1104,7 @@ function stageAgentsForRuntimeWithConverter(
   isGlobal = false,
   agentCtx?: AgentCtx,
   excludeSuffixes?: readonly string[],
+  launchersNamedLater = false,
 ): string {
   if (!installFs().existsSync(srcAgentsDir)) return srcAgentsDir;
 
@@ -1181,11 +1184,17 @@ function stageAgentsForRuntimeWithConverter(
         // Step 5: frontmatter extensions (effort/disallowedTools; no-op unless
         // the runtime declares hostBehaviors.agentFrontmatterExtensions)
         content = _applyAgentFrontmatterExtensions(content, { runtime: agentCtx.runtime, agentName, targetDir: agentCtx.targetDir });
+        // Step 6 (#7875): after every path rule, name the launchers of this install.
+        // A kind that gets a further path rewrite after staging names them there: a path rule would
+        // match inside a launcher path whose folder is escaped.
+        if (!launchersNamedLater) content = nameInstalledLaunchers(content, agentCtx.runtime, agentCtx.pathPrefix, isGlobal);
       } else {
         content = _appendAgentTools(content, grants);
         content = converter(content, isGlobal);
       }
-      installFs().writeFileSync(path.join(stageDir, entry.name), content, 'utf8');
+      // #5637: embedded reference text carries typed-text heredocs, so the agent gets this install's
+      // end word too. The call changes nothing when no install armed one, or on stamped text.
+      installFs().writeFileSync(path.join(stageDir, entry.name), stampInstalledContent(content), 'utf8');
     }
   } catch (err) {
     try { installFs().rmSync(stageDir, { recursive: true, force: true }); } catch { /* best-effort */ }

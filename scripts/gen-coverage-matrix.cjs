@@ -122,7 +122,7 @@ function mentions(text, name) {
  * `gsd_run query <name>`) or a table row keyed by it (first cell a code span that starts with the verb name).
  */
 function invokes(text, name) {
-  const lead = '^\\s*(?:\\$\\s+)?(?:node\\s+\\S*gsd-tools(?:\\.cjs)?|gsd-tools(?:\\.cjs)?|gsd_run)\\s+(?:query\\s+)?';
+  const lead = '^\\s*(?:\\$\\s+)?(?:node\\s+\\S*gsd-tools(?:\\.cjs)?|gsd-tools(?:\\.cjs)?|gsd_run|gsd_exec)\\s+(?:query\\s+)?';
   const usage = new RegExp(lead + escapeRe(name) + '(?![A-Za-z0-9_-])', 'm');
   const row = new RegExp('^\\s*\\|\\s*`(?:gsd-tools\\s+)?' + escapeRe(name) + '(?=[\\s`])', 'm');
   return usage.test(text) || row.test(text);
@@ -155,7 +155,7 @@ function locationOf(hit) {
 }
 
 const BOLD_LEAD_RE = /^\s*(?:[-*]\s+)?\*\*([^*]+)\*\*/;
-const ANY_USAGE_RE = /^\s*(?:\$\s+)?(?:node\s+\S*gsd-tools(?:\.cjs)?|gsd-tools(?:\.cjs)?|gsd_run)\s+/;
+const ANY_USAGE_RE = /^\s*(?:\$\s+)?(?:node\s+\S*gsd-tools(?:\.cjs)?|gsd-tools(?:\.cjs)?|gsd_run|gsd_exec)\s+/;
 
 /**
  * The text of a documenting section that belongs to ONE verb: the whole section when its heading names the verb,
@@ -314,7 +314,10 @@ function buildModel(inputs) {
     rows: inputs.verbs
       .map((v) => {
         const names = [...new Set([v.verb, v.verb.replace(/\./g, ' '), ...(v.aliases || [])])];
-        return rowFor(v.verb, sectionsDocumenting(cliDocs, names, 'invoke'), v.flags.map((f) => '--' + f), (h) => verbScope(h, names));
+        // The launcher section lists verbs; a section about the command is the better link.
+        const aside = (hit) => Number(/launcher/i.test(hit.section.title));
+        const hits = sectionsDocumenting(cliDocs, names, 'invoke').sort((a, b) => aside(a) - aside(b));
+        return rowFor(v.verb, hits, v.flags.map((f) => '--' + f), (h) => verbScope(h, names));
       })
       .sort((a, b) => byName(a.item, b.item)),
   });

@@ -53,7 +53,7 @@ function part1Script(stub) {
   assert.notEqual(open, -1, 'Part 1 has a bash block');
   const close = lines.indexOf('```', open + 1);
   assert.notEqual(close, -1, 'the bash block is closed');
-  const body = lines.slice(open + 1, close).filter((line) => !line.startsWith('_GSD_SHIM_NAME='));
+  const body = lines.slice(open + 1, close);
   const gsdRun = stub || `gsd_run() { node "${GSD_TOOLS}" "$@"; }`;
   return [gsdRun, ...body].join('\n').replace('{phase_dir}/{plan_file}', PLAN_REL);
 }

@@ -48,6 +48,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformEnsureDir, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import workstreamInventory = require('./workstream-inventory.cjs');
@@ -1071,7 +1072,7 @@ function ensurePlanningDir(ctx: ProjectContext): void {
   const cwd = ctx.projectRoot;
   const dir = path.join(cwd, '.planning');
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    platformEnsureDir(dir);
   }
 }
 
@@ -1245,7 +1246,7 @@ function writeLedgerAtomic(ctx: ProjectContext, ledger: Ledger): void {
 
   const rendered = renderLedger(ledger);
   const content = trailingProse ? `${rendered}${trailingProse}` : rendered;
-  fs.writeFileSync(tmp, content, 'utf8');
+  platformWriteInPlaceSync(tmp, content, 'utf8');
   try {
     renameWithRetry(tmp, p);
   } catch (err) {

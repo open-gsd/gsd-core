@@ -15,9 +15,9 @@ Invoke this Pi skill with `/skill:gsd-audit-milestone`.
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-Verify milestone achieved its definition of done. Check requirements coverage, cross-phase integration, and end-to-end flows.
+Verify that the milestone achieved its definition of done by checking requirements coverage, cross-phase integration, and end-to-end flows.
 
-**This command IS the orchestrator.** Reads existing VERIFICATION.md files (phases already verified during execute-phase), aggregates tech debt and deferred gaps, then spawns integration checker for cross-phase wiring.
+**This command IS the orchestrator.** It reads existing `VERIFICATION.md` files for phases already verified during `/skill:gsd-execute-phase`. It then aggregates technical debt and deferred gaps, and spawns an integration checker to verify cross-phase wiring.
 </objective>
 
 <execution_context>
@@ -25,16 +25,16 @@ Verify milestone achieved its definition of done. Check requirements coverage, c
 </execution_context>
 
 <context>
-Version: the `<arguments>` block (optional — defaults to current milestone)
+Version: optional value in the `<arguments>` block (defaults to the current milestone).
 
-Core planning files are resolved in-workflow (`init milestone-op`) and loaded only as needed.
+Core planning files are resolved inside the workflow via `init milestone-op` and loaded only as needed.
 
 **Completed Work:**
-Glob: {planning_root}/phases/*/*-SUMMARY.md (`{planning_root}`: the active scope's root, from `planning.inspect`)
-Glob: {planning_root}/phases/*/*-VERIFICATION.md
+- Glob: `{planning_root}/phases/*/*-SUMMARY.md`, where `{planning_root}` is the active scope's root from `planning.inspect`.
+- Glob: `{planning_root}/phases/*/*-VERIFICATION.md`
 </context>
 
 <process>
-Execute end-to-end.
-Preserve all workflow gates (scope determination, verification reading, integration check, requirements coverage, routing).
+Execute the workflow end-to-end.
+Preserve all workflow gates, including scope determination, verification reading, integration checks, requirements coverage, and routing.
 </process>

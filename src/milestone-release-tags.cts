@@ -41,7 +41,7 @@ const { output, ERROR_REASON } = ioMod;
 const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
-import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeOwnRepository, type ProjectContext } from './project-context.cjs';
 const { loadConfig } = configLoaderMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -175,8 +175,9 @@ function normalizeRepoPath(raw: string): string | null {
 }
 
 function readSubRepos(ctx: ProjectContext): Set<string> {
-  const config = loadConfig(ctx);
-  const raw = config['sub_repos'];
+  // #8113: the loaded list can be the detected folders in place of the written ones. A folder that is
+  // not in it is not configured. This verb writes no config.json.
+  const raw = loadConfig(ctx, { persist: false })['sub_repos'];
   const out = new Set<string>();
   if (!Array.isArray(raw)) return out;
   for (const item of raw) {
@@ -328,21 +329,16 @@ function runPreflight(
       continue;
     }
 
-    const top = probeGitTopLevel(dir, exec, { timeout });
-    if (isSpawnTimeout(top)) {
+    const own = probeOwnRepository(dir, exec, { timeout });
+    if (own.kind === 'no-answer' && isSpawnTimeout(own.result)) {
       fail('git_timeout', { error: 'git rev-parse timed out' });
       continue;
     }
-    let isOwnWorkTree = false;
-    if (top.exitCode === 0) {
-      try {
-        // `.native` expands Windows 8.3 short names (RUNNER~1) the way git's long-form path does.
-        isOwnWorkTree = fs.realpathSync.native(top.stdout) === fs.realpathSync.native(dir);
-      } catch {
-        isOwnWorkTree = false;
-      }
+    if (own.kind === 'unreadable') {
+      fail('not_a_git_repo', { error: `the .git entry cannot be read (${own.reason})` });
+      continue;
     }
-    if (!isOwnWorkTree) {
+    if (own.kind !== 'own') {
       fail('not_a_git_repo', { error: 'directory is not the root of a git work tree' });
       continue;
     }

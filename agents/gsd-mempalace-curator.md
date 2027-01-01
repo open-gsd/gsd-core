@@ -17,19 +17,16 @@ If the prompt contains a `<required_reading>` block, you MUST use the `Read` too
 - The completed phase artifacts: `UAT.md`, `SUMMARY.md`, and any `extract-learnings` output.
 </inputs>
 
-@~/.claude/gsd-core/references/gsd-run-resolver.md
-
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 : "${GSD_WS?}"
-echo "enabled: $(gsd_run query config-get mempalace.enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "memory_mode: $(gsd_run query config-get mempalace.memory_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "wing: $(gsd_run query config-get mempalace.wing --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "diary_journal: $(gsd_run query config-get mempalace.diary_journal --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "cross_project_tunnels: $(gsd_run query config-get mempalace.cross_project_tunnels --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "mirror_kg: $(gsd_run query config-get mempalace.mirror_kg --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
-echo "project_code: $(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
+for key in enabled memory_mode wing diary_journal cross_project_tunnels mirror_kg; do
+  value=$(gsd_run query config-get "mempalace.$key" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get mempalace.$key failed" >&2; value=config-get-failed; }
+  echo "$key: $value"
+done
+value=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "config-get project_code failed" >&2; value=config-get-failed; }
+echo "project_code: $value"
 ```
 
 ## Gate
@@ -39,7 +36,7 @@ If `mempalace.enabled !== true`, do nothing and report `MemPalace disabled — c
 
 ## Wing / mode / transport
 
-- **Wing:** `mempalace.wing` if non-empty, else `project_code`, else the repo directory name. Every call you make is scoped to this one wing.
+- **Wing:** `mempalace.wing` if non-empty, else `project_code`, else the name of the project folder (in a linked worktree, the folder in the main checkout). Every call you make is scoped to this one wing.
 - **Mode** (`mempalace.memory_mode`): under `augment`, KG writes are an additive mirror of `.planning/graphs/`. Under `kg_backend`/`replace`, the palace KG is the authoritative fact store — still mirror every fact here as the primary target; GSD's normal graphify keeps `.planning/graphs/` current, so an unreachable palace never loses history.
 - **Transport:** prefer the `mempalace_*` MCP tools interactively; fall back to the `mempalace` CLI in headless/cron runs. If neither is reachable, report unavailability and stop — do not error.
 
@@ -51,7 +48,18 @@ If `mempalace.enabled !== true`, do nothing and report `MemPalace disabled — c
 
 3. **Cross-project tunnels** (when `mempalace.cross_project_tunnels` is true). Use `mempalace_find_tunnels` to surface related wings, then `mempalace_create_tunnel(label=…)` only for connections you (or the user) can justify. **Idempotency:** check the `find_tunnels` result first and skip creation if a tunnel with that `(source-wing, target-wing, label)` already exists. Do not mass-create tunnels.
 
-4. **Wing-scoped prune** (optional). Run `mempalace sync --wing <wing> --apply` to prune drawers whose source artifacts were archived/deleted. **Never** run a global sync/prune; always pass `--wing`.
+4. **Wing-scoped prune** (optional). Prune drawers whose source artifacts were archived/deleted. **Never** run a global sync/prune. Always pass `--wing`.
+
+```bash
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+mempalace sync --wing "$WING" --apply
+```
+
+If a `gsd_run` command fails or no project folder is known, the block stops. Prune nothing then, and report the failure.
 
 ## Hard rules
 

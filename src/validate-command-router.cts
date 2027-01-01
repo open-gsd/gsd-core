@@ -53,6 +53,7 @@ function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error,
 
   routeCjsCommandFamily({
     args,
+    cwd,
     subcommands: VALIDATE_SUBCOMMANDS,
     unsupported: {},
     error,

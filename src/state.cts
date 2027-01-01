@@ -50,7 +50,7 @@ const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 import roadmapParserMod = require('./roadmap-parser.cjs');
 // #3642: hasMilestoneSectioning no longer consumed here — its >=2 semantics answered sibling conflation, but this branch asks asserted-vs-section (>=1). It stays exported from roadmap-parser.cjs for its unit pins.
 const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone, looksLikeMilestoneName } = roadmapParserMod;
-import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, type FileIdentity } from './shell-command-projection.cjs';
+import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, platformWriteInPlaceSync, type FileIdentity } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningPaths, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
@@ -248,7 +248,7 @@ import {
   readStateBlockers,
   resolveStateSection,
   stateSectionName,
-  stateParentLevel,
+  resolveStateParent,
   isStateSectionTarget,
   stripPlaceholderLines,
   scaffoldStateListSection,
@@ -7425,10 +7425,8 @@ function stateDeclaredSpanUnits(
     for (const [key, unit] of units) {
       if (span !== null && unit.level > 0 && unit.offset >= span.start && unit.offset < span.end) covered.push(key);
     }
-    if (absentBefore === null || 'kind' in target || target.within === undefined) continue;
-    const parent = { heading: target.within, level: stateParentLevel(target) };
-    if (resolveStateSection(absentBefore, parent) !== null) continue;
-    const created = resolveStateSection(body, parent);
+    if (absentBefore === null || resolveStateParent(absentBefore, target) !== null) continue;
+    const created = resolveStateParent(body, target);
     for (const [key, unit] of units) {
       if (created !== null && unit.level > 0 && unit.offset === created.start && unit.text === '') covered.push(key);
     }
@@ -8777,7 +8775,7 @@ function claimMilestoneForBegin(
     if (written !== undefined && !(written !== null && platformReadBytesSync(claimPath)?.equals(written))) return;
     try {
       if (prior === null) fs.unlinkSync(claimPath);
-      else fs.writeFileSync(claimPath, prior);
+      else platformWriteInPlaceSync(claimPath, prior);
     } catch {
       // Best effort: the claim is advisory and expires on its own.
     }

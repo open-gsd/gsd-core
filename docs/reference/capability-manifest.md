@@ -51,7 +51,7 @@ The `skills` stems declared here are disclosed by name as **instruction surfaces
 
 ### `hooks`
 
-Non-loop lifecycle hooks.
+Non-loop lifecycle hooks. They run outside the loop, so `executionContexts` is refused on them.
 
 | Sub-field | Type | Description |
 |---|---|---|
@@ -76,13 +76,14 @@ Steps run at a loop extension point as independent units. Ordering within a poin
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
 | `point` | string | Yes | One of the 13 valid loop extension point identifiers (see table below). |
-| `ref` | object | Yes | The dispatch target. Exactly one of `{ "skill": "<stem>" }`, `{ "agent": "<stem>" }`, or `{ "command": "<name>" }` (the three are mutually exclusive). A `skill`/`agent` stem must be declared in this capability's `skills`/`agents` array. |
+| `ref` | object | Yes | The dispatch target. Exactly one of `{ "skill": "<stem>" }`, `{ "agent": "<stem>" }`, or `{ "command": "<name>" }` (the three are mutually exclusive). A `skill`/`agent` stem must be declared in this capability's `skills`/`agents` array. A `command` must be lowercase words with one space between them, and the first word must be a `family` in this capability's `commands` array. A step with another command fails validation. An installed capability that has such a step is skipped with a warning. GSD does not enforce the gates of a capability that it skips at load. It prints a warning at each point where the capability has a gate, and the warning names `gsd capability remove <id>`. To correct this, declare the command in `commands`, or remove the step. |
 | `produces` | string[] | Yes | Artefact names this step produces. Must be present as an array (use `[]` when it produces none); an omitted `produces` fails validation. No two capability steps may produce the same artefact at the same point. |
 | `consumes` | string[] | Yes | Artefact names this step consumes. Must be present as an array (use `[]` when it consumes none); an omitted `consumes` fails validation. |
 | `onError` | `"skip"` \| `"halt"` | Yes | Behaviour on failure; must be present and one of `"skip"` or `"halt"` (an omitted `onError` fails validation). Steps are purely additive — they never halt or redirect the host workflow on their own; a blocking precondition is expressed as a `gate`. |
 | `when` | string | No | Dotted config key; the step is active only when the key is truthy. Evaluated deterministically at render time; phase-context applicability is the skill's own responsibility. |
 | `fragment` | object | No | Optional inline-or-file prompt fragment attached to the step, with the **same** `{ "path": "<relative path>" }` or `{ "inline": "<string>" }` semantics as a contribution's `fragment`. A `path` is materialised (read and inlined) at load time, resolved against the capability directory and confined to it (`..` traversal is rejected). |
-| `supportsReviewerLanes` | boolean | No | Strict opt-in trait (#4209): declares that this step's dispatch target accepts external reviewer-lane evidence. Only a literal `true` opts in — every other type fails validation, and `false`/omitted are inert (no reviewer-lane behaviour, no key on the projected active hook). Step-scoped, not capability-wide. |
+| `executionContexts` | string[] | No | Where the step may run: `"phase"`, `"quick"`, or both. See [`executionContexts`](#executioncontexts). |
+| `supportsReviewerLanes` | boolean | No | Strict opt-in trait (#4209): declares that this step's dispatch target accepts external reviewer-lane evidence. Only a literal `true` opts in — every other type fails validation, and `false`/omitted are inert (no reviewer-lane behaviour, no key on the projected active hook). Step-scoped, not capability-wide. In a quick task the step's `review-lane dispatch-step` call needs `--context quick`. |
 
 ### `contributions`
 
@@ -97,6 +98,7 @@ Contributions inject a fragment into a named agent role's prompt at a loop exten
 | `fragment` | object | Yes | Either `{ "path": "<relative path>" }` (file content) or `{ "inline": "<string>" }` (literal text). |
 | `when` | string | No | Dotted config key; activates the contribution conditionally. |
 | `onError` | `"skip"` \| `"halt"` | No | Behaviour on failure. |
+| `executionContexts` | string[] | No | Where the contribution may run. See [`executionContexts`](#executioncontexts). |
 
 ### `gates`
 
@@ -109,14 +111,52 @@ Gates check a condition at a loop extension point and optionally block progressi
 | `blocking` | boolean | Yes | Must be present and a boolean; an omitted `blocking` fails validation. When `true`, a failed check halts the loop at this point. |
 | `onError` | `"skip"` \| `"halt"` | Yes | Behaviour when the check itself errors; must be present and one of `"skip"` or `"halt"` (an omitted `onError` fails validation). |
 | `when` | string | No | Dotted config key; activates the gate conditionally. |
+| `executionContexts` | string[] | No | Where the gate may run. See [`executionContexts`](#executioncontexts). |
 
 **`check` forms:**
 
 | Form | Shape | Blocking permitted | Notes |
 |---|---|---|---|
 | Query | `{ "query": "<gsd_run query>" }` | Yes | Deterministic first-party code. |
-| Predicate | `{ "predicate": { "kind": "artifact-exists" \| "config-equals" \| …, … } }` | Yes | Declarative; no code path. |
+| Predicate | `{ "predicate": { "kind": "command-exit-zero" \| "artifact-frontmatter-equals", … } }` | Yes | See [Gate predicates](gate-predicates.md). `command-exit-zero` runs a shell command, and the install needs consent for it. The install shows `point`, `when`, the command, `blocking`, `onError`, `timeout` in seconds, each other declared field and the default of each config key that the gate names. `artifact-frontmatter-equals` only reads a file. |
 | Agent verdict | `{ "agentVerdict": { "ref": …, "prompt": … } }` | No (forced advisory) | LLM evaluation; non-deterministic checks may not halt the loop. |
+
+### `executionContexts`
+
+Optional on any `steps`, `contributions` or `gates` entry ([ADR-6178](../adr/6178-quick-hook-execution-contexts.md) D1). It is a non-empty array of distinct values from `"phase"` and `"quick"`:
+
+| Value | The hook runs |
+|---|---|
+| absent | In the phase loop and at the legacy `/gsd-quick` and `/gsd-quick-batch` call sites (the behavior before the field existed). |
+| `["phase"]` | In the phase loop only; no `/gsd-quick` or quick-batch call site renders it. |
+| `["quick"]` | At the logical `quick` host's cells only (an *annotated* hook), with `--quick <quick_id> --quick-modes <set>` in place of `--phase`. A `plan:pre` contribution into `planner` also reaches the `/gsd-quick-batch` planners, without the quick context. |
+| `["phase", "quick"]` | In both. |
+
+An empty array, a repeated value, any other value or a non-array fails validation, and so does the field on a lifecycle `hooks` entry. An annotated hook must use a point, kind and target the quick host publishes. The generated quick matrix in [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks) lists them. Any other shape is an error. The manifest's `engines.gsd` range must also exclude every version older than the first one in which any quick host supports that cell. A range that admits an older one is an error. A range that admits a version before one particular host's cell is a warning. The registry build reports it, and so does the load of an installed capability. Annotated hooks may run more than once for the same task (a re-run after `gaps_found`), so they must be idempotent. To add one, see [Run a hook in `/gsd-quick`](../how-to/develop-a-capability.md#run-a-hook-in-gsd-quick).
+
+What an annotated gate receives in a quick task depends on the form of its `check`:
+
+| Form | Receives | Result |
+|---|---|---|
+| `query` | `--quick <quick_id> --quick-modes <set>` | No core check answers a gate for a quick task yet: each one exits with an error, so the gate follows its `onError`. Under `"halt"` it stops every quick task; under `"skip"` it blocks none. The shape is valid, with a warning from the capability loader and the registry build. |
+| `predicate` | Nothing about the task | Runs, and may block, but it cannot check the task. A command predicate sees the whole checkout. An artifact predicate searches only the project root and its `.planning/` directory, and it blocks when it finds no match. |
+| `agentVerdict` | The `quickContext` object | Always advisory. |
+
+A step's `consumes` is checked once per host that runs the step. In a quick task it can name only an artifact whose mode is on whenever the step runs:
+
+| Artifact | Written by the `quick` host |
+|---|---|
+| `CONTEXT.md` | Only with `--discuss`, so the file of the host satisfies no `plan:pre` or `execute:post` step |
+| `RESEARCH.md` | Only with `--research`, so the file of the host satisfies no `plan:pre` or `execute:post` step |
+| `PLAN.md` | Always, after `plan:pre` |
+| `SUMMARY.md` | Always, by `execute:post` |
+| `VERIFICATION.md` | Only with `--validate`, after `execute:post`, so the file of the host satisfies no `plan:pre` or `execute:post` step |
+
+An artifact that another annotated step `produces` counts too, from the same capability or a different one.
+
+A valid `consumes` entry does not guarantee the file. A producing step leaves none when it is not active, when it finds nothing to do, or when it errors. The consumer must then degrade gracefully.
+
+A step can need `CONTEXT.md` in the phase loop but do without it in a quick task. Declare such a step twice: once with `["phase"]` and the `consumes` entry, once with `["quick"]` and without it.
 
 ### `taskContentResolver`
 
@@ -132,6 +172,8 @@ See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full des
 for the authoring walkthrough.
 
 The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
+
+A resolver is an executable surface. The install shows the tracker prefix, the binary, the arguments, `timeoutMs`, each other declared field and the `activationKey` with its default. It needs consent. An update that changes the resolver needs consent again.
 
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
@@ -360,6 +402,7 @@ The following invariants are enforced at **build time** by `scripts/gen-capabili
 - **`point` values are from the closed set.** Every `point` in `steps`, `contributions`, and `gates` must be one of the 13 identifiers above.
 - **`contribution.into` is a published agent role.** The `into` value must be an agent role declared by the host contract for that loop extension point. The published roles are **family-partitioned** (ADR-894 §3, Amendment 2026-09-14): every role belongs to exactly one of orchestration (`orchestrator`), planning (`researcher`, `planner`, `checker`) or execution (`executor`, `verifier`, `code-reviewer`), and each loop step publishes exactly one family. So `execute:*` publishes `executor`/`verifier`/`code-reviewer` and never `orchestrator`, and `discuss:*`/`verify:*`/`ship:*` publish `orchestrator` and never `executor`/`verifier`. The partition is enforced when the host contract is generated, so the role set a point publishes is stable rather than incidental. A `code-reviewer` contribution (#4790) is delivered to the built-in `gsd-code-reviewer` by `code-review.md` and by the `--auto` re-review in `code-review-fix.md` (#6915), exactly once per prompt, beside its `agent_skills.gsd-code-reviewer` guidance; it is read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). The role is admitted by the `execute` step as a whole, so a `code-reviewer` contribution declared at another execute point installs but is not delivered. The external review lanes form a fourth family, **review** (`reviewer`), published only by the `review` step's `review:pre` (#3997); `reviewer` has no gsd agent file (the lanes are declared data, ADR-2782), so the generator's agent-presence check names it in an explicit exemption set alongside `orchestrator` instead of skipping unknown roles.
 - **Config key exclusivity.** A federated config key must be owned by exactly one capability and absent from the central `config-schema`. Presence in both is a collision; a half-migrated key fails the build gate.
+- **Config name length.** A config name in a manifest has at most 256 characters. The rule applies to a key of `config`, to `activationKey`, and to each `when` and `pointFrom`. It applies to each name in the `configValues` of a contribution. It also applies to each reviewer field with a name that ends in `Key`.
 - **Artefact production uniqueness per point.** No two capability steps may `produces` the same artefact name at the same loop extension point.
 - **`engines.gsd` is a hard gate.** A capability whose `engines.gsd` range does not satisfy the installed GSD version is blocked at install and skipped (with a warning) at load time.
 - **Path confinement.** Declared module paths may not use parent-directory traversal (`../`); modules are `require()`'d only from the capability's own install root.

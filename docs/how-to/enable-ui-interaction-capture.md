@@ -11,6 +11,9 @@ paint, without configuring an MCP server or widening the agent's tool surface.
 
 **What you need:**
 
+- `bash` 3.2 or later. The driver block runs in `bash`, also when a `zsh` or `sh` shell starts it.
+- A home folder that you can write to. `npx` starts in a new folder below `~/.cache/gsd`, and the
+  block removes that folder afterwards.
 - An installed Chrome or Chromium. The driver launches the system browser (Puppeteer
   `channel: 'chrome'`); it does not download one. Discovery tries `google-chrome`,
   `google-chrome-stable`, `chromium`, `chromium-browser` and `chrome` on `PATH`, then the
@@ -75,7 +78,8 @@ The other values it can hold are honest, not decorative:
 | `off` | The key is `false`. Nothing else changed. |
 | `skipped (no dev server reached)` | The static capture found no dev server; there was nothing to interact with. |
 | `skipped (no Chrome binary resolved)` | The key is on but no browser resolved. Set `CHROME_BIN`. |
-| `not captured (driver or capture failure)` | The key was on and Chrome resolved, but no state landed on disk — `npx` could not fetch the driver, Chrome did not launch, the page never opened, or every capture failed. The audit output names the failing step. |
+| `skipped (bash not found)` | The shell found no `bash`, which the driver block needs. |
+| `not captured (driver or capture failure)` | The key was on and Chrome resolved, but no state landed on disk — the folder below `~/.cache/gsd` could not be made, `npx` could not fetch the driver, Chrome did not launch, the page never opened, or every capture failed. The audit output names the failing step. |
 
 An interaction state that does not appear in that directory is not reported as observed; the
 Experience Design pillar says when its findings are code-derived.

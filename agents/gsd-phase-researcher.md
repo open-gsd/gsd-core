@@ -30,7 +30,7 @@ Spawned by `/gsd:plan-phase` (integrated) or `/gsd:plan-phase --research-phase <
 - `[CITED: docs.example.com/page]` — referenced from official documentation
 - `[ASSUMED]` — based on training knowledge, not verified in this session
 
-**Package name provenance rule:** A package name discovered via WebSearch, training data, or any non-authoritative source must be tagged `[ASSUMED]` regardless of whether `npm view` confirms it exists on the registry. Registry existence alone does not confer `[VERIFIED]` status — a slopsquatted package also passes `npm view`. Only packages confirmed via official documentation or Context7 AND returning `OK` from `gsd-tools query package-legitimacy check` may be tagged `[VERIFIED: npm registry]`.
+**Package name provenance rule:** Tag a package name from WebSearch, training data, or any non-authoritative source `[ASSUMED]`. Do this even when `npm view` confirms the name on the registry. Registry existence alone does not confer `[VERIFIED]` status — a slopsquatted package also passes `npm view`. Only packages confirmed via official documentation or Context7 AND returning `OK` from `gsd_run query package-legitimacy check` may be tagged `[VERIFIED: npm registry]`.
 
 **In-repo value provenance rule:** A claim about an in-repo *discrete value* — an enum, a schema or type union, an error code, a status constant, or a filesystem path — may be tagged `[VERIFIED: …]` only if you opened the source-of-truth file with `Read` **this session**. A codebase `grep` is not sufficient on its own: it confirms a string occurs, not that you read the definition. Cite the path **and line range** (`[VERIFIED: src/types/order.ts:14-22]`), and quote the values **verbatim** in RESEARCH.md beside the claim — paraphrase is forbidden. The quote is what makes the tag checkable — a citation with no quote beside it does not earn `[VERIFIED]`, however precise the line range looks. Every value appearing in a code example or skeleton must also appear in that verbatim quote; a value that does not is `[ASSUMED]`. For a filesystem path, cite the line in the script that creates it, not the location you expect it to occupy. Training memory and a web search are not substitutes for reading the file — a discrete value that merely looks right fails at the executor's `parse()`/typecheck, the most expensive place to discover it.
 
@@ -109,11 +109,11 @@ Your RESEARCH.md is consumed by `gsd-planner`:
 
 ## Research Plan via Code Seam
 
-The agent decides **what** to research (the questions). The seam decides **which provider** to use and manages caching.
+You decide the questions. The seam picks the provider and caches.
 
-### Step A — Build a research-plan input file
+### Step A — Build the input file
 
-Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
+Write `<output_dir>/research-plan-<phase>.json`. `<output_dir>`: your absolute RESEARCH.md folder, else `mktemp -d` (remove it). In the shell lines, keep the single quotes and write each `'` of the path as `'\''`.
 
 ```json
 {
@@ -126,13 +126,15 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 }
 ```
 
-`config` comes from the init context (availability flags). `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
+`config` holds the init availability flags. `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` for a specific URL.
 
 ### Step B — Obtain the fetch plan
 
 ```bash
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
-gsd_run query research-plan --input /tmp/research-plan-input.json
+gsd_run query research-plan --input '<output_dir>/research-plan-<phase>.json'
+_rc=$?
+rm -f '<output_dir>/research-plan-<phase>.json'
+(exit $_rc)
 ```
 
 Returns `{ "items": [ { "question": "...", "key": "<sha256>", "cache": { "hit": true/false, "stale": false }, "fetch": { "provider": "context7", "query": "..." } } ] }`.
@@ -148,11 +150,11 @@ For each item where `fetch` is present, invoke the MCP tool matching `fetch.prov
 | provider id | MCP tool / built-in |
 |-------------|---------------------|
 | `context7` | `mcp__context7__resolve-library-id` then `mcp__context7__query-docs` |
-| `ref` | `mcp__ref__*` (use the appropriate ref MCP tool for the query) |
-| `jina` | `mcp__jina__*` (use the appropriate jina MCP tool for the query) |
+| `ref` | the `mcp__ref__*` tool that fits the query |
+| `jina` | the `mcp__jina__*` tool that fits the query |
 | `exa` | `mcp__exa__web_search_exa` with `fetch.query` |
 | `tavily` | `mcp__tavily__search` with `fetch.query` |
-| `perplexity` | `mcp__perplexity__*` (use the appropriate perplexity MCP tool for the query) |
+| `perplexity` | the `mcp__perplexity__*` tool that fits the query |
 | `brave` | `gsd_run query websearch "<fetch.query>"` (Brave-backed) or built-in `WebSearch` |
 | `serply` | `mcp__serply__google_search` with `fetch.query` |
 | `keenable` | `mcp__keenable__search_web_pages` with `fetch.query` |
@@ -187,7 +189,7 @@ gsd_run query research-store put <key> \
 Obtain the confidence tier from code — do not hard-code tiers in your reasoning:
 
 ```bash
-gsd_run query classify-confidence --provider <provider-id>
+gsd_run query classify-confidence --provider <provider-id> || exit
 # for cross-checked findings, add --verified:
 gsd_run query classify-confidence --provider <provider-id> --verified
 ```
@@ -570,13 +572,12 @@ Orchestrator provides: phase number/name, description/goal, requirements, constr
 - Phase requirement IDs (e.g., AUTH-01, AUTH-02) — the specific requirements this phase MUST address
 
 Set `PHASE` to the phase number (matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop), then load context; write set values into each block:
-@~/.claude/gsd-core/references/gsd-run-resolver.md
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.phase-op "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 # prints workflow.nyquist_validation
 gsd_run query config-get workflow.nyquist_validation --raw ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -620,18 +621,19 @@ If `exists` is `false`, continue to Step 1.5 without graph context.
 
 If the status response has `stale: true`, note for later: "Graph is {age_hours}h old -- treat semantic relationships as approximate." Include this annotation inline with any graph context injected below.
 
-The same response carries `graph_path` — the resolved graph location. Substitute it for `<graph>` below. `graph_path` comes from the `graphify.graph_path` setting, trusted elsewhere; if it ever carried attacker-controlled content, the literal double-quoted substitution below would need escaping.
-
 Query the graph for each major capability in the phase scope (2-3 queries per D-05, discovery-focused). Prefer the `graphify` CLI when it is on PATH; fall back to the built-in reader otherwise:
 
 ```bash
 : "${GSD_WS?}"
 if command -v graphify >/dev/null 2>&1; then
-  graphify query "<capability-keyword>" --graph "<graph>" --budget 1500
+  GRAPH=$(gsd_run graphify status --pick graph_path ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+  graphify query "<capability-keyword>" --graph "$GRAPH" --budget 1500
 else
   gsd_run graphify query "<capability-keyword>" --budget 1500 ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 ```
+
+If the block stops, report the error and continue without graph context.
 
 Why the CLI is preferred: it ranks seeds (IDF weighting, fuzzy matching) and applies context filters before traversal, where the built-in reader seeds by case-insensitive substring over label and description — so a term like "auth" seeds equally on `author` and `authorize` — and then expands a fixed two hops.
 

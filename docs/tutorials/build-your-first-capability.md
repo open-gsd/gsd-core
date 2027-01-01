@@ -13,6 +13,7 @@ We will build a capability called `hello-note`. It registers a `contribution` at
 You need:
 
 - GSD 1.6.0 or later (`gsd --version`).
+- The `gsd_exec` launcher comes with the first release after GSD 1.26.0. With GSD 1.26.0 or earlier, write `gsd capability` in place of `gsd_exec capability`.
 - A throwaway project directory. Create one now:
 
 ```bash
@@ -113,7 +114,7 @@ The fragment is referenced by `path`. At load time GSD reads the file and inline
 Install from the local path with `--scope project` so it is scoped only to this demo project:
 
 ```bash
-gsd capability install ./capabilities/hello-note --scope project
+gsd_exec capability install ./capabilities/hello-note --scope project
 ```
 
 The command emits a JSON result:
@@ -192,7 +193,7 @@ Planning is driven by a slash command, not a `gsd` subcommand. In your AI assist
 /gsd-plan-phase
 ```
 
-When the planner runs — whether from `/gsd-plan-phase` or `/gsd-quick` — the active planner-targeted `plan:pre` contributions are injected into its prompt, so it receives `hello-note` and, following the fragment's instruction, records a one-line note in `HELLO.md`. In `/gsd-quick --full` and `/gsd-quick --validate`, the same rendered hook snapshot is reused if the plan checker sends the plan back to the planner for revision.
+The planner runs from `/gsd-plan-phase` or `/gsd-quick`. In both cases the active planner-targeted `plan:pre` contributions are injected into its prompt. It receives `hello-note` and, following the fragment's instruction, records a one-line note in `HELLO.md`. In `/gsd-quick --full` and `/gsd-quick --validate`, the same rendered hook snapshot is reused if the plan checker sends the plan back to the planner for revision. `hello-note` declares no `executionContexts`, so `/gsd-quick` reaches it through its legacy call site. The [manifest reference](../reference/capability-manifest.md#executioncontexts) describes that field.
 
 The first-party security capability is enabled by default and also contributes at `plan:pre` into the planner role. Its guidance requires generated plans to include `<threat_model>` blocks and carries the configured ASVS level and blocking threshold. Disable `workflow.security_enforcement` if that behavior is not wanted. Contributions targeting any non-planner role are not inserted into Quick's planner prompts.
 

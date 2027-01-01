@@ -11,9 +11,13 @@ const path = require('node:path');
 
 const GSD_TOOLS = path.resolve(__dirname, '..', '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
-/** Bash text defining `gsd_run` against this checkout's CLI; the path is single-quoted. */
+const GSD_EXEC = path.resolve(__dirname, '..', '..', 'gsd-core', 'bin', 'gsd-exec.cjs');
+
+const quoted = (file) => `'${file.replace(/'/g, `'\\''`)}'`;
+
+/** Bash text defining `gsd_run` and `gsd_exec` against this checkout's CLI; the paths are single-quoted. */
 function gsdRunPrelude() {
-  return `gsd_run() { node '${GSD_TOOLS.replace(/'/g, `'\\''`)}' "$@"; }\n`;
+  return `gsd_run() { node ${quoted(GSD_TOOLS)} "$@"; }\ngsd_exec() { node ${quoted(GSD_EXEC)} "$@"; }\n`;
 }
 
 module.exports = { gsdRunPrelude, GSD_TOOLS };

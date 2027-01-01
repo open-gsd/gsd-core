@@ -188,11 +188,6 @@ describe('workflow.discuss_mode config', () => {
     const command = fs.readFileSync(
       path.join(__dirname, '..', 'commands', 'gsd', 'discuss-phase.md'), 'utf8'
     );
-    // Must contain the canonical shim probe marker
-    assert.ok(
-      command.includes('_GSD_SHIM_NAME'),
-      'discuss-phase.md must define _GSD_SHIM_NAME shim probe before mode routing'
-    );
     // Must use gsd_run for the config lookup
     assert.ok(
       command.includes('gsd_run query config-get workflow.discuss_mode'),

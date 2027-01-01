@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import ioMod = require('./io.cjs');
-const { output, error, ERROR_REASON, formatDiagnosticToken } = ioMod;
+const { output, error, ERROR_REASON, formatDiagnosticToken, refuseShellUnsafeText } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateContract = require('./state-contract.cjs');
 const { publishStateContract } = stateContract;
@@ -92,8 +92,11 @@ import { gateVerdict } from './gate-verdict.cjs';
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
   phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
-  resolvePhaseDirectoryLookup, lookupPhaseInDir,
+  resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupListedPhaseDir, refuseUnsafePhaseFolder,
 } = phaseLocatorMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- cli-exit.cjs is an export= CommonJS module (#7976)
+import cliExitMod = require('./cli-exit.cjs');
+const { ExitError } = cliExitMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
 const { SCOPE } = planningScopeMod;
@@ -281,17 +284,12 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
     // physical set; only a question about outstanding WORK wants the live
     // set"): a LOOKUP wants the physical set; only "which phases belong to
     // this milestone" wants the scoped set.
-    // Match on the directory name and read from its real path. Only the
-    // display label includes the milestone suffix.
-    const archived = includeArchived
-      ? getArchivedPhaseDirs(ctx).map(({ name, milestone, fullPath }) => ({ name, label: `${name} [${milestone}]`, fullPath }))
-      : [];
-    const withArchives = (names: string[]) => [
-      ...names.map((name) => ({ name, label: name, fullPath: path.join(phasesDir, name) })),
-      ...archived,
-    ];
-
-    let dirs: ReturnType<typeof withArchives> = [];
+    // Keep the display label separate from the folder used for file reads.
+    const live = (name: string) => ({ label: name, fullPath: path.join(phasesDir, name) });
+    const archived = ({ name, milestone, fullPath }: ReturnType<typeof getArchivedPhaseDirs>[number]) =>
+      ({ label: `${name} [${milestone}]`, fullPath });
+    const directoryContext = phaseDirectoryOptions(ctx);
+    let dirs: ReturnType<typeof live>[];
     // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
     // can tell a genuinely-empty milestone from one it could not scope. Only
     // the ENUMERATION path scopes anything; the LOOKUP path below has no
@@ -302,33 +300,29 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
       // LOOKUP (b): search the physical set, plus archived when asked (#3185).
       // Under bracket, the active project+milestone identity wins before legacy
       // names; other milestones' directories are never first-picked.
-      const directoryContext = phaseDirectoryOptions(ctx);
       const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
-      const { matches } = lookupPhaseInDir(phasesDir, lookup, {
-        directoryContext,
-        candidates: (entries) => {
-          const names = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b));
-          dirs = withArchives(names);
-          return dirs.map((d) => d.name);
-        },
-      });
-      const match = dirs.find((d) => d.name === matches[0]);
-      if (!match) {
+      const entry = lookupListedPhaseDir(ctx, phasesDir, lookup, directoryContext, includeArchived);
+      if (!entry) {
         output({ files: [], count: 0, phase_dir: null, error: 'Phase not found' }, raw, '');
         return;
       }
-      const phaseName = match.label.replace(/^\d+(?:\.\d+)*-?/, '');
-      picked = match.label === match.name ? phaseName : phaseName.trimStart();
+      const match = typeof entry === 'string' ? live(entry) : archived(entry);
       dirs = [match];
+      picked = match.label.replace(/^\d+(?:\.\d+)*-?/, '');
+      // A slugless archive such as `02 [v1.0]` leaves a space before the milestone.
+      if (typeof entry !== 'string') picked = picked.trimStart();
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
       // archived when asked (c).
       const enumerated = listMilestonePhaseDirs(phasesDir, { ctx });
       phaseScope = enumerated.scope;
-      dirs = withArchives(enumerated.value);
-      const directoryContext = phaseDirectoryOptions(ctx);
+      dirs = enumerated.value.map(live);
+      if (includeArchived) dirs.push(...getArchivedPhaseDirs(ctx).map(archived));
       dirs.sort((a, b) => comparePhaseNum(a.label, b.label, directoryContext));
     }
+
+    // #7976: every name this command gives out goes into shell text in workflows.
+    for (const dir of dirs) refuseUnsafePhaseFolder(ctx, dir.fullPath);
 
     if (type) {
       const files: string[] = [];
@@ -386,6 +380,8 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
     const directories = dirs.map((d) => d.label);
     output({ directories, count: directories.length, phase_scope: phaseScope }, raw, directories.join('\n'));
   } catch (e) {
+    // A refusal has written its message already.
+    if (e instanceof ExitError) throw e;
     const msg = e instanceof Error ? e.message : String(e);
     error('Failed to list phases: ' + msg);
   }
@@ -3387,6 +3383,8 @@ const integerRenameDirName = (item: RenameIntInfo): string =>
 function assertRenamesCollisionFree(phasesDir: string, dirs: string[], removedDir: string | null, plan: { from: string; to: string }[]): void {
   const present = new Set(dirs.filter((dir) => dir !== removedDir));
   for (const { from, to } of plan) {
+    // #7976: a new name keeps the rest of the old one.
+    refuseShellUnsafeText('Folder of a phase', from, 'Rename the folder.');
     // lstat, not existsSync: a dangling symlink at the destination is an occupant existsSync cannot see.
     if (present.has(to) || (!dirs.includes(to) && fs.lstatSync(path.join(phasesDir, to), { throwIfNoEntry: false }) !== undefined)) {
       error(`Cannot renumber phase directory ${from} to ${to}: ${to} already exists in ${toPosixPath(phasesDir)}. Nothing was changed.`);
@@ -6739,6 +6737,7 @@ function removePhaseFromPlanning(
   } else {
     const marker = path.join(planning, `${UNFINISHED}phase-${normalized.replace(/[^A-Za-z0-9.-]/g, '-')}`);
     try {
+      platformEnsureDir(planning);
       fs.mkdirSync(marker);
       aside.to = marker;
     } catch (err) {
@@ -9440,7 +9439,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
               });
               nextPhaseDisk = { status: value.status, planCount: value.planCount, summaryCount: value.summaryCount };
             }
-          } catch {
+          } catch (err) {
+            // #7976: a refused folder name ends the command. No file is written before this point.
+            if (err instanceof ExitError) throw err;
             /* best-effort: an unreadable next phase keeps `Ready to plan` */
           }
         }

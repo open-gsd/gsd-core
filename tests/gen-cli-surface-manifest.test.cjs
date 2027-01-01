@@ -145,6 +145,15 @@ describe('gen-cli-surface-manifest.cjs compiled-artifact freshness', () => {
     assert.equal(staleCompileProblem(), null);
   });
 
+  test('#7854: every compiled module the manifest reads is checked against its source', () => {
+    const { COMPILED_PAIRS } = require('../scripts/gen-cli-surface-manifest.cjs');
+    assert.deepEqual(COMPILED_PAIRS.map((p) => `${path.basename(p.source)} ${path.basename(p.compiled)}`).sort(), [
+      'cli-surface.cts cli-surface.cjs',
+      'command-aliases.cts command-aliases.cjs',
+      'command-arg-projection.cts command-arg-projection.cjs',
+    ]);
+  });
+
   test('T-M13: duplicate aliases collapse to one sorted entry per canonical', () => {
     const aliases = aliasMap();
     for (const [canonical, list] of aliases) {

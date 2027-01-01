@@ -59,7 +59,7 @@ Before spawning executor agents for the current wave (execute-phase.md step 3),
 resolve the dispatch backend through the single composed CLI seam:
 
 ```bash
-gsd-tools claude-orchestration resolve-wave-dispatch \
+gsd_run claude-orchestration resolve-wave-dispatch \
   --waves "$WAVE_MANIFEST_PATH" --run-id "$PHASE_RUN_ID" \
   --runtime "$RUNTIME" \
   --phase-dir "$PHASE_DIR" --raw

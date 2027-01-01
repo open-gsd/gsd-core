@@ -20,6 +20,8 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   git,
   resolveChangedPaths,
@@ -33,21 +35,12 @@ const {
   importsDirectiveReference,
 } = require('../scripts/lint-response-language-coverage.cjs');
 const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
+const { lintMarkdownContent } = require('../scripts/lint-ste.cjs');
+const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 
-// The canonical launcher preamble, read from its single source of truth. A
-// `sync-runtime-launcher.cjs` propagation rewrites this one line inside every
-// gsd_run-calling workflow — quick.md included — without touching a word of
-// ordinary quick content.
-const CANONICAL_LAUNCHER_PREAMBLE = require('node:fs')
-  .readFileSync(require('node:path').join(__dirname, '..', 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh'), 'utf8')
-  .replace(/\r?\n$/, '');
-
-// A diff line that swaps the launcher preamble removes the OLD canonical line
-// as well as adding the new one, so equality with today's snippet is not
-// enough. Recognize a launcher-preamble line structurally instead: the shim
-// name assignment plus the resolver's PATH probe and function definition —
-// the same definition-shape discriminator
-// tests/no-bare-gsd-tools-command-position.test.cjs uses for its EXCLUSION_RE.
+// #7875 removed the pasted launcher preamble, one line in every gsd_run-calling
+// workflow, quick.md included. Recognize that line structurally: the shim name
+// assignment plus the resolver's PATH probe and function definition.
 const looksLikeLauncherPreambleLine = (body) =>
   body.startsWith('_GSD_SHIM_NAME=')
   && body.includes('command -v gsd_run')
@@ -90,6 +83,43 @@ function isRenewHeldSweepLine(sign, body, addedBodies, removedBodies) {
     }
   }
   return false;
+}
+
+// #6533 (ADR-6178 D1): every quick render call names its context, so the legacy quick-batch call in planner-wave.md
+// gains the literal `--context quick-batch-legacy` token (and quick.md's legacy calls `--context quick-legacy`).
+// That is the context sweep, not quick-batch phase work, recognized like the sweeps above: an added line counts
+// only when stripping the one token from it yields a removed line, or the reverse.
+const RENDER_CONTEXT_FLAGS = [' --context quick-batch-legacy', ' --context quick-legacy'];
+function isRenderContextSweepLine(sign, body, addedBodies, removedBodies) {
+  for (const flag of RENDER_CONTEXT_FLAGS) {
+    if (sign === '+' && body.includes(flag) && removedBodies.has(body.split(flag).join(''))) return true;
+    if (sign === '-') {
+      for (const added of addedBodies) {
+        if (added.includes(flag) && added.split(flag).join('') === body) return true;
+      }
+    }
+  }
+  return false;
+}
+
+// #6533: the quick-id pattern has one owner, `QUICK_ID_RE` in src/planning-workspace.cts, so src/quick-batch.cts reads
+// it instead of holding its own copies. That is a shared constant, not quick-batch phase work. Carved out as the exact
+// lines on that one file; any OTHER line of it still counts as quick-batch work.
+const QUICK_ID_OWNER_REMOVED_6533 = new Set([
+  '// ─── Quick-id grammar (replicated from cmdInitQuick, unchanged) ───────────────',
+  'const QUICK_ID_RE = /^\\d{6}-[0-9a-z]{3}$/;',
+  'const m = /^(\\d{6}-[0-9a-z]{3})(?:-|$)/.exec(name);',
+  'if (m) usedIds.add(m[1]);',
+]);
+const QUICK_ID_OWNER_ADDED_6533 = new Set([
+  '// ─── Quick-id grammar (QUICK_ID_RE is owned by planning-workspace) ────────────',
+  'const { QUICK_ID_RE } = planningWorkspace;',
+  'const QUICK_ID_LENGTH = 10;',
+  'const id = name.slice(0, QUICK_ID_LENGTH);',
+  "if (QUICK_ID_RE.test(id) && (name.length === QUICK_ID_LENGTH || name[QUICK_ID_LENGTH] === '-')) usedIds.add(id);",
+]);
+function isQuickIdOwnerLine(file, sign, body) {
+  return file === 'src/quick-batch.cts' && (sign === '+' ? QUICK_ID_OWNER_ADDED_6533 : QUICK_ID_OWNER_REMOVED_6533).has(body);
 }
 
 // #5861: the scoped-planning-path sweep replaces every root `.planning/` literal in a shell
@@ -327,6 +357,90 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
     : [...addedBodies].some((added) => swept(body, added));
 }
 
+// #7875: an install writes the launcher path for the launcher names only, so every shipped text
+// runs `gsd_run`, not the bare `gsd-tools` name. That is the repository-wide call-site contract,
+// not #3676 quick-batch phase work. A line counts only when the diff pairs it with its twin that
+// differs in the name and nothing else, so any OTHER edit still trips row 48.
+const BARE_CALL_7875 = 'gsd-tools query ';
+const LAUNCHER_CALL_7875 = 'gsd_run query ';
+const LAUNCHER_STOP_7875 =
+  'command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }';
+const LAUNCHER_STOP_7875_FILES = new Set([
+  'gsd-core/workflows/quick.md',
+  'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
+]);
+const isLauncherStopSweepLine = (file, sign, body) =>
+  sign === '+' && LAUNCHER_STOP_7875_FILES.has(file) && body === LAUNCHER_STOP_7875;
+function isLauncherNameSweepLine(sign, body, addedBodies, removedBodies) {
+  if (sign === '+' && body.includes(LAUNCHER_CALL_7875)) {
+    return removedBodies.has(body.split(LAUNCHER_CALL_7875).join(BARE_CALL_7875));
+  }
+  if (sign === '-' && body.includes(BARE_CALL_7875)) {
+    return addedBodies.has(body.split(BARE_CALL_7875).join(LAUNCHER_CALL_7875));
+  }
+  return false;
+}
+
+// #7876: every shipped block stops on a failed gsd_run call. That is the repository-wide call-site
+// contract, not #3676 quick-batch phase work. Two forms count, and any OTHER line still trips row 48:
+// a line that only gains `|| exit` (in place of `2>/dev/null` or `|| true`), paired with its old twin,
+// and the exact lines below, with their diff sign, per file.
+const OLD_TAILS_7876 = ['', ' 2>/dev/null', ' 2>/dev/null || true'];
+/** The lines that `added` can have been before it gained `|| exit`; empty for a line without that end. */
+function oldTwins7876(added) {
+  if (!added.endsWith(' || exit')) return [];
+  const stem = added.slice(0, -' || exit'.length);
+  return OLD_TAILS_7876.map((tail) => (stem.endsWith(')') ? `${stem.slice(0, -1)}${tail})` : `${stem}${tail}`));
+}
+const RECORD_7876 = 'gsd_run query dispatch-isolation --raw ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"}';
+const COMMIT_DOCS_OLD_7876 = 'COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")';
+const COMMIT_DOCS_NEW_7876 = 'COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit';
+const QUICK_FAILED_CALL_7876_LINES = new Map([
+  ['gsd-core/workflows/quick.md', new Set([
+    '-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")',
+    '+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    `-${LAUNCHER_STOP_7875}`,
+    '-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")',
+    '+USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    '-RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "claude")',
+    '+RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    '-DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null \\',
+    "-|| git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' \\",
+    '-|| echo main)',
+    '+DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+    `-${RECORD_7876} --force-isolation "$ISOLATION" \${_RENEW_HELD:+--renew-held} \${_RENEW_HELD:+"$_RENEW_HELD"} \${GSD_WS:+--ws=\${GSD_WS##* }} >/dev/null 2>&1 || true`,
+    `+${RECORD_7876} --force-isolation "$ISOLATION" \${_RENEW_HELD:+--renew-held} \${_RENEW_HELD:+"$_RENEW_HELD"} \${GSD_WS:+--ws=\${GSD_WS##* }} >/dev/null || exit`,
+    '-# dispatch). Best-effort: a write failure here must never fail the task — the',
+    "-# guards' own sentinel-absent fallback is safe, just less precise.",
+    "+# dispatch). A failed call stops the block. A failed write only warns: with no record the guards'",
+    '+# fallback is safe, but an older record that applies can stay in force until it lapses.',
+    '-QUICK_SCOPE_JSON=$(gsd_run check evaluation-scope --quick "${quick_id}" --include-files --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || QUICK_SCOPE_RC=$?',
+    '+QUICK_SCOPE_JSON=$(gsd_run check evaluation-scope --quick "${quick_id}" --include-files --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || QUICK_SCOPE_RC=$?',
+    '+# Any other non-zero status means the resolver did not run: stop this block.',
+    '-if [ "$QUICK_SCOPE_RC" -ne 0 ] && [ "$QUICK_SCOPE_RC" -ne 69 ]; then QUICK_SCOPE_JSON=""; fi',
+    '+if [ "$QUICK_SCOPE_RC" -ne 0 ] && [ "$QUICK_SCOPE_RC" -ne 69 ]; then exit "$QUICK_SCOPE_RC"; fi',
+    `-${COMMIT_DOCS_OLD_7876}`,
+    `+${COMMIT_DOCS_NEW_7876}`,
+  ])],
+  ['gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md', new Set([
+    `-${LAUNCHER_STOP_7875}`,
+    `-${COMMIT_DOCS_OLD_7876}`,
+    `+${COMMIT_DOCS_NEW_7876}`,
+    '-if [ "$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason 2>/dev/null || true)" != "baseref-head" ]; then',
+    '+_QUICK_PRE_ORCH_REASON=$(gsd_run query worktree.base-check --mode orchestrator-worktree --pick reason) || exit',
+    '+if [ "$_QUICK_PRE_ORCH_REASON" != "baseref-head" ]; then',
+    `-${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null 2>&1 || true`,
+    `+${RECORD_7876} \${GSD_WS:+--ws=\${GSD_WS##* }} --force-isolation "$ISOLATION" >/dev/null || echo "⚠ The isolation record was not written (see the error above). The dispatch goes on without it." >&2`,
+    '-SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")',
+    '+SKIP_HOOKS=$(gsd_run query config-get workflow.worktree_skip_hooks --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit',
+  ])],
+]);
+function isFailedCallStopSweepLine(file, sign, body, addedBodies, removedBodies) {
+  if (QUICK_FAILED_CALL_7876_LINES.get(file)?.has(sign + body)) return true;
+  if (sign === '+') return oldTwins7876(body).some((old) => removedBodies.has(old));
+  return [...addedBodies].some((added) => oldTwins7876(added).includes(body));
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -338,16 +452,60 @@ function isInlineCallSweepLine(sign, body, addedBodies, removedBodies) {
  * #3676-phase branch looks like.
  *
  * #4834 adds the third mechanical-sweep carve-out, in the same family as the
- * #3730 and #2529-round-40 scopings below: a line that IS the canonical
- * launcher preamble is a `sync-runtime-launcher.cjs` propagation, not
- * quick-batch phase work. The snippet's byte changes reach every workflow in
- * one mechanical pass; treating them as ordinary-quick edits would freeze the
- * launcher out of quick.md forever, while the preamble's own content stays
- * policed by tests/runtime-launcher-parity.test.cjs and the emitted-attribution
- * gate. Any OTHER line — ordinary quick prose, steps, contracts — still trips
- * this row exactly as before.
+ * #3730 and #2529-round-40 scopings below: a launcher-preamble line is a
+ * mechanical sweep over every workflow (#7875 removes it), not quick-batch
+ * phase work. Any OTHER line — ordinary quick prose, steps, contracts — still
+ * trips this row exactly as before.
  */
+function extractQuickStructuralParts(content) {
+  const normalized = content.replace(/\r\n?/g, '\n');
+  const fm = locateFrontmatterFence(normalized);
+  const frontmatter = fm && fm.closed
+    ? normalized.slice(0, fm.closingFenceEnd + 1)
+      .split('\n')
+      .filter((l) => !l.startsWith('description:'))
+      .join('\n')
+    : '';
+  const execMatch = /<execution_context>[\s\S]*?<\/execution_context>/.exec(normalized);
+  const fencedBlocks = [];
+  const fenceRe = /^(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*$/gm;
+  let m;
+  while ((m = fenceRe.exec(normalized)) !== null) {
+    fencedBlocks.push(m[0]);
+  }
+  return {
+    frontmatter,
+    executionContext: execMatch ? execMatch[0] : '',
+    fencedBlocks: fencedBlocks.join('\n---\n'),
+  };
+}
+
+// #7849: self-closing carve-out for the ASD-STE100 command migration on
+// commands/gsd/quick.md only. Applies only when base has >0 STE errors
+// and HEAD has 0 STE errors while non-description frontmatter,
+// <execution_context>, and fenced blocks stay byte-identical.
+function isSteCommandMigration(base, file, cwd) {
+  if (file !== 'commands/gsd/quick.md') return false;
+  let baseContent;
+  let headContent;
+  try {
+    baseContent = git(['show', `${base}:${file}`], { cwd });
+    headContent = fs.readFileSync(path.join(cwd, file), 'utf8');
+  } catch {
+    return false;
+  }
+  const errorsIn = (content) => lintMarkdownContent(file, content).filter((v) => v.severity === 'error').length;
+  if (errorsIn(baseContent) === 0) return false;
+  if (errorsIn(headContent) > 0) return false;
+  const baseParts = extractQuickStructuralParts(baseContent);
+  const headParts = extractQuickStructuralParts(headContent);
+  return baseParts.frontmatter === headParts.frontmatter
+    && baseParts.executionContext === headParts.executionContext
+    && baseParts.fencedBlocks === headParts.fencedBlocks;
+}
+
 function editsBeyondSharedDirective(base, file, cwd) {
+  if (isSteCommandMigration(base, file, cwd)) return false;
   const diff = git(['diff', '--unified=0', `${base}...HEAD`, '--', file], { cwd });
   const diffLines = diff.split('\n');
   const bodiesOf = (sign) => diffLines
@@ -360,7 +518,9 @@ function editsBeyondSharedDirective(base, file, cwd) {
     const body = line.slice(1).trim();
     if (isWorkstreamForwardingSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isRenewHeldSweepLine(line[0], body, addedBodies, removedBodies)) return false;
+    if (isRenderContextSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
+    if (isQuickIdOwnerLine(file, line[0], body)) return false;
     if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (isReadFirstReportSweepLine(file, line[0], body)) return false;
     if (isShellBindingSweepLine(file, line[0], body)) return false;
@@ -370,8 +530,11 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
+    if (isLauncherNameSweepLine(line[0], body, addedBodies, removedBodies)) return false;
+    // #7875: the launcher stop of a block that reads or writes with gsd_run, added only.
+    if (isLauncherStopSweepLine(file, line[0], body)) return false;
+    if (isFailedCallStopSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
-    if (body === CANONICAL_LAUNCHER_PREAMBLE.trim()) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
     // #4780 fourth mechanical-sweep carve-out: the labeled-arguments sweep adds
     // the standing <arguments> block (plus its note) to EVERY argument-taking
@@ -519,6 +682,68 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isRenewHeldSweepLine('+', edited, new Set([edited]), removed), false);
     // An ordinary quick line is untouched by this carve-out.
     assert.equal(isRenewHeldSweepLine('+', 'Run the planner once.', new Set(['Run the planner once.']), removed), false);
+  });
+
+  test('the #6533 render-context carve-out accepts only the context token added to an otherwise unchanged call', () => {
+    const before = 'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)';
+    const after = 'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick-batch-legacy --raw)';
+    const added = new Set([after]);
+    const removed = new Set([before]);
+    assert.equal(isRenderContextSweepLine('+', after, added, removed), true, 'the added side of the pair');
+    assert.equal(isRenderContextSweepLine('-', before, added, removed), true, 'the removed side of the pair');
+    // The token on a line that was not there before is new content, not the sweep.
+    assert.equal(isRenderContextSweepLine('+', after, added, new Set()), false);
+    // The token plus any other change to the line is not the sweep either.
+    const edited = after.replace('--raw', '--json');
+    assert.equal(isRenderContextSweepLine('+', edited, new Set([edited]), removed), false);
+    // An annotated render (`--context quick`) is quick work, never the sweep.
+    const annotated = before.replace(' --raw', ' --context quick --raw');
+    assert.equal(isRenderContextSweepLine('+', annotated, new Set([annotated]), removed), false);
+  });
+
+  test('the #6533 quick-id carve-out accepts only its own lines, on their own side, in src/quick-batch.cts', () => {
+    const FILE = 'src/quick-batch.cts';
+    for (const [sign, other, lines] of [['+', '-', QUICK_ID_OWNER_ADDED_6533], ['-', '+', QUICK_ID_OWNER_REMOVED_6533]]) {
+      for (const body of lines) {
+        assert.equal(isQuickIdOwnerLine(FILE, sign, body), true, body);
+        assert.equal(isQuickIdOwnerLine(FILE, other, body), false, `other side: ${body}`);
+        assert.equal(isQuickIdOwnerLine(FILE, sign, `${body} // reworded`), false, `reworded: ${body}`);
+        assert.equal(isQuickIdOwnerLine('src/quick-batch-dispatch.cts', sign, body), false, `other file: ${body}`);
+      }
+    }
+  });
+
+  test('positive control: the #7876 carve-out accepts an added `|| exit` and nothing else', () => {
+    const before = 'INIT=$(gsd_run query init.quick 2>/dev/null)';
+    const after = 'INIT=$(gsd_run query init.quick) || exit';
+    const accepts = (sign, body, added, removed) => isFailedCallStopSweepLine(QUICK, sign, body, new Set(added), new Set(removed));
+    assert.equal(accepts('+', after, [after], [before]), true, 'the added side of the pair');
+    assert.equal(accepts('-', before, [after], [before]), true, 'the removed side of the pair');
+    assert.equal(accepts('+', after, [after], []), false, 'a new line is new content');
+    const edited = after.replace('init.quick', 'init.other');
+    assert.equal(accepts('+', edited, [edited], [before]), false, 'any other change to the line');
+    assert.equal(accepts('+', 'Run the planner once.', ['Run the planner once.'], []), false);
+  });
+
+  test('positive control: the #7875 launcher-name carve-out accepts the renamed call and nothing else', () => {
+    const before = 'INIT=$(gsd-tools query init.quick)';
+    const after = 'INIT=$(gsd_run query init.quick)';
+    const added = new Set([after]);
+    const removed = new Set([before]);
+    assert.equal(isLauncherNameSweepLine('+', after, added, removed), true);
+    assert.equal(isLauncherNameSweepLine('-', before, added, removed), true);
+    assert.equal(isLauncherNameSweepLine('+', after, added, new Set()), false);
+    const edited = after.replace('init.quick', 'init.phase-op');
+    assert.equal(isLauncherNameSweepLine('+', edited, new Set([edited]), removed), false);
+  });
+
+  test('positive control: the #7875 launcher-stop carve-out accepts the added stop line and nothing else', () => {
+    const file = 'gsd-core/workflows/quick.md';
+    assert.equal(isLauncherStopSweepLine(file, '+', LAUNCHER_STOP_7875), true);
+    assert.equal(isLauncherStopSweepLine(file, '-', LAUNCHER_STOP_7875), false);
+    assert.equal(isLauncherStopSweepLine(file, '+', LAUNCHER_STOP_7875.replace('exit 1', 'exit 0')), false);
+    assert.equal(isLauncherStopSweepLine(file, '+', `${LAUNCHER_STOP_7875} ; rm -rf x`), false);
+    assert.equal(isLauncherStopSweepLine('commands/gsd/quick.md', '+', LAUNCHER_STOP_7875), false);
   });
 
   test('positive control: the #5830 TASK_TITLE carve-out exempts only its own lines', () => {
@@ -721,6 +946,68 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     for (const wholeFile of ['commands/gsd/quick.md', 'gsd-core/workflows/quick.md']) {
       assert.equal(quickWholeFileViolation([...changed, wholeFile], everyPathIsPhaseWork, wholeFile), true, wholeFile);
     }
+  });
+
+  test('#7849: STE command migration carve-out applies only to clean STE migrations on commands/gsd/quick.md', (t) => {
+    const CMD_QUICK = 'commands/gsd/quick.md';
+    const baseDirty = [
+      '---',
+      'name: gsd:quick',
+      'description: Old description',
+      '---',
+      '<execution_context>',
+      '@~/.claude/gsd-core/workflows/quick.md',
+      '</execution_context>',
+      'We utilize this command.',
+      '```bash',
+      'echo ok',
+      '```',
+      '',
+    ].join('\n');
+    const headClean = baseDirty
+      .replace('Old description', 'New description')
+      .replace('We utilize this command.', 'Use this command.');
+    const { root, env } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean, [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env, cwd: root }).violations, []);
+
+    const { root: dirtyHeadRoot, env: dirtyHeadEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: baseDirty.replace('Old description', 'New description'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: dirtyHeadEnv, cwd: dirtyHeadRoot }).violations, [CMD_QUICK]);
+
+    const { root: cleanBaseRoot, env: cleanBaseEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: headClean, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean.replace('Use this command.', 'Run this command.'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: cleanBaseEnv, cwd: cleanBaseRoot }).violations, [CMD_QUICK]);
+
+    const { root: alteredExecRoot, env: alteredExecEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean.replace('workflows/quick.md', 'workflows/other.md'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: alteredExecEnv, cwd: alteredExecRoot }).violations, [CMD_QUICK]);
+
+    const { root: alteredFenceRoot, env: alteredFenceEnv } = makeStalePinRepo(t, {
+      seed: { [CMD_QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [CMD_QUICK]: headClean.replace('echo ok', 'echo changed'), [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: alteredFenceEnv, cwd: alteredFenceRoot }).violations, [CMD_QUICK]);
+
+    const { root: wfRoot, env: wfEnv } = makeStalePinRepo(t, {
+      seed: { [QUICK]: baseDirty, [BATCH]: 'batch v0\n' },
+      baseOnly: {},
+      pr: { [QUICK]: headClean, [BATCH]: 'batch v1\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env: wfEnv, cwd: wfRoot }).violations, [QUICK]);
   });
 });
 

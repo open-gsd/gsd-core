@@ -7,7 +7,7 @@ This guide tells you which one you have and how to fix a bad resolution.
 Use it when:
 
 - a workflow behaves unlike its documentation,
-- a workflow stops with `gsd-tools.cjs not found … and no identity-proving gsd_run is on PATH`,
+- a workflow shell block stops with `gsd_run: command not found`,
 - or you simply want to confirm which tool a project is running against.
 
 ## Why this matters
@@ -17,32 +17,11 @@ Use it when:
 under the predecessor. Both print success-shaped output, and `.planning/` is gitignored by
 default, so the difference is invisible until the directories are gone.
 
-Shipped workflows no longer resolve `gsd-tools` from `PATH` at all — they resolve `gsd_run`,
-which only this package publishes. That closes the path that caused #3129. The resolver
-prefers its path-based branches — in order: `RUNTIME_DIR`, a project-local install in the
-checkout you are in, a project-local install in the main checkout (inside a linked worktree
-that has no install of its own), then a runtime config directory —
-and only falls back to a `gsd_run` found on `PATH` when that binary proves it is
-`@opengsd/gsd-core` (#4834): a foreign or too-old `gsd_run` on `PATH` is passed over, not
-used with a warning. The path-based branches are still checked by assertion after
-resolution: the launcher probes whatever it resolved and warns when the tool cannot prove
-it is `@opengsd/gsd-core`.
-
-The launcher finds the main checkout as the first entry of `git worktree list --porcelain`,
-the same entry `resolveProjectContext` reports as `repoRoot`. When git lists a bare
-repository or a separate git directory there, that path holds no install and resolution
-continues through the runtime config directory as before.
-
-If you got here from that warning, it looks like this:
-
-```text
-WARNING: "/some/path/gsd-tools.cjs" did not prove it is @opengsd/gsd-core - it is either a
-different package or an @opengsd/gsd-core older than the runtime-identity verb.
-```
-
-The two causes need opposite fixes, and the warning cannot tell them apart — the sections
-below can. The steps that follow are for confirming your setup and for fixing the cases the
-resolver refuses outright.
+Shipped workflows never call `gsd-tools` by name. They call `gsd_run`, which only this
+package publishes (#3129). One lookup is different. When `/gsd-update` finds no `gsd-tools.cjs`
+in the install folders, it uses the path of the `gsd-tools` on `PATH` to read the installed
+version. On Claude Code, the `SessionStart` PATH hook puts the
+`gsd-core/bin` of the install on `PATH`. The sections below confirm your setup.
 
 ## Ask the tool what it is
 
@@ -106,35 +85,23 @@ command. That version predates the verb. Nothing is wrong beyond being out of da
 npm install -g @opengsd/gsd-core@latest
 ```
 
-Since #4834, a copy this old on your `PATH` can no longer be picked up by a workflow's
-launcher — the resolver requires the identity proof the verb provides, so the global copy
-is passed over in favor of a project-local or config-directory install. You can still
-reach it by hand, which is why upgrading matters.
+Workflows do not check the identity of `gsd_run`. The name itself belongs to this package.
 
-## A workflow says `gsd_run is not on PATH`
+## A workflow says `gsd_run: command not found`
 
-The resolver found nothing it could use: no project-local or config-directory install
-matched, and either nothing named `gsd_run` is on `PATH` or the only entry could not prove
-it is `@opengsd/gsd-core`. It stops rather than guessing — falling back to an arbitrary
-`gsd-tools` is exactly the behavior that caused #3129.
-
-This is expected in one specific case: an installation old enough to predate the `gsd_run`
-binary ([#381](https://github.com/open-gsd/gsd-core/issues/381)). Upgrade:
-
-```bash
-npm install -g @opengsd/gsd-core@latest
-```
-
-Confirm the binary is now present:
+No `gsd_run` is on the `PATH` of the shell block. On Claude Code, start a new session, so
+that the `SessionStart` hook can run. Then confirm the binary is present:
 
 ```bash
 command -v gsd_run
 ```
 
-If you deliberately pin an old version, invoke workflows from a project or config directory
-where the path-based resolution branches apply — a local install under
-`gsd-core/bin/gsd-tools.cjs`, or your runtime's config directory — rather than relying on
-`PATH`.
+An installation that predates the `gsd_run` binary
+([#381](https://github.com/open-gsd/gsd-core/issues/381)) has no launcher. Upgrade it:
+
+```bash
+npm install -g @opengsd/gsd-core@latest
+```
 
 ## Tell "not installed" apart from "wrong one installed"
 
@@ -145,31 +112,14 @@ command -v gsd_run   || echo "gsd_run:   NOT FOUND"
 command -v gsd-tools || echo "gsd-tools: NOT FOUND"
 ```
 
-- **`gsd_run` found** — workflows resolve correctly, whatever `gsd-tools` says.
+- **`gsd_run` found** — workflows run this package's tools, whatever `gsd-tools` says.
 - **`gsd_run` missing, `gsd-tools` present** — the likely collision case. Run
   `readlink -f "$(command -v gsd-tools)"` and follow the matching section above.
-- **Both missing** — nothing is installed globally; workflows will use a local or
-  config-directory install if one exists.
-
-## Check the assertion's own verdict
-
-Inside a workflow shell — that is, after the launcher preamble has run — the outcome is a
-variable, not just a message:
-
-```bash
-printf '%s\n' "$GSD_IDENTITY_STATUS"
-```
-
-- `ok` — the resolved tool proved it is `@opengsd/gsd-core`. Nothing to do.
-- `unverified` — it did not. Work the two sections above, in that order: rule out a foreign
-  package first, then upgrade an old one.
-
-The warn phase does not stop the workflow. A later release turns `unverified` into a refusal,
-so treat it as something to fix now rather than something to live with.
+- **Both missing** — the shell has no GSD launcher on `PATH`. On Claude Code, start a new
+  session.
 
 ## Related
 
-- [Runtime identity](../FEATURES.md#168-runtime-identity) — why the launcher resolves `gsd_run`,
-  and why it also asserts identity on the branches that resolution alone cannot make safe
+- [Runtime identity](../FEATURES.md#168-runtime-identity) — why workflows call `gsd_run`
 - [`runtime-identity`](../COMMANDS.md#runtime-identity) — the verb's exact output
 - [#3129](https://github.com/open-gsd/gsd-core/issues/3129) — the incident this prevents

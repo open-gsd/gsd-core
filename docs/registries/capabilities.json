@@ -8,7 +8,7 @@
     "author": "Dennis A. V. Dittrich",
     "license": "MIT",
     "enginesGsd": ">=1.13.0",
-    "install": "gsd capability install https://github.com/davdittrich/ponytail-everywhere.git#v0.9.4",
+    "install": "gsd_exec capability install https://github.com/davdittrich/ponytail-everywhere.git#v0.9.4",
     "uninstall": "gsd capability remove ponytail",
     "interactions": {
       "loopExtensionPoints": ["plan:pre", "execute:wave:pre", "execute:wave:post"],
@@ -30,7 +30,7 @@
     "author": "Dennis A. V. Dittrich",
     "license": "MIT",
     "enginesGsd": ">=1.16.0",
-    "install": "gsd capability install https://github.com/davdittrich/sota-numerics.git#v0.2.3",
+    "install": "gsd_exec capability install https://github.com/davdittrich/sota-numerics.git#v0.2.3",
     "uninstall": "gsd capability remove sota-numerics",
     "interactions": {
       "loopExtensionPoints": ["plan:pre", "plan:post", "execute:wave:pre", "execute:wave:post", "ship:pre"],
@@ -52,7 +52,7 @@
     "author": "Dennis A. V. Dittrich <davdittrich@gmail.com>",
     "license": "MIT",
     "enginesGsd": ">=1.6.0",
-    "install": "gsd capability install https://github.com/davdittrich/markdown-linting.git#v0.3.1",
+    "install": "gsd_exec capability install https://github.com/davdittrich/markdown-linting.git#v0.3.1",
     "uninstall": "gsd capability remove markdown-linting",
     "interactions": {
       "loopExtensionPoints": ["verify:post", "ship:pre"],
@@ -74,7 +74,7 @@
     "author": "Dennis A. V. Dittrich",
     "license": "MIT",
     "enginesGsd": ">=1.6.0",
-    "install": "gsd capability install https://github.com/davdittrich/pr-workflow.git#v0.2.0",
+    "install": "gsd_exec capability install https://github.com/davdittrich/pr-workflow.git#v0.2.0",
     "uninstall": "gsd capability remove pr-workflow",
     "interactions": {
       "loopExtensionPoints": ["execute:wave:post", "ship:pre", "ship:post"],
@@ -96,7 +96,7 @@
     "author": "Andreas Brauchli",
     "license": "MIT",
     "enginesGsd": ">=1.15.0",
-    "install": "gsd capability install https://github.com/bitcreed/gsd-musk-simplification.git#v0.5.5",
+    "install": "gsd_exec capability install https://github.com/bitcreed/gsd-musk-simplification.git#v0.5.5",
     "uninstall": "gsd capability remove musk",
     "interactions": {
       "loopExtensionPoints": ["discuss:pre", "plan:pre", "execute:post", "verify:post"],
@@ -118,7 +118,7 @@
     "author": "The Artificer of Ciphers LLC",
     "license": "MIT",
     "enginesGsd": ">=1.19.0 <2.0.0",
-    "install": "gsd capability install https://github.com/The-Artificer-of-Ciphers-LLC/standing-orders.git",
+    "install": "gsd_exec capability install https://github.com/The-Artificer-of-Ciphers-LLC/standing-orders.git",
     "uninstall": "gsd capability remove standing-orders",
     "interactions": {
       "loopExtensionPoints": ["discuss:post", "plan:pre", "plan:post", "execute:wave:post", "ship:pre"],
@@ -140,7 +140,7 @@
     "author": "Dennis A. V. Dittrich",
     "license": "MIT",
     "enginesGsd": ">=1.11.0",
-    "install": "gsd capability install https://github.com/davdittrich/gsd-beads.git#v1.12.0",
+    "install": "gsd_exec capability install https://github.com/davdittrich/gsd-beads.git#v1.12.0",
     "uninstall": "gsd capability remove beads",
     "interactions": {
       "loopExtensionPoints": ["plan:pre", "plan:post", "execute:wave:pre", "execute:wave:post", "verify:post", "ship:pre"],
@@ -162,7 +162,7 @@
     "author": "whonoahexe",
     "license": "MIT",
     "enginesGsd": ">=1.21.0",
-    "install": "gsd capability install npm:labelore@2.2.0 --integrity sha512-1DnTV2EKi6lgDsPoAZ3n7JBnqqNLJDQ22TcJzFGCBJOX4qa12l1IXdIgacs4FH8Pe8063xwao2RrkpKC63BJyw== --scope global",
+    "install": "gsd_exec capability install npm:labelore@2.2.0 --integrity sha512-1DnTV2EKi6lgDsPoAZ3n7JBnqqNLJDQ22TcJzFGCBJOX4qa12l1IXdIgacs4FH8Pe8063xwao2RrkpKC63BJyw== --scope global",
     "uninstall": "gsd capability remove labelore",
     "interactions": {
       "loopExtensionPoints": ["ship:post"],

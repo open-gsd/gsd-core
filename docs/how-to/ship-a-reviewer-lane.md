@@ -79,7 +79,7 @@ Most lanes are `transport: "spawn"` — GSD runs a binary and reads its output. 
 Four fields decide whether the lane works at all, so get these right first:
 
 - **`invoke.args`** carries the `{{model}}`, `{{prompt}}`, `{{effort}}`, and `{{output}}` placeholders. GSD substitutes them; anything else is passed through literally.
-- **`promptChannel`** says how GSD's review prompt reaches the tool — `stdin` when it reads a pipe, `argv` or `argv-file-ref` when it takes the prompt path as an argument, `none` when the tool reads the working tree itself (as CodeRabbit does); `/gsd-code-review` refuses `none`, so an installed lane needs one of the other channels.
+- **`promptChannel`** says how GSD's review prompt reaches the tool. Use `stdin` when the tool reads its standard input. GSD connects the prompt file itself, so the tool must not require a pipe. Use `argv` or `argv-file-ref` when the tool takes the prompt path as an argument. Use `none` when the tool reads the working tree itself, as CodeRabbit does. `/gsd-code-review` refuses `none`, so an installed lane needs one of the other channels.
 - **`outputChannel`** is `stdout`, or `file-arg` when the tool writes to a path you name (then also declare `invoke.outputArg`, as `codex` does with `-o`).
 - **`timeoutFloorMs`** is the measured wall-clock floor for *your* tool. Lane divergence here is expected and correct — the descriptor exists to declare divergence in one place, not to impose one number on every lane.
 
@@ -164,10 +164,10 @@ npm run lint:generated-sync
 If you are shipping out-of-tree, package and install it like any other capability:
 
 ```bash
-gsd capability install <url>
+gsd_exec capability install <url>
 ```
 
-Uniqueness is checked across the merged first-party ∪ overlay set — a duplicate `slug`, a duplicate entry in `flags`, or a duplicate `reviewsSection` collides. **Expect that collision to be quiet.** `gsd capability install` does not run the cross-capability check; it runs at *load* time, and a colliding overlay is dropped from the active set with a warning rather than failing the install. First-party always wins.
+Uniqueness is checked across the merged first-party ∪ overlay set — a duplicate `slug`, a duplicate entry in `flags`, or a duplicate `reviewsSection` collides. **Expect that collision to be quiet.** `gsd_exec capability install` does not run the cross-capability check. That check runs at *load* time. A colliding overlay is then dropped from the active set with a warning, and the install does not fail. First-party always wins.
 
 That failure mode is worth internalizing before you debug it: the install command reports success, and your lane simply never appears. If a lane you just installed is missing from `gsd-tools review-lane sections`, suspect a name collision before you suspect the probe. Malformed values inside the body — a `slug` outside `^[a-z0-9][a-z0-9_-]*$`, an enum member that does not exist, an `outputArg` without `outputChannel: "file-arg"` — are ordinary validation errors and are reported directly.
 
@@ -223,14 +223,15 @@ Seeing your lane in `review-lane sections` and `flags` shows it loaded, not that
 
 ## Know what your users are consenting to
 
-A reviewer lane is a **fourth executable-surface disclosure class**, alongside hooks, command modules, and MCP servers — and it is the only one that *receives* data. Install-time disclosure names your lane and states that "an external reviewer receives plan/review data on every run".
+A reviewer lane is an **executable-surface disclosure class**. The other classes are hooks, command modules, MCP servers, gate commands, and task content resolvers. A reviewer lane is the only class that *receives* data. Install-time disclosure names your lane and states that "an external reviewer receives plan/review data on every run".
 
 Be clear-eyed about what that buys, because your users are trusting your judgment as much as the mechanism. ADR-2782 D5 says it plainly: disclosure and host pinning make the channel *"visible, pinned, and revocable — it does not make it safe"*, and consent-at-install is a **weaker gate for a standing egress channel than for a hook**. A user consents once; your lane thereafter receives review data each time it runs. A per-run prompt was considered and rejected as consent fatigue. Design your lane as if that single consent is the only one you will ever get, because it is.
 
-Three consequences you should design for:
+Consequences you should design for:
 
 - **Your `args` are signature-bound, not just your binary.** Changing `binary`, `args`, `hostConfigKey`, `promptChannel`, or `handler` in a new version re-triggers consent on update. Changing `reviewsSection` or `timeoutFloorMs` does not — a cosmetic prompt is how users learn to click through.
-- **Do not assume an `openai-http` lane's host is pinned.** GSD blocks a request to a different host only if it finds the host recorded at consent. A global install does not create that record. Set `defaultHost` to the endpoint you intend to use.
+- **Do not assume an `openai-http` lane's host is pinned.** GSD blocks a request to a different host only if it finds the host recorded at consent. A global install does not create that record. Set `defaultHost` to the endpoint you intend to use. An update asks for consent when the host is not the host in the record. `path` must start with one `/`, and the character after it cannot be `/` or `\`.
+- **A configured host must be an `http` or `https` URL.** The URL of each request must have the host of that value, or the run refuses the lane. The HTTP probe of a `spawn` lane sends no plan data. Its host is consented and compared in the same way.
 - **What the user saw is only tamper-evident because the bundle is pinned.** The disclosure is trustworthy because the downloaded capability is integrity-checked and its hash recorded at install; a later change to your `args` or `hostConfigKey` shows up as a changed signature rather than sliding in quietly. Keep `engines.gsd` honest for the same reason — it is a hard gate, so a lane declaring a range it does not actually work on is blocked at install and skipped at load rather than failing confusingly at review time.
 
 For the reasoning behind consent-plus-integrity rather than a sandbox, see [The capability trust model](../explanation/capability-trust-model.md).

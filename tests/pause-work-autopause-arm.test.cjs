@@ -45,7 +45,17 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
   let project;
   let configDir;
 
-  /** Stage a stand-in hook that records its argv, in the runtime's hooks directory. */
+  const posix = (file) => file.replace(/\\/g, '/');
+  /** The stand-in `gsd_run` of the install at `base`; the fence reads the hook beside it (#7875). */
+  function stageLauncher(base, body) {
+    const bin = path.join(base, 'gsd-core', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'gsd_run'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return bin;
+  }
+  const onPath = (bin) => `PATH="$(cd '${posix(bin)}' && pwd):$PATH"\n`;
+
+  /** Stage a stand-in hook that records its argv, in the install's hooks directory. */
   function stageHook() {
     const hooks = path.join(configDir, 'hooks');
     fs.mkdirSync(hooks, { recursive: true });
@@ -54,7 +64,7 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
   }
 
   const run = (args) => {
-    const r = runHook('-c', [withArgs(fence(), args)], {
+    const r = runHook('-c', [onPath(path.join(configDir, 'gsd-core', 'bin')) + withArgs(fence(), args)], {
       interpreter: 'bash',
       cwd: project,
       env: isolatedEnv({ home: configDir, override: { CLAUDE_CONFIG_DIR: configDir } }),
@@ -65,6 +75,8 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
   beforeEach(() => {
     project = fs.mkdtempSync(path.join(os.tmpdir(), 'pause-arm-proj-'));
     configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pause-arm-cfg-'));
+    // The query fails, so the fence takes the current directory as the project root.
+    stageLauncher(configDir, 'exit 1');
   });
   afterEach(() => {
     cleanup(project);
@@ -107,23 +119,25 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
     assert.doesNotMatch(r.out, /"argv"/);
   });
 
-  test('the user-level staged hook is preferred over a hook committed in the project', () => {
-    stageHook();
+  test('a hook committed in the project does not run, with or without a hook in the install (#7875)', () => {
     const local = path.join(project, '.claude', 'hooks');
     fs.mkdirSync(local, { recursive: true });
     fs.writeFileSync(path.join(local, 'gsd-pause-hook.js'), "process.stdout.write('{\"argv\":[\"local\"]}\\n');\n");
+    assert.match(run('--request-now').out, /autopause=unavailable mode=request-now/);
+    stageHook();
     assert.deepEqual(JSON.parse(run('--request-now').out.trim().split('\n').pop()), { argv: ['arm', 'request-now'] });
   });
 
-  test('without a user-level hook the project hook runs, from the project root the query resolved', () => {
+  test('the hook of a project-local install runs, from the project root the query resolved', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pause-arm-root-'));
     try {
       const local = path.join(root, '.claude', 'hooks');
       fs.mkdirSync(local, { recursive: true });
       fs.writeFileSync(path.join(local, 'gsd-pause-hook.js'),
         "process.stdout.write(JSON.stringify({ cwd: require('node:fs').realpathSync(process.cwd()), argv: process.argv.slice(2) }) + '\\n');\n");
-      const shim = `gsd_run() { printf '%s' '${root.replace(/'/g, "'\\''")}'; }\n`;
-      const r = runHook('-c', [shim + withArgs(fence(), '--keep-session')], {
+      // Its gsd_run answers `query project-context` with the root.
+      const bin = stageLauncher(path.join(root, '.claude'), `printf '%s' '${posix(root).replace(/'/g, "'\\''")}'`);
+      const r = runHook('-c', [onPath(bin) + withArgs(fence(), '--keep-session')], {
         interpreter: 'bash',
         cwd: project,
         env: isolatedEnv({ home: configDir, override: { CLAUDE_CONFIG_DIR: configDir } }),
@@ -135,7 +149,8 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
       // realpathSync.native does not always expand the short form. Compare the directory's identity, not its spelling.
       const here = fs.statSync(got.cwd, { bigint: true });
       const want = fs.statSync(root, { bigint: true });
-      assert.deepEqual({ dev: here.dev, ino: here.ino }, { dev: want.dev, ino: want.ino }, `the hook ran in ${got.cwd}, not ${root}`);
+      // As text: a test reporter cannot write a BigInt of a failed assertion.
+      assert.deepEqual({ dev: String(here.dev), ino: String(here.ino) }, { dev: String(want.dev), ino: String(want.ino) }, `the hook ran in ${got.cwd}, not ${root}`);
     } finally {
       cleanup(root);
     }

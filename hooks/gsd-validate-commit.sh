@@ -178,7 +178,7 @@ CLASSIFY_ERR=$(mktemp)
 # it before anything can throw, so the writer never meets a closed pipe.
 printf '%s' "$CMD" | GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" node -e "
   try {
-    const cmd=require('fs').readFileSync(0,'utf8');
+    const cmd=require('fs').readFileSync(0).toString('utf8');
     const {isGitSubcommand}=require(process.env.GIT_CMD_LIB);
     process.exit(isGitSubcommand(cmd,'commit')?0:1);
   } catch(e) {

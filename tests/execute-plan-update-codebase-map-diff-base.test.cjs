@@ -98,7 +98,7 @@ function seedTwoMilestones(tmpDir) {
 }
 
 function runFence(bashFence, tmpDir) {
-  // The workflow's own launcher defines gsd_run; the fixture points it at this checkout's CLI.
+  // In a session the launcher is on PATH; the fixture binds gsd_run to this checkout's CLI.
   const script = [`gsd_run() { node "${TOOLS_PATH}" "$@"; }`, "GSD_WS=''", bashFence.split('{phase_dir}').join('.planning/phases/03-beta')].join('\n');
   const scriptPath = path.join(tmpDir, '.diff-base-script.sh');
   fs.writeFileSync(scriptPath, script);

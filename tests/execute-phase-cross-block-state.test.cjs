@@ -168,14 +168,14 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
 
   /**
    * The Step 1 fence as the model runs it: `{phase_number}` and `$ARGUMENTS` written in (unless
-   * `substitute` is false), the launcher preamble replaced by a gsd_run that calls this checkout's CLI.
+   * `substitute` is false). The caller binds gsd_run to this checkout's CLI.
    */
   function discoveryFence(phase, args, substitute) {
     const lines = splitLines(fs.readFileSync(FILES.regression, 'utf8'));
     const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
       && lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n').includes('PRIOR_VERIFICATIONS='));
     assert.ok(hit, 'regression-gate.md must still assign PRIOR_VERIFICATIONS in a fence');
-    const body = lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME='));
+    const body = lines.slice(hit.openLineIdx + 1, hit.closeLineIdx);
     if (!substitute) return body.join('\n');
     return body.map((l) => (l === '$ARGUMENTS' ? args : l)).join('\n').replaceAll('{phase_number}', phase);
   }
@@ -401,19 +401,18 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
   }
 
   // `gsd_run` answers the lookups from env by their --pick field and logs every call; `set -u` makes an unassigned variable an error.
-  function runBegin({ name = 'Foundation Setup', nameRc = 0, count = '2', slug = 'foundation-setup', ws = '' }) {
+  function runBegin({ name = 'Foundation Setup', nameRc = 0, count = '2', ws = '' }) {
     const log = path.join(repo, 'begin-phase-calls.log');
     cleanup(log);
     const script = [
       'set -u',
       'gsd_run() { printf "%s\\n" "$*" >> "$CALL_LOG"; case "$2:$*" in',
-      '  roadmap.get-phase:*"--pick phase_name") printf %s "$NAME_OUT"; return "$NAME_RC";;',
+      '  init.phase-op:*"--pick phase_name") printf %s "$NAME_OUT"; return "$NAME_RC";;',
       '  find-phase:*"--pick plan_count") printf %s "$COUNT_OUT";;',
-      '  find-phase:*"--pick phase_name") printf %s "$SLUG_OUT";;',
       'esac; }',
       beginPhaseFence(),
     ].join('\n');
-    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, CALL_LOG: log, GSD_WS: ws };
+    const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, CALL_LOG: log, GSD_WS: ws };
     const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, env });
     const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
     return { res, calls, begun: calls.filter((c) => c.includes('state.begin-phase')) };
@@ -424,7 +423,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     assertSeamExit(assert, res, 0, 'the block must run to completion');
     assert.equal(begun.length, 1);
     assert.match(begun[0], /--phase 01 --name Foundation Setup --plans 2$/);
-    assert.match(calls[0], /roadmap\.get-phase .* --pick phase_name$/, 'the name is read from the ROADMAP display name');
+    assert.match(calls[0], /init\.phase-op .* --pick phase_name$/, 'the name comes from the one phase lookup');
     assert.match(calls[1], /find-phase .* --pick plan_count$/, 'the count is the phase plan_count');
   });
 
@@ -443,10 +442,10 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     });
   }
 
-  test('a phase the ROADMAP does not name falls back to its directory name, never an empty name', () => {
-    const { res, begun } = runBegin({ name: '', nameRc: 1 });
-    assertSeamExit(assert, res, 0, 'an absent ROADMAP name must not stop the phase starting');
-    assert.match(begun[0], /--name foundation-setup --plans 2$/);
+  test('a failed name lookup stops the block with its status, before state.begin-phase', () => {
+    const { res, begun } = runBegin({ name: '', nameRc: 7 });
+    assertSeamExit(assert, res, 7, 'the status of the failed lookup is the status of the block');
+    assert.equal(begun.length, 0, 'no phase starts with an empty name');
   });
 
   test('a workstream scope reaches every lookup and the write', () => {

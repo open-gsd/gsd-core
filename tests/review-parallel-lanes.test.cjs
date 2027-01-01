@@ -165,7 +165,8 @@ const STUB_PREAMBLE = [
   '    if [ "$STUB_CONFIG_GET_FAILS" = "1" ]; then',
   '      return 1',
   '    fi',
-  '    printf %s "$STUB_PARALLEL"',
+  // As the CLI: an unset key answers the `--default` value.
+  '    printf %s "${STUB_PARALLEL:-$([ "$4" = "--default" ] && printf %s "$5")}"',
   '    return 0',
   '  fi',
   '',
@@ -210,6 +211,11 @@ const STUB_PREAMBLE = [
   '    local slug dep pad',
   '    slug="$(arg_after --slug "$@")"',
   '    echo "start:$slug" >> "$TRACE"',
+  // `invoke` itself did not run: a non-zero status and no lane output.
+  '    if in_list "$slug" "$STUB_INVOKE_FAIL"; then',
+  '      echo "end:$slug" >> "$TRACE"',
+  '      return 7',
+  '    fi',
   '    if [ "$STUB_BARRIER" = "1" ]; then',
   '      barrier "$slug" || true',
   '    fi',
@@ -222,8 +228,11 @@ const STUB_PREAMBLE = [
   '    if [ "$STUB_PAD_BYTES" -gt 0 ] 2>/dev/null; then',
   '      pad="$(head -c "$STUB_PAD_BYTES" /dev/zero | tr "\\0" "x")"',
   '    fi',
+  // A lane that ran and failed: `invoke` still exits 0, and its line says so.
+  '    local ok=true',
+  '    if in_list "$slug" "$STUB_FAIL"; then ok=false; fi',
   '    if ! in_list "$slug" "$STUB_SILENT"; then',
-  '      printf \'{"slug":"%s","pad":"%s"}\\n\' "$slug" "$pad"',
+  '      printf \'{"slug":"%s","ok":%s,"pad":"%s"}\\n\' "$slug" "$ok" "$pad"',
   '    fi',
   // #3689: the done-file is a cross-process happens-before edge — a
   // dependent lane unblocks the instant this file appears (wait_for_file
@@ -233,9 +242,6 @@ const STUB_PREAMBLE = [
   // race to its own dependent, inverting the #3034 completion-order trace.
   '    echo "end:$slug" >> "$TRACE"',
   '    touch "$RUN_DIR/done-$slug"',
-  '    if in_list "$slug" "$STUB_FAIL"; then',
-  '      return 1',
-  '    fi',
   '    return 0',
   '  fi',
   '',
@@ -265,6 +271,7 @@ function buildEnv(opts, runDir, tracePath, barrierDir, home) {
     STUB_PARALLEL: opts.parallel === null || opts.parallel === undefined ? '' : opts.parallel,
     STUB_CONFIG_GET_FAILS: opts.configGetFails ? '1' : '0',
     STUB_FAIL: (opts.failSlugs || []).join(','),
+    STUB_INVOKE_FAIL: (opts.invokeFailSlugs || []).join(','),
     STUB_BUDGET_FAIL: (opts.budgetFailSlugs || []).join(','),
     STUB_SILENT: (opts.silentSlugs || []).join(','),
     STUB_BARRIER: opts.barrier ? '1' : '0',
@@ -489,6 +496,19 @@ describe('#3034 lane failure does not abort sibling lanes', () => {
     assert.deepEqual(result.trace, serialTrace(['codex', 'gemini', 'claude']));
     assert.equal(result.lines.length, 3);
   });
+
+  // #7876: a call that did not run stops the block with its status, after every lane has had its turn.
+  test('a failed invoke call runs the other lanes first, then stops with its status, serial and parallel', async (t) => {
+    for (const parallel of [null, 'true']) {
+      await t.test(`parallel=${parallel}`, (t2) => {
+        const result = runDispatch(t2, { selected: SELECTED_3, parallel, invokeFailSlugs: ['gemini'] });
+        assert.equal(result.exitCode, 7, result.stderr);
+        assert.deepEqual([...result.trace].sort(), serialTrace(['codex', 'gemini', 'claude']).sort(), 'every lane ran');
+        if (parallel === null) assert.deepEqual(result.trace, serialTrace(['codex', 'gemini', 'claude']));
+        assert.equal(result.jsonl, '', 'no aggregate is built from a partial set');
+      });
+    }
+  });
 });
 
 // ─── #13 (#4559) — lanes are never trimmed by the workflow ────────────────
@@ -548,12 +568,13 @@ describe('#3034 non-canonical truthy config values stay serial', () => {
   });
 });
 
-// ─── #18 — config-get failure fails safe to serial ─────────────────────────
+// ─── #18 — a failed config-get stops before any lane (#7876) ──────────────
 
-describe('#3034 broken config tooling fails safe to serial', () => {
-  test('configGetFailureFallsBackToSerial', (t) => {
+describe('#3034 broken config tooling dispatches no lane', () => {
+  test('configGetFailureStopsBeforeDispatch', (t) => {
     const result = runDispatch(t, { selected: SELECTED_3, parallel: 'true', configGetFails: true });
-    assert.deepEqual(result.trace, serialTrace(['codex', 'gemini', 'claude']));
+    assert.equal(result.exitCode, 1, 'the block stops with the status of the call');
+    assert.deepEqual(result.trace, [], 'no lane is dispatched, in either mode');
   });
 });
 

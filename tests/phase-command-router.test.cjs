@@ -909,3 +909,22 @@ describe('bug-1437 — phase.list-plans is wired in gsd-tools', () => {
     });
   });
 }
+
+// #7891: GSD_AUDIT_ARGS=1 is read on the live dispatch path of the phase family.
+describe('phase-command-router: audit record arguments (#7891)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { cleanup, createTempProject, runGsdTools } = require('./helpers.cjs');
+
+  test('phase next-decimal: GSD_AUDIT_ARGS=1 records the words after the subcommand', (t) => {
+    const project = createTempProject();
+    t.after(() => cleanup(project));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ audit: { enabled: true } }));
+
+    // The file-level hook sets GSD_WORKSTREAM; an empty value keeps the run on the root project.
+    runGsdTools(['phase', 'next-decimal', '1'], project, { GSD_AUDIT_ARGS: '1', GSD_WORKSTREAM: '', GSD_PROJECT: '' });
+
+    const trail = fs.readFileSync(path.join(project, '.planning', '.gsd-trace.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(trail.map((line) => JSON.parse(line).args), [['1']]);
+  });
+});

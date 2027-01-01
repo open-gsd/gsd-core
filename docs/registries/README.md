@@ -27,9 +27,9 @@ A registry entry is **never** removed for quality, staleness of a working projec
 
 Three independent catalogs, sharing one schema shape, one non-endorsement stance, and one submission process:
 
-- **Community Capability Registry** (`docs/registries/capability-registry.md`, generated from `docs/registries/capabilities.json`) — third-party **Feature Capabilities**: plug-ins that attach at GSD's Loop Extension Points (ADR-857, ADR-894, ADR-1244) and are installed with `gsd capability install <spec>`.
+- **Community Capability Registry** (`docs/registries/capability-registry.md`, generated from `docs/registries/capabilities.json`) — third-party **Feature Capabilities**. These plug-ins attach at GSD's Loop Extension Points (ADR-857, ADR-894, ADR-1244). Install one with `gsd_exec capability install <spec>`.
 - **EoS Registry** (`docs/registries/eos-registry.md`, generated from `docs/registries/eos.json`) — third-party **Embeddable Orchestration System (EoS)** host integrations: projects that embed GSD as an orchestration engine inside a host through the ADR-1239 Host-Integration Interface.
-- **Reviewer Lane Registry** (`docs/registries/reviewer-registry.md`, generated from `docs/registries/reviewers.json`) — third-party **reviewer lanes**: `role: "reviewer"` capabilities (ADR-2782) that add an external reviewer lane, run through `/gsd-code-review <phase> --<flag>`, installed with `gsd capability install <spec>`. A lane registers on zero Loop Extension Points and owns no artifacts, which is why it cannot be listed as a Feature Capability.
+- **Reviewer Lane Registry** (`docs/registries/reviewer-registry.md`, generated from `docs/registries/reviewers.json`) — third-party **reviewer lanes**. These are `role: "reviewer"` capabilities (ADR-2782) that add an external reviewer lane. `/gsd-code-review <phase> --<flag>` runs the lane. Install one with `gsd_exec capability install <spec>`. A lane registers on zero Loop Extension Points and owns no artifacts, which is why it cannot be listed as a Feature Capability.
 
 All three registries are non-endorsing discoverability catalogs (issue #2182, plus #2904 for the Reviewer Lane Registry). None is the runtime **Capability Registry** (the generated manifest consumed at load time, ADR-894 §5) or the **Capability Registry Overlay** (the runtime loader that merges an installed third-party manifest into that generated registry, ADR-1244 D2) — see `CONTEXT.md` → "Community Capability Registry", "EoS Registry", and "Reviewer Lane Registry" for the full disambiguation.
 
@@ -51,7 +51,7 @@ Every entry is one JSON object in `docs/registries/capabilities.json`, `docs/reg
 | `author` | yes | Author name (and, optionally, contact). |
 | `license` | yes | SPDX identifier (or `UNLICENSED` / `Proprietary`). |
 | `enginesGsd` | yes | Declared `engines.gsd` semver range (ADR-1244 D1), e.g. `>=1.6.0`. |
-| `install` | yes | Exact, copy-pasteable install command — the ADR-1244 URL-import flow, e.g. `gsd capability install https://github.com/OWNER/REPO.git#v1.0.0`. |
+| `install` | yes | Exact, copy-pasteable install command — the ADR-1244 URL-import flow, e.g. `gsd_exec capability install https://github.com/OWNER/REPO.git#v1.0.0`. The `gsd_exec` launcher comes with the first release after GSD 1.26.0. With GSD 1.26.0 or earlier, use `gsd capability install` instead. |
 | `uninstall` | yes | Exact, copy-pasteable removal command, e.g. `gsd capability remove <id>`. |
 | `interactions` | yes | Object — see below. |
 | `discussion` | yes | URL of this entry's GitHub Discussion (`https://github.com/<owner>/<repo>/discussions/<n>`). |
@@ -80,7 +80,7 @@ Example:
   "author": "Some Org <hello@some-org.example>",
   "license": "MIT",
   "enginesGsd": ">=1.6.0",
-  "install": "gsd capability install https://github.com/some-org/gsd-cap-linear-sync.git#v1.0.0",
+  "install": "gsd_exec capability install https://github.com/some-org/gsd-cap-linear-sync.git#v1.0.0",
   "uninstall": "gsd capability remove linear-issue-sync",
   "interactions": {
     "loopExtensionPoints": ["ship:post"],
@@ -179,7 +179,7 @@ Example:
 | `author` | yes | Author name (and, optionally, contact). |
 | `license` | yes | SPDX identifier (or `UNLICENSED` / `Proprietary`). |
 | `enginesGsd` | yes | Declared `engines.gsd` semver range (ADR-1244 D1), e.g. `>=1.8.0`. |
-| `install` | yes | Exact, copy-pasteable install command — the ADR-1244 URL-import flow, e.g. `gsd capability install https://github.com/OWNER/REPO.git#v1.0.0`. |
+| `install` | yes | Exact, copy-pasteable install command — the ADR-1244 URL-import flow, e.g. `gsd_exec capability install https://github.com/OWNER/REPO.git#v1.0.0`. |
 | `uninstall` | yes | Exact, copy-pasteable removal command, e.g. `gsd capability remove <id>`. |
 | `interactions` | yes | Object — see below. |
 | `discussion` | yes | URL of this entry's GitHub Discussion (`https://github.com/<owner>/<repo>/discussions/<n>`). |
@@ -211,7 +211,7 @@ Example:
   "author": "Some Org <hello@some-org.example>",
   "license": "MIT",
   "enginesGsd": ">=1.14.0",
-  "install": "gsd capability install https://github.com/some-org/gsd-lane-acme.git#v1.0.0",
+  "install": "gsd_exec capability install https://github.com/some-org/gsd-lane-acme.git#v1.0.0",
   "uninstall": "gsd capability remove acme-review-lane",
   "interactions": {
     "slug": "acme",

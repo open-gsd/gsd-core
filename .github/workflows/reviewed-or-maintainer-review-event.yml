@@ -1,0 +1,27 @@
+name: Reviewed or Maintainer review event
+
+# #7945: this workflow exists only so that `workflow_run` can see a review.
+# reviewed-or-maintainer-rerun.yml listens for its name and reruns the
+# "Reviewed or maintainer" runs of the reviewed commit.
+#
+# On a `pull_request_review` event GitHub loads this file from the PR's merge
+# ref, so a PR can change it. It has no permissions, checks out nothing and
+# reads no PR data. The rerun workflow trusts nothing from it.
+#
+# A `commented` review cannot change the policy result, so the job skips it. The
+# run then ends as `skipped`, and the rerun workflow skips it too.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  record-review:
+    name: Record review event
+    if: github.event.review.state != 'commented'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record the review event
+        run: echo "A review changed. reviewed-or-maintainer-rerun.yml evaluates the policy again."

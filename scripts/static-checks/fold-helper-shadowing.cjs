@@ -4,20 +4,16 @@
  * fold-helper-shadowing: a module-scope helper of a test file must not be
  * re-declared inside a program-level fold block; the inner copy shadows the
  * outer one and the two drift (#4409). Was tests/fold-helper-shadowing.test.cjs
- * (23 s); now a static check (ADR-6315 item 19, #6434). Three findings:
- *   1. SUBJECT declares each helper once;
- *   2. the shadowed set across tests/ equals KNOWN_FOLD_SHADOWS exactly (a
- *      stale entry fails too);
- *   3. every extractShellBlocks in SUBJECT splits on /\r?\n/.
- * Every walk is over an AST, never a text search. The long rationale is in
- * docs/adr/6315-ci-redesign.md, item 19 part 2.
+ * (23 s); now a static check (ADR-6315 item 19, #6434). The finding: the
+ * shadowed set across tests/ equals KNOWN_FOLD_SHADOWS exactly (a stale entry
+ * fails too). Every walk is over an AST, never a text search. The long
+ * rationale is in docs/adr/6315-ci-redesign.md, item 19 part 2.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const espree = require('espree');
 
-const SUBJECT = 'runtime-launcher-parity.test.cjs';
 // The old test required `scanned > 900`, so the corpus must hold at least 901 files.
 const MIN_FILES = 901;
 
@@ -137,77 +133,13 @@ function scanCorpus(testsDir) {
   return { shadows, scanned: files.length };
 }
 
-/** Problems with how `extractShellBlocks` splits lines in `relPath`; [] when it is CRLF-safe. */
-function extractShellBlocksProblems(testsDir, relPath) {
-  const ast = parseTestFile(testsDir, relPath);
-  const declarations = [];
-  walk(ast, (n) => {
-    if (n.type === 'FunctionDeclaration' && n.id && n.id.name === 'extractShellBlocks') declarations.push(n);
-  });
-  if (declarations.length !== 1) {
-    return [`exactly one extractShellBlocks may exist in ${relPath}, found ${declarations.length}`];
-  }
-  const problems = [];
-  for (const declaration of declarations) {
-    const param = declaration.params[0];
-    if (!param || param.type !== 'Identifier') {
-      problems.push('extractShellBlocks takes a content parameter');
-      continue;
-    }
-    let splitArg = null;
-    walk(declaration, (n) => {
-      if (
-        splitArg === null &&
-        n.type === 'CallExpression' &&
-        n.callee.type === 'MemberExpression' &&
-        n.callee.property.name === 'split' &&
-        n.callee.object.type === 'Identifier' &&
-        n.callee.object.name === param.name
-      ) {
-        splitArg = n.arguments[0];
-      }
-    });
-    if (!splitArg) {
-      problems.push(`extractShellBlocks must split its "${param.name}" parameter into lines`);
-    } else if (!splitArg.regex || !/\\r\?\\n/.test(splitArg.regex.pattern)) {
-      problems.push(
-        `extractShellBlocks splits on ${splitArg.regex ? `/${splitArg.regex.pattern}/` : JSON.stringify(splitArg.value)}: ` +
-        'a bare "\\n" leaves a trailing \\r on every line of a CRLF checkout (core.autocrlf=true). Use /\\r?\\n/.',
-      );
-    }
-  }
-  return problems;
-}
-
 /**
- * @param {{root: string, subject?: string, known?: readonly string[], minFiles?: number}} ctx
+ * @param {{root: string, known?: readonly string[], minFiles?: number}} ctx
  * @returns {{file: string, line: number|string, message: string}[]}
  */
-function run({ root, subject = SUBJECT, known = KNOWN_FOLD_SHADOWS, minFiles = MIN_FILES }) {
+function run({ root, known = KNOWN_FOLD_SHADOWS, minFiles = MIN_FILES }) {
   const testsDir = path.join(root, 'tests');
   const findings = [];
-
-  let subjectShadows = [];
-  let subjectProblems = [];
-  const subjectPresent = fs.existsSync(path.join(testsDir, subject));
-  if (!subjectPresent) {
-    findings.push({ file: `tests/${subject}`, line: 0, message: 'the subject file of the fold-shadow check is missing' });
-  } else {
-    try {
-      subjectShadows = foldShadowedIn(testsDir, subject);
-      subjectProblems = extractShellBlocksProblems(testsDir, subject);
-    } catch (err) {
-      findings.push({ file: `tests/${subject}`, line: 1, message: `parse error: ${err.message}` });
-    }
-  }
-  for (const s of subjectShadows) {
-    findings.push({
-      file: `tests/${subject}`,
-      line: s.foldLine,
-      message: `${s.name} (module@${s.moduleLine}) is re-declared inside a fold; the inner copy wins for everything in that fold and the two drift independently (#4409). Declare it once at module scope.`,
-    });
-  }
-  for (const problem of subjectProblems) findings.push({ file: `tests/${subject}`, line: 0, message: problem });
 
   let corpus;
   try {
@@ -240,9 +172,7 @@ module.exports = {
   name: 'fold-helper-shadowing',
   run,
   foldShadowedIn,
-  extractShellBlocksProblems,
   scanCorpus,
   KNOWN_FOLD_SHADOWS,
-  SUBJECT,
   MIN_FILES,
 };

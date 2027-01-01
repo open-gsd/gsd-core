@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { excludeFromGit } from './git-info-exclude.cjs';
-import { platformWriteSync } from './shell-command-projection.cjs';
+import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6796: core-utils.cjs is an export= CommonJS module
 import coreUtils = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6796: capability-ledger.cjs is an export= CommonJS module
@@ -508,7 +508,7 @@ export function writeRecord(
   try {
     let st: fs.Stats | null = null;
     try { st = fs.lstatSync(dir); } catch { st = null; }
-    if (st === null) fs.mkdirSync(dir, { recursive: true });
+    if (st === null) platformEnsureDir(dir);
     else if (st.isSymbolicLink() || !st.isDirectory()) return { written: false, reason: 'sessions is not a plain directory' };
     const file = path.join(dir, `${sessionId}${HANDOFF_SUFFIX}`);
     let exists = false;

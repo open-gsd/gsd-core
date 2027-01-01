@@ -554,6 +554,7 @@
 - REQ-QUICK-07: Flags MUST be composable (`--discuss --research --full`)
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution
+- REQ-QUICK-10: System MUST run capability hooks that list `"quick"` in `executionContexts`, whatever flags are passed. They run at `plan:pre` (steps, gates and planner contributions) and `execute:post` (steps and gates). A failing blocking gate MUST stop the task
 
 ---
 
@@ -863,7 +864,7 @@ phase of the same epic.
 - REQ-CTX-08: All hooks MUST fail silently and never block tool execution
 
 **Architecture:** Two-part bridge system:
-1. Statusline writes metrics to `/tmp/claude-ctx-{session}.json`
+1. Statusline writes metrics to `claude-ctx-{session}.json` in the context folder (see `docs/context-monitor.md`)
 2. Context monitor reads metrics and injects `additionalContext` warnings
 
 ---
@@ -1601,7 +1602,7 @@ The reason each review records the model that produced it (#2295) is in [Cross-A
 - REQ-PRBRANCH-04: System MUST NOT delete a `.planning/` path the target branch already tracks
 - REQ-PRBRANCH-05: Verification MUST assert against the active filter mode's contract, not an unconditional zero
 
-**Filter modes.** `planning.pr_strict` selects what "filtered" means. The default mode treats `.planning/` as two populations: structural state that belongs in review (`STATE.md`, `ROADMAP.md`, `MILESTONES.md`, `PROJECT.md`, `REQUIREMENTS.md`, `milestones/**`) and transient per-phase artifacts that do not (`phases/`, `quick/`, `research/`, `threads/`, `todos/`, `debug/`, `seeds/`, `codebase/`, `ui-reviews/`). Strict mode collapses that distinction: nothing under `.planning/` reaches the PR branch, and a commit is carried over only when it touches at least one file outside `.planning/`.
+**Filter modes.** `planning.pr_strict` selects what "filtered" means. The default mode treats `.planning/` as two populations: structural state that belongs in review (`STATE.md`, `ROADMAP.md`, `MILESTONES.md`, `PROJECT.md`, `REQUIREMENTS.md`, `milestones/**`) and transient per-phase artifacts that do not (`phases/`, `quick/`, `research/`, `threads/`, `todos/`, `debug/`, `seeds/`, `codebase/`, `ui-reviews/`, `tmp/`). Strict mode collapses that distinction. Nothing under `.planning/` reaches the PR branch. A commit is carried over only when it touches at least one file outside `.planning/`.
 
 Both modes filter by forcing the excluded paths back to whatever the target branch already tracks, in the index and the working tree. Strict mode leaves planning committed, so worktrees and revert paths keep working. See [Why PR-branch filtering has a strict mode](explanation/pr-branch-filtering-design.md) and [Publish PRs without planning artifacts](how-to/publish-prs-without-planning-artifacts.md).
 
@@ -2524,6 +2525,8 @@ Escalation is **whole-review, not per-file**: depth is a single scalar handed to
 
 v1 supports **directory-prefix matching only, not glob syntax**. A path containing `*` or `?` (e.g. `src/auth/**`) is a configuration error rather than a silent near-miss (see [why no globs](explanation/review-pipeline-design.md)). See [Scope code review depth by path](how-to/scope-code-review-depth-by-path.md) for the resolution order, error table, and a worked example.
 
+**Arguments:** both commands read the typed arguments one time. An unknown flag, a flag without a value and a second phase number are refused, and no review starts. With `code_quality.fallow.enabled`, the findings of fallow reach the reviewer in one `<structural_findings>` element (#7552). The `--fix --auto` loop keeps its pass count and its file list on disk (#7610).
+
 **Optional external reviewer lanes (#4209):** `/gsd-code-review` accepts the same reviewer-lane flags as `/gsd-review` — any flag the roster declares (run `gsd_run review-lane flags` to list them for your installation, e.g. `--codex`, `--agy`). No reviewer-lane flag is the default and is byte-for-byte unchanged from before #4209: zero lane selection, plan, or invoke calls, and only the internal `gsd-code-reviewer` agent runs. Passing one or more flags asks those lanes to independently review the same already-resolved file scope alongside the internal agent, through the same shared capability-trait interpreter and `review-lane plan`/`invoke` machinery `/gsd-review` uses — no second implementation. Each lane's prompt carries only the repository root, canonical file paths, review depth, and base SHA, never source file contents, under four fixed prohibitions (no source mutation, no test execution, no background processes, no polling). External findings are unverified corroborating evidence: `gsd-code-reviewer` independently re-verifies every claim against the actual source before writing it to `REVIEW.md`, so there remains exactly one `REVIEW.md` schema regardless of how many lanes ran. An explicitly requested lane that is unavailable or fails is reported as a warning, never silently dropped and never a raw-CLI fallback. This is separate from `/gsd-review`, which reviews `PLAN.md` files before execution, not source code.
 **In-phase review reporting and disposition**
 
@@ -3032,6 +3035,7 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
 - REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
+- REQ-CMDPATH-06: `gsd_run` accepts an `.md` file of a project with a `.planning` folder. Inside a runtime configuration folder it accepts only the instruction file. A different place needs `gsd_exec`
 
 **Configuration:** `claude_md_path`
 
@@ -3824,14 +3828,14 @@ A `test`-tier prohibition may carry an optional, fail-closed `check` descriptor 
 
 ### 147. Capability Management Command
 
-**Command:** `gsd capability install | update | remove | list | outdated | disable | enable`
+**Command:** `gsd_exec capability install | update` and `gsd_run capability remove | list | outdated | disable | enable`
 
 **Purpose:** The user-facing CLI for the ADR-1244 capability ecosystem — install, upgrade, remove, list, check for updates, and toggle GSD capabilities (first-party and third-party overlays) from a registry / git / npm / tarball / local source. Wires the Phase-3/4 lifecycle library (source resolver, install ledger, trust gate) to a command users actually run.
 
 **Behavior:**
 - `install <spec> [--integrity sha512-…] [--scope global|project] [--yes] [--shared-file <rel>]…` — resolve (copy-only) → verify integrity / SHA pin → `engines.gsd` gate → disclose executable surfaces → consent (`--yes` grants; without it an executable install aborts after printing the disclosure and writes nothing) → validate → extract → record the ledger.
 - `update [<id> | --all] [--scope] [--yes]` — re-resolve the capability's recorded source and upgrade via atomic stage-then-swap; re-consent when the executable set changed; `--all` reports a per-capability outcome and exits non-zero on any partial failure.
-- `remove <id> [--purge-data] [--scope]` — strip the ledger-recorded files + marker-isolated shared edits; first-party capabilities are rejected (use the product uninstaller).
+- `remove <id> [--purge-data] [--scope]` — strip the ledger-recorded files + marker-isolated shared edits. First-party capabilities are rejected (use the product uninstaller). A removal that changes a settings file of the runtime needs `gsd_exec`.
 - `list [--json]` — first-party + installed overlay capabilities (both scopes) as a JSON array.
 - `outdated [--json] [--scope]` — light remote peek of each installed overlay's recorded source (ADR-1244 D6 per-source matrix: git `ls-remote --tags`, npm `view … version` resolving the highest version matching the recorded range, local re-read; tarball → `manual`, registry → `unknown`) reporting `outdated` / `current` / `pinned` / `manual` / `unknown` per capability. A source pinned to an immutable ref (git `#sha:` or `#tag:`, or an exact npm version) is reported `pinned`. A bare git `#<ref>` is classified at the remote: if it resolves exclusively under `refs/tags/` it is an immutable tag → `pinned`; if it resolves to a mutable branch (or is ambiguous) it is `unknown`. Bounded subprocesses (git ≤30s, npm ≤60s) and a failing peek degrades that row to `unknown` without crashing the command. `--json` for machine output, default for a table.
 - `disable | enable <id>` — toggle activation state (equivalent to `gsd capability set <id> --off` / `--on`).
@@ -3932,7 +3936,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** Two non-endorsing catalogs for third-party extensions (#2182).
 
-**Behavior:** The **Community Capability Registry** (#2188) lists third-party Feature Capabilities installed with `gsd capability install`; the **EoS Registry** (#2193) lists third-party host integrations built on the ADR-1239 interface. Every entry embeds a live release badge and links to a GitHub Discussion. Registration is a documentation PR, regenerated with `npm run gen:registry`.
+**Behavior:** The **Community Capability Registry** (#2188) lists third-party Feature Capabilities installed with `gsd_exec capability install`. The **EoS Registry** (#2193) lists third-party host integrations built on the ADR-1239 interface. Every entry embeds a live release badge and links to a GitHub Discussion. Registration is a documentation PR, regenerated with `npm run gen:registry`.
 
 **Reference:** [GSD Registries](registries/README.md)
 
@@ -3944,7 +3948,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** A companion MCP server exposing GSD over stdio JSON-RPC 2.0, covering interface points 1 and 5 (#1681).
 
-**Behavior:** OpenCode installs auto-register it as `mcp.gsd` (#1682). OpenCode also gained the `opencode-subset` hook dialect plus `session.idle` handling (#1682) and now runs GSD's lifecycle safety hooks — prompt-injection guard, read-before-edit guard, and injection scanner (#1923).
+**Behavior:** OpenCode installs auto-register it as `mcp.gsd` (#1682). A global install for OpenCode, Antigravity or Augment Code writes an entry that starts the installed file with `node`. A `--local` install writes an `npx` entry (#7875). OpenCode also gained the `opencode-subset` hook dialect and `session.idle` handling (#1682). It now runs GSD's lifecycle safety hooks: the prompt-injection guard, the read-before-edit guard and the injection scanner (#1923). The `gsd_invoke_command` tool starts only the commands that the command registry declares for MCP (#7948). It refuses `--cwd`. It keeps `--project-dir` and file arguments in the project. See [the how-to](how-to/connect-gsd-mcp-server.md#the-commands-that-gsd_invoke_command-starts).
 
 ---
 
@@ -4055,7 +4059,7 @@ See [Archiving quick tasks](how-to/handle-quick-and-fast-tasks.md#archiving-quic
 
 **Behavior:** A planner authoring a per-task `<automated>` verify command has no line of sight to whether the path it just wrote actually resolves, and `gsd-plan-checker` had no deterministic way to check — so it hand-reasoned the filesystem and, in the motivating case, prescribed two successively-wrong replacement paths (the second citing a `package.json` that did not exist). Two changes close that:
 
-1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`: it is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), which does not say the command passed; a command of a `tracker-id` task is always `ran: false`. `--skip-prior-verify-commands` on `init plan-phase` leaves this list out. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
+1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`. It is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed). A true value does not say that the command passed. A command of a `tracker-id` task is always `ran: false`. `--skip-prior-verify-commands` on `init plan-phase` leaves this list out. Each entry also carries `prompt_row`, its one-line row in the planner prompt, with the task name and the command as JSON strings. The `command` field stays as read. Cross-phase enrichment was previously gated on `context_window >= 500000`. At 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
 2. **A deterministic probe.** `gsd-tools check verify-command-paths <N>` resolves each `<automated>` command's target directory and reports whether it exists and holds the manifest the command needs. `/gsd-plan-phase` runs it before the plan-check pass and hands the JSON to the checker, which acts on `severity` instead of guessing. `/gsd-quick --validate` runs the same probe over its own plan directory via `--dir` (#4767).
 
 **What it reads (#7291).** The plans `phase-plan-index` schedules, including `PLAN.md` and `plans/PLAN-NN.md`; superseded plans are not checked (`--dir` reads them). A task with a `tracker-id` is checked from the `verify` its tracker returns; a non-blank `verify` without an `<automated>` block, and a tracker task in a code fence that is not an example (never closed, or its `<task>` tags do not balance), count as not read. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. When a plan or a tracker task cannot be read, `readError` says why, the check exits 69 unless a command is already `broken`, and `init plan-phase` reports it in `prior_verify_commands_read_error`.
@@ -4223,18 +4227,17 @@ See [State a failing direction](how-to/state-a-failing-direction.md) and [`gsd-t
 
 ### 168. Runtime Identity
 
-**Purpose:** The predecessor package `get-shit-done-cc` publishes a binary named `gsd-tools`, and so does this one. They answer some of the same verb names with **different semantics** ([#3129](https://github.com/open-gsd/gsd-core/issues/3129): `phases.clear` archives here and deletes there, with no error and nothing recoverable from git). The workflow could not tell it had reached the wrong handler, and the handler could not tell it had been called by a workflow written for a different contract (#3146). The reasoning behind the design is in [Runtime identity: why the PATH branch and the anchored probe](explanation/runtime-identity-design.md).
+**Purpose:** The predecessor package `get-shit-done-cc` publishes a binary named `gsd-tools`, and so does this one. They answer some of the same verb names with **different semantics** ([#3129](https://github.com/open-gsd/gsd-core/issues/3129)). `phases.clear` archives here and deletes there, with no error and nothing recoverable from git. The workflow could not tell it had reached the wrong handler. The handler could not tell that a workflow for a different contract had called it (#3146). The reasoning behind the design is in [Runtime identity: why workflows call `gsd_run`](explanation/runtime-identity-design.md).
 
-**Behavior:** two independent defenses, one structural and one asserted.
+**Behavior:**
 
-- **Structural — the `PATH` branch.** The launcher's `PATH` resolution branch looks for `gsd_run` instead of `gsd-tools`. Only this package publishes `gsd_run`, and it executes the `gsd-tools.cjs` beside it.
-- **Asserted — every other branch.** After resolution and before any verb runs, the preamble probes the chosen tool with `runtime-identity --raw` and matches the answer anchored at both ends against the compact payload. It exports a two-valued `GSD_IDENTITY_STATUS` (`ok` / `unverified`) and, when `unverified`, prints one line naming both plausible causes. `gsd-tools runtime-identity` stays available by hand.
-- **Fails closed.** If no `gsd_run` is reachable, the resolver falls through its path-based branches and finally errors with an install command; it never executes whatever `gsd-tools` is on `PATH`.
+- **The name.** Workflow shell blocks call `gsd_run`. Only this package publishes `gsd_run`, and it runs the `gsd-tools.cjs` beside it. A block never calls `gsd-tools` by name. One lookup is different: `/gsd-update` can find no `gsd-tools.cjs` in the install folders. It then uses the path of the `gsd-tools` on `PATH` to read the installed version.
+- **The supply.** On Claude Code, the `SessionStart` PATH hook puts the `gsd-core/bin` of the install on `PATH`. No workflow defines the launcher (#7875).
+- **The diagnostic.** `gsd-tools runtime-identity` reports which package a binary belongs to.
 
 **Known limits:**
-- **The assertion warns; it does not yet stop the run.** The rollout is warn-then-fail. It cannot hard-fail yet because an `@opengsd/gsd-core` older than the `runtime-identity` verb answers exactly as a foreign package does — neither answers — and at rollout the old-version case is the common one. The warning therefore names both causes. A later release turns `unverified` into a refusal.
-- An installation old enough to predate `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) is not reachable through the `PATH` branch and must be upgraded or invoked through one of the path-based branches.
-- The probe costs one extra process launch per preamble source. It is a pure local read of baked coordinates, deliberately kept off the SDK bridge for that reason.
+- A shell block that cannot find `gsd_run` gets a "command not found" error. A block that would then write, or run a command of the project, with a default value stops first, with an `ERROR` line. Other blocks can continue with a default value.
+- An installation that predates `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) must be upgraded.
 
 **Reference:** [`runtime-identity`](COMMANDS.md#runtime-identity) · [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md)
 
@@ -4334,8 +4337,9 @@ Detector A existed specifically because the old `--pick` behavior made a
 Once `--pick` exits non-zero on absence, that premise is false and the
 shape the detector forbade becomes the *correct* idiom — so Detector A was
 retired rather than kept. Detector B (the unrelated `cat`/`ls`-over-a-glob
-nullglob hazard) is untouched. See
-[Resolve unreachable-guard findings, Shape A](how-to/resolve-unreachable-guard-findings.md#shape-a---pick-with-an--echo-fallback-resolved-upstream-3884).
+nullglob hazard) is untouched. Since #7876 a
+shipped block stops on a failed call and has no such fallback. See
+[Resolve unreachable-guard findings, Shape A](how-to/resolve-unreachable-guard-findings.md#shape-a---pick-with-an--echo-fallback-a-finding-of-another-check-7876).
 
 **Known limits:**
 - A value token beginning with `--` still cannot be passed to a declared
@@ -4755,11 +4759,24 @@ default location.
 
 ### 5019. Lane Evidence Persist, Read and Clear
 
-**Command:** `gsd_run lane-evidence-persist <review-path> <suffix> <auto|once>` (block on stdin), `gsd_run lane-evidence-read <review-path>`, `gsd_run lane-evidence-clear <review-path> [--keep-auto]`
+**Command:** `gsd_run lane-evidence-persist <review-path> <suffix> <auto|once>` (block on stdin), `gsd_run lane-evidence-read <review-path>`, `gsd_run lane-evidence-clear <review-path> [--keep-auto]`, `gsd_run lane-evidence-clear --run <id> [--keep-auto]`
 
 **Purpose:** `/gsd-code-review` carries the external-reviewer evidence into the `code-review-fix` workflow's `--auto` re-reviews. The evidence is kept under the temp directory, keyed to the review file, so nothing is written into the project or its git metadata; the three verbs are its single owner.
 
-**Behavior:** a `--fix --auto` `code-review` run persists the block at dispatch (a dispatch with no evidence persists nothing and removes its lane directory; a run without `--fix --auto` persists nothing and keeps its single lane-directory removal in `commit_review`), `code-review-fix` reads it back before each re-review, and both clear it: `code-review` at `check_empty_scope` (any `--fix` run), in `commit_review` (with `--keep-auto`, which keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise it clears it), and when the reviewer agent fails; `code-review-fix` at every exit after `REVIEW_PATH` is computed. The state is `<suffix>\n<auto|once>\n<block>`, where only a 6-character alphanumeric suffix names a `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when unset, `os.tmpdir()` on Windows) directory. A symlinked or foreign-owned state, a malformed state, a state that is not `auto`, a state whose lane directory is missing, or one idle for 6 hours is not read; a rejected state read prints a warning, and only a usable read refreshes the mtime. Clearing a malformed state removes the state file but keeps the lane directory it may name, because its suffix cannot be trusted. The verbs exit 0 whether or not there was anything to do; non-zero only for a usage error and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears; `commit_review` also removes the lane directory when a `--fix --auto` run with a valid REVIEW.md finds no readable state, while its shell holds `LANE_RUN_DIR`).
+**Behavior:** The verbs of a code-review run keep and remove the evidence (#7878). `review-lane dispatch-step --run` saves the block after the dispatch. A run with `--fix --auto` saves it in the mode `auto`, for the re-reviews of the fix pass. Any other run saves it in the mode `once`, so that `review.accept` can find and remove the lane directory. A dispatch with no evidence saves nothing and removes its lane directory. The run record keeps the path of the report. The evidence is thus found again after the phase folder was renamed or deleted.
+
+These verbs remove the evidence:
+
+- `review.scope` with `--fix`, before a new review.
+- `review.accept`. An `--auto` run with a valid REVIEW.md keeps the evidence.
+- `review.fix-start`, when there is nothing to fix.
+- `review.fix-finish`.
+- Each verb whose failure ends the review or the fix.
+- `lane-evidence-clear --run`, after a failed reviewer agent.
+
+The state is `<suffix>\n<auto|once>\n<block>`. Only a suffix of 6 letters or digits names a directory `$TMPDIR/gsd-review-lanes-<suffix>` (`/tmp` when `TMPDIR` is not set, `os.tmpdir()` on Windows). These states are not read: a link, a file of another user, a malformed state, and a `once` state. A state without its lane directory is not read. A state that was idle for 6 hours is not read. A rejected state prints a warning. Only a usable read starts the 6 hours again.
+
+The removal of a malformed state keeps the lane directory that it can name, because its suffix cannot be trusted. When the evidence cannot be saved, the verb prints a warning and the lane directory stays in the temporary folder. The three verbs exit 0 also when there was nothing to do. They fail for a usage error. `lane-evidence-persist` also fails when it cannot read the block from standard input. The lane directory then stays under a `once` state, which `review.accept` removes.
 
 **Reference:** [`lane-evidence-persist`, `lane-evidence-read`, `lane-evidence-clear`](COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear)
 

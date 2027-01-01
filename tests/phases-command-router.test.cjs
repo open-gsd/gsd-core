@@ -79,6 +79,7 @@ describe('phases-command-router', () => {
       milestone: {},
       args: ['phases', 'archive'],
       cwd: '/tmp/proj',
+      ctx: { projectRoot: '/tmp/proj', worktreeRoot: '/tmp/proj' },
       raw: false,
       error: (msg) => {
         message = msg;

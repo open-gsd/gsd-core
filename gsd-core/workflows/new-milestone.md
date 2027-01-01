@@ -34,12 +34,11 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 MILESTONE_ARG=$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF{$1=$1; print; exit}')
 if [ "$(printf '%s\n' "$GSD_ARGS" | tr -d '\r' | sed -E 's/^[[:space:]]*"([^"]*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+"[[:space:]]*$/\1/;s/^[[:space:]]*'\''([^'\'']*)[[:space:]]--ws(=|[[:space:]]+)[A-Za-z0-9._-]+'\''[[:space:]]*$/\1/;s/(^|[[:space:]])["'\'']--ws(=|[[:space:]]+)[A-Za-z0-9._-]+["'\'']/\1 /g;s/(^|[[:space:]])["'\'']?--ws["'\'']?(=|[[:space:]]+)("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)/\1 /g' | awk 'NF' | wc -l)" -gt 1 ]; then echo "Extra lines after the milestone name were ignored."; fi
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw ${GSD_WS:+--ws=${GSD_WS##* }} --default "" 2>/dev/null || echo "")
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # #2994: EARLY, section-manifest-only init.new-milestone call — needed here
 # (before Step 4) to gate the project-md-milestone-write section. This is
 # DELIBERATELY separate from Step 7's full init.new-milestone call below,
@@ -53,7 +52,7 @@ RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw ${GSD_WS:+-
 # needed here) so the section manifest — and the shared PROJECT.md write
 # guard it gates — reflects the EXPLICITLY requested workstream, not
 # whatever ambient GSD_WORKSTREAM/session pointer happens to be active.
-INIT_EARLY=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_EARLY=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_EARLY" == @file:* ]]; then INIT_EARLY=$(cat "${INIT_EARLY#@file:}"); fi
 ```
 
@@ -214,7 +213,12 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
+: "${PLANNING_ROOT:?}"
+OUTGOING_MILESTONE=""
+if [ -f "${PLANNING_ROOT}/STATE.md" ]; then
+  OUTGOING_MILESTONE=$(gsd_run query state.get milestone --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+fi
 printf '%s' "$OUTGOING_MILESTONE" > .planning/.gsd-outgoing-milestone 2>/dev/null || true
 echo "Outgoing milestone (phase history archives under THIS version in step 6): ${OUTGOING_MILESTONE:-<unknown>}"
 gsd_run query state.milestone-switch --milestone "v[X.Y]" --name "[Name]" ${GSD_WS:+--ws=${GSD_WS##* }}
@@ -261,9 +265,9 @@ shell:
 : "${GSD_WS?}"
 OUTGOING_MILESTONE=$(cat .planning/.gsd-outgoing-milestone 2>/dev/null || true)
 if [ -n "$OUTGOING_MILESTONE" ]; then
-  gsd_run query phases.clear --confirm --archive-version "$OUTGOING_MILESTONE" ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query phases.clear --confirm --archive-version "$OUTGOING_MILESTONE" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 else
-  gsd_run query phases.clear --confirm ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query phases.clear --confirm ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 fi
 rm -f .planning/.gsd-outgoing-milestone 2>/dev/null || true
 ```
@@ -278,8 +282,8 @@ Stage the phase archive move + source removal so they land in the same commit as
 
 ```bash
 : "${GSD_WS?}"
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
-INIT_STAGE=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+INIT_STAGE=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_STAGE" == @file:* ]]; then INIT_STAGE=$(cat "${INIT_STAGE#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 ARCHIVE_DIR=$(_gsd_field "$INIT_STAGE" archive_dir)
@@ -295,7 +299,7 @@ Stage PROJECT.md in both modes. Step 4's Part A guard — not this commit — is
 
 ```bash
 : "${GSD_WS?}"
-INIT_COMMIT=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_COMMIT=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_COMMIT" == @file:* ]]; then INIT_COMMIT=$(cat "${INIT_COMMIT#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 STATE_PATH=$(_gsd_field "$INIT_COMMIT" state_path)
@@ -312,11 +316,11 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 RESET_PHASE_NUMBERS_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--reset-phase-numbers([[:space:]]|$) ]]; then RESET_PHASE_NUMBERS_PARAM="--reset-phase-numbers"; fi
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.new-milestone $RESET_PHASE_NUMBERS_PARAM ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.new-milestone $RESET_PHASE_NUMBERS_PARAM ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-project-researcher ${GSD_WS:+--ws=${GSD_WS##* }})
-AGENT_SKILLS_SYNTHESIZER=$(gsd_run query agent-skills gsd-research-synthesizer ${GSD_WS:+--ws=${GSD_WS##* }})
-AGENT_SKILLS_ROADMAPPER=$(gsd_run query agent-skills gsd-roadmapper ${GSD_WS:+--ws=${GSD_WS##* }})
+AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-project-researcher ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+AGENT_SKILLS_SYNTHESIZER=$(gsd_run query agent-skills gsd-research-synthesizer ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+AGENT_SKILLS_ROADMAPPER=$(gsd_run query agent-skills gsd-roadmapper ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Extract from init JSON: `researcher_model`, `synthesizer_model`, `roadmapper_model`, `commit_docs`, `research_enabled`, `current_milestone`, `project_exists`, `roadmap_exists`, `latest_completed_milestone`, `phase_dir_count`, `phase_archive_path`, `agents_installed`, `missing_agents`, `project_path`, `roadmap_path`, `state_path`, `requirements_path`, `config_path`, `research_dir`, `milestones_path`, `phases_dir`, `archive_dir`.
@@ -537,7 +541,7 @@ If "adjust": Return to scoping.
 **Commit requirements:**
 ```bash
 : "${GSD_WS?}"
-INIT_REQ=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_REQ=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_REQ" == @file:* ]]; then INIT_REQ=$(cat "${INIT_REQ#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 REQUIREMENTS_PATH=$(_gsd_field "$INIT_REQ" requirements_path)
@@ -633,7 +637,7 @@ Success criteria:
 **Commit roadmap** (after approval):
 ```bash
 : "${GSD_WS?}"
-INIT_ROADMAP=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_ROADMAP=$(gsd_run query init.new-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_ROADMAP" == @file:* ]]; then INIT_ROADMAP=$(cat "${INIT_ROADMAP#@file:}"); fi
 _gsd_field() { node -e "const o=JSON.parse(process.argv[1]); const v=o[process.argv[2]]; process.stdout.write(v==null?'':String(v))" "$1" "$2"; }
 ROADMAP_PATH=$(_gsd_field "$INIT_ROADMAP" roadmap_path)

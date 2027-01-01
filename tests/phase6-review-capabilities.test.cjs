@@ -131,7 +131,7 @@ describe('ADR-857 phase 6 verification and review capability migration', () => {
     const content = workflow('code-review.md');
     const section = sectionBetween(content, '<step name="check_config_gate">', '<step name="resolve_depth">');
 
-    assert.ok(section.includes('gsd_run query config-get workflow.code_review --raw'));
+    assert.ok(section.includes('gsd_run query config-get workflow.code_review --default true --raw'));
     assert.ok(!section.includes('loop render-hooks execute:post'));
     assert.ok(!section.includes('ref.skill == "code-review"'));
   });

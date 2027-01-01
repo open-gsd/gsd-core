@@ -33,7 +33,9 @@ import path from 'node:path';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { error, ERROR_REASON } = ioMod;
+const { error, ERROR_REASON, refuseShellUnsafeText, shellUnsafeMessage } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#7976)
+import cliExit = require('./cli-exit.cjs');
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -534,7 +536,7 @@ function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unkn
         const count = fs.readSync(identityFd, buffer, 0, buffer.length, 0);
         const id = buffer.toString('utf8', 0, count).trim();
         if (id) {
-          phaseIdModule.phaseDirectoryName(id, '');
+          phaseIdModule.phaseDirectoryShape(id, '');
           ids[dir] = id;
         }
       } catch { /* An absent or unusable marker supplies no ownership proof. */ }
@@ -868,6 +870,11 @@ interface PhaseResolutionOptions {
   context?: PhaseDirectoryContext;
   /** ADR-7241 rule 6: a milestone version (`1.0` or `v1.0`) that scopes the lookup exactly. */
   milestone?: string | null;
+  /**
+   * #7976: the caller refuses an unsafe folder name itself, because it answers with a reason of its own. It must
+   * check each name below the planning folder, as `refuseUnsafePhaseFolder` does.
+   */
+  callerChecksFolder?: boolean;
 }
 
 /**
@@ -908,6 +915,33 @@ function notYetCreatedPhase(entry: RoadmapPhaseEntry): NotYetCreatedPhase {
     runnable_plans: [],
     ready_plans: [],
   };
+}
+
+/**
+ * The refusal of a phase folder. It ends a command as each other `ExitError` does, and its `message` is the text
+ * of the refusal, for a caller that catches it and reports why.
+ */
+class PhaseFolderRefusal extends cliExit.ExitError {
+  constructor(code: number, text: string) {
+    super(code);
+    // Set after `super`: `error()` wrote the text already, so the entry point must not write it again.
+    this.message = text;
+  }
+}
+
+/**
+ * #7976 (ADR-7874 D3 point 8): refuse a phase folder, or a folder that contains it, whose name cannot go
+ * into shell text. Only the names below the planning folder are checked, never the path of the project.
+ */
+function refuseUnsafePhaseFolder(ctx: ProjectContext, folderPath: string): void {
+  for (const name of path.relative(planningRoot(ctx), folderPath).split(path.sep)) {
+    try {
+      refuseShellUnsafeText('Folder of a phase', name, 'Rename the folder.');
+    } catch (cause) {
+      if (!(cause instanceof cliExit.ExitError)) throw cause;
+      throw new PhaseFolderRefusal(cause.code, shellUnsafeMessage('Folder of a phase', name, 'Rename the folder.'));
+    }
+  }
 }
 
 function resolvePhaseRecord(
@@ -1004,6 +1038,11 @@ function resolvePhaseRecord(
     record = notYetCreatedPhase(roadmap);
   } else {
     status = foreignRejected ? 'foreign_prefix' : 'absent';
+  }
+
+  // #7976: the selected folder goes into shell text in workflows. Candidates and other phases are not checked.
+  if (status === 'directory' && selected && !opts.callerChecksFolder) {
+    refuseUnsafePhaseFolder(ctx, path.join(cwd, selected.directory));
   }
 
   const diskName = status === 'directory' && selected ? selected.phase_name : null;
@@ -1315,6 +1354,47 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, a
   }
 
   return results;
+}
+
+/**
+ * A bare bracket query prefers the active identity across the whole listing.
+ * Only custom IDs need separate pools: the same basename can have a different
+ * .phase-id in each archive. Preserve live-first, newest-archive-first order.
+ */
+function lookupListedPhaseDir(
+  ctx: ProjectContext, phasesDir: string, lookup: PhaseDirectoryLookup,
+  directoryContext: PhaseDirectoryContext, includeArchived?: boolean,
+): string | ArchivedPhaseDir | undefined {
+  const { candidates } = lookupPhaseInDir(phasesDir, null, {
+    candidates: (entries) => entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b)),
+  });
+  type Entry = string | ArchivedPhaseDir;
+  const live = new Map<string, Entry>(candidates.map((name) => [name, name]));
+  const pools = new Map([[phasesDir, live]]);
+  if (includeArchived) {
+    const custom = directoryContext.phaseNaming === 'custom' && lookup.convention !== 'bracket';
+    for (const entry of getArchivedPhaseDirs(ctx)) {
+      const root = custom ? path.dirname(entry.fullPath) : phasesDir;
+      let pool = pools.get(root);
+      if (!pool) {
+        pool = new Map();
+        pools.set(root, pool);
+      }
+      if (!pool.has(entry.name)) pool.set(entry.name, entry);
+    }
+  }
+
+  // #2528: a bare-number fallback must not hide an exact match in another pool.
+  let fallback: Entry | undefined;
+  for (const [root, pool] of pools) {
+    const context = phaseDirectoryContextForRoot(directoryContext, root);
+    const { matches, usedBareFallback } = matchPhaseDirsForLookup([...pool.keys()], lookup, undefined, context);
+    if (!matches.length) continue;
+    const entry = pool.get(matches[0]);
+    if (!usedBareFallback) return entry;
+    fallback ??= entry;
+  }
+  return fallback;
 }
 
 /**
@@ -1676,6 +1756,8 @@ export = {
   removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
   unfinishedRemovalAdvice,
   createPhaseDirectories,
+  PhaseFolderRefusal,
+  refuseUnsafePhaseFolder,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,
   customPhaseNamingUsage,
@@ -1683,6 +1765,7 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
+  lookupListedPhaseDir,
   lookupPhasesInMilestone,
   labelPhaseTargets,
   selectPhaseTarget,

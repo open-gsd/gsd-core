@@ -47,6 +47,7 @@ function routeVerifyCommand({ verify, args, raw, error, ctx }: RouteVerifyComman
 
   routeCjsCommandFamily({
     args,
+    cwd: ctx.projectRoot,
     subcommands: VERIFY_SUBCOMMANDS,
     unsupported: {},
     error,

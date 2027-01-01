@@ -1217,13 +1217,21 @@ describe('gsd-secret-read-guard: bundled short-flag clusters (#5046)', () => {
     ['grep -if.env* pat f', 'grep .env* f'],
     ['grep -if.en? pat f', 'grep .en? f'],
     ['grep -if.env~ pat f', 'grep .env~ f'],
-    ['grep -if$(echo .env) pat f', 'grep $(echo .env) f'],
   ]) {
     test(`expansion form matches its unbundled form: ${clustered}`, () => {
       assertAllowed(runHook(bash(clustered)), clustered);
       assertAllowed(runHook(bash(plain)), plain);
     });
   }
+
+  // Since #7978 the guard reads what a printer span prints, so the span is the plain name: a pattern file for `-f`
+  // (bundled or not), a pattern in the pattern slot.
+  test('a printer span in a cluster gets the verdict of the name it prints', () => {
+    for (const cmd of ['grep -if$(echo .env) pat f', 'grep -i -f $(echo .env) pat f']) {
+      assert.equal(runHook(bash(cmd)).status, 2, cmd);
+    }
+    assertAllowed(runHook(bash('grep $(echo .env) f')), 'the pattern slot');
+  });
 
   // A brace group is expanded before grep runs (#6142): `-if{.env,x}` is `-if.env -ifx`, a read of `.env` as a
   // pattern file, bundled or not; `grep {.env,x} f` is `grep .env x f`, whose `.env` is the pattern.

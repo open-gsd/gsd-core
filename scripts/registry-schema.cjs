@@ -156,7 +156,7 @@ const BASE_REQUIRED = Object.freeze([
 ]);
 const CAPABILITY_REQUIRED = Object.freeze([...BASE_REQUIRED]);
 const EOS_REQUIRED = Object.freeze([...BASE_REQUIRED, 'protocolVersion']);
-// A lane is installed with `gsd capability install`, owns a repo, a license and
+// A lane is installed with `gsd_exec capability install`, owns a repo, a license and
 // an `engines.gsd` range exactly as a Feature Capability does — so it requires
 // the same twelve top-level fields. Only `interactions` differs.
 const REVIEWER_REQUIRED = Object.freeze([...BASE_REQUIRED]);

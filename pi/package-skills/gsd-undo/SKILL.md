@@ -1,6 +1,6 @@
 ---
 name: gsd-undo
-description: "Safe git revert. Roll back phase or plan commits using the phase manifest with dependency checks."
+description: "Safely roll back phase or plan commits via git revert with manifest dependency checks."
 ---
 Invoke this Pi skill with `/skill:gsd-undo`.
 
@@ -15,12 +15,12 @@ Invoke this Pi skill with `/skill:gsd-undo`.
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-Safe git revert — roll back GSD phase or plan commits using the phase manifest, with dependency checks and a confirmation gate before execution.
+Perform a safe `git revert` to roll back GSD phase or plan commits using the phase manifest, with dependency checks and a confirmation gate before execution.
 
 Three modes:
-- **--last N**: Show recent GSD commits for interactive selection
-- **--phase NN**: Revert all commits for a phase (manifest + git log fallback)
-- **--plan NN-MM**: Revert all commits for a specific plan
+- `--last N`: Show recent GSD commits for interactive selection.
+- `--phase NN`: Revert all commits for a phase (using the manifest with a `git log` fallback).
+- `--plan NN-MM`: Revert all commits for a specific plan.
 </objective>
 
 <execution_context>
@@ -34,5 +34,5 @@ Arguments: see the `<arguments>` block above.
 </context>
 
 <process>
-Execute end-to-end.
+Execute the workflow end-to-end.
 </process>

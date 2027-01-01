@@ -24,6 +24,7 @@ import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
 import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior, isSpecialWriteTarget } from './shell-command-projection.cjs';
 import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
+import { assertWriteAllowed } from './write-target.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
@@ -1219,6 +1220,7 @@ function cmdGenerateClaudeProfile(ctx: ProjectContext, options: CmdGenerateClaud
       configClaudeMdPath = getProjectInstructionFile(effectiveRuntime);
     }
     targetPath = path.isAbsolute(configClaudeMdPath) ? configClaudeMdPath : path.join(cwd, configClaudeMdPath);
+    assertWriteAllowed('markdown', targetPath, cwd); // #7875: the project config names this file
   }
 
   let action: string;
@@ -1336,6 +1338,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   let outputPath = options.output;
   if (!outputPath) {
     outputPath = path.isAbsolute(configClaudeMdPath) ? configClaudeMdPath : path.join(cwd, configClaudeMdPath);
+    assertWriteAllowed('markdown', outputPath, cwd); // #7875: the project config names this file
   } else if (!path.isAbsolute(outputPath)) {
     outputPath = path.join(cwd, outputPath);
   }

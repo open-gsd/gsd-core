@@ -552,16 +552,6 @@ function extractProtectedBranchWarningBash(workflowFile, stepName) {
         if (refInBash) refBuffer.push(line);
       }
       block = refBlocks.find((candidate) => candidate.includes('--is-protected'));
-      // #3648: sync-runtime-launcher.cjs adds the canonical gsd_run resolver
-      // preamble to this standalone step file (runtime-launcher-parity's
-      // one-preamble-per-file rule). That preamble defines its own gsd_run(),
-      // which would shadow this harness's injected mock and reach the real
-      // gsd-tools.cjs on the machine running the test. The preamble's own
-      // correctness is covered by tests/runtime-launcher-parity.test.cjs; this
-      // harness only needs the #3552 warning logic, so strip it here.
-      if (block) {
-        block = block.split('\n').filter((l) => !l.trimStart().startsWith('_GSD_SHIM_NAME=')).join('\n');
-      }
     }
   }
   if (!block) {
@@ -1298,7 +1288,7 @@ function writeExecutorGuardScript(prefix, bash, { branch, headRef, isWorktree, q
     '    return 0',
     '  fi',
     queryExit
-      ? `  return ${queryExit}`
+      ? `  printf "Error: cannot read the base branch\\n" >&2\n  return ${queryExit}`
       : `  printf "%s\\n" "${queryResult}"`,
     '}',
     bash,
@@ -1431,12 +1421,9 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     // that IS the fail-closed contract: the guard trusts what gsd_run says
     // when gsd_run actually says something.
     //
-    // This is a DIFFERENT failure mode from "gsd_run could not be invoked at
-    // all" (nonzero exit / no output), which is covered by the two
-    // "gsd_run itself is unavailable" tests below and — per the #3819
-    // approval's item 2 ("keep the existing names as a fallback where the
-    // default cannot be resolved") — deliberately does NOT fail closed for
-    // every branch; it falls back to the pre-#3819 five-name list instead.
+    // This is a DIFFERENT failure mode from a query that fails (nonzero exit),
+    // which is covered by the tests below: since #7876 the step stops with the
+    // status of the query, whatever the branch name.
     const { scriptDir, scriptPath } = writeExecutorGuardScript('gsd-3819-guard-resolver-unverified-', bash, {
       branch: 'feature-x',
       headRef: 'feature-x',
@@ -1455,48 +1442,28 @@ describe('#3819: gsd-executor.md pre-commit protected-branch guard', () => {
     assert.doesNotMatch(result.stdout, /GUARD_PASSED/);
   });
 
-  test('#3819 gsd_run itself is unavailable (query cannot run) + branch matches the old five-name list → still HALTs via the fallback', (t) => {
-    const { scriptDir, scriptPath } = writeExecutorGuardScript('gsd-3819-guard-unavailable-listed-', bash, {
-      branch: 'develop',
-      headRef: 'develop',
-      isWorktree: false,
-      queryResult: 'false',
-      queryExit: 1,
+  // #7876: a query that fails stops the step. The pre-#7876 guess from five branch names is gone.
+  for (const branch of ['develop', 'my-feature-branch']) {
+    test(`#3819/#7876 the protected-branch query fails on '${branch}' → the step stops with the status of the query`, (t) => {
+      const { scriptDir, scriptPath } = writeExecutorGuardScript('gsd-7876-guard-query-failed-', bash, {
+        branch,
+        headRef: branch,
+        isWorktree: false,
+        queryResult: 'false',
+        queryExit: 3,
+      });
+      t.after(() => cleanup(scriptDir));
+
+      const result = requireExited(
+        runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
+        'executor pre-commit guard',
+      );
+
+      assert.strictEqual(result.exitCode, 3, result.stderr);
+      assert.match(result.stderr, /cannot read the base branch/);
+      assert.doesNotMatch(result.stdout, /GUARD_PASSED/);
     });
-    t.after(() => cleanup(scriptDir));
-
-    const result = requireExited(
-      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
-      'executor pre-commit guard',
-    );
-
-    assert.strictEqual(result.exitCode, 1, result.stderr);
-    assert.match(result.stderr, /protected\/default branch/);
-  });
-
-  test('#3819 gsd_run itself is unavailable (query cannot run) + branch does NOT match the old five-name list → falls back to allowing it', (t) => {
-    // Deliberate #3819-approved tradeoff: when gsd-tools itself cannot even be
-    // invoked, an unlisted branch is allowed through rather than blocking every
-    // branch outright — unlike the "HOSTILE: the protected-branch query itself
-    // fails" test above (gsd-tools runs fine but the resolver's own internal
-    // verification fails), which stays fail-closed.
-    const { scriptDir, scriptPath } = writeExecutorGuardScript('gsd-3819-guard-unavailable-unlisted-', bash, {
-      branch: 'my-feature-branch',
-      headRef: 'my-feature-branch',
-      isWorktree: false,
-      queryResult: 'false',
-      queryExit: 1,
-    });
-    t.after(() => cleanup(scriptDir));
-
-    const result = requireExited(
-      runHook(scriptPath, [], { interpreter: 'bash', cwd: scriptDir }),
-      'executor pre-commit guard',
-    );
-
-    assert.strictEqual(result.exitCode, 0, result.stderr);
-    assert.match(result.stdout, /GUARD_PASSED/);
-  });
+  }
 
   // allow-test-rule: source-text-is-the-product
   // Justification: this test's whole point is asserting on the prose text of the
@@ -2475,7 +2442,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, TOOLS_PATH } = require('./helpers.cjs');
 
 const EXECUTE_PHASE_PATH = path.join(
   __dirname,
@@ -2599,7 +2566,9 @@ function runHandleBranchingStep(bash, cwd, branchName) {
   // and steers the step into its dirty-tree fallback path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-2916-step-'));
   const scriptPath = path.join(scriptDir, 'handle-branching.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
+  // `gsd_run` is bound to the real CLI. Forward slashes: bash eats the backslashes of a Windows path.
+  const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\n${gsdRun}\nGSD_WS=''\nBRANCH_NAME="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Bash FAN-OUT (a sequence of git commands under one `bash` interpreter),
@@ -2777,7 +2746,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code\n');
     g(['add', '-A']);
     g(['commit', '-qm', 'base']);
-    g(['checkout', '-qb', 'pr']);
+    g(['checkout', '-qb', 'feat-pr']);
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code2\n');
     // The failure class under test: the PR branch deletes a planning file the
     // target tracks (here structural — an allowed category, so the existing
@@ -2785,12 +2754,16 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     g(['rm', '-q', '.planning/STATE.md']);
     g(['add', '-A']);
     g(['commit', '-qm', 'changes + planning deletion']);
+    // At verify a run stands on the feature branch, and the PR branch is `<feature>-pr`.
+    g(['checkout', '-qb', 'feat']);
 
     const verifyBash = extractStepBash('verify');
     const script = [
       'set -u',
       'TARGET=main',
-      'PR_BRANCH=pr',
+      'PR_BRANCH=feat-pr',
+      // detect_state gives PR_BASE: with no remote it equals TARGET.
+      'PR_BASE=main',
       // #7151: the workflow has the agent carry detect_state's root into verify.
       'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',
@@ -2824,16 +2797,19 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code\n');
     g(['add', '-A']);
     g(['commit', '-qm', 'base']);
-    g(['checkout', '-qb', 'pr']);
+    g(['checkout', '-qb', 'feat-pr']);
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code2\n');
     g(['add', '-A']);
     g(['commit', '-qm', 'code only']);
+    // The same state as in the test above: the feature branch is checked out.
+    g(['checkout', '-qb', 'feat']);
 
     const verifyBash = extractStepBash('verify');
     const script = [
       'set -u',
       'TARGET=main',
-      'PR_BRANCH=pr',
+      'PR_BRANCH=feat-pr',
+      'PR_BASE=main',
       // #7151: the workflow has the agent carry detect_state's root into verify.
       'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',

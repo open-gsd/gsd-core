@@ -25,6 +25,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+const { launcherWord } = require('./helpers/launcher-path.cjs');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 
 const SKIP = skipUnless('bash', 'node');
@@ -158,7 +159,7 @@ describe('plan-phase drift pre-checks: a check that could not look warns instead
       const lines = span('gsd-core/workflows/plan-phase.md', marker, marker);
       const r = runBash(lines, { stdout: '{"block":false,"skipped":true,"reason":"phase-not-found"}', rc: 69 }, { preamble: ['PHASE=3'], probe: 'printf "%s" "$DRIFT"' });
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.stdout, '{"skipped":true}');
+      assert.equal(r.stdout, '{"skipped":true,"reason":"unavailable"}');
       assert.match(r.stderr, new RegExp(`Warning: ${name} check could not look \\(exit 69\\)`));
     });
   }
@@ -191,45 +192,6 @@ describe('execute-phase codebase-drift gate: exit 69 keeps its payload, a verb t
       assert.equal(r.status, 0, `exit ${rc}: ${r.stderr}`);
       assert.equal(r.stdout, `${FALLBACK}|${rc}`, `exit ${rc}`);
       assert.match(r.stderr, new RegExp(`could not look \\(exit ${rc}\\)`));
-    }
-  });
-});
-
-describe('code-review structural pre-pass: the fallow base is read from a captured status, and a widening is visible (structural-pre-pass.md)', { skip: SKIP }, () => {
-  const FILE = 'gsd-core/workflows/code-review/steps/structural-pre-pass.md';
-  const lines = () => [...span(FILE, 'FALLOW_SCOPE_JSON=$(gsd_run check evaluation-scope', 'echo "NOTE: no phase base commit found'), 'fi'];
-  const probe = 'printf "ARGS=%s\\n" "${FALLOW_SCOPE_ARGS[*]}"; printf "RC=%s\\n" "$FALLOW_SCOPE_RC"';
-  const preamble = ['PADDED_PHASE=01; FALLOW_SCOPE_ARGS=()'];
-  const WITH_BASE = '{\n  "status": "resolved",\n  "rangeBase": "abc1234",\n  "commits": []\n}';
-
-  test('exit 0 with a rangeBase: fallow is scoped with --changed-since, no warning', () => {
-    const r = runBash(lines(), { stdout: WITH_BASE, rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^ARGS=--changed-since abc1234$/m);
-    assert.match(r.stdout, /^RC=0$/m);
-    assert.equal(r.stderr, '');
-  });
-
-  test('exit 0 without a rangeBase: the whole-repository audit is stated, not silent', () => {
-    const r = runBash(lines(), { stdout: '{\n  "status": "resolved",\n  "rangeBase": null\n}', rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^ARGS=$/m);
-    assert.match(r.stderr, /NOTE: no phase base commit found; fallow audits the whole repository/);
-  });
-
-  test('exit 69 (could not look): the widening to repo scope is kept AND named with the status; a base in the payload is never used', () => {
-    const r = runBash(lines(), { stdout: WITH_BASE, rc: 69 }, { preamble, probe });
-    assert.equal(r.status, 0, `the capture must survive set -e: ${r.stderr}`);
-    assert.match(r.stdout, /^ARGS=$/m, 'an unavailable resolver never scopes the audit');
-    assert.match(r.stdout, /^RC=69$/m);
-    assert.match(r.stderr, /WARNING: evaluation-scope could not resolve the phase base \(exit 69\); fallow audits the whole repository/);
-  });
-
-  test('any other non-zero status (limit+1 of the verdict range) is also named, never silent', () => {
-    for (const rc of [1, 2, 70]) {
-      const r = runBash(lines(), { stdout: '', rc }, { preamble, probe });
-      assert.equal(r.status, 0, `exit ${rc}: ${r.stderr}`);
-      assert.match(r.stderr, new RegExp(`could not resolve the phase base \\(exit ${rc}\\)`));
     }
   });
 });
@@ -375,9 +337,9 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
     ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase verify-phase-goal gate dispatch', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['ship gate dispatch (named query)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['ship gate dispatch (predicate)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['ship gate dispatch (predicate)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_exec check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
     ['plan-phase gate dispatch (named query)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['plan-phase gate dispatch (predicate)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['plan-phase gate dispatch (predicate)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_exec check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
     ['discuss-phase decision format check', 'gsd-core/references/decision-format-check.md', 'CHECK_RESULT=$(gsd_run query check.decision-format', 'CHECK_RESULT', 'CHECK_EXIT'],
   );
 
@@ -509,16 +471,19 @@ describe('decision format check: a large payload is read and the workstream is p
 
 describe('roadmap.update-plan-progress: a missing_phase_details decline or a failed query stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
   const marker = 'PROGRESS=$(gsd_run query roadmap.update-plan-progress';
-  for (const [name, file] of [
+  // #7875: the Pi copy names the launcher of the package root; the stub takes the plain name.
+  const PI_LAUNCHER = launcherWord('__GSD_PI_ENGINE_ROOT__');
+  for (const [name, file, launcher = 'gsd_run'] of [
     ['gsd-executor', 'agents/gsd-executor.md'],
-    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md'],
+    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md', PI_LAUNCHER],
     ['execute-plan', EXECUTE_PLAN],
     ['execute-phase wave tracking', EXECUTE_PHASE],
   ]) {
-    const run = (stdout, rc) => runBash(span(file, marker, marker), { stdout, rc }, {
-      preamble: ['PHASE=3; PHASE_NUMBER=3; PLAN=01; plan_id=01'],
-      probe: 'echo CONTINUED',
-    });
+    const written = marker.split('gsd_run').join(launcher);
+    const run = (stdout, rc) => {
+      const lines = span(file, written, written).map((line) => line.split(launcher).join('gsd_run'));
+      return runBash(lines, { stdout, rc }, { preamble: ['PHASE=3; PHASE_NUMBER=3; PLAN=01; plan_id=01'], probe: 'echo CONTINUED' });
+    };
 
     test(`${name}: updated true continues`, () => {
       const r = run('{"updated":true}', 0);

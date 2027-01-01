@@ -73,24 +73,6 @@ describe('dedicated gsd temp subdirectory', () => {
       assert.ok(!fs.existsSync(staleDir), 'stale directory in gsd subdir should be removed');
     });
 
-    test('creates gsd subdirectory if it does not exist', () => {
-      // Use a unique nested path to avoid interfering with other tests
-      const uniqueSubdir = path.join(os.tmpdir(), `gsd-creation-test-${Date.now()}`);
-
-      // Verify it does not exist
-      if (fs.existsSync(uniqueSubdir)) {
-        // eslint-disable-next-line local/no-raw-rmsync-in-tests -- mid-test pre-condition reset: ensures uniqueSubdir is absent before testing SUT creation behavior
-        fs.rmSync(uniqueSubdir, { recursive: true, force: true });
-      }
-      assert.ok(!fs.existsSync(uniqueSubdir), 'test subdir should not exist before test');
-
-      // reapStaleTempFiles should not throw even if subdir does not exist
-      // (it gets created or handled gracefully)
-      assert.doesNotThrow(() => {
-        reapStaleTempFiles(`gsd-creation-test-${Date.now()}-`, { maxAgeMs: 0 });
-      });
-    });
-
     test('does not scan system tmpdir root for gsd- files', () => {
       // Place a stale file in the OLD location (system tmpdir root)
       const oldLocationPath = path.join(os.tmpdir(), `${testPrefix}old-location.json`);

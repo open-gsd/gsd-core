@@ -3889,7 +3889,6 @@ describe('commit-docs-guard enable/disable (#3588 B1-B15)', () => {
 describe('commit-docs-guard real git commit wiring (#3588 D1-D3)', () => {
   const { createTempGitProject, TEST_ENV_BASE } = require('./helpers.cjs');
   const { runGit } = require('./helpers/process-seam.cjs');
-  const REPO_ROOT = path.join(__dirname, '..');
   let tmpDir;
 
   // #3901: the D suite's premise is the hook firing from .git/hooks/pre-commit
@@ -3934,11 +3933,8 @@ describe('commit-docs-guard real git commit wiring (#3588 D1-D3)', () => {
   }
 
   function commitEnv() {
-    // RUNTIME_DIR pins the hook's gsd_run resolution (the
-    // _runtime-launcher.snippet.sh preamble) to THIS checkout's own
-    // gsd-core/bin/gsd-tools.cjs rather than relying on an ambient PATH
-    // install or a config-dir fallback that would not exist in CI.
-    return { ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT };
+    // The hook names this checkout's launcher by its full path (ADR-7874 D7).
+    return { ...process.env, ...TEST_ENV_BASE };
   }
 
   function commitCount() {
@@ -4199,8 +4195,8 @@ describe('user-story validate command (bug #1145)', () => {
   });
 
   test('mvp-phase.md call shape: result has .valid boolean, .errors array, and .slots', () => {
-    // gsd_run query user-story.validate --story "$USER_STORY"
-    // mvp-phase.md uses: jq -r '.valid' and jq -r '.errors[]'
+    // gsd_run query user-story.validate --story @run:user_story --run {run}
+    // mvp-phase.md reads `valid` and `errors` from the answer.
     const out = validateStory('As a product manager, I want to export reports, so that I can share progress with stakeholders.');
     assert.ok(Object.prototype.hasOwnProperty.call(out, 'valid'), 'missing "valid" field');
     assert.ok(Object.prototype.hasOwnProperty.call(out, 'errors'), 'missing "errors" field');
@@ -4306,6 +4302,33 @@ describe('pr-subrepo', () => {
       assert.ok(Array.isArray(result.files) && result.files.length > 0);
       assert.ok(result.files.includes('feature.js'), `feature.js missing from files: ${JSON.stringify(result.files)}`);
       assert.ok(typeof result.commit_hash === 'string' && result.commit_hash.length > 0);
+    });
+
+    test('pr-subrepo pushes a branch name that starts with + as a branch, not as a force push', () => {
+      fs.writeFileSync(path.join(subDir, 'feature.js'), 'module.exports = 42;\n');
+
+      const res = runGsdTools(
+        ['query', 'pr-subrepo', 'fix(backend): add feature', '--repo', 'backend', '--branch', '+x'],
+        rootDir
+      );
+      assert.ok(res.success, `pr-subrepo failed: ${res.error}`);
+      assert.strictEqual(
+        gitOrThrow(['for-each-ref', '--format=%(refname)', 'refs/heads/+x'], { cwd: bareDir }).trim(),
+        'refs/heads/+x'
+      );
+    });
+
+    test('pr-subrepo quotes an apostrophe of the branch name in the retry command (#7976)', () => {
+      fs.writeFileSync(path.join(subDir, 'feature.js'), 'module.exports = 42;\n');
+      gitOrThrow(['remote', 'set-url', 'origin', path.join(rootDir, 'no-such.git')], { cwd: subDir });
+
+      const res = runGsdTools(
+        ['query', 'pr-subrepo', 'fix(backend): add feature', '--repo', 'backend', '--branch', "it's"],
+        rootDir
+      );
+      assert.ok(!res.success);
+      const retry = "git -C 'backend' push --set-upstream origin 'refs/heads/it'\\''s'";
+      assert.ok(res.error.includes(retry), res.error);
     });
 
     test('pr-subrepo stages files explicitly — result.files lists every changed file', () => {

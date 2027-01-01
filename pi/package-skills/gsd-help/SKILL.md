@@ -15,9 +15,9 @@ Invoke this Pi skill with `/skill:gsd-help`.
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
 <objective>
-Display GSD help at the tier the user asked for: brief (one-line refresher), default (one-page tour), full (complete reference), a single topic section, or a compact scoped lookup of one topic (`--brief <topic>`: signature + one-line summary).
+Display GSD help at the tier requested by the user: `brief` (one-line refresher), `default` (one-page overview), `full` (complete reference), or a single topic section. You can also request a compact lookup of one topic (`--brief <topic>`), which shows the signature and a one-line summary.
 
-Output ONLY the reference content of the chosen tier. Do NOT add:
+Output only the reference content for the chosen tier. Do not add:
 - Project-specific analysis
 - Git status or file context
 - Next-step suggestions
@@ -33,5 +33,5 @@ Arguments: see the `<arguments>` block above.
 </context>
 
 <process>
-Follow __GSD_PI_ENGINE_ROOT__/gsd-core/workflows/help.md, using the contents of the `<arguments>` block as its arguments.
+Follow __GSD_PI_ENGINE_ROOT__/gsd-core/workflows/help.md, passing the contents of the `<arguments>` block as its arguments.
 </process>

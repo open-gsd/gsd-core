@@ -42,6 +42,7 @@
  */
 
 import { makeDispatchEvent } from './observability/event.cjs';
+import { shouldIncludeArgs } from './observability/redaction.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import observabilityLogger = require('./observability/logger.cjs');
 const { createNoOpLogger } = observabilityLogger;
@@ -401,7 +402,7 @@ function createHub({ cjsRegistry, manifest, logger }: HubOptions = {}): { dispat
   function _notifyLogger(command: string, args: unknown, hubResult: HubResult, parentTraceId?: unknown): void {
     try {
       const eventResult = _normaliseResult(hubResult);
-      const event = makeDispatchEvent({ command, args, result: eventResult, parentTraceId });
+      const event = makeDispatchEvent({ command, args, result: eventResult, includeArgs: shouldIncludeArgs(), parentTraceId });
       _logger.onEvent(event);
     } catch (logErr) {
       // Logger must never break dispatch. Emit a degraded warn line.

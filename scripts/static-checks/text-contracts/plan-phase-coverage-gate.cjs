@@ -8,9 +8,10 @@
 // rule, the two verbs, the `tr -d '\r'` after each jq (a native Windows jq.exe ends each line with CR, and a path or
 // an ID that ends in CR matches no plan or requirement; jq 1.7's -b avoids it, but jq 1.6 has no -b), no doubled
 // backslash (Git Bash started from a native Windows process, as Node starts it, halves `\\` in a quoted argument, so
-// a jq filter written `"\\s"` reaches jq as `"\s"`, an invalid escape), the stop when a stage fails (pipefail inside
-// the substitution, so a failed list-plans, frontmatter.get or jq is never read as a plan that claims nothing), the
-// plan path printed to stderr when frontmatter.get answers with an error, and the exact-match rule of step 2.
+// a jq filter written `"\\s"` reaches jq as `"\s"`, an invalid escape), the stop when a read fails (the list is read
+// first and the loop has no pipe, so a failed list-plans, frontmatter.get or jq is never read as a plan that claims
+// nothing, #7876), the plan path printed to stderr when frontmatter.get answers with an error, and the exact-match
+// rule of step 2.
 
 const PLAN = 'gsd-core/workflows/plan-phase.md';
 // #7290: the gate lives in a step file that plan-phase.md loads at step 13.
@@ -29,10 +30,14 @@ module.exports = {
       .has('gsd_run query phase.list-plans', 'step 13 must read the live plan set from phase.list-plans (scanPhasePlans owns it)')
       .has(/gsd_run query frontmatter\.get "[^"\n]{1,80}" --field requirements/, "step 13 must read each plan's `requirements` field through frontmatter.get")
       .has('while IFS= read -r p;', 'step 13 must read each plan path verbatim (an empty IFS and -r keep its edge blanks and backslashes)')
-      .has(`jq -r '.plans[]' | tr -d '\\r' | while`, 'step 13 must strip the CR a native Windows jq.exe ends each plan path with')
-      .has(`done | tr -d '\\r' | sort -u)`, 'step 13 must strip the CR a native Windows jq.exe ends each ID with')
-      .has('PLAN_REQS=$(set -o pipefail;', 'step 13 must fail the line when any stage fails (pipefail inside the substitution)')
-      .has(/ \|\| \{ echo "[^"\n]+" >&2; exit 1; \}$/m, 'step 13 must stop when it could not read the plans, not report a gap')
+      .has(`PLAN_LIST=$(printf '%s\\n' "$PLAN_LIST" | tr -d '\\r')`, 'step 13 must strip the CR a native Windows jq.exe ends each plan path with')
+      .has(`"$CLAIMS" | tr -d '\\r' |`, 'step 13 must strip the CR a native Windows jq.exe ends each ID with')
+      .has(/^PLANS_JSON=\$\(gsd_run query phase\.list-plans [^\n]*\) \|\| \{ echo "[^"\n]+" >&2; exit 1; \}$/m, 'step 13 must stop when it could not read the plans, not report a gap')
+      .has(/^PLAN_LIST=\$\(printf [^\n]*"\$PLANS_JSON" \| jq -r '\.plans\[\]'\) \|\| \{ echo "[^"\n]+" >&2; exit 1; \}$/m, 'step 13 must stop when the plan list does not parse')
+      .has(/^ *FM=\$\(gsd_run query frontmatter\.get [^\n]*--raw\) \|\| \{ echo "[^"\n]+" >&2; exit 1; \}$/m, "step 13 must stop when a plan's field is not read")
+      .has(/^ *IDS=\$\(jq [^\n]*<<<"\$FM"\) \|\| \{ echo "[^"\n]+" >&2; exit 1; \}$/m, "step 13 must stop when a plan's answer does not parse")
+      .has('done <<<"$PLAN_LIST"', 'step 13 must loop over the list that it read first')
+      .lacks(/\| *while\b/, 'step 13 must not loop in a pipe, where exit ends the subshell only')
       .has(`(*'"error":'*) echo "$p" >&2;`, 'step 13 must name on stderr a plan whose frontmatter.get answers with an error')
       .lacks(/\bjq -[a-z]*b/, 'step 13 must not pass jq -b (jq 1.6 has no such option and exits 2)')
       .lacks('\\\\', 'step 13 must not carry a doubled backslash (Git Bash from a native Windows process halves it)')

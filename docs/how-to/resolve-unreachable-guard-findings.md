@@ -42,60 +42,41 @@ outcomes and only one of them is good news.
 | `fail_malformed_marker` | 1 | A `# gsd-scan-ignore:` whose reason names no issue or URL. Not a violation — a broken exemption. |
 | `fail_baseline_load` | 1 | The baseline file is missing, empty, not JSON, or structurally wrong. The guard **could not look**; this is not a clean run. |
 
-## Shape A — `--pick` with an `|| echo` fallback (resolved upstream, #3884)
+## Shape A — `--pick` with an `|| echo` fallback (a finding of another check, #7876)
 
-**This shape is no longer a finding.** As of #3884 (ADR-3473 §8.4), `--pick
-<field>` exits **non-zero** — not `0` — when the field is absent, so the
-guard no longer flags a line carrying both `--pick` and `|| echo`; see the
-[`--pick <field>` contract](../CLI-TOOLS.md#--pick-field-contract) for the
-full three-outcome table. The example below is kept for historical context
-(this page previously taught the workaround for the defect), and because the
-shape it shows is now the **correct, idiomatic** way to write this:
+The unreachable-guard check does not report this shape. `--pick <field>` exits non-zero when the
+field is absent (#3884), so a fallback after it can run. See the
+[`--pick <field>` contract](../CLI-TOOLS.md#--pick-field-contract) for the three outcomes.
+
+A shipped block may not use the shape. The fallback also runs when the tools are missing or
+damaged, and then the guess reads as an answer. The check
+`scripts/static-checks/text-contracts/gsd-call-failure.cjs` reports it. Stop the block instead:
 
 ```bash
-# Previously BROKEN (pre-#3884): the fallback could never fire, because an
-# absent field printed '' at exit 0. As of #3884 this now works as written —
-# `|| echo "false"` fires exactly when `active` cannot be resolved.
-AUTO_MODE=$(gsd_run query check auto-mode --pick active 2>/dev/null || echo "false")
+AUTO_MODE=$(gsd_run query check auto-mode --pick active) || exit
 ```
 
-You can confirm the new behavior directly:
+The check accepts only a closed list of forms. See the list in
+[CONTRIBUTING.md](../../CONTRIBUTING.md#every-gsd_run-and-gsd_exec-call-in-shipped-content-must-stop-its-block-when-it-fails).
+
+To see the status of an absent field, run this command:
 
 ```bash
 node gsd-core/bin/gsd-tools.cjs query phases.list --pick a_field_that_does_not_exist; echo "exit=$?"
 ```
 
-That now prints nothing on stdout, a diagnostic on stderr, and exits `1`
-(`pick_field_absent`) — not `0`.
+It prints nothing on stdout, prints a diagnostic on stderr and exits `1` (`pick_field_absent`).
 
-**The two-line workaround this page used to prescribe is no longer
-required, but remains harmless:**
+An empty text at exit `0` is an answer: the field is present and is `null` or empty. You can give
+that answer a default with `${VAR:-default}` after the call.
 
-```bash
-AUTO_MODE=$(gsd_run query check auto-mode --pick active 2>/dev/null)
-AUTO_MODE="${AUTO_MODE:-false}"
-```
-
-It still works exactly as before — `--pick` still prints `''` at exit `0`
-when the field is present but `null` or empty (that is an answer, not a
-failure; see the contract's negative space), so `${VAR:-default}` still
-resolves those cases the same way it always did. It is simply no longer the
-*only* reachable way to supply a default: the single-line `|| echo` idiom at
-the top of this section now works too.
-
-**A count that returns zero is still not the same as a count that could not
-be resolved** — this half of the contract is unchanged by #3884 and remains
-the reason a `:-0` default on an absent field would be a bug:
+A count of zero is not the same as a count that the tools could not find. Do not write `:-0` for a
+field that can be absent. Use a query that always answers:
 
 ```bash
-PRIOR_SUMMARIES=$(gsd_run query phases.list --type summaries --pick count 2>/dev/null)
+PRIOR_SUMMARIES=$(gsd_run query phases.list --type summaries --pick count) || exit
 if [ "$PRIOR_SUMMARIES" = "0" ]; then WALKING_SKELETON=true; fi
 ```
-
-`phases.list --type summaries --pick count` always returns a real integer
-(never absent), so this comparison is safe as written; a query that *can*
-return an absent field must still not paper over that with a `:-0` default —
-repoint the query to one that actually answers, the same guidance as before.
 
 ## Shape B — a glob whose command succeeds on zero matches
 

@@ -13,6 +13,7 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 // Use non-destructured namespace import so test-time mock.method(childProcess, 'spawnSync')
 // can intercept calls from this seam — destructured imports capture references
 // at load time and become un-mockable.
@@ -719,6 +720,21 @@ export function execNpm(args: string[], opts: { cwd?: string; timeout?: number }
 }
 
 /**
+ * Runs `use` with a new folder as the cwd of npm, and removes the folder. npm reads the `.npmrc` of the project
+ * that it runs in, so npm runs for a package that GSD or the user names from a folder of its own: only the
+ * configuration of the user counts. The manifest stops npm from taking a folder above as the project.
+ */
+export function inNpmFolder<T>(use: (cwd: string) => T): T {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-npm-cwd-'));
+  try {
+    platformWriteSync(path.join(cwd, 'package.json'), '{}\n');
+    return use(cwd);
+  } finally {
+    try { fs.rmSync(cwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
+}
+
+/**
  * Default PATHEXT when Windows does not supply one. Matches the value
  * `gsd-tools.cjs`'s `resolveSpawnBinary` shipped in #3275; kept identical so the
  * delegation is a behavior-preserving move rather than a redefinition.
@@ -1138,12 +1154,13 @@ export function resolveGsdToolsPath(): string {
  * hook dispatch.
  *
  * Output-flag choice (verified by direct invocation — see #2102 dispatch
- * notes for the sample invocations): always pass `--raw` (undecorated,
+ * notes for the sample invocations): pass `--raw` (undecorated,
  * programmatically-consumable stdout on success) and `--json-errors` (a
  * structured `{ok:false,reason,message}` JSON object on stderr, with a
  * non-zero exit, instead of a free-text "Error: ..." line). Both are global
- * flags accepted by every gsd-tools.cjs family/subcommand, so passing them
- * unconditionally is safe for the full command surface.
+ * flags accepted by every gsd-tools.cjs family/subcommand. A call with
+ * `--pick` gets no `--raw`: `--pick` reads the JSON output of the command,
+ * and `--raw` can replace that output with plain text (#7948).
  *
  * `family` maps 1:1 onto gsd-tools.cjs's first positional argv token;
  * `subcommand` (when present) onto the second — e.g.
@@ -1167,6 +1184,7 @@ export function dispatchGsdCommand({
   cwd,
   timeout = 30_000,
   gsdToolsPath,
+  env,
 }: {
   family?: string;
   subcommand?: string;
@@ -1174,6 +1192,8 @@ export function dispatchGsdCommand({
   cwd?: string;
   timeout?: number;
   gsdToolsPath?: string;
+  /** Environment variables that the command gets above those of this process. */
+  env?: Record<string, string>;
 } = {}): DispatchGsdCommandResult {
   if (typeof family !== 'string' || family.length === 0) {
     return {
@@ -1187,19 +1207,25 @@ export function dispatchGsdCommand({
 
   const resolvedCwd = cwd || process.cwd();
   const toolsPath = gsdToolsPath || resolveGsdToolsPath();
+  const call = [family, ...(subcommand ? [subcommand] : []), ...(Array.isArray(args) ? args : [])];
+  // #7948: main() reads no --cwd after a bare `--`, so the flags of the dispatcher go before it.
+  const dashes = call.indexOf('--');
+  const end = dashes === -1 ? call.length : dashes;
+  // `--pick` reads the JSON output of the command, and `--raw` can replace that output with plain text.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #7948: a global flag (GLOBAL_FLAGS), read before the verb is known
+  const picks = call.slice(0, end).includes('--pick');
   const argv = [
     toolsPath,
-    family,
-    ...(subcommand ? [subcommand] : []),
-    ...(Array.isArray(args) ? args : []),
+    ...call.slice(0, end),
     '--cwd', resolvedCwd,
-    '--raw',
+    ...(picks ? [] : ['--raw']),
     '--json-errors',
+    ...call.slice(end),
   ];
 
   let result: SpawnResultOutput;
   try {
-    result = execTool(process.execPath, argv, { cwd: resolvedCwd, timeout });
+    result = execTool(process.execPath, argv, { cwd: resolvedCwd, timeout, env });
   } catch (e) {
     // Defensive belt-and-suspenders: execTool is spawnSync-based and does not
     // throw today, but a degraded result here keeps this seam's no-throw
@@ -1602,6 +1628,8 @@ function atomicRenameWithRetry(tmpPath: string, filePath: string): NodeJS.ErrnoE
  * target open. Enforced by local/require-fs-op-fallback (ADR-1703 Phase 6).
  */
 export function retryRenameSync(fromPath: string, toPath: string): void {
+  writeLinkGuard?.(fromPath, { entry: true });
+  writeLinkGuard?.(toPath, { entry: true });
   const err = atomicRenameWithRetry(fromPath, toPath);
   if (err !== null) throw err;
 }
@@ -2084,7 +2112,47 @@ function makeParentGuard(
  * included, never writing through it, and is otherwise unaffected. A crash between the temp
  * create and the rename leaves `<file>.tmp.<pid>.<hex>` behind; such files are not reaped.
  */
+/** How a write reaches its path: what the check of `gsd_run` looks at (#7875). */
+export interface WritePlace {
+  /** A rename or a removal changes the entry itself, so only the folder that holds it is checked. */
+  readonly entry?: boolean;
+  /** The configuration folder that the path must stay below, each link followed. */
+  readonly below?: string;
+}
+
+type WriteLinkCheck = (filePath: string, place?: WritePlace) => void;
+
+let writeLinkGuard: WriteLinkCheck | null = null;
+
+/** Sets the check that `gsd_run` makes on each path `platformWriteSync` writes (#7875); null ends it. */
+export function setWriteLinkGuard(check: WriteLinkCheck | null): void {
+  writeLinkGuard = check;
+}
+
+/** Runs the check of `gsd_run` alone, so that a sync of several folders refuses before its first write. */
+export function platformAssertWritable(filePath: string, below: string): void {
+  writeLinkGuard?.(filePath, { below });
+}
+
+/** `fs.rmSync` under the same guard. */
+export function platformRemoveSync(filePath: string, options: fs.RmOptions, below?: string): void {
+  writeLinkGuard?.(filePath, { entry: true, below });
+  fs.rmSync(filePath, options);
+}
+
+/** A recursive `fs.cpSync`; each path that it writes is checked first. */
+export function platformCopyTreeSync(source: string, destination: string, below?: string): void {
+  if (writeLinkGuard !== null) {
+    writeLinkGuard(destination, { below });
+    for (const name of fs.readdirSync(source, { recursive: true }) as string[]) {
+      writeLinkGuard(path.join(destination, name), { below });
+    }
+  }
+  fs.cpSync(source, destination, { recursive: true });
+}
+
 export function platformWriteSync(filePath: string, content: string, opts: PlatformWriteOptions = {}): void {
+  writeLinkGuard?.(filePath);
   // #5759: a Windows device target (a bare NUL/CON/... name, or a \\.\ / \\?\ device form) has no
   // real parent directory, so it is routed BEFORE the physical path walk below (which would refuse
   // `\\.\nul` with ENXIO). Only under allowSpecialTarget; without it the walk refuses as before.
@@ -2476,6 +2544,7 @@ export function platformRestoreFileSync(
   bytes: Buffer | null,
   opts: { unlinkOnlyIf?: FileIdentity; mode?: number } = {},
 ): void {
+  writeLinkGuard?.(filePath, { entry: bytes === null });
   if (bytes === null) {
     const expected = opts.unlinkOnlyIf;
     if (expected !== undefined) {
@@ -2554,6 +2623,29 @@ export function platformReadSync(filePath: string, opts: { encoding?: BufferEnco
   }
 }
 
-export function platformEnsureDir(dirPath: string): void {
-  fs.mkdirSync(dirPath, { recursive: true });
+/** The one `mkdir -p` of a `gsd_run` verb: no folder is made through a link that leads out (#7875). */
+export function platformEnsureDir(dirPath: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(dirPath, { below });
+  fs.mkdirSync(dirPath, { recursive: true, mode });
+}
+
+/**
+ * `fs.writeFileSync` in place, for a writer that must not replace the file: it keeps the mode and a
+ * link that stays inside the project. Under `gsd_run` a link that leads out is refused (#7875).
+ */
+export function platformWriteInPlaceSync(filePath: string, data: string | Buffer, options?: fs.WriteFileOptions): void {
+  writeLinkGuard?.(filePath);
+  fs.writeFileSync(filePath, data, options);
+}
+
+/** `fs.copyFileSync` under the same guard. */
+export function platformCopyFileSync(source: string, destination: string, mode?: number, below?: string): void {
+  writeLinkGuard?.(destination, { below });
+  fs.copyFileSync(source, destination, mode);
+}
+
+/** `fs.appendFileSync` that follows no link out of the project under `gsd_run` (#7875). */
+export function platformAppendSync(filePath: string, content: string): void {
+  writeLinkGuard?.(filePath);
+  fs.appendFileSync(filePath, content, 'utf8');
 }

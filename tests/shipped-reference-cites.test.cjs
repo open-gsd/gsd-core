@@ -29,12 +29,11 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-// createTempDir/cleanup rather than raw mkdtempSync/rmSync: cleanup() carries the Windows-EBUSY
-// retry budget and refuses any path outside a recognised temp root (local/no-raw-rmsync-in-tests).
+
 const { createTempDir, cleanup } = require('./helpers.cjs');
-// The repo's ONE containment decision (ADR-4650, src/security.cts). Realpath-resolved, so an
-// intermediate component referring outside the root is refused — which a file-type check cannot see.
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { tryWithinRoot } = require('../gsd-core/bin/lib/security.cjs');
+const { isDeclared } = require('../scripts/lib/shipped-command-scan.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -163,8 +162,8 @@ describe('#3576 gate: shipped reference citations resolve', () => {
 //
 // THE SCAN CAPTURES THE WHOLE TOKEN AND THE GRAMMAR IS ANCHORED AT BOTH ENDS. The first form of these
 // patterns ended at `\.md` with no following boundary, so on a longer token they matched as far as the
-// grammar could reach and discarded the rest: `…/references/tdd.md/xx/yy` captured `tdd.md`, and the
-// existence check below then validated a file the pointer does not name.
+// grammar could reach and discarded the rest: `…/references/tdd.md/xx/yy` captured `tdd.md`, a file
+// the pointer does not name.
 //
 // The fix is deliberately NOT a boundary lookahead, and that choice is the point. A lookahead has to
 // ENUMERATE the separators it denies, so it is only ever as complete as its own list: `\`, `%2f`,
@@ -175,39 +174,8 @@ describe('#3576 gate: shipped reference citations resolve', () => {
 // the token and fails the anchor. A token that does not satisfy the grammar is REPORTED as malformed,
 // never silently truncated to the prefix that does.
 //
-// WHAT ANCHORING ALONE DOES *NOT* CLOSE — two holes, both found by driving this file rather than
-// reading it, and both closed here by a SEPARATE mechanism. Do not re-collapse them into the grammar:
-//
-//   1. **The trailing-prose strip is a hole in the anchor, by construction.** Punctuation has to be
-//      stripped before validation or a pointer ending a sentence stops resolving — and `tdd.md?`
-//      strips to `tdd.md`, which exists, so the gate would check a file the text does not name. That is
-//      the original defect narrowed to the stripped class, not closed. It is also not decidable by
-//      argument: on POSIX `tdd.md?` is a legal filename, so both readings are real. It IS decidable by
-//      LOOKUP, which is what `pointerReadingIsUnambiguous` does — the ambiguity only bites when BOTH
-//      readings resolve, and that is a question with an answer. The strip is MINIMAL (shortest run that
-//      yields a valid name) so the discarded suffix is the smallest claim being made.
-//   2. **Containment is not a property of the name.** The grammar refuses `.` and `..` segments, which
-//      covers the TEXTUAL half and nothing more: an intermediate path component that refers outside the
-//      tree is resolved transparently, so `linked/evil.md` is a textually-clean name addressing
-//      something outside `references/`. Real paths are what settle it — see `resolvesToReferenceFile`.
-//      An earlier revision of this comment claimed containment held "structurally" from the grammar.
-//      It does not, and a fixture proves it.
-//
-// One consequence that IS the anchor's own: the existence assertion means what it says again. Its
-// wording was weakened in an earlier round to "the name CAPTURED", because the capture need not be the
-// token's target. What is validated now is the whole token less any trailing PROSE punctuation, and
-// hole 1 above is exactly the price of that qualifier — which is why the qualifier is written down
-// rather than rounded off to "the whole token".
-//
 // `check-contract-drift.cjs`'s reference-follower READS the path it matches, so it carries the same
-// anchoring AND the same containment check. Both consumers changed together; neither is safe alone.
-//
-// (This file IS enrolled in the real-OS conformance tier, deliberately — the containment fixture below
-// creates a directory link, which is platform-sensitive, and the tier is how such a test reaches a real
-// OS. gen-platform-conformance-tier.cjs keys that on a pattern matched over whole file CONTENT. An
-// earlier revision avoided the keyword to stay out of the matrix; that was right while the fixture was
-// link-free and is wrong now. If the fixture ever goes away, re-run the generator rather than assuming
-// either state: `--check` and `--target macos --check` are the arbiters.)
+// anchoring, and a containment check of its own. Whether a pointer's file exists is rule R5's.
 const BARE_POINTER_RE = /@gsd-core\/references\/(\S+)/g;
 // BOTH installed-path spellings. `@$HOME/.claude/` is not a typo for `@~/.claude/` — the installer
 // rewrites it explicitly (`applyAgentPathRewritesInner`, src/runtime-artifact-conversion.cts, the
@@ -254,9 +222,7 @@ const TRAILING_PROSE_ONLY_RE = /^[.,;:!?)\]}>"'`*]+$/;
  */
 function referenceNameOf(token) {
   // MINIMAL strip, not greedy: take the SHORTEST trailing run whose removal yields a valid name, so
-  // the reading that keeps the most of what the author wrote wins. Greedy stripping is not wrong here
-  // (the name must end `.md` either way) but minimal makes the discarded suffix the smallest possible
-  // claim, and the ambiguity check below is keyed on that suffix.
+  // the reading that keeps the most of what the author wrote wins.
   for (let cut = 0; cut <= token.length; cut++) {
     const candidate = token.slice(0, token.length - cut);
     if (cut > 0 && !TRAILING_PROSE_ONLY_RE.test(token.slice(token.length - cut))) break;
@@ -272,104 +238,26 @@ function referenceNameOf(token) {
  */
 function scanPointers(text, re) {
   const names = [];
-  const found = [];
   const malformed = [];
   re.lastIndex = 0;
   let m;
   while ((m = re.exec(text)) !== null) {
     const name = referenceNameOf(m[1]);
     if (name === null) malformed.push(m[0]);
-    else {
-      names.push(name);
-      found.push({ name, raw: m[1] });   // raw carries the stripped suffix, if any
-    }
+    else names.push(name);
   }
-  return { names, found, malformed };
-}
-
-/** Bare `@gsd-core/references/<name>` includes — the form no installer rewrite reaches. */
-function findBareIncludes(text) {
-  return scanPointers(text, BARE_POINTER_RE).names.map((n) => `@gsd-core/references/${n}`);
+  return { names, malformed };
 }
 
 /**
- * Installed-path `@~/.claude/gsd-core/references/<name>` includes — the reference name each pointer
- * NAMES. Per the anchoring above this is the whole token, not a prefix of it, so a caller resolving
- * this value resolves what the text actually says.
+ * The reference name each installed-path or project-relative pointer NAMES: the whole token, not a
+ * prefix of it. Used by the unit tests of the grammar below.
  */
 function findInstalledIncludes(text) {
   return [
     ...scanPointers(text, INSTALLED_POINTER_RE).names,
     ...scanPointers(text, PROJECT_REL_POINTER_RE).names,
   ];
-}
-
-/** Same set, with each pointer's RAW token — what the ambiguity check below needs. */
-function findInstalledPointers(text) {
-  return [
-    ...scanPointers(text, INSTALLED_POINTER_RE).found,
-    ...scanPointers(text, PROJECT_REL_POINTER_RE).found,
-  ];
-}
-
-/**
- * Does `name` resolve to a regular file whose REAL path is inside `<root>/gsd-core/references/`?
- *
- * Two checks, because each catches what the other cannot, and the first form of this shipped with only
- * the second:
- *
- *  - **Containment by real path.** `lstatSync` does not follow the FINAL component, so it refuses an
- *    entry under `references/` that refers somewhere else. It says nothing about INTERMEDIATE ones: a
- *    directory component that refers outside the tree is resolved transparently on the way to the final
- *    entry, so `linked/evil.md` passes an `isFile()` check while its real path is outside `references/`.
- *    Driven against a fixture and confirmed. Containment is decided by `tryWithinRoot`, this repo's one
- *    containment predicate (ADR-4650) — realpath-resolved, so intermediate components are resolved
- *    before the decision. The name grammar's refusal of `.`/`..` segments only ever covered the TEXTUAL
- *    half of that, and a hand-rolled prefix compare here is refused by lint for the same reason.
- *  - **Regular file.** `existsSync` establishes only that something is at the path — a DIRECTORY named
- *    `<x>.md` satisfies it. `lstatSync` is deliberate: checking the entry itself rather than its target
- *    is what keeps a final component that refers elsewhere from passing on its target's file-ness.
- *
- * The two compose: `lstat` rules on the last component, `realpath` on the whole path. Neither is
- * redundant.
- */
-function resolvesToReferenceFile(name, root = REPO_ROOT) {
-  const contained = tryWithinRoot(name, path.join(root, 'gsd-core', 'references'));
-  if (contained === null) return false;   // escapes the directory — realpath-resolved, so intermediates count
-  try {
-    // Stat the ContainedPath the predicate returned, never a re-joined path (ADR-4650): the path that
-    // was validated has to be the path that is probed, or the two can disagree.
-    return fs.lstatSync(contained).isFile();
-  } catch {
-    return false;   // ENOENT, a broken reference, a loop: all the same finding
-  }
-}
-
-/**
- * Is this pointer's reading UNAMBIGUOUS?
- *
- * Only relevant when trailing prose punctuation was stripped. `tdd.md?` strips to `tdd.md`, which
- * exists — so the gate would check a file the text does not name, which is the ROUND-2 DEFECT in
- * miniature, narrowed to the stripped class rather than closed. It is not closable by argument: on
- * POSIX `tdd.md?` is a legal filename, so "pointer followed by a question mark" and "file named
- * `tdd.md?`" are both real readings of the same bytes.
- *
- * It IS decidable, though, and the decision needs no judgement: the ambiguity only matters when BOTH
- * readings resolve. If the unstripped token also names something ON DISK at that path, the strip picked
- * one of two live referents and the pointer is reported. (On disk, not "contained" — the probe is a
- * plain existence check and does not establish containment; a raw token whose referent escapes the
- * directory is still a second reading of the same bytes, and reporting it is the fail-closed answer.)
- * If it does not — the overwhelming case, and every one of the 154 live pointers — the stripped reading
- * is the only one with a referent, so preferring it is not a redirect.
- */
-function pointerReadingIsUnambiguous({ name, raw }, root = REPO_ROOT) {
-  if (raw === name) return true;                       // nothing was stripped
-  // Deliberately `existsSync` on the raw token rather than the contained predicate: the question is
-  // whether the unstripped reading has ANY referent, and one that escapes the directory is still a
-  // second reading of the same bytes. Escaping raw tokens therefore report rather than pass — fail
-  // closed, which is the right direction, and the message below says "on disk" rather than claiming
-  // containment the probe does not establish.
-  return !fs.existsSync(path.join(root, 'gsd-core', 'references', raw));
 }
 
 /** Tokens carrying a reference-pointer prefix that do not denote a reference name, either spelling. */
@@ -385,56 +273,46 @@ function walkAgentMarkdown() {
   return walkShippedMarkdown().filter(({ rel }) => rel.startsWith('agents/'));
 }
 
-describe('#4841 gate: agent @-includes use the installed-path form', () => {
-  test('#4841 gate: no bare @gsd-core/references/ includes in agents/', () => {
-    const offenders = [];
-    for (const { rel, abs } of walkAgentMarkdown()) {
-      // allow-test-rule: source-text-is-the-product (#3576) — shipped text is the runtime contract
-      const text = fs.readFileSync(abs, 'utf-8');
-      for (const inc of findBareIncludes(text)) {
-        offenders.push(
-          `${rel}: ${inc} — no installer rewrite reaches this spelling on any profile; `
-            + `use @~/.claude/${inc.slice(1)}`,
-        );
-      }
-    }
-    assert.deepEqual(
-      offenders,
-      [],
-      'Bare `@gsd-core/references/<name>.md` includes address a path no consuming project has (#4841). '
-        + 'Rewrite to the installed-path `@~/.claude/gsd-core/references/<name>.md` form:\n'
-        + offenders.join('\n'),
-    );
-  });
+/** Whether `name` is a regular file whose real path is inside `<root>/gsd-core/references/`. */
+function resolvesToReferenceFile(name, root) {
+  const contained = tryWithinRoot(name, path.join(root, 'gsd-core', 'references'));
+  if (contained === null) return false;
+  try {
+    return fs.lstatSync(contained).isFile();
+  } catch {
+    return false;
+  }
+}
 
-  test('#4841 gate: every installed-path @-include in agents/ names a reference that exists', () => {
-    const missing = [];
-    for (const { rel, abs } of walkAgentMarkdown()) {
-      // allow-test-rule: source-text-is-the-product (#3576) — shipped text is the runtime contract
-      const text = fs.readFileSync(abs, 'utf-8');
-      for (const pointer of findInstalledPointers(text)) {
-        if (!pointerReadingIsUnambiguous(pointer)) {
-          missing.push(
-            `${rel}: @~/.claude/gsd-core/references/${pointer.raw} — AMBIGUOUS: both this token and `
-              + `\`${pointer.name}\` name something on disk; the trailing punctuation cannot be `
-              + 'read as prose here',
-          );
-        } else if (!resolvesToReferenceFile(pointer.name)) {
-          missing.push(
-            `${rel}: @~/.claude/gsd-core/references/${pointer.name} — target is not a regular file `
-              + 'contained under gsd-core/references/',
-          );
+/**
+ * What rule R5 does not see in an agent's pointers: a file reached through a directory link that
+ * leaves references/, a second file named with the trailing punctuation too, and a pointer in
+ * backticks on a "For example" line. A line the shipped-text check is told to ignore is not read.
+ */
+function findUnseenByR5(text, root = REPO_ROOT) {
+  const findings = [];
+  for (const line of splitLines(text).filter((l) => !isDeclared(l))) {
+    findings.push(...scanPointers(line, BARE_POINTER_RE).names.map((n) => `bare ${n}`));
+    for (const re of [INSTALLED_POINTER_RE, PROJECT_REL_POINTER_RE]) {
+      for (const [, raw] of line.matchAll(re)) {
+        const name = referenceNameOf(raw);
+        if (name === null) continue; // reported as malformed
+        // With both readings on disk, the punctuation cannot be read as the sentence's.
+        if (raw !== name && fs.existsSync(path.join(root, 'gsd-core', 'references', raw))) {
+          findings.push(`ambiguous ${raw}`);
+        } else if (!resolvesToReferenceFile(name, root)) {
+          findings.push(`no file ${name}`);
         }
       }
     }
-    assert.deepEqual(missing, [], 'Installed-path includes must name files that exist:\n' + missing.join('\n'));
-  });
+  }
+  return findings;
+}
 
-  // The gate that makes the assertion above mean what it says. Without it, a token the name grammar
-  // cannot parse WHOLE would have to be either silently dropped or silently truncated to a prefix —
-  // and the truncated prefix is a real file, so the existence check passes over a pointer that names
-  // nothing. Reporting is the third option and the only honest one: the pointer is in the shipped
-  // text, it does not denote a reference, and a human should look at it.
+describe('#4841 gate: agent @-includes use the installed-path form', () => {
+  // Rule R5 of lint-shipped-contract (`npm run lint:installs`) reports a pointer whose file the
+  // install does not hold. It does not report one with a `.` or `..` segment that leads to an
+  // installed file, so this gate stays.
   test('#4841 gate: every reference pointer in agents/ denotes a whole reference name', () => {
     const malformed = [];
     for (const { rel, abs } of walkAgentMarkdown()) {
@@ -460,51 +338,52 @@ describe('#4841 gate: agent @-includes use the installed-path form', () => {
     }
   });
 
-  test('#4841 gate unit: the matcher flags the bare form only', () => {
-    assert.deepEqual(
-      findBareIncludes('recipes: @gsd-core/references/verifier-wiring-patterns.md'),
-      ['@gsd-core/references/verifier-wiring-patterns.md'],
-      'the bare include is flagged',
-    );
-    assert.deepEqual(
-      findBareIncludes('recipes: @~/.claude/gsd-core/references/verifier-wiring-patterns.md'),
-      [],
-      'the installed-path include is not flagged (the slash before gsd-core is not an @)',
-    );
-    assert.deepEqual(findBareIncludes('see `gsd-core/references/tdd.md`'), [], 'a backticked cite is not an @-include');
-    assert.deepEqual(
-      findBareIncludes('@gsd-core/references/a.md then @gsd-core/references/b.md.'),
-      ['@gsd-core/references/a.md', '@gsd-core/references/b.md'],
-      'every occurrence on a line is reported, and a trailing period is not part of the name',
-    );
-    assert.deepEqual(findInstalledIncludes('x @~/.claude/gsd-core/references/tdd.md y'), ['tdd.md']);
-    assert.deepEqual(
-      findBareIncludes('@gsd-core/references/few-shot-examples/verifier.md'),
-      ['@gsd-core/references/few-shot-examples/verifier.md'],
-      'a nested bare include is flagged too (the corpus carries nested installed-path includes)',
-    );
-    assert.deepEqual(
-      findInstalledIncludes('@~/.claude/gsd-core/references/few-shot-examples/verifier.md'),
-      ['few-shot-examples/verifier.md'],
-      'a nested installed-path include is existence-checked by its nested name',
-    );
-    assert.deepEqual(findBareIncludes('@gsd-core/references/./x.md'), [], 'a dot segment is not a reference name');
+  test('#4841 gate: no agents/ pointer is wrong in a way rule R5 does not see', () => {
+    const wrong = [];
+    for (const { rel, abs } of walkAgentMarkdown()) {
+      // allow-test-rule: source-text-is-the-product (#3576) — shipped text is the runtime contract
+      const text = fs.readFileSync(abs, 'utf-8');
+      wrong.push(...findUnseenByR5(text).map((finding) => `${rel}: ${finding}`));
+    }
+    assert.deepEqual(wrong, [], wrong.join('\n'));
   });
 
-  // The third installed-path spelling. The installer rewrites `$HOME/.claude/` exactly as it rewrites
-  // `~/.claude/`, so a pointer written this way resolves — and until this round it reached neither the
-  // refusal half nor the existence half of this gate. Zero occurrences in agents/ today; the point is
-  // that the enumeration now covers the domain rather than the corpus that happens to exist.
+  // One row for each thing R5 does not see, each with a control.
+  test('#4841 gate unit: a directory link, a second reading and an example line are reported', (t) => {
+    const root = createTempDir('gsd-4841-unseen-');
+    t.after(() => cleanup(root));
+    const refs = path.join(root, 'gsd-core', 'references');
+    fs.mkdirSync(refs, { recursive: true });
+    fs.mkdirSync(path.join(root, 'outside'));
+    fs.writeFileSync(path.join(root, 'outside', 'evil.md'), '# evil\n');
+    fs.writeFileSync(path.join(refs, 'tdd.md'), '# tdd\n');
+    const pointer = (name) => `@~/.claude/gsd-core/references/${name}`;
+    assert.deepEqual(findUnseenByR5(pointer('tdd.md'), root), []);
+
+    fs.symlinkSync(path.join(root, 'outside'), path.join(refs, 'linked'), 'junction');
+    assert.deepEqual(findUnseenByR5(pointer('linked/evil.md'), root), ['no file linked/evil.md']);
+
+    assert.deepEqual(findUnseenByR5(pointer('tdd.md)'), root), []);
+    fs.writeFileSync(path.join(refs, 'tdd.md)'), '# the other reading\n');
+    assert.deepEqual(findUnseenByR5(pointer('tdd.md)'), root), ['ambiguous tdd.md)']);
+
+    const example = (path_) => `For example, \`${path_}\`.`;
+    assert.deepEqual(findUnseenByR5(example(pointer('tdd.md')), root), []);
+    assert.deepEqual(findUnseenByR5(example(pointer('gone.md')), root), ['no file gone.md']);
+    assert.deepEqual(findUnseenByR5(example('@gsd-core/references/tdd.md'), root), ['bare tdd.md']);
+  });
+
+  // The installer rewrites `$HOME/.claude/` exactly as it rewrites `~/.claude/`.
   test('#4841 gate unit: the $HOME installed-path spelling is followed like the tilde form', () => {
     assert.deepEqual(
       findInstalledIncludes('recipes: @$HOME/.claude/gsd-core/references/tdd.md'),
       ['tdd.md'],
-      'the $HOME spelling names a reference and is existence-checked',
+      'the $HOME spelling names a reference',
     );
     assert.deepEqual(
-      findBareIncludes('recipes: @$HOME/.claude/gsd-core/references/tdd.md'),
-      [],
-      'it is an installed-path form, not the bare form — it must not be refused',
+      findInstalledIncludes('@~/.claude/gsd-core/references/few-shot-examples/verifier.md'),
+      ['few-shot-examples/verifier.md'],
+      'a nested name is captured whole',
     );
     assert.deepEqual(
       findInstalledIncludes('@$HOME/.claude/gsd-core/references/few-shot-examples/verifier.md'),
@@ -551,105 +430,10 @@ describe('#4841 gate: agent @-includes use the installed-path form', () => {
       assert.deepEqual(findMalformedPointers(token), [token], `must be reported as malformed: ${why}`);
     }
     // The bare spelling is anchored by the same grammar, so it refuses the same shapes.
-    assert.deepEqual(findBareIncludes('@gsd-core/references/tdd.md/xx/yy'), []);
     assert.deepEqual(
       findMalformedPointers('@gsd-core/references/tdd.md/xx/yy'),
       ['@gsd-core/references/tdd.md/xx/yy'],
     );
-  });
-
-  // The reversion control for the regular-file check. Without a fixture that check reverts SILENTLY —
-  // nothing in the real tree distinguishes `existsSync` from `lstatSync().isFile()`, which is exactly
-  // why the weaker form survived authoring. A directory named `<x>.md` is the cheapest case that does.
-  test('#4841 gate unit: a pointer target must be a regular file, not merely present', () => {
-    const root = createTempDir('gsd-4841-refs-');
-    try {
-      const refs = path.join(root, 'gsd-core', 'references');
-      fs.mkdirSync(refs, { recursive: true });
-      fs.writeFileSync(path.join(refs, 'real.md'), '# real\n');
-      fs.mkdirSync(path.join(refs, 'directory.md'));          // present, and not a file
-      fs.mkdirSync(path.join(refs, 'nested'), { recursive: true });
-      fs.writeFileSync(path.join(refs, 'nested', 'deep.md'), '# deep\n');
-
-      assert.equal(resolvesToReferenceFile('real.md', root), true, 'a regular file resolves');
-      assert.equal(resolvesToReferenceFile('nested/deep.md', root), true, 'a nested regular file resolves');
-      assert.equal(resolvesToReferenceFile('absent.md', root), false, 'an absent target does not resolve');
-      assert.equal(
-        resolvesToReferenceFile('directory.md', root),
-        false,
-        'a DIRECTORY named <x>.md satisfies existsSync and must not satisfy this check — the whole point',
-      );
-    } finally {
-      cleanup(root);
-    }
-  });
-
-  // The three refutations the pre-push round review returned, each now a control. Every one was
-  // DRIVEN against this tree before it was believed; none is a hypothetical.
-  test('#4841 gate unit: an INTERMEDIATE directory reference cannot escape gsd-core/references/', () => {
-    const root = createTempDir('gsd-4841-contain-');
-    try {
-      const refs = path.join(root, 'gsd-core', 'references');
-      fs.mkdirSync(refs, { recursive: true });
-      fs.mkdirSync(path.join(root, 'outside'));
-      fs.writeFileSync(path.join(root, 'outside', 'evil.md'), '# evil\n');
-      fs.writeFileSync(path.join(refs, 'real.md'), '# real\n');
-      let linked = true;
-      try {
-        fs.symlinkSync(path.join(root, 'outside'), path.join(refs, 'linked'), 'dir');
-      } catch {
-        linked = false;   // a platform that refuses the fixture cannot exercise the property
-      }
-      assert.equal(resolvesToReferenceFile('real.md', root), true, 'a contained regular file still resolves');
-      if (linked) {
-        // The entry IS a regular file and lstat() on it says so — the whole point is that file-ness
-        // was never the question. Its REAL path is outside, and that is what must refuse it.
-        assert.equal(
-          fs.lstatSync(path.join(refs, 'linked', 'evil.md')).isFile(),
-          true,
-          'precondition: the fixture is exactly the case a file-type check passes',
-        );
-        assert.equal(
-          resolvesToReferenceFile('linked/evil.md', root),
-          false,
-          'an intermediate component resolving outside references/ must be refused',
-        );
-      }
-    } finally {
-      cleanup(root);
-    }
-  });
-
-  test('#4841 gate unit: a stripped suffix is refused when BOTH readings resolve', () => {
-    const root = createTempDir('gsd-4841-ambig-');
-    try {
-      const refs = path.join(root, 'gsd-core', 'references');
-      fs.mkdirSync(refs, { recursive: true });
-      fs.writeFileSync(path.join(refs, 'tdd.md'), '# tdd\n');
-      const plain = { name: 'tdd.md', raw: 'tdd.md' };
-      const stripped = { name: 'tdd.md', raw: 'tdd.md?' };
-      assert.equal(pointerReadingIsUnambiguous(plain, root), true, 'nothing stripped is never ambiguous');
-      assert.equal(
-        pointerReadingIsUnambiguous(stripped, root),
-        true,
-        'only the stripped reading resolves, so preferring it is not a redirect',
-      );
-      let named = true;
-      try {
-        fs.writeFileSync(path.join(refs, 'tdd.md?'), '# literally named with the punctuation\n');
-      } catch {
-        named = false;   // a filesystem that refuses the name cannot exercise the property
-      }
-      if (named) {
-        assert.equal(
-          pointerReadingIsUnambiguous(stripped, root),
-          false,
-          'both readings resolve — the strip would pick one of two live referents, so report it',
-        );
-      }
-    } finally {
-      cleanup(root);
-    }
   });
 
   test('#4841 gate unit: the project-relative install spelling is followed too', () => {
@@ -669,12 +453,7 @@ describe('#4841 gate: agent @-includes use the installed-path form', () => {
     assert.deepEqual(
       findInstalledIncludes('see @gsd-core/references/tdd.md'),
       [],
-      'the BARE form is not a project-relative pointer — it must stay refused, not existence-checked',
-    );
-    assert.deepEqual(
-      findBareIncludes('see @.claude/gsd-core/references/tdd.md'),
-      [],
-      'and the project-relative form is not the bare form',
+      'the BARE form is not a project-relative pointer',
     );
     assert.deepEqual(
       findInstalledIncludes('see @config/nested/gsd-core/references/tdd.md'),

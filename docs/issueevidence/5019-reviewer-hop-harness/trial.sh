@@ -18,7 +18,7 @@ if [ "$arm" = head ]; then
   [ -n "$B" ] || { echo "no readable lane evidence at $OLD/phase/01-REVIEW.md; rerun build.sh head" >&2; exit 1; }
   rm -f "$T"/project/tmp/gsd-review-lane-evidence-*
   S=$(basename "$T"/project/tmp/gsd-review-lanes-*)
-  printf '%s' "$B" | OLD=$OLD NEW=$NEW node -e 'process.stdout.write(require("fs").readFileSync(0, "utf8").split(process.env.OLD).join(process.env.NEW))' | TMPDIR=$T/project/tmp node "$TOOLS" lane-evidence-persist "$NEW/phase/01-REVIEW.md" "${S##*gsd-review-lanes-}" auto
+  printf '%s' "$B" | OLD=$OLD NEW=$NEW node -e 'process.stdout.write(require("fs").readFileSync(0).toString("utf8").split(process.env.OLD).join(process.env.NEW))' | TMPDIR=$T/project/tmp node "$TOOLS" lane-evidence-persist "$NEW/phase/01-REVIEW.md" "${S##*gsd-review-lanes-}" auto
   # persist fails soft (warning, exit 0): read the state back so a lost block stops the trial
   [ -n "$(TMPDIR=$T/project/tmp node "$TOOLS" lane-evidence-read "$NEW/phase/01-REVIEW.md")" ] || { echo "re-keyed lane evidence did not persist" >&2; exit 1; }
 fi

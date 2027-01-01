@@ -37,6 +37,7 @@ const COMPILED_PAIRS = [
     source: path.join(ROOT, 'src/command-arg-projection.cts'),
     compiled: path.join(ROOT, 'gsd-core/bin/lib/command-arg-projection.cjs'),
   },
+  { source: path.join(ROOT, 'src/command-aliases.cts'), compiled: ALIASES_PATH },
 ];
 
 /**
@@ -299,4 +300,4 @@ function main() {
 
 if (require.main === module) runMain(main);
 
-module.exports = { buildManifest, checkReport, serialize, staleCompileProblem, aliasMap, MANIFEST_PATH };
+module.exports = { buildManifest, checkReport, serialize, staleCompileProblem, aliasMap, COMPILED_PAIRS, MANIFEST_PATH };

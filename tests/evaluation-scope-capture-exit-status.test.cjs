@@ -5,11 +5,11 @@ process.env.GSD_WS = '';
 
 /**
  * #5170 (Phase 8 of epic #5056): `check evaluation-scope` exits UNAVAILABLE (69) with its JSON on
- * stdout when the scope is `unresolvable`. The two workflow captures that keep that JSON (the
+ * stdout when the scope is `unresolvable`. The workflow capture that keeps that JSON (the
  * reason it carries is what the review prints) must survive it under `set -e`, keep the JSON for
- * exit 69, and drop whatever stdout a command that did not run left behind (any other non-zero).
+ * exit 69, and stop with the status of the call for any other non-zero status (#7876).
  *
- * Each documented capture is extracted from the workflow and run under bash with `set -e` and a
+ * The documented capture is extracted from the workflow and run under bash with `set -e` and a
  * stub `gsd_run` returning each status.
  */
 
@@ -26,18 +26,11 @@ const SKIP = skipUnless('bash', 'node');
 const span = (file, from, through) => docSpan(`gsd-core/workflows/${file}`, from, through);
 
 const run = (lines, probe, { stdout, rc }) => runBash(lines, { stdout, rc }, {
-  preamble: ['PADDED_PHASE=03; quick_id=q1; LAST_REVIEW_COMMIT='],
+  preamble: ['PADDED_PHASE=03; quick_id=q1'],
   probe,
 });
 
 const CAPTURES = [
-  {
-    name: 'code-review scope capture',
-    // The capture itself runs under `set -e`; the field readers below it never did (their parse failure is a status 1).
-    lines: () => span('code-review.md', 'SCOPE_RC=0', 'if [ "$SCOPE_RC"').concat(['set +e'], span('code-review.md', 'scope_field() {', 'SCOPE_REASON=')),
-    probe: 'printf "STATUS=%s\\nREASON=%s\\n" "$SCOPE_STATUS" "$SCOPE_REASON"',
-    reads: (r) => ({ status: /^STATUS=(.*)$/m.exec(r.stdout)?.[1], reason: /^REASON=(.*)$/m.exec(r.stdout)?.[1] }),
-  },
   {
     name: 'quick-task review scope capture',
     lines: () => span('quick.md', 'QUICK_SCOPE_RC=0', 'QUICK_SCOPE_JSON=$(gsd_run').concat(span('quick.md', 'if [ "$QUICK_SCOPE_RC"', 'if [ "$QUICK_SCOPE_RC"')),
@@ -60,18 +53,18 @@ for (const capture of CAPTURES) {
       assert.deepEqual(capture.reads(r), { status: 'unresolvable', reason: 'git-unavailable' });
     });
 
-    test('exit 68 and exit 70 (limit-1 / limit+1 of UNAVAILABLE) are command failures: stdout is discarded', () => {
+    test('exit 68 and exit 70 (limit-1 / limit+1 of UNAVAILABLE) stop the block with that status: stdout is not read', () => {
       for (const rc of [68, 70]) {
         const r = run(capture.lines(), capture.probe, { stdout: '{"status":"resolved","reason":null}', rc });
-        assert.equal(r.status, 0, r.stderr);
-        assert.notEqual(capture.reads(r).status, 'resolved', `exit ${rc} must not read the JSON`);
+        assert.equal(r.status, rc, r.stderr);
+        assert.equal(capture.reads(r).status, undefined, `exit ${rc} must not read the JSON`);
       }
     });
 
-    test('exit 1 with nothing on stdout leaves an unresolvable scope, never an empty-and-fine one', () => {
+    test('exit 1 with nothing on stdout stops the block, never an empty-and-fine scope', () => {
       const r = run(capture.lines(), capture.probe, { stdout: '', rc: 1 });
-      assert.equal(r.status, 0, r.stderr);
-      assert.notEqual(capture.reads(r).status, 'resolved');
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(capture.reads(r).status, undefined, 'nothing after the failed call runs');
     });
   });
 }

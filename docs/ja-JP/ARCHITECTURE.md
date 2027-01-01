@@ -562,10 +562,10 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │
     ├── statusLine event ──► gsd-statusline.js
     │   Reads: stdin (session JSON)
-    │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
+    │   Writes: stdout (formatted status), <context folder>/claude-ctx-{session}.json (bridge)
     │
     ├── PostToolUse event ──► gsd-context-monitor.js
-    │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
+    │   Reads: stdin (tool event JSON), <context folder>/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │
     └── SessionStart event ──► gsd-check-update.js

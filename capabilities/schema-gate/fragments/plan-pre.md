@@ -5,7 +5,7 @@
 Check if any files in the phase scope match schema patterns:
 
 ```bash
-PHASE_SECTION=$(gsd_run query roadmap.get-phase "${PHASE}" --pick section 2>/dev/null)
+PHASE_SECTION=$(gsd_run query roadmap.get-phase "${PHASE}" --raw) || exit
 ```
 
 Scan `PHASE_SECTION`, `CONTEXT.md` (if loaded), and `RESEARCH.md` (if exists) for file paths matching these ORM patterns:

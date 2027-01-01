@@ -66,3 +66,7 @@ A green PR on a stale base can still regress the integration branch via a **sema
 - Parity test: `tests/runtime-launcher-parity.test.cjs`
 - Launcher snippet: `gsd-core/workflows/_runtime-launcher.snippet.sh`
 - Tracking issue: #415
+
+## Amendment (2026-12-30): the launcher snippet is deleted (#7875)
+
+ADR-7874 D7 replaced the launcher snippet. GSD now supplies `gsd_run` and `gsd_exec` as commands. The snippet, the propagator and the parity test that this record names are deleted. Decision 2 applies no more. Decisions 1 and 3 stay.

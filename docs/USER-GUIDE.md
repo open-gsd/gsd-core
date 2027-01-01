@@ -497,6 +497,8 @@ What each check covers and each resolver value means: [`plan_review.source_groun
 
 `/gsd-quick` and `/gsd-fast` log each task to STATE.md's "Quick Tasks Completed" table as a one-line title; the detail stays in the task's SUMMARY.md (or, for `/gsd-fast`, its commit message). A description over 240 characters is still logged in full, with a warning. `/gsd-health` adds the advisory warning `W031` when STATE.md grows past three times its 100-line target. See [`quick-tasks-append`](CLI-TOOLS.md#utility-commands) and [`/gsd-health`](COMMANDS.md#gsd-health).
 
+`/gsd-quick` commits are named `<type>(quick-<quick_id>): <description>`, so you can find a task's commits in the log. An installed capability can add a blocking gate to quick tasks. A failing gate stops the task and reports why. `/gsd-quick status <slug>` notes when a task has such hooks. See [Capability hooks in quick tasks](how-to/handle-quick-and-fast-tasks.md#capability-hooks-in-quick-tasks).
+
 ### Resuming After a Break
 
 ```bash
@@ -638,7 +640,7 @@ When a workflow fails in a non-obvious way, run `/gsd-forensics` to generate a d
 
 ### Pre-populated Permissions (Claude Code)
 
-The installer pre-populates `settings.json` with GSD's `.planning/` and `STATE.md` read/edit permissions, merged non-destructively. The unscoped `npx gsd-core` rule is retired (#5054) and secret-file protection moved from deny rules to a hook (#4221). The details are in [Installer permissions](explanation/installer-permissions.md).
+The installer pre-populates `settings.json` with GSD's `.planning/` and `STATE.md` read/edit permissions, merged non-destructively. It also allows `Bash(gsd_run *)`. No rule allows `gsd_exec`, so Claude Code asks you before a command that runs a program. `gsd_run` writes only where GSD writes. Use `gsd_exec` to write a different path. The unscoped `npx gsd-core` rule is retired (#5054) and secret-file protection moved from deny rules to a hook (#4221). The details are in [Installer permissions](explanation/installer-permissions.md).
 
 ### Executor Subagent Gets "Permission denied" on Bash Commands
 

@@ -45,7 +45,7 @@ or remove the installer's files with `npx @opengsd/gsd-core --pi --global --unin
 | No `/gsd` command and no `gsd-*` skills after the restart | Pi has not trusted the project (a `-l` install), or the package was not loaded | Run `pi list`; for a project install, trust the project when Pi asks. |
 | Warning: `GSD is installed both as a Pi package and by the gsd-core installer` | Both distribution paths are present | Remove one, as above. |
 | Error: `GSD skills could not be prepared: ...` | The message names the cause: the Pi agent directory is read-only or full, the package's skill templates are missing, or the package location contains characters GSD will not write into skill text | Fix what the message names and restart Pi. Until then `/gsd <workflow>` reports that the skill is unavailable, and `/gsd` data commands still work. |
-| A workflow step says `gsd-tools.cjs not found` | A shell outside the Pi session ran the step | Run workflows from inside Pi; the `PATH` change applies to Pi's own shell. |
+| A workflow step says `gsd_run is not defined here` | A shell outside the Pi session ran the step | Run workflows from inside Pi; the `PATH` change applies to Pi's own shell. |
 
 Agent steps behave as they do on an installer install: see [Start a GSD workflow from Pi](start-a-gsd-workflow-from-pi.md#agent-steps-on-pi).
 

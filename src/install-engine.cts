@@ -52,6 +52,7 @@ import userArtifactStaging = require('./user-artifact-staging.cjs');
 // centralized rather than eliminated).
 import { isGlobalScope, type InstallScope } from './install-scope.cjs';
 import { stampInstalledContent } from './args-terminator.cjs';
+import { nameInstalledLaunchers } from './launcher-text.cjs';
 // #7472 (ADR-4909 D3): the install file plan lists every written file and copies it.
 import installFilePlan = require('./install-file-plan.cjs');
 
@@ -256,7 +257,11 @@ function rewriteProvisionedCorpusForRuntime(runtime: string, configDir: string, 
       if (entry.isDirectory()) { rewriteTree(full, kind); continue; }
       if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
       const content = installFs().readFileSync(full, 'utf8');
-      const rewritten = (runtimeArtifactConversion as any).rewriteOpencodeCorpusText(content, { runtime, pathPrefix, kind });
+      // #7875: a corpus that is read as converted text names the launchers too.
+      const rewritten = nameInstalledLaunchers(
+        (runtimeArtifactConversion as any).rewriteOpencodeCorpusText(content, { runtime, pathPrefix, kind }),
+        runtime, pathPrefix, isGlobalScope(scope as InstallScope),
+      );
       if (rewritten !== content) installFs().writeFileSync(full, rewritten);
     }
   };
@@ -1856,7 +1861,8 @@ function installOpencodeFamilySkills(
           let content = applyOpencodeFamilyPathPrefix(source, runtime, pathPrefix);
           content = processAttribution(content, resolveAttribution(runtime));
           // #5715: the converter runs after the prefix pass; shield the emitted prefix from it.
-          return (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, (c: string) => converter(c, skillName));
+          const skill = (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, (c: string) => converter(c, skillName));
+          return nameInstalledLaunchers(skill, runtime, pathPrefix); // #7875
         },
       },
     });
@@ -1879,6 +1885,7 @@ function installOpencodeFamilySkills(
     let content = capability.content;
     content = applyOpencodeFamilyPathPrefix(content, runtime, pathPrefix);
     content = processAttribution(content, resolveAttribution(runtime));
+    content = nameInstalledLaunchers(content, runtime, pathPrefix); // #7875
     const skillDir = path.dirname(capability.skill.dest);
     // The plan's `skill-path-not-a-symlink`: mkdirSync({recursive:true}) does NOT
     // throw on a symlink to a directory, and writeFileSync follows a linked file,

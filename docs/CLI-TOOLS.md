@@ -22,6 +22,33 @@
 node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 ```
 
+### The two launchers: `gsd_run` and `gsd_exec`
+
+GSD has two launchers. Claude Code can allow each `gsd_run` call without a question, because no `gsd_run` verb runs a command of the caller or installs executable code. The verbs that do so run only through `gsd_exec`, and Claude Code asks for your permission for a `gsd_exec` call.
+
+| Launcher | Verbs |
+| -------- | ----- |
+| `gsd_exec` | each verb. Only it runs `run-with-timeout`, `check predicate`, `check prohibition-enforcement`, `capability install` and `capability update`. |
+| `gsd_run` (and `gsd-tools`) | each other verb |
+
+`gsd_run` refuses a verb that only `gsd_exec` runs. It runs nothing, exits `2`, and prints the call to use. With `--json-errors` the reason is `wrong_launcher`. No flag and no environment variable changes the launcher. The MCP server, the `gsd_invoke` tool and the editor extension use the `gsd_run` side.
+
+The build gates, the test gates and `check predicate` run a command, so Claude Code asks for permission for each of them.
+
+`gsd_run` and `gsd-tools` also write only where GSD writes. A call that names a different place exits `2` with the reason `wrong_launcher`, and prints the `gsd_exec` call. It writes nothing at that place. `gsd_exec` accepts each of these verbs with each path. The list of permitted places is in [Where `gsd_run` writes](explanation/security-model.md#where-gsd_run-writes).
+
+| Verbs | Places that `gsd_run` accepts |
+| ----- | ----------------------------- |
+| `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget --output-prompt` and `--output-metadata`, `review-lane invoke` and `dispatch-step --run-dir`, the `--manifest` of `worktree create` and `record-agent`, `uat complete-session` and `verification append-audit` | the `.planning` folder or the temporary folder |
+| `generate-dev-preferences` (`--output`) | the same, or the project instruction file |
+| `generate-claude-md`, `generate-claude-profile` (`--output`, or `claude_md_path`) | the same, or an `.md` file of a project with a `.planning` folder. Inside a runtime configuration folder, only the instruction file. |
+| `write-profile` (`--output`, `--profile-path`) | the same, or the user profile file in a configuration folder |
+| `worktree create --path`, `worktree worker-record` and `worker-complete --path` | below `.claude/worktrees` of the project, or the temporary folder |
+| `capability set`, `enable`, `disable`, `effort sync`, `restore-custom-files` (`--config-dir`) | a configuration folder that the installer computes, or the temporary folder. `restore-custom-files` does not restore a settings file. |
+| `capability remove` | only files below the folder of the capability. A removal that changes a settings file of the runtime needs `gsd_exec`. In a project, a link in the capability store blocks the removal. |
+| `from-gsd2 --path` | a root whose `.planning` folder is in that root or is a planning store, as for `--cwd`. The command writes fixed names below `<folder>/.planning`. |
+| `commit-docs-guard enable` and `disable`, `worktree set-baseref` | none: use `gsd_exec` |
+
 **Global flags (CJS):**
 
 
@@ -30,9 +57,34 @@ node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 | `--raw`             | Machine-readable output (JSON or plain text, no formatting)                  |
 | `--cwd <path>`      | Override working directory (for sandboxed subagents)                         |
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
+| `--run <id>`        | Act on the workstream of a run, and replace `@run:<key>` in the arguments. See [Run Commands](#run-commands). |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
 These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`, `quick-batch parse-args -- <arguments>`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included. Every `--raw` before a bare `--` is read as the flag, also a repeated one and one where a value is expected, except in `run-with-timeout`, whose arguments belong to the command it runs.
+
+---
+
+### A verb that this version does not have
+
+The installed text can be newer than the tools. The text then calls a verb that the tools do not have. The command exits `1` with the reason `sdk_unknown_command`, and the message ends with this line:
+
+```text
+gsd-core <version> does not have "<verb>". If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest
+```
+
+With `--json-errors` the same line is the last line of `message`. The line omits the version when the tools cannot read it. A call that has a known verb and bad arguments does not get the line.
+
+### A failed call in a script
+
+A shell block must stop when a GSD call fails. Read a setting in this form:
+
+```bash
+X=$(gsd_run query config-get <key> --default <value> --raw) || exit
+```
+
+`--default` gives the value for an absent key. `|| exit` stops the block for each other failure and keeps the status of the call.
+
+Do not use `2>/dev/null || echo <value>`. It hides the error text, and the script continues with a value that the project did not set. In a function that runs inside `$( )`, `exit` ends only the subshell, so the outer assignment also needs `|| exit`.
 
 ---
 
@@ -107,16 +159,16 @@ always hits `pick_output_not_json`.
 
 **This replaces the previous behavior.** Before #3884, an absent field (or
 non-JSON output) silently printed an empty string at exit `0` — indistinguishable
-from a field that genuinely held `null` or `''`. That coercion is gone. The
-common shell idiom
+from a field that genuinely held `null` or `''`. That coercion is gone. This
+shell form reads a field:
 
 ```bash
-X=$(gsd_run query some.command --pick some_field 2>/dev/null) || X=default
+X=$(gsd_run query some.command --pick some_field) || X=unknown
 ```
 
-now works as written: the `|| X=default` arm fires exactly when the field
-could not be resolved, and never fires merely because the resolved value
-happens to be empty.
+The `|| X=unknown` arm runs when the command fails or the field is absent. It does
+not run only because the value is empty. Use a value that is not a normal answer.
+`--pick` takes no default. See [A failed call in a script](#a-failed-call-in-a-script).
 
 ---
 
@@ -2049,6 +2101,8 @@ node gsd-tools.cjs template fill <type> --phase N [--plan M] [--name "..."] [--t
 
 Template types for `fill`: `summary`, `plan`, `verification`
 
+The value of `--plan` is a plan number. It starts with one to four digits, then an optional letter and optional decimal parts of one to three digits. Optional slug parts can follow. A slug part is `-` and ASCII letters or digits. The value has a maximum of 100 characters. A full plan id with nothing after it, such as `03-02`, is not correct. That form is digits, an optional letter and optional decimal parts, then `-`, two digits and an optional letter. The command adds a zero to a first number of one digit. Thus `3-hardening` becomes `03-hardening`. For example, `3`, `12A`, `01.1`, `02-hardening` and `02-3d-viewer` are correct. If `--plan` is absent or empty, the command uses `01`. For all other values, the command gives a usage error and does not write a file.
+
 ---
 
 ## Frontmatter Commands
@@ -2073,6 +2127,130 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 ---
 
+## Run Commands
+
+A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
+
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `code-review` and `sync-skills`.
+
+```bash
+# Start a run. The arguments stand after `--`, or come from a quoted heredoc.
+gsd_run run start <workflow> -- <arguments>
+gsd_run run start <workflow> --stdin
+
+# Print one value, or all values
+gsd_run run get --run <id> [<key>]
+
+# Store a value that a step decided
+gsd_run run set --run <id> --key <key> (--value <value> | --stdin)
+
+# Print the command that continues the run
+gsd_run run resume-command --run <id>
+
+# Print the open runs
+gsd_run run list
+
+# End a run and remove its record
+gsd_run run end --run <id>
+```
+
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_file_prefix`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+
+An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
+
+In a workflow with a description (`add-backlog`, `add-phase` and `insert-phase`), `--run` is a flag only when a run id follows it. Other text after `--run` is part of the description. The resume command holds `--ws <name>` when the run has a workstream.
+
+A phase folder name must not hold a quote, a backtick, `$`, a backslash or a control character. `scaffold phase-dir`, `phase.add` and `phase.insert` refuse such a phase id or `project_code` and make no folder. `init phase-op` and `init plan-phase` refuse it before they name a new folder in `expected_phase_dir`. A run refuses an existing folder with such a name.
+
+The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
+
+`run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+### Code review and skill sync
+
+These verbs read the arguments from the record of a `code-review` or `sync-skills` run (#7878). The workflows `code-review` and `code-review --fix` use the `code-review` run.
+
+```bash
+# Print the fields of the review, with the values of the reviewer and fixer prompts
+gsd_run query init.code-review --run <id>
+
+# Print the file scope, the depth and the next action
+gsd_run query review.scope --run <id>
+
+# Send the scope to the external reviewers of the run
+gsd_run review-lane dispatch-step --run <id>
+
+# Archive the last pass and print the id seed, right before the reviewer
+gsd_run query review.start --run <id>
+
+# Print the structural findings of fallow (runs fallow)
+gsd_exec query review.structural-findings --run <id>
+
+# Check and commit REVIEW.md, and print the summary
+gsd_run query review.accept --run <id>
+
+# Start a fix pass, step the --auto loop, and finish the fix
+gsd_run query review.fix-start --run <id>
+gsd_run query review.fix-loop --run <id> [--after review|fix]
+gsd_run query review.fix-finish --run <id> [--agent-failed]
+
+# Remove the reviewer evidence of the review of the run
+gsd_run lane-evidence-clear --run <id>
+
+# Sync the skills of a runtime to itself
+gsd_run skills-sync --run <id>
+```
+
+`review.scope` prints `action` (`review`, `stop` or `fix`), `source`, `base`, `files`, `files_note`, `depth`, `finish_owed` and `messages`. In the top folder of the checkout, `files` holds names that are relative to that folder. In another folder, it holds full paths. A depth rule can name a file from that folder or from the project folder. The `init.code-review --run` answer also holds `finish_owed`. It exits with 69 when no file is in the scope, the scope of the phase cannot be read and no `--files` value is given. With `--fix` and a `REVIEW.md`, it answers `fix` then. Call it before `dispatch-step --run`.
+
+The verb leaves planning files out of the scope and names each one. It reads the place of a file as it was looked up, below the checkout or the project. A file of your home folder that a `SUMMARY.md` names is listed with its full path in `REVIEW.md`.
+
+A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
+
+`review.structural-findings` takes `fallow` from `node_modules/.bin` of the project, then from the same place in the main checkout, then from `PATH`. It searches the main checkout only when the git folder of that checkout lists the worktree. It never runs a program that is inside a linked worktree of a repository, or that a link in such a worktree leads to. It names each one that it does not use.
+
+`review.fix-start` stores the step of the fix. A second call of the run takes it up, with `resumed` true, and does not run an agent whose result is there. It answers `ended` when the fix has ended, with `finished` true after the finish. A fix that was started stays owed until `review.fix-finish`. While it is owed, `review.start` refuses and changes nothing. After the finish, `review.start` removes the stored step, because a new review starts a new loop.
+
+`review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. In the first pass, the fixer is the awaited agent also without `--after`. The loop ends after three review passes.
+
+With `--auto`, `review.fix-finish` shows a partial result when a pass did not get the result of its agent. After a finish, `review.fix-start` answers `ended`, and a second finish changes no file, makes no commit and shows the result again. A finish that was cut off stays owed until a finish ends. A report with the same bytes as the report of an earlier run does not count as the report of the pass. After a finish with `--agent-failed`, `review.fix-start` starts the first pass again. `review.fix-loop` and `review.fix-finish` refuse while the earlier report is not moved aside.
+
+When no fix was started, `review.fix-loop` and `review.fix-finish` say so and change nothing. `review.fix-loop` refuses after a finish with `--agent-failed`, and names `review.fix-start`.
+
+Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. It shows no summary of success. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
+
+`review.accept`, `review.fix-loop` and `review.fix-finish` refuse a report that is a link. A configuration that cannot be read ends a review verb.
+
+`skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime. It fails when the skills folder of the runtime does not exist.
+
+### check phase-not-started
+
+```bash
+# Answer if a command may convert a phase
+gsd_run query check phase-not-started <phase> [--force]
+```
+
+The verb prints `block`, `phase`, `status` (`not_started`, `in_progress` or `completed`), `disk_status`, `forced` and `message`. A phase with plans or with a complete verification is blocked without `--force`. The disk status alone decides. With `--run`, the `force` value of the run applies.
+
+The verb answers three questions in this order:
+
+1. **Which phase?** The section of ROADMAP.md that `roadmap get-phase` finds for the typed text. The number in that section is the phase from then on. Without a section, the typed text is the phase.
+2. **Which folders?** Only a folder that belongs to this phase counts.
+   - A regular file never counts.
+   - A live folder that matches the number counts. A folder whose own id is the id of another section belongs to that section.
+   - The milestone heading of the section says which milestone it belongs to. When the details stand under no milestone heading of their own, the milestone lists decide. A list of the current milestone makes the section current. A range such as `Phases 1-4` in a list of a version lists each whole phase from 1 to 4, and the decimal phases between them; 4.1 is listed only by a list that reaches it, such as `Phases 1-4.1`. `Phase 5` in such a list lists phase 5. A version line holds at most one list, directly after a dash with a space before it, an opening bracket, a colon or a comma; a list outside brackets goes before one inside them. A single number that a word follows, and a phase that other text mentions, are not listed; a range as the first item after `Phases` counts whatever follows it. A number with another character on it, such as `1/4` or `1%`, is not a phase.
+   - When the current milestone names no phase, it lists each open entry (`- [ ]`) that no milestone heading or bullet holds.
+   - For a section of another milestone, the archive of its version counts. Without a known version, all archives count, the dated and the workstream archives included.
+   - For a section of the current milestone, only the archive of exactly the current version counts. A roadmap without a milestone section or list has only current sections.
+   - Without a section, no archive counts.
+3. **Which status?** The disk status of each folder that counts. The most advanced status wins. Without a folder, `disk_status` is `no_directory`.
+
+The exit status is `69` when an answer is not possible, and `message` names what to repair: ROADMAP.md is missing or cannot be read, a folder cannot be listed or read, a matching name is a link, or two live folders have the same number. `--force` does not open this answer.
+
+Limit: a shipped phase with an open box in a plain list that nobody rewrote looks like a restarted number when the current milestone names no phase in a form that is read, so its archive does not count. Write the list as `Phases 5-6` after a dash, a colon or a bracket.
+
+---
+
 ## Scaffold Commands
 
 Create pre-structured files and directories.
@@ -2089,6 +2267,9 @@ node gsd-tools.cjs scaffold verification --phase N
 
 # Create phase directory
 node gsd-tools.cjs scaffold phase-dir --phase N --name "phase name"
+
+# The same, and also write `.gitkeep` in it
+node gsd-tools.cjs scaffold phase-dir --phase N --name "phase name" --gitkeep
 ```
 
 The verification scaffold omits frontmatter `status` until the verifier writes a verdict
@@ -2168,7 +2349,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 
 `review` has no `phase_found` key; it reports `phase_dir: null` and `ambiguous_matches` the same way. `phase-op` keeps its short ambiguity payload (`phase_found`, `phase_dir`, `phase_number`, `phase_name`, `ambiguous_matches`, `warning`). The other verbs keep their full payload and add `ambiguous_matches`. Commands that need a directory, such as `phase list-plans`, `phase complete` and `scaffold`, treat an ambiguous phase as not found and never act on the project root. The ROADMAP row does not apply to them: an archived directory the current ROADMAP lists still resolves for those commands.
 
-**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:/tmp/gsd-init-XXXXX.json`. Workflows check for the `@file:` prefix and read from disk:
+**Large payload handling:** When output exceeds ~50KB, the CLI writes to a temp file and returns `@file:<temporary directory>/<folder>/gsd-XXXXX.json`. `<folder>` is `gsd-<uid>` when that folder is private, then `gsd`, then a new `gsd-<uid>`. A private folder is a real folder of the current user that other users cannot write to. Workflows check for the `@file:` prefix and read from disk:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")
@@ -2354,7 +2535,7 @@ Reports one workstream. Output when it exists: `{found: true, workstream, path, 
 
 ### `workstream complete <name>`
 
-Archives a workstream: every entry of `.planning/workstreams/<name>/` moves to `.planning/milestones/ws-<name>-<YYYY-MM-DD>/` (a numeric suffix `-1`, `-2`, … is appended when that directory exists), and the workstream is cleared as the active one if it was. Output: `{completed: true, workstream, archived_to, remaining_workstreams, reverted_to_flat}`; `reverted_to_flat` is `true` when no workstream remains, in which case the empty `workstreams/` directory is removed. A name with no directory returns `{completed: false, error: "not_found", workstream}`. If a move fails, moved entries are put back and the result is `{completed: false, error: "archive_failed", message, workstream}`.
+Archives a workstream: every entry of `.planning/workstreams/<name>/` moves to `.planning/milestones/ws-<name>-<YYYY-MM-DD>/` (a numeric suffix `-1`, `-2`, … is appended when that directory exists), and the workstream is cleared as the active one if it was. Output: `{completed: true, workstream, archived_to, remaining_workstreams, reverted_to_flat}`; `reverted_to_flat` is `true` when no workstream remains, in which case the empty `workstreams/` directory is removed. A name with no directory returns `{completed: false, error: "not_found", workstream}`. If a move fails, moved entries are put back and the result is `{completed: false, error: "archive_failed", message, workstream}`. The result also has `pointer_error` when the workstream was the active one and its session pointer cannot be written.
 
 ### `uat render-checkpoint --file <path>`
 
@@ -2468,12 +2649,12 @@ The current runtime is resolved in this order: `GSD_RUNTIME`, `runtime` in the c
 | `--renew-held <ms>` | With `--force-isolation none`, marks the write as a dispatch following a held degrade and carries that decision's own `decidedAt`. |
 | `--cwd-target <path>` | The worktree path the orchestrator will run in. `exec` (the resolved `{ command, args, cwd }`, plus `stdinFile` when the host reads the prompt from stdin) is returned only for `orchestrator-worktree`, and only when this is given. |
 | `--prompt <text>` | Prompt bound into `exec` when `--cwd-target` is given. |
-| `--prompt-file <path>` | The same prompt, read from a file; not with `--prompt`. A missing, unreadable or empty file is a usage error. For a host that reads the prompt from stdin (codex), `exec.args` ends in `-` and `exec.stdinFile` names the file to redirect in. Other hosts get the prompt in `exec.args`; on Linux, over 131071 bytes, `exec` is `null` and stderr says why. |
+| `--prompt-file <path>` | The same prompt, read from a file; not with `--prompt`. A missing, unreadable or empty file is a usage error. The file must be in the project folder, or in the root of the git worktree that the command runs in. `--cwd` and `--project-dir` set where the command runs. A relative path starts at the project folder. The command follows a link, so it refuses a file whose real location is outside the two folders, also through a linked folder. For a host that reads the prompt from stdin (codex), `exec.args` ends in `-` and `exec.stdinFile` names the file to redirect in. Other hosts get the prompt in `exec.args`; on Linux, over 131071 bytes, `exec` is `null` and stderr says why. |
 | `--json` | Print the object above instead of the bare mode. |
 
 **`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt`, `--prompt-file` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
 
-**`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
+**`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. After a failed write of the record for the phase or plan, the answer also has `keyedFailed: true`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
 
 **`resolve-dispatch-type`** prints the subagent type to use for `--requested <name>`: the name unchanged on runtimes with named dispatch (Claude Code, OpenCode and others), and on a runtime with built-in types only (Kimi Code) the closest built-in (`coder`, `explore` or `plan`) chosen by the name's role suffix.
 
@@ -2515,16 +2696,18 @@ gsd-tools review-lane sections [--selected <a,b>] [--run-dir <dir>] [--repo-root
 gsd-tools review-lane invoke --slug <lane> [--as <name>] [--agent <name>] [--model <id>] [--prompt-file <f>] [--explicit] [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>] [--json]
 gsd-tools review-lane flags [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>]
 gsd-tools review-lane availability [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>]
-gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point>] [--run-dir <dir>] [--repo-root <dir>]
+gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point> [--context <quick|quick-legacy|quick-batch-legacy>]] [--run-dir <dir>] [--repo-root <dir>]
 ```
 
-The lane roster is the first-party lanes plus installed third-party lanes. Without `--selected` every lane is used (`dispatch-step` always uses the whole roster and does not take it); `--run-dir` (default `.`) is where prompts and results are written; `--repo-root` defaults to the working directory.
+The lane roster is the first-party lanes plus installed third-party lanes. Without `--selected`, every lane is used. `dispatch-step` always uses the whole roster and does not take this flag.
+
+`--run-dir` names the folder for prompts and results. Its default is the working directory. For `invoke` and `dispatch-step`, `gsd_run` accepts only the `.planning` folder or the temporary folder. Thus give `--run-dir` in those two calls. `--repo-root` defaults to the working directory.
 
 - **`plan`** prints a JSON array with one entry per lane: `{ slug, ok, section, transport, promptBudget, promptCapSource, contextWindowTokens, promptPath }`. A lane that cannot run has `ok: false` with a `reason`.
 - **`sections`** prints one `<slug><TAB><reviews section>` line per lane.
 - **`flags`** prints the reviewer flags the roster declares, one per line in roster order, for the first-party and installed lanes (a lane can declare more than one, for example `--antigravity` and `--agy`). Only flags of the form `--` followed by lowercase letters, digits and hyphens are printed, so the output is safe to word-split in a shell loop; with no flag there is no output and no trailing newline.
 - **`availability`** prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`), in roster order. The probe is a bounded GET of `/v1/models` on the host `review.<lane>_host` names, or the lane's built-in default host when that key is unset. A host left at the built-in default counts as `available` only when the listing answers with a 2xx OpenAI-style `/v1/models` response, and warnings go to stderr.
-- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
+- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. `--context` is the context the step runs in, with the meaning it has for [`loop render-hooks`](#loop-hooks): pass `quick` for a step dispatched in a quick task. Without it the trait is looked up in the phase loop, where a step that lists only `quick` in `executionContexts` is not found; any other value is a usage error. The changed file paths are read from stdin, one per line (none when stdin is a terminal). With `--run <id>`, all these inputs come from the run record of a code review, and the flags above have no effect.
 - **`invoke`** runs the lane named by `--slug` and prints its result as JSON; an unknown or not-ok lane prints `{ slug, ok: false, reason, detail }`. `--as <name>` runs the lane as a [reviewer instance](CONFIGURATION.md#review-settings) of that name, writing `gsd-review-<name>.md` under `--run-dir`, with `--model` and `--agent` supplying the instance's model and agent. `--prompt-file` substitutes a different prompt. `--explicit` marks the lane as explicitly requested. A prompt over the lane's cap is refused, never trimmed.
 
 ### Review scope
@@ -2572,9 +2755,13 @@ Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass write
 
 ```bash
 gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
+gsd-tools loop render-hooks <point> --context <quick-legacy|quick-batch-legacy> [...]
+gsd-tools loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set> [...]
 ```
 
 Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
+
+`--context` filters by a hook's `executionContexts` (ADR-6178). Without it the render is the phase loop's: hooks with no field or one listing `phase`. `quick-legacy` returns hooks with no field (the legacy `/gsd-quick` call sites); `quick-batch-legacy` returns hooks with no field or one listing `quick`, never a `["phase"]` hook (the quick-batch planner site only). `quick` returns hooks listing `quick` and adds `quickContext`: `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }` for the one task directory `<planning_root>/quick/<quick_id>-*/`, or `null` when no such hook is active, in which case no file is read. `--quick` (`^\d{6}-[0-9a-z]{3}$`) and `--quick-modes` (`discuss`, `research`, `validate` in that order, comma-separated, or `none`) are required with `--context quick` and refused without it. Any other `--context` value, a malformed id or mode set, and, with an annotated hook active, no task directory or more than one, are errors.
 
 ### Package legitimacy
 
@@ -2596,8 +2783,8 @@ Reads the phase section the way `roadmap get-phase` does and runs the determinis
 
 ```bash
 gsd-tools check-commit
-gsd-tools commit-docs-guard enable
-gsd-tools commit-docs-guard disable
+gsd_exec commit-docs-guard enable
+gsd_exec commit-docs-guard disable
 ```
 
 `check-commit` inspects the staged files and, when `.planning/` files are staged, allows the commit only if `commit_docs` resolves to `true` (phase-level or project-level); otherwise it exits with an error that lists the files and how to unstage them. It prints `{ allowed: true, reason }` with `reason` one of `phase_commit_docs_true`, `commit_docs_enabled` or `no_planning_files_staged`; `--raw` prints `allowed`.
@@ -2763,13 +2950,13 @@ node gsd-tools.cjs audit-open acknowledge --category <category> --milestone <ver
 node gsd-tools.cjs from-gsd2 [--path <dir>] [--force] [--dry-run]
 
 # Git commit with config checks
-node gsd-tools.cjs commit <message> [--files f1 f2] [--files-removed f3 dir/] [--amend] [--no-verify] [--respect-staged]
+node gsd-tools.cjs commit <message> [--files f1 f2] [--files-removed f3 dir/] [--amend] [--no-verify]
 ```
 
 > `--files-removed <paths>` (#4208): the caller-declared deletions. A `--files` entry that is missing on disk is skipped, never staged as a deletion (#2014) — so a moved file's old path cannot be recorded through `--files` at all, and the only form that recorded a move was a directory entry, which also commits any unrelated file sitting in that directory. Each `--files-removed` entry names a file, or a directory whose tracked-but-absent files are the removals; those paths are staged as deletions and join the commit pathspec. "Tracked" means in the index or in `HEAD`, so a deletion the caller already staged with `git rm` is committed too; "present" is the path itself (`lstat`), so a symlink counts as present even when its target is gone. A file entry that is still present on disk fails the commit closed (`reason: 'staging_failed'`); a path git never tracked is a no-op. Absence alone is not removal: an index entry that is absent from the worktree by design — a submodule gitlink, a skip-worktree (sparse-checkout) path, an assume-unchanged path, an unmerged entry, an intent-to-add (`git add -N`) entry — is never staged as a deletion; under a directory entry it is left alone like a present file, and named directly (by any spelling that resolves to it) it fails closed naming the state. On a staging failure the rollback puts back every index entry this call removed with its recorded mode and blob (`update-index --cacheinfo`), including on an unborn `HEAD` where `git reset` has nothing to restore from; like the addition-side reset it is best-effort — an index that cannot be written reports the staging error, not a clean rollback. `--files` keeps its skip-if-missing contract unchanged. A move is therefore `--files new/path --files-removed old/path`. GSD's own `close_phase_todos` step (`execute-phase.md`) uses exactly that form, naming each moved todo on both sides rather than passing the two directories: a directory entry would also commit an unrelated todo a concurrent session dropped into `pending/` or `completed/` while the phase was closing.
 
 > `--no-verify`: Skips pre-commit hooks. Used by parallel executor agents during wave-based execution to avoid build lock contention (e.g., cargo lock fights in Rust projects). The orchestrator runs hooks once after each wave completes. Do not use `--no-verify` during sequential execution — let hooks run normally.
-> `--files <paths>` **staging behaviour**: by default, `--files` runs `git add -- <path>` for each named file before committing. This overwrites any per-hunk staging set up via `git add -p`. Pass `--respect-staged` to skip the `git add` step and commit only what is already in the index within the requested pathspec. If nothing is staged within that scope, the command returns `{ committed: false, reason: 'nothing staged' }` without error. The trailing `-- <paths>` pathspec on the commit is applied under both modes, so files staged outside the `--files` scope are never included (#3061 invariant).
+> `--files <paths>` **staging behaviour**: by default, `--files` runs `git add -- <path>` for each named file before committing. This overwrites any per-hunk staging set up via `git add -p`. The commit ends with a `-- <paths>` pathspec, so files staged outside the `--files` scope are never included (#3061 invariant).
 
 ```bash
 # Web search (requires Brave API key)
@@ -2780,7 +2967,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 ## Capability, Profiling, Estimation, Ledger and Worker Verbs
 
-Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
+Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`. `capability install` and `capability update` are an exception: run them as `node gsd-exec.cjs <verb>`, because `gsd-tools.cjs` refuses them with exit `2`.
 
 A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate` and `task is-behavior-adding --task-content`. These are not refused when bare: `git base-branch --is-protected`, which warns and reads an empty branch name; and `--files`, `--deletions`, `--log-file`, `--executor-runtime` and `--note` of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete`, which count as not given when they are the last argument. Those five take the next argument whatever it looks like, so a mistyped flag right after one of them is read as its value.
 
@@ -2788,11 +2975,13 @@ A value flag of these verbs given without its value is refused with `Missing val
 
 Installing, updating and consenting to capabilities. `<spec>` is a capability source; `--shared-file` may be repeated.
 
+No verb writes a `.git` entry or a file below one. No verb replaces a shared file that has content but holds no JSON object. In a project, `capability update` also needs `--yes` for a capability with executable parts when this machine has no consent record of the installed bundle, or you did not accept the source of the update. For a local source, GSD compares the absolute path. A shared file that names `_gsdCapability` but holds no JSON object stops a removal.
+
 | Verb | What it does |
 | --- | --- |
 | `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |
 | `capability update (<id> \| --all) [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
-| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. `--scope` defaults to `global`. Prints JSON. |
+| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. A ledger that names a place outside the folder of the capability is refused. In a project, a removal through a linked `.gsd`, `capabilities` or capability folder is refused. `gsd_run` refuses a removal that changes a settings file of the runtime. `--scope` defaults to `global`. Prints JSON. |
 | `capability list [--scope global\|project] [--json]` | Print a JSON array of the first-party and installed capabilities. `--json` is accepted and unused. |
 | `capability outdated [--scope global\|project] [--json]` | List every installed capability with its status (`outdated`, `current`, `pinned`, `manual` or `unknown`), as a table, or as JSON with `--json` or `--raw`. Without `--scope`, both scopes. |
 | `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on in the runtime surface (`.gsd-surface.json`); with `--runtime`, also write its skill files. `--scope` is read only with `--runtime`. |
@@ -2828,7 +3017,7 @@ Reading session history, and writing artifacts from an analysis of it. Session h
 | `task is-behavior-adding <plan-path> \| --task-content <task>` | Print as JSON whether a task adds behavior: `tdd="true"`, a `<behavior>` block and a non-test source file in `<files>`. `--task-content` must come first. |
 | `docs-init` | Print the project context of `/gsd-docs-update` as JSON. Writes nothing. |
 | `git base-branch [--is-protected <branch>]` | Print the base branch, or `true`/`false` for whether a branch is protected (`true` when that cannot be verified). `--is-protected` must come first. |
-| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
+| `run-with-timeout <seconds> [--] <command> [args…]` | Run through `gsd_exec`. Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
 | `agent classify-failure <text>…` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. |
 | `workstream set <name> \| --clear` | Make an existing workstream the active one, or clear it. A name that is invalid or has no workstream is reported in the JSON `error` field. |
 
@@ -2893,13 +3082,13 @@ node gsd-tools.cjs select-revert-commits --range HEAD~20..HEAD --phase 3 --raw
 
 ### `commit-to-subrepo "<message>" --files <path>...`
 
-Commits files in the sub-repositories listed in `sub_repos` of `.planning/config.json`, one commit per sub-repository. The message is required, `sub_repos` must be non-empty, and `--files` is required, each a usage error. Each path is assigned to the sub-repository whose name is the longest prefix of the path (`sub_repos: ["packages", "packages/core"]` sends `packages/core/x.ts` to `packages/core`); a path matching none is reported on stderr and listed in `unmatched`. Within each sub-repository the verb stages the named paths (relative to it) and commits only those, never the rest of the index. A path that fails to stage unstages what this call staged and records `staging_failed` (or `staging_timeout`) for that sub-repository.
+Commits files in the sub-repositories listed in `sub_repos` of `.planning/config.json`, one commit per sub-repository. The message is required, `sub_repos` must be non-empty, and `--files` is required, each a usage error. Each path is assigned to the sub-repository whose name is the longest prefix of the path (`sub_repos: ["packages", "packages/core"]` sends `packages/core/x.ts` to `packages/core`); a path matching none is reported on stderr and listed in `unmatched`. Each sub-repository that has files in the call must be a git repository of its own. This also applies to a name in `config.json` that the detected folders do not include. The stop applies to each folder name (text) in the list. The list of the active workstream file wins over the root list, also in the older `sub_repos` spelling. If such a folder is not a repository of its own, the verb stops with an error. It then stages nothing, commits nothing and does not change `config.json`. Within each sub-repository the verb stages the named paths (relative to it) and commits only those, never the rest of the index. A path that fails to stage unstages what this call staged and records `staging_failed` (or `staging_timeout`) for that sub-repository.
 
 Output: `{committed, repos: {<repo>: {committed, hash, files, reason?, error?}}, unmatched?}`. `committed` is `true` when any sub-repository committed. A sub-repository that did not commit carries `reason`: `nothing_to_commit`, `staging_failed`, `staging_timeout`, `commit_timeout` or `error`. With `--raw` the output is `<repo>:<hash>` pairs, `skip` standing for a missing hash.
 
 ### `pr-subrepo "<message>" --repo <path> --branch <name>`
 
-Puts a sub-repository's tracked changes on a new branch and pushes it, ready for a pull request. The message, `--repo` and `--branch` are required; `--branch` must not start with `-`; `--repo` must resolve inside the project root (an escaping path is refused). The verb collects the tracked changes of the sub-repository (untracked files are excluded; a rename counts both paths), refuses when the branch already exists, creates the branch, stages exactly those files, commits them with the message, and runs `git push --set-upstream origin <branch>`. It does not open the pull request.
+Puts a sub-repository's tracked changes on a new branch and pushes it, ready for a pull request. The message, `--repo` and `--branch` are required; `--branch` must not start with `-`; `--repo` must resolve inside the project root (an escaping path is refused). The folder must be a git repository of its own. If it is not, the verb stops with an error before it runs `git status`. The verb collects the tracked changes of the sub-repository (untracked files are excluded; a rename counts both paths), refuses when the branch already exists, creates the branch, stages exactly those files, commits them with the message, and runs `git push --set-upstream origin <branch>`. It does not open the pull request.
 
 | Result | Output |
 |--------|--------|
@@ -2907,6 +3096,14 @@ Puts a sub-repository's tracked changes on a new branch and pushes it, ready for
 | Pushed | `{ok: true, repo, branch, committed: true, files, commit_hash, remote_url, remote_slug}`; `remote_slug` is the `owner/repo` of a GitHub `origin`, else `null` |
 | Staging or commit fails | The branch is deleted and the previous branch restored; the verb exits with an error |
 | Push fails | The error names the retry command; the local branch and its commit are kept |
+
+### `quick-tasks-task-json`
+
+```bash
+printf '%s' "$DESCRIPTION" | node gsd-tools.cjs quick-tasks-task-json --quick-id <quick_id> --quick-modes <set> --raw
+```
+
+Decides whether a `/gsd-quick` task schedules an annotated hook (one whose `executionContexts` lists `quick`, ADR-6178 D3) and writes `<quick_id>-TASK.json` in its task directory only when it does. For every quick-host cell the mode set enables (the `always` cells, plus `discuss` and `validate` cells when those modes are set), the hooks the quick context resolves at the cell's point that match its kind and target count as scheduled. With at least one, it writes `{ schema_version: 1, quick_id, slug, batch_id: null, description, description_truncated }` atomically and prints `{ written: true, task_file, scheduled }`; with none it writes nothing, looks up no directory and prints `{ written: false, task_file: null, scheduled: 0 }`. The description is read from stdin, never from argv. Past 16 KiB of UTF-8 it is cut at a character boundary, `description_truncated` is `true`, and the full text is written first to `<quick_id>-DESCRIPTION.md`. A malformed id or mode set and a missing flag are errors; so are, when a hook is scheduled, a task directory that does not exist (or more than one), an empty or unreadable description, and a task file that already exists (it is written once).
 
 ### `quick-tasks-migrate`
 
@@ -2986,7 +3183,7 @@ node gsd-tools.cjs worktree base-check --observed-fork-base <sha>
 
 # Write worktree.baseRef:"head" into .claude/settings.local.json (no-clobber).
 # Returns JSON: { changed, skipped, previous, baseRef, file }
-node gsd-tools.cjs worktree set-baseref
+gsd_exec worktree set-baseref
 ```
 
 **`worktree base-check`** reads `worktree.baseRef` from a three-layer cascade — `.claude/settings.local.json`, then `.claude/settings.json`, then the user/global `settings.json` under `CLAUDE_CONFIG_DIR` (or `~/.claude`) — and compares the current `HEAD` SHA against `origin/HEAD`. Project-level settings take precedence over the user/global layer, so a machine-wide `worktree.baseRef:"head"` set via `/config` is honored when no project override exists. The result names the settings layer that produced the value in `baseRefLayer` (`runtime-local`, `runtime-shared`, `runtime-user`, or `null` when `worktree.baseRef` is set nowhere); a layer whose `baseRef` is not a string is skipped. The layer is provenance only: it does not change `shouldDegrade` or `reason`. A settings layer that cannot be read or parsed is skipped, and the resolver now writes its one-time unusable-config warning to stderr for it; stdout and the verdict are unaffected. The `shouldDegrade` field is `true` when the execute-phase orchestrator will fall back to sequential execution. `--mode` declares who creates the isolated worktree (#3659): `harness-worktree` (the default — the runtime harness forks it) or `orchestrator-worktree` (GSD itself runs `git worktree add` with an explicit start-point). `worktree.baseRef:"head"` is honored by the orchestrator by construction and by the Claude Code harness as measured from all three settings layers (#4588; the #48 finding that the harness did not read the setting predates upstream claude-code#54940); Cursor, the other `harness-worktree` host, is unmeasured. With `"head"` set the check does not compare in either mode unless `--observed-fork-base` is given (below), with one further exception under `harness-worktree` and no observation: when a Claude Code `WorktreeCreate` hook is configured in any of the same three settings files, or one of them does not parse, the hook creates the agent worktree and Claude Code does not apply `worktree.baseRef` to it, so the check compares `HEAD` against `origin/HEAD` as if the setting were absent (#4588). The #4868 prior-worktree observation is **not** consulted on that path: a worktree sitting at `HEAD` records nothing about which creator made it, so one the plain harness left there before the hook was configured would read as evidence for the hook (#4881). Pass `--observed-fork-base` for a trusted verdict on a hook host. Hooks from managed policy settings, a `--settings` file, plugins, agent frontmatter or SDK registrations are not visible to the check; the exit-42 guard remains the backstop for those. `--observed-fork-base <sha>` supplies the fork base a worktree created for a dispatch was actually measured to have (`git rev-parse HEAD` inside it, before any commit — a full 40- or 64-hex sha, case-insensitive; abbreviations are refused because the comparison is exact); when given, it replaces the `origin/HEAD` inference as the fork side of the comparison and `"head"` no longer short-circuits — the verdict then reports a measurement, and a mismatch under `"head"` means the worktree was not forked from HEAD despite the setting. Invalid values for either flag fail closed with an error. Possible `reason` values:
@@ -3204,10 +3401,10 @@ node gsd-tools.cjs check evaluation-scope [--phase <phase>] [--phase-dir <dir>] 
 node gsd-tools.cjs check gap-analysis-plan-post <phase-dir> [<requirement-ids>]
 
 # Evaluate a gate predicate
-node gsd-tools.cjs check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
+gsd_exec check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
 
 # Test-tier prohibition gate
-node gsd-tools.cjs check prohibition-enforcement [<request.json>] [--json <json>]
+gsd_exec check prohibition-enforcement [<request.json>] [--json <json>]
 
 # Validate a RED evidence record
 node gsd-tools.cjs check tdd-red-evidence <record.json>

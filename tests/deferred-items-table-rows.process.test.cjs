@@ -154,6 +154,7 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     // `date` is a shell function here, so the rows carry a fixed day.
     const script = [
       `date() { printf '%s\\n' ${DATE}; }`,
+      'gsd_run() { node "$RUNTIME_DIR/gsd-core/bin/gsd-tools.cjs" "$@"; }',
       // What Windows does to the block: a native jq.exe ends each line with CR, and Git Bash
       // started by a native process makes one backslash of a doubled one.
       ...(asWindows ? [

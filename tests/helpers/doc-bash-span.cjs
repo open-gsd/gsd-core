@@ -32,7 +32,7 @@ function span(relFile, from, through) {
 }
 
 /**
- * Run `lines` under bash with `gsd_run` stubbed to print `stdout` and return `rc`. `setE` runs them
+ * Run `lines` under bash with `gsd_run` and `gsd_exec` stubbed to print `stdout` and return `rc`. `setE` runs them
  * under `set -e`; `preamble` lines (variable seeds) run first; `probe` runs last (read variables).
  * `timeoutMs` bounds the bash run (the seam's backstop when omitted); a block that fans out to several CLI and
  * jq spawns passes a larger one.
@@ -47,6 +47,7 @@ function runBash(lines, { stdout, rc }, { setE = true, preamble = [], probe = ''
   const script = [
     ...(setE ? ['set -e'] : []),
     'gsd_run() { printf %s "$STUB_OUT"; return "$STUB_RC"; }',
+    'gsd_exec() { printf %s "$STUB_OUT"; return "$STUB_RC"; }',
     'command -v jq >/dev/null 2>&1 || jq() { "$STUB_NODE" "$STUB_JQ" "$@"; }',
     ...preamble,
     ...lines,

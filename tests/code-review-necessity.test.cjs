@@ -5,7 +5,7 @@
  *
  * The reviewer and fixer are agent `.md` files: their text IS what the runtime loads, so these
  * assertions read shipped prose (CONTRIBUTING.md "source-text-is-the-product"). Where a rule has
- * an executable form — the present_results frontmatter parse — the shipped fence is RUN instead.
+ * an executable form — the summary of review.accept (#7878) — the verb is RUN instead.
  *
  * The necessity marker is produced by one agent and consumed by another (and mirrored into both
  * compact variants and the reference). That is the generative-fix-divergence shape, so the marker
@@ -16,14 +16,11 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const h = require('./helpers/code-review-run-cli.cjs');
 
-const HAS_BASH = process.platform !== 'win32';
 const ROOT = path.resolve(__dirname, '..');
 const AGENTS = path.join(ROOT, 'agents');
 const REFERENCE = path.join(ROOT, 'gsd-core', 'references', 'necessity-review.md');
-const REVIEW_WORKFLOW = path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md');
 
 const REVIEWERS = ['gsd-code-reviewer.md', 'gsd-code-reviewer.compact.md'];
 const FIXERS = ['gsd-code-fixer.md', 'gsd-code-fixer.compact.md'];
@@ -41,28 +38,12 @@ const SUBTYPES = [
 const LAZY_READ = 'Read `~/.claude/gsd-core/references/necessity-review.md`';
 const EAGER_IMPORT = '@~/.claude/gsd-core/references/necessity-review.md';
 
-function presentResultsFence() {
-  const src = read(REVIEW_WORKFLOW);
-  const open = src.indexOf('<step name="present_results">');
-  assert.notStrictEqual(open, -1, 'present_results step must exist');
-  const lines = src.slice(open, src.indexOf('</step>', open)).split('\n');
-  const start = lines.findIndex((l) => /^```bash\s*$/.test(l));
-  const end = lines.findIndex((l, i) => i > start && /^```\s*$/.test(l));
-  return lines.slice(start + 1, end).join('\n');
-}
-
-function runPresentResults(frontmatterLines) {
-  const dir = createTempDir('gsd-4100-present-');
-  try {
-    const review = path.join(dir, '01-REVIEW.md');
-    fs.writeFileSync(review, ['---', ...frontmatterLines, '---', '', 'body info: 99 necessity: 98'].join('\n'));
-    const script = [presentResultsFence(), 'printf "%s|%s|%s\\n" "$INFO" "$NECESSITY" "$TOTAL"'].join('\n');
-    const res = runHook('-c', [script], {
-      interpreter: 'bash', env: { ...process.env, REVIEW_PATH: review },
-    });
-    assert.strictEqual(res.exitCode, 0, res.stderr);
-    return res.stdout.trim().split('\n').pop();
-  } finally { cleanup(dir); }
+/** The messages that `review.accept` prints for a REVIEW.md with this frontmatter. */
+function summaryOf(t, frontmatterLines) {
+  const { root, phase } = h.project(t, { config: { commit_docs: false } });
+  h.write(root, `${phase}/02-REVIEW.md`, ['---', ...frontmatterLines, '---', '', 'body info: 99 necessity: 98'].join('\n'));
+  const { run } = h.start(root, '2');
+  return h.verb(root, 'review.accept', run).messages.join('\n');
 }
 
 describe('#4100 reviewer rubric', () => {
@@ -122,24 +103,28 @@ describe('#4100 fixer scope', () => {
   }
 });
 
-describe('#4100 code-review present_results', () => {
-  test('displays the necessity sub-count', () => {
-    assert.ok(/Necessity:\s+\$\{NECESSITY/.test(read(REVIEW_WORKFLOW)), 'present_results must display the necessity count');
+describe('#4100 code-review summary (review.accept)', () => {
+  test('displays the necessity sub-count', (t) => {
+    const out = summaryOf(t, ['status: issues_found', 'files_reviewed: 1', 'findings:', '  total: 1', '  necessity: 1']);
+    assert.match(out, /Necessity:\s*1\b/, 'the summary must display the necessity count');
   });
 
-  test('INFO and NECESSITY parse independently from the frontmatter', { skip: !HAS_BASH }, () => {
-    const out = runPresentResults([
+  test('INFO and NECESSITY parse independently from the frontmatter', (t) => {
+    const out = summaryOf(t, [
       'status: issues_found', 'files_reviewed: 2', 'findings:', '  critical: 1',
       '  warning: 2', '  info: 3', '  total: 6', '  necessity: 4',
     ]);
-    assert.strictEqual(out, '3|4|6');
+    assert.match(out, /Info:\s*3\n/, out);
+    assert.match(out, /Necessity:\s*4 /, out);
+    assert.match(out, /Total:\s*6\n/, out);
   });
 
-  test('an absent necessity key reads as empty, not as another count', { skip: !HAS_BASH }, () => {
-    const out = runPresentResults([
+  test('an absent necessity key is not assessed, not another count', (t) => {
+    const out = summaryOf(t, [
       'status: issues_found', 'files_reviewed: 1', 'findings:', '  critical: 0',
       '  warning: 0', '  info: 2', '  total: 2',
     ]);
-    assert.strictEqual(out, '2||2');
+    assert.match(out, /Info:\s*2\n/, out);
+    assert.match(out, /Necessity:\s*not assessed/, out);
   });
 });

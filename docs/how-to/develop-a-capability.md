@@ -119,6 +119,28 @@ Choose the hook kind that matches the behaviour:
 
 Declare file artefact flow with `produces` and `consumes`. The registry uses those arrays to order hooks and to reject unsatisfied dependencies.
 
+### Run a hook in `/gsd-quick`
+
+A hook without `executionContexts` keeps running where it always did: in the phase loop and at
+`/gsd-quick`'s legacy call sites. To dispatch it as part of a quick task with the quick arguments,
+add `"executionContexts": ["phase", "quick"]` (or `["quick"]` for quick tasks only). To keep it out
+of every quick call site, add `["phase"]`. An annotated hook must use a cell the quick host
+publishes. The generated quick matrix of
+[`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks) lists them:
+`plan:pre` steps, gates and planner contributions, and `execute:post` steps and gates. Raise the manifest's
+`engines.gsd` floor to the version that table names, since an older GSD would never dispatch it.
+A command step or query gate receives `--quick "<quick_id>" --quick-modes "<set>"` instead of
+`--phase`. A skill, agent or agent-verdict gate receives the `quickContext` object of
+`loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. Either can read
+the description from `<quick_id>-TASK.json` in the task directory, when the task wrote one. It may run more
+than once for one task, so make it idempotent.
+
+To block a quick task, use a `predicate` gate on a condition of the whole checkout, such as a test
+command that must pass. An annotated `query` gate cannot pass yet, and the registry build and the
+capability loader warn about it. For what each form of `check` receives in a quick task, and which
+artifacts a quick step may consume, see the
+[`executionContexts` reference](../reference/capability-manifest.md#executioncontexts).
+
 ### Check the point dispatches your kind
 
 A point having a call site does not mean it dispatches every kind. Each host workflow decides, per
@@ -283,7 +305,7 @@ From GSD 1.6.0, capabilities are versioned (the `version` field is required in `
 - **Tutorial** — [Build your first capability](../tutorials/build-your-first-capability.md): scaffold and install a declarative capability end-to-end in under ten minutes.
 - **How-to** — [Publish a capability](../how-to/publish-a-capability.md): package and distribute a capability via a URL or registry.
 - **How-to** — [Import a capability from a URL](../how-to/import-a-capability-from-a-url.md): install a third-party capability from a git URL, tarball, or npm package.
-- **How-to** — [Version and update a capability](../how-to/version-a-capability.md): manage `version`, `engines.gsd`, and `compatVersions`; use `gsd capability update`.
+- **How-to** — [Version and update a capability](../how-to/version-a-capability.md): manage `version`, `engines.gsd`, and `compatVersions`. Use `gsd_exec capability update`.
 - **How-to** — [Remove a capability](../how-to/remove-a-capability.md): uninstall cleanly with `gsd capability remove`, including the `--purge-data` option.
 - **How-to** — [Ship a reviewer lane in your capability](../how-to/ship-a-reviewer-lane.md): declare a `reviewer` body so GSD can invoke your external review CLI or model endpoint; an installed lane runs through `/gsd-code-review <phase> --<flag>` (GSD 1.14.0+).
 - **How-to** — [List your reviewer lane in the registry](../how-to/list-your-reviewer-lane.md): publish a lane to the Reviewer Lane Registry (GSD 1.9.1+) so other people can find and install it.

@@ -169,6 +169,19 @@ Reference sibling ADRs by filename, not by title prose: `see \`0001-dispatch-pol
 
 ## AI-agent-assisted work
 
+### Simplified Technical English (ASD-STE100)
+
+All English Markdown files in this repository must adhere to Simplified Technical English (STE).
+
+**Normative standard:**
+
+- **Author:** Aerospace, Security and Defence Industries Association of Europe (ASD) / Simplified Technical English Maintenance Group (STEMG)
+- **Title:** *ASD-STE100 Simplified Technical English: Standard for Technical Documentation*
+- **Edition:** Issue 9, 15 January 2025, Brussels, Belgium
+- **Registration:** European Union Trade Mark No. 017966390 (https://www.asd-ste100.org/)
+
+All AI agents must submit skill file updates in ASD-STE100 Simplified Technical English. Edit the canonical command sources under `commands/gsd/*.md`, regenerate `skills/gsd-*/SKILL.md` and `pi/package-skills/gsd-*/SKILL.md`, and pass `npm run lint:ste`.
+
 ### When AI assistance is appropriate
 
 AI assistance is appropriate for every contribution type. The bar for correctness and review quality does not change because the code was AI-assisted.

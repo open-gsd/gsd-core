@@ -6,10 +6,10 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 if [ -n "${PHASE_REQ_IDS}" ]; then
-  gsd_run query requirements.revert-phase ${PHASE_REQ_IDS} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
-  gsd_run query commit "docs(phase-{X}): revert premature Complete requirements after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${PLANNING_ROOT}/REQUIREMENTS.md" >/dev/null 2>&1 || true
+  gsd_run query requirements.revert-phase ${PHASE_REQ_IDS} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
+  gsd_run query commit "docs(phase-{X}): revert premature Complete requirements after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${PLANNING_ROOT}/REQUIREMENTS.md" >/dev/null
 fi
 ```

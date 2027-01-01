@@ -7,7 +7,7 @@ GSD resolves one capability state from three places: whether the capability is i
 > **First-party vs. installed: pick the right off-switch.** The path depends on where the capability came from.
 >
 > - A **first-party** capability — one that ships with GSD (for example `ui`, `code-review`, `research`) — is turned off with `gsd capability disable <id>` or gated with `gsd capability set <id> --gate …`. These verbs validate `<id>` against the built-in capability registry.
-> - An **installed third-party overlay** — one you added with `gsd capability install …` — is **not** in that build-time registry, so `disable`/`enable`/`set` reject it with `unknown capability: "<id>"`. The off-switch for an installed overlay is `gsd capability remove <id> --scope <scope>`.
+> - An **installed third-party overlay** — one you added with `gsd_exec capability install …` — is **not** in that build-time registry, so `disable`/`enable`/`set` reject it with `unknown capability: "<id>"`. The off-switch for an installed overlay is `gsd capability remove <id> --scope <scope>`.
 >
 > The rest of this guide covers first-party capabilities. For installed overlays, jump to [Turn off an installed third-party capability](#turn-off-an-installed-third-party-capability).
 
@@ -69,7 +69,7 @@ If you gate every hook of a capability off while it is still surfaced, `gsd capa
 
 ## Turn off an installed third-party capability
 
-A capability you added with `gsd capability install …` is an **installed overlay**, not a first-party capability. It is not present in the build-time registry that `disable`/`enable`/`set` validate against, so those verbs reject it:
+A capability you added with `gsd_exec capability install …` is an **installed overlay**, not a first-party capability. It is not present in the build-time registry that `disable`/`enable`/`set` validate against, so those verbs reject it:
 
 ```bash
 gsd capability disable my-overlay

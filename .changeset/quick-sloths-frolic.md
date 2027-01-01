@@ -2,4 +2,4 @@
 type: Fixed
 pr: 7779
 ---
-With `--include-archived`, `phases list --type plans` and `phases list --type summaries` now read files from the archived phase directory, including when selecting a phase by number.
+**`phases list --include-archived` reads archived plans and summaries** — the command looked for archive labels under the live `phases/` directory instead of reading the archived files.

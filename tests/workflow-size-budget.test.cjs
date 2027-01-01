@@ -918,7 +918,7 @@ describe('#3324: no @-include lines inside Agent() prompt strings', () => {
   test('execute-plan.md Pattern A dispatch carries the same gate semantics (#3370)', () => {
     const patternA = dispatchRegion(
       'execute-plan.md',
-      '**Pattern A:** init_agent_tracking',
+      '**Pattern A:** Run init_agent_tracking',
       '**Pattern B:** Execute segment-by-segment',
     );
     // AC 4: the single-plan-level dispatch path is covered, not just execute-phase.

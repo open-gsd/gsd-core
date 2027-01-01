@@ -1142,12 +1142,12 @@ node gsd-tools.cjs intel api-surface              # 渲染 api-map.json → API-
 
 | 标志 | 描述 |
 |------|-------------|
-| `--sync` | 更新后从 GSD 注册表同步技能 |
+| `--sync --from <runtime> --to <runtime>` | 检查一个运行时的 GSD 技能。`--to` 必须与 `--from` 是同一个运行时 |
 | `--reapply` | 更新后恢复本地修改（补丁） |
 
 ```bash
 /gsd-update                         # 检查更新并安装
-/gsd-update --sync                  # 更新并同步技能
+/gsd-update --sync --from claude --to claude   # 检查一个运行时的技能
 /gsd-update --reapply               # 更新并重新应用本地补丁
 ```
 
