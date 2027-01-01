@@ -1603,9 +1603,12 @@ test('from-gsd2 --force does not replace a config.json that holds a command (#79
   assert.strictEqual(fs.readFileSync(config, 'utf-8'), before);
   const preview = invoke(['from-gsd2', '--force', '--dry-run'], ctx);
   assert.notStrictEqual(preview.isError, true, preview.content[0].text);
-  // `--dry-run` as the value of a global flag is not the flag of the command.
+  // #5933: `--default --dry-run` is refused at the global-flag read — the
+  // dash-led value is no longer swallowed as the default value, so it never
+  // reaches the command as data. The config stays untouched either way.
   const valued = invoke(['from-gsd2', '--force', '--default', '--dry-run'], ctx);
-  assertSettingRefused(valued, 'workflow.test_command', 'from-gsd2 --force --default --dry-run');
+  assert.strictEqual(valued.isError, true, valued.content[0].text);
+  assert.ok(valued.content[0].text.includes('--default has no value'), valued.content[0].text);
   assert.strictEqual(fs.readFileSync(config, 'utf-8'), before);
 });
 
