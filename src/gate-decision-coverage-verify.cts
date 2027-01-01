@@ -23,7 +23,7 @@ import {
   buildVerifyMessage,
   resolveTrackerBodies,
 } from './decision-coverage-support.cjs';
-import { unreadCommitsNote } from './gate-evaluation-scope.cjs';
+import { unreadCommitsNote, unreadListedFilesNote } from './gate-evaluation-scope.cjs';
 import type { UncoveredItem, TrackerResolveDeps } from './decision-coverage-support.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
@@ -156,9 +156,11 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   }
 
   if (notHonored.length > 0 && tracker.value.missingResolver) return unreadableVerify(`${tracker.value.missingResolver.span}: ${tracker.value.missingResolver.reason}`);
-  const message = notHonored.length > 0 && commitMessages.kind === 'unreadable'
-    ? `${buildVerifyMessage(notHonored)}\n\n${unreadCommitsNote(commitMessages.reason)}`
-    : buildVerifyMessage(notHonored);
+  const notes = notHonored.length === 0 ? [] : [
+    ...(commitMessages.kind === 'unreadable' ? [unreadCommitsNote(commitMessages.reason)] : []),
+    ...(modifiedFiles.unread !== undefined ? [unreadListedFilesNote(modifiedFiles.unread)] : []),
+  ];
+  const message = [buildVerifyMessage(notHonored), ...notes].join('\n\n');
   return gateVerdict(notHonored.length === 0 ? 'pass' : 'advisory', false, {
     skipped: false,
     blocking: false,

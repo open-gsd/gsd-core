@@ -284,7 +284,7 @@ const MODIFIED_FILES_MAX_BYTES = 256 * 1024;
  * (`historyFilePlaces`, #7888), contained to that folder and capped at `MODIFIED_FILES_MAX_COUNT` files /
  * `MODIFIED_FILES_MAX_BYTES` each.
  */
-export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> {
+export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> & { unread?: string } {
   requireProjectContext(ctx, 'readModifiedFilesContent');
   let places: ReturnType<typeof historyFilePlaces> | undefined;
   const out: string[] = [];
@@ -305,7 +305,7 @@ export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[
       // prefix. Read the value the predicate RETURNED; do not re-derive the path.
       places ??= historyFilePlaces(ctx);
       // As with unread commits (#7317): the other evidence counts, and the gate notes what it did not see.
-      if ('reason' in places) return evidenceFound('');
+      if ('reason' in places) return { ...evidenceFound(''), unread: places.reason };
       const { candidate, root } = places.of(file);
       const contained = tryWithinRoot(candidate, root, PathAcceptance.AbsoluteInsideRoot);
       if (contained === null) continue;

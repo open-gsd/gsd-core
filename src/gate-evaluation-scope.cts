@@ -165,6 +165,11 @@ export function unreadCommitsNote(reason: string): string {
   return `The phase's commits could not be determined (${toMessageText(reason)}), so evidence in them was not seen.`;
 }
 
+/** #7888: the same note for the files that the summaries list. */
+export function unreadListedFilesNote(reason: string): string {
+  return `The files that the summaries list were not read (${toMessageText(reason)}), so evidence in them was not seen.`;
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** Paths that are never part of a code-review or UI scope (planning artifacts, lockfiles). */
@@ -809,8 +814,8 @@ function topFault(gitCommonDir: string | null, top: string, folder: string): 'ot
   // `core.worktree` can name a linked worktree of the same repository, which only this tells apart.
   if (!isInside(top, folder)) return 'other-top-level';
   const of = resolveProjectContext(top, { explicit: top }).gitCommonDir;
-  // No repository is found at the top level, so git named none.
-  if (of === null) return 'no-answer';
+  // No repository is found at the top level: git can still name it (`core.worktree` on the folder above).
+  if (of === null) return isTopOf(top, folder) ? 'other-top-level' : 'no-answer';
   if (!isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return 'other-top-level';
   const own = probeOwnRepository(top, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING });
   if (own.kind === 'own' || (own.kind === 'no-answer' && own.result.exitCode === 127)) return null;
@@ -944,13 +949,14 @@ function readableCheckout(ctx: ProjectContext): WorkingCheckout | null {
 
 /**
  * #7888: the linked worktree of a listed sub-repo in which the shell works (`dir`), and the folder of that sub-repo
- * (`subRepo`, a real path). Null elsewhere, also for a folder that is no repository of its own (#8113).
+ * (`subRepo`, a real path; `folder`, as `planning.sub_repos` names it). Null elsewhere, also for a folder that is no
+ * repository of its own (#8113).
  */
-export function subRepoWorktree(ctx: ProjectContext): { dir: string; subRepo: string } | null {
+export function subRepoWorktree(ctx: ProjectContext): { dir: string; subRepo: string; folder: string } | null {
   requireProjectContext(ctx, 'subRepoWorktree');
   const checkout = readableCheckout(ctx);
   if (checkout?.kind !== 'sub-repo' || realDir(checkout.dir) === realDir(checkout.realPath)) return null;
-  return { dir: checkout.dir, subRepo: realDir(checkout.realPath) };
+  return { dir: checkout.dir, subRepo: realDir(checkout.realPath), folder: checkout.folder };
 }
 
 /** The repository that does not answer and in which the user works, or null. */
@@ -1417,7 +1423,8 @@ function isTopOf(top: string, folder: string): boolean {
  * #7888: where a file that a SUMMARY lists is read (`candidate`), and the folder that it must be in (`root`). The place
  * follows from the words of the path; the containment check of the caller resolves the links. A relative path starts at
  * the project folder. In a linked worktree, "the folder that the worktree stands for" is the project folder, or the
- * folder of its sub-repo.
+ * folder of its sub-repo: its real path, and the first listed name of it. Another link to it is not that folder, by the
+ * words of the path.
  *   1. In the worktree of the shell: there.
  *   2. Else in the planning folder of the project: in the project folder.
  *   3. Else in the folder that the worktree stands for: the same place of the worktree.
@@ -1438,7 +1445,10 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
   // A folder is named as the context has it, or by its real path.
   const spellings = (folder: string): string[] => [folder, realDir(folder)];
   const planning = [path.join(project, '.planning'), path.join(realProject, '.planning')];
-  /** The path of `file` below the first spelling that holds it, by its words, or null. */
+  /**
+   * The path of `file` below the first spelling that holds it, by its words, or null. The letter case must match: on a
+   * disk that ignores case, `API/a.js` for the folder `api` is read in the main folder.
+   */
   const below = (file: string, folders: string[]): string | null => {
     for (const folder of folders) {
       const inside = tryWithinRootLexical(file, folder);
@@ -1452,7 +1462,7 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
   if (at.top !== undefined) tree = { top: at.top, stands: [project, realProject], place: at.dir };
   else if (worktree !== null) {
     const given = path.join(project, path.relative(realProject, worktree.subRepo));
-    tree = { top: worktree.dir, stands: [given, worktree.subRepo], place: worktree.dir };
+    tree = { top: worktree.dir, stands: [given, worktree.subRepo, worktree.folder], place: worktree.dir };
   }
   return {
     of: (file) => {
