@@ -801,16 +801,22 @@ function repositoryBelow(root: string, dir: string): string | null {
 
 /**
  * One rule for all layouts: where a repository answers for a folder, its top level contains the folder, is a
- * repository of its own, or bare and without one, and has the same common git folder.
+ * repository of its own, or bare and without one, and has the same common git folder. Null where that holds, and
+ * without git, which the lookups report themselves.
  */
-function isOwnTop(gitCommonDir: string | null, top: string, folder: string): boolean {
-  if (gitCommonDir === null) return true;
+function topFault(gitCommonDir: string | null, top: string, folder: string): 'other-top-level' | 'no-answer' | null {
+  if (gitCommonDir === null) return null;
   // `core.worktree` can name a linked worktree of the same repository, which only this tells apart.
-  if (!isInside(top, folder)) return false;
+  if (!isInside(top, folder)) return 'other-top-level';
   const of = resolveProjectContext(top, { explicit: top }).gitCommonDir;
-  if (of === null || !isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return false;
-  return probeSubRepo(top) === 'own'
-    || localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: top }).stdout.trim() === 'true';
+  // No repository is found at the top level, so git named none.
+  if (of === null) return 'no-answer';
+  if (!isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return 'other-top-level';
+  const own = probeOwnRepository(top, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING });
+  if (own.kind === 'own' || (own.kind === 'no-answer' && own.result.exitCode === 127)) return null;
+  const bare = localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: top }).stdout.trim() === 'true';
+  if (bare) return null;
+  return own.kind === 'no-answer' || own.kind === 'unreadable' ? 'no-answer' : 'other-top-level';
 }
 
 /** What `workingCheckout` answers. `dir` is where git runs; `folder` and `realPath` are the listed sub-repo. */
@@ -896,17 +902,21 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   }
   const project = silentProject(projectRoot);
   const below = startDir ? repositoryBelow(projectRoot, startDir) : null;
+  // Through a link the context can spell the git folder from the link (`readGitLayout`): ask for the real folder.
+  const shellCommon = ctx.startDir === undefined || ctx.startDir === startDir
+    ? ctx.gitCommonDir
+    : resolveProjectContext(startDir, { explicit: startDir }).gitCommonDir;
   const isProjectRepository = (): boolean => {
-    const { gitCommonDir } = ctx;
-    if (gitCommonDir === null || passedOver(projectRoot) !== null) return false;
+    if (shellCommon === null || passedOver(projectRoot) !== null) return false;
     const of = resolveProjectContext(projectRoot, { explicit: projectRoot }).gitCommonDir;
-    return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
+    return of !== null && isInside(of, shellCommon) && isInside(shellCommon, of);
   };
   const ofShell = !project && isProjectRepository();
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
-    if (!isOwnTop(ctx.gitCommonDir, worktreeRoot, startDir)) {
+    const fault = topFault(shellCommon, worktreeRoot, startDir);
+    if (fault !== null) {
       const silentFolder = { name: '', folder: projectRoot, realPath: realOf(projectRoot) };
-      return { kind: 'unanswered', silent: { ...silentFolder, reason: 'other-top-level' } };
+      return { kind: 'unanswered', silent: { ...silentFolder, reason: fault } };
     }
     return { kind: 'project', dir: ofShell ? worktreeRoot : projectRoot, leading: [] };
   }
@@ -1390,7 +1400,7 @@ function historyFolder(ctx: ProjectContext): { dir: string; top?: string } | { r
   // `core.worktree` can name another top for the project, and a folder can be a link: git must answer in `dir` for the
   // checkout of the shell.
   const proven = stat.kind === 'found' && stat.value.isDirectory()
-    && isOwnTop(ctx.gitCommonDir, shellTop, dir) && isTopOf(shellTop, dir);
+    && topFault(ctx.gitCommonDir, shellTop, dir) === null && isTopOf(shellTop, dir);
   // `top` is set for another checkout only.
   return proven ? { dir, top: checkout.dir } : { reason: 'project-folder-not-in-checkout' };
 }
