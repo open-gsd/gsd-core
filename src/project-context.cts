@@ -1032,7 +1032,9 @@ function commonDirAt(folder: string): string | null {
   const dotGit = path.join(folder, '.git');
   const entry = lstatOrNull(dotGit);
   if (entry?.isDirectory()) return dotGit;
-  const named = entry?.isFile() ? readGitPointer(dotGit) : null;
+  // Read whole: the path may hold a line break, and git takes off only the line ends at the end.
+  const pointer = entry?.isFile() ? readSmallFile(dotGit, GIT_POINTER_MAX_BYTES) : null;
+  const named = pointer === null ? null : (/^gitdir: ([\s\S]+?)[\r\n]*$/.exec(pointer)?.[1] ?? null);
   if (named === null) return null;
   const gitDir = path.resolve(folder, named);
   const common = readSmallFile(path.join(gitDir, 'commondir'), GIT_POINTER_MAX_BYTES);
