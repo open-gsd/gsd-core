@@ -43,7 +43,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
-import { requireProjectContext, probeGitTopLevel, probeOwnRepository, readOwnGitEntry, resolveProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, probeOwnRepository, readOwnGitEntry, readRootGitEntry, resolveProjectContext, type ProjectContext } from './project-context.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -688,24 +688,32 @@ function commitRepository(dir: string, leading: readonly string[] = []): CommitR
   };
 }
 
-/** Whether a `planning.sub_repos` folder is a repository of its own, so that git may run in it (#8113). */
-const isOwnSubRepo = (dir: string): boolean =>
-  probeOwnRepository(dir, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING }).kind === 'own';
+/** What a `planning.sub_repos` folder is (`probeOwnRepository`, #8113); git may run there only when `own`. */
+const probeSubRepo = (dir: string) =>
+  probeOwnRepository(dir, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING }).kind;
 
 /**
  * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder
  * that is a repository of its own. A list of sub-repos that cannot be read leaves the project folder alone.
+ * `unanswered` lists the folders that cannot say whether they hold a commit, by the rule of `commitIsAncestor` (#8113):
+ * all but a folder without a `.git` entry that is not a repository of its own.
  */
-export function commitRepositories(ctx: ProjectContext): CommitRepository[] {
+export function commitRepositories(ctx: ProjectContext): { repositories: CommitRepository[]; unanswered: string[] } {
   requireProjectContext(ctx, 'commitRepositories');
-  const own = commitRepository(ctx.projectRoot);
+  const repositories = [commitRepository(ctx.projectRoot)];
+  const unanswered: string[] = [];
   try {
-    const folders = readSubRepoNames(ctx).map((name) => containedSubRepoDir(ctx, name)).filter(isOwnSubRepo);
-    return [own, ...folders.map((dir) => commitRepository(dir, SUB_REPO_GIT_HARDENING))];
+    for (const dir of readSubRepoNames(ctx).map((name) => containedSubRepoDir(ctx, name))) {
+      const stat = statEvidence(dir);
+      // A folder that is missing or cannot be read leaves the question unanswered, as in `commitIsAncestor`.
+      const kind = stat.kind === 'found' && stat.value.isDirectory() ? probeSubRepo(dir) : 'unreadable';
+      if (kind === 'own') repositories.push(commitRepository(dir, SUB_REPO_GIT_HARDENING));
+      else if (kind !== 'no-entry') unanswered.push(dir);
+    }
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return [own];
-    throw error;
+    if (!(error instanceof ScopeUnreadable)) throw error;
   }
+  return { repositories, unanswered };
 }
 
 /** Whether `dir` is `outer` or below it, with symlinks resolved. */
@@ -738,7 +746,7 @@ function workingCheckout(ctx: ProjectContext): { dir: string; leading: readonly 
       return isInside(of, repoRoot) && isInside(repoRoot, of);
     };
     // Git is not started in a listed folder that is not a repository of its own (#8113).
-    if (subRepos.some((dir) => isOwnSubRepo(dir) && isOfShell(dir))) {
+    if (subRepos.some((dir) => probeSubRepo(dir) === 'own' && isOfShell(dir))) {
       return { dir: worktreeRoot, leading: SUB_REPO_GIT_HARDENING };
     }
     if (isOfShell(projectRoot)) return { dir: worktreeRoot, leading: [] };
@@ -770,7 +778,7 @@ export function checkoutRepository(ctx: ProjectContext): CommitRepository {
  */
 function hasGitEntry(dir: string): boolean {
   for (let at = path.resolve(dir); ; at = path.dirname(at)) {
-    if (readOwnGitEntry(at).kind !== 'none') return true;
+    if (readRootGitEntry(at).kind !== 'none') return true;
     if (path.dirname(at) === at) return false;
   }
 }
@@ -883,6 +891,9 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
   const projectDir = ctx.projectRoot;
   const sources: RepoSource[] = [];
   const seen = new Set<string>();
+  const rootEntry = readRootGitEntry(projectDir);
+  // git passes over an entry that cannot be read and can answer from a parent, so it is not asked.
+  if (rootEntry.kind === 'unreadable') throw new ScopeUnreadable(`workspace-root-unreadable:${rootEntry.reason}`);
   const rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
   let rootTop: string | null = null;
   try {
@@ -891,7 +902,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], given: GitRu
     // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing, as does a bare one, which has
     // no work tree. Otherwise git refuses the repository (dubious ownership) or its `.git` is broken (#7317).
     if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    if (lstatEvidence(path.join(projectDir, '.git')).kind !== 'none' && !isBareRepository(rootGit)) {
+    if (rootEntry.kind === 'found' && !isBareRepository(rootGit)) {
       throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
     }
   }

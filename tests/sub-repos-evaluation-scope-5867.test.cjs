@@ -338,6 +338,24 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     assert.equal(scope.reason, 'workspace-root-unreadable:git-failed:rev-parse');
   });
 
+  test('[independence] an empty `.git` folder at the root is no repository (#8113)', () => {
+    const ws = makeWorkspace(['app']);
+    const sha = commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    fs.mkdirSync(path.join(ws.root, '.git'));
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
+  test('[negative] a `.git` entry at the root that cannot be read is unresolvable (#8113)', { skip: process.platform === 'win32' }, () => {
+    const ws = makeWorkspace(['app']);
+    commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    fs.symlinkSync('.git', path.join(ws.root, '.git'));
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'workspace-root-unreadable:ELOOP');
+  });
+
   // Each makes `rev-parse --verify --quiet HEAD^{commit}` exit 1, as an unborn branch does.
   const BROKEN_HEADS = {
     'a garbage ref file': ['.git/refs/heads/main', 'garbage\n'],

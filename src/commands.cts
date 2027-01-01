@@ -20,7 +20,7 @@ import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './fr
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readOwnGitEntry, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, type ProjectContext } from './project-context.cjs';
 import { isSubRepoShell } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
@@ -2208,7 +2208,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
 
   // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change. A
   // `.git` that git cannot use is not that case: it is refused below, as from the project folder.
-  if (toProject && ctx.provenance.reason === 'not_git_repo' && readOwnGitEntry(ctx.projectRoot).kind === 'none') {
+  if (toProject && ctx.provenance.reason === 'not_git_repo' && readRootGitEntry(ctx.projectRoot).kind === 'none') {
     output({ committed: false, skipped: true, hash: null, reason: 'skipped_no_git_in_project_folder' }, raw, 'skipped');
     return;
   }

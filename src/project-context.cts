@@ -918,6 +918,20 @@ export function readOwnGitEntry(dir: string): OwnGitEntry {
 }
 
 /**
+ * `readOwnGitEntry` for a project root, where a `.git` link that leads nowhere is an entry that git cannot use, not
+ * an absent one (#7317).
+ */
+export function readRootGitEntry(dir: string): OwnGitEntry {
+  const entry = readOwnGitEntry(dir);
+  if (entry.kind !== 'none') return entry;
+  try {
+    return fs.lstatSync(path.join(dir, '.git')).isSymbolicLink() ? { kind: 'found' } : entry;
+  } catch {
+    return entry;
+  }
+}
+
+/**
  * #8113: is `dir` a repository of its own? A `planning.sub_repos` folder must be one before git
  * runs there for it. It needs its own `.git` entry, git must answer from that entry
  * (`safe.bareRepository=explicit`), and the top level that git reports must be `dir` itself.

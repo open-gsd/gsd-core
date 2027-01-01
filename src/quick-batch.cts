@@ -1349,7 +1349,7 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
   if (!isSafeRefArgument(revision)) return null;
   if (subReposProblem(ctx) !== null) return revision;
   const checkout = checkoutRepository(ctx);
-  for (const repo of COMMIT_ID_RE.test(revision) ? [checkout, ...commitRepositories(ctx)] : [checkout]) {
+  for (const repo of COMMIT_ID_RE.test(revision) ? [checkout, ...commitRepositories(ctx).repositories] : [checkout]) {
     const found = repo.git(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`]);
     // `rev-parse --verify` also answers `^<id>` for `^<name>`, which is no commit id.
     if (found.exitCode === 0 && COMMIT_ID_RE.test(found.stdout.trim())) return found.stdout.trim();
@@ -1358,10 +1358,24 @@ function commitId(ctx: ProjectContext, revision: string): string | null {
 }
 
 /**
+ * Why `commitId` cannot tell that no commit `revision` exists: the listed folders that did not answer. Null when each
+ * one answered, and for a name, which is read in the checkout only.
+ */
+function noAnswerCause(ctx: ProjectContext, revision: string): string | null {
+  requireProjectContext(ctx, 'noAnswerCause');
+  if (!COMMIT_ID_RE.test(revision) || subReposProblem(ctx) !== null) return null;
+  return unansweredText(commitRepositories(ctx).unanswered);
+}
+
+/** `git did not answer in "a" and "b"`, or null for no folder. */
+const unansweredText = (folders: readonly string[]): string | null =>
+  folders.length === 0 ? null : `git did not answer in ${folders.map(shownFolder).join(' and ')}`;
+
+/**
  * The checkouts of the repository that have `commit` as their HEAD. One whose folder is gone is left out; git calls it
  * `prunable`, but not when it is locked.
  */
-function checkoutsAt(repo: ReturnType<typeof commitRepositories>[number], commit: string): string[] {
+function checkoutsAt(repo: ReturnType<typeof commitRepositories>['repositories'][number], commit: string): string[] {
   const listed = repo.git(['worktree', 'list', '--porcelain']);
   if (listed.exitCode !== 0) return [];
   return listed.stdout.split(/\r?\n\r?\n/).flatMap((entry) => {
@@ -1381,7 +1395,7 @@ const shownFolder = (dir: string): string => formatDiagnosticToken(dir);
  * repository that holds it), then where the present one is.
  */
 function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean; folders?: [string, string] } {
-  const repos = commitRepositories(ctx);
+  const { repositories: repos, unanswered } = commitRepositories(ctx);
   const holders: Array<typeof repos> = [];
   for (const revision of [expected, current]) {
     if (!isSafeRefArgument(revision)) return { text: `"${shownValue(revision)}" is not a revision`, lost: false };
@@ -1393,6 +1407,9 @@ function ancestryCause(ctx: ProjectContext, expected: string, current: string): 
       if (found.exitCode === 0) holding.push(repo);
     }
     if (holding.length === 0) {
+      // A folder that did not answer may hold it, so the commit is not reported as absent (#8113).
+      const silent = unansweredText(unanswered);
+      if (silent !== null) return { text: silent, lost: false };
       return { text: `git has no commit ${shownValue(revision)} in this repository`, lost: revision === expected };
     }
     holders.push(holding);
@@ -1689,6 +1706,7 @@ export = {
   },
   computeWaves,
   commitId,
+  noAnswerCause,
   subReposRefusal,
   shownValue,
   resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) => {

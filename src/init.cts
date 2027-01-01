@@ -24,7 +24,7 @@ import configLoader = require('./config-loader.cjs');
 import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
-import { requireProjectContext, probeGitTopLevel, probeOwnRepository, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, probeOwnRepository, readOwnGitEntry, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver.cjs is an export= CommonJS module
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -4337,7 +4337,7 @@ function cmdInitNewWorkspace(ctx: ProjectContext, raw: boolean): void {
     child_repos: childRepos,
     child_repo_count: childRepos.length,
     worktree_available: worktreeAvailable,
-    is_git_repo: pathExistsInternal(ctx, '.git'),
+    is_git_repo: readOwnGitEntry(ctx.projectRoot).kind !== 'none',
     cwd_repo_name: path.basename(cwd),
   };
 

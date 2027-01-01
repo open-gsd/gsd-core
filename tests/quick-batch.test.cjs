@@ -1853,21 +1853,33 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     assert.equal(empty.ok, true, empty.ok ? '' : empty.reason);
   });
 
-  test('a sub_repos folder that is not a repository of its own is asked for no commit (#8113)', (t) => {
+  test('a sub_repos folder that does not answer is named, and the commit is not reported as absent (#8113)', (t) => {
     const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
     const api = subRepo(project, 'api');
     const apiHead = gitIn(project, ['rev-parse', 'HEAD'], api);
+    const rootHead = gitIn(project, ['rev-parse', 'HEAD']);
     const file = path.join(project.planning, 'tasks.md');
     fs.writeFileSync(file, '- one\n- two\n');
     const id = cli(project, ['quick-batch', 'create', '--file', file]).json.batch_id;
-    const update = () => cli(project, ['quick-batch', 'update', '--batch', id, '--updates', '[]', '--head-revision', apiHead]);
-    const own = update();
+    const update = (commit) => cli(project, ['quick-batch', 'update', '--batch', id, '--updates', '[]', '--head-revision', commit]);
+    const own = update(apiHead);
     assert.equal(own.exitCode, 0, own.output);
-    // git now reports the workspace root as the top level of `api`.
+    // git now reports the workspace root as the top level of `api`, so `api` cannot say what it holds.
     gitIn(project, ['config', 'core.worktree', project.root], api);
-    const other = update();
-    assert.notEqual(other.exitCode, 0, other.output);
-    assert.match(other.output, /git knows no commit/);
+    const resume = () => cli(project, ['quick-batch', 'resume', '--batch', id, '--current-base-revision', 'HEAD']);
+    for (const refused of [update(apiHead), resume()]) {
+      assert.notEqual(refused.exitCode, 0, refused.output);
+      assert.match(refused.output, /git did not answer in [^,.]*api/);
+      assert.doesNotMatch(refused.output, /git (knows|has) no commit/);
+    }
+    // A commit that another repository holds is still known.
+    const elsewhere = update(rootHead);
+    assert.equal(elsewhere.exitCode, 0, elsewhere.output);
+    // A listed folder that is not there leaves the question unanswered too; a plain folder does not.
+    cleanup(api);
+    assert.match(update(apiHead).output, /git did not answer in [^,.]*api/);
+    fs.mkdirSync(api);
+    assert.match(update(apiHead).output, /git knows no commit/);
   });
 
   // The main checkout holds `.planning`, which git ignores, and the user works in a linked worktree.

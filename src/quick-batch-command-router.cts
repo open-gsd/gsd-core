@@ -218,8 +218,13 @@ function routeQuickBatchCommand({ args, cwd, raw, error: fail, _quickBatch, _qui
   // shown with its control and invisible characters escaped (#7888). Paths and commands stay as they are.
   const error: RouteQuickBatchCommandOptions['error'] = (message, ...rest) => fail(printableMessage(message), ...rest);
   const resolveRevision = _commitId ?? (quickBatch.commitId as (context: unknown, revision: string) => string | null);
-  const refuseRevision = (flag: string, revision: string) =>
-    makeInvalidArgs(flag, `${flag}: git knows no commit "${quickBatch.shownValue(revision)}"`, ERROR_REASON.USAGE);
+  const refuseRevision = (flag: string, revision: string) => {
+    // A listed folder that did not answer may hold the commit, so it is not reported as unknown (#8113).
+    const silent = quickBatch.noAnswerCause(ctx as never, revision);
+    const shown = quickBatch.shownValue(revision);
+    const text = silent === null ? `git knows no commit "${shown}"` : `${silent}, so "${shown}" cannot be checked`;
+    return makeInvalidArgs(flag, `${flag}: ${text}`, ERROR_REASON.USAGE);
+  };
   const qb: QuickBatchModule = _quickBatch ?? (quickBatch as unknown as QuickBatchModule);
   const dispatch: QuickBatchDispatchModule = _quickBatchDispatch ?? (quickBatchDispatch as unknown as QuickBatchDispatchModule);
 

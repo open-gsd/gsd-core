@@ -2288,7 +2288,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `quick-batch complete\|update\|resume\|effective-concurrency --run <id>` | Take the batch id and `--jobs` from the run. `complete` needs only `--quick-id` and `--commit`. |
 | `quick-batch item (--run <id> \| --batch <id>) --quick-id <id>` | Prints `quick_id`, `description`, `slug` and `item_dir`. |
 | `quick-batch merge-manifest (--run <id> \| --batch <id>) --eligible <json-ids>` | Writes the cleanup manifest of one merge wave. Prints `manifest_path` and `missing`. With `--run` the file lies beside the run record; without it, in a folder of its own that the caller removes with the file. |
-| `query commit <message> --run <id> --files <path>...` | From a shell in a configured `planning.sub_repos` folder, commits in the project folder. With no git there, prints `reason: skipped_no_git_in_project_folder` and exits 0. `--project-dir` wins. |
+| `query commit <message> --run <id> --files <path>...` | From a shell in a configured `planning.sub_repos` folder, commits in the project folder. With no git there, prints `reason: skipped_no_git_in_project_folder` and exits 0. A `.git` folder without `HEAD` counts as no git. `--project-dir` wins. |
 | `check dispatch-gate [--phase <key>] [--single-agent] [--host-only] [--commit-paths <path>...]` | With `--host-only` the verdict says only if the host can dispatch: no record and no base check. One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
 | `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
 | `git commit-changes <message>` | Commits all changes. `.planning/` stays out when `commit_docs` is false. |
@@ -3308,7 +3308,8 @@ node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates
 # they are read in the project folder. Create, record, merge and resume a batch from the same
 # checkout. If the recorded commit is in another repository, the refusal names each folder in quotes.
 # A full commit id of a sub-repo is also a known commit. A planning.sub_repos list that cannot be
-# read is refused with the reason.
+# read is refused with the reason. When a listed folder does not answer, and no other repository has
+# the commit, the refusal says that git did not answer and names the folder.
 # A lookup never fetches a missing object. `check evaluation-scope` in a partial sub-repo clone can
 # report: a needed object is not in this clone.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
