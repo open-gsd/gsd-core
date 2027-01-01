@@ -747,11 +747,10 @@ export function gitCanMoveProjectFolder(start: string): boolean {
 function layoutAt(start: string, realStart: string, dir: string, dotGit: string, entry: fs.Stats): GitFacts | null {
   if (entry.isDirectory()) {
     // A main checkout. git prints the common dir relative to the working
-    // directory here, and the caller resolves it against `start`, so the
-    // spelling of `start` is kept: `<start>/.git`, or `<start>/../../.git`.
+    // directory here: `.git`, or `../../.git` from below the top.
     if (!isGitDir(dotGit) || lstatOrNull(path.join(dotGit, 'commondir')) !== null) return null;
     if (!configKeepsLayout(dotGit) || !ownedByThisUser(dir, dotGit)) return null;
-    return okFacts(dir, dir, path.resolve(start, path.relative(realStart, dir), '.git'));
+    return okFacts(dir, dir, gitAnswerPath(start, path.join(path.relative(realStart, dir), '.git'), fs.realpathSync.native));
   }
   if (!entry.isFile()) return null; // a symlink, or something that is not a git entry
 
@@ -961,21 +960,19 @@ export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProb
 }
 
 /**
- * #6919: git runs in the physical directory, so a relative path it prints is relative to that, not to
- * a start that is itself a symlink to a nested directory. Same question as the check on `start`,
- * asked again from the real start. Returns the common dir resolved from the real start when the two
- * dirs are one there; null when they are not, or the start has no other spelling or cannot be resolved.
+ * A path that git printed, as the caller in `start` names it. git runs in the real folder, so what it prints
+ * relative is relative to that folder, and `..` through a link leaves another one (#6919, #7888). The
+ * spelling of `start` is kept where it names the same place.
  */
-function commonDirFromPhysicalStart(start: string, gitDirText: string, commonText: string, realpath: (p: string) => string): string | null {
+export function gitAnswerPath(start: string, text: string, realpath: (p: string) => string): string {
+  const spelled = path.resolve(start, text);
   let physical: string;
   try {
-    physical = realpath(start);
+    physical = path.resolve(realpath(start), text);
   } catch {
-    return null;
+    return spelled;
   }
-  if (physical === start) return null;
-  const commonDir = path.resolve(physical, commonText);
-  return sameCheckout(path.resolve(physical, gitDirText), commonDir, realpath) ? commonDir : null;
+  return sameCheckout(spelled, physical, realpath) ? spelled : physical;
 }
 
 function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) => string): GitFacts {
@@ -1003,19 +1000,17 @@ function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) =
     .map((line) => line.trim());
   if (topText === '') return lexicalFacts(start, 'not_git_repo', false, []);
   const worktreeRoot = path.resolve(start, topText);
-  const gitCommonDir = commonText !== '' ? path.resolve(start, commonText) : null;
+  const gitCommonDir = commonText !== '' ? gitAnswerPath(start, commonText, realpath) : null;
   // #6919: git prints --git-dir and --git-common-dir in different spellings for one `.git`.
-  // After path.resolve the strings still differ when the start directory is not in git's own
-  // spelling (an 8.3 short name or a symlinked alias), so linked is decided by directory
-  // identity through the resolver's realpath seam, not by comparing the strings.
-  const linkedFromStart = gitDirText !== '' && gitCommonDir !== null
-    && !sameCheckout(path.resolve(start, gitDirText), gitCommonDir, realpath);
-  const physicalCommonDir = linkedFromStart ? commonDirFromPhysicalStart(start, gitDirText, commonText, realpath) : null;
-  const linked = linkedFromStart && physicalCommonDir === null;
+  // The strings can still differ when the start directory is not in git's own spelling
+  // (an 8.3 short name or a symlinked alias), so linked is decided by directory identity
+  // through the resolver's realpath seam, not by comparing the strings.
+  const linked = gitDirText !== '' && gitCommonDir !== null
+    && !sameCheckout(gitAnswerPath(start, gitDirText, realpath), gitCommonDir, realpath);
 
   // A main checkout is its own repo root: no second git process.
   if (!linked) {
-    return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir: physicalCommonDir ?? gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
+    return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
 
   const listed = run(['worktree', 'list', '--porcelain']);

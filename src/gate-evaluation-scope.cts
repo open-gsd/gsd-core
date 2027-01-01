@@ -902,18 +902,15 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   }
   const project = silentProject(projectRoot);
   const below = startDir ? repositoryBelow(projectRoot, startDir) : null;
-  // Through a link the context can spell the git folder from the link (`readGitLayout`): ask for the real folder.
-  const shellCommon = ctx.startDir === undefined || ctx.startDir === startDir
-    ? ctx.gitCommonDir
-    : resolveProjectContext(startDir, { explicit: startDir }).gitCommonDir;
   const isProjectRepository = (): boolean => {
-    if (shellCommon === null || passedOver(projectRoot) !== null) return false;
+    const { gitCommonDir } = ctx;
+    if (gitCommonDir === null || passedOver(projectRoot) !== null) return false;
     const of = resolveProjectContext(projectRoot, { explicit: projectRoot }).gitCommonDir;
-    return of !== null && isInside(of, shellCommon) && isInside(shellCommon, of);
+    return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
   };
   const ofShell = !project && isProjectRepository();
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
-    const fault = topFault(shellCommon, worktreeRoot, startDir);
+    const fault = topFault(ctx.gitCommonDir, worktreeRoot, startDir);
     if (fault !== null) {
       const silentFolder = { name: '', folder: projectRoot, realPath: realOf(projectRoot) };
       return { kind: 'unanswered', silent: { ...silentFolder, reason: fault } };
