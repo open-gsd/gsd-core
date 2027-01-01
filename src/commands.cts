@@ -1932,7 +1932,9 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
     const namesItself = (p: string): boolean => p === entryRel || path.resolve(cwd, p) === entryAbs || canon(p) === canon(entry);
     const inHeadPaths = new Set<string>();
     if (headExists) {
-      const inHead = execGit(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', lit(entry)], { cwd });
+      // `ls-tree` is plumbing and runs no hook of the user, and it does not take the `icase` magic that
+      // `GIT_ICASE_PATHSPECS=1` puts on every pathspec, so take the variable away for this one call (#7888, XX7).
+      const inHead = execGit(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', lit(entry)], { cwd, env: { GIT_ICASE_PATHSPECS: '0' } });
       if (inHead.exitCode !== 0) {
         failures.push({
           file: entry,
@@ -2516,11 +2518,40 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         });
       }
     } else {
-      const addResult = execGit(addWithExclusions([], [file], excluded), { cwd }); // #6256: `--` so a dash-leading path is never an option
+      // #7888 (XX6): git 2.54.0 `add <folder>/<new file> :(exclude...)` stages nothing and exits 0, with any
+      // exclusion (proved with git alone). Pass an exclusion only where the named path is, or can hold, the
+      // silent folder it names; a named file outside it needs none.
+      const relevant = excluded.filter((entry) => {
+        const name = entry.slice(entry.indexOf(')') + 1).replace(/\\/g, '/');
+        const named = file.replace(/\\/g, '/').replace(/\/+$/, '');
+        return named === '.' || named === '' || named === name || named.startsWith(`${name}/`) || name.startsWith(`${named}/`);
+      });
+      const addResult = execGit(addWithExclusions([], [file], relevant), { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
       // out-of-repo edge) must not enter the commit pathspec (#2523). Mirrors
-      // cmdCommitToSubrepo's exitCode-gated push.
-      if (addResult.exitCode === 0) {
+      // cmdCommitToSubrepo's exitCode-gated push. An exit 0 can still stage nothing (XX6): where an
+      // exclusion was passed, a named file that still shows in `status` was not staged, and that is a
+      // failure, not `nothing_to_commit`. Ignored files show nothing in `status`, so they keep their
+      // present answer.
+      const unstaged = ((): boolean => {
+        if (relevant.length === 0) return false;
+        const records = execGit(['status', '--porcelain', '-z', '--untracked-files=all', '--', literalPathspec(file)], { cwd }).stdout.split('\0');
+        for (let i = 0; i < records.length; i += 1) {
+          const record = records[i] ?? '';
+          if (record.length < 3 || record[2] !== ' ') continue;
+          // Only the worktree side (Y) matters: a staged-only entry (`A `, `M `) is staged.
+          if (record[1] !== ' ') return true;
+          if (record[0] === 'R' || record[0] === 'C') i += 1;
+        }
+        return false;
+      })();
+      if (addResult.exitCode === 0 && unstaged) {
+        stagingFailures.push({
+          file,
+          error: 'git add exited 0 but did not stage the file',
+          timed_out: false,
+        });
+      } else if (addResult.exitCode === 0) {
         stagedPaths.push(file);
       } else {
         stagingFailures.push({
