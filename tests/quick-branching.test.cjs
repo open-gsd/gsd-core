@@ -214,6 +214,33 @@ describe('quick workflow: branching support', () => {
     });
   }
 
+  /** The refusal of `git.work-branch <name>`, after a check that git made no branch. */
+  function refusalText(project, name, reason) {
+    const result = workBranch(project, name);
+    assert.equal(result.success, false, result.output);
+    const payload = JSON.parse(result.error.trim().split('\n').pop());
+    assert.equal(payload.reason, reason, result.error);
+    assert.equal(current(project), 'quick/01-prev-task');
+    return payload.message;
+  }
+
+  // #7976: the shell text check comes before git's, so each such value gets the same words and remedy.
+  for (const base of ['trunk\\x', 'trunk\nx', 'trunk\rx', 'trunk\u0000x']) {
+    test(`row 30: the base branch ${JSON.stringify(base)} is refused as text that a shell call cannot hold`, (t) => {
+      const project = branchFixture(t);
+      writeConfig(project, { git: { base_branch: base } });
+      const message = refusalText(project, 'quick/refused', 'base_branch_unverified');
+      assert.match(message, /^The setting git\.base_branch .* must not contain .* Change the setting/);
+    });
+  }
+
+  for (const name of ['quick/a$b', 'quick/a`b', 'quick/a"b', "quick/a'b"]) {
+    test(`row 30: the typed branch name ${JSON.stringify(name)} is refused`, (t) => {
+      const project = branchFixture(t);
+      assert.match(refusalText(project, name, 'usage'), /^Branch name .* must not contain /);
+    });
+  }
+
   test('row 30: the fetch of a plain base branch updates origin/<base>, and the new branch starts there', (t) => {
     const project = branchFixture(t);
     const other = path.join(project.home, 'other');

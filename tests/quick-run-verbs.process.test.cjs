@@ -818,6 +818,51 @@ describe('#7888: init.quick refuses a name that a later call cannot use', () => 
     refused(project, ['query', 'init.quick', '--run', startRun(project, 'quick', 'resume my-task')], 'usage');
   });
 
+  // #7976: a template that shell text cannot carry is refused where a call makes a name from it, and nowhere else.
+  const UNSAFE_TEMPLATE = 'quick/$USER-{slug}';
+
+  for (const [kind, template] of [['with', 'quick/{slug}'], ['without', null]]) {
+    test(`a run that goes on ${kind} a branch answers although the template became unusable`, (t) => {
+      const project = makeProject(t, { git: true, config: { git: { quick_branch_template: template } } });
+      const init = initOfRun(project, 'Fix it');
+      const { branch_name: branch } = ok(project, init);
+      assert.equal(branch, template === null ? null : 'quick/fix-it');
+      writeConfig(project, { git: { quick_branch_template: UNSAFE_TEMPLATE } });
+      assert.equal(ok(project, init).branch_name, branch);
+    });
+  }
+
+  test('a status lookup of a task answers with an unsafe template, and prints no name', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: UNSAFE_TEMPLATE } } });
+    fs.mkdirSync(path.join(project.planning, 'quick', '260101-abc-my-task'), { recursive: true });
+    const run = startRun(project, 'quick', 'status my-task');
+    const init = ok(project, ['query', 'init.quick', '--resume', 'my-task', '--run', run]);
+    assert.deepEqual([init.quick_id, init.branch_name], ['260101-abc', null]);
+  });
+
+  test('a new task with an unsafe template is refused, and no task folder is made', (t) => {
+    const project = makeProject(t, { git: true, config: { git: { quick_branch_template: UNSAFE_TEMPLATE } } });
+    const { error } = refused(project, initOfRun(project, 'Fix it'), 'usage');
+    assert.ok(error.message.includes('git.quick_branch_template'), error.message);
+    assert.deepEqual(quickDirs(project), []);
+  });
+
+  // #7976: the verb checks a recorded name too; a run can hold one from an earlier version.
+  for (const branch of ['quick/a$b', 'quick/a`b', 'quick/a\\b', 'quick/a\u0000b']) {
+    test(`git.work-branch refuses the recorded name ${JSON.stringify(branch)} with a new run as the way out`, (t) => {
+      const project = makeProject(t, { git: true, config: { git: { quick_branch_template: 'quick/{slug}' } } });
+      const run = startRun(project, 'quick', 'Fix it');
+      ok(project, ['query', 'init.quick', '--run', run]);
+      const file = path.join(project.planning, 'runs', `${run}.json`);
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+      record.steps.branch_name = branch;
+      fs.writeFileSync(file, JSON.stringify(record));
+      const { error } = refused(project, ['query', 'git.work-branch', '@run:branch_name', '--run', run], 'usage');
+      assert.match(error.message, /must not contain .* Start a new run\./);
+      assert.equal(gitIn(project, ['branch', '--show-current']), 'main');
+    });
+  }
+
   test('the refusal of a branch template shows its control characters escaped', (t) => {
     const marks = '\u009b\u202e';
     const project = makeProject(t, { git: true, config: { git: { quick_branch_template: `quick/..${marks}{num}` } } });

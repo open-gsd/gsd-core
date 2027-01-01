@@ -470,11 +470,17 @@ describe('#5637 what an install writes', () => {
       const host = path.join(REPO, 'gsd-core', 'workflows', `${name}.md`);
       const steps = path.join(REPO, 'gsd-core', 'workflows', name, 'steps');
       const files = [host, ...(fs.existsSync(steps) ? fs.readdirSync(steps).map((f) => path.join(steps, f)) : [])];
-      for (const fence of files.flatMap((file) => shellFences(fs.readFileSync(file, 'utf8')))) {
-        openers.push(...[...fence.body.matchAll(/<<-?\s*['"]?([A-Za-z_{][A-Za-z0-9_{}]*)['"]?/g)].map((m) => ({ name, opener: m[0], word: m[1] })));
+      // A block inside an agent prompt has escaped fences, which `shellFences` does not see.
+      const bodies = files.map((file) => fs.readFileSync(file, 'utf8')).flatMap((text) => [
+        ...shellFences(text).map((fence) => fence.body),
+        ...[...text.matchAll(/\\`\\`\\`bash\r?\n([\s\S]*?)\\`\\`\\`/g)].map((m) => m[1]),
+      ]);
+      for (const body of bodies) {
+        openers.push(...[...body.matchAll(/<<-?\s*['"]?([A-Za-z_{][A-Za-z0-9_{}]*)['"]?/g)].map((m) => ({ name, opener: m[0], word: m[1] })));
       }
     }
     assert.deepEqual([...new Set(openers.map((o) => o.name))].sort(), ['fast', 'quick', 'quick-batch']);
+    assert.ok(openers.some((o) => o.word.startsWith('GSD_PATH')), 'the row reads the blocks of the executor prompt');
     assert.deepEqual(openers.filter((o) => !(o.opener.includes(`'${o.word}'`) && o.word.endsWith('_{random}'))), []);
   });
 
