@@ -76,6 +76,26 @@ describe('detectChildRepos', () => {
     const repos = detectChildRepos(stubProjectContext(path.join(tmpDir, 'does-not-exist')));
     assert.strictEqual(repos.length, 0);
   });
+
+  test('#8113: lists only repositories of their own, and keeps one that git cannot read', () => {
+    fs.mkdirSync(path.join(tmpDir, 'empty-git', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'unreadable'));
+    fs.writeFileSync(path.join(tmpDir, 'unreadable', '.git'), 'gitdir: /nonexistent\n');
+    // git passes over a `.git` folder with an invalid HEAD and answers from the parent; the entry is there.
+    gitOrThrow(['init', '-q'], { cwd: tmpDir });
+    fs.mkdirSync(path.join(tmpDir, 'bad-head', '.git'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'bad-head', '.git', 'HEAD'), 'x\n');
+    const listed = [['bad-head', false], ['unreadable', false]];
+    // A `.git` link to itself cannot be read at all.
+    if (process.platform !== 'win32') {
+      fs.mkdirSync(path.join(tmpDir, 'looped'));
+      fs.symlinkSync('.git', path.join(tmpDir, 'looped', '.git'));
+      listed.splice(1, 0, ['looped', false]);
+    }
+
+    const repos = detectChildRepos(stubProjectContext(tmpDir));
+    assert.deepStrictEqual(repos.map(r => [r.name, r.has_uncommitted]).sort(), listed);
+  });
 });
 
 // ─── cmdInitNewWorkspace via gsd-tools ──────────────────────────────────────

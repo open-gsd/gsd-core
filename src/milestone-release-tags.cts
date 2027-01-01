@@ -41,7 +41,7 @@ const { output, ERROR_REASON } = ioMod;
 const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
-import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeOwnRepository, type ProjectContext } from './project-context.cjs';
 const { loadConfig } = configLoaderMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -328,21 +328,16 @@ function runPreflight(
       continue;
     }
 
-    const top = probeGitTopLevel(dir, exec, { timeout });
-    if (isSpawnTimeout(top)) {
+    const own = probeOwnRepository(dir, exec, { timeout });
+    if (own.kind === 'no-answer' && isSpawnTimeout(own.result)) {
       fail('git_timeout', { error: 'git rev-parse timed out' });
       continue;
     }
-    let isOwnWorkTree = false;
-    if (top.exitCode === 0) {
-      try {
-        // `.native` expands Windows 8.3 short names (RUNNER~1) the way git's long-form path does.
-        isOwnWorkTree = fs.realpathSync.native(top.stdout) === fs.realpathSync.native(dir);
-      } catch {
-        isOwnWorkTree = false;
-      }
+    if (own.kind === 'unreadable') {
+      fail('not_a_git_repo', { error: `the .git entry cannot be read (${own.reason})` });
+      continue;
     }
-    if (!isOwnWorkTree) {
+    if (own.kind !== 'own') {
       fail('not_a_git_repo', { error: 'directory is not the root of a git work tree' });
       continue;
     }
