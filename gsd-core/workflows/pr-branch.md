@@ -131,14 +131,19 @@ node -e "
   // safe.bareRepository makes git answer from a .git entry or not at all.
   const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'safe.bareRepository=explicit', ...args],
                                              { encoding: 'utf8', timeout: 10_000 });
-  // An own .git entry (a file, or a folder that holds HEAD) and an empty prefix.
+  // Why a folder is not listed, or null. A repository of its own has a .git entry (a file, or a folder
+  // that holds HEAD), and git answers 'true' (inside a work tree) with an empty prefix.
   // pr-subrepo makes the full check (probeOwnRepository) before it writes.
-  const isOwnRepository = (dir) => {
+  const whySkipped = (dir) => {
+    const notOwn = 'not a git repository of its own';
+    const unreadable = 'git cannot read its repository';
     try {
       const dotGit = path.join(dir, '.git');
       if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
-      return git(dir, 'rev-parse', '--show-prefix').trim() === '';
-    } catch (_) { return false; }
+    } catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR' ? notOwn : unreadable; }
+    try {
+      return git(dir, 'rev-parse', '--is-inside-work-tree', '--show-prefix') === 'true\n\n' ? null : notOwn;
+    } catch (_) { return unreadable; }
   };
   const out = [];
   for (const r of repos) {
@@ -152,8 +157,9 @@ node -e "
     let resolved;
     try { resolved = fs.realpathSync(path.resolve(realRoot, r)); } catch (_) { continue; }
     if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) continue;
-    if (!isOwnRepository(resolved)) {
-      console.error('Skipping sub-repo (not a git repository of its own): ' + r);
+    const why = whySkipped(resolved);
+    if (why) {
+      console.error('Skipping sub-repo (' + why + '): ' + r);
       continue;
     }
     try {
@@ -161,7 +167,7 @@ node -e "
       // Exclude untracked-only repos: seam filters ?? lines, so detection must match.
       const tracked = res.split('\n').filter(l => l.length > 0 && !l.startsWith('??'));
       if (tracked.length > 0) out.push(r);
-    } catch (_) {}
+    } catch (_) { console.error('Skipping sub-repo (git status failed): ' + r); }
   }
   fs.writeFileSync(process.argv[3], out.join('\n'));
 " "$SUB_REPOS_JSON" "$ROOT" "$DIRTY_FILE"
@@ -229,6 +235,8 @@ if [ -n "$REMOTE_SLUG" ]; then
   # invocations on the same value. Resolve it through symlinks with the SAME realpath
   # containment the seam uses (path.resolve alone would not catch a symlink escape),
   # and run git against the validated absolute path rather than re-concatenating.
+  # Drop inherited repo-location vars (set inside git hooks), so git reads that path.
+  unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
   SUB_REPO_DIR=$(node -e "
     const fs = require('fs'), path = require('path');
     try {
@@ -237,9 +245,9 @@ if [ -n "$REMOTE_SLUG" ]; then
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
       const dotGit = path.join(resolved, '.git'); // a repository of its own, as in the dirty scan above
       if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
-      const prefix = require('child_process').execFileSync('git',
-        ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-prefix'], { encoding: 'utf8' });
-      if (prefix.trim() !== '') process.exit(1);
+      const answer = require('child_process').execFileSync('git',
+        ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'rev-parse', '--is-inside-work-tree', '--show-prefix'], { encoding: 'utf8' });
+      if (answer !== 'true\n\n') process.exit(1);
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
   " "$ROOT" "$REPO_REL" 2>/dev/null)

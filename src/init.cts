@@ -24,7 +24,7 @@ import configLoader = require('./config-loader.cjs');
 import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
-import { requireProjectContext, probeOwnRepository, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeOwnRepository, hasGitEntry, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver.cjs is an export= CommonJS module
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -4149,10 +4149,11 @@ function detectChildRepos(ctx: ProjectContext): { name: string; path: string; ha
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith('.')) continue;
     const fullPath = path.join(dir, entry.name);
-    // #8113: a folder with no `.git` entry is not listed. One whose entry cannot be read, or that git does
-    // not accept or cannot read, stays listed, unchecked.
+    // #8113: a folder with no `.git` entry, or one for which git uses a different top level, is not listed.
+    // One whose entry is there and cannot be read, or that git cannot read, stays listed, unchecked.
+    if (!hasGitEntry(fullPath)) continue;
     const own = probeOwnRepository(fullPath, execGit, { timeout: 5000 });
-    if (own.kind === 'no-entry') continue;
+    if (own.kind === 'other-top-level') continue;
     let hasUncommitted = false;
     if (own.kind === 'own') {
       const statusResult = execGit(['status', '--porcelain'], {

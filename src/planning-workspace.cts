@@ -338,13 +338,27 @@ function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedC
  * comparison. Never throws: planningDir/planningRoot reject a
  * GSD_PROJECT/GSD_WORKSTREAM value containing path separators or `..`, and
  * that shape resolves to "not present".
+ * `olderPaths` are older spellings of the key. Each file is asked for all spellings, `keyPath`
+ * first, before the next file is asked, as the loader merges the files.
  */
-function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValueFrom(
+  cwd: string,
+  keyPath: readonly [string, ...string[]],
+  workstream?: string | null,
+  olderPaths: readonly (readonly string[])[] = [],
+): ScopedConfigValue {
+  const inFile = (configPath: string): ScopedConfigValue => {
+    for (const spelling of [keyPath, ...olderPaths]) {
+      const found = ownConfigValue(configPath, spelling);
+      if (found.present) return found;
+    }
+    return CONFIG_VALUE_ABSENT;
+  };
   try {
-    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream), keyPath);
+    const scoped = inFile(projectConfigPathFrom(cwd, workstream));
     if (scoped.present) return scoped;
     if ((workstream === undefined ? resolveEnvWorkstream() : workstream) !== null) {
-      return ownConfigValue(rootConfigPathFrom(cwd), keyPath);
+      return inFile(rootConfigPathFrom(cwd));
     }
   } catch {
     // Degrade to "not present" — see the contract above.
@@ -352,9 +366,14 @@ function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...st
   return CONFIG_VALUE_ABSENT;
 }
 
-function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValue(
+  ctx: ProjectContext,
+  keyPath: readonly [string, ...string[]],
+  workstream?: string | null,
+  olderPaths?: readonly (readonly string[])[],
+): ScopedConfigValue {
   requireProjectContext(ctx, 'readScopedConfigValue');
-  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream);
+  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream, olderPaths);
 }
 
 /**

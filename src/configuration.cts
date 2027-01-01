@@ -9,7 +9,7 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { existsSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
+import { statSync, lstatSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
 import { join } from 'node:path';
 // Type-only: erased at compile time, so the compiled module still requires no sibling (see the rule below).
 import type { ProjectContext } from './project-context.cjs';
@@ -157,6 +157,31 @@ function granularityForDepth(depth: unknown): unknown {
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
+/**
+ * Whether a `.git` entry is there: a file, a folder that holds HEAD, or one that cannot be read.
+ * A folder that cannot be entered shows none. The owner of this rule is `hasGitEntry`
+ * (project-context.cts). This is a copy because this module may not require a sibling (#3571, see
+ * above). A test in tests/core-utils.test.cjs compares the two.
+ */
+function hasOwnGitEntry(dir: string): boolean {
+  const dotGit = join(dir, '.git');
+  try {
+    if (!statSync(dotGit).isFile()) lstatSync(join(dotGit, 'HEAD'));
+    return true;
+  }
+  catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+  }
+  try {
+    lstatSync(dotGit);
+    return true;
+  }
+  catch {
+    return false;
+  }
+}
+
 function detectSubRepos(ctx: ProjectContext): string[] {
   const cwd = ctx.projectRoot;
   const results: string[] = [];
@@ -167,13 +192,7 @@ function detectSubRepos(ctx: ProjectContext): string[] {
         continue;
       if (entry.name.startsWith('.') || entry.name === 'node_modules')
         continue;
-      const gitPath = join(cwd, entry.name, '.git');
-      try {
-        if (existsSync(gitPath)) {
-          results.push(entry.name);
-        }
-      }
-      catch { /* ignore */ }
+      if (hasOwnGitEntry(join(cwd, entry.name))) results.push(entry.name);
     }
   }
   catch { /* ignore */ }

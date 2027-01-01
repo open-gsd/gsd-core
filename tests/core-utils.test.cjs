@@ -43,6 +43,7 @@ const {
   captureFdSync,
 } = require('./helpers.cjs');
 const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { migrateOnDisk } = require('../gsd-core/bin/lib/configuration.cjs');
 const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
 const workstreamNamePolicy = require('../gsd-core/bin/lib/workstream-name-policy.cjs');
 const activeWorkstreamStore = require('../gsd-core/bin/lib/active-workstream-store.cjs');
@@ -170,7 +171,53 @@ describe('detectSubRepos', () => {
     const subDir = path.join(tmpDir, 'myrepo');
     fs.mkdirSync(subDir);
     fs.mkdirSync(path.join(subDir, '.git'));
+    fs.writeFileSync(path.join(subDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['myrepo']);
+  });
+
+  // #8113: the two copies (core-utils, and configuration.cjs, which may not require a sibling) give one answer.
+  test('#8113: both copies list a folder whose .git entry is there, and no folder that cannot be entered', () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
+    const root = path.join(tmpDir, 'root');
+    const make = (name, ...parts) => {
+      fs.mkdirSync(path.join(root, name, ...parts), { recursive: true });
+      return path.join(root, name);
+    };
+    make('plain');
+    make('empty', '.git');
+    fs.writeFileSync(path.join(make('head', '.git'), '.git', 'HEAD'), 'x\n');
+    fs.writeFileSync(path.join(make('pointer'), '.git'), 'gitdir: /nonexistent\n');
+    fs.writeFileSync(path.join(make('loose'), 'HEAD'), 'ref: refs/heads/main\n');
+    const expected = ['head', 'pointer'];
+    // A `.git` link to itself cannot be read, by root too. The entry is there.
+    if (process.platform !== 'win32') {
+      fs.symlinkSync('.git', path.join(make('looped'), '.git'));
+      expected.push('looped');
+    }
+    // Permission bits do not stop root, and Windows has none.
+    const locked = [];
+    if (process.platform !== 'win32' && process.getuid() !== 0) {
+      // The `.git` folder cannot be entered: the entry is there.
+      make('closed-git', '.git');
+      locked.push(path.join(root, 'closed-git', '.git'));
+      expected.push('closed-git');
+      // The folder itself cannot be entered: nothing shows that it holds an entry.
+      make('closed-folder', '.git');
+      fs.writeFileSync(path.join(root, 'closed-folder', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      locked.push(path.join(root, 'closed-folder'));
+    }
+    expected.sort();
+    try {
+      for (const dir of locked) fs.chmodSync(dir, 0o000);
+      assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(root)), expected, 'core-utils');
+
+      const configPath = path.join(tmpDir, 'config.json');
+      fs.writeFileSync(configPath, JSON.stringify({ multiRepo: true }));
+      migrateOnDisk(resolveProjectContext(root), configPath);
+      assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')).planning.sub_repos, expected, 'configuration');
+    } finally {
+      for (const dir of locked) fs.chmodSync(dir, 0o755);
+    }
   });
 
   // #4458: a linked git worktree's .git is a FILE (a `gitdir: <path>` pointer),
@@ -191,6 +238,7 @@ describe('detectSubRepos', () => {
     const hiddenDir = path.join(tmpDir, '.hidden');
     fs.mkdirSync(hiddenDir);
     fs.mkdirSync(path.join(hiddenDir, '.git'));
+    fs.writeFileSync(path.join(hiddenDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), []);
   });
 
@@ -199,6 +247,7 @@ describe('detectSubRepos', () => {
     const nmDir = path.join(tmpDir, 'node_modules');
     fs.mkdirSync(nmDir);
     fs.mkdirSync(path.join(nmDir, '.git'));
+    fs.writeFileSync(path.join(nmDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), []);
   });
 
@@ -208,6 +257,7 @@ describe('detectSubRepos', () => {
       const subDir = path.join(tmpDir, name);
       fs.mkdirSync(subDir);
       fs.mkdirSync(path.join(subDir, '.git'));
+      fs.writeFileSync(path.join(subDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     }
     assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['a-repo', 'm-repo', 'z-repo']);
   });

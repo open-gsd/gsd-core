@@ -918,6 +918,22 @@ export function readOwnGitEntry(dir: string): OwnGitEntry {
 }
 
 /**
+ * #8113: the rule of a folder list: is a `.git` entry there? It is when `readOwnGitEntry` finds one,
+ * or cannot read one that is there. A folder that cannot be entered shows none.
+ * configuration.cts holds a copy of this rule.
+ */
+export function hasGitEntry(dir: string): boolean {
+  const entry = readOwnGitEntry(dir);
+  if (entry.kind !== 'unreadable') return entry.kind === 'found';
+  try {
+    fs.lstatSync(path.join(dir, '.git'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * #8113: is `dir` a repository of its own? A `planning.sub_repos` folder must be one before git
  * runs there for it. It needs its own `.git` entry, git must answer from that entry
  * (`safe.bareRepository=explicit`), and the top level that git reports must be `dir` itself.

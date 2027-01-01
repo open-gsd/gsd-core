@@ -175,8 +175,9 @@ function normalizeRepoPath(raw: string): string | null {
 }
 
 function readSubRepos(ctx: ProjectContext): Set<string> {
-  const config = loadConfig(ctx);
-  const raw = config['sub_repos'];
+  // #8113: the loaded list can be the detected folders in place of the written ones. A folder that is
+  // not in it is not configured. This verb writes no config.json.
+  const raw = loadConfig(ctx, { persist: false })['sub_repos'];
   const out = new Set<string>();
   if (!Array.isArray(raw)) return out;
   for (const item of raw) {
