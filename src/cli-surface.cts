@@ -1793,12 +1793,18 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
  * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
  * tell a workflow how to start agents, which an MCP client does not do through GSD.
+ *
+ * #7879: the `check` gates of an execute-phase run take `--run`; `check.sequential-dispatch` takes none, but it can
+ * ask the remote for the default branch, as `git.base-branch` does. `review.disposition` and `todos.close-phase`
+ * write and commit files. More access is a decision of the owner.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
   'capability.remove', 'capability.set', 'capability.state', 'capability.trust', 'capability.trust.list',
-  'capability.trust.revoke', 'capability.update', 'check.predicate', 'check.prohibition-enforcement',
-  'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
+  'capability.trust.revoke', 'capability.update', 'check.executor-prompt', 'check.hook-gate',
+  'check.orchestrator-root', 'check.plan-completion', 'check.plan-isolation', 'check.plan-progress',
+  'check.predicate', 'check.prior-verifications', 'check.prohibition-enforcement', 'check.safe-resume',
+  'check.sequential-dispatch', 'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
   'claude-orchestration.resolve-wave-dispatch', 'commit-docs-guard.disable', 'commit-docs-guard.enable',
   'commit-to-subrepo', 'config-save-defaults', 'detect-custom-files', 'dispatch-capacity', 'dispatch-isolation',
   'dispatch-should-flatten', 'effort.sync', 'extract-messages', 'generate-claude-md', 'generate-claude-profile',
@@ -1810,9 +1816,10 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
   'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
-  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
-  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest',
-  'skills-root', 'task.resolve-content', 'update-context', 'websearch',
+  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'review.disposition',
+  'run-with-timeout', 'run.dispatch', 'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start',
+  'run.test-files', 'run.wave', 'scan-sessions', 'skill-manifest', 'skills-root', 'task.resolve-content',
+  'todos.close-phase', 'update-context', 'websearch',
   'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
   'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
   'worktree.worker-status', 'write-profile',
