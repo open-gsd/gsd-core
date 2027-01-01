@@ -773,8 +773,9 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
         );
       }
     } else {
-      const have = new Set(files.map((entry) => entry.file));
-      const missing = changed.filter((entry) => !have.has(entry.file));
+      // By place, not by text: one folder can have two spellings (a link, a short name on Windows).
+      const have = new Set(files.map((entry) => placeOf(entry.file)));
+      const missing = changed.filter((entry) => !have.has(placeOf(entry.file)));
       if (missing.length) {
         messages.push(`Warning: SUMMARY scope was missing ${missing.length} in-scope file(s) the evaluation scope surfaced; adding them to the review scope:`,
           ...missing.map((entry) => `  - ${printableArg(entry.name)}`));
