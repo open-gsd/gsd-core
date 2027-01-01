@@ -811,14 +811,18 @@ export interface OtherCheckout {
   folder: string;
   realPath: string;
   beside: SilentRepository | null;
+  /** Whether `planning.sub_repos` names a folder. */
+  listed: boolean;
 }
 
 /** How a refusal of a batch command names an `other` checkout; `show` formats one folder. */
 export function otherText(checkout: OtherCheckout, show: (dir: string) => string): string {
   const shell = `the shell is in ${show(checkout.realPath)}, a repository that is not in planning.sub_repos`;
-  return checkout.beside === null
-    ? `${shell} (list it in planning.sub_repos, or go to a listed folder or the project folder)`
-    : `${shell}, and ${silentText([checkout.beside], show)} (go to a listed folder or the project folder)`;
+  const { beside, listed } = checkout;
+  const why = beside === null ? shell : `${shell}, and ${silentText([beside], show)}`;
+  // `name` is '' for the project folder.
+  if (beside?.name === '') return listed ? `${why} (go to a listed folder)` : why;
+  return `${why} (go to ${listed ? 'a listed folder or ' : ''}the project folder)`;
 }
 
 /**
@@ -829,11 +833,14 @@ export function otherText(checkout: OtherCheckout, show: (dir: string) => string
  * entry from the folder of the shell up to the project folder. A shell in any other repository of its own
  * (`probeOwnRepository`) is `other`. A shell for which git does not answer is `unanswered`, as is a shell in a listed
  * folder that does not answer. A `planning.sub_repos` list that cannot be read is a `ScopeUnreadable`.
+ * A project folder whose git reports another top level (`core.worktree`) proves nothing.
  */
 export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
   requireProjectContext(ctx, 'workingCheckout');
   const { projectRoot, worktreeRoot, repoRoot } = ctx;
-  const startDir = ctx.startDir ?? worktreeRoot;
+  const realOf = (folder: string): string => tryWithinRoot(folder, folder, PathAcceptance.AbsoluteInsideRoot) ?? folder;
+  // The real path: a link into another repository shows no `.git` entry on its own way up.
+  const startDir = realOf(ctx.startDir ?? worktreeRoot);
   const listed = listedRepositories(ctx);
   const silent = silentOf(listed);
   const isOfShell = (dir: string): boolean => {
@@ -848,7 +855,6 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
     const entry = startDir ? repositoryBelow(root, startDir) : null;
     return entry === null || (isInside(entry, worktreeRoot) && isInside(worktreeRoot, entry)) ? null : entry;
   };
-  const realOf = (folder: string): string => tryWithinRoot(folder, folder, PathAcceptance.AbsoluteInsideRoot) ?? folder;
   const unanswered = (folder: string): WorkingCheckout =>
     ({ kind: 'unanswered', silent: { name: '', folder, realPath: realOf(folder), reason: 'no-answer' } });
   // Git answers for the shell from its nearest `.git` entry, and that checkout is a repository of its own.
@@ -856,7 +862,7 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
     const entry = startDir ? repositoryBelow(projectRoot, startDir) : null;
     if (ctx.gitCommonDir === null || entry === null || passedOver(projectRoot) !== null) return null;
     return probeSubRepo(worktreeRoot) === 'own'
-      ? { kind: 'other', folder: worktreeRoot, realPath: realOf(worktreeRoot), beside }
+      ? { kind: 'other', folder: worktreeRoot, realPath: realOf(worktreeRoot), beside, listed: listed.length > 0 }
       : null;
   };
   // A sub-repo of the shell that is inside the silent folder answers for the shell.
@@ -878,7 +884,11 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
     return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
   };
   const ofShell = !project && isProjectRepository();
+  // The top level of a shell of the project repository is its own, or that repository is bare and has none.
+  const isOwnTop = (dir: string): boolean => probeSubRepo(dir) === 'own'
+    || localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: dir }).stdout.trim() === 'true';
   if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
+    if (probeSubRepo(projectRoot) === 'other-top-level' || (ofShell && !isOwnTop(worktreeRoot))) return unanswered(projectRoot);
     return { kind: 'project', dir: ofShell ? worktreeRoot : projectRoot, leading: [] };
   }
   const first = silent[0] ?? project;

@@ -647,7 +647,11 @@ export function switchToWorkBranch(
       : failed('unknown', `could not switch to ${printableArg(name)}`, reused.stderr);
   }
 
-  const { branch: base, verified } = resolveBaseBranchDiagnostics(ctx);
+  // #7888: the configured branch is that of the project; git detects the default branch where the verb acts.
+  const { branch: base, verified } = resolveBaseBranchDiagnosticsWithConfig(
+    resolveProjectContext(cwd, { explicit: cwd }),
+    readEffectiveGitConfig(ctx).baseBranch,
+  );
   if (!verified) {
     return failed('base_branch_unverified', 'git could not report the default branch, so no branch was made');
   }
@@ -658,7 +662,7 @@ export function switchToWorkBranch(
   const remoteBase = `refs/remotes/origin/${base}`;
   const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', `refs/heads/${base}`], fetchEnv(cwd));
   if (stepGit(cwd, ['rev-parse', '--verify', '--quiet', remoteBase]).exitCode !== 0) {
-    return failed('branch_base_unavailable', `there is no origin/${printableArg(base)} to start the branch from`, fetch.stderr);
+    return failed('branch_base_unavailable', `there is no origin/${printableArg(base)} to start the branch from in ${printableArg(cwd)}`, fetch.stderr);
   }
   if (fetch.exitCode !== 0) warnings.push({ code: 'fetch_failed_local_copy', branch: base });
 

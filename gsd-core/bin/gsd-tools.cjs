@@ -863,7 +863,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const git = require('./lib/git-base-branch.cjs');
     const config = () => require('./lib/config-loader.cjs').loadConfig(ctx, { persist: false });
     // #7888: git would run in the checkout of the shell, and it can answer there from another repository.
-    const { otherCheckout, silentCheckout, silentText } = require('./lib/gate-evaluation-scope.cjs');
+    const { otherCheckout, silentCheckout, silentText, subReposProblem } = require('./lib/gate-evaluation-scope.cjs');
+    // Without the list, no folder of the shell can be told from another.
+    const problem = subReposProblem(ctx);
+    if (problem !== null) error(`planning.sub_repos cannot be read: ${printableArg(problem)}, so git did nothing`, ERROR_REASON.USAGE);
     const silent = silentCheckout(ctx);
     if (silent !== null) error(`${silentText([silent], formatDiagnosticToken)}, so git did nothing`, ERROR_REASON.USAGE);
     // In a repository that is not of the project the verb acts all the same, and the answer names the folder.

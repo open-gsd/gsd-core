@@ -2290,8 +2290,8 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `quick-batch merge-manifest (--run <id> \| --batch <id>) --eligible <json-ids>` | Writes the cleanup manifest of one merge wave. Prints `manifest_path` and `missing`. With `--run` the file lies beside the run record; without it, in a folder of its own that the caller removes with the file. |
 | `query commit <message> --run <id> --files <path>...` | From a shell in a configured `planning.sub_repos` folder, commits in the project folder. With no git there, prints `reason: skipped_no_git_in_project_folder` and exits 0. A `.git` folder without `HEAD` counts as no git. `--project-dir` wins. Commits nothing when git does not answer in the repository of your shell. |
 | `check dispatch-gate [--phase <key>] [--single-agent] [--host-only] [--commit-paths <path>...]` | With `--host-only` the verdict says only if the host can dispatch: no record and no base check. One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
-| `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
-| `git commit-changes <message>` | Commits all changes. `work-branch`, `commit-changes` and `commit-plan` do nothing when git does not answer in the repository of your shell. In a repository that is neither the project folder's nor a listed one they act there, and print its `folder`. `.planning/` stays out when `commit_docs` is false. |
+| `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. A configured `git.base_branch` is the default branch. Else git detects it in the checkout in which the verb acts. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
+| `git commit-changes <message>` | Commits all changes. `work-branch`, `commit-changes` and `commit-plan` do nothing when git does not answer in the repository of your shell. In a repository that is neither the project folder's nor a listed one they act there, and print its `folder`. They also do nothing when `planning.sub_repos` cannot be read, or when `core.worktree` of the project folder names another folder. `.planning/` stays out when `commit_docs` is false. |
 | `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out an untracked ignored file, and each file behind a link. Another tracked file that changed is committed. Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
 
 A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found`, `lock_unavailable` or `usage`. Without `--run`, `resume`, `update` and `complete`
@@ -3311,8 +3311,8 @@ node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates
 # planning.sub_repos list that cannot be read is refused with the reason. A listed folder answers
 # when it is a repository of its own, or when it has no .git entry.
 # create, update and resume write nothing from a shell in any other repository, and they name it: a
-# submodule, a repository that is not listed, or a worktree of a folder that holds only a bare
-# repository. Such a folder is not supported in planning.sub_repos for batches. They write nothing
+# submodule, a repository below a listed folder that is not listed itself, or a worktree of a folder
+# that holds only a bare repository. Such a folder is not supported in planning.sub_repos for batches. They write nothing
 # also when git does not answer for your shell, or in the listed folder in which your shell stands,
 # or in the project folder. When another repository does not answer, and no repository has the
 # commit, the refusal says that git did not answer and names the folder.
