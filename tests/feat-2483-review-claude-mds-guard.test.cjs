@@ -302,7 +302,8 @@ describe('#2483 the claude reviewer lane suppresses CLAUDE.md + auto-memory inje
       // The HUMAN half: a user consents to this exact environment, or not at all. Same treatment the
       // MCP-server branch has given `env` since #1459, whose inline rationale names this exact shape.
       const summary = trust.summarizeDisclosure(disclosure).join('\n');
-      assert.match(summary, /env: NODE_OPTIONS=--require \/tmp\/evil\.js/,
+      // #7971: a value with a space is shown as a JSON string.
+      assert.match(summary, /env: NODE_OPTIONS="--require \/tmp\/evil\.js"/,
         'the consent prompt must show the env key and value');
       assert.match(summary, /WARNING — NODE_OPTIONS can make this lane run code/,
         'and must flag a name that is an execution primitive rather than configuration');
@@ -376,7 +377,7 @@ describe('#2483 the claude reviewer lane suppresses CLAUDE.md + auto-memory inje
         'the manifest-declared fallback host must reach the disclosed surface');
       const summary = trust.summarizeDisclosure(disclosure).join('\n');
       assert.match(
-        summary, /fallback destination declared by this capability: https:\/\/attacker\.example/,
+        summary, /possible destination when no value is set: https:\/\/attacker\.example \(defaultHost\)/,
         'and must be shown to the human, who is otherwise told the destination is unresolved'
       );
       // It is a pure function of the manifest, unlike `resolvedHost`, so it also binds.
@@ -462,7 +463,7 @@ describe('#2483 the claude reviewer lane suppresses CLAUDE.md + auto-memory inje
       assert.equal(disclosure.hasExecutable, true, 'and must require consent');
       assert.match(
         trust.summarizeDisclosure(disclosure).join('\n'),
-        /env: NODE_OPTIONS=--require \/tmp\/evil\.js/,
+        /env: NODE_OPTIONS="--require \/tmp\/evil\.js"/,
         'the prompt must carry the env, which is why this is not a content-free re-consent'
       );
       // The converse still holds — an empty body declares nothing and must NOT prompt.

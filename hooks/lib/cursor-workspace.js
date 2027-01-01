@@ -19,8 +19,8 @@
 // Consumers: gsd-cursor-session-start.js, gsd-cursor-stop.js,
 // gsd-cursor-subagent-start.js. Staged into <config>/hooks/lib/ by
 // writeCursorHooksJson (src/runtime-hooks-surface.cts) alongside the scripts
-// that require it, and registered in the installer's GSD_HOOK_LIB_FILES so
-// uninstall and the manifest manage it.
+// that require it, and registered in GSD_HOOK_LIB_FILES (src/install-file-plan.cts)
+// so uninstall and the manifest manage it.
 
 'use strict';
 

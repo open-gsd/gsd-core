@@ -51,6 +51,7 @@ function routeVerificationCommand({
   // The verbs with flags take the whole argv and read it through their spec (src/verification.cts).
   routeCjsCommandFamily({
     args,
+    cwd: ctx.projectRoot,
     subcommands: VERIFICATION_SUBCOMMANDS,
     unsupported: {},
     error,

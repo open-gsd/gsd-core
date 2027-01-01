@@ -1,6 +1,6 @@
 # How to publish a capability so others can install it
 
-This guide is for capability authors who want to distribute their work so other GSD users can install it with `gsd capability install`. It covers preparing the manifest, validating locally, and releasing through each supported distribution channel.
+This guide is for capability authors who want to distribute their work so other GSD users can install it with `gsd_exec capability install`. It covers preparing the manifest, validating locally, and releasing through each supported distribution channel.
 
 Before publishing, make sure your capability works locally by following [Develop a Capability](./develop-a-capability.md).
 
@@ -81,7 +81,7 @@ node scripts/gen-capability-registry.cjs --check
 If you are developing outside the core repo, use the standalone validator when it is available, or install your capability locally and check that `gsd capability list` shows it without errors:
 
 ```bash
-gsd capability install ./path/to/your-capability --scope project
+gsd_exec capability install ./path/to/your-capability --scope project
 gsd capability list
 ```
 
@@ -105,13 +105,13 @@ git push origin v1.0.0
 Consumers install by pointing at the tag:
 
 ```bash
-gsd capability install https://github.com/your-org/gsd-cap-example.git#v1.0.0
+gsd_exec capability install https://github.com/your-org/gsd-cap-example.git#v1.0.0
 ```
 
 For a reproducible pin that cannot be moved, consumers can use a commit SHA instead:
 
 ```bash
-gsd capability install https://github.com/your-org/gsd-cap-example.git#sha:0123456789abcdef0123456789abcdef01234567
+gsd_exec capability install https://github.com/your-org/gsd-cap-example.git#sha:0123456789abcdef0123456789abcdef01234567
 ```
 
 Publish release notes on your Git host so users know what changed between versions.
@@ -127,13 +127,13 @@ npm publish
 Consumers install using the `npm:` prefix:
 
 ```bash
-gsd capability install npm:@your-org/gsd-cap-example@1.0.0
+gsd_exec capability install npm:@your-org/gsd-cap-example@1.0.0
 ```
 
 A version range is also accepted:
 
 ```bash
-gsd capability install npm:@your-org/gsd-cap-example@^1.0.0
+gsd_exec capability install npm:@your-org/gsd-cap-example@^1.0.0
 ```
 
 ### Tarball release
@@ -147,7 +147,7 @@ tar -czf gsd-cap-example-1.0.0.tgz capabilities/example/
 Consumers install using the tarball URL:
 
 ```bash
-gsd capability install https://github.com/your-org/gsd-cap-example/releases/download/v1.0.0/gsd-cap-example-1.0.0.tgz
+gsd_exec capability install https://github.com/your-org/gsd-cap-example/releases/download/v1.0.0/gsd-cap-example-1.0.0.tgz
 ```
 
 For tarball releases, publishing an integrity hash is strongly recommended (see below).
@@ -165,7 +165,7 @@ openssl dgst -sha512 -binary gsd-cap-example-1.0.0.tgz | openssl base64 -A | sed
 Publish the resulting string in your release notes. Consumers pass it at install time:
 
 ```bash
-gsd capability install https://example.com/gsd-cap-example-1.0.0.tgz \
+gsd_exec capability install https://example.com/gsd-cap-example-1.0.0.tgz \
   --integrity sha512-<hash>
 ```
 

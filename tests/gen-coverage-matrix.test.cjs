@@ -519,3 +519,21 @@ describe('properties', () => {
     );
   });
 });
+
+describe('#7875 the launcher section is the last choice of a verb row', () => {
+  const launchers = ['## The two launchers: `gsd_run` and `gsd_exec`', '| Verbs | Places |', '| --- | --- |',
+    '| `capability set` | a configuration folder |'];
+  const own = ['## Capability commands', '```bash', 'gsd-tools capability set <id>', '```'];
+  const whereOf = (cli) => surface(
+    buildModel(inputs({ verbs: [{ verb: 'capability.set', aliases: [], flags: [] }], docs: { cli: cli.join('\n') } })),
+    'verbs',
+  ).rows[0].where;
+
+  test('a row links to the section that documents the command', () => {
+    assert.equal(whereOf([...launchers, ...own]).title, 'Capability commands');
+  });
+
+  test('a verb that only the launcher section documents still links to it', () => {
+    assert.equal(whereOf(launchers).title, 'The two launchers: `gsd_run` and `gsd_exec`');
+  });
+});

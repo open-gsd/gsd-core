@@ -33,7 +33,6 @@ const MODEL_REACH = 200;
 const LEDGER_ANCHOR = 'put it in the **Unresolved ledger**, **never smoothed into the narrative**';
 const LEDGER_TAIL = 'untagged — disposition not reported';
 const LEDGER_EXCLUDED = new Set(['`', '|', '{', '}', '(', ')']);
-const PREAMBLE = '_GSD_SHIM_NAME="gsd-tools.cjs"';
 const TIER_PROBE = 'resolve-model gsd-phase-researcher --pick tier';
 const TIER_WORDS = ['resolve-model', 'gsd-phase-researcher', '--pick', 'tier'];
 const WINDOW = 60;
@@ -251,14 +250,9 @@ function check(ctx) {
       const lower = asciiLower(collapseWhitespace(text));
       return precedesWithin(lower, 'strong prior', 'never authoritative', DOT) || precedesWithin(lower, 'never authoritative', 'prior', DOT) || 'not found';
     }, 'a "strong prior" must be stated as never authoritative alone, or it can be read as grounds for a refute')
-    .satisfies((text) => {
-      const preamble = text.indexOf(PREAMBLE);
-      const probe = text.indexOf(TIER_PROBE);
-      if (preamble === -1) return 'the gsd_run bootstrap preamble must exist in the file';
-      // A probe that is absent altogether is the finding of the `--pick tier` binding assertion above.
-      if (probe === -1) return hasSequence(text, TIER_WORDS) ? 'the tier probe must be spelled with single blanks: resolve-model gsd-phase-researcher --pick tier' : true;
-      return preamble < probe || 'the preamble comes after the tier-floor probe';
-    }, 'gsd_run must be bootstrapped before the tier-floor probe runs')
+    // A probe that is absent altogether is the finding of the `--pick tier` binding assertion above.
+    .satisfies((text) => text.includes(TIER_PROBE) || !hasSequence(text, TIER_WORDS) || 'the tier probe must be spelled with single blanks: resolve-model gsd-phase-researcher --pick tier',
+      'the tier-floor probe is one command')
     .satisfies(inRegion('## Step 4', '## Step 6', (region) => {
       const lower = asciiLower(region);
       return windowChain(lower, ['unresolved', 'never', 'crystalliz'], WINDOW, DOT) || 'not found';
@@ -275,25 +269,6 @@ function check(ctx) {
       const bullets = topLevelBullets(region);
       return bullets === 2 || `found ${bullets} top-level guard bullets`;
     }, regionAfter), 'exactly 2 top-level guard bullets are expected')
-    .satisfies((text) => {
-      const first = text.indexOf(PREAMBLE);
-      const last = text.lastIndexOf(PREAMBLE);
-      if (first === -1) return true;
-      return first === last || 'the preamble is inlined more than once';
-    }, 'the launcher preamble must be inlined exactly once')
-    .satisfies((text) => {
-      const first = text.indexOf(PREAMBLE);
-      const use = text.indexOf('gsd_run');
-      if (first === -1) return true;
-      if (use === -1) return 'gsd_run must be used somewhere in the file';
-      return first < use || 'gsd_run is used before the preamble that defines it';
-    }, 'the preamble that DEFINES gsd_run must appear before the first USE of gsd_run anywhere in the file')
-    .satisfies((text) => {
-      const first = text.indexOf(PREAMBLE);
-      const step3 = text.indexOf('## Step 3');
-      if (first === -1 || step3 === -1) return true;
-      return first < step3 || 'the preamble comes after the Step 3 heading';
-    }, 'the launcher preamble must be bootstrapped before Step 3, not gated behind the optional research offer')
     .has('/gsd:capture --seed', 'explore step 5 must delegate seeds via /gsd:capture --seed, the only command surface routing to the plant-seed workflow')
     .lacks('trigger_condition', 'the divergent trigger_condition field name must be gone: readers read trigger_when')
     .lacks('planted_date', 'the divergent planted_date field name must be gone: plant-seed writes planted/planted_during')

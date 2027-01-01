@@ -703,6 +703,11 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   plans_no_line: 'FAIL',
   quick_resume_not_found: 'NO_INPUT',
   quick_resume_ambiguous: 'USAGE',
+  quick_task_dir_not_found: 'NO_INPUT',
+  quick_task_dir_ambiguous: 'UNAVAILABLE',
+  quick_task_unreadable: 'UNAVAILABLE',
+  quick_task_file_exists: 'FAIL',
+  quick_task_write_failed: 'FAIL',
   // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
   review_scope_plan_not_found: 'NO_INPUT',
   review_scope_plan_ambiguous: 'USAGE',
@@ -716,6 +721,22 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   pick_output_not_json: 'UNAVAILABLE',
   summary_extract_unparseable: 'UNAVAILABLE',
   verification_status_invalid: 'UNAVAILABLE',
+  // #7875 adds WRONG_LAUNCHER, a verb asked of the other launcher: 47 -> 48.
+  wrong_launcher: 'USAGE',
+  // #7877 adds the thirteen refusals of the run context: 48 -> 61.
+  unknown_workflow: 'USAGE',
+  unknown_flag: 'USAGE',
+  flag_needs_value: 'USAGE',
+  flag_conflict: 'USAGE',
+  missing_argument: 'USAGE',
+  unexpected_argument: 'USAGE',
+  invalid_argument: 'USAGE',
+  run_not_found: 'NO_INPUT',
+  run_unusable: 'UNAVAILABLE',
+  resume_conflict: 'USAGE',
+  phase_moved: 'UNAVAILABLE',
+  unsafe_phase_folder: 'UNAVAILABLE',
+  unknown_run_key: 'USAGE',
   usage: 'USAGE',
   unknown: 'FAIL',
 };
@@ -728,7 +749,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 47-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 66-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
@@ -1287,5 +1308,36 @@ describe('#3912 B1/B4/E1: projectOutcome-backed checks over the real registry', 
       ),
       { seed: 39120, numRuns: 100 },
     );
+  });
+});
+
+// ─── #7875: a message that holds the text of another program or of a file ─────
+
+describe('printableMessage', () => {
+  test('a two-line git error stays two lines, the second indented', () => {
+    for (const message of ['git clone failed: fatal: one\nError: two', 'git clone failed: fatal: one\r\nError: two']) {
+      assert.strictEqual(io.printableMessage(message), 'git clone failed: fatal: one\n  Error: two');
+    }
+  });
+
+  test('ESC, a lone carriage return, a C1 control and a bidirectional override are escaped', () => {
+    assert.strictEqual(io.printableMessage('a\u001b[31mb\rc\u009bd\u202ee'), 'a\\u001b[31mb\\rc\\u009bd\\u202ee');
+  });
+
+  test('quotes and backslashes are not changed, so a Windows path is not doubled', () => {
+    const message = 'cannot read "C:\\Users\\x\\cap"';
+    assert.strictEqual(io.printableMessage(message), message);
+  });
+
+  test('fast-check: the answer holds no control character but the line break, and each later line is indented', () => {
+    const char = fc.oneof(
+      fc.constantFrom('\n', '\r', '\u001b', '\u202e', '\u2028', '"', '\\'),
+      fc.integer({ min: 0, max: 0xffff }).map((n) => String.fromCharCode(n)),
+    );
+    fc.assert(fc.property(fc.array(char), (chars) => {
+      const lines = io.printableMessage(chars.join('')).split('\n');
+      for (const line of lines) assert.doesNotMatch(line, /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u);
+      for (const line of lines.slice(1)) assert.ok(line.startsWith('  '), JSON.stringify(line));
+    }));
   });
 });

@@ -43,7 +43,7 @@ import { execGit as execGitSeam } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
 import cliSurface = require('./cli-surface.cjs');
 
-const { error, ERROR_REASON, printableArg } = io;
+const { error, ERROR_REASON, printableArg, formatDiagnosticToken, refuseShellUnsafeText, refuseBranchNameText } = io;
 const { loadConfig: loadConfigSeam } = configLoader;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -542,6 +542,10 @@ function isSafeRevisionRef(ref: string): boolean {
 /**
  * List files changed between `sinceRef` and `HEAD`, NUL-delimited and
  * quotepath-safe. Load-bearing details (see the router contract):
+ *   - `--relative` gives each path from `ctx.projectRoot`, which the caller
+ *     joins it with, and leaves out the changes outside that folder. Without
+ *     it, git answers from the top of the checkout, and the two differ for a
+ *     project in a subfolder;
  *   - `-z` and `-c core.quotepath=false` avoid git's lossy quote-and-escape
  *     round-trip for non-ASCII paths;
  *   - splitting on `NUL` (never `\n`) tolerates a filename containing a real
@@ -572,7 +576,7 @@ export function changedFilesSince(
   const git: ExecGitFn = execGit ?? execGitSeam;
   try {
     const r = git(
-      ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', '--end-of-options', `${sinceRef}..HEAD`, '--'],
+      ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', '--relative', '--end-of-options', `${sinceRef}..HEAD`, '--'],
       { cwd, timeout: 15_000 }
     );
     if (r.exitCode !== 0) return null;
@@ -661,6 +665,16 @@ export function cmdGitBaseBranch(
       `a git query timed out or could not run. See #3057.\n`
     );
   }
+  // #7976: the answer goes into shell text in workflows, and into git argument lists.
+  const what = configuredBase !== null ? 'The setting git.base_branch' : 'The base branch of the repository';
+  const remedy = configuredBase !== null
+    ? 'Change the setting git.base_branch in .planning/config.json.'
+    : 'Rename the branch, or set git.base_branch to a different branch.';
+  if (branch.startsWith('-')) {
+    error(`${what} ${formatDiagnosticToken(branch)} is not permitted. It must not start with "-". ${remedy}`, ERROR_REASON.USAGE);
+  }
+  refuseShellUnsafeText(what, branch, remedy);
+  refuseBranchNameText(what, branch, remedy);
   const write = deps?.write ?? ((s: string) => process.stdout.write(s));
   write(branch + '\n');
   return branch;

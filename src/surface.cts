@@ -31,7 +31,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { platformWriteSync, posixNormalize } from './shell-command-projection.cjs';
+import {
+  platformWriteSync, platformEnsureDir, platformCopyFileSync, platformCopyTreeSync, platformRemoveSync, platformAssertWritable,
+  posixNormalize,
+} from './shell-command-projection.cjs';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 import { armArgsNonce, disarmArgsNonce, readInstalledNonce } from './args-terminator.cjs';
 import { recordManifestFileHashesResult, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
@@ -571,6 +574,13 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
       stagedKinds.push({ kind, staged, dest });
     }
 
+    // Under `gsd_run`, one path of one kind that a link moves ends the apply before the first write (#7875).
+    for (const item of stagedKinds) {
+      const installRoot = runtimeArtifactInstallPlan.resolveRuntimeArtifactInstallRoot(layout.configDir, item.kind);
+      for (const written of syncedPaths(item.staged, item.dest, item.kind, layout.runtime)) {
+        platformAssertWritable(written, installRoot);
+      }
+    }
     // Do not mutate installed artifacts until every kind has staged
     // successfully. A missing source provider therefore leaves both artifacts
     // and the persisted surface state untouched.
@@ -587,7 +597,8 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
     const finished = new Set<string>();
     try {
       for (const item of stagedKinds) {
-        _syncGsdDir(item.staged, item.dest, item.kind, skillManifest, layout.runtime);
+        const installRoot = runtimeArtifactInstallPlan.resolveRuntimeArtifactInstallRoot(layout.configDir, item.kind);
+        _syncGsdDir(item.staged, item.dest, item.kind, skillManifest, layout.runtime, installRoot);
         finished.add(path.resolve(item.dest));
       }
     } finally {
@@ -655,8 +666,10 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
  * @param manifest         optional; required for the empty-prefix case
  *                         and for manifest-membership gate in prefixed case.
  *                         Must be a Map; any other type is treated as missing.
+ * @param below            optional; the install root that each removal must stay in under
+ *                         `gsd_run` (#7875)
  */
-function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: string, manifest?: Map<string, string[]>): void {
+function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: string, manifest?: Map<string, string[]>, below?: string): void {
   if (!fs.existsSync(skillsDir)) return;
 
   // Finding 2: guard against callers passing a truthy non-Map as manifest.
@@ -751,11 +764,45 @@ function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: s
     if (!isGsdOwned) continue;         // Hermes path only: preserve user-owned dirs not in manifest
     if (retainedNames.has(entry)) continue; // GSD-owned and in retain set
     try {
-      fs.rmSync(entryPath, { recursive: true, force: true });
+      platformRemoveSync(entryPath, { recursive: true, force: true }, below);
     } catch (err) {
       process.stderr.write(`surface: failed to prune ${entryPath}: ${(err as Error).message}\n`);
     }
   }
+}
+
+/** True when the destination folder of a commands or agents kind is GSD's own, so names get no prefix. */
+function isNamespacedKind(kindName: string, kind: ArtifactKind | string, kindPrefix: string): boolean {
+  const destSubpath = (typeof kind === 'object' && kind !== null && kind.destSubpath) ? kind.destSubpath : '';
+  return runtimeArtifactLayout.isNamespacedByDir(kindName, destSubpath, kindPrefix);
+}
+
+/**
+ * Each staged file of a commands or agents kind, with the name that it gets in the destination.
+ * #1575 / #2103: agent files are renamed .md -> <agentFileExtension> at copy time when the runtime's
+ * descriptor declares hostBehaviors.agentFileExtension (e.g. copilot's '.agent.md'), mirroring
+ * install-engine.cts's staged-copy loop (`_copyStaged`). Other runtimes keep the staged filename.
+ */
+function flatDestNames(stagedDir: string, kind: ArtifactKind | string, runtime?: string): [string, string][] {
+  const kindName = (typeof kind === 'string') ? kind : kind.kind;
+  const kindPrefix = (typeof kind === 'object' && kind !== null) ? kind.prefix : 'gsd-';
+  const agentExt = runtime ? runtimeArtifactConversion.agentFileExtensionFor(runtime) : undefined;
+  const namespacedByDir = isNamespacedKind(kindName, kind, kindPrefix);
+  return fs.readdirSync(stagedDir).filter(f => f.endsWith('.md')).map((file): [string, string] => [
+    file,
+    agentExt && kindName === 'agents'
+      ? file.replace(/\.md$/, agentExt)
+      : (kindName === 'agents' || namespacedByDir) ? file : `${kindPrefix}${file.slice(0, -3)}.md`,
+  ]);
+}
+
+/** The destination folder of a kind, and each path below it that `_syncGsdDir` writes for the staged names. */
+function syncedPaths(stagedDir: string, destDir: string, kind: ArtifactKind, runtime: string): string[] {
+  if (!fs.existsSync(stagedDir)) return [destDir];
+  const names = kind.kind === 'skills' || kind.kind === 'kimi-agents'
+    ? fs.readdirSync(stagedDir, { recursive: true }) as string[]
+    : flatDestNames(stagedDir, kind, runtime).map(([, destName]) => destName);
+  return [destDir, ...names.map((name) => path.join(destDir, name))];
 }
 
 /**
@@ -771,22 +818,14 @@ function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: s
  * user-owned dirs. GSD-owned = stem in manifest; removal targets = in manifest AND
  * not in staged set. User-owned (not in manifest) are always preserved.
  */
-function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | string, manifest?: Map<string, string[]>, runtime?: string): void {
+function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | string, manifest?: Map<string, string[]>, runtime?: string, below?: string): void {
   if (!fs.existsSync(stagedDir)) return;
-  fs.mkdirSync(destDir, { recursive: true });
+  // Under `gsd_run` each write and removal stays below the install root `below`, links followed.
+  platformEnsureDir(destDir, undefined, below);
 
   // Normalize: allow legacy string context for backward-compat with internal callers
   const kindName = (typeof kind === 'string') ? kind : kind.kind;
   const kindPrefix = (typeof kind === 'object' && kind !== null) ? kind.prefix : 'gsd-';
-
-  // #1575 / #2103: agent files are renamed .md -> <agentFileExtension> at copy
-  // time when the runtime's descriptor declares hostBehaviors.agentFileExtension
-  // (e.g. copilot's '.agent.md'), mirroring install-engine.cts's staged-copy
-  // loop (`_copyStaged`) — ONE descriptor read shared by both surfaces instead
-  // of a duplicated hardcoded `runtime === 'copilot'` literal. Other runtimes
-  // (no agentFileExtension declared) keep the staged filename verbatim.
-  const _agentExt = runtime ? runtimeArtifactConversion.agentFileExtensionFor(runtime) : undefined;
-  const isRenamedAgents = !!_agentExt && kindName === 'agents';
 
   if (kindName === 'kimi-agents') {
     // #4211: Kimi's managed tree is `gsd.yaml` + `gsd.md` + `subagents/gsd-*.{yaml,md}`
@@ -798,7 +837,7 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
     // re-applies kind.prefix to a name that already carries it). A surface
     // change could therefore corrupt Kimi's installed artifacts while still
     // reporting success.
-    fs.cpSync(stagedDir, destDir, { recursive: true });
+    platformCopyTreeSync(stagedDir, destDir, below);
 
     // Prune GSD-owned files the new surface no longer stages, with exactly the
     // ownership rule install's _removeGsdEntries applies to this kind: the two
@@ -807,7 +846,7 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
     const _rootStaged = new Set(fs.readdirSync(stagedDir));
     for (const fileName of ['gsd.yaml', 'gsd.md']) {
       if (!_rootStaged.has(fileName)) {
-        try { fs.rmSync(path.join(destDir, fileName), { force: true }); } catch { /* ignore */ }
+        try { platformRemoveSync(path.join(destDir, fileName), { force: true }, below); } catch { /* ignore */ }
       }
     }
     const _stagedSubagentsDir = path.join(stagedDir, 'subagents');
@@ -821,7 +860,7 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
         if (!entry.name.startsWith('gsd-')) continue;
         if (!entry.name.endsWith('.yaml') && !entry.name.endsWith('.md')) continue;
         if (_stagedSubagents.has(entry.name)) continue;
-        try { fs.rmSync(path.join(_destSubagentsDir, entry.name), { force: true }); } catch { /* ignore */ }
+        try { platformRemoveSync(path.join(_destSubagentsDir, entry.name), { force: true }, below); } catch { /* ignore */ }
       }
     }
     return;
@@ -839,12 +878,12 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
     // Copy missing dirs from staged to dest (always overwrite to ensure content is current)
     for (const dirName of stagedDirs) {
       const destSubDir = path.join(destDir, dirName);
-      fs.cpSync(path.join(stagedDir, dirName), destSubDir, { recursive: true });
+      platformCopyTreeSync(path.join(stagedDir, dirName), destSubDir, below);
     }
 
     // Prune GSD-owned dirs that are no longer in the staged set.
     // pruneSkillDirs() is the single point of truth for this logic.
-    pruneSkillDirs(destDir, stagedDirs, kindPrefix, manifest);
+    pruneSkillDirs(destDir, stagedDirs, kindPrefix, manifest, below);
   } else {
     // commands / agents kind: mirror installRuntimeArtifacts (_copyStaged /
     // _removeGsdEntries in bin/install.js) so surface produces the SAME files as a
@@ -857,18 +896,11 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
     // Single source of truth: runtimeArtifactLayout.isNamespacedByDir (#2871
     // Phase 2 review finding — this rule previously drifted independently
     // across install-engine.cts / surface.cts / runtime-artifact-layout.cts).
-    const kindDestSubpath = (typeof kind === 'object' && kind !== null && kind.destSubpath) ? kind.destSubpath : '';
-    const namespacedByDir = runtimeArtifactLayout.isNamespacedByDir(kindName, kindDestSubpath, kindPrefix);
+    const namespacedByDir = isNamespacedKind(kindName, kind, kindPrefix);
 
-    const stagedFiles = fs.readdirSync(stagedDir).filter(f => f.endsWith('.md'));
     const stagedDestNames = new Set<string>();
-    for (const file of stagedFiles) {
-      const destName = isRenamedAgents
-        ? file.replace(/\.md$/, _agentExt)
-        : (kindName === 'agents' || namespacedByDir)
-          ? file
-          : `${kindPrefix}${file.slice(0, -3)}.md`;
-      fs.copyFileSync(path.join(stagedDir, file), path.join(destDir, destName));
+    for (const [file, destName] of flatDestNames(stagedDir, kind, runtime)) {
+      platformCopyFileSync(path.join(stagedDir, file), path.join(destDir, destName), undefined, below);
       stagedDestNames.add(destName);
     }
 
@@ -883,7 +915,7 @@ function _syncGsdDir(stagedDir: string, destDir: string, kind: ArtifactKind | st
         if (kindName === 'agents' && !file.startsWith('gsd-')) continue;
         if (kindName === 'commands' && !namespacedByDir && kindPrefix && !file.startsWith(kindPrefix)) continue;
         if (!stagedDestNames.has(file)) {
-          try { fs.unlinkSync(path.join(destDir, file)); } catch { /* ignore */ }
+          try { platformRemoveSync(path.join(destDir, file), {}, below); } catch { /* ignore */ }
         }
       }
     }

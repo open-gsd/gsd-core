@@ -9,14 +9,14 @@ From the caller: `USE_WORKTREES`, `SUBMODULE_PATHS`, `PHASE_NUMBER`. Set `plan_i
 `PLAN_FILES` is the whitespace-separated list of paths the plan declared it will touch. The block takes the plan from the index by id:
 
 ```bash
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-plan_json=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans | jq -c --arg id "$plan_id" '.[] | select(.id == $id)')
+plans=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || exit
+plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
 [ -n "$plan_json" ] || { echo "ERROR: no plan '${plan_id}' in the plan index" >&2; exit 1; }
 # files_modified is an array of strings (repo-relative paths or globs)
 PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
@@ -134,14 +134,13 @@ Run this in `execute_waves` step 3, **immediately before dispatching THIS plan**
 
 The phase-level sentinel (written by the "Resolve ISOLATION" step, before any per-plan decision exists) authorizes/denies at the PHASE level. The per-plan decision can override that (submodule intersection forcing `USE_WORKTREES_FOR_PLAN=false` on an otherwise harness-worktree phase) — without a fresh, plan-scoped record at dispatch time, the isolation guard hooks would still be reading the STALE phase-level `harness-worktree` sentinel when this plan's dispatch omits the isolation kwarg (correctly, since it isn't worktree-isolated), producing a false DENY; or, symmetrically, a plan-level degrade elsewhere in the wave could leave a stale `none` sentinel that a LATER, genuinely harness-worktree plan's own dispatch could be misread against. Running it right before the dispatch keeps the sentinel always fresh and always keyed to the plan it authorizes. The record also names the plan's routed executor (`executor_type`): `dispatch-isolation` derives it itself from this plan's own `agent_hint` (`--phase`/`--plan`) under the same resolution `resolve-agent` applies, so no `EXECUTOR_TYPE` needs to be restored here and the order relative to `per-plan-executor-routing.md` does not matter (#6213):
 
-A block that stopped because `gsd_run` is missing is run again with the launcher line; the plan is not dispatched before that.
+Do not dispatch the plan when a block stopped because `gsd_run` is missing.
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
 : "${GSD_WS?}"
-# In a new shell, first copy here the whole line of the Part 1 bash block (above) that starts with _GSD_SHIM_NAME=.
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: put the launcher line of the Part 1 block above this block" >&2; exit 1; }
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate cannot record this plan" >&2; exit 1; }
 if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then
   # Submodule intersection (or an inherited USE_WORKTREES=false) forces
   # sequential dispatch for this plan specifically — force the resolver's
@@ -151,7 +150,7 @@ if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then
   # answer's `decidedAt`, and `--renew-held` keeps it so this plan's record does
   # not restart the hold; the intersection only runs when USE_WORKTREES was not
   # already false, so its own degrade is always a new decision.
-  gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation none ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+  gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation none ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
 elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # No plan-level override — re-resolve normally, still scoped to this plan,
   # so the sentinel's `plan` field always matches the plan about to dispatch.
@@ -162,7 +161,7 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # whatever the phase-level ISOLATION is. Otherwise the plan's isolation is the host's, unchanged.
   # Read only `executorRuntime` and `fallback` from PLAN_DISPATCH: its `isolation` can be a held `none`
   # (#4904) that the force below replaces in the record the guard enforces.
-  PLAN_DISPATCH_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --plan "$plan_id" ${GSD_WS:+--ws=${GSD_WS##* }}) || PLAN_DISPATCH_JSON=""
+  PLAN_DISPATCH_JSON=$(gsd_run query dispatch-isolation --json --phase "${PHASE_NUMBER:-}" --plan "$plan_id" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   # #4904: this plan decided `true`, so an earlier `none` of its own must not stand: the plain
   # query above holds it, and the guard would then allow a dispatch that omits the flag, past the
   # hold's ten minutes too (an aged `none` governs its own plan). Re-record with the host's declared
@@ -171,14 +170,15 @@ elif [ -n "${USE_WORKTREES_FOR_PLAN:-}" ]; then
   # its runtime, and the exec read of executor-isolation-dispatch.md, which a non-`none` record does
   # not hold, records the foreign decision. Only with a plan id: an empty one records at phase level,
   # where the override would reach every plan of the phase. A failed read, or a host that declares
-  # `none`, keeps the plain record.
+  # `none`, keeps the plain record. A failed call for the new record stops this plan: the older `none`
+  # would stay in force. A failed write shows a warning and does not stop the plan.
   _PLAN_CAPABILITY=""
   if [ -n "${plan_id:-}" ]; then
-    _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || _PLAN_CAPABILITY=""
-    [ "$_PLAN_CAPABILITY" = "none" ] && _PLAN_CAPABILITY=""
+    _PLAN_CAPABILITY=$(gsd_run query inspect-dispatch-isolation --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ inspect-dispatch-isolation failed; the gate goes on with the plain record" >&2; _PLAN_CAPABILITY=unknown; }
+    case "$_PLAN_CAPABILITY" in none|unknown) _PLAN_CAPABILITY="" ;; esac
   fi
   if [ -n "$_PLAN_CAPABILITY" ]; then
-    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+    gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --force-isolation "$_PLAN_CAPABILITY" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || exit
   fi
   printf 'PLAN_DISPATCH=%s\n' "$PLAN_DISPATCH_JSON"
 fi

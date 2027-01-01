@@ -142,9 +142,8 @@ describe('#2576: close_phase_todos normalizes padded vs unpadded resolves_phase 
   test('the block sets its own phase number, and closes the matching todo whatever PHASE_NUMBER it inherits', (t) => {
     const step = readClosePhaseTodosStep();
     const open = step.indexOf('```bash\n') + '```bash\n'.length;
-    // The launcher line defines the real gsd_run; the test supplies one that records the commit it is asked for.
-    const block = splitLines(step.slice(open, step.indexOf('\n```', open)))
-      .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n').split('{phase_number}').join('05');
+    // The test supplies a gsd_run that records the commit it is asked for.
+    const block = splitLines(step.slice(open, step.indexOf('\n```', open))).join('\n').split('{phase_number}').join('05');
     const { PHASE_NUMBER: _inherited, ...unset } = process.env;
     for (const [label, env] of [['unset', unset], ['another phase\'s', { ...unset, PHASE_NUMBER: '7' }]]) {
       const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5966-'));

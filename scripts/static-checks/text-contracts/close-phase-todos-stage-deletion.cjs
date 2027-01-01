@@ -7,8 +7,8 @@
 // non-git .planning dirs still work. cleanup.md routes its moved-away archive directories through --files-removed,
 // not --files, while the destinations and STATE.md stay under --files. Was tests/close-phase-todos-stage-deletion.test.cjs.
 // The step's bash lives in execute-phase/steps/close-phase-todos.md, which the step in execute-phase.md points at
-// (#5966). The first line of that file's bash block is the runtime launcher, and its text says that a missing
-// gsd-tools moves no todo and that the block never blocks the phase.
+// (#5966). That file's bash block stops before the first move when `gsd_run` is missing, and its text says so and
+// says that the block never blocks the phase.
 
 const STEP_FILE = 'gsd-core/workflows/execute-phase/steps/close-phase-todos.md';
 
@@ -85,11 +85,11 @@ module.exports = {
         const code = withoutComments(body);
         const move = code.search(PLAIN_MV);
         if (move === -1) return true; // no plain mv: the check above reports it
-        const launcher = code.indexOf('_GSD_SHIM_NAME=');
-        return (launcher !== -1 && launcher < move) || 'no launcher line ahead of the mv';
-      }, 'the launcher line must run before any move, which is what the step text states (#5966)')
+        const guard = code.indexOf('command -v gsd_run >/dev/null 2>&1 || {');
+        return (guard !== -1 && guard < move) || 'no gsd_run guard ahead of the mv';
+      }, 'the gsd_run guard must run before any move, which is what the step text states (#5966)')
       .satisfies((body) => onOneLine(body).includes('The block never blocks the phase, which `update_roadmap` has already marked complete'), 'the step must say that it never blocks the phase (#5966)')
-      .satisfies((body) => onOneLine(body).includes('exits 1 when no gsd-tools resolves: then no todo moves and every one stays pending'), 'the step must say that a missing gsd-tools moves no todo (#5966)');
+      .satisfies((body) => onOneLine(body).includes('exits 1 when `gsd_run` is missing: then no todo moves and every one stays pending'), 'the step must say that a missing gsd_run moves no todo (#5966)');
 
     ctx.doc('gsd-core/workflows/cleanup.md')
       .satisfies(onArchive((archive) => {

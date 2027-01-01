@@ -15,6 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformEnsureDir, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
@@ -460,8 +461,8 @@ function writeVerificationLedger(wsDir: string, ledger: VerificationLedger): voi
   const finalPath = verificationLedgerPath(wsDir);
   const tmpPath = `${finalPath}.${process.pid}.tmp`;
   try {
-    fs.mkdirSync(wsDir, { recursive: true });
-    fs.writeFileSync(tmpPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf-8');
+    platformEnsureDir(wsDir);
+    platformWriteInPlaceSync(tmpPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf-8');
     renameVerificationLedgerWithRetry(tmpPath, finalPath);
   } catch {
     // Best-effort persistence: a missing parent directory that `mkdirSync`

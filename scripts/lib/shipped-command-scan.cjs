@@ -294,6 +294,7 @@ function lex(ctx, from, closer, tokens) {
   let curMask = '';
   let subs = [];
   let pending = null; // the redirection operator that waits for its target
+  let pendingFd = ''; // its IO number, or `&` for `&>`
   let parens = 0;
   let cases = 0; // open `case` words, whose pattern `)` closes nothing
   const add = (text, protectedChar) => {
@@ -312,6 +313,9 @@ function lex(ctx, from, closer, tokens) {
   const finish = (token) => {
     if (pending) {
       token.redir = true;
+      // What the redirection does, for a reader that judges it (#7876).
+      Object.defineProperty(token, 'redirect', { value: { fd: pendingFd, op: pending } });
+      pendingFd = '';
       if (pending === '<<' || pending === '<<-') {
         ctx.heredocs.push({ delim: cur, quoted: curMask.includes('1'), strip: pending === '<<-', at: start, token });
       }
@@ -362,11 +366,15 @@ function lex(ctx, from, closer, tokens) {
     const placeholder = ch === '<' && PLACEHOLDER_RE.exec(str.slice(i, str.indexOf('>', i) + 1));
     if (placeholder) return take(i, i + placeholder[0].length - 1, true);
     if (started && /^[0-9]+$/.test(cur) && /^0+$/.test(curMask)) {
+      pendingFd = cur;
       cur = '';
       curMask = '';
       started = false;
     } else {
+      // The `&` of `&>` stands just before; every other `>` has no IO number.
+      const both = ch === '>' && str[i - 1] === '&' && str[i - 2] !== '&';
       flush(i);
+      pendingFd = both ? '&' : '';
     }
     let end = i + 1;
     if (str[end] === ch) end += 1;
@@ -633,7 +641,22 @@ const shellDashCPayloads = (str) => {
   return payloads;
 };
 
+/**
+ * The verb that `words` start with, as `{ key, used }`: the longest run of words
+ * that `has` knows. Null when there is none. The router of `progress` reads any
+ * second word as a format, so there the verb is `progress.bar` and `head` is the
+ * one word of it that the argv writes.
+ */
+function verbOfArgv(words, has) {
+  for (let used = Math.min(3, words.length); used > 0; used -= 1) {
+    const key = words.slice(0, used).join('.');
+    if (has(key)) return { key, used };
+  }
+  return words[0] === 'progress' ? { key: 'progress.bar', used: 1, head: ['progress'] } : null;
+}
+
 module.exports = {
+  verbOfArgv,
   bareCommandName,
   tokenize,
   shellDashCPayloads,

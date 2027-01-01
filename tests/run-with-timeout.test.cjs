@@ -43,13 +43,13 @@ const RUN_WITH_TIMEOUT_HARNESS_BACKSTOP_MS = 30000;
 const RUN_WITH_TIMEOUT_REAP_BACKSTOP_MS = 20000;
 
 const ROOT = path.join(__dirname, '..');
-const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
+const GSD_EXEC = path.join(ROOT, 'gsd-core', 'bin', 'gsd-exec.cjs');
 const NODE = process.execPath;
 
 // run-with-timeout intercepts before gsd-tools' cwd/workstream resolution, so it
 // needs no project fixture — run from a neutral temp dir to prove independence.
 function runVerb(args, opts = {}) {
-  return spawnSync(NODE, [GSD_TOOLS, 'run-with-timeout', ...args], {
+  return spawnSync(NODE, [GSD_EXEC, 'run-with-timeout', ...args], {
     cwd: os.tmpdir(),
     encoding: 'utf8',
     timeout: RUN_WITH_TIMEOUT_HARNESS_BACKSTOP_MS, // test-harness backstop; the verb's own cap is what we assert
@@ -155,7 +155,7 @@ describe('#2351 run-with-timeout — argument handling (negative matrix)', () =>
   });
 
   test('the `query` meta-prefix form is accepted', () => {
-    const r = spawnSync(NODE, [GSD_TOOLS, 'query', 'run-with-timeout', '5', '--', ...OK], {
+    const r = spawnSync(NODE, [GSD_EXEC, 'query', 'run-with-timeout', '5', '--', ...OK], {
       cwd: os.tmpdir(), encoding: 'utf8', timeout: RUN_WITH_TIMEOUT_HARNESS_BACKSTOP_MS,
     });
     assert.equal(r.status, 0);

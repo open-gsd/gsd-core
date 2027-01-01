@@ -34,6 +34,7 @@ const {
 const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS, GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-write-guard.js');
@@ -981,7 +982,7 @@ describe('guard <-> gsd-roadmapper binding (the /gsd:new-milestone collapse path
   // #5859: the synthesizer commits all the research in one call (its Step 7). A named project keeps
   // its research in its own directory, so that commit must stage that directory only; committing the
   // root .planning/research/ commits the root project's research and leaves the named project's
-  // untracked. Each case runs the Step 7 fence as shipped, launcher preamble and real `query commit`
+  // untracked. Each case runs the Step 7 fence as shipped, real `query commit`
   // included, with the research directory put in place of the agent's placeholder (a no-op when the
   // fence names a literal path). The directory stands in for init's research_dir, which resolves to
   // the named project's own directory since #5858.
@@ -1005,13 +1006,9 @@ describe('guard <-> gsd-roadmapper binding (the /gsd:new-milestone collapse path
           assert.notEqual(stepStart, -1, `synthesizer Step 7 missing or renamed in ${agent} — rebind this test`);
           const step = src.slice(stepStart, src.indexOf('## Step 8', stepStart));
           const fence = step.split('```bash')[1].split('```')[0].split('{research_dir}').join(toPosixPath(scopedResearch));
-          // RUNTIME_DIR pins the preamble's gsd_run to this checkout's gsd-tools.cjs; an empty
-          // CLAUDE_ENV_FILE keeps it from appending to a live session's env file.
-          const env = {
-            ...process.env, ...helpers.TEST_ENV_BASE, ...homeSandboxEnv(dir), ...NAMED_PROJECT.env,
-            RUNTIME_DIR: path.join(__dirname, '..'), CLAUDE_ENV_FILE: '',
-          };
-          const run = runHookSeam('-c', [fence], { interpreter: 'bash', cwd: dir, env, timeoutMs: GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS });
+          // The prelude pins gsd_run to this checkout's gsd-tools.cjs.
+          const env = { ...process.env, ...helpers.TEST_ENV_BASE, ...homeSandboxEnv(dir), ...NAMED_PROJECT.env };
+          const run = runHookSeam('-c', [gsdRunPrelude() + fence],{ interpreter: 'bash', cwd: dir, env, timeoutMs: GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS });
           assert.equal(run.timedOut, false, `bash could not run ${agent}'s Step 7 fence: ${run.summary}`);
           assert.equal(run.exitCode, 0, `${agent}'s Step 7 commit fence failed: ${run.stderr}`);
           assert.equal(JSON.parse(run.stdout).committed, true, `query commit must commit the research: ${run.stdout}`);

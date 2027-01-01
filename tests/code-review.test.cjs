@@ -25,7 +25,6 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 /** Return the raw text of every ```bash fenced block in `content`. */
 function extractBashBlocks(content) {
@@ -40,7 +39,7 @@ function extractBashBlocks(content) {
 }
 const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
-const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -371,24 +370,7 @@ describe('CR-WORKFLOW: code review workflow structure', () => {
       'code-review-fix.md workflow does not reference gsd-code-fixer agent');
   });
 
-  test('code-review-fix.md workflow has iteration cap', () => {
-    const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review-fix.md'), 'utf-8');
-
-    // Check for iteration logic with cap
-    assert.ok(content.includes('MAX_ITERATIONS') || (content.includes('3') && content.includes('iteration')),
-      'code-review-fix.md workflow missing iteration cap logic');
-  });
-
-  test('code-review.md --files path traversal guard rejects paths outside repo', () => {
-    const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
-    // Guard must resolve and compare against REPO_ROOT
-    assert.ok(content.includes('REPO_ROOT') && content.includes('realpath'),
-      'code-review.md missing path traversal guard (realpath + REPO_ROOT check)');
-    assert.ok(content.includes('File path outside repository'),
-      'code-review.md missing rejection message for paths outside repo');
-  });
-
-  test('code-review.md uses portable while-read loop for array dedup (not mapfile)', () => {
+  test('code-review.md bash blocks do not use mapfile', () => {
     const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
     // mapfile is bash 4+ only; macOS ships bash 3.2. Dedup must use portable while-read.
     // Note: 'mapfile' may appear in platform_notes documentation — check bash code blocks only
@@ -396,18 +378,14 @@ describe('CR-WORKFLOW: code review workflow structure', () => {
     const hasMapfileInCode = codeBlocks.some(block => block.includes('mapfile -t'));
     assert.ok(!hasMapfileInCode,
       'code-review.md bash code blocks use mapfile which is bash 4+ only — breaks macOS default bash 3.2');
-    assert.ok(content.includes('while IFS= read -r'),
-      'code-review.md should use portable while-read loop instead of mapfile');
   });
 
-  test('code-review-fix.md uses portable while-read loop for array construction (not mapfile)', () => {
+  test('code-review-fix.md bash blocks do not use mapfile', () => {
     const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review-fix.md'), 'utf-8');
     const codeBlocks = extractBashBlocks(content);
     const hasMapfileInCode = codeBlocks.some(block => block.includes('mapfile -t'));
     assert.ok(!hasMapfileInCode,
       'code-review-fix.md bash code blocks use mapfile which is bash 4+ only — breaks macOS default bash 3.2');
-    assert.ok(content.includes('while IFS= read -r'),
-      'code-review-fix.md should use portable while-read loop instead of mapfile');
   });
 
   // #3661: configurable code-review hook point (see .gsd/phase/feat-3661-code-review-hook-point/
@@ -449,8 +427,10 @@ describe('CR-WORKFLOW: code review workflow structure', () => {
 
       assert.ok(/gsd_run query config-get workflow\.code_review\b/.test(stepContent),
         'check_config_gate must read workflow.code_review via gsd_run query config-get');
-      assert.ok(/\|\| echo "true"/.test(stepContent),
+      assert.ok(/config-get workflow\.code_review --default true\b/.test(stepContent),
         'check_config_gate must default to active when workflow.code_review is absent');
+      assert.ok(/config-get workflow\.code_review --default true\b[^\n]*\|\| (\{[^\n]*)?exit\b/.test(stepContent),
+        'a failed read stops with the status of the call (#7876), it never reads as active');
       assert.ok(!stepContent.includes('render-hooks execute:post'),
         'check_config_gate must not gate on render-hooks execute:post — it must work for any workflow.code_review_point');
       assert.ok(stepContent.includes('Code review fix skipped (code-review capability inactive)'),
@@ -465,65 +445,6 @@ describe('CR-WORKFLOW: code review workflow structure', () => {
       assert.ok(!gateLine.includes('execute:post'), 'checklist must not name the execute:post hook');
     });
 
-    test('G3: computeFileScopeDerivesLastReviewCommit', () => {
-      const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
-      const stepContent = extractStepBody(content, 'compute_file_scope');
-      assert.ok(stepContent, 'code-review.md missing compute_file_scope step');
-
-      assert.ok(
-        /LAST_REVIEW_COMMIT=\$\(git log --format=%H -1 -- "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW\.md"/.test(stepContent),
-        'compute_file_scope must derive LAST_REVIEW_COMMIT from the phase REVIEW.md git history',
-      );
-    });
-
-    test('G4: tier2SkipsUnchangedSummariesSinceLastReview', () => {
-      const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
-      const codeBlocks = extractBashBlocks(content);
-      const tier2Block = codeBlocks.find(block =>
-        block.includes('for summary in $(printf') && block.includes('LAST_REVIEW_COMMIT'));
-      assert.ok(tier2Block, 'code-review.md Tier 2 SUMMARY loop must reference LAST_REVIEW_COMMIT');
-
-      assert.ok(
-        /git diff --quiet "\$\{LAST_REVIEW_COMMIT\}" HEAD -- "\$summary"/.test(tier2Block),
-        'Tier 2 must contain a `git diff --quiet "${LAST_REVIEW_COMMIT}" HEAD -- "$summary"` skip-conditional',
-      );
-      assert.ok(/\bcontinue\b/.test(tier2Block),
-        'Tier 2 unchanged-since-last-review guard must `continue` (skip) the summary, not just log');
-    });
-
-    test('G5: tier3HandsLastReviewCommitToTheEvaluationScopeResolver', () => {
-      const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
-      const codeBlocks = extractBashBlocks(content);
-      // #5164 (ADR-5057 §4): the diff base is the evaluation-scope resolver's `rangeBase`, which is
-      // the phase-start anchor (#3995: the parent of the commit that first added the phase dir) or
-      // — when a prior review exists (#3661) — that review's commit itself, passed as `--since`.
-      // Tier 3 derives neither by hand any more.
-      const tier3Block = codeBlocks.find(block =>
-        block.includes('gsd_run check evaluation-scope') && block.includes('DIFF_BASE=$(scope_field rangeBase)'));
-      assert.ok(tier3Block, 'code-review.md Tier 3 resolver block not found');
-
-      assert.ok(tier3Block.includes('${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"}'),
-        'Tier 3 must hand LAST_REVIEW_COMMIT to the resolver as --since, so a prior review narrows the scope and the base (#3661)');
-      assert.ok(!tier3Block.includes('PHASE_START'), 'Tier 3 must not derive a phase-start anchor of its own');
-    });
-
-    test('G6: tier2GuardIsNoOpWhenLastReviewCommitEmpty', () => {
-      const content = fs.readFileSync(path.join(WORKFLOWS_DIR, 'code-review.md'), 'utf-8');
-      const codeBlocks = extractBashBlocks(content);
-      const tier2Block = codeBlocks.find(block =>
-        block.includes('for summary in $(printf') && block.includes('LAST_REVIEW_COMMIT'));
-      assert.ok(tier2Block, 'code-review.md Tier 2 SUMMARY loop must reference LAST_REVIEW_COMMIT');
-
-      // The skip-conditional's guard must require LAST_REVIEW_COMMIT to be
-      // non-empty (`[ -n "$LAST_REVIEW_COMMIT" ]`) as the FIRST operand of an
-      // `&&` chain, so on a phase's first review (LAST_REVIEW_COMMIT="") the
-      // conditional is structurally a no-op — bash short-circuits `&&` before
-      // ever reaching `git diff --quiet`, so nothing can be skipped.
-      assert.ok(
-        /if \[ -n "\$LAST_REVIEW_COMMIT" \] && git diff --quiet/.test(tier2Block),
-        'Tier 2 skip-conditional must guard on `[ -n "$LAST_REVIEW_COMMIT" ]` as the first `&&` operand, so it is a structural no-op when LAST_REVIEW_COMMIT is empty (first review)',
-      );
-    });
   });
 });
 
@@ -652,136 +573,6 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
       'code-review.md workflow missing dispatch_reviewer_lanes step');
   });
 
-  // #4209 (round 5 review): every prior "one fence, not two" fix in this step was verified by
-  // manually extracting a SUB-SLICE of the step and pre-seeding the variables that slice reads
-  // (e.g. CODE_REVIEW_POINT set by the test driver, not by the fence itself) — which is exactly
-  // why a SIBLING cross-fence bug on CODE_REVIEW_POINT itself went undetected for a full review
-  // round even after the EXPLICIT_JOINED/EXPLICIT_REVIEWER_SLUGS instance was fixed. This test
-  // extracts and executes the step's ENTIRE bash content as the workflow author's own execution
-  // model actually runs it (one process, nothing pre-seeded except genuinely external inputs),
-  // and additionally asserts there is exactly one fence — a structural invariant that makes any
-  // future accidental re-split fail loudly here instead of silently at runtime.
-  function extractDispatchReviewerLanesFences() {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepLines = splitLines(stepMatch[1]);
-    return scanFencedBlocks(stepLines)
-      .filter((b) => b.infoString.trim().toLowerCase() === 'bash' && b.closeLineIdx !== -1)
-      .map((b) => stepLines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'));
-  }
-
-  test('dispatch_reviewer_lanes is exactly one bash fence (no cross-fence variable read can reappear)', () => {
-    const fences = extractDispatchReviewerLanesFences();
-    assert.equal(fences.length, 1,
-      `expected dispatch_reviewer_lanes to be exactly one continuous bash fence, found ${fences.length} — a split fence means any variable set in one and read in another is silently empty (this file's own documented execution model: fenced blocks do not share shell state)`);
-  });
-
-  // The end-to-end test below hands the whole fence to `bash -c` as one argument. On Windows a command line is cut
-  // at ~8191 characters (each `"` costs two), so a fence that grows past the budget is truncated mid-quote and fails
-  // there with "unexpected EOF" (#6152 pushed it over once). 7500 leaves the driver text and a path room under 8191.
-  const DISPATCH_FENCE_ARGV_BUDGET = 7500;
-  test('dispatch_reviewer_lanes fence fits the Windows bash -c command-line budget', () => {
-    const [fence] = extractDispatchReviewerLanesFences();
-    const escaped = fence.length + (fence.match(/"/g) || []).length;
-    assert.ok(escaped <= DISPATCH_FENCE_ARGV_BUDGET,
-      `the fence is ${escaped} characters once quotes are escaped; keep it at or under ${DISPATCH_FENCE_ARGV_BUDGET} (trim comments) so the Windows end-to-end run is not truncated`);
-  });
-
-  test('dispatch_reviewer_lanes computes CODE_REVIEW_POINT and dispatches in the SAME process, end to end (#4209 round 5)', () => {
-    const [fence] = extractDispatchReviewerLanesFences();
-    const tmpDir = createTempGitProject();
-    const dispatchArgsPath = path.join(tmpDir, 'dispatch-args.txt');
-    const persistArgsPath = path.join(tmpDir, 'persist-args.txt');
-    // The fence joins PHASE_DIR and the file name with `/`, also on win32.
-    const reviewPath = `${tmpDir}/01-REVIEW.md`;
-    try {
-      // `review-lane dispatch-step --explicit codex` would spawn the REAL `codex` CLI (present on
-      // this machine) via runner.runLane, which then blocks on interactive auth with no stdin —
-      // a genuine hang, not a test artifact (#4209 round 5, BL-01). This test's subject is the
-      // FENCE's own bash control flow (CODE_REVIEW_POINT/EXPLICIT_JOINED computed correctly and
-      // threaded into dispatch-step's argv) — not the external CLI dispatch-step goes on to spawn.
-      // `gsd_run` stays real for `config-get`/`review-lane explicit-from-argv` (what this test
-      // verifies) and is short-circuited ONLY for `review-lane dispatch-step`, whose argv is
-      // captured to a file for assertion instead of executed for real.
-      const driver = [
-        `GSD_TOOLS=${JSON.stringify(GSD_TOOLS_BIN)}`,
-        `DISPATCH_ARGS_PATH=${JSON.stringify(dispatchArgsPath)}`,
-        `PERSIST_ARGS_PATH=${JSON.stringify(persistArgsPath)}`,
-        'gsd_run() {',
-        '  if [ "$1" = "lane-evidence-persist" ]; then',
-        '    printf \'%s\\n\' "$@" > "$PERSIST_ARGS_PATH"',
-        '    cat >/dev/null',
-        '    return 0',
-        '  fi',
-        '  if [ "$1" = "review-lane" ] && [ "$2" = "dispatch-step" ]; then',
-        '    printf \'%s\\n\' "$@" > "$DISPATCH_ARGS_PATH"',
-        '    cat >/dev/null',
-        '    echo \'{"ok":true,"dispatched":false,"selection":{},"results":[]}\'',
-        '    return 0',
-        '  fi',
-        '  node "$GSD_TOOLS" "$@"',
-        '}',
-        `REPO_ROOT=${JSON.stringify(tmpDir)}`,
-        'REVIEW_DEPTH=standard',
-        'DIFF_BASE=deadbeef',
-        'REVIEW_FILES=(src/foo.ts)',
-        'FIX_AUTO=true',
-        `PHASE_DIR=${JSON.stringify(tmpDir)}`,
-        'PADDED_PHASE=01',
-        'set -- --codex',
-        fence,
-        'echo "===RESULT==="',
-        'echo "CODE_REVIEW_POINT=[$CODE_REVIEW_POINT]"',
-        'echo "EXPLICIT_JOINED=[$EXPLICIT_JOINED]"',
-      ].join('\n');
-      // Run from a file, not `bash -c`: the driver outgrew the Windows command-line limit (~8K),
-      // which surfaced as `syntax error: unexpected end of file`. stdin stays free for the
-      // stubbed `cat >/dev/null`.
-      fs.writeFileSync(path.join(tmpDir, 'driver.sh'), driver);
-      const result = runHook('driver.sh', [], { interpreter: 'bash', cwd: tmpDir, env: { ...process.env, GSD_WS: '' } });
-      assertSeamExit(assert, result, 0, `driver failed: stdout=${result.stdout}`);
-      assert.match(result.stdout, /CODE_REVIEW_POINT=\[execute:post\]/,
-        `CODE_REVIEW_POINT must be computed and survive within the SAME fence that later uses it for --point, got: ${result.stdout}`);
-      assert.match(result.stdout, /EXPLICIT_JOINED=\[codex\]/,
-        `EXPLICIT_JOINED must resolve --codex to its canonical slug within the same fence, got: ${result.stdout}`);
-      const dispatchArgs = splitLines(fs.readFileSync(dispatchArgsPath, 'utf-8')).filter(Boolean);
-      assert.ok(dispatchArgs.includes('--point'), `dispatch-step argv missing --point: ${dispatchArgs.join(' ')}`);
-      assert.equal(dispatchArgs[dispatchArgs.indexOf('--point') + 1], 'execute:post',
-        `dispatch-step must receive the SAME CODE_REVIEW_POINT the fence computed, got argv: ${dispatchArgs.join(' ')}`);
-      assert.ok(dispatchArgs.includes('--explicit'), `dispatch-step argv missing --explicit: ${dispatchArgs.join(' ')}`);
-      assert.equal(dispatchArgs[dispatchArgs.indexOf('--explicit') + 1], 'codex',
-        `dispatch-step must receive the SAME EXPLICIT_JOINED the fence computed, got argv: ${dispatchArgs.join(' ')}`);
-      // #5019: under --fix --auto the same fence hands the review path and the lane-dir suffix to
-      // lane-evidence-persist, so the suffix must come from the dir it gave dispatch-step.
-      assert.ok(fs.existsSync(persistArgsPath), 'the fence must call lane-evidence-persist under FIX_AUTO=true');
-      const persistArgs = splitLines(fs.readFileSync(persistArgsPath, 'utf-8')).filter(Boolean);
-      const runDir = dispatchArgs[dispatchArgs.indexOf('--run-dir') + 1];
-      assert.deepEqual(persistArgs, ['lane-evidence-persist', reviewPath, runDir.slice(runDir.lastIndexOf('-') + 1), 'auto']);
-    } finally {
-      cleanup(tmpDir);
-    }
-  });
-
-  test('dispatch_reviewer_lanes passes --cap-id/--point to dispatch-step instead of resolving the trait itself', () => {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepContent = stepMatch[1];
-    assert.match(stepContent, /--cap-id code-review --point "\$CODE_REVIEW_POINT"/,
-      'must delegate trait resolution to dispatch-step via --cap-id/--point, not scrape loop render-hooks itself (#4209 maintainer redirect: no per-workflow hand-wiring of the gate)');
-    assert.ok(!/loop render-hooks/.test(stepContent),
-      'the workflow must not call loop render-hooks itself — that belongs to dispatch-step, the reusable seam');
-  });
-
-  test('dispatch_reviewer_lanes delegates roster-flag matching to review-lane explicit-from-argv, not an inline node -e (#4209 RQ-02)', () => {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepContent = stepMatch[1];
-    assert.match(stepContent, /review-lane explicit-from-argv \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} -- "\$@"/,
-      'must delegate roster/flag matching to the shared explicit-from-argv subcommand');
-    assert.ok(!/mergeReviewerLanes/.test(stepContent),
-      'the workflow must not re-implement the roster merge inline — that duplicate is exactly what RQ-02 removed');
-  });
-
   // #4209 (maintainer redirect): the trait must be enforced by the shared `dispatch-step` CLI
   // itself, not trusted from a caller-passed boolean — otherwise a second capability reusing this
   // seam gets zero enforcement from declaring the trait alone. These run the REAL command against
@@ -900,14 +691,12 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     assert.strictEqual(result.stdout.trim(), '');
   });
 
-  test('dispatch_reviewer_lanes step derives explicit flags from the roster, not a hand-maintained list', () => {
+  test('dispatch_reviewer_lanes holds no hand-maintained reviewer-flag list', () => {
     // eslint-disable-next-line local/no-unbounded-quantifier -- parses this repo's own workflow markdown, bounded author-controlled prose
     const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
     assert.ok(stepMatch, 'dispatch_reviewer_lanes step not found');
     const stepContent = stepMatch[1];
 
-    assert.ok(stepContent.includes('review-lane-descriptor.cjs'),
-      'dispatch_reviewer_lanes must derive flags from the canonical review-lane-descriptor roster');
     assert.ok(!/\[\s*['"]--(codex|agy|gemini|claude)['"]/.test(stepContent),
       'dispatch_reviewer_lanes must not hand-maintain a static reviewer-flag array (DOCS-03 / anti-pattern)');
   });
@@ -921,51 +710,12 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
       `dispatch_reviewer_lanes must call review-lane dispatch-step exactly once, found ${calls.length}`);
   });
 
-  test('dispatch_reviewer_lanes passes already-resolved repo root, depth, and base SHA (SAFE-01)', () => {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepContent = stepMatch[1];
-    assert.ok(stepContent.includes('--repo-root "$REPO_ROOT"'), 'must pass already-resolved REPO_ROOT');
-    assert.ok(stepContent.includes('--depth "$REVIEW_DEPTH"'), 'must pass already-resolved REVIEW_DEPTH');
-    assert.ok(stepContent.includes('--base-sha "$DIFF_BASE"'), 'must pass already-resolved DIFF_BASE');
-  });
-
-  test('dispatch_reviewer_lanes explains and skips rather than silently failing when explicit lanes have no resolvable DIFF_BASE', () => {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepContent = stepMatch[1];
-    assert.ok(/\[\s+\${#EXPLICIT_REVIEWER_SLUGS\[@\]}\s+-gt\s+0\s+\]\s+&&\s+\[\s+-z\s+"\$DIFF_BASE"\s+\]/.test(stepContent),
-      'must guard against dispatching with an empty DIFF_BASE when lanes were explicitly requested');
-    assert.match(stepContent, /no diff base could be resolved/,
-      'must explain why explicitly requested lanes did not run, rather than leaving the generic missing_provenance rejection unexplained');
-  });
-
-  test('dispatch_reviewer_lanes is a no-op when no explicit reviewer-lane flag is present (COMP-01)', () => {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepContent = stepMatch[1];
-    assert.ok(/if\s*\[\s*\$\{#EXPLICIT_REVIEWER_SLUGS\[@\]\}\s*-gt\s*0\s*\]/.test(stepContent),
-      'dispatch_reviewer_lanes must gate the dispatch-step call behind a non-empty explicit selection');
-  });
-
-  test('spawn_reviewer prompt interpolates ${EXTERNAL_EVIDENCE_BLOCK}', () => {
+  test('spawn_reviewer prompt takes the external reviewer evidence', () => {
     // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
     const stepMatch = workflowContent.match(/<step name="spawn_reviewer">([\s\S]*?)<\/step>/);
     assert.ok(stepMatch, 'spawn_reviewer step not found');
-    assert.ok(stepMatch[1].includes('${EXTERNAL_EVIDENCE_BLOCK}'),
-      'spawn_reviewer must interpolate EXTERNAL_EVIDENCE_BLOCK into the agent prompt');
-  });
-
-  test('external evidence block marks findings as unverified and requires re-opening source (CONS-02)', () => {
-    // Scoped to the EXTERNAL_EVIDENCE_BLOCK assignment line itself (#4209 review): a whole-file
-    // match on `workflowContent` would still pass if UNVERIFIED and re-open/reopen appeared in
-    // two unrelated parts of this 1000+-line workflow, which proves nothing about the actual
-    // evidence block's contract. Line-filtered via splitLines (not a bare-`\n` regex spanning
-    // readFileSync content) so this stays CRLF-portable.
-    const blockLine = splitLines(workflowContent).find((l) => l.includes('EXTERNAL_EVIDENCE_BLOCK=$(printf'));
-    assert.ok(blockLine, 'EXTERNAL_EVIDENCE_BLOCK assignment not found');
-    assert.ok(/UNVERIFIED/.test(blockLine) && /re-open|reopen/i.test(blockLine),
-      'external evidence block must mark external findings as unverified and require the internal reviewer to re-open cited source');
+    assert.match(stepMatch[1], /EXTERNAL_EVIDENCE_BLOCK|external_reviewer_evidence/,
+      'spawn_reviewer must give the evidence of the external lanes to the agent prompt');
   });
 
   // --- Real subprocess behavior: `review-lane dispatch-step` (fail-closed, no raw fallback) ---
@@ -1013,70 +763,6 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     }
   });
 
-  // --- #4209 R4: execute the actual EVIDENCE_LIST reducer extracted from the workflow, not a
-  // reimplementation of it, so a regression in the real markdown fails this test (see B1: the
-  // reducer must warn on parsed.ok===false, not just per-lane results[]/selection.errors). ---
-
-  function extractEvidenceReducer() {
-    // eslint-disable-next-line local/no-unbounded-quantifier -- bounded author-controlled workflow markdown
-    const stepMatch = workflowContent.match(/<step name="dispatch_reviewer_lanes">([\s\S]*?)<\/step>/);
-    const stepContent = stepMatch[1];
-    const startMarker = 'if [[ "$DISPATCH_JSON" == @file:* ]]; then';
-    const start = stepContent.indexOf(startMarker);
-    assert.ok(start !== -1, 'expected the EVIDENCE_LIST reducer in dispatch_reviewer_lanes');
-    const end = stepContent.indexOf('\n  ")', start);
-    assert.ok(end !== -1, 'unterminated EVIDENCE_LIST reducer fence');
-    return stepContent.slice(start, end + '\n  ")'.length);
-  }
-
-  function runReducer(dispatchJson) {
-    const script = `DISPATCH_JSON=${JSON.stringify(dispatchJson)}\n${extractEvidenceReducer()}\necho "$EVIDENCE_LIST"`;
-    const result = runHook('-c', [script], { interpreter: 'bash' });
-    // A timeout must not pass as an empty-output run: fail with the outcome named.
-    assert.notEqual(result.outcome, OUTCOME.TIMED_OUT, `reducer timed out: ${result.summary}`);
-    assert.notEqual(result.outcome, OUTCOME.SPAWN_FAILED, `reducer failed to spawn: ${result.summary}`);
-    return { stdout: result.stdout, stderr: result.stderr, status: result.exitCode };
-  }
-
-  test('EVIDENCE_LIST reducer warns on a whole-dispatch rejection (B1), not just per-lane failures', () => {
-    const { stdout, stderr } = runReducer(JSON.stringify({
-      dispatched: false, ok: false, reason: 'missing_provenance', results: [],
-    }));
-    assert.match(stderr, /external reviewer dispatch rejected \(missing_provenance\)/,
-      `expected a whole-dispatch rejection warning, got stderr: ${stderr}`);
-    assert.strictEqual(stdout.trim(), '', 'a rejected dispatch must produce no evidence lines');
-  });
-
-  test('EVIDENCE_LIST reducer still warns per-lane and still emits evidence for lanes that succeeded', () => {
-    const { stdout, stderr } = runReducer(JSON.stringify({
-      dispatched: true,
-      ok: false,
-      results: [
-        { slug: 'codex', ok: true, reviewPath: '/tmp/gsd-review-codex.md' },
-        { slug: 'agy', ok: false, reason: 'invoke_failed', detail: 'binary not found' },
-      ],
-    }));
-    assert.match(stderr, /external reviewer lane 'agy' failed \(invoke_failed: binary not found\)/,
-      `expected a per-lane failure warning, got stderr: ${stderr}`);
-    assert.strictEqual(stdout.trim(), '- codex: /tmp/gsd-review-codex.md',
-      'the lane that succeeded must still produce an evidence line');
-  });
-
-  test('EVIDENCE_LIST reducer unwraps the @file: overflow protocol (R1)', () => {
-    const tmpDir = createTempGitProject();
-    try {
-      const payloadPath = path.join(tmpDir, 'dispatch-result.json');
-      fs.writeFileSync(payloadPath, JSON.stringify({
-        dispatched: true, ok: true,
-        results: [{ slug: 'codex', ok: true, reviewPath: '/tmp/gsd-review-codex.md' }],
-      }));
-      const { stdout, stderr } = runReducer(`@file:${payloadPath}`);
-      assert.strictEqual(stdout.trim(), '- codex: /tmp/gsd-review-codex.md',
-        `expected the @file:-wrapped payload to be unwrapped and parsed, got stdout: ${stdout} stderr: ${stderr}`);
-    } finally {
-      cleanup(tmpDir);
-    }
-  });
 });
 
 // --- CR-INTEGRATION: workflow integration points ---

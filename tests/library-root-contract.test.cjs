@@ -197,6 +197,8 @@ const CASES = [
     run: (root) => gateConfig.isDecisionCoverageGateEnabled(root) },
   { module: 'gateEvaluationScope', name: 'commitIsAncestor', optional: false, safe: false, rootIndex: 0,
     run: (root) => gateEvaluationScope.commitIsAncestor(root, 'a', 'b') },
+  { module: 'gateEvaluationScope', name: 'createAncestryCheck', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateEvaluationScope.createAncestryCheck(root) },
   { module: 'gateEvaluationScope', name: 'resolveEvaluationScope', optional: false, safe: false, rootIndex: 0,
     run: (root) => gateEvaluationScope.resolveEvaluationScope(root, { kind: 'phase', phase: '1' }, {}) },
   { module: 'gatePhaseContext', name: 'resolveContainedPath', optional: false, safe: false, rootIndex: 1,

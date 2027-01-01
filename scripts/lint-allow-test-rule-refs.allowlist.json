@@ -52,7 +52,6 @@
   "tests/release-tarball-smoke.install.test.cjs :: integration-test-input",
   "tests/research-agent-profiles.test.cjs :: source-text-is-the-product",
   "tests/roadmap.test.cjs :: source-text-is-the-product",
-  "tests/runtime-launcher-parity.test.cjs :: structural-regression-guard",
   "tests/secret-scan-lint.security.test.cjs :: source-text-is-the-product",
   "tests/secure-phase.test.cjs :: source-text-is-the-product",
   "tests/security-prompt-injection.security.test.cjs :: structural-regression-guard",

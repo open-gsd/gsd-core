@@ -25,7 +25,7 @@ import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error: coreError } = ioMod;
-import { platformWriteSync } from './shell-command-projection.cjs';
+import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -90,7 +90,7 @@ function getStoreDir(opts?: WriteOpts | { storeDir?: string }): string {
 
 function ensureStoreDir(dir: string): void {
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    platformEnsureDir(dir);
   }
 }
 

@@ -83,11 +83,6 @@ describe('/gsd:next workflow (gsd-core/workflows/smart-entry.md)', () => {
     assert.match(content, /numbered list/i);
   });
 
-  test('contains the gsd_run shim resolver block', () => {
-    assert.match(content, /_GSD_SHIM_NAME/);
-    assert.match(content, /gsd_run\(\)/);
-  });
-
   test('runs smart-entry --json to detect', () => {
     assert.match(content, /smart-entry --json/);
   });

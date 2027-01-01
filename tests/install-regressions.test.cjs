@@ -783,6 +783,7 @@ describe('#5054 regression: the unscoped Bash(npx gsd-core *) allow rule is reti
     mergeClaudePermissions(settings);
     assert.deepStrictEqual(settings.permissions.allow, [
       'Bash(git *)', 'Read(.planning/*)', 'Edit(.planning/*)', 'Read(STATE.md)', 'Edit(STATE.md)', 'WebFetch',
+      'Bash(gsd_run *)',
     ]);
   });
 

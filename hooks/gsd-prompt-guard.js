@@ -24,12 +24,12 @@ const ON_CRASH = HOOK_ON_CRASH.ALLOW;
 // hooks/lib/injection-patterns.js so the two surfaces cannot drift (#3504).
 // Deliberately a subset of security.cjs's set: hooks stay loadable without the
 // compiled lib tree. Staging of the lib helper is allowlisted in
-// GSD_HOOK_LIB_FILES (bin/install.js).
+// GSD_HOOK_LIB_FILES (src/install-file-plan.cts).
 const { INJECTION_PATTERNS, describePattern } = require('./lib/injection-patterns.js');
 
 // The invisible-character definition is shared with gsd-read-injection-scanner.js via
 // hooks/lib/invisible-chars.js (#6724); tests/invisible-char-parity.test.cjs holds it to
-// src/security.cts. Staged through GSD_HOOK_LIB_FILES (bin/install.js).
+// src/security.cts. Staged through GSD_HOOK_LIB_FILES (src/install-file-plan.cts).
 const { listInvisibleChars } = require('./lib/invisible-chars.js');
 
 // #2304: Kimi's native hook bus delivers Kimi's tool vocabulary in the payload

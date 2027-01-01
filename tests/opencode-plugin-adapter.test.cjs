@@ -680,7 +680,10 @@ test('hook runtime: a non-JS host executable never runs the hook; node from PATH
   const savedExec = process.execPath;
   const savedEnv = process.env.GSD_HOOK_RUNTIME;
   delete process.env.GSD_HOOK_RUNTIME;
+  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...savedPlatform, value: 'linux' });
   t.after(() => {
+    Object.defineProperty(process, 'platform', savedPlatform);
     Object.defineProperty(process, 'execPath', { value: savedExec, configurable: true, writable: true });
     if (savedEnv === undefined) delete process.env.GSD_HOOK_RUNTIME; else process.env.GSD_HOOK_RUNTIME = savedEnv;
   });
@@ -769,4 +772,435 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{require('f
   await hooks['tool.execute.after']({ tool: 'write', status: 'completed', input: { path: file }, result });
   assert.ok(fs.existsSync(trace), 'config reload hook never ran');
   assert.equal(JSON.parse(fs.readFileSync(trace, 'utf8')).hook_event_name, 'FileChanged');
+});
+
+// ---------------------------------------------------------------------------
+// #7966: on Windows a hook starts only by a full program path.
+// ---------------------------------------------------------------------------
+
+const KILO_SRC = path.join(__dirname, '..', '.kilo', 'plugins', 'gsd-core.js');
+
+const TUI_SRC = path.join(__dirname, '..', '.opencode', 'plugins', 'gsd-statusline', 'tui.tsx');
+
+/**
+ * Load the terminal-client plugin of an installed layout: tui.tsx is transpiled beside a stub of the
+ * host's `@opencode/plugin/tui`. `refresh(directory)` runs one status line refresh and gives its text.
+ */
+async function loadStatusline(t) {
+  const ts = require('typescript');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-oc-tui-')));
+  t.after(() => cleanup(root));
+  const host = path.join(root, 'node_modules', '@opencode', 'plugin');
+  for (const dir of [host, path.join(root, 'plugins', 'gsd-statusline'), path.join(root, 'hooks'), path.join(root, 'proj', '.planning')]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  fs.writeFileSync(path.join(host, 'package.json'), JSON.stringify({ type: 'module', exports: { './tui': './tui.js' } }));
+  fs.writeFileSync(path.join(host, 'tui.js'), 'export const Plugin = { define: (plugin) => plugin };\n');
+  fs.writeFileSync(path.join(root, 'hooks', 'gsd-statusline.js'), '');
+  const { outputText } = ts.transpileModule(fs.readFileSync(TUI_SRC, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  });
+  const file = path.join(root, 'plugins', 'gsd-statusline', 'tui.mjs');
+  fs.writeFileSync(file, outputText);
+  const plugin = (await import(require('node:url').pathToFileURL(file).href)).default;
+  const proj = path.join(root, 'proj');
+  return () => {
+    const state = { text: 'unset' };
+    const stop = plugin.setup({
+      location: { directory: proj },
+      storage: { memory: () => [state, (change) => change(state)] },
+      ui: { model: { current: () => undefined }, slot: () => undefined },
+    });
+    stop();
+    return state.text;
+  };
+}
+
+/**
+ * The program the status line starts for a value of GSD_HOOK_RUNTIME, or null when it starts none,
+ * in the shape of the other resolvers.
+ */
+function statuslineResolver(refresh) {
+  return (value, env, platform, exists) => {
+    const cp = require('node:child_process');
+    const { syncBuiltinESMExports } = require('node:module');
+    const realExecFile = cp.execFile;
+    const realStat = fs.statSync;
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const saved = ['PATH', 'Path', 'GSD_HOOK_RUNTIME'].map((k) => [k, process.env[k]]);
+    const set = (entries) => {
+      for (const [k, v] of entries) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    const started = [];
+    let text;
+    try {
+      cp.execFile = (program, args, options, done) => {
+        started.push(program);
+        done(null, 'line\n');
+        return { stdin: { end() {} } };
+      };
+      fs.statSync = (f) => ({ isFile: () => exists(f) });
+      syncBuiltinESMExports();
+      Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
+      set([['PATH', undefined], ['Path', env.Path], ['GSD_HOOK_RUNTIME', value]]);
+      text = refresh();
+    } finally {
+      cp.execFile = realExecFile;
+      fs.statSync = realStat;
+      syncBuiltinESMExports();
+      Object.defineProperty(process, 'platform', realPlatform);
+      set(saved);
+    }
+    assert.equal(text, started.length ? 'line' : '', 'no program gives an empty line');
+    return started.length ? started[0] : null;
+  };
+}
+
+test('#7966 the Pi, OpenCode, Kilo and status line resolvers give the same answers', async (t) => {
+  const resolvers = {
+    statusline: statuslineResolver(await loadStatusline(t)),
+    pi: require('../pi/gsd.cjs')._internals.resolveHookProgram,
+    opencode: _internals.resolveHookProgram,
+    kilo: require(KILO_SRC).server._internals.resolveHookProgram,
+  };
+  const onPath = new Set(['C:\\node\\node.exe', '\\\\srv\\bin\\bash.exe', 'rel\\bash.exe']);
+  const exists = (f) => onPath.has(f);
+  const env = { Path: '\\\\srv\\bin;rel;C:\\node' };
+  const rows = [
+    ['win32', 'node', 'C:\\node\\node.exe'],
+    ['win32', 'node.EXE', 'C:\\node\\node.exe'],
+    ['win32', 'bash', null],
+    ['win32', 'C:\\t\\node.exe', 'C:\\t\\node.exe'],
+    ['win32', '\\\\srv\\s\\node.exe', '\\\\srv\\s\\node.exe'],
+    ['win32', '\\x\\node.exe', null],
+    ['win32', 'C:node.exe', null],
+    ['win32', '.\\node.exe', null],
+    ['win32', 'sub\\node.exe', null],
+    ['linux', 'node', 'node'],
+    ['darwin', './node', './node'],
+    ['linux', '/usr/bin/node', '/usr/bin/node'],
+  ];
+  for (const [name, resolve] of Object.entries(resolvers)) {
+    for (const [platform, value, want] of rows) {
+      assert.equal(resolve(value, env, platform, exists), want, `${name}: ${platform} ${value}`);
+    }
+  }
+
+  const quoted = new Set(['C:\\Program Files\\nodejs\\node.exe', 'C:\\a;b\\node.exe', 'rel\\node.exe', 'C:\\node\\node.exe']);
+  const pathRows = [
+    ['"C:\\Program Files\\nodejs"', 'C:\\Program Files\\nodejs\\node.exe'],
+    ['rel;"C:\\a;b";C:\\node', 'C:\\a;b\\node.exe'],
+    ['"rel"', null],
+    ['"C:\\node', null],
+    ['"C:\\open;C:\\node', 'C:\\node\\node.exe'],
+  ];
+  for (const [name, resolve] of Object.entries(resolvers)) {
+    for (const [value, want] of pathRows) {
+      assert.equal(resolve('node', { Path: value }, 'win32', (f) => quoted.has(f)), want, `${name}: Path ${value}`);
+    }
+  }
+
+  // Without GSD_HOOK_RUNTIME the status line takes `node` from PATH, not the executable of the host.
+  assert.equal(resolvers.statusline(undefined, env, 'win32', exists), 'C:\\node\\node.exe');
+  assert.equal(resolvers.statusline(undefined, env, 'linux', exists), 'node');
+});
+
+/**
+ * Load a copy of a plugin as on Windows with an empty PATH: spawnSync is recorded and not run
+ * (it answers `spawnResult`), and console.error is collected.
+ */
+function windowsLayout(t, src, stubHooks, env, spawnResult = { stdout: '', status: 0, signal: null }) {
+  const cp = require('node:child_process');
+  const realSpawnSync = cp.spawnSync;
+  const realError = console.error;
+  const realExec = process.execPath;
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const values = { PATH: '', Path: undefined, GSD_HOOK_RUNTIME: undefined, GSD_HOOK_SHELL: undefined, ...env };
+  const saved = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
+  const set = (next) => {
+    for (const [k, v] of Object.entries(next)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  const spawns = [];
+  const lines = [];
+  t.after(() => {
+    cp.spawnSync = realSpawnSync;
+    console.error = realError;
+    Object.defineProperty(process, 'execPath', { value: realExec, configurable: true, writable: true });
+    Object.defineProperty(process, 'platform', realPlatform);
+    set(saved);
+  });
+
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plugin-win-')));
+  t.after(() => cleanup(root));
+  for (const dir of ['hooks', 'gsd-core', 'plugins', 'proj/.planning']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  for (const name of stubHooks) fs.writeFileSync(path.join(root, 'hooks', name), '');
+  const proj = path.join(root, 'proj');
+  fs.writeFileSync(path.join(proj, '.planning', 'config.json'), JSON.stringify({ hooks: { community: true } }));
+  const dest = path.join(root, 'plugins', 'gsd-core.js');
+  fs.copyFileSync(src, dest);
+
+  cp.spawnSync = (...args) => {
+    spawns.push(args);
+    return typeof spawnResult === 'function' ? spawnResult() : spawnResult;
+  };
+  delete require.cache[require.resolve(dest)];
+  const mod = require(dest);
+  Object.defineProperty(process, 'execPath', { value: '/opt/opencode/bin/opencode', configurable: true, writable: true });
+  Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' });
+  set(values);
+  console.error = (...args) => { lines.push(args.join(' ')); };
+  return { mod, proj, spawns, lines };
+}
+
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  test(`#7966 ${name}: with no node on PATH a guard does not start, is reported once for each hook, and the call continues`, async (t) => {
+    const hooks = ['gsd-secret-read-guard.js'];
+    const { mod, proj, spawns, lines } = windowsLayout(t, src, hooks, {});
+    const handlers = await mod.server({ directory: proj });
+    for (let i = 0; i < 2; i += 1) await handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } });
+    assert.equal(spawns.length, 0);
+    const reports = lines.filter((l) => l.includes('no full program path was found'));
+    assert.equal(reports.length, 1, lines.join('\n'));
+    assert.match(reports[0], /gsd-secret-read-guard\.js/);
+  });
+}
+
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  test(`${name}: a hook runtime that fails to start is named in the report (#4849)`, async (t) => {
+    const runtime = 'C:\\custom\\node.exe';
+    const failed = { error: { code: 'ENOENT' }, status: null, signal: null };
+    const { mod, proj, lines } = windowsLayout(t, src, ['gsd-secret-read-guard.js'], { GSD_HOOK_RUNTIME: runtime }, failed);
+    const handlers = await mod.server({ directory: proj });
+    await handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } });
+    const report = lines.find((l) => l.includes('cannot start hook runtime'));
+    assert.ok(report && report.includes(`'${runtime}' (ENOENT)`), lines.join('\n'));
+  });
+}
+
+/** A fresh copy of the Pi extension: it takes the spawnSync that is in place now. */
+function freshPi(t) {
+  const file = require.resolve('../pi/gsd.cjs');
+  const cached = require.cache[file];
+  t.after(() => { require.cache[file] = cached; });
+  delete require.cache[file];
+  return require(file)._internals;
+}
+
+// The one table of the three bridges: what a spawn result gives as a hook result.
+const SPAWN_CODES = ['EPIPE', 'EOF', 'ETIMEDOUT', 'ENOBUFS', 'ENOENT', 'EUNKNOWNCODE'];
+const PRINTED_BLOCK = '{"decision":"block","reason":"printed before the stop"}';
+const signalOf = (code, status) => (status === null && (code === 'ETIMEDOUT' || code === 'ENOBUFS') ? 'SIGTERM' : null);
+const SPAWN_ROWS = [
+  ...SPAWN_CODES.flatMap((code) => [null, 0, 2].map((status) => ({ code, status, signal: signalOf(code, status), stdout: 'out' }))),
+  ...SPAWN_CODES.map((code) => ({ code, status: null, signal: signalOf(code, null), stdout: PRINTED_BLOCK })),
+  { code: null, status: 0, signal: null, stdout: 'out' },
+  { code: null, status: 2, signal: null, stdout: 'out' },
+  { code: null, status: null, signal: 'SIGTERM', stdout: 'out' },
+  { code: null, status: null, signal: 'SIGKILL', stdout: 'out' },
+  { code: null, status: null, signal: 'SIGABRT', stdout: 'out' },
+  { code: null, status: null, signal: 'SIGKILL', stdout: PRINTED_BLOCK },
+  { code: 'EPIPE', status: null, signal: 'SIGTERM', stdout: 'out' },
+  // A status other than 0 and 2 is no answer (1 is a crash), with and without the time limit.
+  ...[1, 143].flatMap((status) => ['ETIMEDOUT', null].flatMap((code) => ['out', PRINTED_BLOCK].map(
+    (stdout) => ({ code, status, signal: code ? 'SIGTERM' : null, stdout })))),
+  { code: 'ETIMEDOUT', status: 0, signal: 'SIGTERM', stdout: PRINTED_BLOCK },
+  // A time limit with no process id is still a time limit, not a failure to start.
+  { code: 'ETIMEDOUT', status: null, signal: 'SIGTERM', stdout: 'out', noPid: true },
+  { code: 'EUNKNOWNCODE', status: null, signal: 'SIGTERM', stdout: 'out', noPid: true },
+];
+
+/** The program did not start: spawnSync gives no process id. */
+const didNotStart = (code) => code === 'ENOENT';
+
+/**
+ * An answer is a status 2, a status 0 with no time limit, or a printed block. `report` is null for an
+ * answer, 'start', or the cause of a check that is not complete.
+ */
+function expectedHookResult({ code, status, signal, stdout }) {
+  if (code === 'ENOBUFS') return { overflow: true, exitCode: 2, timedOut: false, report: null };
+  const timedOut = code === 'ETIMEDOUT' || signal === 'SIGTERM';
+  const want = { stdout, exitCode: status ?? 0, timedOut };
+  if (status === 2 || (status === 0 && !timedOut) || stdout === PRINTED_BLOCK) return { ...want, report: null };
+  let report = code || `signal ${signal}`;
+  if (code === 'ETIMEDOUT') report = 'the time limit';
+  else if (status !== null && !timedOut) report = `exit status ${status}`;
+  if (status === null && !timedOut && didNotStart(code)) report = 'start';
+  return { ...want, report };
+}
+
+const didNotFinish = (hook, cause) => `[gsd-core] hook ${hook} did not finish (${cause}), so its check is not complete.`;
+
+const pluginRunner = (name) => (mod) => mod.server._internals[name];
+for (const [bridge, src, load, hook, report] of [
+  ['Pi', ADAPTER_SRC, (mod, t) => freshPi(t).runHook, 'gsd-secret-read-guard.js', /cannot run hook gsd-secret-read-guard\.js/],
+  ['Pi shell', ADAPTER_SRC, (mod, t) => freshPi(t).runShellHook, 'gsd-validate-commit.sh', /cannot run hook gsd-validate-commit\.sh/],
+  ['OpenCode', ADAPTER_SRC, pluginRunner('runHook'), 'gsd-secret-read-guard.js', /cannot start hook runtime/],
+  ['OpenCode shell', ADAPTER_SRC, pluginRunner('runShellHook'), 'gsd-validate-commit.sh', /cannot run hook gsd-validate-commit\.sh/],
+  ['Kilo', KILO_SRC, pluginRunner('runHook'), 'gsd-secret-read-guard.js', /cannot start hook runtime/],
+]) {
+  for (const row of SPAWN_ROWS) {
+    test(`#7966 ${bridge}: error ${row.code}, status ${row.status}, signal ${row.signal}${row.stdout === PRINTED_BLOCK ? ', printed block' : ''}${row.noPid ? ', no pid' : ''}`, (t) => {
+      const pid = row.noPid || didNotStart(row.code) ? 0 : 42;
+      const spawned = { error: row.code ? { code: row.code } : undefined, pid, status: row.status, signal: row.signal, stdout: `${row.stdout}\n` };
+      const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
+      const { mod, proj, spawns, lines } = windowsLayout(t, src, [hook], env, spawned);
+      const run = load(mod, t);
+      const results = [run(hook, {}, { cwd: proj }), run(hook, {}, { cwd: proj })];
+      assert.equal(spawns.length, 2);
+      const { overflow, report: cause, ...want } = expectedHookResult(row);
+      for (const got of results) {
+        if (overflow) {
+          const { decision, reason } = JSON.parse(got.stdout);
+          assert.equal(decision, 'block');
+          assert.match(reason, /more output than GSD will read/);
+          assert.deepEqual({ exitCode: got.exitCode, timedOut: got.timedOut }, want);
+        } else {
+          assert.deepEqual(got, want);
+        }
+      }
+      assert.equal(lines.length, cause ? 1 : 0, lines.join('\n'));
+      if (cause === 'start') assert.match(lines[0], report);
+      else if (cause) assert.equal(lines[0], didNotFinish(hook, cause));
+    });
+  }
+
+  for (const [label, spawned, cause] of [
+    ['a time limit that the caller shows is not reported', { error: { code: 'ETIMEDOUT' }, pid: 42, status: null, signal: 'SIGTERM', stdout: '' }, null],
+    ['a crash is reported also when the caller shows a time limit', { pid: 42, status: 1, signal: null, stdout: '' }, 'exit status 1'],
+  ]) {
+    test(`#7966 ${bridge}: ${label}`, (t) => {
+      const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
+      const { mod, proj, lines } = windowsLayout(t, src, [hook], env, spawned);
+      load(mod, t)(hook, {}, { cwd: proj, callerShowsTimeout: true });
+      assert.deepEqual(lines, cause ? [didNotFinish(hook, cause)] : []);
+    });
+  }
+
+  for (const [label, payload, thrown, cause] of [
+    ['a payload that cannot be written as JSON', { size: 1n }, null, 'the call could not be made'],
+    ['a spawnSync that throws with a code', {}, Object.assign(new Error('private text'), { code: 'EMFILE' }), 'EMFILE'],
+  ]) {
+    test(`#7966 ${bridge}: ${label} is no answer, reported one time`, (t) => {
+      const env = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe', GSD_HOOK_SHELL: 'C:\\custom\\bash.exe' };
+      const spawned = thrown ? () => { throw thrown; } : undefined;
+      const { mod, proj, lines } = windowsLayout(t, src, [hook], env, spawned);
+      const run = load(mod, t);
+      for (let i = 0; i < 2; i += 1) assert.deepEqual(run(hook, payload, { cwd: proj }), { stdout: '', exitCode: 0, timedOut: false });
+      assert.deepEqual(lines, [didNotFinish(hook, cause)]);
+    });
+  }
+}
+
+/** A hook that reached the time limit, as spawnSync gives it. */
+const TIMED_OUT = { error: { code: 'ETIMEDOUT' }, pid: 42, status: null, signal: 'SIGTERM', stdout: '' };
+const NODE_ENV = { GSD_HOOK_RUNTIME: 'C:\\custom\\node.exe' };
+
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  for (const [label, spawned] of [['with no status', TIMED_OUT], ['beside a status 0', { ...TIMED_OUT, status: 0 }]]) {
+    test(`#7966 ${name}: a secret read guard that reaches the time limit ${label} refuses the call`, async (t) => {
+      const { mod, proj, lines } = windowsLayout(t, src, ['gsd-secret-read-guard.js'], NODE_ENV, spawned);
+      const handlers = await mod.server({ directory: proj });
+      await assert.rejects(
+        () => handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } }),
+        { message: 'gsd-secret-read-guard.js timed out, so the call is refused.' },
+      );
+      // The refusal carries the reason: no report stands beside it.
+      assert.deepEqual(lines.filter((l) => l.includes('gsd-secret-read-guard.js') && l.includes('did not finish')), []);
+    });
+  }
+
+  for (const [when, hook, event, tool] of [
+    ['before', 'gsd-prompt-guard.js', 'tool.execute.before', 'write'],
+    ['after', 'gsd-read-injection-scanner.js', 'tool.execute.after', 'read'],
+  ]) {
+    test(`#7966 ${name}: another guard that reaches the time limit ${when} the tool lets the call continue, with one report`, async (t) => {
+      const { mod, proj, spawns, lines } = windowsLayout(t, src, [hook], NODE_ENV, TIMED_OUT);
+      const handlers = await mod.server({ directory: proj });
+      const args = { filePath: '/p/a.txt', content: 'x' };
+      for (let i = 0; i < 2; i += 1) await handlers[event]({ tool, args }, { args, output: 'text' });
+      assert.equal(spawns.length, 2);
+      assert.deepEqual(lines.filter((l) => l.includes(hook) && l.includes('did not finish')), [didNotFinish(hook, 'the time limit')]);
+    });
+  }
+}
+
+// The path rewrite of a read: a `.claude/gsd-core/` path is sent to the installed gsd-core.
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  const long = 'a/'.repeat(200000);
+  for (const [label, filePath, rest] of [
+    ['home form', '~/.claude/gsd-core/workflows/a.md', 'workflows/a.md'],
+    ['absolute path', '/home/u/.claude/gsd-core/references/b.md', 'references/b.md'],
+    ['two occurrences, the last one counts', '/a/.claude/gsd-core/x/.claude/gsd-core/t.md', 't.md'],
+    ['a folder name that only starts alike', '/a/.claude/gsd-core-old/t.md', null],
+    ['a folder without the dot', '/a/claude/gsd-core/t.md', null],
+    ['a line break before the folder name', '/a\nb/.claude/gsd-core/t.md', null],
+    // Tests do not measure time: this row only guards against a run that is very slow.
+    ['400,000 characters with no match', long, null],
+  ]) {
+    test(`#7966 ${name}: read path rewrite, ${label}`, async (t) => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plugin-read-')));
+      t.after(() => cleanup(root));
+      for (const dir of ['hooks', 'gsd-core', 'plugins']) fs.mkdirSync(path.join(root, dir));
+      const dest = path.join(root, 'plugins', 'gsd-core.js');
+      fs.copyFileSync(src, dest);
+      const realError = console.error;
+      t.after(() => { console.error = realError; });
+      console.error = () => {};
+      const handlers = await require(dest).server({ directory: root });
+      const args = { filePath };
+      await handlers['tool.execute.before']({ tool: 'read' }, { args });
+      const want = rest === null ? filePath : `${path.join(root, 'gsd-core')}/${rest}`;
+      assert.ok(args.filePath === want, `${args.filePath.slice(0, 200)} !== ${want.slice(0, 200)}`);
+    });
+  }
+}
+
+// A real hook process on each side of the output limit.
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  for (const [size, delta] of [['limit-1', -1], ['limit', 0], ['limit+1', 1]]) {
+    test(`#7966 ${name}: guard output at ${size} of the buffer`, async (t) => {
+      const bytes = require('../pi/gsd.cjs')._internals.HOOK_MAX_BUFFER + delta;
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plugin-big-')));
+      t.after(() => cleanup(root));
+      for (const dir of ['hooks', 'gsd-core', 'plugins']) fs.mkdirSync(path.join(root, dir));
+      fs.writeFileSync(path.join(root, 'hooks', 'gsd-secret-read-guard.js'),
+        `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write('x'.repeat(${bytes})));`);
+      const dest = path.join(root, 'plugins', 'gsd-core.js');
+      fs.copyFileSync(src, dest);
+      const mod = require(dest);
+      const handlers = await mod.server({ directory: root });
+      const call = () => handlers['tool.execute.before']({ tool: 'read' }, { args: { filePath: '/p/a.txt' } });
+      if (delta > 0) await assert.rejects(call, /more output than GSD will read/);
+      else await assert.doesNotReject(call);
+    });
+  }
+}
+
+for (const [name, src, hook, tool, env, remedy] of [
+  ['OpenCode', ADAPTER_SRC, 'gsd-secret-read-guard.js', 'read', {}, 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.'],
+  ['Kilo', KILO_SRC, 'gsd-secret-read-guard.js', 'read', {}, 'Install Node.js or set GSD_HOOK_RUNTIME to a full path.'],
+  ['OpenCode shell', ADAPTER_SRC, 'gsd-validate-commit.sh', 'bash', {}, 'Install bash or set GSD_HOOK_SHELL to a full path.'],
+]) {
+  test(`#7966 ${name}: the report for a missing program names the remedy`, async (t) => {
+    const { mod, proj, lines } = windowsLayout(t, src, [hook], env);
+    const handlers = await mod.server({ directory: proj });
+    await handlers['tool.execute.before']({ tool }, { args: { filePath: '/p/a.txt', command: 'ls', workdir: proj } });
+    const report = lines.find((l) => l.includes(`cannot run hook ${hook}`));
+    assert.ok(report && report.endsWith(remedy), lines.join('\n'));
+  });
+}
+
+test('#7966 OpenCode: a shell that is not a full path does not start and is reported once', async (t) => {
+  const { mod, proj, spawns, lines } = windowsLayout(t, ADAPTER_SRC, ['gsd-validate-commit.sh'], { GSD_HOOK_SHELL: 'sub\\bash.exe' });
+  const handlers = await mod.server({ directory: proj });
+  for (let i = 0; i < 2; i += 1) await handlers['tool.execute.before']({ tool: 'bash' }, { args: { command: 'ls', workdir: proj } });
+  assert.equal(spawns.length, 0);
+  const reports = lines.filter((l) => l.includes('gsd-validate-commit.sh') && l.includes('no full program path was found'));
+  assert.equal(reports.length, 1, lines.join('\n'));
 });

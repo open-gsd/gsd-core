@@ -681,17 +681,12 @@ function writeFakeGraphify() {
 }
 
 /**
- * Write a minimal gsd-tools.cjs stub into fakeHome that exits 0 for any
- * invocation (covers the `graphify build snapshot` and `graphify status` steps).
+ * Write a `gsd_run` stub into fakeBin (first on the block's PATH) that exits 0
+ * for any invocation (covers the `graphify build snapshot` and `graphify status`
+ * steps).
  */
 function writeFakeGsdTools() {
-  const binDir = path.join(fakeHome, '.claude', 'gsd-core', 'bin');
-  fs.mkdirSync(binDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(binDir, 'gsd-tools.cjs'),
-    ['#!/usr/bin/env node', 'process.exit(0);'].join('\n'),
-    { mode: 0o755 },
-  );
+  fs.writeFileSync(path.join(fakeBin, 'gsd_run'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 }
 
 /**

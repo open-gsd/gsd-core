@@ -20,7 +20,6 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 # Isolation is a NEGOTIATED CAPABILITY, not a runtime id (#2584). Fail-closed to none.
 # #3045 CORE REDESIGN: `dispatch-isolation` PERSISTS this resolution to the
 # run-scoped sentinel the isolation guard hooks read, as an unconditional
@@ -75,12 +74,12 @@ if [ "$ISOLATION" = "none" ] && [ "$USE_WORKTREES" != "false" ]; then
 fi
 
 # Sweep orphaned locked worktrees from prior crashed sessions (#3707).
-[ "$ISOLATION" != "none" ] && gsd_run query worktree.reap-orphans ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
+[ "$ISOLATION" = "none" ] || gsd_run query worktree.reap-orphans ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 # Auto-degrade if HEAD diverged from the fork base (#683) — both isolation models.
 if [ "$ISOLATION" != "none" ]; then
-  _SHOULD_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+  _SHOULD_DEGRADE=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick shouldDegrade ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
   if [ "$_SHOULD_DEGRADE" = "true" ]; then
-    _DEGRADE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+    _DEGRADE_MSG=$(gsd_run query worktree.base-check --mode "$ISOLATION" --pick message ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
     [ -n "$_DEGRADE_MSG" ] && printf '%s\n' "$_DEGRADE_MSG" >&2
     USE_WORKTREES=false
     ISOLATION=none
@@ -104,15 +103,15 @@ fi
 # harness-worktree entry means "this host CAN isolate", not "this dispatch
 # SHOULD be isolated", and every degrade above (project opt-out, the #683
 # base-check auto-degrade) is a legitimate ISOLATION=none outcome the guards
-# must not treat as a bypass. Best-effort: a write failure here must never
-# fail the wave — the guards' own sentinel-absent fallback is safe, just less
-# precise. A HELD `none` is re-recorded too, for the reason the gate's own
+# must not treat as a bypass. A failed write shows a warning and does not stop
+# the wave: with no record the guards' fallback is safe, but an older record that
+# applies can stay in force until it lapses. A HELD `none` is re-recorded too, for the reason the gate's own
 # block gives: the guard reads the record at dispatch time, and the held one
 # can name another plan or expire before this wave dispatches. `--renew-held`
 # passes the held answer's `decidedAt`, so this re-record does not restart
 # the hold (dispatch-isolation-gate.md, "A plain re-query reports the held
 # decision").
-gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null 2>&1 || true
+gsd_run query dispatch-isolation --raw --phase "${PHASE_NUMBER:-}" --force-isolation "$ISOLATION" ${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"} ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null || echo "⚠ The isolation record was not written; the wave goes on without it" >&2
 ```
 
 `ISOLATION` — not `RUNTIME` — selects how the wave fans out. These three values are the only
@@ -143,7 +142,8 @@ Read the flag once before dispatching; it is descriptor data, never hardcoded pe
 # here would hold a per-plan degrade already recorded for another plan of
 # this run and answer `none` with no flag (#4904), stopping the whole wave.
 : "${GSD_WS?}"
-HARNESS_FLAG=$(gsd_run query inspect-dispatch-isolation --json ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null \
+HARNESS_JSON=$(gsd_run query inspect-dispatch-isolation --json ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+HARNESS_FLAG=$(printf '%s' "$HARNESS_JSON" \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j&&j.harnessFlag?j.harnessFlag:"")}catch{process.stdout.write("")}})')
 [ -n "$HARNESS_FLAG" ] || { echo "FATAL: runtime declares dispatch.isolation=harness-worktree but no harnessIsolationFlag — refusing to dispatch executors that would believe they are isolated." >&2; exit 1; }
 ```
@@ -158,18 +158,19 @@ The host has no harness-native isolation primitive, so **GSD** creates each work
 **Resume-first guard (#4624).** The launching turn may end while external workers are still live — that is expected here, not an error. So before dispatching ANY plan in this section, sweep for workers a previous session left behind:
 
 ```bash
-ORCH_ROOT=$(gsd_run query project-context --raw)
-gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null || true
+ORCH_ROOT=$(gsd_run query project-context --raw) || exit
+gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees"
 ```
 
-(An older installed shim without these verbs reports nothing here — its waves stay owned by the #3707 orphan sweep, as before.)
+If this block fails, stop: do not dispatch a plan. An older installed version without this verb fails here. Update it.
 
 Every entry with `needsReconciliation: true` (recorded running, process gone) is reconciled from its persisted record. Its commits are on the branch checked out in ITS worktree (the record's `worktreePath`), not on the orchestrator's branch, and its SUMMARY is in that worktree. Set `AGENT_ID` to the record's `agentId` (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop for the user) and substitute this plan's `{phase_number}` and `{plan_padded}`; the block reads the record and the worktree and prints the verdict:
 
 ```bash
 : "${GSD_WS?}"
-ORCH_ROOT=$(gsd_run query project-context --raw)
-WORKER=$(gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" | jq -c --arg id "$AGENT_ID" '.workers[] | select(.agentId == $id)')
+ORCH_ROOT=$(gsd_run query project-context --raw) || exit
+WORKERS=$(gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees") || exit
+WORKER=$(jq -c --arg id "$AGENT_ID" '.workers[] | select(.agentId == $id)' <<<"$WORKERS")
 WT_PATH=$(jq -r '.worktreePath // empty' <<<"$WORKER")
 SUMMARY_PATH=$(jq -r '.summaryPath // empty | gsub("\\\\"; "/")' <<<"$WORKER")
 DISPATCH_TS=$(jq -r '.startedAt // empty' <<<"$WORKER")
@@ -178,7 +179,11 @@ TS_SHAPE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+
 # A folder that lost its .git entry answers for the repository around it, with that repository's branch.
 WT_REAL=$(cd -- "${WT_PATH:-/nonexistent}" 2>/dev/null && pwd -P) || WT_REAL=""
 HOLDER=$(cd -- "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null && pwd -P) || HOLDER=""
-TOP=$(cd -- "${WT_REAL:-/nonexistent}" 2>/dev/null && gsd_run query project-context --raw) && TOP=$(cd -- "$TOP" && pwd -P) || TOP=""
+TOP=""
+if [ -n "$WT_REAL" ]; then
+  TOP=$(cd -- "$WT_REAL" && gsd_run query project-context --raw) || exit
+  TOP=$(cd -- "$TOP" && pwd -P) || TOP=""
+fi
 EXPECTED_BRANCH=""
 if [ -n "$HOLDER" ] && [ "$TOP" = "$WT_REAL" ]; then
   case "$WT_REAL" in "$HOLDER"/*) EXPECTED_BRANCH=$(git -C "$WT_REAL" branch --show-current) ;; esac
@@ -192,10 +197,11 @@ if [ -n "$EXPECTED_BRANCH" ] && [ -n "$DISPATCH_TS" ] && [ -n "$SUMMARY_PATH" ];
     SUMMARY_FILE=$(git -C "$WT_REAL" -c core.quotePath=false ls-files --cached --others -- "${REL:-.}" | while IFS= read -r ENTRY; do case "${ENTRY#"$REL"}" in (*/*) ;; ("${SUMMARY_PATH##*/}" | *-"${SUMMARY_PATH##*/}") printf '%s\n' "$WT_REAL/$ENTRY" ;; esac; done)
   fi
   if [ -f "$SUMMARY_FILE" ]; then
-    SUMMARY_STATUS=$(gsd_run query frontmatter.get "$SUMMARY_FILE" --field status | jq -r 'if .error == null then (.status | tostring | ascii_downcase) elif .error == "Field not found" then "none" else "unreadable" end')
+    SUMMARY_JSON=$(gsd_run query frontmatter.get "$SUMMARY_FILE" --field status) || exit
+    SUMMARY_STATUS=$(jq -r 'if .error == null then (.status | tostring | ascii_downcase) elif .error == "Field not found" then "none" else "unreadable" end' <<<"$SUMMARY_JSON")
     if grep -qE '^##[[:space:]]+Self-Check:[[:space:]]*FAILED' "$SUMMARY_FILE"; then SUMMARY_STATUS="failed"; fi
   fi
-  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
+  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
   if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMIT_COUNT=$(jq -r '.commits | length' <<<"$COMMITS_SCOPE"); fi
 fi
 VERDICT="preserve"
@@ -278,7 +284,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
+_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable ${GSD_WS:+--ws=${GSD_WS##* }})
 _TDD_APPLICABLE_RC=$?
 if [ $_TDD_APPLICABLE_RC -ne 0 ] || { [ "$_TDD_APPLICABLE_RAW" != "true" ] && [ "$_TDD_APPLICABLE_RAW" != "false" ]; }; then
   echo "FATAL: could not resolve TDD-applicability for plan {plan_number} — 'gsd_run query phase.tdd-applicable' failed or answered neither true nor false. Refusing to guess whether this dispatch needs the TDD procedure. Halting." >&2
@@ -476,7 +482,8 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-plan_json=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans | jq -c --arg id "$plan_id" '.[] | select(.id == $id)')
+plans=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || exit
+plan_json=$(jq -c --arg id "$plan_id" '.[] | select(.id == $id)' <<<"$plans")
 [ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
 PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
 DECLARED="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
@@ -508,7 +515,7 @@ WORKER_PROMPT="${WT_PATH}.worker.prompt"
 EXEC_JSON=$(gsd_run query dispatch-isolation --json \
   --phase "${PHASE_NUMBER:-}" --plan "$plan_id" \
   --cwd-target "$WT_PATH" ${GSD_WS:+--ws=${GSD_WS##* }} \
-  --prompt-file "$WORKER_PROMPT") || EXEC_JSON=''
+  --prompt-file "$WORKER_PROMPT") || { echo "dispatch-isolation failed for plan {plan_number}; see the error above" >&2; EXEC_JSON=unresolved; }
 # A non-null executorRuntime with a null fallback means the plan declared executor_runtime and the
 # route resolved the TARGET runtime's exec: follow execute-phase/steps/cross-runtime-executor-dispatch.md
 # for the launch record (--executor-runtime) and reconciliation. The prompt above is reused unchanged.

@@ -1,6 +1,6 @@
 ---
 name: gsd:workspace
-description: Manage GSD workspaces — create, list, or remove isolated workspace environments
+description: Create, list, or remove isolated GSD workspace environments.
 argument-hint: "[--new | --list | --remove] [name]"
 allowed-tools:
   - Read
@@ -18,18 +18,18 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 Manage GSD workspaces with a single consolidated command.
 
 Mode routing:
-- **--new**: Create an isolated workspace with repo copies and independent .planning/ → new-workspace workflow
-- **--list**: List active GSD workspaces and their status → list-workspaces workflow
-- **--remove**: Remove a GSD workspace and clean up worktrees → remove-workspace workflow
+- **`--new`**: Create an isolated workspace with repository copies and an independent `.planning/` directory using the `new-workspace` workflow.
+- **`--list`**: List active GSD workspaces and their status using the `list-workspaces` workflow.
+- **`--remove`**: Remove a GSD workspace and clean up worktrees using the `remove-workspace` workflow.
 </objective>
 
 <routing>
 
 | Flag | Action | Workflow |
 |------|--------|----------|
-| --new | Create workspace with worktree/clone strategy | new-workspace |
-| --list | Scan ~/gsd-workspaces/, show summary table | list-workspaces |
-| --remove | Confirm and remove workspace directory | remove-workspace |
+| --new | Create a workspace using a worktree or clone strategy. | new-workspace |
+| --list | Scan `~/gsd-workspaces/` and display a summary table. | list-workspaces |
+| --remove | Confirm and remove a workspace directory. | remove-workspace |
 
 </routing>
 
@@ -44,14 +44,14 @@ Mode routing:
 Arguments: see the `<arguments>` block above.
 
 Parse the first token of the `<arguments>` block:
-- If it is `--new`: strip the flag, pass remainder (--name, --repos, --path, --strategy, --branch, --auto flags) to new-workspace workflow
-- If it is `--list`: execute list-workspaces workflow (no argument needed)
-- If it is `--remove`: strip the flag, pass remainder (workspace-name) to remove-workspace workflow
-- Otherwise (no flag): show usage — one of --new, --list, or --remove is required
+- If it is `--new`, strip the flag and pass the remainder (`--name`, `--repos`, `--path`, `--strategy`, `--branch`, and `--auto` flags) to the `new-workspace` workflow.
+- If it is `--list`, execute the `list-workspaces` workflow (no additional arguments are needed).
+- If it is `--remove`, strip the flag and pass the remainder (`workspace-name`) to the `remove-workspace` workflow.
+- Otherwise (no flag), display usage instructions stating that one of `--new`, `--list`, or `--remove` is required.
 </context>
 
 <process>
 1. Parse the leading flag from the `<arguments>` block.
 2. Load and execute the appropriate workflow end-to-end based on the routing table above.
-3. Preserve all workflow gates from the target workflow (validation, approvals, commits, routing).
+3. Preserve all workflow gates from the target workflow (validation, approvals, commits, and routing).
 </process>

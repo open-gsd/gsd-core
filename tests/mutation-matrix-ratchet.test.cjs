@@ -210,7 +210,7 @@ const RATCHET_BASELINE = {
                                    // floor(63.82)-1. Replaces the provisional floor of 50.
   'adr-parser':              72,
   'config-schema':           79,  // CI run 33012034388 (2026-08-25): measured 75.51%; floor(75.51)-1
-  'active-workstream-store': 86,  // CI run 33012034388 (2026-08-25): measured 87.42%; floor(87.42)-1
+  'active-workstream-store': 94,  // CI run 52846880938 (2026-12-30, #7975): measured 95.14%; floor(95.14)-1
   'core-utils':              80,  // CI job 109435636183 (PR #5114): measured 81.13%; floor(81.13)-1
   'planning-inspect':        72,  // #5118: 73.70% in CI run 36676296090; floor(73.70)-1
   'plan-document':           80,  // #5026: measured 81.16% (unit shard); floor(81.16)-1.
@@ -227,8 +227,10 @@ const RATCHET_BASELINE = {
                                    // (#3227 set 65 from a measured 66.25%.)
                                    // Below TARGET_MUTATION_SCORE (80) — ratchet candidate like
                                    // planning-inspect / model-catalog above; raise as tests improve.
-  'state-document':          66,  // #7457 (PR #7466): predicted 68.71% from the CI report plus the
-                                   // new reader tests. (#7010 set 54 from a measured 55.02%.)
+  'state-document':          79,  // #7510 (PR #7873): CI run 52641621360, job 162905030379
+                                   // measured 80.11%; floor(80.11)-1. Supersedes the 66 that
+                                   // #7457 (PR #7466) set from a prediction; job 161229441276
+                                   // measured 54.18% before the direct section-operation tests.
   'planning-document':       74,  // #4998: CI run 39736529871 (#5234): measured 75.14%; floor(75.14)-1
   'dispatch-isolation':      86,  // #4904: net-new module; re-derived after parseRenewHeldMs moved in:
                                    // CI run 40947108766 (PR #5126): measured 87.18%; floor(87.18)-1.

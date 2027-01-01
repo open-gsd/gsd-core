@@ -9,17 +9,32 @@ name: Dependabot Auto-Merge
 # land the instant required checks (including the audit gate) go green —
 # without waiting on a human to notice. Major-version bumps always need a
 # human; they're excluded below.
+#
+# #7944: `next` has a merge queue. Auto-merge that GITHUB_TOKEN enables cannot
+# add the PR to that queue, so the arming step uses GSD_BOT_PR_TOKEN.
+#
+# The trigger is `pull_request_target`. A `pull_request` run that Dependabot
+# starts gets no Actions secrets. A `pull_request_target` run does.
+#
+# Trust boundary. This workflow holds a strong token, so it checks out nothing
+# and runs no code from the PR. No `run:` script contains a `${{ }}` expression.
+# Only the arming step gets GSD_BOT_PR_TOKEN. The other steps use GITHUB_TOKEN.
+#
+# The arming step arms the examined head commit only. A Dependabot push can turn
+# a patch or minor update into a major one. Thus a push that is not patch or
+# minor disarms a PR that this workflow armed (auto-merge is on, and the PR has a
+# review by github-actions). Pushes by people or by dependabot-vendor-refresh do
+# not disarm: they are normal here. A pusher with write access can queue a PR.
+# The workflow-token-permissions text contract (scripts/static-checks/text-contracts/)
+# pins these rules.
 
 on:
-  pull_request:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
     branches:
       - next
 
 permissions: {}
-
-concurrency:
-  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
 
 jobs:
   auto-merge:
@@ -30,6 +45,11 @@ jobs:
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    # At the job level: a skipped run (another person's push) then takes no place in the
+    # group, so it cannot replace a Dependabot run that waits.
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     # Scoped to this job so no future job inherits write access.
     # `gh pr merge --auto` calls the enablePullRequestAutoMerge GraphQL
     # mutation, which requires contents: write in addition to
@@ -45,7 +65,28 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-      - name: Approve and enable auto-merge (patch/minor only)
+      # GITHUB_TOKEN is sufficient: it has write access, and GitHub lets any
+      # user with write access disable auto-merge. Only adding to a merge queue
+      # needs the other token. `!cancelled()`: if the metadata step fails, the
+      # update type is empty, and that must disarm too.
+      - name: Disarm auto-merge (not patch or minor)
+        if: |
+          !cancelled() &&
+          steps.metadata.outputs.update-type != 'version-update:semver-patch' &&
+          steps.metadata.outputs.update-type != 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          armed="$(gh pr view "$PR_URL" --json autoMergeRequest,reviews \
+            --jq '.autoMergeRequest != null and any(.reviews[]; .author.login == "github-actions")')"
+          if [ "$armed" = "true" ]; then
+            gh pr merge --disable-auto "$PR_URL"
+            echo "::notice::Auto-merge is disabled: the update is no longer patch or minor. A maintainer must examine $PR_URL."
+          fi
+
+      - name: Approve (patch/minor only)
         if: |
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
           steps.metadata.outputs.update-type == 'version-update:semver-minor'
@@ -56,4 +97,20 @@ jobs:
         run: |
           gh pr review --approve "$PR_URL" \
             --body "Auto-approved: Dependabot $UPDATE_TYPE bump. Merges automatically once required checks pass."
-          gh pr merge --auto --squash "$PR_URL"
+
+      - name: Enable auto-merge (patch/minor only)
+        if: |
+          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        env:
+          # No fallback to GITHUB_TOKEN: it arms a PR that never enters the queue.
+          GH_TOKEN: ${{ secrets.GSD_BOT_PR_TOKEN }}
+          HAS_BOT_TOKEN: ${{ secrets.GSD_BOT_PR_TOKEN != '' }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$HAS_BOT_TOKEN" != "true" ]; then
+            echo "::error::GSD_BOT_PR_TOKEN is not set, so this workflow cannot add the PR to the merge queue. A maintainer must add $PR_URL to the queue by hand."
+            exit 1
+          fi
+          gh pr merge --auto --squash "$PR_URL" --match-head-commit "$HEAD_SHA"

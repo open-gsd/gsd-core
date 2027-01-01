@@ -1,6 +1,6 @@
 ---
 name: gsd-resume-work
-description: "Resume work from previous session with full context restoration"
+description: "Restore full context and resume work from a previous session."
 ---
 Invoke this Pi skill with `/skill:gsd-resume-work`.
 
@@ -11,17 +11,17 @@ Invoke this Pi skill with `/skill:gsd-resume-work`.
 
 
 <objective>
-Restore complete project context and resume work seamlessly from previous session.
+Restore the complete project context and resume work seamlessly from the previous session.
 
-Routes to the resume-project workflow which handles:
+This command routes to the `resume-project` workflow, which handles:
 
-- STATE.md loading (or reconstruction if missing)
-- Claiming this session's handoff by atomic rename (`--role <text>` as the last argument resumes that role's pause; a second session finds none)
-- Checkpoint detection (.continue-here files)
-- Incomplete work detection (PLAN without a completion record: no SUMMARY, or `status: blocked`)
-- Status presentation
-- Context-aware next action routing
-  </objective>
+- Loading `STATE.md` (or reconstructing it if missing)
+- Claiming this session's handoff by atomic rename (`--role <text>` as the last argument resumes that role's pause, and a second session finds none)
+- Detecting checkpoints (`.continue-here` files)
+- Detecting incomplete work (`PLAN` without a completion record: no `SUMMARY`, or `status: blocked`)
+- Presenting current status
+- Routing to the context-aware next action
+</objective>
 
 <execution_context>
 @__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/resume-project.md

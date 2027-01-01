@@ -1440,7 +1440,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 4: the refresh re-reads the index from the orchestrator worktree, inside the scope', () => {
     const text = refresh();
-    assert.match(text, /\[ "\$\(git rev-parse --is-inside-work-tree 2>\/dev\/null\)" = true \] && ORCHESTRATOR_WT=\$\(gsd_run query project-context --raw 2>\/dev\/null\) && \[ -n "\$ORCHESTRATOR_WT" \] \|\| \{/,
+    assert.match(text, /\[ "\$\(git rev-parse --is-inside-work-tree 2>\/dev\/null\)" = true \] \|\| \{ .*exit 1; \}\nORCHESTRATOR_WT=\$\(gsd_run query project-context --raw\) \|\| exit\n\[ -n "\$ORCHESTRATOR_WT" \] \|\| \{ .*exit 1; \}\n/,
       'fenced blocks are separate shells: the re-read block must re-derive the root itself');
     assert.match(text, /case "\$\(git rev-parse --abbrev-ref HEAD 2>\/dev\/null\)" in agent-\*\|worktree-agent-\*\|worktree-wf_\*\) .*exit 1 ;; esac/,
       'the re-read must refuse inside an agent worktree, as the execute_waves guard does');
@@ -1850,7 +1850,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const detail = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
     assert.match(detail, /git status --porcelain -uall --ignore-submodules=none -- ':!\.planning' ``` If it lists anything before the plan's first attempt, ask as the \*\*Cross-AI delegation\*\* rule of `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
     assert.match(detail, /- See that the command's work is on the run's branch and commit it, by the same rule\..*?- Write it as the plan's SUMMARY\.md file - Update STATE\.md plan status to complete - Update ROADMAP\.md progress - Commit SUMMARY\.md, STATE\.md and ROADMAP\.md with `gsd_run query commit`, and check the result as the rule says/);
-    assert.match(stepBlock(workflow(), 'cross_ai_delegation'), /ask on a dirty tree outside `\.planning\/`\. Then run/, 'the host names the question, whatever workflow.compact_content is');
+    assert.match(stepBlock(workflow(), 'cross_ai_delegation'), /Ask on a dirty tree outside `\.planning\/`\. Run the command/, 'the host names the question, whatever workflow.compact_content is');
   });
 
   test('#5966 row 22: both discuss chains show the report of a stopped execution', () => {
@@ -1883,14 +1883,12 @@ const { GSD_WORKSTREAM: _runnerWorkstream, GSD_WS: _runnerWs, ...REFRESH_ENV } =
 
 function refreshFence() {
   const text = fs.readFileSync(REFRESH_FRAGMENT, 'utf8');
-  // at column 0: the launcher line inside it is written at column 0, so an indented opener would end the list item
-  // in rendered Markdown at that line
+  // at column 0, as the lines inside it are
   const opener = '\n```bash\n';
   const open = text.indexOf(opener);
   assert.ok(open >= 0, 'the re-read fence must open at column 0');
   const body = open + opener.length;
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return refreshSplitLines(text.slice(body, text.indexOf('\n```', body))).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return refreshSplitLines(text.slice(body, text.indexOf('\n```', body))).join('\n');
 }
 
 function refreshFixture(t, phaseDirs = ['01-alpha']) {
@@ -1909,7 +1907,7 @@ function fillFence(fence, { phase }) {
   return refreshSplitLines(fence.split('{phase_number}').join(phase)).join('\n');
 }
 
-/** The re-read fence, with a `gsd_run` in place of the launcher's. */
+/** The re-read fence, with a `gsd_run` that stands for the one on the session's PATH. */
 function runRefresh(proj, { phase = '1', bound = "GSD_WS=''", gsdRun = REAL_GSD_RUN, env = {} } = {}) {
   const script = [gsdRun, bound, fillFence(refreshFence(), { phase })].join('\n');
   // TMPDIR is the project, so the copy of the index the block leaves behind goes with it
@@ -2182,8 +2180,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     const at = text.indexOf(assigned);
     assert.ok(at >= 0, `${path.basename(file)} reads the index`);
     const open = text.lastIndexOf('```bash\n', at);
-    return refreshSplitLines(text.slice(open + 8, text.indexOf('\n```', at)))
-      .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    return refreshSplitLines(text.slice(open + 8, text.indexOf('\n```', at))).join('\n');
   }
 
   /** One of the two reads above, filled in as the orchestrator does and run in a shell of its own. */
@@ -2276,8 +2273,7 @@ function fenceOf() {
   const open = text.indexOf('```bash\n');
   assert.ok(open >= 0, 'the fragment must carry its bash fence');
   const close = text.indexOf('\n```', open + 8);
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return postWaveSplitLines(text.slice(open + 8, close)).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return postWaveSplitLines(text.slice(open + 8, close)).join('\n');
 }
 
 // Plan layouts the orchestrator meets: root plans named by stem, and a slug id plus a nested `plans/PLAN-<n>.md`.
@@ -2416,8 +2412,7 @@ function probeFence() {
   assert.ok(heading >= 0, 'the progress policy must carry the #6117 section');
   const open = text.indexOf('```bash\n', heading);
   assert.ok(open >= 0, 'the #6117 section must carry the probe fence');
-  // the launcher preamble `sync-runtime-launcher` prepends defines the real `gsd_run`; the test supplies its own
-  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).join('\n');
 }
 
 function stallGit(proj, args, env = {}) {
@@ -2440,11 +2435,15 @@ const LATER = '2026-03-10T10:09:30Z';
 const BEFORE = '2026-03-10T09:00:00Z';
 
 /** The fence as the orchestrator runs it: `{plan_padded}` substituted, the orchestrator's own variables set. */
-function runProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
+function spawnProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
   const run = gsdRun ?? `gsd_run() { node '${STALL_TOOLS}' "$@"; }`;
   // GSD_WS: the assignment the fence's guard asks for; no workstream here.
   const script = [run, `GSD_WS='' DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
-  const r = spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
+  return spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
+}
+
+function runProbe(proj, options) {
+  const r = spawnProbe(proj, options);
   assert.equal(r.status, 0, `the probe must run clean: ${r.stderr}`);
   return r.stdout.trim();
 }
@@ -2506,15 +2505,25 @@ describe('#6117: the stall probe counts a worktree executor\'s unmerged commits 
     assert.equal(runProbe(proj, { phase: '8' }), String(epoch(AFTER)), 'phase 8 finds the (08-01) subject');
   });
 
-  test('a scope the resolver cannot read is no progress and never an error exit', (t) => {
+  test('a scope the resolver reports unavailable, or answers unreadably, is no progress and no error exit', (t) => {
     const proj = repo(t);
     commitOn(proj, 'worktree-agent-abc', 'feat(08-01): work', AFTER);
     assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { return 69; }' }), '', 'the resolver reports unavailable');
     assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { echo not-json; }' }), '', 'a non-JSON answer');
-    assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { return 127; }' }), '', 'a missing gsd_run');
     assert.equal(runProbe(proj, { dispatchTs: '$(touch injected)' }), '', 'an unsafe dispatch timestamp is refused by the resolver, not executed');
     assert.equal(fs.existsSync(path.join(proj, 'injected')), false, 'nothing was executed');
   });
+
+  // #7876: only the unavailable status (69) is an answer; every other failed call stops the probe.
+  for (const status of [1, 68, 70, 127]) {
+    test(`a resolver call that fails with status ${status} stops the probe with that status and its message`, (t) => {
+      const proj = repo(t);
+      const r = spawnProbe(proj, { gsdRun: `gsd_run() { echo "resolver failed" >&2; return ${status}; }` });
+      assert.equal(r.status, status, r.stderr);
+      assert.match(r.stderr, /resolver failed/);
+      assert.equal(r.stdout, '', 'nothing after the failed call runs');
+    });
+  }
 
   test('the resolver keeps the reachable-from-ref contract without --all-branches, and the flag is for plan and quick units only', (t) => {
     const proj = repo(t);

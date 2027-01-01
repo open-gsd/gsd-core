@@ -14,6 +14,9 @@
 //
 // Adding a new code requires updating this enum AND any test that locks the
 // documented set.
+const fs = require('node:fs');
+const path = require('node:path');
+
 const REASON_CODE = Object.freeze({
   // The compiled runtime library (gsd-core/bin/lib/*.cjs) is missing and
   // could not be self-built (ensure-runtime-build.cjs's RuntimeBuildError).
@@ -115,6 +118,20 @@ function safePhaseArg(phase) {
   return typeof phase === 'string' && phase.length <= PHASE_ARG_MAX_LEN && PHASE_ARG_RE.test(phase) ? phase : '<phase>';
 }
 
+/**
+ * How the text of this deny names the launcher (#7875): the plain `gsd_run` where the runtime has it
+ * on PATH and in a source checkout, the full path beside this hook in every other install.
+ */
+function launcherCall(gsdCore = path.join(__dirname, '..', '..', 'gsd-core')) {
+  try {
+    const runtime = fs.readFileSync(path.join(gsdCore, '.gsd-runtime'), 'utf8').trim();
+    const { launcherReference } = require(path.join(gsdCore, 'bin', 'lib', 'launcher-text.cjs'));
+    const reference = launcherReference({ runtime, pathPrefix: path.dirname(gsdCore).replace(/\\/g, '/') });
+    if (reference) return `"${reference.bin}/gsd_run"`;
+  } catch { /* no install marker or no built lib (a source checkout): the plain name */ }
+  return 'gsd_run';
+}
+
 function describeRecordedDegradeRemedy(sentinelDiscarded) {
   const sentinelPhase = sanitizeForReason(sentinelDiscarded.sentinel.phase);
   const sentinelPlan = sanitizeForReason(sentinelDiscarded.sentinel.plan);
@@ -126,7 +143,7 @@ function describeRecordedDegradeRemedy(sentinelDiscarded) {
     `but it did not apply to this dispatch (phase="${dispatchPhase}" plan="${dispatchPlan}"). If that degrade came ` +
     `from the worktree base-check refusing the harness worktree for this repository, isolating this dispatch ` +
     `(adding the harness flag or starting an isolated session) is what the base-check refused; record a decision ` +
-    `that applies to this dispatch with \`gsd_run query dispatch-isolation --raw --phase ${phaseArg} ` +
+    `that applies to this dispatch with \`${launcherCall()} query dispatch-isolation --raw --phase ${phaseArg} ` +
     `--force-isolation none\` and retry. Otherwise isolate the dispatch as usual.`
   );
 }

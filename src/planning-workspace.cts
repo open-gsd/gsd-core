@@ -40,6 +40,8 @@ const {
   setActiveWorkstream: setStoredActiveWorkstream,
   clearActiveWorkstream: clearStoredActiveWorkstream,
   diagnoseUnresolvedActiveWorkstream: diagnoseUnresolvedStoredActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
 } = activeWorkstreamStore;
 
 // Track .planning/.lock files held by this process, each with the body it wrote, so they can be removed on exit.
@@ -336,13 +338,27 @@ function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedC
  * comparison. Never throws: planningDir/planningRoot reject a
  * GSD_PROJECT/GSD_WORKSTREAM value containing path separators or `..`, and
  * that shape resolves to "not present".
+ * `olderPaths` are older spellings of the key. Each file is asked for all spellings, `keyPath`
+ * first, before the next file is asked, as the loader merges the files.
  */
-function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValueFrom(
+  cwd: string,
+  keyPath: readonly [string, ...string[]],
+  workstream?: string | null,
+  olderPaths: readonly (readonly string[])[] = [],
+): ScopedConfigValue {
+  const inFile = (configPath: string): ScopedConfigValue => {
+    for (const spelling of [keyPath, ...olderPaths]) {
+      const found = ownConfigValue(configPath, spelling);
+      if (found.present) return found;
+    }
+    return CONFIG_VALUE_ABSENT;
+  };
   try {
-    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream), keyPath);
+    const scoped = inFile(projectConfigPathFrom(cwd, workstream));
     if (scoped.present) return scoped;
     if ((workstream === undefined ? resolveEnvWorkstream() : workstream) !== null) {
-      return ownConfigValue(rootConfigPathFrom(cwd), keyPath);
+      return inFile(rootConfigPathFrom(cwd));
     }
   } catch {
     // Degrade to "not present" — see the contract above.
@@ -350,9 +366,14 @@ function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...st
   return CONFIG_VALUE_ABSENT;
 }
 
-function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValue(
+  ctx: ProjectContext,
+  keyPath: readonly [string, ...string[]],
+  workstream?: string | null,
+  olderPaths?: readonly (readonly string[])[],
+): ScopedConfigValue {
   requireProjectContext(ctx, 'readScopedConfigValue');
-  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream);
+  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream, olderPaths);
 }
 
 /**
@@ -500,6 +521,10 @@ interface PlanningPaths {
 function quickDirFrom(planningBase: string): string {
   return path.join(planningBase, 'quick');
 }
+
+// The quick-id grammar `cmdInitQuick` (src/init.cts) and `allocateQuickIds` (src/quick-batch.cts) mint: YYMMDD, a dash,
+// three base-36 characters. Every reader of a quick id tests this one pattern (#6533).
+const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
 
 // #4256: the todos directory — deliberately ROOT-SCOPED, like debug (#5042).
 // Todos are shared project state by construction: the
@@ -775,7 +800,10 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
   // path (dir already present) is unaffected; only real creation failures propagate.
   const cannotCreate = (err: unknown): LockUnavailableError => {
     const code = (err as NodeJS.ErrnoException).code;
-    return new LockUnavailableError(`Could not create the lock ${printablePath(lockPath)} (${code ?? 'unknown error'})`, code);
+    // An error without a code is a refusal of the write guard. Its message ends with the call to use,
+    // so nothing follows it (#7875).
+    const why = code === undefined ? `: ${(err as Error).message}` : ` (${code})`;
+    return new LockUnavailableError(`Could not create the lock ${printablePath(lockPath)}${why}`, code);
   };
   try {
     platformEnsureDir(dir);
@@ -1089,6 +1117,7 @@ export = {
   planningPaths,
   isPlanningSegment,
   quickDirFrom,
+  QUICK_ID_RE,
   debugDirFrom,
   debugDir,
   todosDirFrom,
@@ -1100,6 +1129,8 @@ export = {
   getActiveWorkstream,
   peekActiveWorkstream,
   setActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
   diagnoseUnresolvedActiveWorkstream,
   describeUnresolvedWorkstreamReason,
   findContextMdIn,

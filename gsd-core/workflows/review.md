@@ -26,7 +26,6 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Check which AI CLIs are available on the system:
 
 ```bash
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 # Check each CLI
 command -v claude >/dev/null 2>&1 && echo "claude:available" || echo "claude:missing"
 command -v codex >/dev/null 2>&1 && echo "codex:available" || echo "codex:missing"
@@ -179,7 +178,7 @@ for _f in phase ws; do
     exit 1
   fi
 done
-INIT=$(gsd_run query init.review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
+INIT=$(gsd_run query init.review ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 
 # #2358: ONE run-scoped temp dir (portable via ${TMPDIR:-/tmp}) so overlapping
@@ -329,8 +328,12 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 RUN_DIR="{run_dir}"   # from gather_context
-REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEW_HOOKS_JSON=""
+if ! REVIEW_HOOKS_JSON=$(gsd_run loop render-hooks review:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw); then
+  echo "Warning: cannot render the review:pre capability rules (see the error above) — the review goes on without them." >&2
+  REVIEW_HOOKS_JSON=""
+fi
 if [[ "$REVIEW_HOOKS_JSON" == @file:* ]]; then REVIEW_HOOKS_JSON=$(cat "${REVIEW_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
 REVIEWER_RULES=$(printf '%s' "$REVIEW_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="reviewer"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.replace(/<(\s{0,20}\/\s{0,20}capability_reviewer_rules)/gi,(m,g)=>"<"+String.fromCharCode(92)+g));if(h.length)process.stdout.write("<capability_reviewer_rules>\n"+h.join("\n\n")+"\n</capability_reviewer_rules>")}catch(e){}})' 2>/dev/null || true)
@@ -405,7 +408,7 @@ Set `SELECTED_REVIEWERS` to the slugs reviewer selection chose, comma-separated,
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 RUN_DIR="{run_dir}"
-REPO_ROOT="$(gsd_run query project-context --raw 2>/dev/null || pwd)"
+REPO_ROOT="$(gsd_run query project-context --raw)" || exit
 # SELECTED_REVIEWERS: comma-separated result of reviewer selection (ADR-0011 precedence:
 # explicit flags > --all > review.default_reviewers > all detected). Unchanged by this phase.
 # The slugs the user named with a reviewer flag, comma-separated; empty for --all or the defaults.
@@ -413,15 +416,13 @@ EXPLICIT_SLUGS="{explicit_slugs}"
 
 # #3034: opt-in concurrent lane dispatch. STRICT equality on "true" is deliberate — "1", "yes" and
 # "TRUE" must NOT opt in, so a mistyped config gets the conservative behaviour rather than firing
-# concurrent requests at a rate-limited provider. Note the `|| echo "false"` fallback is the
-# OPPOSITE polarity from the commit_docs guard, which fails OPEN: there, failing open preserves the
-# user's intent; here it would fire exactly the requests the default exists to prevent.
+# concurrent requests at a rate-limited provider.
 : "${GSD_WS?}"
-PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
+PARALLEL_LANES=$(gsd_run query config-get review.parallel_lanes --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 
 gsd_run query review-lane plan \
   --selected "$SELECTED_REVIEWERS" --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \
-  > "$RUN_DIR/gsd-review-lanes.json"
+  > "$RUN_DIR/gsd-review-lanes.json" || exit
 
 # One lane, start to finish. Hoisted into a function so the sequential and concurrent paths share
 # ONE body: two dispatch bodies kept in sync by hand is the generative-fix divergence ADR-2782 spent
@@ -449,7 +450,7 @@ run_review_lane() {
   case ",$EXPLICIT_SLUGS," in *",$SLUG,"*) EXPLICIT_FLAG=--explicit ;; esac
   gsd_run query review-lane invoke --slug "$SLUG" \
     --run-dir "$RUN_DIR" --repo-root "$REPO_ROOT" $EXPLICIT_FLAG --json ${GSD_WS:+--ws=${GSD_WS##* }} \
-    > "$RUN_DIR/gsd-review-lane-result-$SLUG.json"
+    > "$RUN_DIR/gsd-review-lane-result-$SLUG.json" || exit
 }
 
 # Split ONCE, de-duplicated, and reuse for both loops below. Two reasons, and the second is
@@ -477,19 +478,26 @@ done
 # Unquoted `$(...)` re-splits identically under both shells regardless of
 # `SH_WORD_SPLIT` — same reason the accumulator-building loop above already
 # works under both.
+LANE_PIDS=""
+LANE_RC=0
 for SLUG in $(printf '%s' "$DISPATCH_SLUGS"); do
   if [ "$PARALLEL_LANES" = "true" ]; then
     run_review_lane "$SLUG" &
+    LANE_PIDS="$LANE_PIDS $!"
   else
-    run_review_lane "$SLUG"
+    ( run_review_lane "$SLUG" ) || LANE_RC=$?
   fi
 done
 
-# Join every dispatched lane. A bare `wait` with no background jobs returns 0, so the sequential
-# path needs no guard around it. NOTHING below this line may run before every lane has finished —
-# write_reviews renders REVIEWS.md and the consensus summary from the aggregate below, and a review
-# assembled from a partial set looks complete while silently missing a reviewer.
-wait
+# Join every dispatched lane, one process id at a time: a bare `wait` drops the status of each
+# lane. The sequential path has no id to join. NOTHING below this line may run before every lane
+# has finished — write_reviews renders REVIEWS.md and the consensus summary from the aggregate
+# below, and a review assembled from a partial set looks complete while silently missing a reviewer.
+# A lane that ran and failed exits 0; a non-zero status means `review-lane invoke` did not run.
+for LANE_PID in $(printf '%s' "$LANE_PIDS"); do
+  wait "$LANE_PID" || LANE_RC=$?
+done
+[ "$LANE_RC" -eq 0 ] || exit "$LANE_RC"
 
 # Aggregate in SELECTED_REVIEWERS order, NOT completion order, so the JSONL a concurrent run
 # produces is byte-identical to the one a sequential run produces. This is post-join and therefore
@@ -519,7 +527,7 @@ A lane that will not run reports a typed reason rather than an empty file — `m
 `egress_host_changed`, `unknown_handler`, `prompt_exceeds_context` (the prompt is over
 the lane's cap — refused, never trimmed; its review file carries a `review did not run: prompt exceeds` stub).
 **`egress_host_changed` means the lane
-was consented to send plans to one destination and another one is now configured; it is
+was consented for one destination and another one is now configured. It is
 blocked, not silently redirected** (ADR-2782 D5).
 
 Display progress:
@@ -622,16 +630,14 @@ done
 # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
 # `$DISPATCH_SLUGS` word-splits under bash but not zsh, collapsing every
 # slug onto one iteration there whenever 2+ reviewers were selected.
-# gsd-resolve-lib begin pattern.cjs (#5640): load helpers from the installed runtime, not the cwd
-_gsd_lib_probe="pattern.cjs"
-_gsd_rt="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+# gsd-resolve-lib begin pattern.cjs (#5640, #7875): load it from beside gsd_run, never from the current directory (ADR-7874 D7)
 _gsd_gr="$(command -v gsd_run 2>/dev/null || true)"
-case "$_gsd_gr" in /*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
-[ -n "$_gsd_gr" ] && _gsd_gr="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
+case "$_gsd_gr" in /*|[A-Za-z]:*) ;; *) _gsd_gr="" ;; esac # a gsd_run shell function prints its bare name: not a path
+_gsd_dir=""
+[ -n "$_gsd_gr" ] && _gsd_dir="$(dirname "$(node -p "require('fs').realpathSync(process.argv[1])" "$_gsd_gr" 2>/dev/null || echo "$_gsd_gr")")/lib"
 GSD_LIB_DIR=""
-_gsd_pick() { for _gsd_d; do if [ -n "$_gsd_d" ] && [ -f "$_gsd_d/$_gsd_lib_probe" ]; then GSD_LIB_DIR="$_gsd_d"; return 0; fi; done; return 1; }
-_gsd_pick "${GSD_TOOLS:+${GSD_TOOLS%/*}/lib}" "$_gsd_rt/gsd-core/bin/lib" "$_gsd_rt/.claude/gsd-core/bin/lib" "$_gsd_rt/.codex/gsd-core/bin/lib" "$_gsd_gr" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib" "${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib" || true
-if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: pattern.cjs not found in the GSD runtime. Looked in: ${GSD_TOOLS:+${GSD_TOOLS%/*}/lib, }${_gsd_rt}/gsd-core/bin/lib (and its .claude and .codex forms), ${_gsd_gr:-next to gsd_run (not on PATH)}, ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib, ${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
+[ -n "$_gsd_dir" ] && [ -f "$_gsd_dir/pattern.cjs" ] && GSD_LIB_DIR="$_gsd_dir"
+if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: pattern.cjs not found in the GSD runtime. Looked in the lib folder beside gsd_run: ${_gsd_dir:-gsd_run is not on PATH}. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
 export GSD_LIB_DIR
 # gsd-resolve-lib end
 for SLUG in $(printf '%s' "$DISPATCH_SLUGS"); do

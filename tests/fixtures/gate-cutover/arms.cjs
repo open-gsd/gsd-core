@@ -28,6 +28,7 @@ const path = require('node:path');
 const { isolatedEnv } = require('../../helpers/isolated-env.cjs');
 const { runNode } = require('../../helpers/process-seam.cjs');
 const { gitOrThrow } = require('../../helpers/git-fixture.cjs');
+const { entryFor } = require('../../helpers/launcher-entry.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('../../helpers/timeouts.cjs');
 const { tempRootAliases, canonicalizeTempText } = require('../../helpers/path-compare.cjs');
 
@@ -765,9 +766,11 @@ function buildFixture(name) {
  * The ONE normaliser used by capture and comparison: every spelling of the temp
  * root (raw, realpath, Windows long/short name, JSON-escaped backslashes) ->
  * <TMP>, and path separators after it -> "/". Goldens stay POSIX text.
+ * The installed version in the missing-verb line (#7876) -> <VERSION>, so that a release changes no golden.
  */
 function normalize(text, root) {
-  return canonicalizeTempText(text, tempRootAliases(root), { token: '<TMP>' });
+  return canonicalizeTempText(text, tempRootAliases(root), { token: '<TMP>' })
+    .replace(/^gsd-core \S+ does not have /gm, 'gsd-core <VERSION> does not have ');
 }
 
 function runArm(spec, root) {
@@ -776,7 +779,7 @@ function runArm(spec, root) {
     override: { GSD_CUTOVER_FAIL_READ_SUFFIX: spec.failRead || '', ...(spec.env || {}) },
   });
   const nodeArgs = spec.failRead ? ['--require', PRELOAD_PATH] : [];
-  const r = runNode([...nodeArgs, TOOLS_PATH, ...spec.argv], {
+  const r = runNode([...nodeArgs, entryFor(spec.argv), ...spec.argv], {
     cwd: root,
     env,
     timeoutMs: LOOP_HOOK_POINT_CLI_TIMEOUT_MS,

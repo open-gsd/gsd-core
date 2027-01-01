@@ -57,9 +57,9 @@ function runHarness(testDir, args = [], extraEnv = {}) {
   const env = { ...process.env, GSD_TEST_DIR: testDir, ...extraEnv };
   delete env.NODE_TEST_CONTEXT;
   // #4070: strip RUN_TESTS_SHARD_RESERVE inherited from the OUTER job's own
-  // environment. test.yml sets it on the "Run unit tests" step for the real
-  // production shard 1 of the full-scope lane — and since these tests spawn
-  // run-tests.cjs as a CHILD of that same step, they inherit it via
+  // environment. Until #8081 test.yml set it on the "Run unit tests" step, and
+  // an operator can still set it. These tests spawn run-tests.cjs as a CHILD of
+  // the outer run, so they inherit it via
   // `...process.env` above like any other ambient var. Left unstripped, a
   // reserve of 77 weight units utterly dwarfs these synthetic 9-file
   // fixtures' combined weight (~0.3, since none of them are in the real
@@ -1631,11 +1631,11 @@ describe('selectShard weight-aware partition (#2472)', () => {
 
 // ─── #4070: reserved-weight shard partition ─────────────────────────────────
 //
-// `test.yml`'s `scope: full` lane tacks four unsharded aux suites
-// (integration/security/install/slow) onto shard 1 only, outside this
-// packer's model entirely — it balances the UNIT-TEST slice as if all three
-// shards carried equal fixed cost, when shard 1 actually carries a fixed
-// aux-suite overhead the other two do not. `initialWeights` lets a caller
+// Until #8081 `test.yml` ran four other suites (integration/security/install/
+// slow) on shard 1 only, outside this packer's model: it balanced the
+// UNIT-TEST slice as if all shards carried equal fixed cost. Those suites now
+// have a job of their own, and no workflow sets a reserve. The option stays for
+// a caller with such a fixed cost. `initialWeights` lets a caller
 // give one (or more) bins a virtual head start before LPT places any real
 // file, so the algorithm converges on equalizing FINAL total cost (reserve +
 // assigned files) instead of raw assigned-file weight alone — the same
@@ -3486,12 +3486,39 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // — just under the bar. hooks-crash-policy.test.cjs, priced 17843ms in the
   // stale table, actually runs ~161s (161377ms) and crosses it. The pin follows
   // the measurement, the same discipline #5805 and #7102 applied.
+  //
+  // #7876: orphaned-hooks.test.cjs was priced 20ms and runs ~189s (push run
+  // 52885527003). As a free file it landed on the fullest shard, and shard 2/4
+  // of run 52892275479 was cancelled at the cap with no failing test.
+  //
+  // #7877: cli-declared-inputs.test.cjs and
+  // gsd-secret-read-guard-git-config.test.cjs had no price and counted as an
+  // average file. Measured, they run about 200 s and 245 s.
+  //
+  // #8081: the whole unit table is measured again in six runs of the six-shard
+  // lane, and scripts/gen-test-timings.cjs keeps the longest of the six times.
+  // Twenty files now clear the bar.
   const EXPECTED_ISOLATED_UNIT_FILES = [
+    'cli-declared-inputs.test.cjs',
+    'cli-surface-host-router-locks.test.cjs',
+    'cli-surface-orchestration-gate-locks.test.cjs',
+    'cli-surface-parity.test.cjs',
+    'codex-config-install.test.cjs',
+    'emitted-attribution.test.cjs',
+    'gsd-secret-read-guard-git-config.test.cjs',
     'gsd-secret-read-guard-part-2.test.cjs',
     'gsd-secret-read-guard-part-3.test.cjs',
+    'gsd-secret-read-guard-part-4.test.cjs',
+    'gsd-secret-read-guard-part-5.test.cjs',
+    'gsd-secret-read-guard.test.cjs',
     'hooks-crash-policy.test.cjs',
+    'install-minimal-hooks.test.cjs',
+    'install-runtime-artifacts.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
+    'orphaned-hooks.test.cjs',
+    'phase.test.cjs',
     'run-tests-harness.test.cjs',
+    'state.test.cjs',
   ].sort();
 
   function liveTableFixtures() {
@@ -3635,6 +3662,14 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
 
 const { defaultMaxFilesPerChunk } = require('../scripts/run-tests.cjs');
 
+// What one weight unit costs on Windows, by the two committed timing tables.
+function win32MsPerWeight() {
+  const win = loadTestTimings(platformTimingsPath('win32'));
+  const weigh = makeFileWeigher(loadTestTimings(DEFAULT_TIMINGS_PATH), 'win32', win);
+  const probe = Object.keys(win.timings).find((f) => win.timings[f] > 0);
+  return win.timings[probe] / weigh(probe);
+}
+
 describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s backstop', () => {
   const CHUNK_TIMEOUT_MS = 600000;
   const MEASURED_WORST_MS_PER_FILE = 18122; // 525548ms / 29 files, windows conformance shard 2/3
@@ -3670,10 +3705,10 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
   // above, together with the row that prices it from the committed win32 table
   // ('the win32 chunk budget, priced by the committed win32 table, ...').
   //
-  // The lower bound leaves one unit of slack on purpose: that table prices a unit
-  // a little above or below the rate here, so the cap may sit one under
-  // floor(TARGET_MS / rate). Without the slack, a routine update of either
-  // timing table could fail this row with nothing wrong.
+  // The lower bound uses the dearer of the two prices, the rate here and that
+  // table's, because the cap has to satisfy both. It leaves one unit of slack on
+  // purpose. Without the slack, a routine update of either timing table could
+  // fail this row with nothing wrong.
   describe('the derived cap is within one unit of the largest value that clears the target', () => {
     test('the shipped cap stays under the target (safety)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
@@ -3686,18 +3721,27 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
 
     test('two files over the shipped cap WOULD exceed the target (no needless slack)', () => {
       const cap = defaultMaxFilesPerChunk('win32');
-      const product = (cap + 2) * MEASURED_WORST_MS_PER_FILE;
+      const dearest = Math.max(MEASURED_WORST_MS_PER_FILE, win32MsPerWeight());
+      const product = (cap + 2) * dearest;
       assert.ok(
         product > TARGET_MS,
-        `win32 cap+2=${cap + 2} x ${MEASURED_WORST_MS_PER_FILE}ms/file = ${product}ms must be > ${TARGET_MS}ms ` +
+        `win32 cap+2=${cap + 2} x ${dearest.toFixed(0)}ms/file = ${product.toFixed(0)}ms must be > ${TARGET_MS}ms ` +
           `(if this fails, the shipped cap has slack and could safely be raised)`,
       );
     });
   });
 
-  test('non-win32 platforms are unchanged', () => {
-    assert.strictEqual(defaultMaxFilesPerChunk('linux'), 60);
-    assert.strictEqual(defaultMaxFilesPerChunk('darwin'), 60);
+  // #8081: the cap is a number of weight units, and one unit is the mean of the
+  // committed table. A new table with a higher mean makes each chunk longer. 37
+  // was chosen with 5% to spare for such a rise; the bound below uses the plain
+  // mean, so that one new price does not fail an unrelated change.
+  test('the linux and darwin chunk budget, priced by the committed table, fits the working budget', () => {
+    const { mean } = loadTestTimings(DEFAULT_TIMINGS_PATH);
+    for (const platform of ['linux', 'darwin']) {
+      const cap = defaultMaxFilesPerChunk(platform);
+      assert.strictEqual(cap, 37, platform);
+      assert.ok(cap * mean <= TARGET_MS, `${platform}: ${cap} x ${mean.toFixed(0)}ms is over ${TARGET_MS}ms`);
+    }
   });
 
   test('the cap is still overridable by RUN_TESTS_MAX_FILES_PER_CHUNK', () => {
@@ -4382,11 +4426,7 @@ test('boom', () => { throw new Error('intentional'); });
     // the per-file spawn cost no table measures (~0.95s/file, fitted from the
     // #5071 measurement run). Regenerating the table re-checks this.
     test('the win32 chunk budget, priced by the committed win32 table, fits the working budget', () => {
-      const base = loadTestTimings(DEFAULT_TIMINGS_PATH);
-      const win = loadTestTimings(platformTimingsPath('win32'));
-      const weigh = makeFileWeigher(base, 'win32', win);
-      const probe = Object.keys(win.timings).find((f) => win.timings[f] > 0);
-      const msPerWeight = win.timings[probe] / weigh(probe);
+      const msPerWeight = win32MsPerWeight();
       const budgetMs = defaultMaxFilesPerChunk5071('win32') * msPerWeight;
       assert.ok(
         budgetMs <= CHUNK_WORKING_BUDGET_MS_5071,

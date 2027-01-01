@@ -8,6 +8,6 @@
     "GSD_JSON_ERRORS": "1"
   },
   "stdout": "",
-  "stderr": "{\"ok\":false,\"reason\":\"sdk_missing_arg\",\"message\":\"prohibition-enforcement requires a JSON request: check prohibition-enforcement <request.json> | --json '{\\\"prohibition\\\":{...},\\\"check\\\":{...}}'\"}\n",
+  "stderr": "{\"ok\":false,\"reason\":\"sdk_missing_arg\",\"message\":\"prohibition-enforcement requires a JSON request: gsd_exec check prohibition-enforcement <request.json> | --json '{\\\"prohibition\\\":{...},\\\"check\\\":{...}}'\"}\n",
   "exitCode": 1
 }

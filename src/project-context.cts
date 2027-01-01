@@ -27,6 +27,8 @@ import configFileReadMod = require('./config-file-read.cjs');
 import worktreeSafetyMod = require('./worktree-safety.cjs');
 import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
+import { onlyBareRepositoryConfig } from './read-only-git-env.cjs';
+import { NO_PLANTED_REPOSITORY } from './git-info-exclude.cjs';
 const { readConfigFileBounded } = configFileReadMod;
 const { DEFAULT_GIT_TIMEOUT_MS, parseWorktreeEntries } = worktreeSafetyMod;
 
@@ -694,6 +696,51 @@ function okFacts(worktreeRoot: string, repoRoot: string, gitCommonDir: string): 
   return { worktreeRoot, repoRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
 }
 
+/** The git dir that a `.git` file names, as written, or null when the file cannot be read as a pointer. */
+function readGitPointer(dotGit: string): string | null {
+  const pointer = readSmallFile(dotGit, GIT_POINTER_MAX_BYTES);
+  return pointer === null ? null : (/^gitdir: (.+?)\r?\n?$/.exec(pointer)?.[1] ?? null);
+}
+
+/** `lstat`, with null for an entry that is not there. Every other failure throws. */
+function lstatIfThere(p: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+/**
+ * For a caller that got no answer from git: can git, when it answers, give `start` a main checkout that is another
+ * folder? Only a linked worktree has one, so the nearest repository at or above `start` must be read. A submodule
+ * and a `--separate-git-dir` checkout have a `.git` file too, but their git dir is their common dir (no
+ * `commondir`), and `readGitFacts` keeps their project folder. What cannot be read counts as yes.
+ */
+export function gitCanMoveProjectFolder(start: string): boolean {
+  try {
+    // git runs in the real folder, so the folders above are those of the real path.
+    for (let dir = fs.realpathSync.native(start); ; dir = path.dirname(dir)) {
+      const dotGit = path.join(dir, '.git');
+      const entry = lstatIfThere(dotGit);
+      if (entry?.isDirectory()) {
+        if (lstatIfThere(path.join(dotGit, 'commondir')) !== null) return true;
+        // git passes over a `.git` folder that it does not accept, and looks further up.
+        if (isGitDir(dotGit)) return false;
+      } else if (entry !== null) {
+        const named = entry.isFile() ? readGitPointer(dotGit) : null;
+        if (named === null) return true;
+        const gitDir = path.resolve(dir, named);
+        return !isGitDir(gitDir) || lstatIfThere(path.join(gitDir, 'commondir')) !== null;
+      }
+      if (path.dirname(dir) === dir) return false;
+    }
+  } catch {
+    return true;
+  }
+}
+
 /** `dir` (real) holds a `.git` entry: the facts, or null for a layout left to git. */
 function layoutAt(start: string, realStart: string, dir: string, dotGit: string, entry: fs.Stats): GitFacts | null {
   if (entry.isDirectory()) {
@@ -706,10 +753,9 @@ function layoutAt(start: string, realStart: string, dir: string, dotGit: string,
   }
   if (!entry.isFile()) return null; // a symlink, or something that is not a git entry
 
-  const pointer = readSmallFile(dotGit, GIT_POINTER_MAX_BYTES);
-  const named = pointer === null ? null : /^gitdir: (.+?)\r?\n?$/.exec(pointer);
+  const named = readGitPointer(dotGit);
   if (named === null) return null;
-  const gitDir = path.resolve(dir, named[1]);
+  const gitDir = path.resolve(dir, named);
   // git reports these paths with links resolved. Where that would differ from
   // the path as written, the spelling is git's to choose.
   if (!isRealPath(gitDir) || !isGitDir(gitDir)) return null;
@@ -718,7 +764,7 @@ function layoutAt(start: string, realStart: string, dir: string, dotGit: string,
   if (commonText === null) {
     // No commondir: a separate git dir (`git init --separate-git-dir`). A
     // submodule has the same shape plus `core.worktree`, which leaves it to git.
-    if (lstatOrNull(path.join(gitDir, 'commondir')) !== null || !path.isAbsolute(named[1])) return null;
+    if (lstatOrNull(path.join(gitDir, 'commondir')) !== null || !path.isAbsolute(named)) return null;
     if (!configKeepsLayout(gitDir) || !ownedByThisUser(dir, dotGit, gitDir)) return null;
     return okFacts(dir, dir, gitDir);
   }
@@ -760,6 +806,7 @@ function sameRealPath(a: string, b: string): boolean {
  */
 export function readGitLayout(start: string): GitFacts | null {
   for (const name of GIT_DISCOVERY_ENV) {
+    if (name === 'GIT_CONFIG_COUNT' && onlyBareRepositoryConfig(process.env)) continue;
     if (process.env[name] !== undefined && process.env[name] !== '') return null;
   }
   let realStart: string;
@@ -831,6 +878,74 @@ function probeOpts(dir: string, opts: GitProbeOptions | undefined): { cwd: strin
 /** `git rev-parse --show-toplevel` in `dir`: the top level of the work tree that owns `dir`. */
 export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
   return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
+}
+
+/** The answer of `probeOwnRepository`. */
+export type OwnRepositoryAnswer =
+  | { readonly kind: 'own'; readonly topLevel: string }
+  /** `dir` has no `.git` entry of its own (`readOwnGitEntry`); git was not started. */
+  | { readonly kind: 'no-entry' }
+  /** The `.git` entry cannot be read (`reason` is the error code); git was not started. */
+  | { readonly kind: 'unreadable'; readonly reason: string }
+  | { readonly kind: 'other-top-level'; readonly topLevel: string }
+  /** git could not read the repository (non-zero exit, time-out, spawn failure); `result` is the runner's own. */
+  | { readonly kind: 'no-answer'; readonly result: SpawnResultOutput };
+
+/** What a directory holds as its own `.git` entry (the three answers of `gate-evidence`). */
+export type OwnGitEntry =
+  | { readonly kind: 'found' }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unreadable'; readonly reason: string };
+
+/**
+ * `found` is a `.git` file (a submodule or linked worktree), or a `.git` folder (or a link to one)
+ * that holds a `HEAD` entry. git passes over a `.git` folder without one, so that is `none`, as is a
+ * missing path (ENOENT, ENOTDIR). Any other error is `unreadable`: git can pass over such an entry
+ * and answer from a parent, so no caller may ask it.
+ *
+ * `gate-evidence` cannot be imported here: it imports this module.
+ */
+export function readOwnGitEntry(dir: string): OwnGitEntry {
+  const dotGit = path.join(dir, '.git');
+  try {
+    if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
+    return { kind: 'found' };
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'none' };
+    return { kind: 'unreadable', reason: code ?? message };
+  }
+}
+
+/**
+ * #8113: the rule of a folder list: is a `.git` entry there? It is when `readOwnGitEntry` finds one,
+ * or cannot read one that is there. A folder that cannot be entered shows none.
+ * configuration.cts holds a copy of this rule.
+ */
+export function hasGitEntry(dir: string): boolean {
+  const entry = readOwnGitEntry(dir);
+  if (entry.kind !== 'unreadable') return entry.kind === 'found';
+  try {
+    fs.lstatSync(path.join(dir, '.git'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * #8113: is `dir` a repository of its own? A `planning.sub_repos` folder must be one before git
+ * runs there for it. It needs its own `.git` entry, git must answer from that entry
+ * (`safe.bareRepository=explicit`), and the top level that git reports must be `dir` itself.
+ */
+export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: Omit<GitProbeOptions, 'queries'>): OwnRepositoryAnswer {
+  const entry = readOwnGitEntry(dir);
+  if (entry.kind === 'none') return { kind: 'no-entry' };
+  if (entry.kind === 'unreadable') return entry;
+  const result = probeGitTopLevel(dir, runner, { ...opts, leading: [...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? [])] });
+  if (result.exitCode !== 0) return { kind: 'no-answer', result };
+  // `.native` (in `sameRealPath`) expands Windows 8.3 short names the way git's long-form path does.
+  return { kind: sameRealPath(result.stdout, dir) ? 'own' : 'other-top-level', topLevel: result.stdout };
 }
 
 /** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */

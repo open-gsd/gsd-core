@@ -107,7 +107,7 @@ test('#2517: every workflow that dispatches model= documents omitting it on inhe
 // a `node "$GSD_TOOLS" query …` spelling, and init-JSON fields such as `integration_checker_model` that are
 // never bound by `$(…)`; pass detection is file-level (a pass anywhere in the combined text), the same
 // granularity as the omit-rule guard, and does not read a workflow's `detail/` fragments.
-const RESOLVE_MODEL_BINDING_G_RE = /^[ \t]*(?:(?:if|export|local|declare)[ \t]+)?([A-Za-z0-9_]+)="?\$\(\s*(?:gsd_run|gsd-sdk)\s+query\s+resolve-model\b/gm;
+const RESOLVE_MODEL_BINDING_G_RE = /^[ \t]*(?:(?:if(?:[ \t]+!)?|export|local|declare)[ \t]+)?([A-Za-z0-9_]+)="?\$\(\s*(?:gsd_run|gsd-sdk)\s+query\s+resolve-model\b/gm;
 // `(?<![-\w])` keeps a CLI flag such as `--model=opus` and `submodel=x` from reading as a spawn argument.
 const UNQUOTED_MODEL_ARG_RE = /(?<![-\w])model=[A-Za-z_][A-Za-z0-9_]*\b/;
 const PROSE_MODEL_SPAWN_RE = /\b(?:with|using) model `[A-Za-z0-9_]+`/i;
@@ -163,6 +163,7 @@ test('#5996: the widened derivation recognises each spawn form, and only spawn f
   assert.equal(spawnsWithAResolvedModel('# doc\nexport M=$(gsd_run query resolve-model gsd-x --pick model)\n'), true, 'export binding');
   assert.equal(spawnsWithAResolvedModel('# doc\nM="$(gsd_run query resolve-model gsd-x --pick model)"\n'), true, 'quoted binding');
   assert.equal(spawnsWithAResolvedModel('# doc\nM=$(gsd-sdk query resolve-model gsd-x --pick model)\n'), true, 'gsd-sdk binding');
+  assert.equal(spawnsWithAResolvedModel('# doc\nif ! M=$(gsd_run query resolve-model gsd-x --pick model); then M=""; fi\n'), true, 'checked binding');
   assert.equal(spawnsWithAResolvedModel('# doc\nSpawn the agent using model `M`.\n'), true, '"using model" prose');
   assert.equal(spawnsWithAResolvedModel('# doc\nRun the tool with --model=opus for this step.\n'), false, 'a CLI flag is not a spawn argument');
   assert.equal(spawnsWithAResolvedModel('# doc\nset submodel=value in the config\n'), false, 'a suffix match is not a spawn argument');
@@ -207,7 +208,11 @@ test('#5996: spawn-form detection is CRLF-safe', () => {
  * routing input, not a model.
  */
 function boundResolvedModelNames(content) {
-  return [...new Set([...content.matchAll(RESOLVE_MODEL_BINDING_G_RE)].map((m) => m[1]))].filter((name) => /_(?:MODEL|model)$/.test(name));
+  // #7878: a workflow that asks `init.<name> --run` takes the resolved model from a parsed field of the answer, so
+  // each `*_model` of its "Parse JSON for" line is a binding too.
+  const parsed = /query\s+init\.[a-z0-9-]+\s+--run\b/.test(content) ? [...declaredParseNames(content)] : [];
+  return [...new Set([...[...content.matchAll(RESOLVE_MODEL_BINDING_G_RE)].map((m) => m[1]), ...parsed])]
+    .filter((name) => /_(?:MODEL|model)$/.test(name));
 }
 
 function passesResolvedModel(content, name) {
@@ -262,6 +267,9 @@ test('#5997: binding and pass detection over every spelling (limit-1, limit, lim
   assert.deepEqual(unpassedResolvedModels(`# doc\n${bind('EXECUTOR_MODEL')}Agent(model="{executor_model}")\n`), []);
   // a name that merely prefixes another is not passed by it
   assert.deepEqual(unpassedResolvedModels(`# doc\n${bind('A_MODEL')}Agent(model="{BIG_A_MODEL}")\n`), ['A_MODEL']);
+  // #7878: a model that a run's init answer carries is bound by the parse line; a field that is no model is not judged
+  const init = 'gsd_run query init.x --run {run}\nParse JSON for: `a_model`, `b_model` and `agent_skills_a`.\n';
+  assert.deepEqual(unpassedResolvedModels(`# doc\n${init}Agent(model="{a_model}")\n`), ['b_model']);
 });
 
 test('#5997: pass detection is CRLF-safe and holds for any bound name (property)', () => {
@@ -362,9 +370,9 @@ function extractModelPlaceholders(content) {
   return [...content.matchAll(/model="\{([A-Za-z0-9_]+)\}"/g)].map((m) => m[1]);
 }
 
-/** `NAME=$(...)` shell assignments. `^`/`$` under /m are CRLF-safe; \s absorbs the \r. */
+/** `NAME=$(...)` shell assignments, also as `if ! NAME=$(...)`. `^`/`$` under /m are CRLF-safe; \s absorbs the \r. */
 function shellAssignedNames(content) {
-  return new Set([...content.matchAll(/^[ \t]*([A-Za-z0-9_]+)=\$\(/gm)].map((m) => m[1]));
+  return new Set([...content.matchAll(/^[ \t]*(?:if[ \t]+(?:![ \t]+)?)?([A-Za-z0-9_]+)=\$\(/gm)].map((m) => m[1]));
 }
 
 /** Init surfaces the file queries: both `init.<name>` and the `<name>-init` spelling. */

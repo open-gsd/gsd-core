@@ -18,18 +18,47 @@ server exists and its trust model, see
 
 ## 1. Add the server to your host's MCP config
 
-The entry shape is the same everywhere; only the config file and key differ by
+The entry shape is the same everywhere. Only the config file and key differ by
 host.
+
+If GSD is installed for your user, start the installed server file with `node`.
+`<CONFIG_DIR>` is the configuration folder of the host that holds `gsd-core/`.
+Use absolute paths:
+
+```jsonc
+{
+  "gsd": {
+    "command": "node",
+    "args": ["<CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs"],
+    "cwd": "/abs/path/to/your/project"
+  }
+}
+```
+
+A global install for OpenCode, Antigravity or Augment Code writes this form of
+the entry, with the absolute path of `node`.
+
+Each install refreshes a `gsd` entry that has a form that GSD writes. It does so
+also if you wrote that entry. Thus give an entry of your own another name than
+`gsd`, for example `gsd-mine`. Do this for the package form and for a source
+checkout. An install does not change a `gsd` entry of a different form.
+
+If the host has no GSD install, use the package with `npx`:
 
 ```jsonc
 {
   "gsd": {
     "command": "npx",
-    "args": ["-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+    "args": ["-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"],
     "cwd": "/abs/path/to/your/project"
   }
 }
 ```
+
+`npx` reads the `.npmrc` of the folder that it starts in, and it runs programs
+from the `node_modules/.bin` of that folder. Thus use this form only when `cwd` is
+your own project. Do not use it in a project of another person. A `--local`
+install writes the `npx` form, so the same rule applies.
 
 - **Claude Code / Codex / Cursor / Cline / Hermes** — under the host's
   `mcpServers` object (project or user config).
@@ -55,6 +84,60 @@ host.
 Set `cwd` to the project whose `.planning/` you want GSD to manage — the server
 resolves state paths against it.
 
+### A planning store outside the project
+
+`.planning` can be a link to a folder outside the project, for example a
+planning repository of its own. The three tools use that folder only when the
+server configuration names it in `GSD_MCP_PLANNING_STORE`:
+
+```json
+{
+  "gsd": {
+    "command": "node",
+    "args": ["<CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs"],
+    "cwd": "/abs/path/to/your/project",
+    "env": { "GSD_MCP_PLANNING_STORE": "/abs/path/to/your/planning-store" }
+  }
+}
+```
+
+The `npx` form takes the same `env` key. An install that refreshes the entry
+keeps this key.
+
+The value must be the full path of the folder that `.planning` links to. A
+relative path, a parent folder and a folder in the store do not count. Put the
+setting in the server configuration, and then start the server again. OpenCode
+and Kilo name the key `environment`, not `env`, as
+[OpenCode / Kilo entry shape](#opencode--kilo-entry-shape) shows. If your host
+uses a different key for environment variables, use that key.
+
+The two state tools check `<cwd>/.planning`. `gsd_invoke_command` checks the
+project folder that the command line finds. That folder can be above `cwd`, or
+it can be the main checkout of a linked worktree.
+
+A `gsd_invoke_command` call can name the project folder with `--project-dir` in
+`args`. Then the tool checks the `.planning` folder of that project, and the
+command uses that folder. Give the flag one time, before a bare `--`. A
+relative path starts at `cwd`.
+
+`gsd_invoke_command` runs each command as `gsd_run` does. Thus it does not run
+the commands that need `gsd_exec`, such as `run-with-timeout`. For a write to
+the store, the rules of `gsd_run` also apply, and the setting does not change
+them:
+
+- The store must hold `PROJECT.md`, `STATE.md` or `ROADMAP.md`. To start an empty
+  store, write the first file with `gsd_write_state`.
+- Git must not track the `.planning` link in the project.
+- Git must answer when the project is in a git repository.
+
+[Where `gsd_run` writes](../explanation/security-model.md#where-gsd_run-writes)
+gives the full rules. They do not apply to `gsd_write_state`.
+
+Without the setting, each of the three tools returns a tool error that names
+the variable. The `gsd-tools` command line does not read the variable. A
+`.planning` folder in the project, or a link to a folder in the project, needs
+no setting.
+
 ### OpenCode / Kilo entry shape
 
 OpenCode (and Kilo, which shares OpenCode's config schema) use a
@@ -66,11 +149,21 @@ OpenCode (and Kilo, which shares OpenCode's config schema) use a
   "mcp": {
     "gsd": {
       "type": "local",
-      "command": ["npx", "-y", "@opengsd/gsd-core", "gsd-mcp-server"],
+      "command": ["node", "<CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs"],
       "timeout": 10000
     }
   }
 }
+```
+
+Without a GSD install, the `command` list is
+`["npx", "-y", "-p", "@opengsd/gsd-core", "gsd-mcp-server"]`, with the rule above.
+
+For [a planning store outside the project](#a-planning-store-outside-the-project),
+add this key to the `gsd` entry:
+
+```jsonc
+"environment": { "GSD_MCP_PLANNING_STORE": "/abs/path/to/your/planning-store" }
 ```
 
 ## 2. Restart the host
@@ -103,11 +196,90 @@ When supplied, `subcommand` must be a string; explicit JSON `null` is rejected
 (omit the field to invoke a family-only command). Commands that require one keep
 their existing CLI validation.
 
+### The commands that `gsd_invoke_command` starts
+
+The tool starts only the commands that the GSD command registry declares for
+MCP. It refuses each other command with a tool error that names the command.
+The table gives examples.
+
+| The tool starts | The tool refuses |
+|-----------------|------------------|
+| Commands that read and change the planning files: `state`, `roadmap`, `phase`, `milestone`, `requirements`, `todo`, `frontmatter`, `config-get`, `config-set` | `capability`, `graphify`, `learnings`, `worktree`, `review-lane`, `research-store`, `claude-orchestration`, `lane-evidence`, `dispatch-*`, `git base-branch`, `commit-docs-guard`, `effort sync`, `run`, `skills-sync`, the `review` commands of a run (`review.scope`, `review.start`, `review.accept`, `review.structural-findings`, `review.fix-*`) |
+| Commands that examine a project: `init` (not `init update` and the workspace commands), `verify`, `validate`, `progress`, `check` (not `check predicate` and `check prohibition-enforcement`) | Workspace commands, `run-with-timeout`, `websearch`, commands that write profile or instruction files, and commands that change the GSD installation or its defaults |
+| `commit`, `template`, `workstream` | `commit-to-subrepo`, `pr-subrepo` |
+
+To run a refused command, run it with `gsd-tools` in a terminal.
+
+A call must not give `--cwd`. A call must not give `--run`, which names the run
+of a workflow. The `--project-dir` flag must name the project
+folder or a folder in it. A file or folder argument must also be in the project,
+or in the planning store that the server configuration names. Do not use `..` or
+`~` in a path. Text arguments, such as a commit message or a description, are not
+paths. The `--default` value of `config-get` is only printed, so it is not a
+path.
+
+For `config-set` and for the choices of `config-new-project`, the setting
+decides. A value of one of these settings names a file or folder, so it must be
+in the project:
+
+- `agent_skills.<name>` and `agent_skills_security.trusted_global_roots`
+- `claude_md_path` and `graphify.graph_path`
+- `external_job.artifact_dir` and `hooks.secret_read_exempt`
+- `planning.sub_repos`, `project_code` and
+  `workflow.code_review_depth_overrides`
+
+The value of a setting that GSD does not ship must also be in the project. The
+value of each other setting is text. To set a path outside the project, run
+`gsd-tools config-set` in a terminal.
+
+A value of a text setting of the `git.` section must not start with `-`, also
+after blanks, and must not hold a control character. This applies to each entry
+of `git.protected_branches`.
+
+A linked worktree with its own `.planning` folder is a project of its own. A call
+from that worktree cannot name the main checkout with `--project-dir`.
+
+Some settings hold a command. The MCP tools do not add, change or remove these
+settings:
+
+- `workflow.test_command`, `workflow.build_command`,
+  `workflow.cross_ai_command`, `workflow.code_review_command` and
+  `workflow.plan_bounce_script`. GSD workflows run these values.
+- `autopause.guard_command`, `autopause.clear_command`,
+  `autopause.claim_command` and `autopause.context_command`. The autopause hooks
+  run these values. The hooks read them only from the user defaults and the
+  environment, not from a project `config.json`.
+
+A setting whose name ends in `_command`, `_script` or `_cmd` is handled in the
+same way. There are two exceptions. `statusline.show_last_command` is a display
+option. In a name family such as `agent_skills.<name>`, you choose the name and
+GSD does not run the value.
+
+Set a command setting with `gsd-tools config-set` in a terminal. Change each
+other setting with `config-set` or `config-new-project`.
+
+There is one exception. `workstream complete` moves the config of a workstream
+to the archive, with each command setting that it holds. A new workstream with
+the same name then uses the value of the root `config.json`.
+
+- `gsd_write_state` does not write a `config.json`, in the project or in a
+  workstream. It also does not write a link that can lead to one, or a file that
+  has a second hard link. It also does not write a file below a folder with the
+  name `config.json`.
+- A command that changes settings does not write a `config.json` larger than
+  1 MiB (1,048,576 bytes), because GSD does not read a larger one.
+- `config-new-project` does not take choices with more than 8 objects inside each
+  other.
+- `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget`,
+  `uat complete-session` and `review-scope append` do not write a `config.json`.
+- `from-gsd2 --force` does not replace a `config.json` that holds a command
+  setting, or one that GSD cannot read.
+
 ## 4. Browse the catalog (resources and prompts)
 
 The server also exposes GSD's own content tree as MCP resources and the
-`commands/gsd/*.md` command set as MCP prompts. This is additive: the
-file-copy install (the default for every runtime) is unchanged, and the
+`commands/gsd/*.md` command set as MCP prompts. This is additive. The
+file-copy install (the default for every runtime) is unchanged. The
 catalog only adds a way for an MCP-capable host to read the same content
 directly over the protocol.
 
@@ -152,27 +324,61 @@ An unknown prompt name returns a JSON-RPC error. `prompts/get` accepts an
 `arguments` object but ignores it — no shipped command template takes
 injected arguments today.
 
-### Composed vs. verbatim content
+### Composed and verbatim content
 
-Workflow resources (`gsd://workflows/…`) are served **composed** — with
-`<!-- gsd:section -->` markers stripped — exactly as the installed file tree
-gets them, while reference and command content is served **verbatim**, because
-some reference and command docs use that marker syntax as a documented example
-rather than a real marker.
+The server gives workflow resources (`gsd://workflows/…`) in **composed** form.
+That is, without the `<!-- gsd:section -->` markers, exactly as the installed
+files have them. It gives reference and command content **verbatim**, because
+some of those documents use the marker syntax as an example.
+
+### The catalog of the installed server
+
+The server reads the commands from `commands/gsd` next to `gsd-core/`. When
+that folder is absent, it reads the copies of the install in
+`gsd-core/commands/gsd`. Thus the installed server lists the same command names
+as the package server, as `gsd://commands/*` resources and as prompts.
 
 ## If something does not work
 
-- **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
+- **`gsd_invoke_command` says that the project folder of the MCP server is not
+  known** — git did not answer or it gave an error. This occurs only when the
+  server is in a linked worktree, or when a `.git` entry there is not clear. A
+  submodule and a `--separate-git-dir` checkout are not affected. Make sure that
+  git is installed and that the server can find it on `PATH`. Also run
+  `git status` in that folder, which must succeed. Then try again.
+- **`gsd_invoke_command` says that a call must not give `--cwd`** — remove the
+  flag from the call. To name a project folder, use `--project-dir`.
+- **`gsd_invoke_command` says "--run is not available from MCP."** — remove the
+  flag from the call. To use the values of a run, run the command with
+  `gsd-tools` in a terminal.
+- **`gsd_invoke_command` gives a message about `--project-dir`** — give the flag
+  in `args`, not as `family` or `subcommand`. Give it one time, with a value,
+  and before a bare `--`.
+- **`gsd_invoke_command` says that a command is not available from MCP, or
+  that a value is outside the project** — the tool does not start that call. Run
+  the command with `gsd-tools` in a terminal, or give a path in the project. See
+  [The commands that `gsd_invoke_command` starts](#the-commands-that-gsd_invoke_command-starts).
+- **`command not found: gsd-mcp-server`** — use one of the two forms above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
-- **`gsd_read_state` / `gsd_write_state` fail with a "state path validation
-  failed" error** — the tools only reach files under `<cwd>/.planning`, where
+- **`gsd_read_state` / `gsd_write_state` fail with a "state path must be inside
+  .planning/" error** — the tools only reach files under `<cwd>/.planning`, where
   `cwd` is the server's working directory. Pass an absolute path under it, or a
   path relative to `cwd` such as `.planning/STATE.md`. Absolute paths elsewhere,
   `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
   the file inside `.planning/` does not exist yet.
-- **The host lists no GSD tools** — confirm the server starts in isolation:
-  `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
-  stdin; it writes a `protocolVersion` response and exits on EOF.
+- **A tool says that `.planning` is a link to a folder outside the
+  project** — set `GSD_MCP_PLANNING_STORE` as
+  [A planning store outside the project](#a-planning-store-outside-the-project)
+  shows. If the variable is set, examine its value. It must be the full path of
+  the folder that `.planning` links to, and that folder must be there. Then start
+  the server again.
+- **A tool says that "The .planning entry of this project does not resolve to a
+  folder"** — `.planning` is a link that the server cannot follow. Make sure
+  that the folder is there and that the server can read it.
+- **The host lists no GSD tools** — confirm that the server starts alone. Run
+  `node <CONFIG_DIR>/gsd-core/bin/gsd-mcp-server.cjs`. Then send an `initialize`
+  request on stdin. The server writes a `protocolVersion` response and exits on
+  EOF.
 - **You manage multiple projects** — register one `gsd` entry per project with a
   distinct name and `cwd`; the server is stateless across projects.
 
@@ -180,7 +386,7 @@ rather than a real marker.
 
 | Tool | Arguments | Returns |
 |------|-----------|---------|
-| `gsd_invoke_command` | `{family: string, subcommand?: string, args?: unknown[]}` | the command's stdout as text |
+| `gsd_invoke_command` | `{family: string, subcommand?: string, args?: string[]}` — a [declared command](#the-commands-that-gsd_invoke_command-starts) | the command's stdout as text |
 | `gsd_read_state` | `{path: string}` — under `<cwd>/.planning`, absolute or cwd-relative | the file contents as text |
 | `gsd_write_state` | `{path: string, content: string}` — under `<cwd>/.planning`, absolute or cwd-relative | `{ok: true, path}` as JSON text |
 

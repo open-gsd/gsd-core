@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON, serializeForOutput } = io;
+const { output, error, ERROR_REASON, serializeForOutput, refuseShellUnsafeText, refuseBranchNameText } = io;
 type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
@@ -50,7 +50,9 @@ import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime, resolveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
-import { migrateOnDisk, normalizeLegacyKeys, granularityForDepth } from './configuration.cjs';
+import {
+  COMMAND_CONFIG_KEYS, commandSettingsIn, isCommandConfigKey, migrateOnDisk, normalizeLegacyKeys, granularityForDepth,
+} from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
@@ -59,7 +61,10 @@ import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-time
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputModule = require('./unusable-input.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7976: phase-id.cjs is an export= CommonJS module
+import phaseId = require('./phase-id.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputModule;
+const { projectCodeRefusal } = phaseId;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -181,9 +186,7 @@ function encodeConfigValue(kp: string, value: unknown, sourceText?: string): { j
  * The command settings a workflow reads with `config-get <key> --raw` into a shell variable and
  * runs. That read prints the command as stored: a masked flag or URL password would not work.
  */
-const RUN_BY_WORKFLOWS: ReadonlySet<string> = new Set([
-  'workflow.cross_ai_command', 'workflow.code_review_command', 'workflow.test_command', 'workflow.build_command',
-]);
+const RUN_BY_WORKFLOWS: ReadonlySet<string> = new Set(COMMAND_CONFIG_KEYS.filter((key) => key.startsWith('workflow.')));
 
 function emitConfigValue(kp: string, value: unknown, raw: boolean, sourceText?: string): void {
   if (raw && RUN_BY_WORKFLOWS.has(kp) && typeof value === 'string') {
@@ -398,9 +401,15 @@ function runtimeIsolation(runtime: string): string {
  * and the settings workflow). loadConfig() handles both flat and nested formats, so this
  * is backward-compatible with existing projects that have flat keys.
  *
- * `projectRoot` is where a config that already sets `runtime` is read from.
+ * The project of `ctx` is where a config that already sets `runtime` is read from. `explicit` holds the choices as
+ * the user gave them, a null included.
  */
-function planNewProjectConfig(userChoices: Record<string, unknown>, projectRoot: string): NewProjectConfigPlan {
+function planNewProjectConfig(
+  userChoices: Record<string, unknown>,
+  ctx: ProjectContext,
+  explicit: Record<string, unknown> = userChoices,
+): NewProjectConfigPlan {
+  const projectRoot = ctx.projectRoot;
   const choices = userChoices || {};
   let defaultsRewrite: NewProjectConfigPlan['defaultsRewrite'] = null;
   // #4976: the GSD-owned store resolves exactly as the config loader resolves
@@ -618,7 +627,62 @@ function planNewProjectConfig(userChoices: Record<string, unknown>, projectRoot:
       if (readDeep(copyable, spelling) === undefined) deleteDeep(config, spelling);
     }
   }
+  leaveOutHiddenCommands(config, ctx, explicit);
+  writeChosenCommandNulls(config, explicit);
   return { config, defaultsRewrite, keysLeft };
+}
+
+/**
+ * #7948: a chosen null turns a command setting off. The checked choices leave a null out, so a default or the root
+ * config of a workstream would set the command again. Each one is written back as null.
+ */
+function writeChosenCommandNulls(config: Record<string, unknown>, explicit: Record<string, unknown>): void {
+  for (const [name, value] of heldCommandSettings(explicit)) {
+    if (value !== null) continue;
+    const sections = name.split('.');
+    const field = sections.pop()!;
+    let current = config;
+    for (const section of sections) {
+      const next = current[section];
+      // A section is copied, so no source layer is changed.
+      const copy = isPlainObject(next) ? { ...next } : {};
+      current[section] = copy;
+      current = copy;
+    }
+    current[field] = null;
+  }
+}
+
+/** The command settings that `config` holds, by name; a literal dotted key names no setting here. */
+function heldCommandSettings(config: Record<string, unknown>): Array<[string, unknown]> {
+  // With no depth limit, the search gives no `null`.
+  const found = commandSettingsIn(config, { maxDepth: Infinity, dottedKeys: false }) ?? [];
+  // A value at a section of a command setting is not a command setting.
+  return found.filter(([name]) => isCommandConfigKey(name));
+}
+
+/**
+ * #7948: a value in the config of a workstream, also a null, hides the value of the root config. The file of a new
+ * workstream holds no command setting as null, so a value that the root config gets later stays visible. It also
+ * leaves out a command of the user defaults that the root config holds, also as null: that setting is off in the
+ * root. A setting that the user chose is written as chosen.
+ */
+function leaveOutHiddenCommands(config: Record<string, unknown>, ctx: ProjectContext, explicit: Record<string, unknown>): void {
+  if (!planningWorkspace.resolveEnvWorkstream()) return;
+  // A root config that is absent or cannot be used sets nothing.
+  const root = configLoader._readConfigFile(planningWorkspace.rootConfigPath(ctx));
+  for (const [name, value] of heldCommandSettings(config)) {
+    if (readDeep(explicit, name) !== undefined) continue;
+    const inherited = root.kind === 'ok' ? readDeep(root.data, name) : undefined;
+    if (value === null || inherited !== undefined) deleteDeep(config, name);
+  }
+}
+
+/** The text of a project or workstream config.json that holds `config`. An MCP call refuses a text too large. */
+function configText(config: unknown): string {
+  const { text, refusal } = configFileRead.configJsonText(config, '\n');
+  if (refusal !== null) error(refusal);
+  return text;
 }
 
 /** How long the best-effort depth rewrite waits for the installer lock: not at all. */
@@ -882,7 +946,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     return;
   }
 
-  const plan = planNewProjectConfig(checkedChoices, ctx.projectRoot);
+  const plan = planNewProjectConfig(checkedChoices, ctx, userChoices);
   const config = plan.config;
 
   if (dryRun) {
@@ -902,8 +966,9 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   // #7517: checked again under the file's lock, so a config another command made meanwhile is not replaced.
   const written = withConfigFileLock(configPath, () => {
     if (configExists(configPath)) return false;
+    const text = configText(config);
     try {
-      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+      platformWriteSync(configPath, text);
     } catch (err) {
       error('Failed to write config.json: ' + (err as Error).message);
     }
@@ -1322,11 +1387,12 @@ function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: str
       return { created: false, reason: 'already_exists' };
     }
 
-    const plan = planNewProjectConfig({}, ctx.projectRoot);
+    const plan = planNewProjectConfig({}, ctx);
+    const text = configText(plan.config);
     persistDefaultsRewrite(plan);
 
     try {
-      platformWriteSync(configPath, JSON.stringify(plan.config, null, 2));
+      platformWriteSync(configPath, text);
       return { created: true, path: '.planning/config.json', ...keysLeftNote(plan.keysLeft) };
     } catch (err) {
       error('Failed to create config.json: ' + (err as Error).message);
@@ -1507,10 +1573,11 @@ function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValu
     const config = loadConfigJson(ctx);
 
     const { previousValue, existed } = _unsetNestedValue(config, keyPath);
+    const text = configText(config);
 
     // Write back
     try {
-      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+      platformWriteSync(configPath, text);
       return { updated: existed, unset: true, key: keyPath, value: null, previousValue };
     } catch (err) {
       error('Failed to write config.json: ' + (err as Error).message);
@@ -1565,10 +1632,11 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
     }
 
     const previousValue = _setNestedValue(config, keyPath, parsedValue);
+    const text = configText(config);
 
     // Write back
     try {
-      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+      platformWriteSync(configPath, text);
       return { updated: true, key: keyPath, value: parsedValue, previousValue };
     } catch (err) {
       error('Failed to write config.json: ' + (err as Error).message);
@@ -1636,8 +1704,9 @@ function setConfigValues(
     }
 
     // Write back once for all entries
+    const text = configText(config);
     try {
-      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+      platformWriteSync(configPath, text);
       return { updated: true, results };
     } catch (err) {
       error('Failed to write config.json: ' + (err as Error).message);
@@ -1801,6 +1870,23 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   // to string.
   if (kp === 'project_code' && typeof parsedValue !== 'string') {
     error(`Invalid project_code '${val}'. Must be a string identifier, e.g. "PROJ".`);
+  }
+
+  // #7976: these values go into shell text in workflows.
+  const SHELL_TEXT_KEYS = ['git.base_branch', 'git.phase_branch_template', 'git.milestone_branch_template', 'git.quick_branch_template', 'project_code'];
+  if (SHELL_TEXT_KEYS.includes(kp) && typeof parsedValue === 'string') {
+    const remedy = 'Use a value without these characters.';
+    if (kp === 'project_code') {
+      const refusal = projectCodeRefusal(parsedValue, remedy);
+      if (refusal !== null) error(refusal, ERROR_REASON.USAGE);
+    } else {
+      refuseShellUnsafeText(`The setting ${kp}`, parsedValue, remedy);
+    }
+    if (kp === 'git.base_branch') {
+      if (parsedValue.trim().startsWith('-')) error(`The setting git.base_branch must not start with "-". Use the name of a branch.`, ERROR_REASON.USAGE);
+      // The reader trims the setting, so spaces at the start and the end are permitted.
+      refuseBranchNameText(`The setting ${kp}`, parsedValue.trim(), 'Use the name of a branch.');
+    }
   }
 
   // #7525: the refusals below quote the value, which must not show a key held in it.

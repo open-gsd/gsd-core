@@ -183,24 +183,6 @@ test('#4002: zcode command bodies rewrite <execution_context> @-refs to the zcod
   }
 });
 
-test('#4002 negative space: the project-local shim fallback survives the zcode rewrite', () => {
-  const { configDir, root } = copyRuntimeFixture({ runtime: 'zcode', scope: 'global' });
-  try {
-    // `${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/` is the legitimate
-    // project-local fallback (the reporter's OpenCode control keeps exactly
-    // this literal) — the rewrite must not touch it. Only 3 source commands
-    // carry the full shim chain; discuss-phase is one.
-    const discuss = fs.readFileSync(path.join(configDir, 'commands', 'gsd-discuss-phase.md'), 'utf8');
-    assert.match(discuss, /\$\{_GSD_RUNTIME_ROOT\}\/\.claude\/gsd-core\/bin\//,
-      'the project-local shim fallback literal must survive');
-    // ... while the bare $HOME/.claude fallback slot in the same chain is
-    // rewritten to the runtime home, exactly as every sibling runtime does.
-    assert.doesNotMatch(discuss, /\$HOME\/\.claude\/gsd-core\/bin\//,
-      'the $HOME fallback slot must resolve to the zcode home like every sibling runtime');
-  } finally {
-    cleanup(root);
-  }
-});
 
 // AC-style proof: the 2 still-`undocumented` dispatch sub-axes (nested/
 // maxDepth) must degrade to the most-restrictive KNOWN value, never their

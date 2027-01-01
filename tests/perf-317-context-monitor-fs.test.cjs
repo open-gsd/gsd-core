@@ -36,7 +36,8 @@ const {
 const { PRELOAD: SPAWN_RECORDER, readSpawns } = require('./helpers/context-monitor-spawn-record-preload.cjs');
 
 const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
-const tmpDir = os.tmpdir();
+// #7975: the cases here read the context files at os.tmpdir(), so it is private for the whole file.
+const tmpDir = require('./helpers/private-tmpdir.cjs').usePrivateTmpdir();
 
 // Completion decides, not a wall clock (#7148): every spawn here goes through the process seam
 // with the 60000 ms default as the only bound, and requireExited throws for a child that did not
@@ -690,7 +691,7 @@ const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js
 
 /**
  * Run the statusline hook with a synthetic payload and return the full
- * bridge JSON object written to /tmp/claude-ctx-{sessionId}.json.
+ * bridge JSON object written to claude-ctx-{sessionId}.json in the context folder.
  */
 function runStatuslineHook(remainingPct, totalTokens = 1_000_000, acwEnv = null) {
   const sessionId = `test-2451-${Date.now()}-${Math.random().toString(36).slice(2)}`;

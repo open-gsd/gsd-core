@@ -52,7 +52,9 @@ import maxCommentBlockLines from './eslint-rules/max-comment-block-lines.cjs';
 import noAdhocEnvIsolation from './eslint-rules/no-adhoc-env-isolation.cjs';
 import noRawRootResolution from './eslint-rules/no-raw-root-resolution.cjs';
 import noLiteralCommandForm from './eslint-rules/no-literal-command-form.cjs';
+import noRawFsWrite from './eslint-rules/no-raw-fs-write.cjs';
 
+const rawFsWriteAllowlist = require('./eslint-rules/no-raw-fs-write.allowlist.json');
 const unconfinedPathJoinAllowlist = require('./eslint-rules/no-unconfined-path-join.allowlist.json');
 const adhocConfigMergeAllowlist = require('./eslint-rules/no-adhoc-config-merge.allowlist.json');
 const commentRatchetBaseline = require('./eslint-rules/comment-ratchet.baseline.json');
@@ -114,6 +116,7 @@ const localPlugin = {
     'no-adhoc-env-isolation': noAdhocEnvIsolation,
     'no-raw-root-resolution': noRawRootResolution,
     'no-literal-command-form': noLiteralCommandForm,
+    'no-raw-fs-write': noRawFsWrite,
   },
 };
 
@@ -143,6 +146,8 @@ export default tseslint.config(
       // script-generated bin/lib files are (#551).
       '!gsd-core/bin/lib/command-names.generated.cjs',
       // ADR-457: tsc-generated runtime artifact — lint the src/*.cts source, not the emitted .cjs.
+      // #7875: tsc-generated — lint src/launcher-text.cts, not this.
+      'gsd-core/bin/lib/launcher-text.cjs',
       'gsd-core/bin/lib/config-value-resolver.cjs',
       'gsd-core/bin/lib/config-schema-defaults.cjs',
       'gsd-core/bin/lib/settings-jsonc.cjs',
@@ -248,7 +253,6 @@ export default tseslint.config(
       // #4145: tsc-generated runtime artifact — lint the src/pristine-baseline.cts source.
       'gsd-core/bin/lib/pristine-baseline.cjs',
       'gsd-core/bin/lib/ui-consideration-probe.cjs',
-      'gsd-core/bin/lib/code-review-flags.cjs',
       'gsd-core/bin/lib/code-review-depth.cjs',
       'gsd-core/bin/lib/code-unit-cap.cjs',
       'gsd-core/bin/lib/context-utilization.cjs',
@@ -267,6 +271,8 @@ export default tseslint.config(
       // #6087: tsc-generated runtime artifact — lint the src/cli-surface.cts source.
       'gsd-core/bin/lib/cli-surface.cjs',
       'gsd-core/bin/lib/clock.cjs',
+      // #7975: tsc-generated runtime artifact — lint src/private-temp.cts, not this.
+      'gsd-core/bin/lib/private-temp.cjs',
       'gsd-core/bin/lib/ui-safety-gate.cjs',
       // #3312: tsc-generated runtime artifact — lint the src/ui-frontend-evidence.cts source.
       'gsd-core/bin/lib/ui-frontend-evidence.cjs',
@@ -429,12 +435,19 @@ export default tseslint.config(
       // sources, not these emitted .cjs files.
       'gsd-core/bin/lib/quick-batch-dispatch.cjs',
       'gsd-core/bin/lib/quick-batch-command-router.cjs',
+      // #7877: tsc-generated runtime artifacts; lint the src/*.cts sources.
+      'gsd-core/bin/lib/run-context.cjs',
+      'gsd-core/bin/lib/run-command-router.cjs',
+      'gsd-core/bin/lib/gate-phase-not-started.cjs',
       // #6530: tsc-generated runtime artifact — lint the src/quick-resume.cts source, not this.
       'gsd-core/bin/lib/quick-resume.cjs',
       // #4863: tsc-generated runtime artifact — lint the src/review-scope.cts source, not this.
       'gsd-core/bin/lib/review-scope.cjs',
       // #6699: tsc-generated runtime artifact — lint the src/review-history.cts source, not this.
       'gsd-core/bin/lib/review-history.cjs',
+      // #7878: tsc-generated runtime artifacts — lint src/review-run.cts and src/skills-sync.cts, not these.
+      'gsd-core/bin/lib/review-run.cjs',
+      'gsd-core/bin/lib/skills-sync.cjs',
       'gsd-core/bin/lib/roadmap-parser.cjs',
       'gsd-core/bin/lib/roadmap-progress.cjs',
       'gsd-core/bin/lib/drift.cjs',
@@ -527,10 +540,14 @@ export default tseslint.config(
       'gsd-core/bin/lib/read-only-git-env.cjs',
       // #7318: tsc-generated runtime artifact — lint the src/watched-git.cts source.
       'gsd-core/bin/lib/watched-git.cjs',
+      // #7875: tsc-generated runtime artifact — lint the src/write-target.cts source.
+      'gsd-core/bin/lib/write-target.cjs',
       'gsd-core/bin/lib/external-descriptor-trust.cjs',
       'gsd-core/bin/lib/mcp-server.cjs',
       // #3072: tsc-generated runtime artifact — lint the src/mcp-catalog.cts source.
       'gsd-core/bin/lib/mcp-catalog.cjs',
+      // #7948: tsc-generated runtime artifact — lint the src/mcp-command-policy.cts source.
+      'gsd-core/bin/lib/mcp-command-policy.cjs',
       // ADR-1671 (#2928): tsc-generated runtime artifact — lint the src/context-predicates.cts source.
       'gsd-core/bin/lib/context-predicates.cjs',
       // #2929: tsc-generated runtime artifact — lint the src/context-composer.cts source.
@@ -1282,5 +1299,13 @@ export default tseslint.config(
       'local/directive-names-issue': ['error', { baseline: commentRatchetBaseline }],
       'local/max-comment-block-lines': ['error', { baseline: commentRatchetBaseline }],
     },
+  },
+
+  // #7875 (ADR-7874 D7): a write of a module that `gsd_run` can reach goes through the guarded seam,
+  // or stands in the allowlist with its count and a reason.
+  {
+    files: ['src/**/*.cts', 'gsd-core/bin/**/*.cjs'],
+    plugins: { local: localPlugin },
+    rules: { 'local/no-raw-fs-write': ['error', { allow: rawFsWriteAllowlist }] },
   },
 );

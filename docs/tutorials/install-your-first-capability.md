@@ -13,6 +13,7 @@ So that the lesson is self-contained and reproducible offline, you will first cr
 You need:
 
 - **GSD 1.6.0 or later** (`gsd --version`). Capability install and management is a 1.6.0 feature, and the capability you build below declares `engines.gsd: ">=1.6.0"`. On an older host the install **hard-blocks** with an `engines` error before anything is staged — it does not partially install. If `gsd --version` reports an earlier version, upgrade GSD before continuing.
+- The `gsd_exec` launcher comes with the first release after GSD 1.26.0. With GSD 1.26.0 or earlier, write `gsd capability` in place of `gsd_exec capability`.
 - A throwaway working directory. Create one now:
 
 ```bash
@@ -87,7 +88,7 @@ Because `acme-greet` declares a `hooks` entry, it has an **executable surface**:
 Install from the local path with `--scope project`, so the capability is scoped to this project only. Because the capability declares a runtime hook, also pass `--shared-file .claude/settings.json` — that tells GSD **which** host settings file to splice the hook registration into. (`--shared-file` is relative to the scope root, which for `--scope project` is your project directory. The file does not need to exist yet: when the install actually writes the hook, GSD creates `.claude/settings.json` and its parent directory if absent, and merges the hook into whatever is already there otherwise.) Without it, the bundle would still be staged, but its hook would never be wired into any runtime config — see Step 5:
 
 ```bash
-gsd capability install ./acme-greet --scope project --shared-file .claude/settings.json
+gsd_exec capability install ./acme-greet --scope project --shared-file .claude/settings.json
 ```
 
 The install does **not** complete. You will see a disclosure of the executable surface and a prompt to grant consent, similar to:
@@ -109,7 +110,7 @@ This is intentional and is the heart of the capability trust model: **install ne
 Re-run the same command with `--yes` to grant consent for the disclosed surface:
 
 ```bash
-gsd capability install ./acme-greet --scope project --shared-file .claude/settings.json --yes
+gsd_exec capability install ./acme-greet --scope project --shared-file .claude/settings.json --yes
 ```
 
 This time the install completes. You will see a confirmation naming the capability, its version, the scope, and the executable surface you consented to:
@@ -247,8 +248,10 @@ For a capability installed from a git URL or npm, `outdated` performs a metadata
 Remove the capability completely. Because you installed it with `--scope project`, you must remove it from the same scope — `remove` defaults to `global`, so pass `--scope project` here too:
 
 ```bash
-gsd capability remove acme-greet --scope project
+gsd_exec capability remove acme-greet --scope project
 ```
+
+Use `gsd_exec` here, because `acme-greet` has a hook in a settings file. `gsd_run capability remove` exits with status 2 for such a capability.
 
 (Omitting `--scope` would look in the `global` scope and report `capability "acme-greet" is not installed in global scope`.)
 

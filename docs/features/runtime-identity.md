@@ -4,17 +4,16 @@ title: Runtime Identity
 group: v1.7.0 Features
 ---
 
-**Purpose:** The predecessor package `get-shit-done-cc` publishes a binary named `gsd-tools`, and so does this one. They answer some of the same verb names with **different semantics** ([#3129](https://github.com/open-gsd/gsd-core/issues/3129): `phases.clear` archives here and deletes there, with no error and nothing recoverable from git). The workflow could not tell it had reached the wrong handler, and the handler could not tell it had been called by a workflow written for a different contract (#3146). The reasoning behind the design is in [Runtime identity: why the PATH branch and the anchored probe](../explanation/runtime-identity-design.md).
+**Purpose:** The predecessor package `get-shit-done-cc` publishes a binary named `gsd-tools`, and so does this one. They answer some of the same verb names with **different semantics** ([#3129](https://github.com/open-gsd/gsd-core/issues/3129)). `phases.clear` archives here and deletes there, with no error and nothing recoverable from git. The workflow could not tell it had reached the wrong handler. The handler could not tell that a workflow for a different contract had called it (#3146). The reasoning behind the design is in [Runtime identity: why workflows call `gsd_run`](../explanation/runtime-identity-design.md).
 
-**Behavior:** two independent defenses, one structural and one asserted.
+**Behavior:**
 
-- **Structural — the `PATH` branch.** The launcher's `PATH` resolution branch looks for `gsd_run` instead of `gsd-tools`. Only this package publishes `gsd_run`, and it executes the `gsd-tools.cjs` beside it.
-- **Asserted — every other branch.** After resolution and before any verb runs, the preamble probes the chosen tool with `runtime-identity --raw` and matches the answer anchored at both ends against the compact payload. It exports a two-valued `GSD_IDENTITY_STATUS` (`ok` / `unverified`) and, when `unverified`, prints one line naming both plausible causes. `gsd-tools runtime-identity` stays available by hand.
-- **Fails closed.** If no `gsd_run` is reachable, the resolver falls through its path-based branches and finally errors with an install command; it never executes whatever `gsd-tools` is on `PATH`.
+- **The name.** Workflow shell blocks call `gsd_run`. Only this package publishes `gsd_run`, and it runs the `gsd-tools.cjs` beside it. A block never calls `gsd-tools` by name. One lookup is different: `/gsd-update` can find no `gsd-tools.cjs` in the install folders. It then uses the path of the `gsd-tools` on `PATH` to read the installed version.
+- **The supply.** On Claude Code, the `SessionStart` PATH hook puts the `gsd-core/bin` of the install on `PATH`. No workflow defines the launcher (#7875).
+- **The diagnostic.** `gsd-tools runtime-identity` reports which package a binary belongs to.
 
 **Known limits:**
-- **The assertion warns; it does not yet stop the run.** The rollout is warn-then-fail. It cannot hard-fail yet because an `@opengsd/gsd-core` older than the `runtime-identity` verb answers exactly as a foreign package does — neither answers — and at rollout the old-version case is the common one. The warning therefore names both causes. A later release turns `unverified` into a refusal.
-- An installation old enough to predate `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) is not reachable through the `PATH` branch and must be upgraded or invoked through one of the path-based branches.
-- The probe costs one extra process launch per preamble source. It is a pure local read of baked coordinates, deliberately kept off the SDK bridge for that reason.
+- A shell block that cannot find `gsd_run` gets a "command not found" error. A block that would then write, or run a command of the project, with a default value stops first, with an `ERROR` line. Other blocks can continue with a default value.
+- An installation that predates `bin/gsd_run` ([#381](https://github.com/open-gsd/gsd-core/issues/381)) must be upgraded.
 
 **Reference:** [`runtime-identity`](COMMANDS.md#runtime-identity) · [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md)

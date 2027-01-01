@@ -137,18 +137,19 @@ for the complete rules, including how a non-boolean value is handled.
 ## Pre-commit guard hook (optional)
 
 Steps 1-4 stop **GSD's own** commit path from writing `.planning/`. They do not stop a plain
-`git add -A` + `git commit` — run by hand, by a teammate, or by a script outside GSD's own
-tooling — from staging and committing `.planning/` anyway. `gsd-tools commit-docs-guard enable`
+`git add -A` + `git commit` from staging and committing `.planning/` anyway. Such a command can
+be run by hand, by a teammate, or by a script outside GSD's own tooling. `gsd_exec commit-docs-guard enable`
 closes that specific gap by installing a `.git/hooks/pre-commit` hook that refuses any commit
 staging `.planning/` files while `commit_docs` resolves to `false`. Resolution honors the full
 precedence chain above — including a `phase_commit_docs.<phase-id>` override for the phase the
 staged `.planning/` files belong to — the same resolution `gsd-tools commit`/`query commit` uses,
 so the hook never contradicts them.
 
-This is opt-in only — no GSD install path wires it in for you:
+This is opt-in only — no GSD install path wires it in for you. The command writes a git hook, so it
+runs through `gsd_exec`:
 
 ```bash
-gsd-tools commit-docs-guard enable
+node "$HOME/.claude/gsd-core/bin/gsd-exec.cjs" commit-docs-guard enable
 ```
 
 If a commit would violate `commit_docs`, the hook blocks it and names the staged files and the
@@ -156,7 +157,7 @@ If a commit would violate `commit_docs`, the hook blocks it and names the staged
 with:
 
 ```bash
-gsd-tools commit-docs-guard disable
+node "$HOME/.claude/gsd-core/bin/gsd-exec.cjs" commit-docs-guard disable
 ```
 
 **Enable refuses rather than guesses** in three situations, each reported with a reason:

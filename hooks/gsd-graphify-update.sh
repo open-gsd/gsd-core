@@ -16,7 +16,7 @@
 #   1. Stdin payload present and tool_name == "Bash"
 #   2. tool_input.command matches a HEAD-advancing git op (shell-direct or
 #      `query commit` via gsd_run, gsd-tools, or gsd-tools.cjs, including a
-#      quoted Node entrypoint after the launcher preamble — see #3653/#5332).
+#      quoted Node entrypoint after a function definition — see #3653/#5332).
 #      Global-flag forms are intentionally excluded because this hook cannot
 #      resolve their target checkout; the onboarding workflow therefore commits
 #      through the unflagged form from the onboarding root instead (#5935).

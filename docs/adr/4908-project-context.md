@@ -4,6 +4,7 @@
 - **Date:** 2026-11-08
 - **Issue:** [#6042](https://github.com/open-gsd/gsd-core/issues/6042) — Phase 0 of epic [#4908](https://github.com/open-gsd/gsd-core/issues/4908)
 - **Supersedes:** nothing.
+- **Amended by:** [ADR-7874](7874-workflow-run-context.md) — the PATH hook and the installer decide which install runs (section 5), in place of the pasted snippet; files in `.planning/runs/` are also looked up in the other checkouts of the repository
 - **Relationship to prior work:** builds on [ADR-1411](1411-resolution-provenance.md) and is **not** an amendment of it. ADR-1411 gave the project-root walk-up one owner and required resolution to report its provenance. This ADR applies that principle to a wider question: *which* of several valid roots a process acts in. It reuses the containment predicates from #4636 (`src/security.cts`) and keeps #2843's git-boundary rule in force. [#4630](https://github.com/open-gsd/gsd-core/issues/4630) owns the isolation *decision* (whether a process runs in a worktree), and this ADR owns the roots the process resolves once that decision is made. The verification epic #4907, which absorbed #4894, was itself subsumed by [ADR-5057](5057-one-owner-per-workflow-verdict.md) Arm B. That arm's `--project-dir` constraint (§3.1, phase artifacts may live outside `projectRoot`) is satisfied here by `planningRoot`.
 
 ## Context

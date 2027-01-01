@@ -16,18 +16,19 @@
  * by a shell. What IS real, executable bash is the resolution block that
  * computes the `TDD_APPLICABLE` variable itself:
  *   - `gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md`
- *     ("harness" backend) — one self-contained fenced block: its own
- *     `gsd_run` shim-discovery preamble, then the `TDD_APPLICABLE_RAW=...` /
- *     `TDD_APPLICABLE_RC=$?` / fail-closed check / `TDD_APPLICABLE=` assignment.
+ *     ("harness" backend) — one self-contained fenced block: the
+ *     `TDD_APPLICABLE_RAW=...` / `TDD_APPLICABLE_RC=$?` / fail-closed check /
+ *     `TDD_APPLICABLE=` assignment.
  *   - `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`
- *     ("worktree" backend) — the `gsd_run` shim-discovery preamble lives in
- *     the file's FIRST fenced block, which is not just the shim: it is the
- *     whole ISOLATION resolution (its own independent fail-closed branches),
- *     ahead of a LATER fenced block that contains the `_TDD_APPLICABLE_RAW=...`
- *     resolution; that block also holds the `PROMPT_FILE`
- *     mktemp creation, which this harness does not need. A standalone
- *     execution must concatenate the first block (for its `gsd_run`
- *     definition) with just the TDD resolution lines sliced out of the second.
+ *     ("worktree" backend) — the file's FIRST fenced block is the ISOLATION
+ *     resolution (its own independent fail-closed branches), ahead of a LATER
+ *     fenced block that contains the `_TDD_APPLICABLE_RAW=...` resolution; that
+ *     block also holds the `PROMPT_FILE` mktemp creation, which this harness
+ *     does not need. A standalone execution concatenates the first block with
+ *     just the TDD resolution lines sliced out of the second.
+ *
+ * Both call `gsd_run`, which a session has on PATH (#7875); the harness gives
+ * its shell this checkout's launchers.
  *
  * This module extracts each backend's real bash via `indexOf`/`slice` on the
  * fenced-code markers (NEVER a backtracking regex over the whole file — see
@@ -46,6 +47,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { createTempProject, cleanup, runGsdTools, readFileNormalized, TEST_ENV_BASE } = require('../helpers.cjs');
+const { withLaunchers } = require('../helpers/launcher-path.cjs');
 
 /** Absolute real repo root — NOT the temp fixture's own root. */
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -250,7 +252,7 @@ function executeBackendScript(script, cwd) {
     // RUNTIME_DIR/GSD_TEST_MODE are deliberately set.
     const stdout = execFileSync('bash', ['-c', script], {
       cwd,
-      env: { ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT, GSD_TEST_MODE: '1' },
+      env: withLaunchers({ ...process.env, ...TEST_ENV_BASE, RUNTIME_DIR: REPO_ROOT, GSD_TEST_MODE: '1' }),
       encoding: 'utf8',
       timeout: TDD_BACKEND_SCRIPT_TIMEOUT_MS,
     });

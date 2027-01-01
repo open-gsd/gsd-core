@@ -610,19 +610,20 @@ describe('F — Tier-2 regression surface', () => {
     }
   });
 
-  test('F2: gsd-core/workflows/mvp-phase.md no longer ORs PHASE_COMPLETE with disk status', () => {
-    const content = fs.readFileSync(
-      path.join(__dirname, '..', 'gsd-core', 'workflows', 'mvp-phase.md'),
-      'utf-8',
-    );
-    assert.ok(
-      !/"\$DISK_STATUS"\s*==\s*"complete"\s*\|\|\s*"\$PHASE_COMPLETE"/.test(content),
-      'the disk-strict OR must be gone from mvp-phase.md',
-    );
-    assert.ok(
-      /if \[\[ "\$DISK_STATUS" == "complete" \]\]; then/.test(content),
-      'DISK_STATUS alone must decide completion',
-    );
+  test('F2: the mvp-phase guard reads the disk status alone, never the roadmap checkbox', () => {
+    const tmpDir = createTempProject();
+    try {
+      writeState(tmpDir);
+      writeRoadmap(tmpDir, [{ number: '1', name: 'Foo', complete: true }]);
+      scaffoldPhase(tmpDir, 1, { slug: 'foo', plans: 3, summaries: 0 });
+
+      const result = runGsdTools('check phase-not-started 1', tmpDir);
+      assert.ok(result.success, result.error);
+      const gate = JSON.parse(result.output);
+      assert.deepStrictEqual([gate.block, gate.status, gate.disk_status], [true, 'in_progress', 'planned']);
+    } finally {
+      cleanup(tmpDir);
+    }
   });
 
   test('F3: init manager never emits the old not_required sentinel for a zero-plan phase (regression net replacing it)', () => {

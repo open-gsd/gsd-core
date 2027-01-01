@@ -12,9 +12,7 @@ requires: [config, workspace, workstreams, thread, pause-work, autopause, resume
 
 The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
 
-Route to the appropriate management skill based on the user's intent.
-`gsd-config` (settings + advanced + integrations + profile) and `gsd-workspace`
-(new + list + remove) are post-#2790 consolidated entries.
+Route to the appropriate management skill based on the user's intent. Note that `gsd-config` (covering settings, advanced, integrations, and profile) and `gsd-workspace` (covering new, list, and remove) are consolidated entries.
 
 | User wants | Invoke |
 |---|---|

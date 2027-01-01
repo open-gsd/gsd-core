@@ -9,7 +9,6 @@
 
 const SCAN_DIRS = ['agents', 'commands', 'gsd-core/references'];
 const WORKFLOWS = 'gsd-core/workflows';
-const PREAMBLE_SKIP = ['_GSD_SHIM_NAME', 'GSD_TOOLS=', '[ -f'];
 const SUFFIX_CHAR = /[.A-Za-z0-9_-]/;
 
 const isSpace = (ch) => ch !== undefined && /\s/.test(ch);
@@ -115,7 +114,7 @@ module.exports = {
           const blocks = bashBlocks(text);
           blockCount += blocks.length;
           const found = blocks.flatMap((block) => block
-            .filter(({ line }) => hardcodedNodeCall(line) && !PREAMBLE_SKIP.some((skip) => line.includes(skip)))
+            .filter(({ line }) => hardcodedNodeCall(line))
             .map(({ line, number }) => `line ${number}: ${line.trim()}`));
           return found.length === 0 || `hardcoded invocation(s): ${found.join('; ')}`;
         }, 'a bash block must not hardcode a $HOME gsd-tools.cjs call (resolve it through gsd_run)');

@@ -39,6 +39,7 @@ function createProjectWithSubRepo(prefix = 'gsd-315-test-') {
   // Create a child dir that looks like a subrepo
   const subRepoDir = path.join(tmpDir, 'sub-service');
   fs.mkdirSync(path.join(subRepoDir, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(subRepoDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
 
   // Create .planning root layout
   fs.mkdirSync(path.join(tmpDir, '.planning', 'phases'), { recursive: true });

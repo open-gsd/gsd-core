@@ -6,8 +6,14 @@ const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { runGsdTools, createTempProject, cleanup, homeSandboxEnv } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+
+// A home folder of its own, never the project: `gsd_run` keeps the files of a home below a temp
+// folder out of the temp exception (#7875).
+let home;
+beforeEach(() => { home = createTempDir('gsd-home-'); });
+afterEach(() => { cleanup(home); });
 
 describe('claude_md_path config key', () => {
   let tmpDir;
@@ -36,7 +42,7 @@ describe('claude_md_path config key', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ mode: 'interactive' }), 'utf-8');
 
-    const result = runGsdTools('config-get claude_md_path --default ./CLAUDE.md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools('config-get claude_md_path --default ./CLAUDE.md', tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
     assert.strictEqual(JSON.parse(result.output), './CLAUDE.md');
   });
@@ -45,10 +51,10 @@ describe('claude_md_path config key', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ mode: 'interactive' }), 'utf-8');
 
-    const setResult = runGsdTools('config-set claude_md_path .claude/CLAUDE.md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const setResult = runGsdTools('config-set claude_md_path .claude/CLAUDE.md', tmpDir, isolatedEnv({ home }));
     assert.ok(setResult.success, `Expected success but got error: ${setResult.error}`);
 
-    const getResult = runGsdTools('config-get claude_md_path', tmpDir, isolatedEnv({ home: tmpDir }));
+    const getResult = runGsdTools('config-get claude_md_path', tmpDir, isolatedEnv({ home }));
     assert.ok(getResult.success, `Expected success but got error: ${getResult.error}`);
     assert.strictEqual(JSON.parse(getResult.output), '.claude/CLAUDE.md');
   });
@@ -97,7 +103,7 @@ describe('cmdGenerateClaudeProfile reads claude_md_path from config', () => {
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
@@ -127,7 +133,7 @@ describe('cmdGenerateClaudeProfile reads claude_md_path from config', () => {
     const result = runGsdTools(
       ['generate-claude-profile', '--analysis', analysisPath, '--output', outputFile],
       tmpDir,
-      isolatedEnv({ home: tmpDir })
+      isolatedEnv({ home })
     );
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
@@ -163,7 +169,7 @@ describe('cmdGenerateClaudeMd reads claude_md_path from config', () => {
     // Create the target directory
     fs.mkdirSync(path.join(tmpDir, '.claude'), { recursive: true });
 
-    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
@@ -179,7 +185,7 @@ describe('cmdGenerateClaudeMd reads claude_md_path from config', () => {
     fs.writeFileSync(configPath, JSON.stringify({ claude_md_path: '.claude/CLAUDE.md' }), 'utf-8');
 
     const outputFile = 'my-custom.md';
-    const result = runGsdTools(['generate-claude-md', '--output', outputFile], tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools(['generate-claude-md', '--output', outputFile], tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);
@@ -192,7 +198,7 @@ describe('cmdGenerateClaudeMd reads claude_md_path from config', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ mode: 'interactive' }), 'utf-8');
 
-    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home: tmpDir }));
+    const result = runGsdTools('generate-claude-md', tmpDir, isolatedEnv({ home }));
     assert.ok(result.success, `Expected success but got error: ${result.error}`);
 
     const parsed = JSON.parse(result.output);

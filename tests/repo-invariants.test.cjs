@@ -247,11 +247,9 @@ const REPO_ROOT = path.join(__dirname, '..');
 // repo-relative, exts is the set of file extensions whose text is deployed.
 const RUNTIME_SURFACES = [
   // .md prompts plus the non-.md runtime artifacts this dir also ships:
-  // _runtime-launcher.snippet.sh (the canonical launcher synced into every hook
-  // by scripts/sync-runtime-launcher.cjs) and discuss-phase/templates/*.json
-  // (loaded at runtime by discuss-phase.md). Scanning only .md left these two
-  // deployed files uncovered. (#691 review)
-  { dir: path.join('gsd-core', 'workflows'), exts: ['.md', '.sh', '.json'] },
+  // discuss-phase/templates/*.json (loaded at runtime by discuss-phase.md).
+  // Scanning only .md left the deployed JSON files uncovered. (#691 review)
+  { dir: path.join('gsd-core', 'workflows'), exts: ['.md', '.json'] },
   { dir: path.join('gsd-core', 'references'), exts: ['.md'] },
   // Prompt surfaces the installer deep-copies and the runtime loads via
   // `@~/.claude/gsd-core/templates/*.md` anchors in workflows/commands; the
@@ -321,8 +319,8 @@ describe('#339 no gsd-sdk references in runtime surfaces', () => {
     // collectFiles() return [] for part of a surface, turning the guard above
     // into a no-op that always passes. Checking per-surface isn't enough: for
     // gsd-core/workflows the .md files alone keep a per-surface count > 0, so
-    // dropping .sh/.json would stop covering _runtime-launcher.snippet.sh and
-    // discuss-phase/templates/*.json while the test stayed green. Assert each
+    // dropping .json would stop covering discuss-phase/templates/*.json while
+    // the test stayed green. Assert each
     // configured extension actually resolves to scanned files. (#691 review)
     for (const { dir, exts, skipDirs = [] } of RUNTIME_SURFACES) {
       for (const ext of exts) {

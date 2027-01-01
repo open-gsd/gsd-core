@@ -27,10 +27,9 @@ const markdownFiles = () => SCAN_DIRS.flatMap(walk).filter((f) => f.endsWith('.m
   .map((f) => ({ file: posix(path.relative(ROOT, f)), lines: fs.readFileSync(f, 'utf8').split(/\r?\n/) }));
 
 // Shell assignment lines only: reference prose also names `gsd_run loop render-hooks <point>`.
-const CALL_LINE = /^\s*[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
-// The one-line runtime launcher that defines gsd_run; the stub takes its place.
-const LAUNCHER_LINE = /^\s*_GSD_SHIM_NAME=/;
-
+// The assignment may follow `if !` (the step goes on after a failed call) or `[ -n "${NAME:-}" ] ||` (only when
+// the value is not set yet).
+const CALL_LINE = /^\s*(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
 /** Every shell line that invokes `gsd_run loop render-hooks`, as { file, line }. */
 function renderHookCalls() {
   return markdownFiles().flatMap(({ file, lines }) => lines
@@ -70,14 +69,14 @@ function blockScript(block, args, dedent) {
   const out = [];
   let openIfs = 0;
   block.body.slice(0, block.callIndexes.at(-1) + 1).forEach((raw, n) => {
-    if (LAUNCHER_LINE.test(raw)) return;
     const text = dedent ? raw.replace(new RegExp(`^ {0,${block.indent}}`), '') : raw;
     if (/^\s*if\s/.test(text) && !/\bfi\s*$/.test(text)) openIfs += 1;
     else if (/^\s*fi\b/.test(text)) openIfs -= 1;
     if (block.callIndexes.includes(n)) out.push(`GSD_TEST_SITE='${block.file}:${block.start + n}'`);
     out.push(text.split('$ARGUMENTS').join(args));
   });
-  for (; openIfs > 0; openIfs -= 1) out.push('fi');
+  // `:` gives an `if` whose body was cut off a command: `then fi` does not parse.
+  for (; openIfs > 0; openIfs -= 1) out.push(':', 'fi');
   return `${out.join('\n')}\n`;
 }
 
@@ -168,19 +167,25 @@ function missingSubstitutionNote(file, lines) {
 const raw = (point) => [point, '--raw'];
 const TDD = ['execute:post', '--active-cap', 'tdd'];
 const AFTER_FINGERPRINT = ['verify:post', '--after-fingerprint', 'PHASE DIR', '--raw'];
+// #6533: the annotated renders name the quick task; its id and modes are unset in these runs.
+const quick = (point) => [point, '--context', 'quick', '--quick', '', '--quick-modes', 'none', '--raw'];
+const legacy = (point, context) => [point, '--context', context, '--raw'];
 const CALL_ARGUMENTS = {
   'gsd-core/references/autonomous-ui-design-contract.md': [raw('plan:pre')],
   'gsd-core/workflows/audit-milestone.md': [raw('verify:post')],
   'gsd-core/workflows/autonomous.md': [raw('execute:post'), AFTER_FINGERPRINT],
-  'gsd-core/workflows/code-review/steps/reviewer-rules.md': [raw('execute:post')],
+  // #7878: the reviewer rules of code-review are read by `init.code-review --run`, so reviewer-rules.md holds no
+  // call. code-review-run.process.test.cjs asks that the verb reads the config of the workstream of the run.
   'gsd-core/workflows/discuss-phase.md': [raw('discuss:pre'), raw('discuss:post')],
   'gsd-core/workflows/execute-phase.md': [raw('execute:post'), TDD, raw('execute:wave:pre'), raw('execute:wave:post')],
   'gsd-core/workflows/execute-phase/steps/pre-execute-gate-hooks.md': [raw('execute:pre')],
   'gsd-core/workflows/execute-phase/steps/tdd-gate-split-dispatch.md': [TDD],
   'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': [TDD, raw('execute:post'), raw('verify:post'), raw('execute:post')],
   'gsd-core/workflows/plan-phase.md': [raw('plan:pre'), raw('plan:pre'), raw('plan:pre'), raw('plan:pre'), raw('plan:post')],
-  'gsd-core/workflows/quick-batch/steps/planner-wave.md': [raw('plan:pre')],
-  'gsd-core/workflows/quick.md': [raw('plan:pre'), raw('execute:post')],
+  'gsd-core/workflows/quick-batch/steps/planner-wave.md': [legacy('plan:pre', 'quick-batch-legacy')],
+  'gsd-core/workflows/quick.md': [
+    quick('plan:pre'), legacy('plan:pre', 'quick-legacy'), quick('execute:post'), legacy('execute:post', 'quick-legacy'),
+  ],
   'gsd-core/workflows/review.md': [raw('review:pre')],
   'gsd-core/workflows/secure-phase.md': [raw('verify:post')],
   'gsd-core/workflows/ship.md': [raw('ship:pre'), raw('ship:post')],
@@ -192,7 +197,7 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
   const calls = renderHookCalls();
 
   test('the scan finds exactly the known call sites (a new call site updates this count and must forward --ws)', () => {
-    assert.equal(calls.length, 32, `expected 32 render-hooks calls, saw ${calls.length}`);
+    assert.equal(calls.length, 33, `expected 33 render-hooks calls, saw ${calls.length}`);
     assert.ok(calls.some((c) => c.file === 'gsd-core/references/autonomous-ui-design-contract.md'), 'the references directory is scanned');
   });
 
@@ -279,4 +284,43 @@ describe('#7292 shipped blocks parse --ws before they render hooks', { skip: ski
       assertNoFailures(judge(indented, { args: '1 --ws B', expected: 'B', dedent }));
     });
   }
+});
+
+// #6533: `quick-tasks-task-json` looks the task up in the workstream's quick directory, so its block is held to the
+// same rule: it reads --ws itself.
+describe('#6533 the quick-tasks-task-json block reads --ws itself', { skip: skipUnless('bash') }, () => {
+  const CALL = /gsd_run quick-tasks-task-json/;
+
+  /** The `[--ws=…]` arguments the one shipped block passes when the workflow starts with `args`. */
+  function workstreamArguments(t, args) {
+    const lines = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'quick.md'), 'utf8').split(/\r?\n/);
+    const at = lines.flatMap((l, i) => (CALL.test(l) ? [i] : []));
+    assert.equal(at.length, 1, `one call site, saw ${at.length}`);
+    const from = lines.lastIndexOf('```bash', at[0]);
+    assert.ok(from !== -1, 'the call stands in a shell block');
+    const dir = createTempDir('gsd-6533-');
+    t.after(() => cleanup(dir));
+    const script = path.join(dir, 'block.sh');
+    fs.writeFileSync(script, [
+      `gsd_run() { printf '%s\\n' "$@" >&3; }`,
+      'exec 3>&1',
+      ...lines.slice(from + 1, at[0] + 1).map((l) => l.split('$ARGUMENTS').join(args)),
+      '',
+    ].join('\n'));
+    const env = { ...process.env, ...TEST_ENV_BASE, GSD_WS: '--ws stale' };
+    for (const k of ['QUICK_RESUMED', 'GSD_ARGS', 'GSD_WORKSTREAM']) delete env[k];
+    const r = runHook(posix(script), [], { interpreter: 'bash', cwd: dir, env });
+    assert.equal(r.exitCode, 0, r.stderr);
+    const argv = r.stdout.split(/\r?\n/);
+    assert.equal(argv[0], 'quick-tasks-task-json');
+    return argv.filter((a) => a.startsWith('--ws'));
+  }
+
+  test('started with --ws B it passes --ws=B once', (t) => {
+    assert.deepEqual(workstreamArguments(t, 'add a page --ws B'), ['--ws=B']);
+  });
+
+  test('started without --ws it passes none, whatever the environment holds', (t) => {
+    assert.deepEqual(workstreamArguments(t, 'add a page'), []);
+  });
 });

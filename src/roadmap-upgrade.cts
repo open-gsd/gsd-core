@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSync, toPosixPath, entryTakenByAnother } from './shell-command-projection.cjs';
+import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSync, toPosixPath, entryTakenByAnother, platformWriteInPlaceSync } from './shell-command-projection.cjs';
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
@@ -42,6 +42,10 @@ import { parsePlanningDoc, replaceProse } from './planning-document.cjs';
 import { splitLines } from './text-lines.cjs';
 import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { planningDir } = planningWorkspace;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module (#7976)
+import ioMod = require('./io.cjs');
+const { isShellUnsafeText, shellUnsafeMessage } = ioMod;
+const { projectCodeRefusal } = phaseIdMod;
 const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 const { listAllPhaseDirs } = phaseLocatorMod;
 const { SCOPE } = planningScopeMod;
@@ -1255,6 +1259,15 @@ function readMigrationConfig(configPath: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+/** The config.json that the stamp writes. #7948: throws when an MCP call would write one that the readers refuse. */
+function migrationConfigText(configPath: string, convention: string): string {
+  const configData = readMigrationConfig(configPath);
+  configData['phase_id_convention'] = convention;
+  const { text, refusal } = configFileReadMod.configJsonText(configData, '\n');
+  if (refusal !== null) throw new Error(`config.json cannot be updated: ${refusal}`);
+  return text;
+}
+
 function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
   const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
@@ -2172,6 +2185,11 @@ function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unkno
 
     const newDirName = buildNewDirName(dirName, found.newId, projectCode);
     if (newDirName !== dirName) {
+      // #7976: the new name takes project_code and keeps the rest of the old one. Refuse before any change.
+      const refusal = projectCodeRefusal(projectCode ?? '', 'Change the setting project_code in .planning/config.json.');
+      if (refusal !== null) throw new Error(refusal);
+      if (isShellUnsafeText(dirName)) throw new Error(shellUnsafeMessage('Folder of a phase', dirName, 'Rename the folder.'));
+
       phases.push({
         oldId: phaseNum,
         newId: found.newId,
@@ -2413,7 +2431,8 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
   const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
   // #7517: a config.json the stamp cannot keep, and a lock that cannot be taken for it, are refused before the first
   // rename or write. Ahead of the tree check, as holding the lock removes what a killed command left in `.planning/`.
-  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { readMigrationConfig(configPath); });
+  const convention = plan.targetConvention ?? 'milestone-prefixed';
+  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { migrationConfigText(configPath, convention); });
 
   // ── Real run: verify clean working tree ───────────────────────────────────
   let gitStatus: string;
@@ -2570,7 +2589,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
               fileBackups.set(originalPath, { existed: true, content: Buffer.from(rewrite.from, 'utf8') });
             }
             writeInFlight.add(originalPath);
-            fs.writeFileSync(currentPath, rewrite.to, 'utf8');
+            platformWriteInPlaceSync(currentPath, rewrite.to, 'utf8');
             writeInFlight.delete(originalPath);
             migrationWrote.set(originalPath, Buffer.from(rewrite.to, 'utf8'));
             editedFiles.push(path.join('phases', phaseEntry.newDir, rewrite.finalName));
@@ -2586,7 +2605,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
 
       snapshotFile(roadmapPath);
       writeInFlight.add(roadmapPath);
-      fs.writeFileSync(roadmapPath, newRoadmapContent, 'utf8');
+      platformWriteInPlaceSync(roadmapPath, newRoadmapContent, 'utf8');
       writeInFlight.delete(roadmapPath);
       migrationWrote.set(roadmapPath, Buffer.from(newRoadmapContent, 'utf8'));
       editedFiles.push('ROADMAP.md');
@@ -2607,7 +2626,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
       if (rewritten !== original) {
         snapshotFile(projectPath);
         writeInFlight.add(projectPath);
-        fs.writeFileSync(projectPath, rewritten, 'utf8');
+        platformWriteInPlaceSync(projectPath, rewritten, 'utf8');
         writeInFlight.delete(projectPath);
         migrationWrote.set(projectPath, Buffer.from(rewritten, 'utf8'));
         editedFiles.push('PROJECT.md');
@@ -2666,13 +2685,11 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
       // #7517: read and written under the lock config-set holds, so neither drops the other's write.
       planningWorkspace.withConfigFileLock(configPath, () => {
         // Read again: the file may have changed since the check before the renames (#7517).
-        const configData = readMigrationConfig(configPath);
-        configData['phase_id_convention'] = plan.targetConvention ?? 'milestone-prefixed';
+        const configText = migrationConfigText(configPath, convention);
         snapshotFile(configPath);
-        const configText = JSON.stringify(configData, null, 2) + '\n';
         writeInFlight.add(configPath);
         try {
-          fs.writeFileSync(configPath, configText, 'utf8');
+          platformWriteInPlaceSync(configPath, configText, 'utf8');
           writeInFlight.delete(configPath);
           migrationWrote.set(configPath, Buffer.from(configText, 'utf8'));
         } catch (err) {
@@ -2787,7 +2804,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
           return;
         }
         try {
-          if (backup.existed) fs.writeFileSync(filePath, backup.content);
+          if (backup.existed) platformWriteInPlaceSync(filePath, backup.content);
           else if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
         } catch { /* checked below */ }
         if (!holdsBackup(filePath, backup)) restoreFailed.push(`${planningName(filePath)} (the restore failed)`);

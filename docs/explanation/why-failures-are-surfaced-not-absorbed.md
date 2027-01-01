@@ -249,3 +249,25 @@ warning.
 (`model_profile_overrides`, `model_policy.runtime_tiers`) — that still reads `config.runtime`
 alone, and reporting-only host detection (`agent_runtime`) is a separate, pre-existing ladder
 this change does not touch.
+
+## Why a failed GSD call stops its block (#7876)
+
+The shipped workflows run GSD calls in shell blocks. Many of these calls had the form
+`gsd_run … 2>/dev/null || echo "<value>"`. That form gives the same text in two different cases.
+In the first case the project did not set the key, and the value is the correct default. In the
+second case the call failed, and the value is a guess.
+
+The guess could be the opposite of the setting. A project set `workflow.code_review` to `false`.
+In a shell that did not find `gsd_run`, the block read `true` and started the review (#7560).
+A cleanup verb that the installed version did not have failed without a message (#5853).
+
+The two cases now have different owners. `config-get --default <value>` gives the default, and
+only for an absent key. `|| exit` handles the failure: the block stops with the status of the
+call, and the message stays visible. A static check reads each shipped block for this rule.
+
+Two other forms were rejected. `set -e` does not stop on a failure in a condition or in a
+pipe, so a block looks safe and is not. A test for `gsd_run` at the start of each block finds
+only a missing launcher. It does not find a missing verb or a damaged settings file.
+
+Some steps are optional, for example a drift check before planning. They report the failure and
+say that the work goes on. The user then knows that the step gave no answer.

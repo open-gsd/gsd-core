@@ -35,6 +35,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformEnsureDir } from './shell-command-projection.cjs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 
@@ -432,7 +433,7 @@ function acquireLock(lockPath: string, opts?: { maxAttempts?: number; waitForFre
   // legitimately holding the lock (#3987). `mkdirSync(recursive:true)` does not throw when the
   // directory already exists, so the normal path (dir already present) is unaffected; only real
   // creation failures propagate.
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  platformEnsureDir(path.dirname(lockPath));
   const maxAttempts = (opts && Number.isInteger(opts.maxAttempts) && (opts.maxAttempts as number) > 0)
     ? (opts.maxAttempts as number)
     : LOCK_MAX_ATTEMPTS;

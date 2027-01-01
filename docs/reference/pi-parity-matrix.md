@@ -25,7 +25,7 @@ Every `commands/gsd/<name>.md` becomes the Pi skill `gsd-<name>`. A skill whose 
 
 ## Workflows
 
-A workflow is reachable on Pi when a runnable Pi skill, an installed role or another reachable workflow names it. Every workflow Claude Code reaches is also reached on Pi. The files in `gsd-core/workflows/` that are not Markdown, `section-manifest.json` and the launcher snippet, are not workflows and are not checked.
+A workflow is reachable on Pi when a runnable Pi skill, an installed role or another reachable workflow names it. Every workflow Claude Code reaches is also reached on Pi. The files in `gsd-core/workflows/` that are not Markdown, such as `section-manifest.json`, are not workflows and are not checked.
 
 No workflow carries a disposition: `debug.md` is reached by the adapted `/skill:gsd-debug`.
 

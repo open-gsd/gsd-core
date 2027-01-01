@@ -30,8 +30,9 @@
  *
  * The marker checks read an agent together with the reference files it points
  * at. A pointer that does not name one regular file whole, contained under
- * gsd-core/references/, adds no text and no finding here: rule R5, run by
- * lint-install-rewrite (`npm run lint:installs`), reports it in every install.
+ * gsd-core/references/, adds no text and no finding here. Rule R5, run by
+ * lint-install-rewrite (`npm run lint:installs`), reports a pointer only when
+ * its target is missing from an install.
  *
  * Exit 0 = clean. Exit 1 = violations (with diagnostics on stderr).
  */
@@ -41,7 +42,7 @@
 const fs   = require('fs');
 const path = require('path');
 // The repo's ONE containment decision (ADR-4650, src/security.cts) — realpath-resolved, so an
-// intermediate component referring outside the root is refused before this loop reads the file.
+// intermediate component referring outside the root is refused before the file is read.
 const { tryWithinRoot } = require('../gsd-core/bin/lib/security.cjs');
 
 function resolveRoot(argv) {
@@ -120,9 +121,8 @@ function referenceIncludes(content) {
   const seen = new Set();
   // Both spellings the agent corpus has carried: the installed-path form the
   // installer rewrites per profile, and the bare repo-relative `@gsd-core/…`
-  // form (#4841) that it does not. The bare form is now refused in agents/ by
-  // tests/shipped-reference-cites.test.cjs; it is followed here so a pointer
-  // that slips past that gate is still scanned rather than silently dropped.
+  // form (#4841) that it does not. Rule R5 reports the bare form in agents/; it
+  // is followed here too, so its reference is still scanned.
   //
   // THE TOKEN IS CAPTURED WHOLE AND THE NAME GRAMMAR IS ANCHORED AT BOTH ENDS.
   // Nested names are allowed (`few-shot-examples/verifier.md`); every segment
@@ -132,7 +132,7 @@ function referenceIncludes(content) {
   // than about its first few segments: an earlier form of this pattern ended
   // at `\.md` with no following boundary, so `…/references/tdd.md/xx/yy` was
   // followed as `tdd.md`, and THIS FUNCTION'S CALLER READS THE PATH IT
-  // RETURNS — `fs.readFileSync` in main()'s agent loop — so a truncated prefix
+  // RETURNS — `includeText`, below — so a truncated prefix
   // folded the wrong file's text into the scanned corpus. Matching the whole
   // whitespace-delimited token and requiring it to satisfy the grammar end to
   // end closes that by construction, and for any separator spelling rather
@@ -142,8 +142,8 @@ function referenceIncludes(content) {
   // comment said it did. The grammar's refusal of `.`/`..` segments covers the
   // TEXTUAL half only: an intermediate component that refers outside the tree
   // is resolved transparently on the way to the file. Containment is decided
-  // separately, below, by `tryWithinRoot` — and it has to be, because this
-  // loop READS what it resolves.
+  // separately, by `tryWithinRoot` in `includeText` — and it has to be, because
+  // what resolves there is READ.
   //
   // A token that does not parse WHOLE is not followed rather than truncated —
   // the conservative half of the same rule. tests/shipped-reference-cites.test.cjs
@@ -183,8 +183,8 @@ function referenceIncludes(content) {
       if (name.test(probe)) { candidate = probe; break; }
     }
     if (candidate === null) continue;
-    // AMBIGUITY, mirrored from the gate. If the UNSTRIPPED token also names something, the strip would
-    // pick one of two readings — and this loop READS what it picks, so it follows neither.
+    // AMBIGUITY. If the UNSTRIPPED token also names something, the strip would pick one of two
+    // readings — and what is picked is READ, so neither is followed.
     if (candidate !== raw && fs.existsSync(path.join(ROOT, 'gsd-core', 'references', raw))) continue;
     seen.add('gsd-core/references/' + candidate);
   }

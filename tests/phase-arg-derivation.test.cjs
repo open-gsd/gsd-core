@@ -2,7 +2,7 @@
 
 // #4777, #6218, #6684, #4863: the shipped lines that derive the phase or the milestone name from the typed text.
 // The first block of tests runs the frozen forms under bash; the second runs the lines the workflows ship.
-// Where a shipped text reads PHASE_ARG without one of these forms, rule R4 of lint-shipped-contract says so.
+// Where a shell fence reads PHASE_ARG without one of these forms, rule R4 of lint-shipped-contract says so.
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -76,7 +76,8 @@ describe('#4777 review Minor — canonical forms against a quoted value', { skip
 });
 
 describe('#4777 the workflows that lost their derivation line', () => {
-  // Named individually so a future edit that drops one assignment fails on that file.
+  // Named individually so a future edit that drops one assignment fails on that file. Rule R4 reads
+  // shell fences only, so the form of every line is checked here too.
   const regressed = [
     'secure-phase.md', 'validate-phase.md', 'ui-review.md',
     'eval-review.md', 'ship.md', 'extract-learnings.md', 'review.md',

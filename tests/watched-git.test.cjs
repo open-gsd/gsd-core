@@ -13,7 +13,9 @@ const { EventEmitter } = require('node:events');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
-const { monitorGit, createEntryCounter, runWatchedGit, REMOVE_STALL_MS, REMOVE_LOOK_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
+const {
+  monitorGit, createEntryCounter, readRequest, runWatchedGit, REMOVE_STALL_MS, REMOVE_LOOK_MS,
+} = require('../gsd-core/bin/lib/watched-git.cjs');
 
 // Small windows for the fake clock: a look every 100 ms, stalled after 600.
 const WINDOWS = { stallMs: 600, lookMs: 100 };
@@ -818,5 +820,54 @@ describe('#7318 createEntryCounter', () => {
         cleanup(root);
       }
     }), { numRuns: 100 });
+  });
+});
+
+// The monitor must not depend on the end of a socket to know that its request is complete.
+describe('#7912 the monitor\'s request', () => {
+  const request = {
+    program: 'git', args: ['worktree', 'remove', 'line one\nline two é ✓'], cwd: '/repo', dir: '/repo/x', stallMs: 600, lookMs: 100,
+  };
+
+  test('the monitor\'s request ends with a newline', () => {
+    let options = null;
+    const spawnSync = (file, argv, opts) => {
+      options = opts;
+      return { status: 1, signal: null, stdout: '', stderr: 'no monitor', pid: 0 };
+    };
+
+    runWatchedGit(request.args, { cwd: request.cwd, watch: { dir: 'x', stallMs: 600, lookMs: 100 } }, { spawnSync });
+
+    assert.ok(options.input.endsWith('\n'));
+    assert.equal(options.input.split('\n').length, 2, 'exactly one newline');
+    assert.deepEqual(JSON.parse(options.input), { ...request, dir: path.resolve(request.cwd, 'x') });
+  });
+
+  test('the monitor stops reading at the newline', async () => {
+    const bytes = Buffer.from(`${JSON.stringify(request)}\n`, 'utf8');
+    const inside = bytes.indexOf(Buffer.from('é', 'utf8')) + 1;
+    let askedAgain = false;
+    let released = false;
+    async function* stream() {
+      try {
+        yield bytes.subarray(0, inside);
+        yield bytes.subarray(inside);
+        askedAgain = true;
+      } finally {
+        released = true;
+      }
+    }
+
+    assert.deepEqual(await readRequest(stream()), request);
+    assert.equal(askedAgain, false);
+    assert.equal(released, true, 'a stdin that is not let go would keep the monitor alive');
+  });
+
+  test('a stream that ends without a newline is still parsed', async () => {
+    async function* stream() {
+      yield Buffer.from(JSON.stringify(request), 'utf8');
+    }
+
+    assert.deepEqual(await readRequest(stream()), request);
   });
 });

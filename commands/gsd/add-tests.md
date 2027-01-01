@@ -25,9 +25,9 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 <objective>
 Generate unit and E2E tests for a completed phase, using its SUMMARY.md, CONTEXT.md, and VERIFICATION.md as specifications.
 
-Analyzes implementation files, classifies them into TDD (unit), E2E (browser), or Skip categories, presents a test plan for user approval, then generates tests following RED-GREEN conventions.
+This command analyzes implementation files and classifies them into TDD (unit), E2E (browser), or Skip categories. It then presents a test plan for user approval and generates tests following RED-GREEN conventions.
 
-Output: Test files committed with message `test(phase-{N}): add unit and E2E tests from add-tests command`
+Output: Test files are committed with the message `test(phase-{N}): add unit and E2E tests from add-tests command`.
 </objective>
 
 <execution_context>
@@ -35,12 +35,12 @@ Output: Test files committed with message `test(phase-{N}): add unit and E2E tes
 </execution_context>
 
 <context>
-Phase: the `<arguments>` block
+Phase: specified in the `<arguments>` block.
 
-Read `{planning_root}/STATE.md` and `{planning_root}/ROADMAP.md` (`{planning_root}`: the active scope's root, from `planning.inspect`).
+Read `{planning_root}/STATE.md` and `{planning_root}/ROADMAP.md`, where `{planning_root}` is the active scope's root from `planning.inspect`.
 </context>
 
 <process>
-Execute end-to-end.
-Preserve all workflow gates (classification approval, test plan approval, RED-GREEN verification, gap reporting).
+Execute the workflow end-to-end.
+Preserve all workflow gates, including classification approval, test plan approval, RED-GREEN verification, and gap reporting.
 </process>

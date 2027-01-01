@@ -1,0 +1,24 @@
+#!/usr/bin/env sh
+# gsd_exec — the launcher of the verbs that run a command of the caller, or that install
+# executable code (#7875, ADR-7874 D7). Claude Code asks for permission for a gsd_exec call.
+#
+# The body is that of gsd_run: it follows symlinks to the real location of this file (npm
+# installs a .bin symlink on POSIX) and runs gsd-exec.cjs beside it.
+#
+# POSIX sh only — no bashisms (no `readlink -f`, which is GNU-only).
+
+set -e
+
+src="$0"
+# Follow symlinks without `readlink -f` (BSD/macOS readlink has no -f).
+while [ -h "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in
+    /*) ;;                     # absolute target: use as-is
+    *) src="$dir/$src" ;;      # relative target: resolve against the link's dir
+  esac
+done
+
+dir="$(cd -P "$(dirname "$src")" && pwd)"
+exec node "$dir/gsd-exec.cjs" "$@"

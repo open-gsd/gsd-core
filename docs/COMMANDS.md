@@ -666,6 +666,8 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 /gsd-phase --edit 5 --force         # Edit phase 5 even if in-progress or completed
 ```
 
+**Refused arguments (#7877).** Add, insert, edit and remove stop before they change anything when an argument is not valid. Examples are an unknown flag such as `--froce`, a second word after a phase number, and a missing description. `--ws <name>` can stand in each position. The message holds the usage line.
+
 ---
 
 ### `/gsd-mvp-phase`
@@ -693,6 +695,8 @@ Guided MVP planning for a phase — prompts for a user story, runs SPIDR splitti
 /gsd-mvp-phase 2.1                  # MVP planning for a decimal phase
 /gsd-mvp-phase 3 --force            # Convert phase 3 even if in-progress
 ```
+
+The command refuses a phase that has plans or is complete, unless you give `--force` (#6914). It also refuses an unknown flag and a second word after the phase number (#7877).
 
 ---
 
@@ -1101,6 +1105,8 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 /gsd-quick resume my-task-slug      # Resume a quick task
 ```
 
+The executor names every commit of the task `<type>(quick-<quick_id>): <description>`. An installed capability can run hooks inside the task, and a blocking gate that fails stops it with a report. For a task that scheduled such hooks, `status` notes that `resume` does not evaluate them again. See [Capability hooks in quick tasks](how-to/handle-quick-and-fast-tasks.md#capability-hooks-in-quick-tasks).
+
 ### `/gsd-quick-batch`
 
 Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, dispatches, and merges them as one run (#3676, epic #3344, ADR-1239 "Quick-batch binding"). See [Batch quick tasks](how-to/batch-quick-tasks.md) for a walkthrough.
@@ -1268,7 +1274,7 @@ a git repo — "unknown" is reported as unknown, not as fresh.
 
 **Cross-scope install shadowing (`W028`).** When a runtime is installed at both `global` and `local` scope and the host's trigger-resolution rules make one scope's `/gsd-*` surface unreachable — the Claude Code case: personal skill always beats project command — health adds a WARNING-severity advisory naming the shadowed triggers, the winning scope, and the losing scope. It never changes health's pass/fail status and is never auto-fixable (there is no single correct scope to remove), so `--repair` never touches it. Identical to the same advisory GSD Core prints at install time. See [Interpret install-shadow warnings](how-to/interpret-install-shadow-warnings.md).
 
-**Context warnings inactive on a plugin-only Claude Code install (`W032`).** The gsd-core Claude Code plugin registers the context monitor hook (`gsd-context-monitor.js`) but not the statusline that feeds it: the monitor reads `/tmp/claude-ctx-{session_id}.json`, and `gsd-statusline.js` is the only writer, so on a plugin-only install the 35% and 25% remaining warnings never fire. `W032` fires when Claude Code's settings (the global config dir, then the project's `.claude/settings.json` and `settings.local.json`, later scopes overriding earlier ones; managed settings are not read) enable the `gsd-core` plugin — or the plugin is auto-discovered under `<config dir>/skills/` — and the effective `statusLine` command does not contain `gsd-statusline`. An npm install wires the statusline and reports nothing; a statusline of another tool still reports because it does not write the bridge, and so does a wrapper script that calls `gsd-statusline` under a name that does not contain it. The same gap covers the opt-in hooks (`hooks.workflow_guard`, `hooks.community`, `graphify.auto_update`), which only the npm installer registers. Fix: run the npm installer with `npx @opengsd/gsd-core@latest --global`; add `--force-statusline` to replace a statusLine that is already set (a `--local` install skips the statusLine without it). A warning, so it makes the health status `degraded`; other runtimes are not checked.
+**Context warnings inactive on a plugin-only Claude Code install (`W032`).** The gsd-core Claude Code plugin registers the context monitor hook (`gsd-context-monitor.js`) but not the statusline that feeds it: the monitor reads `claude-ctx-{session_id}.json`, and `gsd-statusline.js` is the only writer, so on a plugin-only install the 35% and 25% remaining warnings never fire. `W032` fires when Claude Code's settings (the global config dir, then the project's `.claude/settings.json` and `settings.local.json`, later scopes overriding earlier ones; managed settings are not read) enable the `gsd-core` plugin — or the plugin is auto-discovered under `<config dir>/skills/` — and the effective `statusLine` command does not contain `gsd-statusline`. An npm install wires the statusline and reports nothing; a statusline of another tool still reports because it does not write the bridge, and so does a wrapper script that calls `gsd-statusline` under a name that does not contain it. The same gap covers the opt-in hooks (`hooks.workflow_guard`, `hooks.community`, `graphify.auto_update`), which only the npm installer registers. Fix: run the npm installer with `npx @opengsd/gsd-core@latest --global`; add `--force-statusline` to replace a statusLine that is already set (a `--local` install skips the statusLine without it). A warning, so it makes the health status `degraded`; other runtimes are not checked.
 
 **Project skills that defeat the scoped discovery read (`W033`).** Agents discover your project skills by reading each skill's frontmatter and opening the whole `SKILL.md` only when its `description` fits the task (`gsd-core/references/project-skills-discovery.md`). Two kinds of skill escape that bound, and health adds one WARNING per skill and cause: a `SKILL.md` with no non-empty string frontmatter `description` (discovery reads it in full on every agent spawn), and a `SKILL.md` of more than 500 lines (the limit the [Agent Skills specification](https://agentskills.io/specification) gives for a main `SKILL.md`, loaded in full whenever the skill is relevant). It checks `.claude/skills/` and `.agents/skills/` under the project, names the path in each finding, skips GSD's own `gsd-*` directories, and counts a line as a newline-terminated segment, so LF, CRLF and a missing final newline agree. The fix is to add a `description` that says what the skill does and when to use it, or to move detail into the skill's `references/` directory. The 500-line limit is fixed, not a config key. Not auto-fixable. The check reads `SKILL.md` only when it is a regular file of at most 256 KiB, opens at most 200 skill directories per root (sorted, after the name filter; the directory listing itself is not capped), and skips a directory whose name has characters outside letters, digits, `.`, `_` and `-`; an unreadable root or file gives no finding. Skill roots of other runtimes (`.cursor/skills`, `.github/skills`, `.codex/skills`) and global roots are not checked.
 
@@ -1694,9 +1700,9 @@ Manage GSD capabilities — first-party (shipped) and third-party overlays. CLI 
 
 ```bash
 gsd capability list --json                           # All capabilities as JSON
-gsd capability install ./my-cap --scope project      # Install a local capability into the project
-gsd capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
-gsd capability update my-cap                          # Upgrade from its recorded source
+gsd_exec capability install ./my-cap --scope project      # Install a local capability into the project
+gsd_exec capability install npm:@org/gsd-cap-x@^1 --yes   # Install from npm, granting executable-surface consent
+gsd_exec capability update my-cap                          # Upgrade from its recorded source
 gsd capability outdated --json                         # Which installed overlays have a newer version?
 gsd capability disable ui                             # Turn a FIRST-PARTY capability off (disable/enable/set are first-party only)
 gsd capability remove my-cap --scope project          # Turn the installed overlay off — remove it from the scope it was installed in
@@ -1919,18 +1925,18 @@ Audit an executed AI phase's evaluation coverage and produce an EVAL-REVIEW.md r
 
 ### `/gsd-update`
 
-Update GSD with changelog preview, and optionally sync skills or reapply local patches.
+Update GSD with changelog preview, and optionally check skills or reapply local patches.
 
 | Flag | Description |
 |------|-------------|
-| `--sync` | Sync skills from the GSD registry after updating |
+| `--sync --from <runtime> --to <runtime>` | Check the managed skills of one runtime. `--to` must name the same runtime as `--from`. A sync between runtimes is refused, so use the installer for a different runtime. `--dry-run` (default) and `--apply` cannot be used together. An unknown flag is refused. |
 | `--reapply` | Restore local modifications (patches) after updating |
 | `--interactive[=exceptions\|all]` | With `--reapply`: show each of your edits next to the stock text with a recommendation, and keep, retire, or rewrite it on your answer. `all` shows every edit. `exceptions` (the default for bare `--interactive`) shows only edits upstream adopted, partly adopted, reworded around, or orphaned, and keeps the rest. Any other value is rejected. See [Review reapplied patches hunk by hunk](how-to/review-reapplied-patches.md) |
 | `--next` / `--rc` | Target the `@next` RC dist-tag instead of `@latest` (installs or refreshes a release candidate, e.g. `1.4.0-rc.1`; see ADR #660) |
 
 ```bash
 /gsd-update                         # Check for updates and install
-/gsd-update --sync                  # Update and sync skills
+/gsd-update --sync --from claude --to claude   # Check the skills of one runtime
 /gsd-update --reapply               # Update and reapply local patches
 /gsd-update --reapply --interactive=all  # Decide each reapplied edit yourself
 /gsd-update --next                  # Install from the @next RC dist-tag
@@ -1948,7 +1954,10 @@ When the backup is non-empty, the update lists what it saved, flags anything
 that may no longer be compatible with the release just installed, and asks
 whether to restore. Declining leaves the backup untouched — it is never
 deleted — so you can restore later with
-`gsd-tools restore-custom-files --config-dir <config-dir> --apply`.
+`gsd-tools restore-custom-files --config-dir <config-dir> --apply`. This command
+restores to a configuration folder that the installer computes. It does not
+restore a settings file. For a different folder or a settings file, use
+`gsd_exec restore-custom-files`.
 
 ---
 
@@ -1968,13 +1977,15 @@ Review source files changed during a phase for bugs, security vulnerabilities, a
 | `--fix --auto` | No | Fix + re-review iteration loop, capped at 3 iterations. Stops early when the fixer reports no findings left in its scope, leaving out-of-scope findings in `REVIEW.md` |
 | *(reviewer-lane flag)* | No | Any flag `gsd_run review-lane flags` reports for the installed roster (e.g. `--codex`, `--agy`) — see below |
 
+An unknown flag, a flag without a value and a second phase number are refused before any work starts. The message holds the usage line.
+
 **Prerequisites:** Phase has been executed and has SUMMARY.md or git history
 **Produces:** `{phase}-REVIEW.md` with severity-classified findings; `{phase}-REVIEW-FIX.md` when `--fix` is used
 **Spawns:** `gsd-code-reviewer` agent; `gsd-code-fixer` agent (with `--fix`); requested external reviewer lane(s) (#4209 — see below)
 
 **Optional external reviewer lanes (#4209):** Pass one or more reviewer-lane flags — any flag the roster declares (run `gsd_run review-lane flags` to list them for your installation, e.g. `--codex`, `--agy`) — to have that lane independently review the same already-resolved file scope alongside the internal `gsd-code-reviewer` agent. The prompt sent to each lane carries only the repository root, canonical file paths, review depth, and base SHA — never source file contents — under four fixed prohibitions: no source mutation, no test execution, no background processes, no polling. An external lane's findings are corroborating evidence only: `gsd-code-reviewer` independently re-verifies every claim against the actual source before writing it to `REVIEW.md`, so there is exactly one `REVIEW.md` schema regardless of how many lanes ran. An explicitly requested lane that is unavailable or fails is reported as a warning — it never falls back to a raw provider CLI call. Omitting every reviewer-lane flag (the default) reviews with only the internal agent, unchanged from before #4209. This is distinct from `/gsd-review`, which reviews `PLAN.md` files before execution — see [Set up cross-AI review](how-to/set-up-cross-ai-review.md).
 
-**Reviewer lanes outside a phase:** call `gsd_run review-lane dispatch-step` directly (outside a workflow fence `gsd_run` is not defined; call `node <install>/gsd-core/bin/gsd-tools.cjs` instead), with changed files on stdin and `--repo-root`, `--depth`, `--base-sha`, `--run-dir` (a fresh temp dir; read each lane's `results[].reviewPath` from the JSON before removing it), `--cap-id code-review --point <point>`, `--explicit <slugs>` (all required). The `code-review` capability must be enabled via `workflow.code_review` and active at `<point>`: `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it. `--explicit` takes comma-separated canonical slugs, not flag aliases (`antigravity`, not `agy`); flags are space-separated (`--depth quick`). See `commands/gsd/code-review.md` for details.
+**Reviewer lanes outside a phase:** call `gsd_run review-lane dispatch-step` directly (if your shell has no `gsd_run`, call `node <install>/gsd-core/bin/gsd-tools.cjs` instead), with changed files on stdin and `--repo-root`, `--depth`, `--base-sha`, `--run-dir` (a fresh temp dir; read each lane's `results[].reviewPath` from the JSON before removing it), `--cap-id code-review --point <point>`, `--explicit <slugs>` (all required). The `code-review` capability must be enabled via `workflow.code_review` and active at `<point>`: `execute:post`, or `execute:wave:post` when `workflow.code_review_point` selects it. `--explicit` takes comma-separated canonical slugs, not flag aliases (`antigravity`, not `agy`); flags are space-separated (`--depth quick`). See `commands/gsd/code-review.md` for details.
 
 **Optional structural pre-pass:** Set `code_quality.fallow.enabled` to `true` to run fallow before the agent review. GSD writes `{phase}/FALLOW.json` and embeds a `Structural Findings (fallow)` section in `REVIEW.md`. Configure scope and profile with `code_quality.fallow.scope` and `code_quality.fallow.profile`.
 
@@ -2072,6 +2083,12 @@ Reviewers are prompted to verify the plan's claims against the actual repository
 Reviewers reached through `--all` or `review.default_reviewers` behave differently: an undetected reviewer there is reported as an info note and skipped. Use `--all` for "whatever is available on this host", and `review.default_reviewers` for a preferred subset that may vary by host.
 
 **Changed egress destination:** a reviewer lane is sent your plan text, requirements, research findings, and `CONTEXT.md` decisions. For the local-server lanes (`--ollama`, `--lm-studio`, `--llama-cpp`) the destination comes from a config key such as `review.ollama_host`, which is an ordinary editable value — including by a pull request. If you installed such a lane as a capability and its host has changed since you consented to it, GSD **blocks that lane and tells you both destinations** rather than sending your plans somewhere you did not approve. Re-consent to allow the new host. First-party lanes shipped with GSD are unaffected, and a lane you never consented to is not blocked — there is nothing to compare it against.
+
+To see the new host, run `gsd_exec capability update <id> --scope project`.
+The command stops and records nothing.
+To allow the host, run `gsd_exec capability update <id> --scope project --yes`.
+This rule also covers the HTTP probe of a lane that starts a program.
+That probe sends no plan data.
 
 **Default reviewer behavior (no flags):**
 - If `review.default_reviewers` is **unset**, `/gsd-review` runs all detected reviewers (current default behavior).
@@ -2208,6 +2225,8 @@ Capture ideas, tasks, notes, and seeds to their appropriate destination. Default
 /gsd-capture --list-seeds                          # Audit all captured seeds
 /gsd-capture --list-seeds dormant                  # Filter seeds by status
 ```
+
+`--backlog` without a description stops with an error and creates nothing (#7705).
 
 ---
 
@@ -2377,6 +2396,8 @@ node gsd-tools.cjs effort sync --apply    # write the changes
 | `--dry-run` | Explicit dry run (the default) |
 | `--runtime <name>` | Override the runtime instead of reading it from config |
 | `--config-dir <path>` | Point at a specific runtime config directory |
+
+`gsd_run effort sync` accepts for `--config-dir` a configuration folder that the installer computes, or the temporary folder. For a different folder, use `gsd_exec effort sync`.
 
 **On `claude`** it re-syncs the `effort:` frontmatter of installed `gsd-*.md` agents.
 An explicit `--config-dir` takes precedence. Otherwise, a project-local Claude install uses its adjacent `.claude/agents/` directory; other installs use the global Claude agents directory. If the selected directory exists but has no `gsd-*.md` files, the report includes `reason: "no GSD agent files found"`.
@@ -2625,17 +2646,13 @@ node gsd-tools.cjs state complete-phase --phase 3
 Persist, re-read and remove the external-reviewer lane evidence that `/gsd-code-review` carries into
 `code-review-fix --auto` re-reviews (#5019). The state is a file under `$TMPDIR` (`/tmp` when unset, `os.tmpdir()` on Windows) keyed to the
 review file, `<suffix>\n<auto|once>\n<block>`; nothing is written into the project or its git metadata.
-A `--fix --auto` `code-review` run persists at dispatch (an empty block persists nothing and removes the lane directory), and clears at
-`check_empty_scope` (any `--fix` run), in `commit_review` (`--keep-auto` keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise `commit_review` clears it) and when the
-reviewer agent fails. The first two clears run only when their shell holds `FIX_FLAG=true` or `FIX_AUTO=true` respectively. A run without `--fix --auto` persists nothing and keeps the single lane-directory removal in `commit_review` it had before; `code-review-fix` reads before each re-review and clears at every exit after `REVIEW_PATH`
-is computed (its phase-validation exits precede that, and a nonexistent phase has no evidence to remove).
+The verbs of a run do this work (#7878). `review-lane dispatch-step --run` keeps the evidence, for an `--auto` run until the fix ends. `review.scope` with `--fix`, a failed `review.start`, `review.accept`, a stopped fix pass and `review.fix-finish` remove it. After a failed reviewer, `code-review.md` calls `lane-evidence-clear --run`. An `--auto` run with a valid REVIEW.md keeps the evidence through `review.accept`.
 
-The key is `sha256(path.resolve(reviewPath))`, resolved against the verb's working directory. A failed state write keeps the lane directory, because the initial reviewer still cites it. `commit_review` and a `--fix --auto` reviewer failure remove it only while their shell still holds `LANE_RUN_DIR`; otherwise it stays in `$TMPDIR`. The same holds when a `--fix --auto` run with a valid REVIEW.md finds no readable state. The reviewer-failure clear is skipped only when its shell holds `FIX_AUTO=false`.
-`lane-evidence-clear` removes a malformed state. It leaves the lane directory that state may name, because the suffix of a malformed state cannot be trusted.
-The state is bound to the review path, not to one REVIEW.md; the stored block carries its own UNVERIFIED framing, written at dispatch.
+The key is `sha256(path.resolve(reviewPath))`, resolved against the working directory of the verb. A failed state write keeps the lane directory, because the reviewer still cites it.
+`lane-evidence-clear` removes a malformed state. It leaves the lane directory that such a state names, because its suffix cannot be trusted.
 
 **Prerequisites:** none — they read no project state and need no resolvable project root
-**Produces:** `lane-evidence-read` prints the block exactly as stored, or nothing; the others print nothing. All exit 0 whether or not there was anything to do; non-zero only for a usage error (an empty `<review-path>`, an invalid `<suffix>` or mode, an unknown flag or an extra argument) and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears)
+**Produces:** `lane-evidence-read` prints the block exactly as stored, or nothing; the others print nothing. All exit 0 whether or not there was anything to do; non-zero only for a usage error (an empty `<review-path>`, an invalid `<suffix>` or mode, an unknown flag or an extra argument) and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `review.accept` then clears)
 
 ```bash
 printf '%s' "$EXTERNAL_EVIDENCE_BLOCK" | gsd_run lane-evidence-persist "$REVIEW_PATH" "$SUFFIX" auto
@@ -2651,9 +2668,8 @@ directory. A symlinked or foreign-owned state or lane directory is never followe
 
 ### `runtime-identity`
 
-Report the package coordinates of the `gsd-tools` that is executing. Used by the runtime
-launcher preamble to confirm a shipped workflow reached this package's tool rather than a
-different package that also provides a `gsd-tools` binary.
+Report the package coordinates of the `gsd-tools` that is executing. Use it to find out if a
+`gsd-tools` binary belongs to this package or to a different package that also provides one.
 
 **Prerequisites:** none — it reads no project state and needs no resolvable project root
 **Produces:** a JSON identity payload on stdout
@@ -2677,20 +2693,7 @@ node gsd-tools.cjs runtime-identity
 `--raw` emits the same payload on a single line.
 
 The payload is additive-only: consumers must ignore unrecognized keys. `version` is
-reported but is **not** asserted by the launcher check — identity alone determines whether
-the check passes, so a `0.0.0` development tree still verifies.
-
-The launcher preamble runs this verb once, immediately after it resolves a tool and before
-any workflow verb executes. It matches the `--raw` output **anchored to the start** of the
-payload — a substring search would accept `{"packageName":"get-shit-done-cc","note":
-"@opengsd/gsd-core"}` — and exports the outcome as `GSD_IDENTITY_STATUS`:
-
-| `GSD_IDENTITY_STATUS` | Meaning |
-|---|---|
-| `ok` | The resolved tool proved it is `@opengsd/gsd-core`. |
-| `unverified` | It did not. Either a different package, or an `@opengsd/gsd-core` older than this verb. The preamble prints one line to stderr and continues — the rollout is warn-then-fail. |
-
-The same verb is still useful by hand for answering "which tool am I actually running?".
+reported only. A `0.0.0` development tree still reports the correct package name.
 
 See [Diagnose which gsd-tools is running](how-to/diagnose-a-foreign-gsd-tools.md) for using it,
 and [Runtime identity](FEATURES.md#168-runtime-identity) for the rationale.

@@ -13,6 +13,8 @@ const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // time, so requiring it here at the top does not cycle.
 const { homePair } = require('./helpers/isolated-env.cjs');
 
+const { asyncExecCommand, entryFor, EXEC_PATH } = require('./helpers/launcher-entry.cjs');
+
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 // Session-IDENTITY vars. Blanked so a child cannot inherit the developer's
@@ -264,6 +266,15 @@ function refuseWhatNeedsAProcess(helper, cwd, env) {
   }
 }
 
+/**
+ * What `gsd-exec.cjs` runs, for an in-process call of a verb of `gsd_exec` (#7875): the in-process
+ * entry points of gsd-tools are `gsd_run`, so such a call passes the launcher to `main` itself.
+ */
+function asExec() {
+  const calledAt = Date.now();
+  return () => require(TOOLS_PATH).main(calledAt, 'gsd_exec');
+}
+
 /** The options both in-process helpers give the CLI. */
 function inProcessOptions(argv, cwd, env) {
   return { argv, cwd, env: { ...process.env, ...testEnvBase(), ...env }, maxBufferBytes: SPAWNED_MAX_BUFFER_BYTES };
@@ -332,7 +343,13 @@ function runCliSyncChecked(helper, args, cwd, env) {
   refuseWhatNeedsAProcess(helper, cwd, env);
   const argv = gsdToolsArgv(args);
   try {
-    return { argv, result: require(TOOLS_PATH).runCliSync(inProcessOptions(argv, cwd, env)) };
+    const options = inProcessOptions(argv, cwd, env);
+    if (entryFor(argv) !== EXEC_PATH) return { argv, result: require(TOOLS_PATH).runCliSync(options) };
+    // gsd_exec has no runCliSync of its own, so an asynchronous verb is refused here, before it starts.
+    const command = asyncExecCommand(argv);
+    if (command) throw Object.assign(new Error('asynchronous verb'), { code: 'in_process_async_command', command });
+    const { runInProcessSync } = require('../gsd-core/bin/lib/in-process-cli.cjs');
+    return { argv, result: runInProcessSync(asExec(), { ...options, scriptPath: EXEC_PATH }) };
   } catch (err) {
     if (err && err.code === 'in_process_async_command') {
       throw new Error(
@@ -360,7 +377,10 @@ async function runGsdToolsAsync(args, cwd = process.cwd(), env = {}) {
 
   const argv = gsdToolsArgv(args);
   try {
-    return helperResult(await require(TOOLS_PATH).runCli(inProcessOptions(argv, cwd, env)), argv);
+    const options = inProcessOptions(argv, cwd, env);
+    if (entryFor(argv) !== EXEC_PATH) return helperResult(await require(TOOLS_PATH).runCli(options), argv);
+    const { runInProcess } = require('../gsd-core/bin/lib/in-process-cli.cjs');
+    return helperResult(await runInProcess(asExec(), { ...options, scriptPath: EXEC_PATH }), argv);
   } catch (err) {
     return helperFailure(err);
   }
@@ -389,7 +409,8 @@ async function runGsdToolsAsync(args, cwd = process.cwd(), env = {}) {
  */
 function runGsdToolsCaptured(args, cwd = process.cwd(), env = {}) {
   if (process.env.GSD_TEST_CLI_MODE === 'process') {
-    const spawned = processSeam.runNode([TOOLS_PATH, ...gsdToolsArgv(args)], {
+    const argv = gsdToolsArgv(args);
+    const spawned = processSeam.runNode([entryFor(argv), ...argv], {
       cwd,
       env: { ...process.env, ...testEnvBase(), ...env },
       timeoutMs: LOOP_HOOK_POINT_CLI_TIMEOUT_MS,
@@ -436,7 +457,7 @@ function runGsdToolsProcess(args, cwd = process.cwd(), env = {}) {
   // to inject TIMED_OUT / BUFFER_OVERFLOW / SPAWN_FAILED without waiting on
   // real subprocess timers.
   function attempt() {
-    return processSeam.runNode([TOOLS_PATH, ...argv], {
+    return processSeam.runNode([entryFor(argv), ...argv], {
       cwd,
       env: childEnv,
       timeoutMs: LOOP_HOOK_POINT_CLI_TIMEOUT_MS,

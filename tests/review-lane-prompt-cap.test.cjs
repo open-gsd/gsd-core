@@ -21,9 +21,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
-const { createTempProject, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
+const { createTempProject, createTempDir, cleanup, runGsdToolsAsync } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
   resolveLaneCap,
   checkPromptAgainstCap,
@@ -378,14 +379,18 @@ function makeProject(t, config = {}) {
     { mode: 0o755 },
   );
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify(config, null, 2));
-  return { dir, binDir, runDir, seen, promptPath: path.join(runDir, 'gsd-review-prompt.md') };
+  // A home folder of its own, never the project: `gsd_run` keeps the files of a home below a temp
+  // folder out of the temp exception (#7875).
+  const home = createTempDir('gsd-home-');
+  t.after(() => cleanup(home));
+  return { dir, home, binDir, runDir, seen, promptPath: path.join(runDir, 'gsd-review-prompt.md') };
 }
 
 async function invoke(p, extraArgs = [], slug = 'claude') {
   const r = await runGsdToolsAsync(
     ['review-lane', 'invoke', '--slug', slug, '--run-dir', p.runDir, '--repo-root', p.dir, ...extraArgs],
     p.dir,
-    isolatedEnv({ home: p.dir, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
+    isolatedEnv({ home: p.home, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
   );
   assert.ok(r.output, `review-lane invoke printed nothing: ${r.error}`);
   return JSON.parse(r.output);
@@ -798,5 +803,67 @@ describe('#4559 review-lane invoke refuses through the argv-file-ref and openai-
     assert.equal(res.refusal.estimatedTokens, Math.ceil(body.length / 4));
     assert.equal(res.refusal.cap, 5324);
     assert.equal(res.refusal.capSource, 'context-window');
+  });
+});
+
+// A child must not depend on the end of a socket to know that its input is complete.
+describe('#7912 what a lane gives its reviewer CLI as stdin', () => {
+  test('the reviewer CLI gets the prompt file itself as stdin', { skip: POSIX_ONLY }, async (t) => {
+    const p = makeProject(t);
+    const kindFile = path.join(p.dir, 'stdin-kind.txt');
+    const copy = path.join(p.dir, 'stdin-copy.txt');
+    fs.writeFileSync(
+      path.join(p.binDir, 'claude'),
+      '#!/usr/bin/env bash\n' +
+        'if [ "$1" = "--help" ] || [ "$1" = "--version" ]; then echo "claude 0.0.0 --model --effort"; exit 0; fi\n' +
+        `if [ -f /dev/stdin ]; then echo file > "${kindFile}"; else echo other > "${kindFile}"; fi\n` +
+        `cat > "${copy}"\n` +
+        'echo "a review body long enough to clear the empty-output guard."\n',
+      { mode: 0o755 },
+    );
+    const head = 'first line\r\nh\u00e9llo w\u00f6rld \u2713\r\n';
+    fs.writeFileSync(p.promptPath, head + lfText(CHARS_UNDER - head.length));
+
+    const res = await invoke(p);
+
+    assert.equal(fs.readFileSync(kindFile, 'utf8').trim(), 'file');
+    assert.ok(fs.readFileSync(copy).equals(fs.readFileSync(p.promptPath)), 'the CLI must read the bytes of the prompt file');
+    assert.equal(res.ok, true);
+  });
+
+  test('a folder in place of the prompt file is an error, and the reviewer CLI is not started', { skip: POSIX_ONLY }, async (t) => {
+    const p = makeProject(t);
+    fs.mkdirSync(p.promptPath);
+
+    const r = await runGsdToolsAsync(
+      ['review-lane', 'invoke', '--slug', 'claude', '--run-dir', p.runDir, '--repo-root', p.dir],
+      p.dir,
+      isolatedEnv({ home: p.home, path: `${p.binDir}${path.delimiter}${process.env.PATH}` }),
+    );
+
+    assert.equal(r.success, false);
+    assert.match(String(r.error), /EISDIR/);
+    assert.equal(fs.existsSync(p.seen), false, 'the review call must not reach the CLI');
+  });
+
+  test('a lane without a prompt gets an empty stdin that is no socket', { skip: POSIX_ONLY }, async (t) => {
+    const p = makeProject(t);
+    const record = path.join(p.dir, 'stdin-record.txt');
+    fs.writeFileSync(
+      path.join(p.binDir, laneOf('coderabbit').invoke.binary),
+      '#!/usr/bin/env bash\n' +
+        'if [ -c /dev/stdin ]; then kind=null; else kind=other; fi\n' +
+        'bytes=$(cat | wc -c | tr -d " ")\n' +
+        `echo "$kind $bytes" >> "${record}"\n` +
+        'echo "a review body long enough to clear the empty-output guard."\n',
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(p.promptPath, 'a prompt this lane never receives');
+
+    await invoke(p, [], 'coderabbit');
+
+    const lines = splitLines(fs.readFileSync(record, 'utf8').trim());
+    assert.ok(lines.length >= 1);
+    for (const line of lines) assert.equal(line, 'null 0');
   });
 });

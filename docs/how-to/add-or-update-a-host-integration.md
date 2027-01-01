@@ -30,7 +30,7 @@ Read the docs and map them to the closed vocabulary. Do not pick a value unless 
 |---|---|
 | `embeddingMode` | An in-process programmatic plugin/extension API (`imperative`) vs. configuration files only (`declarative`). |
 | `commandSurface` | How custom commands are authored/invoked: `slash-file` (.md), `slash-toml`, `slash-programmatic`, `palette`, `prose-only`. |
-| `dispatch` | Sub-agent delegation: `namedDispatch`, `nested`, `maxDepth` (int; `-1` = documented-unbounded), `background`, `subagentToolkit` (`full`/`read-only`/`built-in-only`), `backgroundDispatch`, `isolation` (`harness-worktree`/`orchestrator-worktree`/`none`, #2584), `maxConcurrency` (positive integer — how many same-wave executors this host can run concurrently; no engine-side ceiling, unlike `maxDepth`; #3673). |
+| `dispatch` | Sub-agent delegation: `namedDispatch`, `nested`, `maxDepth` (int; `-1` = documented-unbounded), `background`, `subagentToolkit` (`full`/`read-only`/`built-in-only`), `backgroundDispatch`, `backgroundSurvivesHeadless` (whether background work outlives a one-shot run: `true`/`false` when the docs state it, `undocumented` when you searched and they do not; anything but `true` flattens in every session, #6119), `isolation` (`harness-worktree`/`orchestrator-worktree`/`none`, #2584), `maxConcurrency` (positive integer — how many same-wave executors this host can run concurrently; no engine-side ceiling, unlike `maxDepth`; #3673). |
 | `modelMode` | A programmatic model request/provider API (`active`) vs. instruction/per-agent-field only (`passive`). |
 | `hookBus` | The host fires lifecycle events a plugin subscribes to (`host`), an extension host owns the bus (`engine`), or no bus (`none`). **Independent of `hooksSurface`** — e.g. opencode has `hooksSurface: none` but `hookBus: host`. |
 | `stateIO` | `filesystem`, `sandboxed-storage` (web IDE, no arbitrary FS), or `session-log-append`. |
@@ -48,7 +48,7 @@ not state:
 "hostIntegration": {
   "embeddingMode": "declarative",
   "commandSurface": "slash-file",
-  "dispatch": { "namedDispatch": true, "nested": false, "maxDepth": 1, "background": false, "subagentToolkit": "undocumented", "backgroundDispatch": false, "isolation": "undocumented", "maxConcurrency": "undocumented" },
+  "dispatch": { "namedDispatch": true, "nested": false, "maxDepth": 1, "background": false, "subagentToolkit": "undocumented", "backgroundDispatch": false, "backgroundSurvivesHeadless": "undocumented", "isolation": "undocumented", "maxConcurrency": "undocumented" },
   "modelMode": "passive",
   "hookBus": "host",
   "stateIO": "filesystem",
@@ -61,6 +61,13 @@ not state:
 axis. It validates, but `negotiateHostCapabilities` **fail-closes** on it (degrades to the most
 restrictive known value) — so it is always safe and never a silent capability claim. A dispatch
 boolean, `maxDepth`, `isolation`, or `maxConcurrency` may also be `"undocumented"`.
+
+**Do not leave out `backgroundSurvivesHeadless` in a new descriptor.** It is the one optional
+dispatch field where an omission differs from `undocumented`. `shouldFlattenDispatch` flattens on
+`undocumented`, but an omitted field leaves the verdict to the other fields. Omit it only in a
+descriptor that predates the field (#6119). If that host can background (`cursor` today), record
+what you searched in its matrix section. For a host that the other fields already flatten, the
+omission changes nothing.
 
 **Do not conflate the orthogonal axes:** `commandStyle` (GSD's emission style) is *not*
 `commandSurface` (the host's surface type); the `hookEvents` dialect is *not* `hookBus` (bus
@@ -186,23 +193,6 @@ upgrades (multi-event hook bus; negotiated `dispatch.background`) this PR adds.
 >
 > Declaring an `agents` entry also takes effect on the **surface** path (`/gsd-surface` with `profile`, `enable`, `disable` or `reset`)
 > immediately, not only on install — the two paths are intentionally converged.
-
-## 8. Make the shell launcher find the host's install (#5169)
-
-The launcher's `_gsd_homes` candidate list is **generated** from each runtime's `configHome`
-descriptor, so a new runtime needs no launcher edit — only a regeneration:
-
-1. Declare `runtime.configHome` on the descriptor (`dot-home`, `dot-home-nested`, `xdg` or
-   `generic-agents-root`; `none` contributes nothing).
-2. Run `npm run build:lib && npm run gen:capability-registry && npm run sync:launcher`. The last step
-   rewrites `_gsd_homes` in `gsd-core/workflows/_runtime-launcher.snippet.sh` and the preamble in every
-   workflow and agent file that carries it.
-3. Commit the regenerated files. `tests/launcher-homes-derivation.test.cjs` fails if the snippet
-   differs from the descriptors, and it runs the real shell function against a fixture home for every
-   runtime to prove the launcher and the JS resolver pick the same install.
-
-If a runtime installs somewhere the descriptor cannot express, fix the descriptor; do not edit the
-snippet by hand — the next sync overwrites it.
 
 ---
 

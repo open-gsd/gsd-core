@@ -574,9 +574,9 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
       const gateContent = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'regression-gate.md'), 'utf8');
       const gateFence = extractBashBlocks(gateContent).find((b) => b.includes('PRIOR_VERIFICATIONS='));
       assert.ok(gateFence, 'regression-gate.md has a PRIOR_VERIFICATIONS fence');
-      // The harness prelude below stands in for the launcher preamble the fence carries.
+      // The harness prelude below supplies gsd_run.
       const head = gateFence
-        .split('\n').filter((l) => !l.startsWith('_GSD_SHIM_NAME='))
+        .split('\n')
         .map((l) => (l === '$ARGUMENTS' ? '7' : l)).join('\n').replaceAll('{phase_number}', '7');
       const parent = repo;
       repo = path.join(parent, 'proj7'); // the absolute path holds the phase number 7
@@ -849,6 +849,9 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
         const rel = `${WORKFLOWS}/${skill.replace(/^gsd-/, '')}.md`;
         if (!fs.existsSync(path.join(ROOT, rel))) return true;
         const text = read(rel);
+        // #7878: a workflow with a run hands its arguments to `run start`, which reads --ws and records the
+        // workstream for each later call with `--run`. code-review-run.process.test.cjs asks that of the verb.
+        if (/gsd_run run start [a-z-]+ --stdin <<'GSD_RUN_\{random\}'\r?\n\{arguments\}/.test(text)) return false;
         return !/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo -E " $GSD_ARGS "');
       });
     assert.deepEqual(unbound, [], 'set GSD_WS from $ARGUMENTS in the workflow, or add the skill to NOT_WORKSTREAM_SCOPED with a reason');
@@ -862,7 +865,8 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cleanup-ws-'));
     try {
       for (const ws of ['alpha', 'beta']) {
-        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases'), { recursive: true });
+        // A phase folder: the listing fence prints only folders that exist (#7976).
+        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases', '01-x'), { recursive: true });
       }
       const env = { ...process.env, GSD_SESSION_KEY: 'cleanup-ws' };
       // Only planning.inspect runs for real; every command that reads or moves files is echoed.

@@ -795,11 +795,11 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
   });
 
   test('elaboration: the external command writes its summary and error files', skipUnless('bash'), () => {
-    const lines = span(wf('execute-phase/detail/elaboration.md'), 'CANDIDATE_SUMMARY=', 'EXIT_CODE=$?');
+    const lines = span(wf('execute-phase/detail/elaboration.md'), 'CANDIDATE_SUMMARY=', '[ "$EXIT_CODE" -eq 0 ]');
     const out = run(
       lines,
       // The stub ignores its arguments: it copies the piped prompt to stdout and warns on stderr.
-      ['gsd_run() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
+      ['gsd_exec() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
       'cat "$CANDIDATE_SUMMARY" "$ERROR_LOG"; rm -f "$CANDIDATE_SUMMARY" "$ERROR_LOG" "$TASK_PROMPT_FILE"',
     );
     assert.match(out, /prompt\nwarned$/);
@@ -949,6 +949,21 @@ describe('#6055 R4: what a child script and the block hand each other (matrix 2-
     assert.deepEqual(read('X=$2 gsd_run state'), []);
   });
 
+  test('#7825: env named by path gives its command the assignments, as env by name does', () => {
+    assert.deepEqual(read('/usr/bin/env X=1 bash -c \'echo "$X"\''), []);
+    assert.deepEqual(read('/usr/bin/env PHASE_ARG=$2 gsd_run state'), ['noncanonical_binding']);
+  });
+
+  test('#7825: a name taken from the caller and exported has a value in the child, as in the block', () => {
+    const part = 'gsd-core/workflows/a/steps/p.md';
+    const taken = (body) => ({ [part]: `From the caller: \`X\`.\n\n${fence(body)}` });
+    const loader = { 'gsd-core/workflows/a.md': `${fence('X=1')}Read and execute \`${part}\`.\n` };
+    const child = 'bash -c \'echo "$X"\'';
+    assert.deepEqual(r4({ ...taken(`export X\n${child}`), ...loader }), []);
+    assert.deepEqual(r4({ ...taken(child), ...loader }), [`${part}:4 X`], 'not exported');
+    assert.deepEqual(r4(taken(`export X\n${child}`)), [`${part}:5 X`], 'no loader');
+  });
+
   test('row 3: an export that ends, or stands in another child, gives the child nothing', () => {
     const child = "bash -c 'echo \"$X\"'";
     for (const body of [`export X=1\nexport -n X\n${child}`, `export X=1\ndeclare +x X\n${child}`,
@@ -1096,5 +1111,24 @@ describe('#6055 the escape and the audit (matrix 29, 31)', () => {
     const suites = ['lint-shipped-contract.test.cjs', 'shipped-call-contracts.test.cjs']
       .map((name) => fs.readFileSync(path.join(__dirname, name), 'utf8')).join('');
     assert.deepEqual(fs.readdirSync(FIXTURES).filter((name) => !suites.includes(`'${name}'`)), []);
+  });
+});
+
+describe('#7875 the launcher of each call', () => {
+  const judged = (t, code) => {
+    const { report } = runJson(t, { ...CLEAN(), 'agents/x.md': `\`\`\`bash\n${code}\n\`\`\`\n` });
+    return report.findings.map((f) => `${f.rule} ${f.reason}`);
+  };
+
+  test('a flag that the verb does not have is reported on gsd_exec as on gsd_run', (t) => {
+    assert.deepEqual(judged(t, 'gsd_run capability state --nope'), ['R2 unknown_flag']);
+    assert.deepEqual(judged(t, 'gsd_exec capability update --all --nope'), ['R2 unknown_flag']);
+  });
+
+  test('a verb through the launcher that the registry does not name is reported', (t) => {
+    assert.deepEqual(judged(t, 'gsd_run capability update --all'), ['R1 wrong_launcher']);
+    assert.deepEqual(judged(t, 'gsd_exec capability state'), ['R1 wrong_launcher']);
+    assert.deepEqual(judged(t, 'gsd_exec capability update --all'), []);
+    assert.deepEqual(judged(t, 'gsd_run capability state'), []);
   });
 });

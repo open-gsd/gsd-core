@@ -144,7 +144,6 @@ describe('inline-run-end: the shell block reads the index again (#7387)', { skip
   /** Run the shipped block with the typed arguments in place of $ARGUMENTS; gsd_run prints its arguments on stderr. */
   function runBlock({ args = '01 --interactive', stdout, rc = 0 }) {
     const lines = span(STEP, 'IFS= read -rd', "' || {")
-      .filter((line) => !line.startsWith('_GSD_SHIM_NAME='))
       .map((line) => (line === '$ARGUMENTS' ? args : line.replace('{phase_number}', () => '01')));
     return runBash(lines, { stdout, rc }, {
       preamble: [`gsd_run() { printf '[%s]' "$@" >&2; printf %s "$STUB_OUT"; return "$STUB_RC"; }`],

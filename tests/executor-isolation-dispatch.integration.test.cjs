@@ -187,11 +187,8 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
 
   test('#7292: both TDD blocks halt when the query exits 0 without answering true or false', (t) => {
     const root = path.join(tempDir(t), 'orch');
-    // The harness backend's block without its CLI bootstrap line, which would replace the stub.
-    const lines = extractFencedBashBlock(readFileNormalized(RESOLUTION_STEP_PATH), 0).split('\n');
-    const kept = lines.filter((l) => !l.startsWith('_GSD_SHIM_NAME='));
-    assert.equal(lines.length - kept.length, 1, 'exactly the bootstrap line is removed');
-    const harness = kept.join('\n')
+    // The harness backend's block; the stub supplies gsd_run.
+    const harness = extractFencedBashBlock(readFileNormalized(RESOLUTION_STEP_PATH), 0)
       .replaceAll('{phase_dir}', 'phase-dir').replaceAll('{plan_file}', 'plan.md');
     for (const [name, block] of [['dispatch', createBlock(content)], ['harness', harness]]) {
       for (const stub of [':', 'echo maybe']) {

@@ -3,7 +3,7 @@
 Read in full when `workflow.compact_content` is `false` (the default) — see
 `gsd-core/references/compact-content-gate.md` for the check and resolution rule this
 spine defers to. Each `§` below is the full text the spine condenses at the point it
-names.
+names. The spine also reads § 1 and § 2 before their actions when `workflow.compact_content` is `true`.
 
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
@@ -13,7 +13,6 @@ If user chooses [A] (Acknowledge):
 1. Re-run `: "${GSD_WS?}"; gsd_run query audit-open --json ${GSD_WS:+--ws=${GSD_WS##* }}` to get structured data.
 2. Acknowledge every open item through the `audit-open acknowledge` CLI writer — this is what actually suppresses each item starting at the NEXT `audit-open` scan; the STATE.md table in step 3 is a disclosure record only, it is no longer the suppression mechanism. Every acknowledge call's exit status is accumulated (`ACK_FAILURES`); the step HALTS before closing if any failed — a refusal (`unsupported_heading_shape`, `ambiguous`, `not_found`, missing file, etc.) must never be silently discarded and let the close proceed as if everything were suppressed. When the block halts, the rows it printed are still written to STATE.md first (step 3), because a later audit does not list those items again. `AUDIT_JSON` uses the same `@file:` large-payload sentinel handling `INIT_MANAGER` uses in `verify_readiness` below — `io.output` swaps any JSON payload over 50000 chars for a `@file:<path>` marker, and feeding that literal string to `jq` would silently make every loop body below iterate zero times:
    ```bash
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
    if ! command -v jq >/dev/null 2>&1; then
      echo "ERROR: jq is missing — install it. HALTING before any acknowledge call." >&2
      exit 1
@@ -200,9 +199,9 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p') # Read-loaded file: write the command's original argument string in place of $GSD_ARGS
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-INIT_CM=$(gsd_run query init.complete-milestone ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT_CM=$(gsd_run query init.complete-milestone ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT_CM" == @file:* ]]; then INIT_CM=$(cat "${INIT_CM#@file:}"); fi
 ```
 
@@ -221,9 +220,10 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick phase_branch_template | sed 's/{.*//')
+BRANCH_TEMPLATE=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick phase_branch_template) || exit
+BRANCH_PREFIX=$(printf '%s\n' "$BRANCH_TEMPLATE" | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
-PHASE_BRANCHES=$(git branch --list "${BRANCH_PREFIX}*" 2>/dev/null | sed 's/^\*//' | tr -d ' ')
+PHASE_BRANCHES=$(git branch --list --format='%(refname:lstrip=2)' "${BRANCH_PREFIX}*" 2>/dev/null)
 ```
 
 **For "milestone" strategy:**
@@ -235,9 +235,10 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-BRANCH_PREFIX=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick milestone_branch_template | sed 's/{.*//')
+BRANCH_TEMPLATE=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "1" --pick milestone_branch_template) || exit
+BRANCH_PREFIX=$(printf '%s\n' "$BRANCH_TEMPLATE" | sed 's/{.*//')
 [ -n "$BRANCH_PREFIX" ] || { echo "ERROR: empty branch prefix; it would match every branch" >&2; exit 1; }
-MILESTONE_BRANCH=$(git branch --list "${BRANCH_PREFIX}*" 2>/dev/null | sed 's/^\*//' | tr -d ' ' | head -1)
+MILESTONE_BRANCH=$(git branch --list --format='%(refname:lstrip=2)' "${BRANCH_PREFIX}*" 2>/dev/null | head -1)
 ```
 
 **If no branches found:** Skip to git_tag.
@@ -258,68 +259,145 @@ Options:
 
 AskUserQuestion with options: Squash merge (Recommended), Merge with history, Delete without merging, Keep branches.
 
-**Squash merge:**
+**Squash merge and Merge with history:**
+
+One block does both. Before you run it, set `MERGE_STYLE` in it: `squash` for Squash merge, `history` for Merge with history. The block runs in its own shell. At its top, set `BRANCHING_STRATEGY`, `COMMIT_DOCS` and `BASE_BRANCH`, each in single quotes. Then copy there the lines of the block above that set `PHASE_BRANCHES` or `MILESTONE_BRANCH`.
+
+A stopped squash merge records no merge in git. After you commit a resolved conflict, run the block for the branches after that one only. Put only those names in `PHASE_BRANCHES`. When files were in the way, git merged nothing: run the block for that branch and the ones after it. A stopped merge with history can run the full block again.
 
 ```bash
+MERGE_STYLE="${MERGE_STYLE:-}"   # write squash or history here, from the answer
+case "$MERGE_STYLE" in squash|history) ;; *) echo "ERROR: MERGE_STYLE must be squash or history" >&2; exit 1 ;; esac
 CURRENT_BRANCH=$(git branch --show-current)
-git checkout ${BASE_BRANCH}
+stop() { printf 'ERROR: %s You started on %q.\n' "$1" "$CURRENT_BRANCH" >&2; exit 1; }
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: HEAD is detached. Check out a branch, then start again." >&2; exit 1; }
+# A staged file of the user would go into the merge commit. Here and below, the setting
+# diff.relative must not hide a file outside this folder.
+git -c diff.relative=false diff --cached --quiet || stop "there are staged changes. Commit or unstage them, then start again."
+[ -n "${BASE_BRANCH}" ] || stop "there is no base branch."
+case "$BRANCHING_STRATEGY" in phase) BRANCHES=$PHASE_BRANCHES ;; milestone) BRANCHES=$MILESTONE_BRANCH ;; *) BRANCHES= ;; esac
+[ -n "$BRANCHES" ] || stop "there is no branch to merge."
+# icase: on a disk that ignores letter case, state.md and STATE.md are one file. The disk
+# decides this, not core.ignorecase: there, the name head finds the file HEAD of git.
+match=literal
+[ ! -e "$(git rev-parse --git-dir)/head" ] || match=icase,literal
+for ref in $(printf '%s\n' "$BASE_BRANCH" "$BRANCHES"); do
+  # Only a local branch: a checkout of another name detaches HEAD, and a tag can have the same name.
+  git rev-parse -q --verify "refs/heads/$ref^{commit}" >/dev/null \
+    || stop "there is no local branch $(printf %q "$ref"). Create it, or set git.base_branch to the name of a local branch. Then start again."
+  [ "$COMMIT_DOCS" = "false" ] || continue
+  # git can replace an ignored file without a message. Compare each .planning/ path of
+  # $ref, and each parent of it that is not a folder here, with the untracked files.
+  while IFS= read -r -d '' p; do
+    q=$p
+    while :; do
+      if [ -L "$q" ] || { [ -e "$q" ] && { [ "$q" = "$p" ] || [ ! -d "$q" ]; }; }; then
+        # icase knows ASCII letters only, so a path without a tracked match stops too. An empty
+        # folder stops too: run no git command inside a folder that the project supplies.
+        others=$(git ls-files -o -- ":($match)$q") || stop "git cannot list the files that it does not track."
+        tracked=$(git ls-files -- ":($match)$q") || stop "git cannot list the files that it tracks."
+        if [ -n "$others" ] || [ -z "$tracked" ]; then
+          stop "git does not track what is at $(printf %q "$q"), and $(printf %q "$ref") has $(printf %q "$p"). Move such files away or commit them, then start again."
+        fi
+      fi
+      case "$q" in */*) q=${q%/*} ;; *) break ;; esac
+    done
+  done < <(git ls-tree -r -z --name-only "refs/heads/$ref" -- .planning/)
+done
+git checkout "${BASE_BRANCH}" -- || exit 1
 
-if [ "$BRANCHING_STRATEGY" = "phase" ]; then
-  # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
-  # `$VAR` word-splits under bash but not zsh, collapsing every element onto
-  # one iteration there.
-  for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    git merge --squash "$branch"
-    # Strip .planning/ from staging if commit_docs is false
-    if [ "$COMMIT_DOCS" = "false" ]; then
-      git reset HEAD .planning/ 2>/dev/null || true
-    fi
-    git commit -m "feat: $branch for v[X.Y]"
-  done
-fi
-
-if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  git merge --squash "$MILESTONE_BRANCH"
-  # Strip .planning/ from staging if commit_docs is false
-  if [ "$COMMIT_DOCS" = "false" ]; then
-    git reset HEAD .planning/ 2>/dev/null || true
+# After a failed merge: go on only if commit_docs is false, each conflict is in
+# .planning/ and HEAD has each such file. Else change nothing and stop.
+check_conflicts() { # <branch>
+  local p name only=1 how="Resolve it and commit it." next="run this block again"
+  name=$(printf %q "$1")
+  if git -c diff.relative=false diff --quiet --diff-filter=U; then
+    [ "$MERGE_STYLE" = "history" ] || next="run this block for this branch and the ones after it"
+    stop "git did not merge $name. Move the files that git names out of the way, or read the git text above. Then $next."
   fi
-  git commit -m "feat: $MILESTONE_BRANCH for v[X.Y]"
-fi
-
-git checkout "$CURRENT_BRANCH"
-```
-
-**Merge with history:**
-
-```bash
-CURRENT_BRANCH=$(git branch --show-current)
-git checkout ${BASE_BRANCH}
-
-if [ "$BRANCHING_STRATEGY" = "phase" ]; then
-  # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
-  # `$VAR` word-splits under bash but not zsh, collapsing every element onto
-  # one iteration there.
-  for branch in $(printf '%s' "$PHASE_BRANCHES"); do
-    git merge --no-ff --no-commit "$branch"
-    # Strip .planning/ from staging if commit_docs is false
-    if [ "$COMMIT_DOCS" = "false" ]; then
-      git reset HEAD .planning/ 2>/dev/null || true
-    fi
-    git commit -m "Merge branch '$branch' for v[X.Y]"
-  done
-fi
-
-if [ "$BRANCHING_STRATEGY" = "milestone" ]; then
-  git merge --no-ff --no-commit "$MILESTONE_BRANCH"
-  # Strip .planning/ from staging if commit_docs is false
+  [ "$MERGE_STYLE" = "history" ] || next="run this block for the branches after this one only"
   if [ "$COMMIT_DOCS" = "false" ]; then
-    git reset HEAD .planning/ 2>/dev/null || true
+    # Git decides by exit code: a conflict outside .planning/ of this folder stops.
+    git -c diff.relative=false diff --quiet --diff-filter=U -- ':/' ':(exclude).planning' || only=0
+    while IFS= read -r -d '' p; do
+      git cat-file -e "HEAD:./$p" 2>/dev/null && continue
+      only=0
+      # The merged branch moved a file here: stage 2 is the base text at the new path.
+      ! git cat-file -e ":2:./$p" 2>/dev/null \
+        || stop "the merge of $name stopped: a file moved into .planning/ as $(printf %q "$p"). Put it back at its source path or commit it by hand. Then $next."
+    done < <(git --no-optional-locks diff -z --name-only --relative --diff-filter=U -- .planning/)
+    [ "$only" = 0 ] || return 0
+    how="Resolve it, run 'git reset -q HEAD -- .planning/', then commit."
   fi
-  git commit -m "Merge branch '$MILESTONE_BRANCH' for v[X.Y]"
-fi
+  stop "the merge of $name stopped on a conflict. $how Then $next."
+}
 
-git checkout "$CURRENT_BRANCH"
+# The new .planning/ files that a merge leaves on disk, each as "<hash of its text> <path>".
+left=()
+
+# commit_docs false: each .planning/ file that this merge changed leaves the index.
+# A file that HEAD has gets its text of HEAD again. A new file stays on disk.
+restore_planning() { # <branch>
+  local p
+  while IFS= read -r -d '' p; do
+    git --literal-pathspecs reset -q HEAD -- "$p" || stop "cannot take $(printf %q "$p") out of the merge of $(printf %q "$1")."
+    if git cat-file -e "HEAD:./$p" 2>/dev/null; then
+      git --literal-pathspecs checkout -q HEAD -- "$p" || stop "cannot restore $(printf %q "$p") after the merge of $(printf %q "$1")."
+    else
+      left+=("$(git rev-parse -q --verify "refs/heads/$1:./$p") $p")
+    fi
+  done < <(git --no-optional-locks diff --cached --no-renames -z --name-only --relative -- .planning/)
+  # Nothing of .planning/ stays staged, also when the list above could not be read.
+  git reset -q HEAD -- .planning/ || stop "cannot take the planning files out of the merge of $(printf %q "$1")."
+}
+
+merge_one() { # <branch>
+  local message="feat: $1 for v[X.Y]" entry p now
+  # A file that an earlier merge left on disk blocks this merge when this branch changes it. Remove
+  # it only when its text is still the text that the merge left. The user can have changed it.
+  for entry in "${left[@]}"; do
+    p=${entry#* }
+    [ -f "$p" ] || continue
+    git cat-file -e "refs/heads/$1:./$p" 2>/dev/null || continue
+    ! git --literal-pathspecs diff --quiet "HEAD...refs/heads/$1" -- "$p" || continue
+    now=$(git hash-object -- "$p") || continue
+    [ -z "${entry%% *}" ] || [ "${entry%% *}" != "$now" ] || rm -f -- "$p"
+  done
+  if [ "$MERGE_STYLE" = "squash" ]; then
+    # --ff: the setting merge.ff must not decide.
+    git merge --ff --squash "refs/heads/$1" || check_conflicts "$1"
+  else
+    message="Merge branch '$1' for v[X.Y]"
+    git merge --no-ff --no-commit "refs/heads/$1" || check_conflicts "$1"
+  fi
+  [ "$COMMIT_DOCS" != "false" ] || restore_planning "$1"
+  # A commit with nothing in it is not a failure. A merge that is still open is one.
+  if ! { git commit -m "$message" || git -c diff.relative=false diff --cached --quiet; } || git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    stop "the commit for $(printf %q "$1") failed. Correct it and commit, then continue with the next branch."
+  fi
+}
+
+# Rewrapped through unquoted command substitution (gsd-core#4109): a bare
+# `$VAR` word-splits under bash but not zsh, collapsing every element onto
+# one iteration there.
+for branch in $(printf '%s' "$BRANCHES"); do
+  merge_one "$branch"
+done
+
+# A file that is left on disk blocks the checkout when the start branch tracks it. Remove it only
+# when the start branch has the same text, which the checkout writes again. A failed read gives no
+# hash, and no hash is equal to no other.
+for entry in "${left[@]}"; do
+  p=${entry#* }
+  [ -f "$p" ] || continue
+  h=$(git rev-parse -q --verify "refs/heads/$CURRENT_BRANCH:./$p") || continue
+  if [ -n "$h" ] && [ "$h" = "$(git hash-object -- "$p")" ]; then
+    rm -f -- "$p"
+  fi
+done
+
+git checkout "$CURRENT_BRANCH" -- \
+  || { printf 'ERROR: the merges are committed, but git cannot go back to %q. Move the files that git names out of the way, then check out that branch.\n' "$CURRENT_BRANCH" >&2; exit 1; }
 ```
 
 **Delete without merging:**

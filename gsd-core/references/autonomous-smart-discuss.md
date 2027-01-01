@@ -14,7 +14,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # This file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
+PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM}) || exit
 ```
 
 Parse from JSON: `phase_dir`, `phase_slug`, `padded_phase` as `PADDED_PHASE`, `phase_name`.
@@ -31,9 +31,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
+PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path) || exit
 cat "${PROJECT_PATH}" 2>/dev/null || true
 cat "${PLANNING_ROOT}/REQUIREMENTS.md" 2>/dev/null || true
 cat "${PLANNING_ROOT}/STATE.md" 2>/dev/null || true
@@ -48,7 +48,7 @@ Extract from these:
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
 for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done) | sort
@@ -114,7 +114,7 @@ Read the 3-5 most relevant files to understand existing patterns.
 
 ```bash
 : "${GSD_WS?}"
-DETAIL=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
+DETAIL=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM}) || exit
 ```
 
 Extract `goal`, `requirements`, `success_criteria` from the JSON response.

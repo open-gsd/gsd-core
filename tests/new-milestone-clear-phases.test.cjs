@@ -16,6 +16,7 @@ const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { writeState } = require('./fixtures/index.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 /** Return the raw text of every ```bash fenced block in `content`. */
@@ -670,15 +671,9 @@ test('execute-phase.md: awk extracts resolves_phase from YAML frontmatter', () =
 // enough if GSD_WS was never re-derived and is always empty at runtime.
 // ────────────────────────────────────────────────────────────────────────
 describe('new-milestone.md: workstream-aware PROJECT.md guard (#2308)', () => {
-  // #4456: executed fences below use the runtime-launcher preamble, which
-  // resolves gsd-tools.cjs via `${RUNTIME_DIR:-$(git rev-parse --show-toplevel
-  // || pwd)}`. Any fence run with an ISOLATED `cwd` (a tmpDir outside the
-  // repo) has no git repo to discover, and CI benches have no
-  // global `gsd_run` on PATH to fall back to — so RUNTIME_DIR must be set
-  // explicitly wherever an isolated `cwd` is used, or the preamble fails
-  // with "gsd-tools.cjs not found" (a real bench failure this fix hit).
-  const REPO_ROOT = path.join(__dirname, '..');
-  const runtimeDirEnv = { ...process.env, RUNTIME_DIR: REPO_ROOT };
+  // #4456: the executed fences below call `gsd_run`. Each script supplies it
+  // (a stub, or this checkout's CLI), because CI benches have no `gsd_run` on PATH.
+  const runtimeDirEnv = { ...process.env };
   const workflowPath = path.join(__dirname, '..', 'gsd-core', 'workflows', 'new-milestone.md');
   // readFileNormalized() strips \r\n -> \n before either extractor below slices
   // a fence out of `content` — both fences are handed to execFileSync('bash', ...)
@@ -756,7 +751,7 @@ describe('new-milestone.md: workstream-aware PROJECT.md guard (#2308)', () => {
     });
 
     function runStep1(argumentsValue) {
-      const script = `${withTypedArguments(step1Fence, argumentsValue)}\n` +
+      const script = `${gsdRunPrelude()}${withTypedArguments(step1Fence, argumentsValue)}\n` +
         'printf \'GSD_WS=[%s]\\nMILESTONE_ARG=[%s]\\n\' "$GSD_WS" "$MILESTONE_ARG"';
       const r = runHookSeam('-c', [script], { interpreter: 'bash', cwd: tmpDir, env: runtimeDirEnv });
       throwIfFailed(r, 'bash <step1 fence>');
@@ -820,7 +815,12 @@ describe('new-milestone.md: workstream-aware PROJECT.md guard (#2308)', () => {
 
       function runStep5(gsdWsArg) {
         const env = { ...runtimeDirEnv, GSD_WS: gsdWsArg };
-        const gsdRunStub = 'gsd_run() { printf "gsd_run_call:%s\\n" "$*"; }\n';
+        // #7876: the fence asks planning.inspect for the planning root and reads the milestone only when that root
+        // holds STATE.md. The stub answers by its own --ws, and only the root of this mode has a STATE.md.
+        const planningRoot = gsdWsArg ? '.planning/workstreams/search' : '.planning';
+        fs.mkdirSync(path.join(tmpDir, planningRoot), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, planningRoot, 'STATE.md'), '---\nmilestone: v1.0\n---\n');
+        const gsdRunStub = 'gsd_run() { if [ "$2" = "planning.inspect" ]; then case " $* " in *" --ws=search "*) echo .planning/workstreams/search ;; *) echo .planning ;; esac; return 0; fi; printf "gsd_run_call:%s\\n" "$*"; }\n';
         const r = runHookSeam('-c', [gsdRunStub + step5Fence], { interpreter: 'bash', cwd: tmpDir, env });
         throwIfFailed(r, 'bash <step5 fence>');
         return r.stdout;

@@ -17,5 +17,5 @@ group: Context Engineering Features
 - REQ-CTX-08: All hooks MUST fail silently and never block tool execution
 
 **Architecture:** Two-part bridge system:
-1. Statusline writes metrics to `/tmp/claude-ctx-{session}.json`
+1. Statusline writes metrics to `claude-ctx-{session}.json` in the context folder (see `docs/context-monitor.md`)
 2. Context monitor reads metrics and injects `additionalContext` warnings

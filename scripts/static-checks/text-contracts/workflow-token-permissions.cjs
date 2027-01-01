@@ -9,6 +9,44 @@
 // or step that is not a mapping, is a finding for that file and the other files are still checked.
 // Was tests/workflow-token-permissions.test.cjs.
 
+// #7944: `next` has a merge queue, and auto-merge armed with GITHUB_TOKEN cannot put a PR into it. So each step that
+// enables auto-merge must take GH_TOKEN from the repository's bot token. ci-timeout-report.yml is the one exception:
+// it may fall back to github.token, because its step also reports the missing token (HAS_BOT_TOKEN).
+// dependabot-auto-merge.yml holds that token under `pull_request_target`, so its trust boundary is pinned here too:
+// only that trigger, both identity conditions, no checkout or clone, no `${{ }}` in `run:`, pinned actions, and the
+// token only in the arming step. It arms the examined commit only (`--match-head-commit`), and a Dependabot push that is
+// not patch or minor disarms a PR that the workflow armed before.
+
+const DEPENDABOT = '.github/workflows/dependabot-auto-merge.yml';
+const BOT_TOKEN = '${{ secrets.GSD_BOT_PR_TOKEN }}';
+const HAS_BOT_TOKEN = "${{ secrets.GSD_BOT_PR_TOKEN != '' }}";
+const WARNED_FALLBACK = { rel: '.github/workflows/ci-timeout-report.yml', token: '${{ secrets.GSD_BOT_PR_TOKEN || github.token }}' };
+
+const PATCH = "steps.metadata.outputs.update-type == 'version-update:semver-patch'";
+const MINOR = "steps.metadata.outputs.update-type == 'version-update:semver-minor'";
+const ARM_IF = `${PATCH} || ${MINOR}`;
+// `!cancelled()`: a failed metadata step leaves the update type empty, and that must disarm too.
+const DISARM_IF = `!cancelled() && ${PATCH.replace('==', '!=')} && ${MINOR.replace('==', '!=')}`;
+
+const CONCURRENCY = { group: 'dependabot-auto-merge-${{ github.event.pull_request.number }}', 'cancel-in-progress': false };
+// The complete scripts of the two steps that change auto-merge: substrings would pass `if false`, `or` for `and`, or a
+// commented-out command. Compared line by line, with wrapped lines joined and white space collapsed.
+const DISARM_RUN = [
+  'set -euo pipefail',
+  'armed="$(gh pr view "$PR_URL" --json autoMergeRequest,reviews --jq \'.autoMergeRequest != null and any(.reviews[]; .author.login == "github-actions")\')"',
+  'if [ "$armed" = "true" ]; then',
+  'gh pr merge --disable-auto "$PR_URL"',
+  'echo "::notice::Auto-merge is disabled: the update is no longer patch or minor. A maintainer must examine $PR_URL."',
+  'fi',
+].join('\n');
+const ARM_RUN = [
+  'if [ "$HAS_BOT_TOKEN" != "true" ]; then',
+  'echo "::error::GSD_BOT_PR_TOKEN is not set, so this workflow cannot add the PR to the merge queue. A maintainer must add $PR_URL to the queue by hand."',
+  'exit 1',
+  'fi',
+  'gh pr merge --auto --squash "$PR_URL" --match-head-commit "$HEAD_SHA"',
+].join('\n');
+
 const isWordChar = (ch) => ch !== undefined && /\w/.test(ch);
 const startsWithWord = (token, word) => token.startsWith(word) && (token.length === word.length || !isWordChar(token[word.length]));
 
@@ -90,6 +128,89 @@ function enablesAutoMerge(run) {
 
 const isMapping = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+const armsAutoMerge = (step) => isMapping(step) && typeof step.run === 'string' && enablesAutoMerge(step.run);
+const envOf = (step) => (isMapping(step.env) ? step.env : {});
+const stepsOf = (job) => (isMapping(job) && Array.isArray(job.steps) ? job.steps.filter(isMapping) : []);
+
+// What is wrong with the token of one step that enables auto-merge, or null.
+function armingTokenProblem(rel, step) {
+  const env = envOf(step);
+  if (env.GH_TOKEN === BOT_TOKEN) return null;
+  if (rel === WARNED_FALLBACK.rel && env.GH_TOKEN === WARNED_FALLBACK.token
+    && env.HAS_BOT_TOKEN === HAS_BOT_TOKEN && step.run.includes('"$HAS_BOT_TOKEN"')) return null;
+  return `GH_TOKEN must be ${BOT_TOKEN} (has ${JSON.stringify(env.GH_TOKEN)}): GITHUB_TOKEN cannot add a PR to a merge queue`;
+}
+
+// Runs `fn(workflow)` on the parsed dependabot workflow. A file that does not parse is already a finding.
+const onDependabot = (fn) => (text) => {
+  const parsed = parse(text);
+  if (parsed.error || !isMapping(parsed.workflow) || !isMapping(parsed.workflow.jobs)) return true;
+  return fn(parsed.workflow);
+};
+const jobsOf = (workflow) => Object.values(workflow.jobs).filter(isMapping);
+const allSteps = (workflow) => jobsOf(workflow).flatMap(stepsOf);
+const runs = (step, pattern) => typeof step.run === 'string' && pattern.test(joinWrapped(step.run));
+const flat = (condition) => String(condition).trim().replace(/\s+/g, ' ');
+
+const linesOf = (run) => joinWrapped(String(run)).split('\n').map((line) => line.trim().replace(/\s+/g, ' ')).filter(Boolean).join('\n');
+const runsExactly = (step, script) => step['continue-on-error'] === undefined && linesOf(step.run) === script;
+
+// true when every one of `steps` has exactly this `if:`; else the first one that differs.
+const allHave = (steps, condition) => {
+  const bad = steps.find((step) => flat(step.if) !== condition);
+  return bad === undefined || `step "${bad.name}" has if: ${JSON.stringify(bad.if)}`;
+};
+
+// The clauses that pin when the dependabot workflow approves, arms and disarms, and what it may fetch.
+function checkDependabotSteps(doc) {
+  const approvals = (workflow) => allSteps(workflow).filter((step) => runs(step, /\bgh pr review\b.*--approve/));
+  const disarms = (workflow) => allSteps(workflow).filter((step) => runs(step, /\bgh pr merge\b.*--disable-auto\b/));
+  const arms = (workflow) => allSteps(workflow).filter(armsAutoMerge);
+  doc
+    .satisfies(onDependabot((workflow) => (approvals(workflow).length > 0 ? allHave(approvals(workflow), ARM_IF) : 'no approval step')),
+      'the approval step must run for patch and minor updates only')
+    // With no arming step the job count check reports the workflow.
+    .satisfies(onDependabot((workflow) => allHave(arms(workflow), ARM_IF)), 'the arming step must run for patch and minor updates only')
+    .satisfies(onDependabot((workflow) => (disarms(workflow).length > 0 ? allHave(disarms(workflow), DISARM_IF) : 'no disarm step')),
+      'an update that is not patch or minor must disarm auto-merge')
+    .satisfies(onDependabot((workflow) => disarms(workflow).every((step) => runsExactly(step, DISARM_RUN))),
+      'the disarm step changed: it must disarm, and leave alone a PR that this workflow did not arm')
+    .satisfies(onDependabot((workflow) => arms(workflow).every((step) => runsExactly(step, ARM_RUN))),
+      'the arming step changed: it must fail with an ::error:: that names GSD_BOT_PR_TOKEN when the secret is empty, then arm the examined head commit only')
+    .satisfies(onDependabot((workflow) => arms(workflow).every((step) => envOf(step).HEAD_SHA === '${{ github.event.pull_request.head.sha }}'
+      && envOf(step).HAS_BOT_TOKEN === HAS_BOT_TOKEN)), 'the arming step must take HEAD_SHA and HAS_BOT_TOKEN from the event and the secret')
+    .satisfies(onDependabot((workflow) => {
+      const step = allSteps(workflow).find((candidate) => candidate.id === 'metadata');
+      return Boolean(step && String(step.uses).startsWith('dependabot/fetch-metadata@') && step.if === undefined && step['continue-on-error'] === undefined);
+    }), 'the fetch-metadata step must have the id metadata, and no if: and no continue-on-error')
+    .satisfies(onDependabot((workflow) => jobsOf(workflow).every((job) => job['continue-on-error'] === undefined)),
+      'a dependabot job must not have continue-on-error: a failed arming or disarming must show')
+    .satisfies(onDependabot((workflow) => (workflow.concurrency === undefined
+      && jobsOf(workflow).every((job) => JSON.stringify(job.concurrency) === JSON.stringify(CONCURRENCY)))
+      || `workflow: ${JSON.stringify(workflow.concurrency)}`), 'dependabot runs must be grouped per PR at the job level, and never cancelled')
+    .satisfies(onDependabot((workflow) => {
+      const bad = allSteps(workflow).find((step) => typeof step.uses === 'string' && !/@[0-9a-f]{40}$/.test(step.uses));
+      return bad === undefined || bad.uses;
+    }), 'actions in dependabot-auto-merge.yml must be pinned to a full commit sha')
+    .satisfies(onDependabot((workflow) => !allSteps(workflow).some((step) => runs(step, /\bgh\s+pr\s+checkout\b|\bgit\b.*\s(clone|fetch|pull)\b/))),
+      'no run: script in dependabot-auto-merge.yml may fetch code');
+}
+
+// The places outside an arming step that name the bot token. The arming step's GH_TOKEN and HAS_BOT_TOKEN are the two
+// that may (its `run:` names the secret in its message); everything else (another step, a job or workflow `env`, a `with:`) is a leak.
+function botTokenElsewhere(workflow) {
+  const allowed = JSON.parse(JSON.stringify(workflow));
+  let armed = false;
+  for (const step of jobsOf(allowed).flatMap(stepsOf).filter(armsAutoMerge)) {
+    armed = true;
+    delete envOf(step).GH_TOKEN;
+    delete envOf(step).HAS_BOT_TOKEN;
+    delete step.run; // its ::error:: names the secret; it cannot read it, since run: may not interpolate
+  }
+  // With no arming step the job count check reports the workflow.
+  return armed && JSON.stringify(allowed).includes('GSD_BOT_PR_TOKEN');
+}
+
 // The jobs of a parsed workflow that enable auto-merge, and what is wrong with the structure.
 function autoMergeJobs(workflow) {
   const jobs = [];
@@ -108,7 +229,7 @@ function autoMergeJobs(workflow) {
     }
     const steps = job.steps || [];
     if (steps.some((step) => !isMapping(step))) problems.push(`job "${name}" has a step that is not a mapping`);
-    if (steps.some((step) => isMapping(step) && typeof step.run === 'string' && enablesAutoMerge(step.run))) jobs.push([name, job]);
+    if (steps.some(armsAutoMerge)) jobs.push([name, job]);
   }
   return { jobs, problems };
 }
@@ -132,13 +253,29 @@ module.exports = {
   id: 'workflow-token-permissions',
   issue: '#5136',
   check(ctx) {
-    ctx.doc('.github/workflows/dependabot-auto-merge.yml').satisfies((text) => {
+    checkDependabotSteps(ctx.doc(DEPENDABOT));
+    ctx.doc(DEPENDABOT).satisfies((text) => {
       const parsed = parse(text);
       if (parsed.error) return parsed.error;
       const found = autoMergeJobs(parsed.workflow);
       if (found.problems.length > 0) return found.problems.join('; ');
       return found.jobs.length === 1 || `found ${found.jobs.length} auto-merge job(s), expected 1`;
-    }, 'dependabot-auto-merge.yml must enable auto-merge (guards against the check going vacuous)');
+    }, 'dependabot-auto-merge.yml must enable auto-merge (guards against the check going vacuous)')
+      .satisfies(onDependabot((workflow) => {
+        const triggers = workflow.on ?? workflow[true];
+        const want = { pull_request_target: { types: ['opened', 'synchronize', 'reopened'], branches: ['next'] } };
+        return JSON.stringify(triggers) === JSON.stringify(want) || `on: ${JSON.stringify(triggers)}`;
+      }), 'dependabot-auto-merge.yml must trigger on pull_request_target only (opened, synchronize, reopened; next), which is given the Actions secrets')
+      .satisfies(onDependabot((workflow) => {
+        const bad = jobsOf(workflow).filter((job) => !(typeof job.if === 'string'
+          && /^\s*github\.actor == 'dependabot\[bot\]' &&\s+github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\s*$/.test(job.if)));
+        return bad.length === 0 || `if: ${JSON.stringify(bad[0].if)}`;
+      }), 'each dependabot job must require both the actor and the PR author to be dependabot[bot]')
+      .satisfies(onDependabot((workflow) => !jobsOf(workflow).flatMap(stepsOf)
+        .some((step) => typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@'))), 'dependabot-auto-merge.yml must not check out code')
+      .satisfies(onDependabot((workflow) => !jobsOf(workflow).flatMap(stepsOf)
+        .some((step) => typeof step.run === 'string' && step.run.includes('${{'))), 'no run: script in dependabot-auto-merge.yml may interpolate a ${{ }} expression')
+      .satisfies(onDependabot((workflow) => !botTokenElsewhere(workflow)), 'only the step that enables auto-merge may name GSD_BOT_PR_TOKEN (the approval stays on GITHUB_TOKEN)');
 
     // The workflows directly under .github/workflows (the test read the directory without descending).
     const files = ctx.list('.github/workflows', '', 'the workflows are what the permissions are checked on')
@@ -154,9 +291,13 @@ module.exports = {
           if (!perms || typeof perms !== 'object') return `job "${name}" must declare explicit permissions`;
           if (perms.contents !== 'write') return `job "${name}" must grant contents: write (has ${JSON.stringify(perms.contents)})`;
           if (perms['pull-requests'] !== 'write') return `job "${name}" must grant pull-requests: write (has ${JSON.stringify(perms['pull-requests'])})`;
+          for (const step of stepsOf(job).filter(armsAutoMerge)) {
+            const problem = armingTokenProblem(rel, step);
+            if (problem) return `job "${name}": ${problem}`;
+          }
         }
         return true;
-      }, 'a workflow must parse and its jobs must be mappings, and a job that enables native auto-merge must grant contents: write and pull-requests: write');
+      }, 'a workflow must parse and its jobs must be mappings, and a job that enables native auto-merge must grant contents: write and pull-requests: write and arm it with the bot token');
     }
   },
 };

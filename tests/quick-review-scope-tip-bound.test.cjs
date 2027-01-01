@@ -82,7 +82,7 @@ function runScopingFence(tmpDir) {
     '#!/usr/bin/env bash',
     'set -uo pipefail',
     `quick_id="${QUICK_ID}"`,
-    // The workflow's own launcher defines gsd_run; the fixture points it at this checkout's CLI.
+    // In a session the launcher is on PATH; the fixture binds gsd_run to this checkout's CLI.
     `gsd_run() { node "${TOOLS_PATH}" "$@"; }`,
     '{',
     fence,

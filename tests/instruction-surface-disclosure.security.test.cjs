@@ -794,8 +794,9 @@ describe('N. Consent-prompt injection safety', () => {
   // already printed to the terminal. Defined independently of `src/capability-trust.cts`'s own
   // `UNSAFE_PROMPT_CHARS` (not imported) so this test does not just echo the implementation back at
   // itself — it is an independent restatement of the same forbidden-character contract.
+  // #7971: a character with no visible mark and a space that is not U+0020 are forbidden too.
   // eslint-disable-next-line no-control-regex -- deliberately matching C0/DEL/C1 control chars.
-  const FORBIDDEN_IN_RENDERED_LINE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+  const FORBIDDEN_IN_RENDERED_LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2800\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
 
   test('renderValueForPrompt is identity for an ordinary stem', () => {
     assert.equal(trust.renderValueForPrompt('ui-phase'), 'ui-phase');
@@ -852,32 +853,38 @@ describe('N. Consent-prompt injection safety', () => {
   // rendered field of every class carries the same hostile payload; if a future class is added to the
   // renderer without routing its values through `renderValueForPrompt`, this test catches it instead
   // of that class silently shipping unescaped.
-  test('PARITY — the same injection-safety guarantee holds for all five disclosed classes', () => {
+  test('PARITY — the same injection-safety guarantee holds for each disclosed class', () => {
     const payload = 'a\nb[2Kc';
+    // #7971: the same value with characters that do not show, inside the trimmed ends.
+    const marked = `${payload}\u3164\u00a0\u2800\u202f\u{e0080}\u{e0fff}z`;
     const manifest = {
       id: 'x',
-      hooks: [{ event: payload, script: payload }],
-      commands: [{ family: payload, module: payload, router: payload }],
+      hooks: [{ event: marked, script: marked }],
+      commands: [{ family: marked, module: marked, router: marked }],
       mcpServers: {
-        [payload]: {
-          command: payload,
-          args: [payload],
-          url: payload,
-          cwd: payload,
-          env: { [payload]: payload },
+        [marked]: {
+          command: marked,
+          args: [marked],
+          url: marked,
+          cwd: marked,
+          env: { [marked]: marked },
+          [marked]: marked,
         },
+        notAnArray: { command: 'tool', args: marked },
       },
       reviewer: {
-        slug: payload,
+        slug: marked,
         transport: 'spawn',
         invoke: {
-          binary: payload,
-          args: [payload],
-          hostConfigKey: payload,
+          binary: marked,
+          args: [marked],
+          hostConfigKey: marked,
         },
-        handler: payload,
+        handler: marked,
       },
-      skills: [payload],
+      gates: [{ point: marked, when: marked, check: { predicate: { kind: 'command-exit-zero', command: marked } } }],
+      taskContentResolver: { trackerPrefix: marked, invoke: { binary: marked, args: [marked] } },
+      skills: [marked],
     };
     const d = trust.discloseExecutableSurfaces(manifest);
     const summary = trust.summarizeDisclosure(d);

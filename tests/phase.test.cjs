@@ -8069,13 +8069,11 @@ describe('bug-3287 — init plan-phase exposes expected_phase_dir with project_c
       );
     });
 
-    test('step 4 must reference project_code or a prefix variable before the phase number', () => {
+    test('step 4 creates the directory with the verb that applies the project_code prefix (#7877)', () => {
       const content = readWorkflow(BACKLOG_WF);
-      const hasProjectCodeRef = content.includes('project_code') || content.includes('PROJECT_CODE');
-      const hasPrefixVar = content.includes('${PREFIX}') || content.includes('${PHASE_PREFIX}') || content.includes('${CODE}');
       assert.ok(
-        hasProjectCodeRef || hasPrefixVar,
-        'add-backlog.md must read project_code (or use a PREFIX variable) to apply the project_code prefix to the 999.x phase directory name',
+        content.includes('query scaffold phase-dir --phase {next}'),
+        'add-backlog.md must create the 999.x directory with scaffold phase-dir, which applies project_code',
       );
     });
   });

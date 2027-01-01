@@ -14,7 +14,6 @@ const { LINE_ENDS } = require('./lib/line-ends.cjs');
 
 const BOOTSTRAP_REF = 'agent-skills-bootstrap.md';
 const BOOTSTRAP = `gsd-core/references/${BOOTSTRAP_REF}`;
-const RESOLVER = 'gsd-core/references/gsd-run-resolver.md';
 const MIN_SELF_LOADING_FILES = 36; // the test's `22 * 2 - 8` (the tree has 22 canonical and 16 compact files carrying the pointer)
 const NAME_LENGTH_LIMIT = 64;
 
@@ -90,8 +89,6 @@ module.exports = {
         return command === undefined || (!command.includes('2>/dev/null') && !command.includes('|| true'));
       }, 'stderr and the exit status must stay visible so a failure is not read as "nothing configured"')
       .has(/agent type/i, 'the bootstrap must tell the agent to use the type stated in its own file')
-      .has('gsd-run-resolver.md', 'the bootstrap must point at the shared resolver reference')
-      .lacks(/your own init already defines/i, 'gsd_run is not defined by every agent init')
       .satisfies((text) => (text.includes('non-Claude') && asciiLower(text).includes('persona')) || `missing ${text.includes('non-Claude') ? 'persona' : 'non-Claude'}`,
         'the bootstrap must state that a non-Claude runtime returns the agent persona without --skills-only')
       .satisfies((text) => !hasWhitespaceGap(text, 'exits 0 with an empty', 'block when nothing is configured for your type'),
@@ -99,7 +96,6 @@ module.exports = {
       .satisfies((text) => !hasWhitespaceGap(text, 'the `name:` value in', 'your frontmatter'),
         'the bootstrap must not send the agent to the frontmatter it may not be able to see')
       .has(/Claude Code/, 'the bootstrap must explain why the type is not read from frontmatter');
-    ctx.doc(RESOLVER).has('gsd_run() {', 'the referenced resolver must define gsd_run');
 
     // The agent files, one handle each: every consumer carries the pointer and no other canonical agent does (the
     // test's bijection), and every file that carries it states its own type and the name of its frontmatter.

@@ -24,19 +24,16 @@ and REVIEW.md has a single writer, `gsd-code-reviewer`, which this step is not.
 ```bash
 # PADDED must survive a DOTTED phase number, of ANY segment count. This step is dispatched from
 # exactly TWO places: `execute-phase.md` (`code_review_gate`) and `code-review-fix.md`
-# (`record_disposition`). Only the second validates anything -- `code-review-fix.md`'s PADDED_PHASE validator anchors
-# `^[0-9]+[A-Z]?(\.[0-9]+)*$`, an unbounded `*` widened by #4568 and a letter axis widened by #4744, so it accepts `03.1`, `23.1.2` AND `12A`.
-# `execute-phase.md` applies NO shape gate at all, so this fence is not mirroring an upstream
-# guarantee; it IS the guarantee. (`code-review.md`'s own PADDED_PHASE validator is identical but never
-# dispatches this step. It was cited here as a caller for several rounds and is not one.) And
+# (`record_disposition`). Neither validates the shape -- each passes `phase_number` of an init query
+# -- so this fence is not mirroring an upstream guarantee; it IS the guarantee. The accepted shape
+# is `^[0-9]+[A-Z]?(\.[0-9]+)*$` (#4568, #4744), so `03.1`, `23.1.2` AND `12A` pass. And
 # `printf "%02d"` cannot format one: bash prints `invalid number` and exits 1, which under
 # `set -euo pipefail` aborts this step on its FIRST line -- the loudest possible failure from
 # the gate that promises never to block, and it takes the whole phase's review reporting with
 # it. Pad the integer part only and carry the sub-number verbatim, so 3.1 -> 03.1, 23.1.2 ->
 # 23.1.2 and 3 -> 03. The segment count is deliberately NOT bounded here: the canonical
 # grammar in src/phase-id.cts (`PHASE_NUMBER_TOKEN_SOURCE`, #2128) is unbounded in segments,
-# and #4568 widened the one dispatcher that validates to match it on that axis, so a guard
-# narrower than that dispatcher means no ledger for a phase id the dispatcher already accepted.
+# so a narrower guard means no ledger for a phase id that the run already accepted.
 # On failure NO path is built and the fence refuses by name: advisory means advisory, and it
 # also means never probing a path assembled out of a value we just rejected.
 # VALIDATE, THEN FORMAT -- never format and fall back on failure. `printf "%02d" abc` writes
@@ -52,11 +49,8 @@ and REVIEW.md has a single writer, `gsd-code-reviewer`, which this step is not.
 # Carrying an unusable value verbatim was the first draft and it was worse than the bug it
 # replaced: PHASE_NUMBER is interpolated into a file path, so `../../etc/passwd` produced
 # `${PHASE_DIR}/../../etc/passwd-REVIEW.md`, where the old `printf "%02d"` had at least
-# mangled it to `00`. `code-review-fix.md`'s PADDED_PHASE validator already checks `^[0-9]+[A-Z]?(\.[0-9]+)*$` against its
-# own PADDED_PHASE -- the padded form, not the raw PHASE_NUMBER this step is handed -- while
-# `execute-phase.md` validates nothing at all; this step has two call sites and validates for
-# itself rather than trusting either. Anything else yields an EMPTY PADDED and the blocks
-# below refuse to build a path from it.
+# mangled it to `00`. Neither call site validates the value, so this step validates for itself.
+# Anything else yields an EMPTY PADDED and the blocks below refuse to build a path from it.
 # PHASE_DIR is checked for NON-EMPTINESS ONLY. Both inputs come from the caller's init query, so
 # neither is raw user input; only PHASE_NUMBER has a SHAPE (`^[0-9]+[A-Z]?(\.[0-9]+)*$`) to check
 # against. A filesystem path admits `..` and symlinked parents alike, so a shape
@@ -70,8 +64,8 @@ case "$_pn" in
   ''|*[!0-9.A-Z]*) _ok=0 ;;   # empty, or any character outside [0-9.A-Z] -- this is the traversal fence
   .*|*.)           _ok=0 ;;   # leading or trailing dot
   *..*)            _ok=0 ;;   # EMPTY SEGMENT. The three arms plus the letter-axis block below
-                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with the
-                              # callers' ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
+                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with
+                              # ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
                               # the retired `*.*.*` arity bound, which masked `1..2` by accident.
 esac
 # THE LETTER AXIS. The canonical grammar (src/phase-id.cts) is digits, an OPTIONAL single uppercase
@@ -590,23 +584,19 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # live here — re-derive them from the two inputs this step consumes (`PHASE_DIR`, `PHASE_NUMBER`).
 # Inheriting them is not merely stale, it is EMPTY, and the failure is silent rather than loud:
 # the embedded script throws on reading the empty review path, the trailing `|| echo` swallows it
-# as a non-blocking skip, and no ledger is written at all. The shim preamble below is re-emitted
-# for the same reason, and these three belong beside it.
+# as a non-blocking skip, and no ledger is written at all.
 # PADDED must survive a DOTTED phase number, of ANY segment count. This step is dispatched from
 # exactly TWO places: `execute-phase.md` (`code_review_gate`) and `code-review-fix.md`
-# (`record_disposition`). Only the second validates anything -- `code-review-fix.md`'s PADDED_PHASE validator anchors
-# `^[0-9]+[A-Z]?(\.[0-9]+)*$`, an unbounded `*` widened by #4568 and a letter axis widened by #4744, so it accepts `03.1`, `23.1.2` AND `12A`.
-# `execute-phase.md` applies NO shape gate at all, so this fence is not mirroring an upstream
-# guarantee; it IS the guarantee. (`code-review.md`'s own PADDED_PHASE validator is identical but never
-# dispatches this step. It was cited here as a caller for several rounds and is not one.) And
+# (`record_disposition`). Neither validates the shape -- each passes `phase_number` of an init query
+# -- so this fence is not mirroring an upstream guarantee; it IS the guarantee. The accepted shape
+# is `^[0-9]+[A-Z]?(\.[0-9]+)*$` (#4568, #4744), so `03.1`, `23.1.2` AND `12A` pass. And
 # `printf "%02d"` cannot format one: bash prints `invalid number` and exits 1, which under
 # `set -euo pipefail` aborts this step on its FIRST line -- the loudest possible failure from
 # the gate that promises never to block, and it takes the whole phase's review reporting with
 # it. Pad the integer part only and carry the sub-number verbatim, so 3.1 -> 03.1, 23.1.2 ->
 # 23.1.2 and 3 -> 03. The segment count is deliberately NOT bounded here: the canonical
 # grammar in src/phase-id.cts (`PHASE_NUMBER_TOKEN_SOURCE`, #2128) is unbounded in segments,
-# and #4568 widened the one dispatcher that validates to match it on that axis, so a guard
-# narrower than that dispatcher means no ledger for a phase id the dispatcher already accepted.
+# so a narrower guard means no ledger for a phase id that the run already accepted.
 # On failure NO path is built and the fence refuses by name: advisory means advisory, and it
 # also means never probing a path assembled out of a value we just rejected.
 # VALIDATE, THEN FORMAT -- never format and fall back on failure. `printf "%02d" abc` writes
@@ -622,11 +612,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # Carrying an unusable value verbatim was the first draft and it was worse than the bug it
 # replaced: PHASE_NUMBER is interpolated into a file path, so `../../etc/passwd` produced
 # `${PHASE_DIR}/../../etc/passwd-REVIEW.md`, where the old `printf "%02d"` had at least
-# mangled it to `00`. `code-review-fix.md`'s PADDED_PHASE validator already checks `^[0-9]+[A-Z]?(\.[0-9]+)*$` against its
-# own PADDED_PHASE -- the padded form, not the raw PHASE_NUMBER this step is handed -- while
-# `execute-phase.md` validates nothing at all; this step has two call sites and validates for
-# itself rather than trusting either. Anything else yields an EMPTY PADDED and the blocks
-# below refuse to build a path from it.
+# mangled it to `00`. Neither call site validates the value, so this step validates for itself.
+# Anything else yields an EMPTY PADDED and the blocks below refuse to build a path from it.
 # PHASE_DIR is checked for NON-EMPTINESS ONLY. Both inputs come from the caller's init query, so
 # neither is raw user input; only PHASE_NUMBER has a SHAPE (`^[0-9]+[A-Z]?(\.[0-9]+)*$`) to check
 # against. A filesystem path admits `..` and symlinked parents alike, so a shape
@@ -640,8 +627,8 @@ case "$_pn" in
   ''|*[!0-9.A-Z]*) _ok=0 ;;   # empty, or any character outside [0-9.A-Z] -- this is the traversal fence
   .*|*.)           _ok=0 ;;   # leading or trailing dot
   *..*)            _ok=0 ;;   # EMPTY SEGMENT. The three arms plus the letter-axis block below
-                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with the
-                              # callers' ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
+                              # accept exactly digits[LETTER](.digits)* -- byte-congruent with
+                              # ^[0-9]+[A-Z]?(\.[0-9]+)*$ -- rather than merely wider than
                               # the retired `*.*.*` arity bound, which masked `1..2` by accident.
 esac
 # THE LETTER AXIS. The canonical grammar (src/phase-id.cts) is digits, an OPTIONAL single uppercase
@@ -826,8 +813,7 @@ _fix_any=0
 [ -f "${_pd}/${PADDED}-REVIEW-FIX.md" ] && _fix_any=1
 # Backups count too -- a converged loop's earlier iterations live only there. No backup is the
 # common case, and zsh's default NOMATCH aborts an unmatched glob (`no matches found`): nullglob
-# makes it expand to nothing in both shells, via the #2962 idiom of the cleanup_iteration_backups
-# step in code-review-fix.md, which restores the caller's setting.
+# makes it expand to nothing in both shells, via the #2962 idiom, and the caller's setting is restored.
 NG_WAS_SET=false; { shopt -q nullglob || [[ -o NULL_GLOB ]]; } 2>/dev/null && NG_WAS_SET=true
 shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
 # $(printf '%s' "$PADDED") per lint-workflow-shellcheck's #4109 remedy: a bare $VAR in a `for x in`
@@ -849,7 +835,6 @@ case "$REVIEW_STATUS" in
     echo "Code review status ${_st}; reconciling the fix report and any existing disposition ledger."
     ;;
 esac
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 # Built before the command for READABILITY, not as a fix. ShellCheck's SC2097/SC2098 here is a FALSE
 # POSITIVE: prefix assignments take effect left to right (driven, bash and dash).
 FIX_REPORT_FILE="${_pd}/${PADDED}-REVIEW-FIX.md"
@@ -1194,10 +1179,11 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
 " || echo "Code review disposition record skipped (non-blocking)."
 
 : "${GSD_WS?}"
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the record was not committed" >&2; exit 0; }
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # `-f` FOLLOWS a symlink, so this could hand the commit helper a link the script above just
 # refused to write through -- the guard and its consumer disagreeing about the same path.
 if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISPOSITION_FILE}" ]; then
-  gsd_run query commit "docs(${PADDED}): record code review disposition" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${DISPOSITION_FILE}" || true
+  gsd_run query commit "docs(${PADDED}): record code review disposition" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${DISPOSITION_FILE}" || echo "⚠ The disposition record was not committed; the step goes on without the commit" >&2
 fi
 ```

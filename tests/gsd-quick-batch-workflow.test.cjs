@@ -474,14 +474,14 @@ describe('quick-batch workflow: merge-wave.md builds the manifest and merges (#7
 });
 
 // #7474: the CLI reads a relative --file from .planning/, and the documented form is the path from the project root.
-/** The batch-init.md fence that holds `marker`, without the resolver line. */
+/** The batch-init.md fence that holds `marker`. */
 function batchInitFence(marker) {
   const lines = splitLines(readStep('batch-init.md'));
   const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
     .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx))
     .filter((body) => body.some((line) => line.includes(marker)));
   assert.equal(hit.length, 1, `one batch-init fence holds ${marker}`);
-  return hit[0].filter((line) => !/^\s*_GSD_SHIM_NAME=/.test(line)).join('\n');
+  return hit[0].join('\n');
 }
 
 /**
@@ -655,5 +655,24 @@ describe('quick-batch workflow: the batch records the HEAD it leaves behind (#62
 
   test('resume-mode.md still passes the live HEAD as --current-base-revision', () => {
     assert.match(readStep('resume-mode.md'), /quick-batch resume --batch "\$RESUME_BATCH_ID" --current-base-revision "\$CURRENT_BASE"/);
+  });
+});
+
+describe('quick-batch workflow: a failed isolation record stops the wave (#7876)', () => {
+  test('the block ends with the status of the record call, and nothing after it runs', { skip: require('./helpers/bash-probe.cjs').skipUnless('bash') }, () => {
+    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+    const lines = span('gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', 'if [ "$ISOLATION" = "harness-worktree" ]', 'gsd_run query dispatch-isolation');
+    // No `set -e`: the shipped line alone has to end the block.
+    const r = runBash(lines, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: [
+        'ISOLATION=harness-worktree; GSD_WS=""',
+        'gsd_run() { case "$*" in *--force-isolation*) echo RECORD >&2; return 7 ;; *shouldDegrade*) echo false ;; *) echo "LATER $*" >&2 ;; esac; }',
+      ],
+      probe: 'echo AFTER >&2',
+    });
+    assert.equal(r.status, 7, r.stderr);
+    assert.match(r.stderr, /^RECORD$/m, 'the forced record call ran');
+    assert.doesNotMatch(r.stderr, /^(LATER|AFTER)/m, 'nothing after the failed call runs');
   });
 });

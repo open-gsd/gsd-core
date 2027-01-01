@@ -24,6 +24,7 @@ const {
   assertPointsCoverage,
   buildContract,
   serializeContract,
+  buildQuickHostContract,
   normalizeLineEndings,
   STEP_WORKFLOWS,
   CANONICAL_POINTS,
@@ -89,7 +90,7 @@ function makeValidWorkflowFiles() {
       'gsd-phase-researcher gsd-planner gsd-plan-checker',
     ),
     'quick.md': [
-      'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre --raw)',
+      'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre --context quick-legacy --raw)',
       'For each active entry where `kind == "contribution"` and `into == "planner"`: inject.',
       '',
     ].join('\n'),
@@ -667,7 +668,7 @@ describe('Quick auxiliary loop-host contract (#3778)', () => {
   function makeQuickWorkflow({ includePoint = true, includeKind = true, into = 'planner' } = {}) {
     const target = into === null ? '' : ` and \`into == "${into}"\``;
     return [
-      includePoint ? 'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre --raw)' : '',
+      includePoint ? 'PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre --context quick-legacy --raw)' : '',
       includeKind ? `For each active entry where \`kind == "contribution"\`${target}: inject.` : '',
       '',
     ].join('\n');
@@ -676,7 +677,7 @@ describe('Quick auxiliary loop-host contract (#3778)', () => {
   test('Quick is a generator-owned plan auxiliary host with its own contribution expectation', () => {
     const plan = STEP_WORKFLOWS.find((workflow) => workflow.step === 'plan');
     assert.deepEqual(plan.auxiliaryHosts, [
-      { file: 'quick.md', point: 'plan:pre', kinds: ['contribution'], into: 'planner' },
+      { file: 'quick.md', point: 'plan:pre', kinds: ['contribution'], into: 'planner', context: 'quick-legacy' },
     ]);
 
     const files = makeValidWorkflowFiles();
@@ -951,7 +952,7 @@ describe('crossCheckRoles word-boundary match (FIX 3)', () => {
 describe('--check full-content comparison (FIX 4)', () => {
   test('committed file with tampered header is detected as stale', () => {
     const contract = buildContract();
-    const live = serializeContract(contract);
+    const live = serializeContract(contract, buildQuickHostContract());
     // Tamper: replace the DO-NOT-EDIT line with something else
     const tampered = live.replace(
       ' * DO NOT EDIT BY HAND. Run: node scripts/gen-loop-host-contract.cjs --write',
@@ -966,7 +967,7 @@ describe('--check full-content comparison (FIX 4)', () => {
 
   test('committed file with tampered body JSON is detected as stale', () => {
     const contract = buildContract();
-    const live = serializeContract(contract);
+    const live = serializeContract(contract, buildQuickHostContract());
     // Tamper: add a phantom step name
     const tampered = live.replace('"step": "discuss"', '"step": "discuss-tampered"');
     assert.notStrictEqual(
@@ -978,7 +979,7 @@ describe('--check full-content comparison (FIX 4)', () => {
 
   test('un-tampered committed file passes full-content comparison', () => {
     const contract = buildContract();
-    const live = serializeContract(contract);
+    const live = serializeContract(contract, buildQuickHostContract());
     const committed = fs.readFileSync(CONTRACT_PATH, 'utf8');
     assert.strictEqual(
       normalizeLineEndings(committed),

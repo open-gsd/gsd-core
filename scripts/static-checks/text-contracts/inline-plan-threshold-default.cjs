@@ -60,13 +60,13 @@ module.exports = {
       return true;
     }, `planning-config.md must document inline_plan_threshold and agree with the manifest's ${DEFAULT}`);
 
-    // The execute-plan shell fallback and prose default both say 2.
+    // The execute-plan read default and prose default both say 2, and a failed read stops the block (#7876).
     ctx.doc('gsd-core/workflows/execute-plan.md')
       .satisfies((text) => {
         const line = lib('text-lines.cjs').splitLines(text).find((l) => l.includes('config-get workflow.inline_plan_threshold'));
         if (!line) return 'no config-get workflow.inline_plan_threshold line';
-        return line.includes('echo "2"') || `the fallback line is ${line}`;
-      }, 'execute-plan.md must fetch the key with a shell fallback that agrees with the manifest default')
+        return /--default 2 --raw\b[^\n]*\) \|\| exit$/.test(line) || `the read line is ${line}`;
+      }, 'execute-plan.md must fetch the key with a default that agrees with the manifest default')
       .has(/default: 2, set to `0` to always spawn/, 'the prose default must stay 2');
   },
 };

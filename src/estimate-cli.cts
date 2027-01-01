@@ -19,6 +19,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { platformWriteInPlaceSync } from './shell-command-projection.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -353,7 +354,7 @@ export function cmdEstimateCalibrate(ctx: ProjectContext, _args: string[], raw: 
     // calibration instead of surfacing.
     const tmp = `${target}.tmp-${String(process.pid)}`;
     try {
-      fs.writeFileSync(tmp, estimation.renderCalibrationDocument(samples), 'utf-8');
+      platformWriteInPlaceSync(tmp, estimation.renderCalibrationDocument(samples), 'utf-8');
       renameWithRetry(tmp, target);
     } catch (err) {
       // Never leave the temp behind for a later run to trip over.

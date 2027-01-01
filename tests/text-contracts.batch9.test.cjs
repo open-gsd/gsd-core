@@ -510,14 +510,14 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         // model-routing-spawn-threading
         ['the analyzer model resolve gone from discuss-phase-assumptions', 'gsd-core/workflows/discuss-phase-assumptions.md', eraseAll('resolve-model gsd-assumptions-analyzer'), 'model-routing-spawn-threading', /discuss-phase-assumptions\.md must resolve the routed model/],
         ['the analyzer spawn no longer threading ANALYZER_MODEL', 'gsd-core/workflows/discuss-phase-assumptions.md', swap('model="{ANALYZER_MODEL}"', 'model="{OTHER_MODEL}"'), 'model-routing-spawn-threading', /must thread the resolved model="\{ANALYZER_MODEL\}"/],
-        ['the reviewer model resolve gone from code-review', 'gsd-core/workflows/code-review.md', eraseAll('resolve-model gsd-code-reviewer'), 'model-routing-spawn-threading', /code-review\.md must resolve the routed model/],
-        ['the reviewer spawn of code-review no longer threading REVIEWER_MODEL', 'gsd-core/workflows/code-review.md', swap('model="{REVIEWER_MODEL}"', 'model="{OTHER_MODEL}"'), 'model-routing-spawn-threading', /gsd-code-reviewer spawn of code-review\.md must thread model="\{REVIEWER_MODEL\}"/],
-        ['the reviewer model resolve gone from code-review-fix', 'gsd-core/workflows/code-review-fix.md', eraseAll('resolve-model gsd-code-reviewer'), 'model-routing-spawn-threading', /the code-review-fix\.md re-review must resolve the routed model/],
-        ['the re-review spawn of code-review-fix no longer threading REVIEWER_MODEL', 'gsd-core/workflows/code-review-fix.md', swap('model="{REVIEWER_MODEL}"', 'model="{OTHER_MODEL}"'), 'model-routing-spawn-threading', /re-review spawn of code-review-fix\.md must thread model="\{REVIEWER_MODEL\}"/],
-        ['the fixer model resolve gone from code-review-fix', 'gsd-core/workflows/code-review-fix.md', eraseAll('resolve-model gsd-code-fixer'), 'model-routing-spawn-threading', /code-review-fix\.md must resolve the fixer model/],
-        ['one of the two fixer spawns no longer threading FIXER_MODEL', 'gsd-core/workflows/code-review-fix.md', (text) => text.replace('subagent_type="gsd-code-fixer", model="{FIXER_MODEL}"', 'subagent_type="gsd-code-fixer", model="{OTHER_MODEL}"'), 'model-routing-spawn-threading', /both gsd-code-fixer spawns of code-review-fix\.md must thread FIXER_MODEL.*found 1/],
-        ['a third fixer spawn threading FIXER_MODEL', 'gsd-core/workflows/code-review-fix.md', append('Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="x")'), 'model-routing-spawn-threading', /both gsd-code-fixer spawns of code-review-fix\.md must thread FIXER_MODEL.*found 3/],
-        ['both fixer spawns no longer threading FIXER_MODEL', 'gsd-core/workflows/code-review-fix.md', swap('subagent_type="gsd-code-fixer", model="{FIXER_MODEL}"', 'subagent_type="gsd-code-fixer", model="{OTHER_MODEL}"'), 'model-routing-spawn-threading', /both gsd-code-fixer spawns of code-review-fix\.md must thread FIXER_MODEL.*found 0/],
+        ['the reviewer model resolve gone from code-review', 'gsd-core/workflows/code-review.md', eraseAll('init.code-review --run {run}'), 'model-routing-spawn-threading', /code-review\.md must resolve the routed model/],
+        ['the reviewer spawn of code-review no longer threading reviewer_model', 'gsd-core/workflows/code-review.md', swap('model="{reviewer_model}"', 'model="{other_model}"'), 'model-routing-spawn-threading', /gsd-code-reviewer spawn of code-review\.md must thread model="\{reviewer_model\}"/],
+        ['the reviewer model resolve gone from code-review-fix', 'gsd-core/workflows/code-review-fix.md', eraseAll('`reviewer_model` of `init.code-review`'), 'model-routing-spawn-threading', /the code-review-fix\.md re-review must resolve the routed model/],
+        ['the re-review spawn of code-review-fix no longer threading reviewer_model', 'gsd-core/workflows/code-review-fix.md', swap('model="{reviewer_model}"', 'model="{other_model}"'), 'model-routing-spawn-threading', /re-review spawn of code-review-fix\.md must thread model="\{reviewer_model\}"/],
+        ['the fixer model resolve gone from code-review-fix', 'gsd-core/workflows/code-review-fix.md', eraseAll('`fixer_model` of `init.code-review`'), 'model-routing-spawn-threading', /code-review-fix\.md must resolve the fixer model/],
+        ['one of the two fixer spawns no longer threading fixer_model', 'gsd-core/workflows/code-review-fix.md', (text) => text.replace('subagent_type="gsd-code-fixer", model="{fixer_model}"', 'subagent_type="gsd-code-fixer", model="{other_model}"'), 'model-routing-spawn-threading', /both gsd-code-fixer spawns of code-review-fix\.md must thread fixer_model.*found 1/],
+        ['a third fixer spawn threading fixer_model', 'gsd-core/workflows/code-review-fix.md', append('Agent(subagent_type="gsd-code-fixer", model="{fixer_model}", prompt="x")'), 'model-routing-spawn-threading', /both gsd-code-fixer spawns of code-review-fix\.md must thread fixer_model.*found 3/],
+        ['both fixer spawns no longer threading fixer_model', 'gsd-core/workflows/code-review-fix.md', swap('subagent_type="gsd-code-fixer", model="{fixer_model}"', 'subagent_type="gsd-code-fixer", model="{other_model}"'), 'model-routing-spawn-threading', /both gsd-code-fixer spawns of code-review-fix\.md must thread fixer_model.*found 0/],
         ['the quick reviewer spawn no longer threading reviewer_model', 'gsd-core/workflows/quick.md', swap('model="{reviewer_model}"', 'model="{other_model}"'), 'model-routing-spawn-threading', /must thread the reviewer's own model="\{reviewer_model\}"/],
         ['the quick reviewer spawn reusing executor_model', 'gsd-core/workflows/quick.md', swap('model="{reviewer_model}"', 'model="{executor_model}"'), 'model-routing-spawn-threading', /the reviewer reuses executor_model/],
         ['the quick reviewer model on the same line as the subagent type', 'gsd-core/workflows/quick.md', (text) => text.replace(/(subagent_type="gsd-code-reviewer"),\s*\n\s*(model="\{reviewer_model\}")/, '$1, $2'), 'model-routing-spawn-threading', /must thread the reviewer's own model="\{reviewer_model\}"/],
@@ -529,7 +529,8 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         // context-enrichment
         ['CONTEXT_WINDOW gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('CONTEXT_WINDOW'), 'context-enrichment', /execute-phase\.md should reference the CONTEXT_WINDOW variable/],
         ['the context_window config read gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('config-get context_window'), 'context-enrichment', /execute-phase\.md should read context_window via config-get/],
-        ['the 200000 default gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('|| echo "200000"'), 'context-enrichment', /execute-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['the 200000 default gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('--default 200000'), 'context-enrichment', /execute-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['a failed context_window read that goes on in execute-phase (#7876)', 'gsd-core/workflows/execute-phase.md', swap('context_window --default 200000 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit', 'context_window --default 200000 --raw ${GSD_WS:+--ws=${GSD_WS##* }})'), 'context-enrichment', /execute-phase\.md should default CONTEXT_WINDOW to 200000/],
         ['the 500000 gate changed in execute-phase', 'gsd-core/workflows/execute-phase.md', swap('CONTEXT_WINDOW >= 500000', 'CONTEXT_WINDOW > 500000'), 'context-enrichment', /execute-phase\.md should gate enrichment on CONTEXT_WINDOW >= 500000/],
         ['prior_wave_summaries gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('prior_wave_summaries'), 'context-enrichment', /include prior_wave_summaries in the enrichment block/],
         ['CONTEXT.md gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('CONTEXT.md'), 'context-enrichment', /execute-phase\.md should reference CONTEXT\.md in the conditional enrichment/],
@@ -547,7 +548,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['CONTEXT.md gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('CONTEXT.md'), 'context-enrichment', /plan-phase\.md should reference CONTEXT\.md in the cross-phase enrichment/],
         ['cross-phase gone from plan-phase', 'gsd-core/workflows/plan-phase.md', (text) => text.split('cross-phase').join('x').split('Cross-phase').join('x'), 'context-enrichment', /plan-phase\.md should mention cross-phase context/],
         ['SUMMARY.md gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('SUMMARY.md'), 'context-enrichment', /plan-phase\.md should reference prior SUMMARY\.md files/],
-        ['the 200000 default gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('|| echo "200000"'), 'context-enrichment', /plan-phase\.md should default CONTEXT_WINDOW to 200000/],
+        ['the 200000 default gone from plan-phase', 'gsd-core/workflows/plan-phase.md', eraseAll('--default 200000'), 'context-enrichment', /plan-phase\.md should default CONTEXT_WINDOW to 200000/],
         // kimi-guard-typed-payload-reads
         ['the payload path-field read gone from gsd-prompt-guard.js', 'hooks/gsd-prompt-guard.js', (text) => text.replace(/(tool_input|tool_info|toolInfo)\s*\??\./g, 'x.'), 'kimi-guard-typed-payload-reads', /gsd-prompt-guard\.js must still match the path-field read pattern/],
         ['the payload path-field read gone from gsd-read-guard.js', 'hooks/gsd-read-guard.js', (text) => text.replace(/(tool_input|tool_info|toolInfo)\s*\??\./g, 'x.'), 'kimi-guard-typed-payload-reads', /gsd-read-guard\.js must still match the path-field read pattern/],
@@ -2241,14 +2242,13 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
       });
     }
 
-    // progress-mvp-display: the standard-display fallback wording (any line naming the mode with null, absent or not mvp, or
-    // naming standard and display) is read across the host and the steps.
-    const fallbackLine = (line) => { const l = line.toLowerCase(); return (l.includes('mode') && (l.includes('null') || l.includes('absent') || l.includes('not mvp'))) || (l.includes('standard') && l.includes('display')); };
-    const dropFallback = (text) => text.split('\n').map((line) => (fallbackLine(line) ? 'x' : line)).join('\n');
-    editFiles('the fallback wording gone from the host and every step fails progress-mvp-display',
-      [[PROGRESS, dropFallback], ['gsd-core/workflows/progress/steps/forensic-audit.md', dropFallback]], 'progress-mvp-display', /standard-display fallback/);
-    editFiles('the fallback wording only in a step satisfies progress-mvp-display',
-      [[PROGRESS, dropFallback]], 'progress-mvp-display', null);
+    // progress-mvp-display: the fallback for every other mode is the "Otherwise skip" sentence of the mvp-display section.
+    const skipRule = 'Otherwise skip — do not read the file';
+    const dropSkipRule = within('<!-- gsd:section id="mvp-display" when="state:phase-mvp-mode" -->', '<!-- /gsd:section -->', eraseAll(skipRule));
+    editFiles('the skip rule gone from the mvp-display section fails progress-mvp-display',
+      [[PROGRESS, dropSkipRule]], 'progress-mvp-display', /standard-display fallback/);
+    editFiles('the skip rule only outside the mvp-display section fails progress-mvp-display',
+      [[PROGRESS, (text) => `${dropSkipRule(text)}\n${skipRule}.\n`]], 'progress-mvp-display', /standard-display fallback/);
 
     // extract-learnings: allowed-tools items may be quoted and the list may hold blank and comment lines.
     passes('a single-quoted allowed-tools item still counts', 'commands/gsd/extract-learnings.md', swap('  - Read\n', "  - 'Read'\n"), 'extract-learnings');
