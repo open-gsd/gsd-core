@@ -1443,7 +1443,7 @@ describe('resolveEvaluationScope — limits at limit-1, limit and limit+1', () =
       const git = spyGit();
       const specs = Array.from({ length: count }, (_, i) => `src/p${i}/`);
       const scope = resolveEvaluationScope(resolveProjectContext(repo.dir), { kind: 'plan', planId: '03-01' }, { pathspecs: specs, commitsOnly: true, execGit: git });
-      const log = git.calls.find((args) => args[0] === 'log');
+      const log = git.calls.find((args) => args.includes('log'));
       return { scope, sent: log ? log.length - 1 - log.indexOf('--') : null };
     };
     assert.equal(run(19).sent, 19);
@@ -1460,7 +1460,7 @@ describe('resolveEvaluationScope — limits at limit-1, limit and limit+1', () =
     const asked = (maxCommits) => {
       const git = spyGit();
       resolveEvaluationScope(resolveProjectContext(repo.dir), { kind: 'plan', planId: '03-01' }, { maxCommits, commitsOnly: true, execGit: git });
-      const log = git.calls.find((args) => args[0] === 'log');
+      const log = git.calls.find((args) => args.includes('log'));
       return Number(log[log.indexOf('-n') + 1]);
     };
     assert.deepEqual([asked(999), asked(1000), asked(1001), asked(5000), asked(0)], [1998, 2000, 2000, 2000, 2]);
