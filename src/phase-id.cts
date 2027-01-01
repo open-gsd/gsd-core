@@ -17,6 +17,8 @@
  *   4. Unrecorded numeric and bracket queries keep their legacy matching paths.
  *
  * Dependencies:
+ *   - ./io.cjs (#7976: isShellUnsafeText, shellUnsafeMessage and formatDiagnosticToken, its functions of
+ *     pure text only; this module calls nothing there that writes output or ends the process)
  *   - ./markdown-sectionizer.cjs (tokenizeHeadings over supplied roadmap text)
  *   - ./pattern.cjs (escapeRegex — #3212 Phase 1 seam; this module is no
  *     longer the owner of pattern-escaping, only a consumer)
@@ -36,6 +38,9 @@
 import { isBoxCharChecked, phaseEntryRegExp } from './phase-entry-grammar.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { tokenizeHeadings } from './markdown-sectionizer.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module (#7976)
+import ioMod = require('./io.cjs');
+const { isShellUnsafeText, shellUnsafeMessage, formatDiagnosticToken } = ioMod;
 
 // ─── Phase-id helpers ─────────────────────────────────────────────────────────
 
@@ -1749,17 +1754,36 @@ function phaseDirectoryShape(id: string, slug: string, projectCode?: string | nu
   return `${projectCode ? `${projectCode}-` : ''}${id}-${slug}`;
 }
 
-/** A folder name that a command of a workflow cannot carry. */
-const UNSAFE_COMMAND_NAME_RE = /[`'"$\\\x00-\x1f\x7f]/;
-const isUnsafeFolderName = (name: string): boolean => UNSAFE_COMMAND_NAME_RE.test(name);
+/**
+ * A folder name that a command of a workflow cannot carry. It holds text that `isShellUnsafeText` refuses
+ * (#7976, io.cts owns that set) or a control character.
+ */
+const isUnsafeFolderName = (name: string): boolean => isShellUnsafeText(name) || /[\x00-\x1f\x7f]/.test(name);
 const UNSAFE_NAME_CHARACTERS = 'a quote, a backtick, "$", a backslash or a control character';
+
+/**
+ * #7976: why `project_code` is refused, or null. The value starts a folder name, so the rule of
+ * `isUnsafeFolderName` applies to it. Each command that refuses the setting gives this text.
+ */
+function projectCodeRefusal(value: string, remedy: string): string | null {
+  if (isShellUnsafeText(value)) return shellUnsafeMessage('The setting project_code', value, remedy);
+  if (!isUnsafeFolderName(value)) return null;
+  return `The setting project_code ${formatDiagnosticToken(value)} is not permitted. It must not contain a control character. ${remedy}`;
+}
+
+/** #7976: refuse text that a workflow cannot put into shell text, in a name that is about to be written. */
+function assertWritableNamePart(what: string, value: string, remedy: string): void {
+  if (isShellUnsafeText(value)) throw new PhaseDirectoryNameError(shellUnsafeMessage(what, value, remedy));
+}
 
 /** The name of a directory that is about to be made. */
 function phaseDirectoryName(id: string, slug: string, projectCode?: string | null): string {
   const name = phaseDirectoryShape(id, slug, projectCode);
-  if (projectCode && isUnsafeFolderName(projectCode)) {
-    throw new PhaseDirectoryNameError(`The setting project_code holds ${UNSAFE_NAME_CHARACTERS}. Change it.`);
-  }
+  const refusal = projectCodeRefusal(projectCode ?? '', 'Change the setting project_code in .planning/config.json.');
+  if (refusal !== null) throw new PhaseDirectoryNameError(refusal);
+  assertWritableNamePart('Phase id', id, 'Choose a phase id without these characters.');
+  assertWritableNamePart('Phase slug', slug, 'Choose a title without these characters.');
+  // The other control characters.
   if (isUnsafeFolderName(id) || isUnsafeFolderName(slug)) {
     throw new PhaseDirectoryNameError(`The phase id holds ${UNSAFE_NAME_CHARACTERS}. Choose another id.`);
   }
@@ -1771,6 +1795,7 @@ function validateCustomPhaseId(id: string): void {
   if (!id || id !== id.trim() || /[\s:]/.test(id) || id.startsWith('[')) {
     throw new PhaseDirectoryNameError('Invalid custom phase id: empty IDs, whitespace, colons and a leading [ are not allowed');
   }
+  assertWritableNamePart('Custom phase id', id, 'Choose an id without these characters.');
 }
 
 /** Keep numeric, letter-suffixed and bracket queries on their legacy path. */
@@ -2521,6 +2546,7 @@ const phaseIdExports = {
   phaseDirectoryName,
   phaseDirectoryShape,
   isUnsafeFolderName,
+  projectCodeRefusal,
   samePhaseReference,
   validateCustomPhaseId,
   validateCustomPhaseIds,

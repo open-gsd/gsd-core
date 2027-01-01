@@ -865,7 +865,8 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cleanup-ws-'));
     try {
       for (const ws of ['alpha', 'beta']) {
-        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases'), { recursive: true });
+        // A phase folder: the listing fence prints only folders that exist (#7976).
+        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases', '01-x'), { recursive: true });
       }
       const env = { ...process.env, GSD_SESSION_KEY: 'cleanup-ws' };
       // Only planning.inspect runs for real; every command that reads or moves files is echoed.

@@ -1302,7 +1302,9 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
       call(text) {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3883-pl-'));
         try {
-          const phaseDir = path.join(tmpDir, '.planning', 'phases', `01-${text}`);
+          // #7976: this site reads a folder name, and a folder name with `$` is refused. The `$`
+          // stands in a punctuation run of the corpus, so the slug is the same without it.
+          const phaseDir = path.join(tmpDir, '.planning', 'phases', `01-${text.replaceAll('$', '')}`);
           fs.mkdirSync(phaseDir, { recursive: true });
           const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
           return result ? result.phase_slug : undefined;
