@@ -2065,4 +2065,51 @@ describe('#7888: a project folder that --cwd names in another letter case', () =
     assert.equal(listed.length, 1);
     assert.equal(ok(inLinked, ['--cwd', other, 'query', 'git.work-branch', 'three']).branch, 'three');
   });
+
+  test('phase add does not count the shipped phases of its own checkout, also when --cwd names it through a link', (t) => {
+    const made = makeProject(t, { git: true });
+    fs.writeFileSync(path.join(made.planning, 'ROADMAP.md'), '# Roadmap\n\n<details>\n<summary>v1.0 (shipped)</summary>\n\n'
+      + '### Phase 30: Old\n**Goal:** done\n\n</details>\n\n## v2.0\n\n### Phase 4: Now\n**Goal:** x\n\n---\n');
+    write(made, '.planning/phases/04-now/.keep');
+    const holder = createTempDir('gsd-7888-alias-');
+    t.after(() => cleanup(holder));
+    const alias = path.join(holder, 'alias');
+    fs.symlinkSync(made.root, alias, 'junction');
+    assert.equal(ok(made, ['--cwd', alias, 'phase', 'add', 'Add auth']).phase_number, 5);
+  });
+
+  /** A project with `commit_docs` false whose planning files git tracks under `.Planning`. */
+  const upperPlanning = (t) => {
+    const made = makeProject(t, { git: true, config: { commit_docs: false } });
+    write(made, '.planning/gone.md');
+    gitIn(made, ['rm', '-r', '-q', '--cached', '.planning']);
+    fs.renameSync(made.planning, path.join(made.root, 'moved'));
+    fs.renameSync(path.join(made.root, 'moved'), path.join(made.root, '.Planning'));
+    gitIn(made, ['add', '.Planning']);
+    gitIn(made, ['commit', '-q', '-m', 'upper']);
+    return made;
+  };
+
+  test('commit_docs false: a folder that the index names in another letter case than the disk stays out', (t) => {
+    const made = upperPlanning(t);
+    if (otherCase(t, made.planning.replace('.planning', '.Planning')) === null) return;
+    fs.renameSync(path.join(made.root, '.Planning'), path.join(made.root, 'moved'));
+    fs.renameSync(path.join(made.root, 'moved'), made.planning);
+    write(made, '.planning/STATE.md');
+    write(made, '.planning/new.md');
+    fs.unlinkSync(path.join(made.planning, 'gone.md'));
+    write(made, 'code.js');
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(lastFiles(made), ['code.js']);
+  });
+
+  test('commit_docs false: on a disk that keeps case apart, .Planning is another folder and is committed', (t) => {
+    const made = upperPlanning(t);
+    if (fs.existsSync(made.planning)) return t.skip('the disk does not keep the letter case apart');
+    fs.mkdirSync(made.planning);
+    writeConfig(made, { commit_docs: false });
+    write(made, '.Planning/new.md');
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(lastFiles(made), ['.Planning/new.md']);
+  });
 });

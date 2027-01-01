@@ -31,6 +31,8 @@ const {
   SCOPE_EXCLUSION_PATHSPECS,
   silentCheckout,
   silentListedRepositories,
+  checkoutRepository,
+  commitRepositories,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { readModifiedFilesContent } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -2250,6 +2252,55 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
       }
     });
   }
+
+  /** `folder` of the disk with the last part of `holder` in the other letter case, or null where case is kept apart. */
+  const spelledOtherwise = (holder, folder) => {
+    const name = path.basename(holder).replace(/[a-z]/gi, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+    const other = path.join(path.dirname(holder), name, path.relative(holder, folder));
+    return fs.existsSync(other) ? other : null;
+  };
+
+  for (const which of ['of the sub-repo', 'of the worktree']) {
+    test(`an absolute name whose folder ${which} is spelled in another letter case gives the file of the worktree`, (t) => {
+      const { backend, tree } = subRepoTree(false);
+      const folder = realOf(which === 'of the sub-repo' ? backend : tree);
+      const other = spelledOtherwise(path.dirname(folder), folder);
+      if (other === null) return t.skip('the disk keeps the letter case apart');
+      assert.deepEqual(listed(resolveProjectContext(tree), path.join(other, 'src', 'x.js')), found('of the worktree\n'));
+    });
+  }
+
+  test('a repository of the list is named as the disk names it, also when the project folder is not', (t) => {
+    const { backend } = subRepoTree(false);
+    const workspace = fs.realpathSync.native(path.dirname(backend));
+    const other = spelledOtherwise(workspace, workspace);
+    if (other === null) return t.skip('the disk keeps the letter case apart');
+    const dirsOfList = commitRepositories(resolveProjectContext(other)).repositories.map((repo) => repo.dir);
+    assert.ok(dirsOfList.includes(path.join(workspace, 'backend')), dirsOfList.join(' '));
+  });
+
+  // The short name of Windows, on each disk: git gives the long name, and only the native real path does.
+  test('a project folder named by a short name is the checkout that git names', (t) => {
+    const holder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-short-')));
+    dirs.push(holder);
+    const long = path.join(holder, 'long-name');
+    const short = path.join(holder, 'SHORT~1');
+    const env = { ...process.env, ...IDENTITY };
+    gitOrThrow(['init', '--initial-branch=main', long], { cwd: holder, env });
+    write(long, '.planning/config.json', '{}');
+    fs.symlinkSync(long, short, 'junction');
+    const real = fs.realpathSync;
+    const keepsShortNames = (file, options) => {
+      const at = path.resolve(String(file));
+      if (at !== short && !at.startsWith(`${short}${path.sep}`)) return real(file, options);
+      real(file, options);
+      return at;
+    };
+    keepsShortNames.native = real.native;
+    fs.realpathSync = keepsShortNames;
+    t.after(() => { fs.realpathSync = real; });
+    assert.notEqual(checkoutRepository(resolveProjectContext(short)), null);
+  });
 
   test('a link in the main folder of a sub-repo that is a normal file in the worktree is that file', (t) => {
     if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');

@@ -2114,7 +2114,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     writeConfig(project, { git: { base_branch: 'release' }, planning: { sub_repos: ['api'] } });
     const refused = cli(project, ['git', 'work-branch', 'feat/y'], { cwd: api });
     assert.notEqual(refused.exitCode, 0, refused.output);
-    assert.match(refused.output, /no origin\/release to start the branch from in [^:]*api/);
+    assert.match(refused.output, /no origin\/release to start the branch from in .*api/);
   });
 
   test('a commit of a run that commit_docs skips does not ask the folder that does not answer', (t) => {
