@@ -2133,7 +2133,10 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     const main = path.join(holder, 'main');
     gitOrThrow(['init', '--initial-branch=main', main], { cwd: holder, env: { ...process.env, ...IDENTITY } });
     gitOrThrow(['config', 'core.worktree', holder], { cwd: main });
-    assert.equal(silentCheckout(resolveProjectContext(main))?.reason, 'other-top-level');
+    // A project below the top of the repository, which has no `.git` entry of its own.
+    const app = path.join(main, 'app');
+    write(app, '.planning/config.json', '{}');
+    assert.equal(silentCheckout(resolveProjectContext(app))?.reason, 'other-top-level');
   });
 
   test('a listed sub-repo that is a link is named by its folder, too', (t) => {
