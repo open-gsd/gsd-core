@@ -80,23 +80,71 @@ place of `## Wave {N} Complete`.
   - **clean up first**: the user commits, stashes or ignores it, then check again
   - **skip** or **abort** as below
 
-  Then note the branch, `HEAD` and `git for-each-ref refs/heads refs/stash`. Before a
-  wave's first attempt, also run `git rev-parse HEAD > "$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head"`.
-  Step 5.6 installs from a lockfile that changed since that commit. Step 5.5, which records it for a wave that merges
-  worktrees, does not run for a wave delegation handles whole.
+  Then note the branch, `HEAD` and `git for-each-ref refs/heads refs/stash`. Before each
+  attempt, a retry included, also save the index, which holds what the user has staged:
+
+  ```bash
+  # gsd-handoff:begin delegation-index-before
+  _GSD_HANDOFF="$(git rev-parse --absolute-git-dir)/gsd-handoff" && mkdir -p "$_GSD_HANDOFF" && rm -f "$_GSD_HANDOFF/index-before" "$_GSD_HANDOFF/head-before" || exit 1
+  INDEX=$(git rev-parse --git-path index) || exit 1
+  if [ -f "$INDEX" ]; then cp "$INDEX" "$_GSD_HANDOFF/index-before" || exit 1; fi
+  # On a branch without a commit the record is empty.
+  git rev-parse -q --verify HEAD > "$_GSD_HANDOFF/head-before" || true
+  # gsd-handoff:end delegation-index-before
+  ```
+
+  Before a wave's first attempt, also run
+  `F="$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head"; [ -s "$F" ] || git rev-parse -q --verify HEAD > "$F"`.
+  Step 5.6 installs from a lockfile that changed since that commit, then empties the file. A record that is still there
+  is from an earlier wave that step 5.6 has not seen yet: keep it. Step 5.5 keeps it too.
 - **See that the work is here.** After an attempt succeeds, that branch must still be checked out, and no other entry of
   that ref list may be new or changed. There must be a new commit, or something the check lists now and did not
   before. If not, show the user what you found and ask whether all of the plan's work is on this branch. If some of it
   is not, it counts as work that cannot be committed.
 - **Commit the work before the plan counts as complete.** The build and test gate reads the working tree, but a
   worktree executor starts from `HEAD`. Changes the command left uncommitted pass the gate, and are missing for the
-  plans that depend on them. Before writing the plan's `SUMMARY.md`, commit everything
-  the same check lists now: `git add -A -- ':!.planning'` (it exits 1 when `.planning/` is ignored, and still adds the
-  rest), then `git commit -m "{type}({phase}-{plan}): {description}" -- ':!.planning'`. The commit leaves what the user
-  staged in `.planning/` staged. Hooks stay on. It goes on the branch the run is on: `handle_branching` settled it, and
-  the branch check in `agents/gsd-executor.md` is for an agent's own branch. Generated output goes in
-  `.gitignore` first, not in the commit. A command that committed its own work leaves nothing to commit. Afterwards
-  the check must list nothing.
+  plans that depend on them. Before writing the plan's `SUMMARY.md`, list what the same check finds now, and show the
+  list to the user:
+
+  ```bash
+  # gsd-handoff:begin delegation-list
+  _GSD_HANDOFF="$(git rev-parse --absolute-git-dir)/gsd-handoff"
+  git status --porcelain -z --no-renames -uall --ignore-submodules=none -- ':!.planning' > "$_GSD_HANDOFF/delegated" || exit 1
+  git status --porcelain --no-renames -uall --ignore-submodules=none -- ':!.planning'
+  # gsd-handoff:end delegation-list
+  ```
+
+  An empty list: the command committed its own work, and nothing is left to commit. Generated output goes in `.gitignore`
+  first, not in the commit. Ask about each new file (`??`, or `A` in either column) that neither the plan's `files_modified` nor its tasks
+  name, because it can be a log or a `.env`. The user has it committed, ignored or removed.
+  Take an ignored file out of the index too (`git rm -q -f --cached --ignore-unmatch -- <file>`). After either, run the list block again. Then stage the listed paths by name and commit them:
+
+  ```bash
+  # gsd-handoff:begin delegation-commit
+  _GSD_HANDOFF="$(git rev-parse --absolute-git-dir)/gsd-handoff"
+  git status --porcelain -z --no-renames -uall --ignore-submodules=none -- ':!.planning' > "$_GSD_HANDOFF/delegated-now" || exit 1
+  cmp -s "$_GSD_HANDOFF/delegated" "$_GSD_HANDOFF/delegated-now" || { echo "ERROR: the files changed after the list was shown: nothing was committed" >&2; exit 1; }
+  # A blank second column: the index already has the path as it is.
+  while IFS= read -r -d '' ENTRY; do case "$ENTRY" in ?" "*) ;; *) printf '%s\0' "${ENTRY#???}" ;; esac; done < "$_GSD_HANDOFF/delegated" > "$_GSD_HANDOFF/delegated-to-stage"
+  # A new file that is gone again has nothing to commit, and git commit refuses its name.
+  while IFS= read -r -d '' ENTRY; do case "$ENTRY" in ?D*) git cat-file -e "HEAD:${ENTRY#???}" 2>/dev/null || continue ;; esac; printf '%s\0' "${ENTRY#???}"; done < "$_GSD_HANDOFF/delegated" > "$_GSD_HANDOFF/delegated-paths"
+  # The paths count from the top of this repository, which can be a sub-repo: --show-cdup leads there.
+  TOP=$(git rev-parse --show-cdup) || exit 1
+  # -f is for a tracked file in an ignored folder: the list names no ignored file that is new.
+  if [ -s "$_GSD_HANDOFF/delegated-to-stage" ]; then
+    git -C "$TOP" --literal-pathspecs add -f --pathspec-from-file="$_GSD_HANDOFF/delegated-to-stage" --pathspec-file-nul || exit 1 # gsd-scan-ignore: #5966 -- the list leaves .planning/ out
+  fi
+  [ -s "$_GSD_HANDOFF/delegated-paths" ] || { echo "Nothing is left to commit."; exit 0; }
+  git -C "$TOP" --literal-pathspecs commit -m "{type}({phase}-{plan}): {description}" --pathspec-from-file="$_GSD_HANDOFF/delegated-paths" --pathspec-file-nul || exit 1
+  # What a hook staged is in the commit and not in this index: take everything outside .planning/ from the commit.
+  git reset -q -- ':!.planning'
+  # gsd-handoff:end delegation-commit
+  ```
+
+  If it says that the files changed after the list was shown, go back to the list block and show the new list.
+  The commit leaves what the user staged in `.planning/` staged. Hooks stay on. It goes on the branch the run is on:
+  `handle_branching` settled it, and the branch check in `agents/gsd-executor.md` is for an agent's own branch.
+  Afterwards the check must list nothing.
 - **Then record it.** Write the `SUMMARY.md`, update STATE and ROADMAP, and commit the three with
   `gsd_run query commit`. It exits 0 even when a hook refuses, so check that `git status --porcelain` on the three
   files lists nothing. Do not check when the `reason` it gives starts with `skipped_`, or when the project root is not a
@@ -105,9 +153,47 @@ place of `## Wave {N} Complete`.
   any wave.
 - **When the work cannot be committed** (a hook refuses, or the check still lists something), the delegation failed.
   Write no `SUMMARY.md`, count the plan complete nowhere, name the files, and offer **retry** / **skip** / **abort**.
-- **With `sub_repos` or git submodules**, make the same checks and the same commit in each of them
-  first (`git -C {repo}`). Then do so in the project's own repository, if it is one. New work in any of them counts
-  as work that is here. In the project's own repository leave the sub-repos' directories out as you do `.planning/`.
+- **Unstage a failed attempt.** Do this before you offer the three choices, whatever made the delegation fail. First
+  see that the branch you noted is checked out. If it is not, ask the user to go back to it. The normal
+  executor commits the whole index, so after **skip** its commit would take in what the attempt left staged:
+
+  ```bash
+  # gsd-handoff:begin delegation-unstage
+  _GSD_HANDOFF="$(git rev-parse --absolute-git-dir)/gsd-handoff"
+  INDEX=$(git rev-parse --git-path index) || exit 1
+  [ -f "$_GSD_HANDOFF/head-before" ] || { echo "ERROR: the index was not saved before this attempt: nothing was unstaged" >&2; exit 1; }
+  for OPEN in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+    if git rev-parse -q --verify "$OPEN" >/dev/null; then echo "ERROR: the attempt left a merge, cherry-pick or revert open ($OPEN): nothing was unstaged" >&2; exit 1; fi
+  done
+  HEAD_BEFORE=$(cat "$_GSD_HANDOFF/head-before")
+  if [ "$(git rev-parse -q --verify HEAD)" = "$HEAD_BEFORE" ]; then
+    if [ -f "$_GSD_HANDOFF/index-before" ]; then cp "$_GSD_HANDOFF/index-before" "$INDEX" || exit 1; else rm -f "$INDEX"; fi
+  else
+    # The attempt made commits: put what the user had staged on top of them, file by file.
+    rm -f "$_GSD_HANDOFF/index-merged"
+    # A tree carries no skip-worktree or assume-unchanged mark, so an index with one is left alone.
+    if ! GIT_INDEX_FILE="$_GSD_HANDOFF/index-before" git ls-files -v -- ':/' | grep -q '^[a-zS] ' &&
+      STAGED_TREE=$(GIT_INDEX_FILE="$_GSD_HANDOFF/index-before" git write-tree) &&
+      GIT_INDEX_FILE="$_GSD_HANDOFF/index-merged" git read-tree -i -m --aggressive "${HEAD_BEFORE:-$(git hash-object -t tree /dev/null)}" HEAD "$STAGED_TREE" &&
+      GIT_INDEX_FILE="$_GSD_HANDOFF/index-merged" git write-tree >/dev/null 2>&1; then
+      cp "$_GSD_HANDOFF/index-merged" "$INDEX" || exit 1
+    else
+      echo "ERROR: the attempt made commits, and the index from before cannot be put on top of them: nothing was unstaged" >&2
+      exit 1
+    fi
+  fi
+  git update-index -q --refresh || true
+  # gsd-handoff:end delegation-unstage
+  ```
+
+  What the attempt staged is then out of the index, and what the user had staged is still in it. If the block fails, show the user its message and `git status`. Offer
+  the three choices only after the user has settled what is staged.
+  Tell the user that the attempt's files are still in the working tree, and name the commits that it made.
+- **With `sub_repos` or git submodules**, make the same checks, the same commit and the same unstaging in each of them
+  first (run each block in `{repo}`). Skip a listed folder that is not a
+  repository of its own (#8113). Then do so in the project's own repository, if it is one. New work in any of them counts
+  as work that is here. In the project's own repository leave the sub-repos' directories out as you do `.planning/`:
+  put `':!<directory>'` after each `':!.planning'` in the blocks.
   Never leave out a submodule: the commit it now points to is part of the work.
 - **skip and abort.** On **skip**, if the failed attempt left a `SUMMARY.md` for the plan, tell the user and delete it.
   The index would count the plan complete, and no executor would run it. On **abort**, a run without `--wave`,

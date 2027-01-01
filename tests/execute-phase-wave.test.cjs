@@ -1732,6 +1732,10 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = flat(refresh());
     assert.match(text, /with its reason: - blocked by halted `\{blocked_by\}` - waiting on incomplete predecessors `\{unresolved_dependencies\}` \(2b's form, from `ready-wave-gate\.md`\), leaving out those this run has completed since that read - waiting on failed `\{plan ids\}` - its SUMMARY says `status: blocked` - failed - awaiting a checkpoint - waiting on its external job \(`external_job_waiting`\), or, once that job has ended, its manifest's `status` - skipped by the user at `safe_resume_gate` - not started because the run stopped first - when none of these holds, what kept it from finishing/,
       'the index reads a blocked SUMMARY as none, and a stop at step 2 leaves plans that are ready or were never dispatched');
+    const inline = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'inline-run-end.md')));
+    assert.match(inline, /- waiting on its external job \(`external_job_waiting`\), or, once that job has ended, its manifest's `status` \(find the job by the \*\*External job\*\* rule of `ready-wave-gate\.md`\)\. - ready now because its predecessor finished in this run;/,
+      'the first reason that fits wins, and the next run holds such a plan again');
+    assert.match(inline, /or from its step 1 through `ready-wave-gate\.md`\./, 'the gate sends an inline run there too');
   });
 
   test('#5966 row 23: a plan held back before the first wave is not dispatched by a refresh', () => {
@@ -1790,7 +1794,8 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const inventory = stepBlock(workflow(), 'discover_and_group_plans');
     const gateRead = inventory.indexOf('read and follow `execute-phase/steps/ready-wave-gate.md`');
     assert.ok(gateRead >= 0 && gateRead < inventory.indexOf('**If all filtered'), 'step 1 reads the gate before it decides on an empty selection');
-    assert.match(flat(stepBlock(workflow(), 'execute_waves')), /## Wave \{N\} Complete/, 'control: the heading the next rule replaces');
+    assert.match(flat(stepBlock(workflow(), 'execute_waves')), /If pass \(when `ready-wave-gate\.md` skipped a plan of this wave for an external job or `mark-and-skip`, the heading is `## Wave \{N\}: \{skipped plan ids\} not done`\): ``` --- ## Wave \{N\} Complete/,
+      'the template is read long after the gate, so it names the exception itself');
     assert.match(rule, /step 6 of `execute_waves` does not call such a plan's wave complete: it prints `## Wave \{N\}: \{skipped plan ids\} not done` in place of `## Wave \{N\} Complete`\./);
     // partial-wave.md is the last file a --wave run reads, so it must not call that wave finished.
     const last = flat(partial());
@@ -1834,22 +1839,30 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
     const text = flat(gate());
     const rule = text.substring(text.indexOf('**Cross-AI delegation (#5966).**'), text.indexOf('**Waiting is not done (#4628).**'));
     assert.match(rule, /`cross_ai_delegation` runs after this read\. Its full text in `execute-phase\/detail\/elaboration\.md` is not read when `workflow\.compact_content` is `true`/);
-    assert.match(rule, /Before a plan's first attempt, `git status --porcelain -uall --ignore-submodules=none -- ':!\.planning'` must list nothing: .*? If it lists something, show it and ask for one of these: - \*\*go on\*\*: all of it is committed with this plan's work - \*\*clean up first\*\*: the user commits, stashes or ignores it, then check again - \*\*skip\*\* or \*\*abort\*\* as below Then note the branch, `HEAD` and `git for-each-ref refs\/heads refs\/stash`\./,
+    assert.match(rule, /Before a plan's first attempt, `git status --porcelain -uall --ignore-submodules=none -- ':!\.planning'` must list nothing: .*? If it lists something, show it and ask for one of these: - \*\*go on\*\*: all of it is committed with this plan's work - \*\*clean up first\*\*: the user commits, stashes or ignores it, then check again - \*\*skip\*\* or \*\*abort\*\* as below Then note the branch, `HEAD` and `git for-each-ref refs\/heads refs\/stash`\. Before each attempt, a retry included, also save the index, which holds what the user has staged:/,
       'a change that was there before cannot be told from the command\'s');
     assert.match(rule, /After an attempt succeeds, that branch must still be checked out, and no other entry of that ref list may be new or changed\. There must be a new commit, or something the check lists now and did not before\. If not, show the user what you found and ask whether all of the plan's work is on this branch\. If some of it is not, it counts as work that cannot be committed\./,
       'part of the work can be here while another part is on another branch or in a stash');
-    assert.match(rule, /Before writing the plan's `SUMMARY\.md`, commit everything the same check lists now: `git add -A -- ':!\.planning'` \(it exits 1 when `\.planning\/` is ignored, and still adds the rest\), then `git commit -m "\{type\}\(\{phase\}-\{plan\}\): \{description\}" -- ':!\.planning'`\. The commit leaves what the user staged in `\.planning\/` staged\. Hooks stay on\. It goes on the branch the run is on:/,
+    assert.match(rule, /Before writing the plan's `SUMMARY\.md`, list what the same check finds now, and show the list to the user:/,
       'with the SUMMARY first, a refused commit would leave a plan that reads complete without its work');
+    assert.match(rule, /Ask about each new file \(`\?\?`, or `A` in either column\) that neither the plan's `files_modified` nor its tasks name, because it can be a log or a `\.env`\. The user has it committed, ignored or removed\. Take an ignored file out of the index too \(`git rm -q -f --cached --ignore-unmatch -- <file>`\)\. After either, run the list block again\. Then stage the listed paths by name and commit them:/,
+      'the clean-tree question comes before the command runs, so nobody has seen what it then creates');
+    assert.ok(!/git add (?:-A|--all|\.)/.test(rule), 'universal-anti-patterns.md: stage specific files only');
     assert.match(rule, /Generated output goes in `\.gitignore` first, not in the commit\..*? Afterwards the check must list nothing\./);
     assert.match(rule, /Write the `SUMMARY\.md`, update STATE and ROADMAP, and commit the three with `gsd_run query commit`\. It exits 0 even when a hook refuses, so check that `git status --porcelain` on the three files lists nothing\. Do not check when the `reason` it gives starts with `skipped_`, or when the project root is not a git repository\. If the check lists something, show the commit's answer to the user, and start nothing else until the three are committed or the user aborts\. The report of an aborted run names the files\. All of this comes before the next delegated plan, the gate and any wave\./);
     assert.match(rule, /\*\*When the work cannot be committed\*\* \(a hook refuses, or the check still lists something\), the delegation failed\. Write no `SUMMARY\.md`, count the plan complete nowhere, name the files, and offer \*\*retry\*\* \/ \*\*skip\*\* \/ \*\*abort\*\*\./);
-    assert.match(rule, /\*\*With `sub_repos` or git submodules\*\*, make the same checks and the same commit in each of them first \(`git -C \{repo\}`\)\. Then do so in the project's own repository, if it is one\. New work in any of them counts as work that is here\. In the project's own repository leave the sub-repos' directories out as you do `\.planning\/`\. Never leave out a submodule: the commit it now points to is part of the work\./);
+    assert.match(rule, /\*\*Unstage a failed attempt\.\*\* Do this before you offer the three choices, whatever made the delegation fail\. First see that the branch you noted is checked out\. If it is not, ask the user to go back to it\. The normal executor commits the whole index, so after \*\*skip\*\* its commit would take in what the attempt left staged:/);
+    assert.match(rule, /If it says that the files changed after the list was shown, go back to the list block and show the new list\./);
+    assert.match(rule, /If the block fails, show the user its message and `git status`\. Offer the three choices only after the user has settled what is staged\./);
+    assert.match(read(path.join(__dirname, '..', 'agents', 'gsd-executor.md')), /\ngit commit -m "\{type\}\(\{phase\}-\{plan\}\): \{concise task description\}/, 'control: the executor commits without a pathspec');
+    assert.match(rule, /\*\*With `sub_repos` or git submodules\*\*, make the same checks, the same commit and the same unstaging in each of them first \(run each block in `\{repo\}`\)\. Skip a listed folder that is not a repository of its own \(#8113\)\. Then do so in the project's own repository, if it is one\. New work in any of them counts as work that is here\. In the project's own repository leave the sub-repos' directories out as you do `\.planning\/`: put `':!<directory>'` after each `':!\.planning'` in the blocks\. Never leave out a submodule: the commit it now points to is part of the work\./);
     const reconcile = flat(refresh()).split('2. **Stop instead of refreshing**')[0];
     assert.match(reconcile, /The \*\*Cross-AI delegation\*\* rule of `ready-wave-gate\.md` must have been followed for each plan it handled\. The plan's work is then in `HEAD`, where the next wave's worktree executors start\. If any of that is still open, do it first\./,
       'ahead of the gate, the re-read and the next dispatch');
     const detail = flat(read(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'detail', 'elaboration.md')));
     assert.match(detail, /git status --porcelain -uall --ignore-submodules=none -- ':!\.planning' ``` If it lists anything before the plan's first attempt, ask as the \*\*Cross-AI delegation\*\* rule of `gsd-core\/workflows\/execute-phase\/steps\/ready-wave-gate\.md` says/);
     assert.match(detail, /- See that the command's work is on the run's branch and commit it, by the same rule\..*?- Write it as the plan's SUMMARY\.md file - Update STATE\.md plan status to complete - Update ROADMAP\.md progress - Commit SUMMARY\.md, STATE\.md and ROADMAP\.md with `gsd_run query commit`, and check the result as the rule says/);
+    assert.match(detail, /\*\*Failure \(non-zero exit or invalid summary\):\*\* .*? - Unstage what the attempt added, by the same rule - Offer three choices:/, 'a failed command can have staged files too');
     assert.match(stepBlock(workflow(), 'cross_ai_delegation'), /Ask on a dirty tree outside `\.planning\/`\. Run the command/, 'the host names the question, whatever workflow.compact_content is');
   });
 
@@ -2164,6 +2177,39 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     }
   });
 
+  test('property: only an answer with at least one plan, no error and string ids counts as a plan index', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const program = /INDEX_KIND=\$\(printf '%s' "\$PLAN_INDEX" \| node -e '([^']+)' 2>\/dev\/null\) \|\| INDEX_KIND=other\n/.exec(refreshFence());
+    assert.ok(program, 'the block sorts the answer with one node program, and a program that fails means "other"');
+    // The block's own program, run in this process: a shell for each generated answer would take minutes.
+    const classify = (text) => {
+      const printed = [];
+      try {
+        require('node:vm').runInNewContext(program[1], { require: () => ({ readFileSync: () => text }), console: { log: (line) => printed.push(line) } });
+      } catch {
+        return 'other';
+      }
+      return printed.join('\n');
+    };
+    const id = fc.oneof({ weight: 4, arbitrary: fc.string() }, { weight: 1, arbitrary: fc.constantFrom(null, 7, true, [], {}) });
+    const plan = fc.oneof({ weight: 6, arbitrary: fc.record({ id, wave: fc.nat() }, { requiredKeys: ['id'] }) },
+      { weight: 1, arbitrary: fc.constantFrom(null, 'plan', {}, { wave: 1 }) });
+    const plans = fc.oneof({ weight: 6, arbitrary: fc.array(plan, { maxLength: 4 }) }, { weight: 1, arbitrary: fc.constantFrom(null, {}, 'plans', 3) });
+    const answer = fc.oneof({ weight: 8, arbitrary: fc.record({ phase: fc.string(), plans, error: fc.constantFrom('boom', '', null) }, { requiredKeys: ['phase'] }) },
+      { weight: 1, arbitrary: fc.jsonValue() });
+    fc.assert(fc.property(answer, (value) => {
+      const index = JSON.parse(JSON.stringify(value));
+      const usable = index !== null && typeof index === 'object' && index.error === undefined
+        && Array.isArray(index.plans) && index.plans.length > 0 && index.plans.every((p) => p !== null && typeof p.id === 'string');
+      assert.equal(classify(JSON.stringify(index)) === 'plans', usable, JSON.stringify(index));
+    }));
+    fc.assert(fc.property(fc.string(), (text) => {
+      let json = true;
+      try { JSON.parse(text); } catch { json = false; }
+      if (!json) assert.equal(classify(text), 'other', text);
+    }));
+  });
+
   test('a phase that holds a bare PLAN.md is read like any other', (t) => {
     const proj = refreshFixture(t);
     fs.writeFileSync(path.join(proj, '.planning', 'phases', '01-alpha', 'PLAN.md'), '---\nphase: 01\nwave: 1\n---\n# Plan\n');
@@ -2239,6 +2285,373 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /inside an agent worktree/);
     assert.equal(fs.existsSync(marker), false, 'the index is never read from an agent worktree');
+  });
+});
+}
+
+// ─── #5966 — the blocks that commit and unstage a cross-AI delegation's work, run ────────────────────────────
+//
+// The normal executor commits the whole index, so what a refused delegation commit leaves staged would go into its
+// commit after `skip`. These run the rule's blocks from ready-wave-gate.md in a real repository with a real hook.
+{
+const { runHook: runDelegationShell, runGit: delegationGit, requireExited: delegationExited } = require('./helpers/process-seam.cjs');
+const { createTempGitProject: delegationProject, cleanup: delegationCleanup } = require('./helpers.cjs');
+const DELEGATION_RULE = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'ready-wave-gate.md');
+const DELEGATION_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+
+/** One of the rule's blocks, by its gsd-handoff name, filled in as the orchestrator does. */
+function delegationBlock(name) {
+  const text = fs.readFileSync(DELEGATION_RULE, 'utf8').replace(/\r\n/g, '\n');
+  const begin = text.indexOf(`# gsd-handoff:begin ${name}\n`);
+  const end = text.indexOf(`# gsd-handoff:end ${name}\n`);
+  assert.ok(begin >= 0 && end > begin, `the rule carries the ${name} block`);
+  return text.slice(begin, end).replace('{type}({phase}-{plan}): {description}', 'feat(01-01): delegated work');
+}
+
+function delegationFixture(t, { inSubfolder = false } = {}) {
+  const top = delegationProject();
+  t.after(() => delegationCleanup(top));
+  const dir = inSubfolder ? path.join(top, 'app') : top;
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  const git = (...args) => {
+    const r = delegationExited(delegationGit(args, { cwd: dir, env: DELEGATION_ENV }), `git ${args.join(' ')}`);
+    assert.equal(r.exitCode, 0, r.stderr);
+    return r.stdout;
+  };
+  for (const [file, text] of [['kept.txt', 'kept\n'], ['gone.txt', 'gone\n'], ['mine.txt', 'mine\n'], ['.planning/NOTE.md', 'note\n']]) write(file, text);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'seed');
+  const run = (name) => delegationExited(runDelegationShell('-c', [delegationBlock(name)], { interpreter: 'bash', cwd: dir, env: DELEGATION_ENV }), name);
+  const ok = (name) => {
+    const r = run(name);
+    assert.equal(r.exitCode, 0, `${name}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const hook = (body) => {
+    const file = path.join(git('rev-parse', '--absolute-git-dir').trim(), 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  };
+  const staged = () => git('diff', '--cached', '--name-only', '--relative').split('\n').filter(Boolean).sort();
+  // What the external command leaves: an edit, a deletion, new files, one of them staged by the command itself.
+  const attempt = () => {
+    write('kept.txt', 'kept\nmore\n');
+    fs.unlinkSync(path.join(dir, 'gone.txt'));
+    write('src/[id] page.ts', 'page\n');
+    write('src/i', 'not the bracket file\n');
+    write('self.txt', 'self\n');
+    git('add', 'self.txt');
+  };
+  return { dir, write, git, run, ok, hook, staged, attempt };
+}
+const ATTEMPT_FILES = ['gone.txt', 'kept.txt', 'self.txt', 'src/[id] page.ts', 'src/i'];
+
+describe('#5966: a cross-AI delegation\'s commit and its refusal, run under bash', () => {
+  for (const inSubfolder of [false, true]) {
+    const where = inSubfolder ? 'in a project below the repository root' : 'at the repository root';
+    test(`a refused commit leaves nothing staged, so the executor's own commit holds only its files, ${where}`, (t) => {
+      const { write, git, run, ok, hook, staged, attempt } = delegationFixture(t, { inSubfolder });
+      ok('delegation-index-before');
+      attempt();
+      const listed = ok('delegation-list');
+      for (const file of ATTEMPT_FILES) assert.ok(listed.includes(file), `the list shown to the user names ${file}: ${listed}`);
+      hook('echo refused >&2; exit 1');
+      const refused = run('delegation-commit');
+      assert.notEqual(refused.exitCode, 0, 'the hook refuses the commit');
+      assert.deepEqual(staged(), ATTEMPT_FILES, 'control: the refused work is still staged');
+      ok('delegation-unstage');
+      assert.deepEqual(staged(), [], 'nothing of the attempt is staged');
+      hook('exit 0');
+      write('executor.txt', 'executor\n');
+      git('add', 'executor.txt');
+      git('commit', '-q', '-m', 'feat(01-01): executor');
+      assert.equal(git('show', '--name-only', '--format=', '--relative', 'HEAD').trim(), 'executor.txt');
+      assert.match(git('status', '--porcelain', '-uall'), /kept\.txt/, 'the attempt\'s files are still in the working tree');
+    });
+  }
+
+  test('what the user staged before the attempt stays staged, as it was staged', (t) => {
+    const { write, git, run, ok, hook, staged, attempt } = delegationFixture(t);
+    write('mine.txt', 'mine\nstaged\n');
+    write('.planning/NOTE.md', 'note\nstaged\n');
+    git('add', 'mine.txt', '.planning/NOTE.md');
+    write('mine.txt', 'mine\nstaged\nnot staged\n');
+    ok('delegation-index-before');
+    attempt();
+    ok('delegation-list');
+    hook('exit 1');
+    assert.notEqual(run('delegation-commit').exitCode, 0);
+    ok('delegation-unstage');
+    assert.deepEqual(staged(), ['.planning/NOTE.md', 'mine.txt']);
+    assert.equal(git('show', ':mine.txt'), 'mine\nstaged\n', 'the index holds the staged version, not the later edit');
+  });
+
+  test('a failed command that staged files is unstaged by the same block', (t) => {
+    const { ok, staged, attempt } = delegationFixture(t);
+    ok('delegation-index-before');
+    attempt();
+    assert.deepEqual(staged(), ['self.txt'], 'control: the command staged a file');
+    ok('delegation-unstage');
+    assert.deepEqual(staged(), []);
+  });
+
+  for (const inSubfolder of [false, true]) {
+    test(`the commit takes the listed files and leaves .planning/ staged, ${inSubfolder ? 'in a project below the repository root' : 'at the repository root'}`, (t) => {
+      const { write, git, ok, attempt } = delegationFixture(t, { inSubfolder });
+      write('.planning/NOTE.md', 'note\nstaged\n');
+      git('add', '.planning/NOTE.md');
+      ok('delegation-index-before');
+      attempt();
+      ok('delegation-list');
+      ok('delegation-commit');
+      assert.equal(git('log', '-1', '--format=%s').trim(), 'feat(01-01): delegated work');
+      assert.deepEqual(git('show', '--name-only', '--format=', '--relative', 'HEAD').split('\n').filter(Boolean).sort(), ATTEMPT_FILES);
+      assert.match(git('status', '--porcelain', '-uall'), /^M {2}(?:app\/)?\.planning\/NOTE\.md\n$/);
+    });
+  }
+
+  test('a tracked file in an ignored folder is committed', (t) => {
+    const { write, git, ok } = delegationFixture(t);
+    write('.gitignore', '.vscode/\n');
+    write('.vscode/settings.json', '{}\n');
+    git('add', '-f', '.gitignore', '.vscode/settings.json');
+    git('commit', '-q', '-m', 'settings');
+    ok('delegation-index-before');
+    write('.vscode/settings.json', '{"a":1}\n');
+    write('.vscode/local.json', 'ignored\n');
+    assert.ok(!ok('delegation-list').includes('local.json'), 'control: the list names no ignored new file');
+    ok('delegation-commit');
+    assert.equal(git('show', '--name-only', '--format=', 'HEAD').trim(), '.vscode/settings.json');
+  });
+
+  for (const [what, change] of [
+    ['a new file', ({ write }) => write('.env', 'not seen by the user\n')],
+    ['an edit of a tracked file', ({ write }) => write('mine.txt', 'edited\n')],
+    ['a listed file that became a directory', ({ write, dir }) => { fs.unlinkSync(path.join(dir, 'src', 'i')); write('src/i/unseen', 'unseen\n'); }],
+  ]) {
+    test(`${what} after the list was shown stops the commit`, (t) => {
+      const fixture = delegationFixture(t);
+      fixture.ok('delegation-index-before');
+      fixture.attempt();
+      fixture.ok('delegation-list');
+      change(fixture);
+      const stopped = fixture.run('delegation-commit');
+      assert.equal(stopped.exitCode, 1);
+      assert.match(stopped.stderr, /the files changed after the list was shown: nothing was committed/);
+      assert.equal(fixture.git('log', '-1', '--format=%s').trim(), 'seed');
+      fixture.ok('delegation-list');
+      fixture.ok('delegation-commit');
+    });
+  }
+
+  test('what the command removed and renamed with git itself is committed too', (t) => {
+    const { git, ok } = delegationFixture(t);
+    ok('delegation-index-before');
+    git('rm', '-q', 'gone.txt');
+    git('mv', 'kept.txt', 'moved.txt');
+    ok('delegation-list');
+    ok('delegation-commit');
+    assert.deepEqual(git('show', '--name-only', '--no-renames', '--format=', 'HEAD').split('\n').filter(Boolean).sort(), ['gone.txt', 'kept.txt', 'moved.txt']);
+    assert.equal(git('status', '--porcelain'), '');
+  });
+
+  test('a file name that git would read as pathspec magic is taken as a name', { skip: process.platform === 'win32' && 'no colon in a file name there' }, (t) => {
+    const { write, git, ok } = delegationFixture(t);
+    ok('delegation-index-before');
+    write(':(top) notes.txt', 'notes\n');
+    ok('delegation-list');
+    ok('delegation-commit');
+    assert.equal(git('show', '--name-only', '--format=', 'HEAD').trim(), ':(top) notes.txt');
+  });
+
+  test('a SUMMARY that a failed command staged is not left for the executor\'s commit', (t) => {
+    const { write, git, ok, staged } = delegationFixture(t);
+    ok('delegation-index-before');
+    write('.planning/01-01-SUMMARY.md', 'invalid\n');
+    git('add', '.planning/01-01-SUMMARY.md');
+    ok('delegation-unstage');
+    assert.deepEqual(staged(), []);
+  });
+
+  test('a file the user only announced with `git add -N` is announced again', (t) => {
+    const { write, git, ok, attempt } = delegationFixture(t);
+    write('later.txt', 'later\n');
+    git('add', '-N', 'later.txt');
+    const before = git('status', '--porcelain');
+    ok('delegation-index-before');
+    attempt();
+    ok('delegation-unstage');
+    assert.equal(git('status', '--porcelain', '--', 'later.txt', 'self.txt'), ' A later.txt\n?? self.txt\n');
+    assert.equal(before, ' A later.txt\n');
+  });
+
+  test('on a branch without a commit the user\'s staged files stay staged', (t) => {
+    const { git, ok, staged, attempt } = delegationFixture(t);
+    git('checkout', '-q', '--orphan', 'fresh');
+    const before = git('ls-files', '--stage');
+    ok('delegation-index-before');
+    attempt();
+    ok('delegation-unstage');
+    assert.equal(git('ls-files', '--stage'), before);
+    assert.ok(staged().includes('mine.txt'));
+  });
+
+  test('when the command made a commit itself, what the user had staged stays staged on top of it', (t) => {
+    const { write, git, ok, staged, attempt } = delegationFixture(t);
+    write('mine.txt', 'mine\nstaged\n');
+    git('add', 'mine.txt');
+    ok('delegation-index-before');
+    write('own.txt', 'own\n');
+    git('add', 'own.txt');
+    git('commit', '-q', '-m', 'by the command', '--', 'own.txt');
+    attempt();
+    ok('delegation-unstage');
+    assert.deepEqual(staged(), ['mine.txt'], 'own.txt is not shown as deleted, self.txt is not staged');
+    assert.equal(git('show', ':mine.txt'), 'mine\nstaged\n');
+  });
+
+  test('when the command committed another version of a file the user had staged, the block stops and changes nothing', (t) => {
+    const { write, git, run, ok } = delegationFixture(t);
+    write('mine.txt', 'mine\nstaged\n');
+    write('other.txt', 'other\n');
+    git('add', 'mine.txt', 'other.txt');
+    ok('delegation-index-before');
+    write('mine.txt', 'from the command\n');
+    git('commit', '-q', '-m', 'by the command', '--', 'mine.txt');
+    const before = git('ls-files', '--stage');
+    const stopped = run('delegation-unstage');
+    assert.equal(stopped.exitCode, 1);
+    assert.match(stopped.stderr, /the attempt made commits, and the index from before cannot be put on top of them: nothing was unstaged/);
+    assert.equal(git('ls-files', '--stage'), before);
+  });
+
+  test('such a file outside the project\'s own folder stops the block too', (t) => {
+    const { dir, git, run, ok } = delegationFixture(t, { inSubfolder: true });
+    const above = path.join(dir, '..', 'above.txt');
+    fs.writeFileSync(above, 'staged\n');
+    git('add', '../above.txt');
+    ok('delegation-index-before');
+    fs.writeFileSync(above, 'from the command\n');
+    git('commit', '-q', '-m', 'by the command', '--', '../above.txt');
+    const before = git('ls-files', '--stage', '--full-name', '..');
+    assert.equal(run('delegation-unstage').exitCode, 1);
+    assert.equal(git('ls-files', '--stage', '--full-name', '..'), before);
+  });
+
+  test('a change that git was told not to report is not committed', (t) => {
+    const { write, git, ok, attempt } = delegationFixture(t);
+    git('update-index', '--assume-unchanged', 'mine.txt');
+    write('mine.txt', 'private\n');
+    ok('delegation-index-before');
+    attempt();
+    ok('delegation-list');
+    ok('delegation-commit');
+    assert.deepEqual(git('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(), ATTEMPT_FILES);
+    assert.equal(git('show', 'HEAD:mine.txt'), 'mine\n');
+  });
+
+  test('with an empty list the commit block commits nothing, not even what is staged in .planning/', (t) => {
+    const { write, git, ok } = delegationFixture(t);
+    write('.planning/NOTE.md', 'note\nstaged\n');
+    git('add', '.planning/NOTE.md');
+    ok('delegation-index-before');
+    ok('delegation-list');
+    assert.match(ok('delegation-commit'), /Nothing is left to commit/);
+    assert.equal(git('log', '-1', '--format=%s').trim(), 'seed');
+  });
+
+  test('without a saved index the block stops and changes nothing', (t) => {
+    const { git, run, staged, attempt } = delegationFixture(t);
+    fs.mkdirSync(path.join(git('rev-parse', '--absolute-git-dir').trim(), 'gsd-handoff'));
+    attempt();
+    const stopped = run('delegation-unstage');
+    assert.equal(stopped.exitCode, 1);
+    assert.match(stopped.stderr, /the index was not saved before this attempt/);
+    assert.deepEqual(staged(), ['self.txt']);
+  });
+
+  test('a file that the command staged and that is gone again does not stop the commit', (t) => {
+    const { dir, write, git, ok } = delegationFixture(t);
+    ok('delegation-index-before');
+    write('kept.txt', 'kept\nmore\n');
+    write('.env', 'removed when the user saw it\n');
+    write('later.txt', 'announced\n');
+    git('add', 'kept.txt', '.env');
+    git('add', '-N', 'later.txt');
+    fs.unlinkSync(path.join(dir, '.env'));
+    fs.unlinkSync(path.join(dir, 'later.txt'));
+    ok('delegation-list');
+    ok('delegation-commit');
+    assert.equal(git('show', '--name-only', '--format=', 'HEAD').trim(), 'kept.txt');
+    assert.equal(git('status', '--porcelain'), '');
+  });
+
+  test('a hook that formats the files and stages them again leaves nothing to commit', (t) => {
+    const { write, git, ok, hook } = delegationFixture(t);
+    hook('echo formatted >> kept.txt; echo generated >> mine.txt; git add kept.txt mine.txt');
+    ok('delegation-index-before');
+    write('kept.txt', 'kept\nmore\n');
+    ok('delegation-list');
+    ok('delegation-commit');
+    assert.equal(git('show', 'HEAD:kept.txt'), 'kept\nmore\nformatted\n', 'control: the hook changed the commit');
+    assert.equal(git('show', 'HEAD:mine.txt'), 'mine\ngenerated\n', 'control: and added a file to it');
+    assert.equal(git('status', '--porcelain'), '');
+  });
+
+  test('a deletion the user had staged survives a command that made a commit', (t) => {
+    const { write, git, ok, staged } = delegationFixture(t);
+    git('rm', '-q', '--cached', 'mine.txt');
+    ok('delegation-index-before');
+    write('own.txt', 'own\n');
+    git('add', 'own.txt');
+    git('commit', '-q', '-m', 'by the command', '--', 'own.txt');
+    ok('delegation-unstage');
+    assert.deepEqual(staged(), ['mine.txt']);
+  });
+
+  test('what the user had staged survives the first commit of a branch', (t) => {
+    const { write, git, ok, staged } = delegationFixture(t);
+    git('checkout', '-q', '--orphan', 'fresh');
+    git('rm', '-q', '-r', '--cached', '.');
+    git('add', 'mine.txt');
+    ok('delegation-index-before');
+    write('own.txt', 'own\n');
+    git('add', 'own.txt');
+    git('commit', '-q', '-m', 'by the command', '--', 'own.txt');
+    ok('delegation-unstage');
+    assert.deepEqual(staged(), ['mine.txt']);
+  });
+
+  test('an index with a mark that a tree cannot carry is left alone when the command made a commit', (t) => {
+    const { write, git, run, ok } = delegationFixture(t);
+    git('update-index', '--skip-worktree', 'mine.txt');
+    ok('delegation-index-before');
+    write('own.txt', 'own\n');
+    git('add', 'own.txt');
+    git('commit', '-q', '-m', 'by the command', '--', 'own.txt');
+    assert.equal(run('delegation-unstage').exitCode, 1);
+    assert.match(git('ls-files', '-v', 'mine.txt'), /^S /);
+  });
+
+  test('a merge that the command left open stops the block', (t) => {
+    const { write, git, run, ok } = delegationFixture(t);
+    git('checkout', '-q', '-b', 'other');
+    write('mine.txt', 'other\n');
+    git('commit', '-q', '-am', 'other');
+    git('checkout', '-q', '-');
+    write('mine.txt', 'here\n');
+    git('commit', '-q', '-am', 'here');
+    ok('delegation-index-before');
+    assert.notEqual(delegationGit(['merge', 'other'], { cwd: path.join(git('rev-parse', '--show-toplevel').trim()), env: DELEGATION_ENV }).exitCode, 0);
+    const before = git('ls-files', '--stage');
+    const stopped = run('delegation-unstage');
+    assert.equal(stopped.exitCode, 1);
+    assert.match(stopped.stderr, /left a merge, cherry-pick or revert open \(MERGE_HEAD\)/);
+    assert.equal(git('ls-files', '--stage'), before);
   });
 });
 }

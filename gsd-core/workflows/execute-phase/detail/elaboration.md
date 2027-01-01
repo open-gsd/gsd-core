@@ -134,6 +134,7 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    - Display the error output and exit code
    - Warn: "The external command may have left uncommitted changes or partial edits
      in the working tree. Review `git status` and `git diff -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*'` before proceeding."
+   - Unstage what the attempt added, by the same rule
    - Offer three choices:
      - **retry** — run the same plan through cross-AI again
      - **skip** — fall back to normal executor for this plan (re-add to execute_waves list),

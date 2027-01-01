@@ -1,7 +1,8 @@
 # End of an inline run (#7387)
 
 Read and follow this fragment from `execute-phase.md` (`check_interactive_mode`, `initialize` or
-`cross_ai_delegation`), in a run with `--interactive` or with `COPILOT_SEQUENTIAL`: after the last plan, and at
+`cross_ai_delegation`), or from its step 1 through `ready-wave-gate.md`. The run has `--interactive` or
+`COPILOT_SEQUENTIAL`. Read it after the last plan, and when step 1 leaves no plan to run. Read it at
 once when the user picks Stop, stops in the middle of a plan or aborts a cross-AI delegation. Start no further
 plan here and ask the user nothing new.
 
@@ -75,6 +76,8 @@ English whatever `response_language` is. Name each of these plans with the first
 - skipped by the user;
 - stopped by the user before or during it (an aborted cross-AI delegation included);
 - waiting on incomplete predecessors `{unresolved_dependencies}`;
+- waiting on its external job (`external_job_waiting`), or, once that job has ended, its manifest's `status` (find the
+  job by the **External job** rule of `ready-wave-gate.md`).
 - ready now because its predecessor finished in this run;
 - otherwise, what kept it from finishing.
 

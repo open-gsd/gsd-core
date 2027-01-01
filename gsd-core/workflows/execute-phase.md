@@ -919,7 +919,8 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD)
    [ -z "${EXPECTED_BRANCH:-}" ] || [ "$ORCH_BRANCH" = "$EXPECTED_BRANCH" ] || { echo "FATAL: orchestrator on '$ORCH_BRANCH' but expected '$EXPECTED_BRANCH' before worktree cleanup — refusing to merge (#3174-class drift)" >&2; exit 1; }
 
-   git rev-parse HEAD > "$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head" 2>/dev/null
+   # Keep a delegated plan's record (#5966).
+   F="$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head"; [ -s "$F" ] || git rev-parse HEAD > "$F" 2>/dev/null
 
    # Fail closed: SDK refusal (safety guard #3174/#3384) must surface — do not swallow exit 1.
    gsd_run query worktree.cleanup-wave --manifest "$WAVE_WORKTREE_MANIFEST" || exit 1
@@ -1100,7 +1101,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    If ANY spot-check fails: report which plan failed, route to failure handler. Ask "Retry plan?", "Continue with remaining waves?" (not if the whole wave failed) or "Stop"
 
-   If pass:
+   If pass (when `ready-wave-gate.md` skipped a plan of this wave for an external job or `mark-and-skip`, the heading is `## Wave {N}: {skipped plan ids} not done`):
    ```
    ---
    ## Wave {N} Complete
