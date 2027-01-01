@@ -2050,10 +2050,11 @@ describe('resolveEvaluationScope — a linked worktree of a sub-repo', () => {
     const main = commit(repo, 'src/main.js', 'feat(03-01): main');
     const work = commit(inTree, 'src/wt.js', 'feat(03-01): wt');
 
-    const scope = resolveFrom(tree, PLAN);
+    const planFrom = (dir) => resolveEvaluationScope(resolveProjectContext(dir), { kind: 'plan', planId: '03-01' });
+    const scope = planFrom(tree);
     assert.deepEqual(scope.files, ['backend/src/wt.js']);
     assert.deepEqual(scope.commits.map((c) => c.sha), [work]);
     // From the sub-repo itself, its own branch is read as before.
-    assert.deepEqual(resolveFrom(backend, PLAN).commits.map((c) => c.sha), [main]);
+    assert.deepEqual(planFrom(backend).commits.map((c) => c.sha), [main]);
   });
 });
