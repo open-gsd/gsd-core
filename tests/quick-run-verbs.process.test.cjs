@@ -2009,6 +2009,8 @@ describe('#7888: a project folder that --cwd names in another letter case', () =
   test('git.work-branch switches the branch', (t) => {
     const p = project(t);
     if (p === null) return;
+    // The branch is there, so the switch needs no remote.
+    gitIn(p.made, ['branch', 'three']);
     assert.equal(p.call(['query', 'git.work-branch', 'three']).branch, 'three');
     assert.equal(gitIn(p.made, ['branch', '--show-current']), 'three');
   });
@@ -2054,6 +2056,7 @@ describe('#7888: a project folder that --cwd names in another letter case', () =
     t.after(() => cleanup(holder));
     const linked = path.join(holder, 'linked');
     gitIn(made, ['worktree', 'add', '-q', linked, '-b', 'side']);
+    gitIn(made, ['branch', 'three']);
     const other = otherCase(t, linked);
     if (other === null) return;
     const id = startRun(made, 'quick', 'mine');
