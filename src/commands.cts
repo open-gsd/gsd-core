@@ -21,7 +21,7 @@ import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, i
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, type ProjectContext } from './project-context.cjs';
-import { isSubRepoShell, silentCheckout, silentText } from './gate-evaluation-scope.cjs';
+import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -2163,7 +2163,37 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   );
 }
 
-function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
+/**
+ * Refuse a `commit` that holds a file of a silent listed repository (`heldSilentFolder`). Its files are the declared
+ * ones that exist and the declared removals, or `.planning/` without them; without `--files`, on `--amend` and during a
+ * merge git takes the whole index, so the staged files too. No git runs here where no listed repository is silent.
+ */
+function refuseSilentFiles(ctx: ProjectContext, files: string[] | undefined, filesRemoved: string[] | undefined, amend: boolean): void {
+  const silent = silentListedRepositories(ctx).map((repo) => ({
+    realPath: repo.realPath,
+    message: `${silentText([repo], (dir) => ioMod.formatDiagnosticToken(dir))}, and this commit holds files of it, so nothing is committed`,
+  }));
+  if (silent.length === 0) return;
+  const cwd = ctx.worktreeRoot;
+  const removed = filesRemoved ?? [];
+  const explicit = (files && files.length > 0) || removed.length > 0;
+  const paths = explicit
+    ? [...(files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file))), ...removed]
+    : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
+  const wholeIndex = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
+  if (wholeIndex) {
+    paths.push(...execGit(['diff', '--cached', '--name-only', '-z', '--relative'], { cwd }).stdout.split('\0').filter(Boolean));
+  }
+  /* eslint-disable @typescript-eslint/no-require-imports -- #7888: loaded only where a listed repository is silent */
+  const { heldSilentFolder } = require('./git-base-branch.cjs') as {
+    heldSilentFolder: (cwd: string, folders: typeof silent, paths: readonly string[]) => (typeof silent)[number] | null;
+  };
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const held = heldSilentFolder(cwd, silent, paths);
+  if (held !== null) error(held.message, ERROR_REASON.USAGE, { committed: false, hash: null });
+}
+
+function cmdCommit(ctx: ProjectContext,message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
   requireProjectContext(ctx, 'cmdCommit');
   // #7888: the records of a run are in the project folder, so a run commits them there from a shell in a configured
   // sub-repo. `--project-dir` wins over this. A repository of the shell that does not answer commits nothing; one that is
@@ -2232,6 +2262,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // Past the refusal, git sees the declared paths relative to the worktree it runs in.
   files = rebaseToWorktree(ctx, files);
   filesRemoved = rebaseToWorktree(ctx, filesRemoved);
+
+  // #7888: no file of a listed sub-repo that does not answer is committed into the repository of the checkout. Before
+  // any branch or index change.
+  refuseSilentFiles(ctx, files, filesRemoved, amend);
 
   // Ensure branching strategy branch exists before first commit (#1278).
   // Pre-execution workflows (discuss, plan, research) commit artifacts but the branch

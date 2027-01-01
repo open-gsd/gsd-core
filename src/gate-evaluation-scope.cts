@@ -1008,7 +1008,12 @@ export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
 /** The `planning.sub_repos` folders that do not answer. A list that cannot be read is `subReposProblem`'s to report. */
 export function silentListedRepositories(ctx: ProjectContext): SilentRepository[] {
   requireProjectContext(ctx, 'silentListedRepositories');
-  return silentOf(listedRepositories(ctx));
+  try {
+    return silentOf(listedRepositories(ctx));
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return [];
+    throw error;
+  }
 }
 
 /** The `other` repository in which the user works, or null. */

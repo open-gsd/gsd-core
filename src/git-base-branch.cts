@@ -38,7 +38,7 @@ import configLoader = require('./config-loader.cjs');
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
 import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
-import { sanitizeLabel, PathAcceptance, tryWithinRoot, tryWithinRootLexical } from './security.cjs';
+import { sanitizeLabel, PathAcceptance, tryWithinRoot, tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -692,6 +692,31 @@ export function switchToWorkBranch(
  */
 export interface SilentFolder { realPath: string; message: string }
 
+/**
+ * The first silent folder below `cwd` that holds a file of a commit of `paths`, or null. A path in the folder is one;
+ * a folder above it holds one when git reports a change in the silent folder. A link on the path's last part is not
+ * followed: git commits the link itself.
+ */
+export function heldSilentFolder(cwd: string, silent: readonly SilentFolder[], paths: readonly string[]): SilentFolder | null {
+  const contains = (root: string, target: string) => tryWithinRoot(target, root, PathAcceptance.AbsoluteInsideRoot) !== null;
+  for (const repo of silent) {
+    const below = path.relative(fs.realpathSync.native(cwd), repo.realPath);
+    if (below === '' || below.startsWith('..') || path.isAbsolute(below)) continue;
+    for (const entry of paths) {
+      const full = path.resolve(cwd, entry);
+      const target = fs.existsSync(full) && fs.lstatSync(full).isDirectory()
+        ? fs.realpathSync.native(full)
+        : resolveThroughAncestor(full, fs.realpathSync.native);
+      if (contains(repo.realPath, target)) return repo;
+      if (!contains(target, repo.realPath)) continue;
+      const changed = stepGit(cwd, ['status', '--porcelain', '--untracked-files=all', '--',
+        literalPathspec(below.split(path.sep).join('/'))]);
+      if (changed.exitCode !== 0 || changed.stdout.trim() !== '') return repo;
+    }
+  }
+  return null;
+}
+
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
 export function commitAllChanges(
   ctx: ProjectContext,
@@ -701,13 +726,8 @@ export function commitAllChanges(
   requireProjectContext(ctx, 'commitAllChanges');
   const cwd = ctx.worktreeRoot;
   // Before `git add`, so that a refusal leaves the index as it was.
-  for (const repo of options.silent ?? []) {
-    const below = path.relative(fs.realpathSync.native(cwd), repo.realPath);
-    if (below === '' || below.startsWith('..') || path.isAbsolute(below)) continue;
-    const changed = stepGit(cwd, ['status', '--porcelain', '--untracked-files=all', '--',
-      literalPathspec(below.split(path.sep).join('/'))]);
-    if (changed.exitCode !== 0 || changed.stdout.trim() !== '') return failed('unknown', repo.message);
-  }
+  const held = heldSilentFolder(cwd, options.silent ?? [], ['.']);
+  if (held !== null) return failed('unknown', held.message);
   const added = stepGit(cwd, ['add', '-A']);
   if (added.exitCode !== 0) return failed('unknown', 'git add failed', added.stderr);
   if (!options.commitDocs) {
@@ -821,11 +841,8 @@ export function commitPlanFiles(
     .filter((file) => fs.existsSync(path.resolve(cwd, file)) && !inHead(file))
     .map((file) => ({ file, tracked: isTracked(file) }))
     .filter(({ file, tracked }) => !cannotBeAdded(ctx, cwd, file, tracked));
-  for (const repo of options.silent ?? []) {
-    const held = wanted.some(({ file }) =>
-      tryWithinRoot(fs.realpathSync.native(path.resolve(cwd, file)), repo.realPath, PathAcceptance.AbsoluteInsideRoot) !== null);
-    if (held) return failed('plan_commit_failed', repo.message);
-  }
+  const held = heldSilentFolder(cwd, options.silent ?? [], wanted.map(({ file }) => file));
+  if (held !== null) return failed('plan_commit_failed', held.message);
   const added = wanted.filter(({ tracked }) => !tracked).map(({ file }) => file);
   const paths = wanted.map(({ file }) => literalPathspec(file));
   let committed = false;
