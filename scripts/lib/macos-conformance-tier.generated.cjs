@@ -324,6 +324,7 @@ module.exports = {
   "tests/response-language-coverage.test.cjs",
   "tests/retired-artifact-cleanup.test.cjs",
   "tests/review-build-prompt-optional-sections.test.cjs",
+  "tests/review-lane-dispatch-effort.test.cjs",
   "tests/review-lane-invocation.test.cjs",
   "tests/review-lane-prompt-cap.test.cjs",
   "tests/review-lane-runner.test.cjs",

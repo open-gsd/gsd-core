@@ -360,6 +360,7 @@ module.exports = {
   "tests/review-build-prompt-optional-sections.test.cjs",
   "tests/review-capability-contributions.test.cjs",
   "tests/review-lane-availability.test.cjs",
+  "tests/review-lane-dispatch-effort.test.cjs",
   "tests/review-lane-invocation.test.cjs",
   "tests/review-lane-prompt-cap.test.cjs",
   "tests/review-lane-windows-spawn-resolution.test.cjs",
