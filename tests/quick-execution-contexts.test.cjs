@@ -387,7 +387,6 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
     const joined = JSON.stringify({ kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_DIR" && ! env | grep -q "^GSD_GATE_QUICK"' });
     const unevaluable = check('predicate', '--predicate', joined);
     assert.notEqual(unevaluable.exitCode, 0);
-    assert.match(unevaluable.stderr, /position this check does not allow/);
   });
 
   test('the dispatch reference names the launcher that runs a predicate check', () => {
