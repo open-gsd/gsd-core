@@ -2537,6 +2537,47 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       assert.equal(done.exitCode, 0, done.output);
       assert.equal(done.json.committed, true);
     });
+
+    test(`query commit refuses the files of a listed sub-repo where ${state}, and no other files`, (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['app'] } } });
+      const app = subRepo(project, 'app');
+      silence(project, app);
+      fs.writeFileSync(path.join(app, 'plan.md'), '# Plan\n');
+      const note = path.join(project.planning, 'note.md');
+      const write = (text) => fs.writeFileSync(note, text);
+      const head = () => gitIn(project, ['rev-parse', 'HEAD']);
+      const staged = () => gitIn(project, ['diff', '--cached', '--name-only']);
+      const commit = (...more) => cli(project, ['query', 'commit', 'docs: x', ...more]);
+      const assertRefused = (...more) => {
+        const before = [head(), staged()];
+        const result = commit(...more);
+        assert.notEqual(result.exitCode, 0, `${more.join(' ')}: ${result.output}`);
+        assert.match(result.output, /app[^,]*, and this commit holds files of it, so nothing is committed/, more.join(' '));
+        assert.deepEqual([head(), staged()], before, more.join(' '));
+      };
+      const assertCommits = (...more) => {
+        const before = head();
+        const result = commit(...more);
+        assert.equal(result.exitCode, 0, `${more.join(' ')}: ${result.output}`);
+        assert.equal(result.json.committed, true, result.output);
+        assert.notEqual(head(), before, more.join(' '));
+      };
+      write('one\n');
+      assertRefused('--files', 'app/plan.md');
+      assertRefused('--files', '.planning/note.md', 'app/plan.md');
+      assertRefused('--files', '.');
+      // The project's own files go on, with and without --files.
+      assertCommits('--files', '.planning/note.md');
+      write('two\n');
+      assertCommits();
+      // A file of the sub-repo that is staged already is a file of each commit that takes the whole index.
+      const blob = gitIn(project, ['hash-object', '-w', '.planning/note.md']);
+      gitIn(project, ['update-index', '--add', '--cacheinfo', `100644,${blob},app/staged.md`]);
+      write('three\n');
+      assertRefused();
+      assertRefused('--amend');
+      assertCommits('--files', '.planning/note.md');
+    });
   }
 
   for (const list of [['../out', 'api'], ['api', '../out']]) {
