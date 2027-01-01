@@ -628,13 +628,15 @@ function fetchEnv(cwd: string): Record<string, string> | undefined {
 }
 
 /**
- * Whether `name` can be given to git as the name of a new or existing branch. The answer is the same in each repository,
- * so git is asked in the project folder: the top of the checkout is a line of git's answer, which a line break in its
- * path cuts short.
+ * Whether `name` can be given to git as the name of a new or existing branch. The check of the full ref name reads no
+ * repository, so a broken one gives the same answer, and `@{-1}` is not expanded. That form accepts `HEAD` and a
+ * leading `-`, which are refused here. git is asked in the project folder: the top of the checkout is a line of git's
+ * answer, which a line break in its path cuts short.
  */
 export function isWorkBranchName(ctx: ProjectContext, name: string): boolean {
   requireProjectContext(ctx, 'isWorkBranchName');
-  return !name.startsWith('-') && stepGit(ctx.projectRoot, ['check-ref-format', '--branch', name]).exitCode === 0;
+  return !name.startsWith('-') && name !== 'HEAD'
+    && stepGit(ctx.projectRoot, ['check-ref-format', `refs/heads/${name}`]).exitCode === 0;
 }
 
 /**
@@ -654,9 +656,6 @@ export function switchToWorkBranch(
   }
   if (!isWorkBranchName(ctx, name)) {
     return failed('usage', `not a branch name: ${printableArg(name)}`);
-  }
-  if (!fs.existsSync(cwd)) {
-    return failed('unknown', `there is no folder ${printableArg(cwd)}, which git gave as the top of the repository, so no branch was made`);
   }
   const warnings: BranchWarning[] = [];
   if (stepGit(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`]).exitCode === 0) {

@@ -879,7 +879,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     let step;
     if (subcommand === 'work-branch') {
       if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);
-      step = git.switchToWorkBranch(ctx, word, { ofRun: Boolean(workstreamContext?.runId) });
+      // A new run helps only when the name is the one that the run records, not one typed beside --run.
+      step = git.switchToWorkBranch(ctx, word, { ofRun: word === workstreamContext?.run?.record.steps.branch_name });
     } else if (subcommand === 'commit-changes') {
       if (!word) error('Usage: git commit-changes <message>', ERROR_REASON.USAGE);
       const { planningRoot } = require('./lib/planning-workspace.cjs');

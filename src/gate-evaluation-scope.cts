@@ -749,8 +749,12 @@ export function silentText(silent: readonly SilentRepository[], show: (dir: stri
   const asked = named((repo) => repo.reason !== 'not-a-folder' && !astray(repo));
   const other = named((repo) => repo.reason === 'not-a-folder');
   const elsewhere = named(astray);
+  // A path with a line break cuts the top level in git's answer short, with no setting involved.
+  const why = silent.some((repo) => astray(repo) && /[\r\n]/.test(repo.realPath))
+    ? 'a line break in the path of the repository cuts the answer of git short'
+    : 'see core.worktree';
   const parts = [
-    ...(elsewhere ? [`git reports another top level for ${elsewhere} (see core.worktree)`] : []),
+    ...(elsewhere ? [`git reports another top level for ${elsewhere} (${why})`] : []),
     ...(asked ? [`git did not answer in ${asked}`] : []),
     ...(other ? [`${other} is no folder that can be read (git was not started there)`] : []),
   ];

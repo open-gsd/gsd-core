@@ -1128,7 +1128,7 @@ These commands check the values:
 - `init quick` checks `project_code`. It checks the quick branch template only when it makes a
   branch name from it: not for a run that continues its task, and not for a read-only status.
   `init quick-batch` checks `project_code`.
-- `git work-branch` checks the name of the branch and the base branch.
+- `git work-branch` checks the name of the branch. It checks the base branch for a new branch.
 - `init plan-phase` and `init phase-op` check `project_code` only when they give the name of a
   folder that does not exist. With an existing folder, `init plan-phase` prints the value without
   a change.
