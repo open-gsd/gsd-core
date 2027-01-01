@@ -2291,7 +2291,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // through the existing `review-lane plan` interface") rather than the interpreter's
       // simpler default plan callback, which does not resolve per-host effort.
       const planFn = (lane, laneCtx) => {
-        const effort = effortFor(lane.slug);
+        const effort = effortFor(lane);
         return resolveLanePlan({
           lane, configGet: laneCtx.configGet, runDir: laneCtx.runDir, repoRoot: laneCtx.repoRoot,
           effortArgs: effort.argv, effortValue: effort.value,
@@ -6706,9 +6706,15 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // --default <value>: for config-get, return this value instead of erroring
   // when the key is absent. Allows workflows to express optional config reads
   // without defensive `2>/dev/null || true` boilerplate (#1893).
+  // #5933: refuse a missing or `--`-led value BEFORE the splice, in the shape
+  // --pick/--cwd/--project-dir use (those also refuse an empty value; here an
+  // explicit empty stays valid because `--default ""` is the workflow form).
+  // This parser is shared by every verb and runs before command routing, so a
+  // swallowed flag would otherwise reach a writing command as ordinary data.
   const defaultRead = readGlobalValue(args, 'default');
   let defaultValue = undefined;
   if (defaultRead) {
+    if (defaultRead.value === null) error('Missing value for --default', ERROR_REASON.USAGE);
     defaultValue = defaultRead.value;
     args.splice(defaultRead.at, defaultRead.count);
   }

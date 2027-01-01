@@ -41,13 +41,65 @@ secret, and MemPalace is a cross-session, cross-project store.
 
 ## Invocation (the agent has no MCP tools — use the CLI)
 
-The `gsd-debugger` `tools:` frontmatter grants no MCP tools, so query and index
-via the **Bash CLI** (the headless/autonomous path): `mempalace search
-"<symptoms>" --wing <wing>` to recall, and the matching index command on
-archive. If an `mempalace_search(query, wing)` MCP tool is registered in the
-runtime, prefer it. **Resolve the wing** from `config.mempalace.wing` → else the
-project's `project_code` → else the project directory name (the same precedence
-every other MemPalace integration uses).
+The `gsd-debugger` `tools:` frontmatter grants no MCP tools. Query and index
+through the **Bash CLI** (the headless or autonomous path). Use `mempalace search`
+to recall, and the matching index command on archive. If an
+`mempalace_search(query, wing)` MCP tool is registered in the runtime, prefer it.
+**Resolve the wing** from `config.mempalace.wing`. If it is not set, use the
+`project_code` of the project. If that is not set, use the name of the project
+folder. In a linked worktree, this is the folder in the main checkout. Each other
+MemPalace integration uses the same order. The block reads the wing into a
+variable.
+
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
+```bash
+: "${GSD_WS?}"
+# The search text is data: nothing in this quoted heredoc runs. A line equal to the marker would end it early; an
+# install gives the marker a random suffix, a plugin, Pi or source copy does not (ADR-4780).
+IFS= read -rd '' GSD_TERM <<'GSD_TERM_END' || true
+<symptoms>
+GSD_TERM_END
+GSD_TERM=${GSD_TERM%$'\n'}
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+# After `--`, a text that starts with `-` is not read as an option.
+[ -z "$GSD_TERM" ] || mempalace search --wing "$WING" -- "$GSD_TERM"
+```
+
+If the block stops, report the error and use keyword-overlap matching.
+
+To index on archive, write the redacted `Resolution` summary into a Markdown file
+in `.planning/.mempalace-stage/debug/`. Then run this block. It reads the wing
+again, because each block runs in its own shell.
+
+```bash
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+# #6266, #4700: the same route as the capture in commands/gsd/mempalace-capture.md.
+STAGE=".planning/.mempalace-stage/debug"
+mempalace daemon status >/dev/null 2>&1; PROBE=$?
+if [ "$PROBE" = 0 ]; then
+  mempalace mine "$STAGE" --wing "$WING" --daemon --background
+else
+  DIRECT=1; [ "$PROBE" = 2 ] && DIRECT=
+  MINED=0
+  for DELAY in 1 2 4; do
+    mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} && { MINED=1; break; }
+    MRC=$?
+    [ "$MRC" = 1 ] || break
+    [ "$DELAY" = 4 ] || sleep "$DELAY"
+  done
+  [ "$MINED" = 1 ] || { [ "$MRC" = 1 ] && echo "MemPalace capture skipped — palace locked" || echo "MemPalace capture skipped — mine failed (exit $MRC)"; }
+fi
+```
+
+If this block stops, report the error. The knowledge-base file on disk stays the source of truth.
 
 ## Read — query MemPalace at Phase 0
 

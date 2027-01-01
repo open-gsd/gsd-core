@@ -82,6 +82,8 @@ A flag with `onResume: 'drop'` applies to one start only. The stored value is re
 7. `run start` never creates `.planning/`, because that folder makes a directory a GSD project. A workflow that runs without a project gets its record in `~/.gsd/runs/`.
 8. A phase folder name with a backtick, a quote, a line break or `$(` is refused with the name in the message (#7563).
 
+   *Note:* #7976 puts this point in force without the record. The refused set also has the backslash, the NUL character and each `$`. The same rule applies to the base branch, the branch templates and `project_code`.
+
 **Files in `runs/` are not trusted.** A model can edit `.planning/`, and a repository can bring files with it.
 
 1. An id must match `<workflow>-<random>`, with a known workflow and a fixed set of characters, before it becomes part of a path.

@@ -687,6 +687,20 @@ describe('#7419: acknowledge accepts only a file the category reads', () => {
     assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
   });
 
+  test('#7976: a shared number with a shell-unsafe folder name asks for a rename, not for the name', (t) => {
+    const project = newProject(t, 'gsd-7976-shared-');
+    for (const name of ['01-a`b', '01-c']) {
+      seedPhase(project.tmpDir, { phase: '01', rel: `.planning/milestones/v1.0-phases/${name}` });
+    }
+    const before = snapshot(project.tmpDir);
+    const [item] = openAudit(project).items.verification_gaps;
+    const r = acknowledge(project, 'verification_gaps', { ...item, phase: '01' });
+    assert.ok(!r.success);
+    assert.match(r.error, /matches .*rename the folder/);
+    assert.doesNotMatch(r.error, /pass the folder name/);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
   test('#7419: the flat categories do not put control characters on stderr', (t) => {
     const project = newProject(t, 'gsd-7419-flat-');
     const hostile = 'x\u001b[31m\ninjected';

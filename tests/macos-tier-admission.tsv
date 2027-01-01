@@ -6,6 +6,7 @@ tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6420-plan-document-linear.test.cjs	#6420: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its symlinked `.planning` store and symlinked covered inputs are real macOS signal for the realpath containment
+tests/7976-shell-text-blocks.test.cjs	#7976: runs shipped shell blocks in bash and zsh, the macOS default shell
 tests/active-workstream-store.platform.test.cjs	#7975: the session pointer rules use mode bits, file links and owner checks
 tests/active-workstream-store.unit.test.cjs	baseline (#6551)
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
@@ -320,6 +321,7 @@ tests/require-issue-link-policy.test.cjs	baseline (#6551)
 tests/response-language-coverage.test.cjs	baseline (#6551)
 tests/retired-artifact-cleanup.test.cjs	baseline (#6551)
 tests/review-build-prompt-optional-sections.test.cjs	baseline (#6551)
+tests/review-lane-dispatch-effort.test.cjs	#6989: joins the tier: it spawns a claude-shaped shim through the real review-lane routes and reads back the spawned argv, behavior only a real OS lane proves
 tests/review-lane-invocation.test.cjs	baseline (#6551)
 tests/review-lane-prompt-cap.test.cjs	baseline (#6551)
 tests/review-lane-runner.test.cjs	baseline (#6551)

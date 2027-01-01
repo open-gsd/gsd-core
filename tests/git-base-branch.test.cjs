@@ -2746,7 +2746,7 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code\n');
     g(['add', '-A']);
     g(['commit', '-qm', 'base']);
-    g(['checkout', '-qb', 'pr']);
+    g(['checkout', '-qb', 'feat-pr']);
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code2\n');
     // The failure class under test: the PR branch deletes a planning file the
     // target tracks (here structural — an allowed category, so the existing
@@ -2754,12 +2754,16 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     g(['rm', '-q', '.planning/STATE.md']);
     g(['add', '-A']);
     g(['commit', '-qm', 'changes + planning deletion']);
+    // At verify a run stands on the feature branch, and the PR branch is `<feature>-pr`.
+    g(['checkout', '-qb', 'feat']);
 
     const verifyBash = extractStepBash('verify');
     const script = [
       'set -u',
       'TARGET=main',
-      'PR_BRANCH=pr',
+      'PR_BRANCH=feat-pr',
+      // detect_state gives PR_BASE: with no remote it equals TARGET.
+      'PR_BASE=main',
       // #7151: the workflow has the agent carry detect_state's root into verify.
       'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',
@@ -2793,16 +2797,19 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code\n');
     g(['add', '-A']);
     g(['commit', '-qm', 'base']);
-    g(['checkout', '-qb', 'pr']);
+    g(['checkout', '-qb', 'feat-pr']);
     fs.writeFileSync(path.join(repo, 'code.sh'), 'code2\n');
     g(['add', '-A']);
     g(['commit', '-qm', 'code only']);
+    // The same state as in the test above: the feature branch is checked out.
+    g(['checkout', '-qb', 'feat']);
 
     const verifyBash = extractStepBash('verify');
     const script = [
       'set -u',
       'TARGET=main',
-      'PR_BRANCH=pr',
+      'PR_BRANCH=feat-pr',
+      'PR_BASE=main',
       // #7151: the workflow has the agent carry detect_state's root into verify.
       'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',

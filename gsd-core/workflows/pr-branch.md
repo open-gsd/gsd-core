@@ -30,6 +30,7 @@ default branch via the single resolver (#1146).
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
 TARGET=${1:-$(gsd_run query git.base-branch)} || exit
+[ -n "$TARGET" ] || { echo "ERROR: git.base-branch gave no base branch." >&2; exit 1; }
 # #5972: `gh --base` takes the bare branch name; git operations keep the full ref in $TARGET.
 PR_BASE=$(git remote 2>/dev/null | T="$TARGET" awk 'index(ENVIRON["T"], $0 "/") == 1 && length($0) > best { best = length($0) } END { t = ENVIRON["T"]; b = (best && length(t) > best + 1) ? substr(t, best + 2) : t; if (substr(b, 1, 1) == "-") b = t; print b }')
 ```
@@ -131,14 +132,19 @@ node -e "
   // safe.bareRepository makes git answer from a .git entry or not at all.
   const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'safe.bareRepository=explicit', ...args],
                                              { encoding: 'utf8', timeout: 10_000 });
-  // An own .git entry (a file, or a folder that holds HEAD) and an empty prefix.
+  // Why a folder is not listed, or null. A repository of its own has a .git entry (a file, or a folder
+  // that holds HEAD), and git answers 'true' (inside a work tree) with an empty prefix.
   // pr-subrepo makes the full check (probeOwnRepository) before it writes.
-  const isOwnRepository = (dir) => {
+  const whySkipped = (dir) => {
+    const notOwn = 'not a git repository of its own';
+    const unreadable = 'git cannot read its repository';
     try {
       const dotGit = path.join(dir, '.git');
       if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
-      return git(dir, 'rev-parse', '--show-prefix').trim() === '';
-    } catch (_) { return false; }
+    } catch (e) { return e.code === 'ENOENT' || e.code === 'ENOTDIR' ? notOwn : unreadable; }
+    try {
+      return git(dir, 'rev-parse', '--is-inside-work-tree', '--show-prefix') === 'true\n\n' ? null : notOwn;
+    } catch (_) { return unreadable; }
   };
   const out = [];
   for (const r of repos) {
@@ -152,8 +158,9 @@ node -e "
     let resolved;
     try { resolved = fs.realpathSync(path.resolve(realRoot, r)); } catch (_) { continue; }
     if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) continue;
-    if (!isOwnRepository(resolved)) {
-      console.error('Skipping sub-repo (not a git repository of its own): ' + r);
+    const why = whySkipped(resolved);
+    if (why) {
+      console.error('Skipping sub-repo (' + why + '): ' + r);
       continue;
     }
     try {
@@ -161,7 +168,7 @@ node -e "
       // Exclude untracked-only repos: seam filters ?? lines, so detection must match.
       const tracked = res.split('\n').filter(l => l.length > 0 && !l.startsWith('??'));
       if (tracked.length > 0) out.push(r);
-    } catch (_) {}
+    } catch (_) { console.error('Skipping sub-repo (git status failed): ' + r); }
   }
   fs.writeFileSync(process.argv[3], out.join('\n'));
 " "$SUB_REPOS_JSON" "$ROOT" "$DIRTY_FILE"
@@ -229,6 +236,8 @@ if [ -n "$REMOTE_SLUG" ]; then
   # invocations on the same value. Resolve it through symlinks with the SAME realpath
   # containment the seam uses (path.resolve alone would not catch a symlink escape),
   # and run git against the validated absolute path rather than re-concatenating.
+  # Drop inherited repo-location vars (set inside git hooks), so git reads that path.
+  unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
   SUB_REPO_DIR=$(node -e "
     const fs = require('fs'), path = require('path');
     try {
@@ -237,9 +246,9 @@ if [ -n "$REMOTE_SLUG" ]; then
       if (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep)) process.exit(1);
       const dotGit = path.join(resolved, '.git'); // a repository of its own, as in the dirty scan above
       if (!fs.statSync(dotGit).isFile()) fs.lstatSync(path.join(dotGit, 'HEAD'));
-      const prefix = require('child_process').execFileSync('git',
-        ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'rev-parse', '--show-prefix'], { encoding: 'utf8' });
-      if (prefix.trim() !== '') process.exit(1);
+      const answer = require('child_process').execFileSync('git',
+        ['-C', resolved, '-c', 'safe.bareRepository=explicit', 'rev-parse', '--is-inside-work-tree', '--show-prefix'], { encoding: 'utf8' });
+      if (answer !== 'true\n\n') process.exit(1);
       process.stdout.write(resolved);
     } catch (_) { process.exit(1); }
   " "$ROOT" "$REPO_REL" 2>/dev/null)
@@ -551,7 +560,7 @@ UNMERGED_PATHS_EOF
     else
       # Never claim a restore that did not happen — say exactly where they are.
       echo "Could not return to $CURRENT_BRANCH; you are still on $PR_BRANCH." >&2
-      echo "Run: git checkout $CURRENT_BRANCH && git branch -D $PR_BRANCH" >&2
+      printf 'Run: git checkout %q -- && git branch -D %q\n' "$CURRENT_BRANCH" "$PR_BRANCH" >&2
     fi
     echo "Resolve the conflict against $TARGET, then re-run /gsd:pr-branch." >&2
     exit 1
@@ -570,7 +579,7 @@ done
 
 Return to original branch:
 ```bash
-git checkout "$CURRENT_BRANCH"
+git checkout "$CURRENT_BRANCH" --
 ```
 </step>
 
@@ -631,6 +640,17 @@ value means the PR branch would DELETE planning files the target branch tracks
 them). That is data loss, not filtering — report it, do not tell the user to push, and
 rebuild the branch.
 
+A branch name can hold an apostrophe. Print the three values of the next steps with shell
+quoting, and copy them as printed into `{PUSH_REF}`, `{HEAD_ARG}` and `{BASE_ARG}`. Carry
+`$PR_BASE` from `detect_state` into this block:
+```bash
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] && [ -n "${PR_BASE:-}" ] \
+  || { echo "ERROR: no current branch or no PR_BASE: run this on the feature branch" >&2; exit 1; }
+PR_BRANCH="${CURRENT_BRANCH}-pr"
+printf 'PUSH_REF=%q\nHEAD_ARG=%q\nBASE_ARG=%q\n' "refs/heads/${PR_BRANCH}" "${PR_BRANCH}" "${PR_BASE}"
+```
+
 Display results:
 ```
 ✅ PR branch created: {PR_BRANCH}
@@ -642,8 +662,8 @@ Planning paths in diff: {PLANNING_TOTAL} (allowed {ALLOWED}, forbidden {FORBIDDE
 Planning deletions: {PLANNING_DELETIONS} (must be 0 — #3679)
 
 Next steps:
-  git push origin {PR_BRANCH}
-  gh pr create --base '{PR_BASE}' --head '{PR_BRANCH}'
+  git push origin {PUSH_REF}
+  gh pr create --base {BASE_ARG} --head {HEAD_ARG}
 
 Or use /gsd:ship to create the PR automatically.
 ```

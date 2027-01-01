@@ -507,52 +507,81 @@ function isAncestor(git: Git, sha: string, of: string): boolean {
  */
 export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, execGit?: GitRunner): boolean | null {
   requireProjectContext(ctx, 'commitIsAncestor');
+  return createAncestryCheck(ctx, execGit)(sha, of);
+}
+
+/**
+ * The `commitIsAncestor` question for one check run. The check looks at the root and at each listed folder
+ * once, at the first question that needs it, and keeps what it found. It lives no longer than the run:
+ * a later command looks again. A call that git did not answer is not kept.
+ */
+export function createAncestryCheck(ctx: ProjectContext, execGit?: GitRunner): (sha: string, of: string) => boolean | null {
+  requireProjectContext(ctx, 'createAncestryCheck');
   const projectDir = ctx.projectRoot;
-  if (!isSafeRefArgument(sha) || !isSafeRefArgument(of)) return null;
   const runner = execGit ?? execGitSeam;
-  try {
-    const names = readSubRepoNames(ctx);
-    if (names.length === 0) return isAncestor(makeGit(ctx.projectRoot, runner), sha, of);
-    // #5867: the commits of a `planning.sub_repos` workspace live in the sub-repos (and the
-    // workspace root, when it is a repo itself). A repo that does not hold the commit cannot answer
-    // (exit 128 -> unanswered). The first repo that holds both commits is authoritative (a clone's
-    // answer is the same).
-    let rootGit: Git | null = null;
+  let names: string[] | undefined;
+  let root: { git: Git | null } | undefined;
+  // What each listed folder is: its git, `skip` (no `.git` entry), or `unanswered`.
+  const folders = new Map<string, Git | 'skip' | 'unanswered'>();
+
+  const rootRepository = (): Git | null => {
+    if (root !== undefined) return root.git;
+    let git: Git | null = null;
     try {
-      const rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-      if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
+      const rootTop = topLevelOf(projectDir, runner, SUB_REPO_GIT_HARDENING);
+      if (realDir(rootTop) === realDir(projectDir)) git = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING);
     } catch (error) {
       if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
     }
-    const dirs = names.map((name) => containedSubRepoDir(ctx, name));
-    // The root first (null stands for it), then each listed folder.
-    for (const dir of [...(rootGit === null ? [] : [null]), ...dirs]) {
-      let git = rootGit;
-      if (dir !== null) {
-        // A folder that is missing or cannot be read leaves the whole question unanswered.
-        const stat = statEvidence(dir);
-        if (stat.kind !== 'found' || !stat.value.isDirectory()) return null;
-        const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
-        // #8113: a folder with no `.git` entry is skipped. One with an entry that is not a repository of its
-        // own (cannot be read, not accepted, no answer) can hide the answer, so the question is unanswered.
-        if (own.kind === 'no-entry') continue;
-        if (own.kind !== 'own') return null;
-        git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
+    root = { git };
+    return git;
+  };
+
+  const folderRepository = (dir: string): Git | 'skip' | 'unanswered' => {
+    const known = folders.get(dir);
+    if (known !== undefined) return known;
+    // A folder that is missing or cannot be read leaves the whole question unanswered.
+    const stat = statEvidence(dir);
+    if (stat.kind !== 'found' || !stat.value.isDirectory()) return 'unanswered';
+    const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
+    if (own.kind === 'no-answer') return 'unanswered';
+    // #8113: a folder with no `.git` entry is skipped. One with an entry that is not a repository of its
+    // own (cannot be read, not accepted, no answer) can hide the answer, so the question is unanswered.
+    const found = own.kind === 'no-entry' ? 'skip' : own.kind === 'own' ? makeGit(dir, runner, SUB_REPO_GIT_HARDENING) : 'unanswered';
+    folders.set(dir, found);
+    return found;
+  };
+
+  return (sha, of) => {
+    if (!isSafeRefArgument(sha) || !isSafeRefArgument(of)) return null;
+    try {
+      names ??= readSubRepoNames(ctx);
+      if (names.length === 0) return isAncestor(makeGit(projectDir, runner), sha, of);
+      // #5867: the commits of a `planning.sub_repos` workspace live in the sub-repos (and the
+      // workspace root, when it is a repo itself). A repo that does not hold the commit cannot answer
+      // (exit 128 -> unanswered). The first repo that holds both commits is authoritative (a clone's
+      // answer is the same).
+      const rootGit = rootRepository();
+      const dirs = names.map((name) => containedSubRepoDir(ctx, name));
+      // The root first (null stands for it), then each listed folder.
+      for (const dir of [...(rootGit === null ? [] : [null]), ...dirs]) {
+        const git = dir === null ? rootGit : folderRepository(dir);
+        if (git === 'unanswered') return null;
+        if (git === 'skip' || git === null) continue;
+        try {
+          return isAncestor(git, sha, of);
+        } catch (error) {
+          // Only "this repo does not hold the commit" (exit 128) is unanswered; a timeout or a missing
+          // git is not an answer and must not let another repo's "no" stand for it.
+          if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
+        }
       }
-      if (git === null) continue;
-      try {
-        return isAncestor(git, sha, of);
-      } catch (error) {
-        // Only "this repo does not hold the commit" (exit 128) is unanswered; a timeout or a missing
-        // git is not an answer and must not let another repo's "no" stand for it.
-        if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-      }
+      return null;
+    } catch (error) {
+      if (error instanceof ScopeUnreadable) return null;
+      throw error;
     }
-    return null;
-  } catch (error) {
-    if (error instanceof ScopeUnreadable) return null;
-    throw error;
-  }
+  };
 }
 
 // ─── The resolver ─────────────────────────────────────────────────────────────
@@ -567,20 +596,22 @@ function emptyScope(unit: ScopeUnit): EvaluationScope {
 // ─── planning.sub_repos (#5867) ───────────────────────────────────────────────
 
 /**
- * The configured `planning.sub_repos` names (a legacy top-level `sub_repos` is honored when the
- * nested key is absent, the order `detectSubRepos` and `loadConfig` apply). Empty when none are
- * configured. Read with the scope-aware config reader (no `loadConfig`: it rewrites config.json and
- * spawns git). A blank string is dropped like `detectSubRepos` drops it; any other non-string is
- * `unresolvable`, never silently skipped, because a skipped repo narrows the scope.
+ * The configured `planning.sub_repos` names (a legacy top-level `sub_repos` is honored in a file
+ * without the nested key). A workstream file with either spelling wins over the root file, the order
+ * of layers `loadConfig` applies. Empty when none are configured. Read with the scope-aware config
+ * reader (no `loadConfig`: it rewrites config.json and spawns git). A blank string is dropped like
+ * `detectSubRepos` drops it; any other non-string is `unresolvable`, never silently skipped, because
+ * a skipped repo narrows the scope. `tolerant` is for a verb that judges only the folders it uses:
+ * no cap, and a non-string names no folder.
  */
-function readSubRepoNames(ctx: ProjectContext): string[] {
-  const nested = readScopedConfigValue(ctx, ['planning', 'sub_repos']);
-  const raw = nested.present ? nested.value : readScopedConfigValue(ctx, ['sub_repos']).value;
+export function readSubRepoNames(ctx: ProjectContext, { tolerant = false }: { tolerant?: boolean } = {}): string[] {
+  const raw = readScopedConfigValue(ctx, ['planning', 'sub_repos'], undefined, [['sub_repos']]).value;
   if (!Array.isArray(raw)) return [];
   // Each repo costs several bounded git spawns; refuse rather than amplify.
-  if (raw.length > MAX_SUB_REPOS) throw new ScopeUnreadable('sub-repo-too-many');
+  if (!tolerant && raw.length > MAX_SUB_REPOS) throw new ScopeUnreadable('sub-repo-too-many');
   const names: string[] = [];
   raw.forEach((entry: unknown, index: number) => {
+    if (typeof entry !== 'string' && tolerant) return;
     if (typeof entry !== 'string') throw new ScopeUnreadable(`sub-repo-invalid:${index}`);
     const trimmed = entry.trim().replace(/\\/g, '/');
     if (trimmed === '') return;

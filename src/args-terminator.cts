@@ -7,8 +7,10 @@
  *   $ARGUMENTS
  *   GSD_ARGS_END
  *
- * and `/gsd-quick-batch` feeds `parse-args` through the same shape with `GSD_QUICK_BATCH_ARGS_END`,
- * `/gsd-graphify query` its term with `GSD_TERM_END` (#6089).
+ * and `/gsd-quick-batch` feeds `parse-args` through the same shape with `GSD_QUICK_BATCH_ARGS_END`.
+ * `GSD_TERM_END` ends the term of `/gsd-graphify query` (#6089) and the search text of
+ * `/gsd-mempalace-recall`, the discuss recall fragment and the debugger semantic-recall reference
+ * (#7976).
  * The harness replaces `$ARGUMENTS` with the typed text before the shell parses the fence, so typed
  * text with a terminator line of its own closes the heredoc early and the lines after it run as
  * shell. A literal in a shipped file cannot be made unforgeable, so each install replaces it with
