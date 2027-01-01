@@ -312,7 +312,7 @@ describe('project-context: git degradation', () => {
       },
     });
     assert.equal(ctx.worktreeRoot, root);
-    assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir']);
+    assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir', '--is-inside-work-tree']);
     for (const c of calls) {
       assert.equal(c.opts.cwd, start);
       assert.equal(c.opts.timeout, 10000);

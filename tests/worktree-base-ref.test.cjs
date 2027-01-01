@@ -2058,7 +2058,7 @@ describe('#4588 A2: a clean prior harness worktree at the orchestrator HEAD conf
   function makeWorktreeExecGit({ clean = true, wtHead = HEAD_SHA, listTimeout = false } = {}) {
     return function stubExecGit(args, _opts) {
       const key = args.join(' ');
-      if (key === 'worktree list --porcelain') {
+      if (key === 'worktree list --porcelain -z') {
         if (listTimeout) {
           const err = new Error('spawnSync git ETIMEDOUT');
           err.code = 'ETIMEDOUT';
@@ -2123,7 +2123,7 @@ describe('#4588 A2: a clean prior harness worktree at the orchestrator HEAD conf
       if (key === 'rev-parse HEAD') {
         return { exitCode: 0, stdout: `${HEAD_SHA}\n`, stderr: '', signal: null, error: null };
       }
-      if (key === 'worktree list --porcelain') {
+      if (key === 'worktree list --porcelain -z') {
         throw new Error('probe must not run when the cache matches');
       }
       throw new Error(`unexpected execGit call: ${key}`);
@@ -2151,7 +2151,7 @@ describe('#4588 A2: a clean prior harness worktree at the orchestrator HEAD conf
       if (key === 'rev-parse HEAD') {
         return { exitCode: 0, stdout: `${NEW_HEAD}\n`, stderr: '', signal: null, error: null };
       }
-      if (key === 'worktree list --porcelain') {
+      if (key === 'worktree list --porcelain -z') {
         return {
           exitCode: 0,
           stdout: `worktree /repo\nbranch refs/heads/main\n\nworktree ${WT_PATH}\nbranch refs/heads/agent-x\n`,
@@ -2209,7 +2209,7 @@ describe('#4588 A2: a clean prior harness worktree at the orchestrator HEAD conf
     const result = evaluateWorktreeBaseDegrade({
       execGit: (args, opts) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return { exitCode: 0, stdout: 'worktree /repo\nbranch refs/heads/main\n', stderr: '', signal: null, error: null };
         }
         return execGit(args, opts);
@@ -2268,7 +2268,7 @@ describe('#4588 A2: a clean prior harness worktree at the orchestrator HEAD conf
     let probed = false;
     const execGit = (args) => {
       const key = args.join(' ');
-      if (key === 'worktree list --porcelain') {
+      if (key === 'worktree list --porcelain -z') {
         probed = true;
         return { exitCode: 0, stdout: 'worktree /repo\nbranch refs/heads/main\n', stderr: '', signal: null, error: null };
       }
@@ -2291,7 +2291,7 @@ describe('#4588 A2: a clean prior harness worktree at the orchestrator HEAD conf
   test('worktrees outside the harness directory are not candidates', () => {
     const execGit = (args) => {
       const key = args.join(' ');
-      if (key === 'worktree list --porcelain') {
+      if (key === 'worktree list --porcelain -z') {
         return {
           exitCode: 0,
           stdout: `worktree /repo\nbranch refs/heads/main\n\nworktree /elsewhere/agent-y\nbranch refs/heads/agent-y\n`,
@@ -2365,7 +2365,7 @@ describe('#4881: the baseRef:"head" trust and the prior-worktree observation com
     return (args) => {
       const key = args.join(' ');
       if (key === 'rev-parse HEAD') return ok(`${HEAD_SHA}\n`);
-      if (key === 'worktree list --porcelain') return ok(list);
+      if (key === 'worktree list --porcelain -z') return ok(list);
       if (key === `-C ${WT_PATH} status --porcelain`) return ok('');
       if (key === `-C ${WT_PATH} rev-parse HEAD`) return ok(`${HEAD_SHA}\n`);
       if (key === 'rev-parse --verify --quiet origin/HEAD') return ok(`${ORIGIN_SHA}\n`);
@@ -2421,7 +2421,7 @@ describe('#4881: the baseRef:"head" trust and the prior-worktree observation com
     let consulted = false;
     const result = evaluateWorktreeBaseDegrade({
       execGit: (args) => {
-        if (args.join(' ') === 'worktree list --porcelain') consulted = true;
+        if (args.join(' ') === 'worktree list --porcelain -z') consulted = true;
         return host(args);
       },
       effectiveBaseRef: 'head',
@@ -2456,7 +2456,7 @@ describe('#4881: the baseRef:"head" trust and the prior-worktree observation com
     let consulted = false;
     const result = evaluateWorktreeBaseDegrade({
       execGit: (args) => {
-        if (args.join(' ') === 'worktree list --porcelain') consulted = true;
+        if (args.join(' ') === 'worktree list --porcelain -z') consulted = true;
         return host(args);
       },
       effectiveBaseRef: 'head',
@@ -2517,7 +2517,7 @@ describe('#4881: the baseRef:"head" trust and the prior-worktree observation com
     const host = makeHostGit({ worktreeAtHead: true });
     const result = evaluateWorktreeBaseDegrade({
       execGit: (args) => {
-        if (args.join(' ') === 'worktree list --porcelain') throw new Error('the probe must not run under an explicit observation');
+        if (args.join(' ') === 'worktree list --porcelain -z') throw new Error('the probe must not run under an explicit observation');
         return host(args);
       },
       effectiveBaseRef: 'head',

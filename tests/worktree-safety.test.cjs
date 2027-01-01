@@ -2042,7 +2042,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       return answerPrecheck((args) => {
         const key = args.join(' ');
         if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return { exitCode: 0, stdout: porcelainFor(state), stderr: '' };
         }
         if (key.startsWith(`-C ${WT} `)) return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
@@ -2177,7 +2177,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         statSync: statPresent,
         execGit: (args) => {
           const key = args.join(' ');
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor({ prunable: false }), stderr: '' };
           }
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2204,7 +2204,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           }
           // Registered and not prunable; the errno below is what actually proves
           // the checkout is there.
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor({ prunable: false }), stderr: '' };
           }
           throw new Error(`no further git call may run after a branch mismatch: ${key}`);
@@ -2287,7 +2287,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key.startsWith(`-C ${WT} status`)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
           }
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor(), stderr: '' };
           }
           if (key === `merge-base HEAD ${BR}`) return { exitCode: 0, stdout: 'abc123', stderr: '' };
@@ -2326,7 +2326,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           }
           // Registered and NOT prunable — the directory is still there, so the
           // status failure is a real failure and must keep blocking.
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor({ prunable: false }), stderr: '' };
           }
           if (key === `merge-base HEAD ${BR}`) return { exitCode: 0, stdout: 'abc123', stderr: '' };
@@ -2357,7 +2357,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           }
           if (key.startsWith(`-C ${WT} status`)) return { exitCode: 0, stdout: '', stderr: '' };
           // Removed only after the clean status read: by teardown git calls it prunable.
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor(), stderr: '' };
           }
           if (key === `merge-base HEAD ${BR}`) return { exitCode: 0, stdout: 'abc123', stderr: '' };
@@ -2392,7 +2392,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key.startsWith(`-C ${WT} `) || key.startsWith(`-C ${e2.worktree_path} `)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
           }
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             // entry 1's path is absent from the list entirely (blocks); entry 2 is
             // registered to its own branch and prunable (the absent case).
             return {
@@ -2451,7 +2451,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         + 'prunable gitdir file points to non-existent location\n';
       const git = (listOutput) => answerPrecheck((args) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return { exitCode: 0, stdout: listOutput, stderr: '' };
         }
         if (key.startsWith(`-C ${relEntry.worktree_path} `)) {
@@ -2639,7 +2639,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         statSync: statGone,
         execGit: answerPrecheck((args) => {
           const key = args.join(' ');
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: pruned ? listAfterPrune : listBoth, stderr: '' };
           }
           if (key === 'worktree prune') {
@@ -2863,7 +2863,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       execGit: (args, opts) => {
         calls.push({ cwd: opts && opts.cwd, args });
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return {
             exitCode: 0,
             stdout: 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
@@ -5339,7 +5339,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       statSync: () => ({ isDirectory: () => true }),
       execGit: answerPrecheck((args) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return {
             exitCode: 0,
             stdout: 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
@@ -5423,7 +5423,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       statSync: () => ({ isDirectory: () => true }),
       execGit: answerPrecheck((args) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return {
             exitCode: 0,
             stdout: 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'

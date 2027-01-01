@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { STATE, makeProject, writeConfig, gitIn, cli, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
-const { parseWorktreeEntries } = require('../gsd-core/bin/lib/worktree-safety.cjs');
+const { parseWorktreeEntries, listLinkedWorktreePaths } = require('../gsd-core/bin/lib/worktree-safety.cjs');
 const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
@@ -1182,31 +1182,186 @@ describe('#7888: a line break in the path of the project cuts the top level that
     fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), STATE);
   };
 
-  test('a linked worktree of a checkout with a line break in its path writes nothing into the project at the cut path', { skip }, (t) => {
+  /** A folder with a `git` that has no `-z` for `worktree list`, as before git 2.36, for the front of `PATH`. */
+  const oldGit = (holder) => {
+    const dir = path.join(holder, 'old-git');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n'
+      + 'if [ "$1 $2" = "worktree list" ]; then for a in "$@"; do [ "$a" = -z ] && exit 129; done; fi\n'
+      + `PATH='${process.env.PATH}'\nexport PATH\nexec git "$@"\n`, { mode: 0o755 });
+    return `${dir}${path.delimiter}${process.env.PATH}`;
+  };
+  const GITS = ['git with -z', 'git before 2.36'];
+  const envOf = (holder, git) => ({
+    GIT_CEILING_DIRECTORIES: path.join(holder, 'no-such'),
+    ...(git === GITS[1] ? { PATH: oldGit(holder) } : {}),
+  });
+
+  /** A holder with a project of another owner at `cut`, and a way to make folders beside it. */
+  function besideForeign(t) {
     const holder = fs.realpathSync.native(createTempDir('gsd-7888-cut-'));
     const home = createTempDir('gsd-7888-home-');
     t.after(() => { cleanup(holder); cleanup(home); });
     const cut = path.join(holder, 'cut');
-    const main = `${cut}\nr`;
-    const linked = path.join(holder, 'wt');
-    const project = { root: linked, home, planning: path.join(linked, '.planning') };
-    for (const dir of [cut, main]) {
-      fs.mkdirSync(dir);
-      planned(project, dir);
+    const project = { root: cut, home, planning: path.join(cut, '.planning') };
+    fs.mkdirSync(cut);
+    planned(project, cut);
+    return { holder, home, cut, project };
+  }
+
+  const FORMS = ['cut\nr', 'cut\n\nr', 'cut\nHEAD x', 'cut\nlocked'];
+  for (const git of GITS) {
+    for (const form of FORMS) {
+      for (const first of ['main checkout', 'first worktree of a bare repository']) {
+        test(`nothing is written into the project at the cut path of a ${first} ${JSON.stringify(form)}, ${git}`, { skip }, (t) => {
+          const { holder, home, cut } = besideForeign(t);
+          const own = path.join(holder, form);
+          const linked = path.join(holder, 'zz');
+          const project = { root: linked, home, planning: path.join(linked, '.planning') };
+          if (first === 'main checkout') {
+            fs.mkdirSync(own);
+            planned(project, own);
+            gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], own);
+          } else {
+            const seed = path.join(holder, 'seed');
+            const bare = path.join(holder, 'bare.git');
+            fs.mkdirSync(seed);
+            planned(project, seed);
+            gitIn(project, ['clone', '-q', '--bare', seed, bare], holder);
+            gitIn(project, ['worktree', 'add', '-q', own, '-b', 'one'], bare);
+            planned(project, own);
+            gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], bare);
+          }
+          fs.writeFileSync(path.join(linked, 'm.json'), '{"worktrees":[]}');
+          const env = envOf(holder, git);
+          const before = snapshot(path.join(cut, '.planning'));
+          cli(project, ['query', 'state.update', 'Status', 'Executing'], { env });
+          ok(project, ['query', 'config-set', 'commit_docs', 'true'], { env });
+          startRun(project, 'quick', 'probe', [], { env });
+          const made = cli(project, ['worktree', 'create', '--manifest', path.join(linked, 'm.json'), '--agent-id', 'a1',
+            '--path', path.join(holder, 'agent'), '--branch', 'worktree-agent-a1', '--base', gitIn(project, ['rev-parse', 'HEAD']),
+            '--root', holder], { env });
+          assert.equal(made.json?.ok, true, made.output);
+          assert.deepEqual(snapshot(path.join(cut, '.planning')), before);
+          assert.equal(fs.existsSync(path.join(cut, '.planning', 'runs')), false);
+          // With `-z` the own project is found; an older git leaves the call in its worktree.
+          const written = git === GITS[0] ? own : linked;
+          assert.equal(JSON.parse(fs.readFileSync(path.join(written, '.planning', 'config.json'), 'utf8')).commit_docs, true);
+        });
+      }
+
+      test(`the runs of the project at the cut path of a linked worktree ${JSON.stringify(form)} are not listed, ${git}`, { skip }, (t) => {
+        const { holder, home, project: foreign } = besideForeign(t);
+        const main = path.join(holder, 'main');
+        const project = { root: main, home, planning: path.join(main, '.planning') };
+        fs.mkdirSync(main);
+        planned(project, main);
+        gitIn(project, ['worktree', 'add', '-q', path.join(holder, form), '-b', 'side'], main);
+        const theirRun = startRun(foreign, 'quick', 'theirs');
+        const listed = cli(project, ['run', 'list'], { env: envOf(holder, git) });
+        assert.equal(listed.exitCode, 0, listed.output);
+        assert.equal(listed.output.includes(theirRun), false, listed.output);
+      });
     }
-    gitIn(project, ['worktree', 'add', '-q', linked, '-b', 'side'], main);
-    fs.writeFileSync(path.join(linked, 'm.json'), '{"worktrees":[]}');
-    const env = { GIT_CEILING_DIRECTORIES: path.join(holder, 'no-such') };
-    const before = [snapshot(path.join(cut, '.planning')), snapshot(path.join(main, '.planning'))];
-    cli(project, ['query', 'state.update', 'Status', 'Executing'], { env });
-    ok(project, ['query', 'config-set', 'commit_docs', 'true'], { env });
-    startRun(project, 'quick', 'probe', [], { env });
-    const made = cli(project, ['worktree', 'create', '--manifest', 'm.json', '--agent-id', 'a1', '--path', path.join(holder, 'agent'),
-      '--branch', 'worktree-agent-a1', '--base', gitIn(project, ['rev-parse', 'HEAD']), '--root', holder], { env });
-    assert.equal(made.json?.ok, true, made.output);
-    assert.deepEqual([snapshot(path.join(cut, '.planning')), snapshot(path.join(main, '.planning'))], before);
-    assert.equal(fs.existsSync(path.join(cut, '.planning', 'runs')), false);
-  });
+
+    test(`a gone worktree stays named and the first linked one is not dropped, ${git}`, { skip }, (t) => {
+      const { holder, home } = besideForeign(t);
+      const main = path.join(holder, 'cut\nr');
+      const [linked, gone] = ['lw', 'zz'].map((name) => path.join(holder, name));
+      const project = { root: main, home, planning: path.join(main, '.planning') };
+      fs.mkdirSync(main);
+      planned(project, main);
+      for (const [dir, branch] of [[linked, 'one'], [gone, 'two']]) gitIn(project, ['worktree', 'add', '-q', dir, '-b', branch], main);
+      cleanup(gone);
+      const saved = process.env.PATH;
+      t.after(() => { process.env.PATH = saved; });
+      process.env.PATH = envOf(holder, git).PATH ?? saved;
+      assert.deepEqual(listLinkedWorktreePaths(main).paths, [linked, gone]);
+    });
+  }
+
+  // The table of folder names: each as the project, its git folder, its main checkout, a linked worktree, the first
+  // worktree of a bare repository and a submodule, read by the own reader, by git and by git before 2.36.
+  const NAMES = ['a\nb', 'a\n\nb', 'a\nHEAD x', 'a\nbranch x', 'a ', ' a', 'a\t', 'a\r', 'a\nb\r', 'a\n', 'plain'];
+  const ROLES = {
+    top: () => true,
+    // git makes no git folder at a name with a carriage return or a line break at the end.
+    'git folder': (name) => !name.includes('\r') && !name.endsWith('\n'),
+    'common folder': (name) => !name.includes('\r') && !name.endsWith('\n'),
+    'main checkout': () => true,
+    'linked worktree': () => true,
+    'first worktree of a bare repository': () => true,
+    submodule: (name) => !/[\r\n]/.test(name),
+  };
+  for (const name of NAMES) {
+    for (const role of Object.keys(ROLES).filter((key) => ROLES[key](name))) {
+      test(`the project of ${JSON.stringify(name)} as ${role} is its own folder`, { skip }, (t) => {
+        const holder = fs.realpathSync.native(createTempDir('gsd-7888-table-'));
+        const home = createTempDir('gsd-7888-home-');
+        t.after(() => { cleanup(holder); cleanup(home); });
+        const project = { root: holder, home, planning: path.join(holder, '.planning') };
+        const make = (dir) => { fs.mkdirSync(dir, { recursive: true }); return dir; };
+        fs.mkdirSync(project.planning);
+        writeConfig(project, {});
+        // What a cut or a trim of the name would give: a project of another owner.
+        for (const other of new Set([name.split('\n')[0], name.trimEnd(), name.trimStart(), name.replace(/\r$/, '')])) {
+          if (other !== name && other !== '') planned(project, make(path.join(holder, other)));
+        }
+        const named = path.join(holder, name);
+        const add = (from, dir, branch) => { gitIn(project, ['worktree', 'add', '-q', dir, '-b', branch], from); return dir; };
+        let shell;
+        let own;
+        if (role === 'top') {
+          planned(project, make(named));
+          [shell, own] = [named, named];
+        } else if (role === 'git folder' || role === 'common folder') {
+          const dir = make(path.join(holder, 'proj'));
+          gitIn(project, ['init', '-q', `--separate-git-dir=${named}`], dir);
+          planned(project, dir);
+          // git lists the git folder as the main entry of a linked worktree, so the search starts there.
+          [shell, own] = role === 'git folder' ? [dir, dir] : [add(dir, path.join(holder, 'lw'), 'side'), holder];
+        } else if (role === 'main checkout') {
+          planned(project, make(named));
+          [shell, own] = [add(named, path.join(holder, 'lw'), 'side'), named];
+        } else if (role === 'linked worktree') {
+          const dir = make(path.join(holder, 'main'));
+          planned(project, dir);
+          [shell, own] = [add(dir, named, 'side'), dir];
+        } else if (role === 'submodule') {
+          const source = make(path.join(holder, 'source'));
+          const parent = make(path.join(holder, 'super'));
+          planned(project, source);
+          planned(project, parent);
+          gitIn(project, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, name], parent);
+          [shell, own] = [path.join(parent, name), path.join(parent, name)];
+          writeConfig({ planning: make(path.join(shell, '.planning')) }, {});
+        } else {
+          const seed = make(path.join(holder, 'seed'));
+          const bare = path.join(holder, 'bare.git');
+          planned(project, seed);
+          gitIn(project, ['clone', '-q', '--bare', seed, bare], holder);
+          planned(project, add(bare, named, 'one'));
+          [shell, own] = [add(bare, path.join(holder, 'zz'), 'side'), named];
+        }
+        const saved = { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES };
+        const restore = () => {
+          for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        };
+        t.after(restore);
+        const old = envOf(holder, GITS[1]);
+        // Where a line break cuts the list of an older git, the call stays in its own worktree.
+        const stays = name.includes('\n') && ['common folder', 'main checkout', 'first worktree of a bare repository'].includes(role);
+        for (const [reader, env] of [['own reader', {}], ['git', { GIT_CEILING_DIRECTORIES: old.GIT_CEILING_DIRECTORIES }], [GITS[1], old]]) {
+          restore();
+          Object.assign(process.env, env);
+          assert.equal(resolveProjectContext(shell).projectRoot, reader === GITS[1] && stays ? shell : own, reader);
+        }
+      });
+    }
+  }
 
   test('a linked worktree without its own .planning writes into that of its main checkout', (t) => {
     const holder = fs.realpathSync.native(createTempDir('gsd-7888-linked-'));
@@ -1246,9 +1401,10 @@ describe('#7888: a line break in the path of the project cuts the top level that
       assert.equal(fs.existsSync(path.join(holder, 'proj')), false);
     });
 
-  test('a worktree path that git lists over two lines is left out, and one that ends in a space is kept whole', () => {
-    const porcelain = 'worktree /a\nHEAD 1\nbranch refs/heads/main\n\nworktree /cut\nr/wt\nHEAD 2\ndetached\n\nworktree /b \nHEAD 3\ndetached\n';
-    assert.deepEqual(parseWorktreeEntries(porcelain).map((entry) => entry.path), ['/a', '/b ']);
+  test('a worktree path keeps its line breaks from a list with -z, and a final space from both forms', () => {
+    const paths = (porcelain) => parseWorktreeEntries(porcelain).map((entry) => entry.path);
+    assert.deepEqual(paths('worktree /a\0HEAD 1\0\0worktree /cut\n\nr\0HEAD 2\0\0worktree /b \0HEAD 3\0\0'), ['/a', '/cut\n\nr', '/b ']);
+    assert.deepEqual(paths('worktree /a\nbranch refs/heads/main\n\nworktree /b \nHEAD 3\ndetached\n'), ['/a', '/b ']);
   });
 
   test('no exclude line is written from an answer of git that a line break cuts', { skip }, (t) => {
