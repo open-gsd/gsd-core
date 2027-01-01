@@ -2353,6 +2353,13 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `git commit-changes <message>` | Commits all changes. `work-branch`, `commit-changes` and `commit-plan` do nothing when git does not answer in the repository of your shell. In a repository that is neither the project folder's nor a listed one they act there, and print its `folder`. They also do nothing when `planning.sub_repos` cannot be read, or when git reports a top level for your shell that does not contain your shell or is not of its repository (`core.worktree`). `.planning/` stays out when `commit_docs` is false. `commit-changes`, `commit-plan` and `query commit` also commit nothing when their commit holds files of a listed sub-repo that does not answer. |
 | `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out an untracked ignored file, and each file behind a link. Another tracked file that changed is committed. Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
 
+Limits of `planning.sub_repos` for the commit verbs:
+
+- GSD reads `\` in a name as `/`. Thus, you cannot list a folder with a name that has a `\`.
+- A listed folder can be in a repository that is not listed, for example `pk/app` in `pk`. From a shell in `pk`, GSD uses `pk` as the project folder and reads no list. Also list `pk`.
+- The project folder can be a sub-folder of its repository with an untracked `.planning/`. GSD then does not find the project folder from a linked worktree and reads no list there.
+- In a linked worktree, a listed name can be missing. Then `git commit-changes` commits the removal of the tracked files below that name.
+
 A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found`, `lock_unavailable` or `usage`. Without `--run`, `resume`, `update` and `complete`
 report a missing batch as `usage`.
 

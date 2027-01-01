@@ -1006,6 +1006,17 @@ export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
 }
 
 /**
+ * The nearest folder at or above `dir` with a `.git` entry, or null. Read from the folders, since git may not answer
+ * there. A `.git` folder without `HEAD` counts, because its linked worktrees still work: so this is not `hasGitEntry`.
+ */
+function topWithGitEntry(dir: string): string | null {
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (lstatEvidence(path.join(at, '.git')).kind !== 'none') return at;
+    if (path.dirname(at) === at) return null;
+  }
+}
+
+/**
  * The `planning.sub_repos` folders that do not answer, as a commit in the checkout of the shell meets them. Each is
  * probed where it is.
  *
@@ -1023,13 +1034,15 @@ export function silentListedRepositories(ctx: ProjectContext): SilentRepository[
     const listed = listedRepositories(ctx);
     const { worktreeRoot, projectRoot } = ctx;
     if (listed.length === 0 || isInside(worktreeRoot, projectRoot)) return silentOf(listed);
-    const own = resolveProjectContext(projectRoot, { explicit: projectRoot }).worktreeRoot;
-    const below = isInside(own, projectRoot) ? path.relative(realDir(own), realDir(projectRoot)) : '';
+    const project = realDir(projectRoot);
+    const own = topWithGitEntry(project);
+    const below = own === null ? '' : path.relative(own, project);
     const there = listed.map(({ name }) => {
       const dir = path.join(worktreeRoot, below, name);
       const stat = statEvidence(dir);
-      const kind = stat.kind === 'found' && stat.value.isDirectory() ? probeSubRepo(dir) : 'no-entry' as const;
-      return { name, folder: dir, realPath: dir, kind };
+      if (stat.kind !== 'found' || !stat.value.isDirectory()) return { name, folder: dir, realPath: dir, kind: 'no-entry' as const };
+      // git names the files by the place of the folder, which is another path where `dir` is a link.
+      return { name, folder: dir, realPath: realDir(dir), kind: probeSubRepo(dir) };
     });
     return silentOf([...listed.filter((repo) => isInside(worktreeRoot, repo.realPath)), ...there]);
   } catch (error) {
