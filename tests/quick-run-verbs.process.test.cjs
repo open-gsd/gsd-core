@@ -19,7 +19,7 @@ const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { commitAllChanges, commitPlanFiles } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+const { commitAllChanges, commitPlanFiles, heldSilentFolder } = require('../gsd-core/bin/lib/git-base-branch.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
@@ -1709,6 +1709,25 @@ describe('#7888: a line break in the path of the project cuts the top level that
     const made = runHook(state, [], { interpreter: 'mkfifo' });
     assert.equal(made.exitCode, 0, made.stderr);
     assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 1);
+  });
+
+  test('the check of a commit of the whole index passes a git that refuses --no-relative, as before git 2.28', { skip }, (t) => {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-oldgit-'));
+    const home = createTempDir('gsd-7888-home-');
+    const saved = process.env.PATH;
+    t.after(() => { process.env.PATH = saved; cleanup(holder); cleanup(home); });
+    const project = { root: holder, home, planning: path.join(holder, '.planning') };
+    planned(project, holder);
+    fs.writeFileSync(path.join(holder, 'a.txt'), 'a\n');
+    gitIn(project, ['add', 'a.txt']);
+    const standIn = path.join(home, 'old-git');
+    fs.mkdirSync(standIn);
+    fs.writeFileSync(path.join(standIn, 'git'), '#!/bin/sh\n'
+      + 'for a in "$@"; do [ "$a" = --no-relative ] && exit 129; done\n'
+      + `PATH='${saved}'\nexport PATH\nexec git "$@"\n`, { mode: 0o755 });
+    process.env.PATH = `${standIn}${path.delimiter}${saved}`;
+    const silent = [{ realPath: path.join(holder, 'sub'), message: 'sub' }];
+    assert.equal(heldSilentFolder(resolveProjectContext(holder), silent, { entries: [], index: true, own: [] }), null);
   });
 
   test('init.onboard in "p " beside "p" names "p " as the git worktree root', { skip }, (t) => {
