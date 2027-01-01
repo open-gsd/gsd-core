@@ -2009,6 +2009,33 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       assert.deepEqual(found, { ok: false, reason: `unable to read ${manifestPath}: EISDIR: ${manifestPath} is a directory` });
     });
 
+    test('a refusal shows a batch folder name with a direction override escaped, also where the system error repeats it', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batches = path.join(dir, '.planning', 'quick-batches');
+      const manifestPath = path.join(batches, 'b\u202e1', 'BATCH.json');
+      const shown = path.join(batches, 'b\\u202e1', 'BATCH.json');
+      const reason = () => findUnprunableBatchItems(resolveProjectContext(dir), '').reason;
+      const escaped = (text, label) => {
+        assert.ok(!text.includes('\u202e'), `${label}: ${JSON.stringify(text)}`);
+        assert.ok(text.includes('b\\u202e1'), `${label}: ${text}`);
+      };
+      fs.mkdirSync(manifestPath, { recursive: true });
+      escaped(reason(), 'a folder in the place of the manifest');
+      fs.rmdirSync(manifestPath);
+      for (const [label, content] of [
+        ['not JSON', '{ nope'],
+        ['an item without a status', '{"items":[{}]}'],
+        ['a manifest over the cap', ' '.repeat(3 * BATCH_JSON_CAP + 1)],
+      ]) {
+        fs.writeFileSync(manifestPath, content);
+        escaped(reason(), label);
+      }
+      if (process.platform !== 'win32') assert.ok(reason().startsWith(`${shown} is larger than`), reason());
+      t.mock.method(fs, 'statSync', (p) => { throw Object.assign(new Error(`EACCES: permission denied, stat '${p}'`), { code: 'EACCES' }); });
+      escaped(findUnprunableBatchItems(stubProjectContext(dir), '').reason, 'a folder that cannot be entered');
+    });
+
     test('quick-batches as a file (not a directory) fails closed', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));

@@ -1729,6 +1729,27 @@ describe('resetQuickTaskRows (#2142)', () => {
     assert.equal(result.value.content, emptyNoStatusState, 'content must be byte-identical when there were zero rows');
   });
 
+  test('a refusal shows a heading or a column name with a direction override escaped', () => {
+    const header = ['| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|'];
+    const twoTables = [
+      '# STATE', '', '### Quick Tasks Completed (v1.1\u202e)', '', ...header, '| 1 | ragged |', '',
+      '### Quick Tasks Completed (v1.0\u202e)', '', ...header, '| 1 | a | 2026-01-01 | abc | — |', '',
+    ].join('\n');
+    const oddColumn = ['# STATE', '', '### Quick Tasks Completed', '', '| # | Thi\u202eng | When |', '|---|---|---|', '| 1 | a | b |', ''].join('\n');
+    const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
+    for (const [label, result, shown] of [
+      ['prune, two headings', pruneQuickTaskRows(twoTables, 0), ['"Quick Tasks Completed (v1.1\\u202e)"', '"Quick Tasks Completed (v1.0\\u202e)"']],
+      ['reset, two headings', resetQuickTaskRows(twoTables), ['"Quick Tasks Completed (v1.1\\u202e)"', '"Quick Tasks Completed (v1.0\\u202e)"']],
+      ['prune, column', pruneQuickTaskRows(oddColumn, 0), ['columns: # | Thi\\u202eng | When']],
+      ['reset, column', resetQuickTaskRows(oddColumn), ['columns: # | Thi\\u202eng | When']],
+      ['append, column', appendQuickTaskRow(oddColumn, { description: 'x', date: '2026-07-13', commit: 'abc' }), ['columns: # | Thi\\u202eng | When']],
+    ]) {
+      assert.equal(result.ok, false, label);
+      assert.ok(!result.reason.includes('\u202e'), `${label}: ${JSON.stringify(result.reason)}`);
+      for (const text of shown) assert.ok(result.reason.includes(text), `${label}: ${result.reason}`);
+    }
+  });
+
   test('refuses to reset an unrecognized Quick Tasks schema, leaving rows intact', () => {
     const garbled = [
       '# STATE',

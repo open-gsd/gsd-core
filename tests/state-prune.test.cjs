@@ -1796,6 +1796,26 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assertLastArchiveWrite(QUICK_ONLY(2), [qs(rows(1, 3))]);
   });
 
+  for (const [label, opts] of [['quick only', { keepRecentQuick: 1 }], ['phases only', { keepRecent: 3 }]]) {
+    test(`${label}: a STATE.md that disappears under the lock is named with a direction override in its path escaped`, (t) => {
+      const odd = fs.realpathSync(createTempProject('gsd-prune-\u202e-'));
+      t.after(() => cleanup(odd));
+      const oddState = path.join(odd, '.planning', 'STATE.md');
+      fs.writeFileSync(oddState, stateDoc());
+      const realRead = scp.platformReadBytesSync;
+      let inLockReads = 0;
+      t.mock.method(scp, 'platformReadBytesSync', (p, ...rest) => {
+        if (p === oddState && fs.existsSync(`${oddState}.lock`) && ++inLockReads === 2) return null;
+        return realRead.call(scp, p, ...rest);
+      });
+      assert.throws(() => stateLib.cmdStatePrune(stubProjectContext(odd), { dryRun: false, silent: true, ...opts }, true), (err) => {
+        assert.match(err.message, /disappeared while its lock was held/);
+        assert.ok(!err.message.includes('\u202e') && err.message.includes('\\u202e'), JSON.stringify(err.message));
+        return true;
+      });
+    });
+  }
+
   test('quick only leaves the phase-tagged sections alone even when a phase position exists', () => {
     write(stateDoc());
     const out = JSON.parse(cli('--keep-recent-quick', '4').output);

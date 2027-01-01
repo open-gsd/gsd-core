@@ -14,6 +14,9 @@ import { collectSection, collectSections, replaceSection, tokenizeHeadings, head
 import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7976: `export =` module
+import ioMod = require('./io.cjs');
+const { printableArg } = ioMod;
 export type { Result } from './write-set.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -822,7 +825,7 @@ function selectSectionToRemoveRowsFrom(stateContent: string): Result<Section> {
     const unread = parseMarkdownTable(passedOver.lines.join('\n'));
     return {
       ok: false,
-      reason: `quick-tasks table: the one under "${passedOver.heading.text}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${section.heading.text}", is not the newest`,
+      reason: `quick-tasks table: the one under "${printableArg(passedOver.heading.text)}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${printableArg(section.heading.text)}", is not the newest`,
     };
   }
   return { ok: true, value: section };
@@ -993,7 +996,7 @@ export function appendQuickTaskRow(
   if (!match || match.id !== 'QuickTasks') {
     return {
       ok: false,
-      reason: `unrecognized Quick Tasks schema (columns: ${parsed.value.columns.join(' | ')})`,
+      reason: `unrecognized Quick Tasks schema (columns: ${printableArg(parsed.value.columns.join(' | '))})`,
     };
   }
 
@@ -1214,7 +1217,7 @@ export function resetQuickTaskRows(
     // Refuse the reset — keep every row, caller-owned content is untouched.
     return {
       ok: false,
-      reason: `unrecognized Quick Tasks schema (columns: ${parsed.value.columns.join(' | ')})`,
+      reason: `unrecognized Quick Tasks schema (columns: ${printableArg(parsed.value.columns.join(' | '))})`,
     };
   }
 
@@ -1294,7 +1297,7 @@ export function pruneQuickTaskRows(
   if (!match || match.id !== 'QuickTasks') {
     return {
       ok: false,
-      reason: `unrecognized Quick Tasks schema (columns: ${parsed.value.columns.join(' | ')})`,
+      reason: `unrecognized Quick Tasks schema (columns: ${printableArg(parsed.value.columns.join(' | '))})`,
     };
   }
 

@@ -43,6 +43,9 @@ import {
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
 import { posixNormalize, platformWriteSync, platformReadBytesSync } from './shell-command-projection.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7976: `export =` module
+import ioMod = require('./io.cjs');
+const { printableArg } = ioMod;
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1286,7 +1289,7 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
     entries = fs.readdirSync(batchesDir).sort();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, value: [] };
-    return { ok: false, reason: `unable to read ${batchesDir}: ${(err as Error).message}` };
+    return { ok: false, reason: `unable to read ${printableArg(batchesDir)}: ${printableArg((err as Error).message)}` };
   }
   const unprunable: UnprunableBatchItem[] = [];
   for (const name of entries) {
@@ -1295,7 +1298,7 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
     try {
       isDir = fs.statSync(entryPath).isDirectory();
     } catch (err) {
-      return { ok: false, reason: `unable to read ${entryPath}: ${(err as Error).message}` };
+      return { ok: false, reason: `unable to read ${printableArg(entryPath)}: ${printableArg((err as Error).message)}` };
     }
     if (!isDir) continue;
     const manifestPath = path.join(entryPath, 'BATCH.json');
@@ -1315,22 +1318,22 @@ function findUnprunableBatchItems(ctx: ProjectContext, stateContent: string): Re
       if ((err as NodeJS.ErrnoException).code === 'EFBIG') {
         return {
           ok: false,
-          reason: `${manifestPath} is larger than the ${BATCH_JSON_MAX_BYTES} bytes a BATCH.json within the loader's ` +
+          reason: `${printableArg(manifestPath)} is larger than the ${BATCH_JSON_MAX_BYTES} bytes a BATCH.json within the loader's ` +
             `${BATCH_JSON_MAX_LENGTH}-character cap can have; it was not parsed`,
         };
       }
-      return { ok: false, reason: `unable to read ${manifestPath}: ${(err as Error).message}` };
+      return { ok: false, reason: `unable to read ${printableArg(manifestPath)}: ${printableArg((err as Error).message)}` };
     }
     const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH, label: 'BATCH.json' });
     const obj = parsed.ok ? parsed.value : null;
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray((obj as Record<string, unknown>).items)) {
-      return { ok: false, reason: `${manifestPath} is not a readable batch manifest` };
+      return { ok: false, reason: `${printableArg(manifestPath)} is not a readable batch manifest` };
     }
     const batchId = typeof (obj as Record<string, unknown>).batch_id === 'string' ? (obj as Record<string, string>).batch_id : name;
     for (const it of (obj as { items: unknown[] }).items) {
       const item = it as Record<string, unknown> | null;
       if (item === null || typeof item !== 'object' || typeof item.status !== 'string' || !VALID_STATUSES.has(item.status)) {
-        return { ok: false, reason: `${manifestPath} has an item without a valid status` };
+        return { ok: false, reason: `${printableArg(manifestPath)} has an item without a valid status` };
       }
       const quickId = typeof item.quick_id === 'string' ? item.quick_id : '?';
       if (item.status === 'pending' || (item.status !== 'complete' && hasQuickTaskRow(stateContent, quickId))) {

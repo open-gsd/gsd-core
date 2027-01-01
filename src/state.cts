@@ -13,7 +13,7 @@ import { escapeRegex } from './pattern.cjs';
 import { maskClosedFences } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON, INVISIBLE_OR_BIDI_RE } = ioMod;
+const { output, error, declineNoOp, formatDiagnosticToken, printableArg, ERROR_REASON, INVISIBLE_OR_BIDI_RE } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const { ExitError } = cliExitModule;
@@ -10805,7 +10805,7 @@ function publishPrunedToArchive(
   keepRecent: number,
 ): { run: PruneRun; cutoff: number; rollback: ArchiveRollback | null } {
   const stateBytes = platformReadBytesSync(statePath);
-  if (stateBytes === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
+  if (stateBytes === null) throw new Error(`state prune: ${printableArg(statePath)} disappeared while its lock was held`);
   const archiveBytes = readArchiveSnapshot(archivePath);
   const existing = archiveBytes === null ? null : archiveBytes.toString('utf-8');
   const lastBlock = phaseOnlyView(existing === null ? null : parseLastArchiveBlock(existing));
@@ -10837,7 +10837,7 @@ function publishQuickPruneToArchive(
   currentPhase: number,
 ): { run: PruneRun; params: QuickPruneParams; rollback: ArchiveRollback | null } {
   const stateBytes = platformReadBytesSync(statePath);
-  if (stateBytes === null) throw new Error(`state prune: ${statePath} disappeared while its lock was held`);
+  if (stateBytes === null) throw new Error(`state prune: ${printableArg(statePath)} disappeared while its lock was held`);
   const archiveBytes = readArchiveSnapshot(archivePath);
   const existing = archiveBytes === null ? null : archiveBytes.toString('utf-8');
   const lastBlock = existing === null ? null : parseLastArchiveBlock(existing);
