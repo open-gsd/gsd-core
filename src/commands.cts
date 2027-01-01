@@ -20,7 +20,7 @@ import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './fr
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -3028,6 +3028,19 @@ function groupFilesBySubrepo(files: string[], subRepos: string[]): GroupFilesByS
   return { grouped, unmatched };
 }
 
+/** #8113: stop unless the listed folder `repo` (at `dir`) is a repository of its own. Call before git runs there. */
+function requireOwnRepository(repo: string, dir: string): void {
+  const own = probeOwnRepository(dir, execGit);
+  if (own.kind === 'own') return;
+  if (own.kind === 'unreadable') error(`The \`.git\` entry of sub-repo "${repo}" cannot be read (${own.reason}).`);
+  if (own.kind === 'no-answer' && isSpawnTimeout(own.result)) error(`git rev-parse timed out in sub-repo "${repo}"`);
+  if (own.kind === 'no-answer') {
+    error(`git could not read the repository of sub-repo "${repo}".${own.result.stderr ? ` git: ${own.result.stderr}` : ''}`);
+  }
+  if (own.kind === 'other-top-level') error(`Sub-repo "${repo}" has a \`.git\` entry, but git uses a different folder as its top level.`);
+  error(`Sub-repo "${repo}" is not a git repository of its own. Run \`git init\` in it, or remove it from planning.sub_repos.`);
+}
+
 function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdCommitToSubrepo');
   // ADR-4908 §3: `sub_repos` names are relative to the workspace that holds `.planning`.
@@ -3061,6 +3074,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
       error(`Sub-repo path is unsafe: "${repo}" in sub_repos is not a folder inside the workspace root`);
     }
   }
+  for (const repo of Object.keys(grouped)) requireOwnRepository(repo, path.join(cwd, repo));
 
   const repos: Record<string, CommitToSubrepoRepoResult> = {};
   for (const [repo, repoFiles] of Object.entries(grouped)) {
@@ -3200,6 +3214,7 @@ function cmdPrSubrepo(
   if (!fs.existsSync(repoCwd)) {
     error(`Sub-repo not found: ${repoCwd}`);
   }
+  requireOwnRepository(repo, repoCwd);
   // #5231: resolved before the branch is created and files are staged, so a config read cannot fail mid-mutation.
   // persist:false: pr-subrepo read no config before this key, and a read must not rewrite a legacy-shaped config.
   const commitTimeout = commitTimeoutMs(loadConfig(ctx, { persist: false }).commit_timeout_ms);
