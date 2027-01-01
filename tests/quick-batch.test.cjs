@@ -1924,6 +1924,18 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     }
   });
 
+  test('a commit of a run that commit_docs skips does not ask the folder that does not answer', (t) => {
+    const config = { commit_docs: false, planning: { sub_repos: ['api'] } };
+    const project = makeProject(t, { git: true, config });
+    const api = subRepo(project, 'api');
+    const run = startRun(project, 'quick-batch', '- one\n- two', [], { cwd: api });
+    gitIn(project, ['config', 'core.worktree', project.root], api);
+    const state = path.join(project.planning, 'STATE.md');
+    const skipped = cli(project, ['query', 'commit', 'docs: records', '--run', run, '--files', state], { cwd: api });
+    assert.equal(skipped.exitCode, 0, skipped.output);
+    assert.equal(skipped.json.reason, 'skipped_commit_docs_false');
+  });
+
   for (const verb of ['update', 'resume']) {
     test(`${verb} names a project folder that does not answer, and prints no command for another repository (#8113)`, (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
