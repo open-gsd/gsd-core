@@ -603,6 +603,43 @@ describe('#7878: one name and one rule for each file', () => {
     }
   });
 
+  test('from a sub-repo, a depth rule names a link of the project, and git names a file that a SUMMARY lists through a link', (t) => {
+    const config = { planning: { sub_repos: ['backend', 'frontend'] }, workflow: { code_review_depth: 'quick', code_review_depth_overrides: [{ paths: ['shared'], depth: 'deep' }] } };
+    const { root, phase } = h.project(t, { sources: [], summary: null, config });
+    h.write(root, '.gitignore', 'backend/\nfrontend/\n');
+    for (const name of ['backend', 'frontend']) {
+      h.write(root, `${name}/src/a.js`, 'x\n');
+      h.git(path.join(root, name), 'init', '-q');
+      h.commit(path.join(root, name), 'feat(02-01): work');
+    }
+    const outside = createTempDir('gsd-7878-outside-');
+    t.after(() => cleanup(outside));
+    h.write(outside, 'e.js', 'x\n');
+    fs.symlinkSync(outside, path.join(root, 'shared'), 'junction');
+    fs.symlinkSync(path.join(root, 'frontend', 'src'), path.join(root, 'low'), 'junction');
+    const sha = h.git(path.join(root, 'frontend'), 'rev-parse', '--short', 'HEAD').trim();
+    h.write(root, `${phase}/02-01-SUMMARY.md`, `---\nkey-files:\n  created:\n    - low/a.js\n    - shared/e.js\n---\n\n# Summary\n\n## Task Commits\n\n1. **Task 1: t** - \`${sha}\`\n`);
+    h.commit(root, 'docs(02-01): summary', phase);
+    const scope = scopeOf(path.join(root, 'backend'), '2');
+    assert.equal(scope.depth, 'deep', messagesOf(scope));
+    // The files outside the sub-repo of the shell have full paths.
+    const others = scope.files.filter((file) => path.isAbsolute(file)).map((file) => file.split('/').slice(-3).join('/')).sort();
+    assert.equal(others.length, 2, messagesOf(scope));
+    assert.equal(others[0], 'frontend/src/a.js', messagesOf(scope));
+    assert.ok(others[1].endsWith('/shared/e.js'), messagesOf(scope));
+  });
+
+  test('a deleted file that the SUMMARY and git name is counted one time', (t) => {
+    if (process.platform === 'win32') return t.skip('a file link needs a privilege on Windows');
+    const { root } = h.project(t, { sources: ['src/a.js'], summary: ['src/pkg.js', 'src/a.js'] });
+    fs.mkdirSync(path.join(root, 'd'));
+    fs.symlinkSync('../d', path.join(root, 'src', 'pkg.js'));
+    h.commit(root, 'feat(02-01): a link to a folder');
+    const scope = scopeOf(root, '2');
+    assert.ok(scope.messages.includes('Filtered 1 deleted files from review scope:'), messagesOf(scope));
+    assert.deepEqual(scope.files, ['src/a.js']);
+  });
+
   test('each filtered planning file is named', (t) => {
     const { root } = h.project(t);
     const scope = scopeOf(root, '2 --files src/a.js,.planning/ROADMAP.md,.planning/STATE.md');
