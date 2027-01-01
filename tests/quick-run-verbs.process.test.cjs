@@ -12,7 +12,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { STATE, makeProject, writeConfig, gitIn, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
+const { STATE, makeProject, writeConfig, gitIn, cli, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
+const { silentText } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -1047,5 +1048,107 @@ describe('#7888: check dispatch-gate and a record that the guards do not get', (
     const verdict = gate(project, ['--phase', '7']);
     assert.deepEqual([verdict.block, verdict.reason, verdict.isolation], [true, 'record_not_written', 'none'], JSON.stringify(verdict));
     assert.equal(ok(project, ['query', 'dispatch-isolation', '--raw', '--phase', '7']), 'harness-worktree');
+  });
+});
+
+describe('#7888: a line break in the path of the project cuts the top level that git reports', () => {
+  const skip = process.platform === 'win32' && 'Windows cannot create a file name with a line break';
+
+  /**
+   * A project with a listed sub-repo `web` whose path holds a line break, and what is at the path cut there: nothing,
+   * a plain folder, or a repository of another owner. With `end` "/" the cut path is the folder that holds the
+   * project. `GIT_CEILING_DIRECTORIES` makes the resolver ask git, whose answer is split by lines.
+   */
+  function cutFixture(t, kind, end = '') {
+    const holder = fs.realpathSync.native(createTempDir('gsd-7888-cut-'));
+    const home = createTempDir('gsd-7888-home-');
+    t.after(() => { cleanup(holder); cleanup(home); });
+    const cut = path.join(holder, 'cut');
+    const root = `${cut}${end}\nr`;
+    const project = { root, home, planning: path.join(root, '.planning') };
+    const init = (dir) => {
+      fs.mkdirSync(dir, { recursive: true });
+      gitIn(project, ['init', '-q', '-b', 'main'], dir);
+      gitIn(project, ['config', 'commit.gpgsign', 'false'], dir);
+      gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'seed'], dir);
+    };
+    if (kind !== 'absent') fs.mkdirSync(cut, { recursive: true });
+    if (kind === 'repository') {
+      init(cut);
+      gitIn(project, ['branch', 'quick/a'], cut);
+      // Not empty, so that an amend could rewrite it.
+      fs.writeFileSync(path.join(cut, 'theirs.txt'), 'theirs\n');
+      gitIn(project, ['add', 'theirs.txt'], cut);
+      gitIn(project, ['commit', '-q', '-m', 'theirs'], cut);
+    }
+    if (kind !== 'absent') fs.writeFileSync(path.join(cut, 'x.txt'), 'untracked\n');
+    init(root);
+    const web = path.join(root, 'web');
+    init(web);
+    fs.mkdirSync(project.planning);
+    writeConfig(project, { planning: { sub_repos: ['web'] } });
+    fs.writeFileSync(path.join(project.planning, 'STATE.md'), STATE);
+    fs.writeFileSync(path.join(root, 'x.txt'), 'mine\n');
+    const env = { GIT_CEILING_DIRECTORIES: path.join(holder, 'no-such') };
+    /** Everything of the cut path that is not the project. */
+    const theirs = () => {
+      if (kind === 'absent') return fs.existsSync(cut);
+      const files = Object.entries(snapshot(cut)).filter(([file]) => !file.startsWith('\nr'));
+      if (kind !== 'repository') return files;
+      return [files, ...[['symbolic-ref', 'HEAD'], ['for-each-ref'], ['ls-files', '-s'], ['worktree', 'list', '--porcelain']]
+        .map((args) => gitIn(project, args, cut))];
+    };
+    return { project, web, cut, env, theirs };
+  }
+
+  const layouts = [['absent', ''], ['plain folder', ''], ['repository', ''], ['plain folder', '/'], ['repository', '/']];
+  const calls = [
+    ['query', 'git.work-branch', 'quick/a'],
+    ['query', 'git.commit-changes', 'msg'],
+    ['query', 'git.commit-plan', 'msg', '--plan', '.planning/STATE.md'],
+    ['query', 'commit', 'msg', '--files', '.planning/STATE.md'],
+    ['query', 'commit', 'msg'],
+    ['query', 'commit', 'msg', '--amend'],
+  ];
+  for (const [kind, end] of layouts) {
+    const where = end === '' ? 'beside the project' : 'around the project';
+    test(`the git verbs refuse and write nothing at a cut path ${where}: ${kind}`, { skip }, (t) => {
+      const { project, web, env, theirs } = cutFixture(t, kind, end);
+      const before = theirs();
+      for (const cwd of [project.root, web]) {
+        for (const call of calls) {
+          const { error } = refused(project, call, 'usage', { env, cwd });
+          assert.match(error.message, /line break in the path/, `${call.join(' ')} in ${JSON.stringify(cwd)}`);
+        }
+      }
+      assert.deepEqual(theirs(), before);
+    });
+
+    test(`the worktree verbs refuse and write nothing at a cut path ${where}: ${kind}`, { skip }, (t) => {
+      const { project, env, theirs } = cutFixture(t, kind, end);
+      fs.writeFileSync(path.join(project.planning, 'm.json'), '{"worktrees":[]}');
+      const base = gitIn(project, ['rev-parse', 'HEAD']);
+      const before = theirs();
+      const wave = [
+        ['worktree', 'create', '--manifest', '.planning/m.json', '--agent-id', 'a1', '--path', path.join(project.home, 'wt'),
+          '--branch', 'worktree-agent-a1', '--base', base, '--root', project.home],
+        ['worktree', 'cleanup-wave', '--manifest', '.planning/m.json'],
+        ['worktree', 'reap-orphans'],
+        ['worktree', 'set-baseref'],
+      ];
+      for (const call of wave) {
+        const result = cli(project, call, { env });
+        assert.match(result.output, /line break in the path/, call.join(' '));
+      }
+      assert.deepEqual(theirs(), before);
+      assert.equal(fs.existsSync(path.join(project.home, 'wt')), false);
+    });
+  }
+
+  test('a refusal with both causes names each for its repository', () => {
+    const silent = (folder) => ({ name: '', folder, realPath: folder, reason: 'other-top-level' });
+    const text = silentText([silent('/a\nb'), silent('/c')], (dir) => JSON.stringify(dir));
+    assert.equal(text, 'git reports another top level for "/a\\nb" (a line break in the path of the repository cuts the answer of git short)'
+      + ' and git reports another top level for "/c" (see core.worktree)');
   });
 });

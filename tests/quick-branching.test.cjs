@@ -249,6 +249,13 @@ describe('quick workflow: branching support', () => {
     });
   }
 
+  // git reads `@` as HEAD, also where a branch of that name is there.
+  test('row 30: @ is not a branch name, also where a branch @ is there', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['update-ref', 'refs/heads/@', 'HEAD']);
+    assert.match(refusalText(project, '@', 'usage'), /not a branch name/);
+  });
+
   test('row 30: the fetch of a plain base branch updates origin/<base>, and the new branch starts there', (t) => {
     const project = branchFixture(t);
     const other = path.join(project.home, 'other');
