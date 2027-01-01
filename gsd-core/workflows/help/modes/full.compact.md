@@ -267,7 +267,7 @@ Usage: `/gsd:cleanup`
 Usage: `/gsd:help debug`
 Usage: `/gsd:help --brief debug`
 
-**`/gsd:update [--sync] [--reapply] [--next | --rc]`** — Shows installed-vs-latest, changelog since your version, breaking changes, confirms before installing. `--sync` syncs managed skills across runtime roots; `--reapply` reapplies local modifications post-update; `--next`/`--rc` installs from the `@next` RC dist-tag (ADR #660) instead of `@latest`.
+**`/gsd:update [--sync] [--reapply] [--next | --rc]`** — Shows installed-vs-latest, changelog since your version, breaking changes, confirms before installing. `--sync --from <runtime> --to <runtime>` checks the managed skills of one runtime. It writes no file, also with `--apply` (default `--dry-run`). `--reapply` reapplies local modifications post-update. `--next`/`--rc` installs from the `@next` RC dist-tag (ADR #660) instead of `@latest`.
 
 Usage: `/gsd:update`
 

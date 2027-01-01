@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 354,
+  "count": 356,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -21,7 +21,7 @@
     "RELEASE-NOTES": 31,
     "RULESET": 62,
     "RUN_CONTEXT": 5,
-    "SEAM": 68,
+    "SEAM": 70,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -1301,7 +1301,7 @@
     {
       "id": "RUN_CONTEXT.workflows",
       "klass": "RUN_CONTEXT",
-      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,fast,quick-batch"
+      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,fast,quick-batch,code-review,sync-skills"
     },
     {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",
@@ -1562,6 +1562,16 @@
       "id": "SEAM.project-context.owns",
       "klass": "SEAM",
       "value": "Project Context Module — resolveProjectContext, walkUpForPlanning; the only code that resolves which root a process acts in (projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance) (ADR-4908, #6043)"
+    },
+    {
+      "id": "SEAM.review-run.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/code-review-run.process.test.cjs"
+    },
+    {
+      "id": "SEAM.review-run.owns",
+      "klass": "SEAM",
+      "value": "the verbs of a code-review and sync-skills run (src/review-run.cts, src/skills-sync.cts, #7878): file scope, id seed, structural findings, lane evidence, the check and commit of REVIEW.md, the --auto pass count and file list, and the commit of REVIEW-FIX.md; code-review.md, code-review-fix.md and sync-skills.md hold no shell logic for them"
     },
     {
       "id": "SEAM.run-context.enforced-by",

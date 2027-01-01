@@ -204,7 +204,7 @@ The table gives examples.
 
 | The tool starts | The tool refuses |
 |-----------------|------------------|
-| Commands that read and change the planning files: `state`, `roadmap`, `phase`, `milestone`, `requirements`, `todo`, `frontmatter`, `config-get`, `config-set` | `capability`, `graphify`, `learnings`, `worktree`, `review-lane`, `research-store`, `claude-orchestration`, `lane-evidence`, `dispatch-*`, `git`, `commit-docs-guard`, `effort sync`, `run`, `quick-tasks-log`, `quick-batch item`, `quick-batch merge-manifest` |
+| Commands that read and change the planning files: `state`, `roadmap`, `phase`, `milestone`, `requirements`, `todo`, `frontmatter`, `config-get`, `config-set` | `capability`, `graphify`, `learnings`, `worktree`, `review-lane`, `research-store`, `claude-orchestration`, `lane-evidence`, `dispatch-*`, `git`, `commit-docs-guard`, `effort sync`, `run`, `quick-tasks-log`, `quick-batch item`, `quick-batch merge-manifest`, `skills-sync`, the `review` commands of a run (`review.scope`, `review.start`, `review.accept`, `review.structural-findings`, `review.fix-*`) |
 | Commands that examine a project: `init` (not `init update` and the workspace commands), `verify`, `validate`, `progress`, `check` (not `check predicate`, `check prohibition-enforcement` and `check dispatch-gate`) | Workspace commands, `run-with-timeout`, `websearch`, commands that write profile or instruction files, and commands that change the GSD installation or its defaults |
 | `commit`, `template`, `workstream` | `commit-to-subrepo`, `pr-subrepo` |
 

@@ -33,11 +33,11 @@ GSD は以下を実行します。
 
 | フラグ | 動作 |
 |------|--------------|
-| `--sync` | アップデート後に GSD レジストリからスキルを同期する |
+| `--sync --from <runtime> --to <runtime>` | 1 つのランタイムの GSD スキルを確認する。`--to` には `--from` と同じランタイムを指定する |
 | `--reapply` | アップデート後に `gsd-local-patches/` からローカルで変更された GSD ファイルをマージして戻す |
 
 ```bash
-/gsd-update --sync        # アップデートしてスキルを同期する
+/gsd-update --sync --from claude --to claude   # 1 つのランタイムのスキルを確認
 /gsd-update --reapply     # アップデートしてローカルパッチを再適用する
 ```
 

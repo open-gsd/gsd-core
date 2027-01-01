@@ -72,6 +72,8 @@ interface RouteInitCommandOptions {
   /** The record of `--run <id>` for the quick and quick-batch verbs, and the dispatch capacity they print (#7888). */
   run?: { values: Record<string, unknown>; steps: Record<string, string>; store(key: string, value: string): void };
   dispatchCapacity?: (cwd: string) => unknown;
+  /** The run that `--run` named, when there is one. */
+  workstreamContext?: { run?: { record: { run: string } } | null } | null;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -79,7 +81,7 @@ interface RouteInitCommandOptions {
 /** A verb of this router takes no repeatable flag but `--phase`, which `phaseArg` reads. */
 type Flags = Record<string, string | boolean | null>;
 
-function routeInitCommand({ init, args, raw, error, ctx, run, dispatchCapacity }: RouteInitCommandOptions): void {
+function routeInitCommand({ init, args, raw, error, ctx, run, dispatchCapacity, workstreamContext }: RouteInitCommandOptions): void {
   /** The first of these run values that is set: a stored step, else what the run was started with (#7888). */
   const fromRun = (...keys: string[]): string | undefined => keys
     .map((key) => run?.steps[key] ?? run?.values[key])
@@ -221,6 +223,14 @@ function routeInitCommand({ init, args, raw, error, ctx, run, dispatchCapacity }
       'phase-op': () => init.cmdInitPhaseOp(ctx, readPhase('init.phase-op').phase, raw),
       'code-review': () => {
         const { flags, phase } = readPhase('init.code-review');
+        // #7878: with a run and no phase, the record holds the phase and the flags, and the fields carry the values
+        // of the reviewer and fixer prompts.
+        const runId = workstreamContext?.run?.record.run;
+        if (runId && phase === undefined) {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 loaded only for a run
+          (require('./review-run.cjs') as { cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void  }).cmdInitCodeReviewRun(ctx, runId, raw);
+          return;
+        }
         init.cmdInitCodeReview(ctx, phase, raw, { fix: flags['fix'] });
       },
       review: () => init.cmdInitReview(ctx, readPhase('init.review').phase, raw, {}),

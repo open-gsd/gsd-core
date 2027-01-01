@@ -1510,10 +1510,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           swap('<process>', '<procedure>'), 'cleanup-branch-pruning', /the <process> block is missing/],
         ['the isolation="worktree" marker gone from execute-phase.md (#1571)', 'gsd-core/workflows/execute-phase.md',
           eraseAll('isolation="worktree"'), 'execute-phase-worktree-artifacts', /\(the isolation="worktree" marker is missing\)/],
-        ['the initialize step of code-review.md renamed (#3727)', 'gsd-core/workflows/code-review.md',
-          swap('<step name="initialize">', '<step name="init">'), 'code-review-flags', /the workflow has no initialize step/],
-        ['the initialize step no longer names code-review-flags.cjs (#3727)', 'gsd-core/workflows/code-review.md',
-          within('<step name="initialize">', '</step>', eraseAll('code-review-flags.cjs')), 'code-review-flags', /the initialize step must reference code-review-flags\.cjs to parse the --fix\/--all\/--auto flags \(the initialize step does not name it\)/],
         ['the gated dispatch-fix section marker gone (#3727)', 'gsd-core/workflows/code-review.md',
           eraseAll('<!-- gsd:section id="dispatch-fix" when="flag:--fix" -->'), 'code-review-flags', /code-review\.md must gate a dispatch-fix section on flag:--fix/],
         ['the dispatch-fix step file pointer gone from code-review.md (#3727)', 'gsd-core/workflows/code-review.md',
@@ -4130,10 +4126,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     passes('^next$ alone excludes an integration branch', CLEANUP, inStep('prune_local_branches', swap('^trunk$', '^xxx$')), 'cleanup-branch-pruning');
     passes('^trunk$ alone excludes an integration branch', CLEANUP, inStep('prune_local_branches', swap('^next$', '^yyy$')), 'cleanup-branch-pruning');
 
-    // code-review-flags: without a closing step tag the initialize section runs to the end of the file (the test's slice).
-    findsAmong('with no closing step tag the initialize step is not closed', 'gsd-core/workflows/code-review.md',
-      (text) => text.split('</step>').join(''), 'code-review-flags', 'the initialize step is not closed');
-
     // A file a group 4 contract reads, gone from the tree, is exactly one finding for that file (each file is one document).
     for (const [rel, contract] of [
       ['gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md', 'quick-commit-boundary-context-research'],
@@ -4396,7 +4388,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       findsCount('a tdd.md line holding TDD_APPLICABLE without the conditional is one finding for the backend', 'gsd-core/workflows/execute-phase.md', swap("${TDD_APPLICABLE ? '- `~/.claude/gsd-core/references/tdd.md`'", "${TDD_APPLICABLE  ? '- `~/.claude/gsd-core/references/tdd.md`'"), 'tdd-backend-wiring', 1, 'the entry is not conditional');
       findsCount('no tdd.md entry in a backend is one finding for the backend', 'gsd-core/workflows/execute-phase.md', eraseAll('tdd.md'), 'tdd-backend-wiring', 1, 'it lists no tdd.md conditional embed entry');
       findsCount('a spec-phase.md with no transition at all is two findings: no jump, and no probe exit', 'gsd-core/workflows/spec-phase.md', erase(/\b(?:jump|proceed|continue|go|return|skip) to Step/gi), 'spec-phase-probe-reachability', 2, 'it contains no jump instructions to assert on');
-      findsCount('an initialize step with no closing tag is one finding', 'gsd-core/workflows/code-review.md', eraseAll('</step>'), 'code-review-flags', 1, 'the initialize step is not closed');
     }
   }
 

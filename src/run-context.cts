@@ -3,13 +3,17 @@
  * and of the values that a read computes. A failure is a value with a reason; the router is what calls error().
  *
  * GRAMMARS is the one table of the grammars: the parser knows no workflow. A value that a call does not give is
- * `null` in the record and is refused as `@run:<key>`. A resume command carries each kept flag, with its value, the
- * subcommand and the positionals; when one line cannot give the same values back, it carries only `--ws` and `--run`.
+ * `null` in the record and is refused as `@run:<key>`. A resume command carries each flag that is not dropped, with
+ * its value, the subcommand and the positionals. A flag value that a command cannot carry is left out, and the run
+ * keeps it; when the rest still cannot give the same values back, the command carries only `--ws` and `--run`.
+ *
+ * The typed state of a workflow is data that only its verbs write, through updateRunState. Each read checks it.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: planning-workspace.cjs is an export= CommonJS module
@@ -27,11 +31,14 @@ import { requireProjectContext, type ProjectContext } from './project-context.cj
 import { resolveGsdHome } from './runtime-homes.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
+import { REVIEWER_LANES, LANE_SLUG_RE, mergeReviewerLanes } from './review-lane-descriptor.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878: the call reads loadRegistry from the module at each use
+import capabilityLoader = require('./capability-loader.cjs');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: quick-batch.cjs is an export= CommonJS module
 import quickBatch = require('./quick-batch.cjs');
 
-const { ERROR_REASON } = io;
+const { ERROR_REASON, printableArg } = io;
 const { planningDir, planningRoot, planningPaths, withConfigFileLock } = planningWorkspace;
 const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
 const { normalizePhaseName, samePhaseReference, stripConfiguredProjectCodePrefix, isCustomPhaseId, isUnsafeFolderName } = phaseId;
@@ -52,16 +59,33 @@ interface Flag {
   key: string;
   type: 'boolean' | 'value';
   default?: boolean;
-  onResume: 'keep' | 'drop';
+  /**
+   * `keep`: the resume command prints the value, and a continuation must not differ from it.
+   * `drop`: the value belongs to one start. `restate`: printed, but a continuation takes it from its own call, and
+   * an absent flag means "not set". A `restate` value flag needs `values` that a command can carry.
+   */
+  onResume: 'keep' | 'drop' | 'restate';
   /** Flags that cannot stand beside this one. */
   conflicts?: readonly string[];
   /** The permitted values of a value flag. */
   values?: readonly string[] | RegExp;
   /** The flags that this flag stands for: it gives each of them, and all of them together give it. */
   implies?: readonly string[];
+  /** `implies` in one direction only: the implied flags together do not give this flag. */
+  oneWay?: true;
+  /** A value flag that a start must give. */
+  required?: true;
+  /** The value can start with "-": it is data, and no command takes it as a flag. */
+  dash?: true;
 }
 /** A first word that takes the next word as its value, in place of the positionals. */
 interface Subcommand { key: string; usage: string; pattern: RegExp }
+/** One field of the typed state that the verbs of a workflow keep in the record. */
+interface StateField {
+  /** True when the whole value is good. It comes from a file that a model can edit: check each key and each leaf. */
+  check: (value: unknown) => boolean;
+  onContinue: 'keep' | 'drop';
+}
 interface Grammar {
   positionals: readonly Positional[];
   flags: Readonly<Record<string, Flag>>;
@@ -76,6 +100,12 @@ interface Grammar {
   entryFlag?: string;
   /** Values that a step of the workflow stores with `run set`, each with the pattern it has, if any. */
   steps: Readonly<Record<string, RegExp | null>>;
+  /** The closed set of state fields. A record with another field is not usable. */
+  state?: Readonly<Record<string, StateField>>;
+  /** A flag that the grammar does not know is a reviewer lane flag; the slugs are stored in `reviewers`. */
+  laneFlags?: true;
+  /** A check across the fields of `state`, after each field is good by itself. */
+  agrees?: (state: Record<string, unknown>) => string | null;
   project: 'required' | 'optional';
   /** The words of the resume command, before the positionals. */
   command: string;
@@ -95,6 +125,74 @@ const SWITCH = (key: string): Flag => ({ key, type: 'boolean', default: false, o
 const TASK: Positional = { key: 'task', type: 'text', usage: '<task description>', optional: true };
 /** A phase, or the name of a folder or a batch: one token that is safe in a path. */
 const PHASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** A path or a name of the repository: one line. */
+const isPathText = (value: unknown): value is string =>
+  typeof value === 'string' && value !== '' && !/[\0\r\n]/.test(value) && Buffer.byteLength(value) <= 4096;
+const isPathList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isPathText);
+/** True when `value` is an object with exactly the keys of `checks`, each with a good value. */
+const hasShape = (value: unknown, checks: Readonly<Record<string, (leaf: unknown) => boolean>>): boolean =>
+  isPlainObject(value)
+  && Object.keys(value).length === Object.keys(checks).length
+  && Object.entries(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]));
+/** A commit id, with or without "^", or nothing. */
+const isBase = (value: unknown): boolean => typeof value === 'string' && /^([0-9a-f]{4,64}\^?)?$/.test(value);
+
+/** The review scope of the run. The fixer commits, so a later computation gives another answer. */
+const SCOPE_STATE: StateField = {
+  check: (value) => hasShape(value, { source: isPathText, base: isBase, files: isPathList }),
+  onContinue: 'keep',
+};
+/** The report path that the saved lane evidence is keyed by. A folder that became a link no longer gives it. */
+const EVIDENCE_STATE: StateField = { check: isPathText, onContinue: 'keep' };
+/** Where the fix loop stands, and the files of its re-review. */
+const LOOP_STATE: StateField = {
+  check: (value) => {
+    if (!isPlainObject(value)) return false;
+    // `unmoved` is there only while `review.fix-start` has not yet moved the earlier report aside.
+    const { unmoved, ...step } = value;
+    return (unmoved === undefined || unmoved === true) && hasShape(step, {
+      iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
+      waiting: (w) => w === 'review' || w === 'fix' || w === 'done',
+      files: isPathList,
+    });
+  },
+  onContinue: 'keep',
+};
+/** The pass of the fix loop that did not get the result of its agent, or nothing. */
+const isStopped = (value: unknown): boolean => value === null || hasShape(value, {
+  iteration: (n) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 3,
+  waiting: (w) => w === 'review' || w === 'fix',
+});
+const isFlag = (value: unknown): boolean => typeof value === 'boolean';
+/**
+ * A fix was started and its `review.fix-finish` did not end. `stopped` is the pass that did not finish, and `report`
+ * says that REVIEW-FIX.md is that of the pass.
+ */
+const OWED_STATE: StateField = {
+  check: (value) => hasShape(value, { stopped: isStopped, report: isFlag }),
+  onContinue: 'keep',
+};
+/** What `review.fix-finish` decided. With `owed` beside it, the finish was begun and is not done. */
+const FINISHED_STATE: StateField = {
+  check: (value) => hasShape(value, { stopped: isStopped, report: isFlag, failed: isFlag }),
+  onContinue: 'keep',
+};
+
+/** Why the fields of a fix, each good by itself, are not a state that a verb writes, or null. */
+function fixDisagreement(state: Record<string, unknown>): string | null {
+  const loop = state['loop'] as { waiting: string; unmoved?: boolean } | undefined;
+  const owed = state['owed'] as { stopped: unknown; report: boolean } | undefined;
+  const finished = state['finished'] as { stopped: unknown; report: boolean } | undefined;
+  if (finished && loop && loop.waiting !== 'done') return 'its state "finished" stands beside a loop that is not done';
+  if (owed && finished && (owed.report !== finished.report || !isDeepStrictEqual(owed.stopped, finished.stopped))) {
+    return 'its states "owed" and "finished" differ';
+  }
+  if (owed && !loop && !finished) return 'its state "owed" stands without a loop or a finish';
+  return loop && !loop.unmoved && !owed && !finished ? 'its state "loop" stands without an owed or a done finish' : null;
+}
+
+const RUNTIME_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
   'add-backlog': { positionals: [DESCRIPTION], flags: {}, entryFlag: '--backlog', steps: {}, project: 'required', command: 'capture --backlog' },
@@ -151,6 +249,35 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     command: 'quick-batch',
   },
   fast: { positionals: [TASK], flags: {}, steps: { task_text: null, commit_message: null }, project: 'optional', command: 'fast' },
+  'code-review': {
+    positionals: [PHASE],
+    flags: {
+      '--fix': SWITCH('fix'),
+      '--all': { ...SWITCH('all'), implies: ['--fix'], oneWay: true },
+      '--auto': { ...SWITCH('auto'), implies: ['--fix'], oneWay: true },
+      '--depth': { key: 'depth', type: 'value', onResume: 'keep' },
+      '--files': { key: 'files', type: 'value', onResume: 'keep', dash: true },
+    },
+    laneFlags: true,
+    steps: {},
+    state: { scope: SCOPE_STATE, evidence: EVIDENCE_STATE, loop: LOOP_STATE, owed: OWED_STATE, finished: FINISHED_STATE },
+    agrees: fixDisagreement,
+    project: 'required',
+    command: 'code-review',
+  },
+  'sync-skills': {
+    positionals: [],
+    flags: {
+      '--from': { key: 'from', type: 'value', required: true, values: RUNTIME_ID_RE, onResume: 'keep' },
+      '--to': { key: 'to', type: 'value', required: true, values: RUNTIME_ID_RE, onResume: 'keep' },
+      '--dry-run': { ...SWITCH('dry_run'), conflicts: ['--apply'] },
+      '--apply': { ...SWITCH('apply'), conflicts: ['--dry-run'] },
+    },
+    entryFlag: '--sync',
+    steps: {},
+    project: 'optional',
+    command: 'update --sync',
+  },
 });
 
 const MAX_TEXT_BYTES = 64 * 1024;
@@ -162,6 +289,8 @@ const DASH_VALUES: ReadonlySet<string> = new Set(['phase_name']);
 
 /** `null`: the call did not give the value. */
 type Values = Record<string, string | boolean | null>;
+/** The typed state of a run, by field. A field that no verb wrote yet is absent. */
+type RunState = Record<string, unknown>;
 
 interface RunRecord {
   schema: 1;
@@ -170,6 +299,7 @@ interface RunRecord {
   workstream: string | null;
   values: Values;
   steps: Record<string, string>;
+  state?: RunState;
   phase_folder: string | null;
   started: string;
   changed: string;
@@ -207,6 +337,11 @@ function usageOf(workflow: string, grammar: Grammar): string {
   const flags = Object.keys(grammar.flags).map((f) => `[${f}]`);
   return `Usage: ${workflow} ${[...subcommands, ...positionals, ...flags, '[--ws <name>]', '[--run <id>]'].join(' ')}`;
 }
+
+const missingFlag =(workflow: string, grammar: Grammar, flag: Flag): Result<never> => {
+  const name = Object.keys(grammar.flags).find((f) => grammar.flags[f] === flag);
+  return fail(ERROR_REASON.MISSING_ARGUMENT, `${name} is missing. ${usageOf(workflow, grammar)}`);
+};
 
 const permits = (values: readonly string[] | RegExp, value: string): boolean =>
   (values instanceof RegExp ? values.test(value) : values.includes(value));
@@ -372,7 +507,7 @@ function flagValues(grammar: Grammar, given: Values): Result<Values> {
     const other = flag.conflicts?.find((f) => Object.hasOwn(given, grammar.flags[f].key));
     if (other !== undefined) return fail(ERROR_REASON.FLAG_CONFLICT, `${name} and ${other} cannot be given together`);
     if (typeof value === 'string') {
-      const checked = textValue(name, value);
+      const checked = textValue(name, value, flag.dash === true);
       if (!checked.ok) return checked;
       if (flag.values !== undefined && !permits(flag.values, value)) {
         return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} does not take "${value.slice(0, 80)}"`);
@@ -383,10 +518,61 @@ function flagValues(grammar: Grammar, given: Values): Result<Values> {
   for (const flag of Object.values(grammar.flags)) {
     if (flag.implies === undefined) continue;
     const implied = flag.implies.map((name) => grammar.flags[name].key);
-    if (values[flag.key] !== true && !implied.every((key) => values[key] === true)) continue;
+    if (values[flag.key] !== true && (flag.oneWay || !implied.every((key) => values[key] === true))) continue;
     for (const key of [flag.key, ...implied]) values[key] = true;
   }
+  // A switch that excludes another switch says that the other one is off.
+  for (const flag of Object.values(grammar.flags)) {
+    if (flag.type !== 'boolean' || values[flag.key] !== true) continue;
+    for (const name of flag.conflicts ?? []) values[grammar.flags[name].key] = false;
+  }
   return good(values);
+}
+
+interface Lane { slug: string; flags: readonly string[] }
+
+const lanesOf = (lanes: ReadonlyArray<{ slug?: unknown; flags?: unknown }>): Lane[] => lanes.map((lane) => ({
+  slug: String(lane.slug),
+  flags: (Array.isArray(lane.flags) ? lane.flags : [])
+    .filter((f): f is string => typeof f === 'string' && /^--[a-z0-9][a-z0-9-]*$/.test(f)),
+}));
+
+/** The reviewer lanes, first party and installed overlay. `whole` is false when the overlay cannot be read. */
+function laneRoster(cwd: string): { lanes: Lane[]; whole: boolean } {
+  try {
+    const registry = capabilityLoader.loadRegistry({ includeInstalled: true, cwd });
+    return { lanes: lanesOf(mergeReviewerLanes(REVIEWER_LANES, registry)), whole: true };
+  } catch {
+    return { lanes: lanesOf(REVIEWER_LANES), whole: false };
+  }
+}
+
+/**
+ * The words that are not lane flags, and the slugs of the lanes that the others name, in roster order. A flag of a
+ * shipped lane needs no registry; the registry is read one time, at the first other flag.
+ */
+function takeLaneFlags(words: Token[], cwd: string, unknown: (word: string, more: string) => Result<never>):
+Result<{ words: Token[]; reviewers: string | null }> {
+  const shipped = lanesOf(REVIEWER_LANES);
+  let roster: { lanes: Lane[]; whole: boolean } | null = null;
+  const chosen = new Set<string>();
+  const rest: Token[] = [];
+  for (const word of words) {
+    if (!word.plain.startsWith('--')) { rest.push(word); continue; }
+    let lane = shipped.find((l) => l.flags.includes(word.plain));
+    if (lane === undefined) {
+      roster ??= laneRoster(cwd);
+      lane = roster.lanes.find((l) => l.flags.includes(word.plain));
+      if (lane === undefined) {
+        const flags = roster.lanes.flatMap((l) => l.flags).join(', ');
+        const partial = roster.whole ? '' : ' The reviewer roster cannot be read, so the lanes of installed capabilities are unknown.';
+        return unknown(word.plain.slice(0, 80), ` Reviewer lane flags: ${flags}.${partial}`);
+      }
+    }
+    chosen.add(lane.slug);
+  }
+  const order = (roster?.lanes ?? shipped).map((l) => l.slug).filter((slug) => chosen.has(slug));
+  return good({ words: rest, reviewers: order.length === 0 ? null : order.join(',') });
 }
 
 function textValue(name: string, value: string, dash = DASH_VALUES.has(name)): Result<string> {
@@ -403,7 +589,7 @@ function textValue(name: string, value: string, dash = DASH_VALUES.has(name)): R
  * The given values of one argument text. A missing positional is an error only without `--run`: with it, the run
  * keeps the stored value.
  */
-function parseArguments(workflow: string, text: string): Result<Parsed> {
+function parseArguments(workflow: string, text: string, cwd: string = process.cwd()): Result<Parsed> {
   const grammar = grammarOf(workflow);
   if (grammar === null) return unknownWorkflow(workflow);
   if (Buffer.byteLength(text) > MAX_TEXT_BYTES) {
@@ -411,7 +597,8 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
   }
   const split = grammar.flagsAt === 'edges' ? splitEdges(text, grammar) : splitWords(text, grammar);
   if (!split.ok) return split;
-  const { given, words, lines, literal, total } = split.value;
+  const { given, lines, literal, total } = split.value;
+  let words = split.value.words;
 
   const run = typeof given['run'] === 'string' ? given['run'] : null;
   const ws = typeof given['ws'] === 'string' ? given['ws'] : null;
@@ -422,10 +609,19 @@ function parseArguments(workflow: string, text: string): Result<Parsed> {
   if (!flags.ok) return flags;
   const values = flags.value;
 
-  const unknownFlag = (word: string): Result<never> => fail(
+  const unknownFlag = (word: string, more = ''): Result<never> => fail(
     ERROR_REASON.UNKNOWN_FLAG,
-    `unknown flag ${word}. ${usageOf(workflow, grammar)}`,
+    `unknown flag ${word}. ${usageOf(workflow, grammar)}${more}`,
   );
+  if (grammar.laneFlags && !literal) {
+    const lanes = takeLaneFlags(words, cwd, unknownFlag);
+    if (!lanes.ok) return lanes;
+    words = lanes.value.words;
+    if (lanes.value.reviewers !== null) values['reviewers'] = lanes.value.reviewers;
+  }
+  for (const flag of Object.values(grammar.flags)) {
+    if (flag.required && run === null && values[flag.key] === undefined) return missingFlag(workflow, grammar, flag);
+  }
   let at = 0;
   let positionals = grammar.positionals;
   const first = literal ? undefined : words[0]?.plain;
@@ -562,6 +758,15 @@ const isTime = (value: unknown): boolean =>
 
 const isText = (value: unknown, name = 'value'): boolean => typeof value === 'string' && value !== '' && textValue(name, value).ok;
 
+/** Why `state` is not the state of a run of this grammar, or null. A record without state is valid. */
+function stateFault(grammar: Grammar, state: unknown): string | null {
+  if (state === undefined) return null;
+  if (!isPlainObject(state)) return 'its state is not an object';
+  const fields = grammar.state ?? {};
+  const bad = Object.keys(state).find((key) => !Object.hasOwn(fields, key) || !fields[key].check(state[key]));
+  return bad === undefined ? grammar.agrees?.(state) ?? null : `its state "${bad.slice(0, 80)}" is not valid`;
+}
+
 /** Why `raw` is not the record of `id` in the folder of `ws`, or null when it is. */
 function recordFault(raw: unknown, id: string, ws: string | null): string | null {
   if (!isPlainObject(raw) || raw['schema'] !== 1) return 'its schema is not known';
@@ -575,6 +780,12 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
   const flags = Object.values(grammar.flags);
   const subcommands = Object.values(grammar.subcommands ?? {});
   const keys = new Set([...grammar.positionals, ...flags, ...subcommands].map((entry) => entry.key));
+  if (grammar.laneFlags) {
+    keys.add('reviewers');
+    const reviewers = values['reviewers'];
+    const slugs = typeof reviewers === 'string' && reviewers.split(',').every((slug) => LANE_SLUG_RE.test(slug));
+    if (reviewers !== null && !slugs) return 'its value "reviewers" is not valid';
+  }
   if (Object.keys(values).some((key) => !keys.has(key))) return 'it holds a value that the workflow does not take';
   const oneLine = (value: unknown): value is string => isText(value) && !/[\t\r\n]/.test(value as string);
   for (const positional of grammar.positionals) {
@@ -589,7 +800,9 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
     const value = values[flag.key];
     const fits = flag.type === 'boolean'
       ? typeof value === 'boolean'
-      : value === null || (oneLine(value) && (flag.values === undefined || permits(flag.values, value)));
+      : (value === null && !flag.required) || ((flag.dash
+        ? typeof value === 'string' && !/[\t\r\n]/.test(value) && textValue(flag.key, value, true).ok
+        : oneLine(value)) && (flag.values === undefined || permits(flag.values, value as string)));
     if (!fits) return `its value "${flag.key}" is not valid`;
   }
   for (const sub of subcommands) {
@@ -599,6 +812,8 @@ function recordFault(raw: unknown, id: string, ws: string | null): string | null
   const stepFits = ([key, value]: [string, unknown]): boolean =>
     Object.hasOwn(grammar.steps, key) && isText(value, key) && (grammar.steps[key]?.test(value as string) ?? true);
   if (!Object.entries(steps).every(stepFits)) return 'a step value is not valid';
+  const state = stateFault(grammar, raw['state']);
+  if (state !== null) return state;
   const folder = raw['phase_folder'];
   if (folder !== null && !(typeof folder === 'string' && folder !== '' && folder !== '.' && folder !== '..' && !/[/\\]/.test(folder))) {
     return 'its phase folder is not a folder name';
@@ -675,8 +890,11 @@ function locked<T>(dir: string, fn: () => Result<T>): Result<T> {
   }
 }
 
+const recordText = (record: RunRecord): string => `${JSON.stringify(record, null, 2)}\n`;
+
 function writeRecord(file: string, record: RunRecord): void {
-  platformWriteSync(file, `${JSON.stringify(record, null, 2)}\n`);
+  // Atomic only: a reader without the lock must never see a part of a record.
+  platformWriteSync(file, recordText(record), { atomic: true });
 }
 
 /** Reads the record again under its lock, applies `change`, and replaces the file in one step. */
@@ -686,27 +904,41 @@ function updateRecord(loaded: LoadedRun, change: (record: RunRecord) => Result<R
     const current = loadRecord(folder, loaded.record.run);
     if (current === null) return notFound(loaded.record.run);
     if (!current.ok) return current;
-    const next = change(current.value.record);
-    if (next.ok) writeRecord(loaded.file, next.value);
-    return next;
+    try {
+      const next = change(current.value.record);
+      if (!next.ok) return next;
+      // A larger record could not be read again.
+      if (Buffer.byteLength(recordText(next.value)) > MAX_RECORD_BYTES) {
+        return fail(ERROR_REASON.INVALID_ARGUMENT, `the run record would be longer than ${MAX_RECORD_BYTES} bytes`);
+      }
+      writeRecord(loaded.file, next.value);
+      return next;
+    } catch (error) {
+      return unusable(loaded.file, messageOf(error));
+    }
   });
 }
 
 // ─── Derived values ──────────────────────────────────────────────────────────
 
 /** resolvePhase reads the workstream of the environment, so it is set for the one call. */
-function phaseDirectory(ctx: ProjectContext, ws: string | null, phase: string): string | null {
+function resolveOfRun(ctx: ProjectContext, ws: string | null, phase: string): ReturnType<typeof resolvePhase> {
   const before = process.env['GSD_WORKSTREAM'];
   if (ws === null) delete process.env['GSD_WORKSTREAM'];
   else process.env['GSD_WORKSTREAM'] = ws;
   try {
-    const resolution = resolvePhase(ctx, phase);
-    const directory = resolution.status === 'directory' ? (resolution.phase as { directory?: string } | null)?.directory : undefined;
-    return directory === undefined ? null : path.resolve(ctx.projectRoot, directory);
+    return resolvePhase(ctx, phase);
   } finally {
     if (before === undefined) delete process.env['GSD_WORKSTREAM'];
     else process.env['GSD_WORKSTREAM'] = before;
   }
+}
+
+/** The folder of the phase, or null. */
+function phaseDirectory(ctx: ProjectContext, ws: string | null, phase: string): string | null {
+  const resolution = resolveOfRun(ctx, ws, phase);
+  const directory = resolution.status === 'directory' ? (resolution.phase as { directory?: string } | null)?.directory : undefined;
+  return directory === undefined ? null : path.resolve(ctx.projectRoot, directory);
 }
 
 function phaseOf(record: RunRecord): string {
@@ -726,21 +958,37 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
   if (found === null) return good({ dir: '', folder: record.phase_folder });
   const folder = path.basename(found);
   if (isUnsafeFolderName(folder)) {
-    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${folder}" holds a character that a command cannot carry. Rename it.`);
+    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${printableArg(folder)}" holds a character that a command cannot carry. Rename it.`);
   }
   if (record.phase_folder !== null && record.phase_folder !== folder) {
-    return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${record.phase_folder}" and is now in "${folder}". Start a new run.`);
+    return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${printableArg(record.phase_folder)}" and is now in "${printableArg(folder)}". Start a new run.`);
   }
   return good({ dir: toPosix(found), folder });
 }
 
+/** A flag value that a printed command cannot carry: it could end a quote, start a command or add a line. */
+const UNCARRIABLE_RE = /["`\t\r\n]|\$\(/;
+
 /** The words of the resume command. A value that they cannot carry is left out: the run keeps it. */
-function resumeArguments(record: RunRecord): string {
+function resumeArguments(record: RunRecord, cwd: string): string {
   const grammar = grammarOf(record.workflow) as Grammar;
+  const reviewers = record.values['reviewers'];
+  const roster = typeof reviewers === 'string' ? laneRoster(cwd).lanes : [];
+  const laneFlags = typeof reviewers === 'string'
+    ? reviewers.split(',').flatMap((slug) => roster.find((l) => l.slug === slug)?.flags.slice(0, 1) ?? [])
+    : [];
+  const left = new Set<string>();
   const flags = Object.entries(grammar.flags).flatMap(([name, flag]) => {
     const value = record.values[flag.key];
-    if (flag.onResume !== 'keep') return [];
-    if (typeof value === 'string') return [name, value.includes(' ') ? `"${value}"` : value];
+    if (flag.onResume === 'drop') return [];
+    if (typeof value === 'string') {
+      if (!UNCARRIABLE_RE.test(value)) {
+        const word = value.includes(' ') ? `"${value}"` : value;
+        return value.startsWith('-') ? [`${name}=${word}`] : [name, word];
+      }
+      left.add(flag.key);
+      return [];
+    }
     return value === true ? [name] : [];
   });
   const subcommand = Object.entries(grammar.subcommands ?? {}).flatMap(([word, sub]) => {
@@ -749,15 +997,15 @@ function resumeArguments(record: RunRecord): string {
   });
   const positionals = grammar.positionals.map((p) => record.values[p.key]).filter((v): v is string => typeof v === 'string');
   const ws = record.workstream === null ? [] : ['--ws', record.workstream];
-  const words = [...subcommand, ...positionals, ...flags, ...ws, '--run', record.run].join(' ');
-  const again = parseArguments(record.workflow, words);
-  // A command is one line, and it must give back exactly the values of the record.
+  const words = [...subcommand, ...positionals, ...flags, ...laneFlags, ...ws, '--run', record.run].join(' ');
+  const again = parseArguments(record.workflow, words, cwd);
+  // A command is one line, and it must give back exactly each value of the record that it carries.
   const carried = !/[\t\r\n]/.test(words)
     && again.ok
     && again.value.ws === record.workstream
     && again.value.run === record.run
     && Object.entries(record.values).every(([key, value]) => again.value.values[key] === value
-      || (again.value.values[key] === undefined && (value === false || value === null)));
+      || (again.value.values[key] === undefined && (value === false || value === null || left.has(key))));
   return carried ? words : [...ws, '--run', record.run].join(' ');
 }
 
@@ -766,17 +1014,37 @@ function projectCodeOf(ctx: ProjectContext, ws: string | null): string | null {
   return phaseDirectoryOptions(ctx, undefined, '', ws).projectCode;
 }
 
-/** The phase of the run, zero-padded. A custom id stays whole. */
+/**
+ * The phase of the run, zero-padded as `init` pads it: from the number of its folder, so `3a` of the folder `03A-x`
+ * is `03A` (#7878). Without a folder, from the typed value. A custom id stays whole.
+ */
 function paddedPhase(ctx: ProjectContext, record: RunRecord): string {
   const phase = phaseOf(record);
   if (phase === '') return '';
   const body = stripConfiguredProjectCodePrefix(phase, projectCodeOf(ctx, record.workstream));
-  return isCustomPhaseId(body) ? body : normalizePhaseName(body);
+  if (isCustomPhaseId(body)) return body;
+  const resolution = resolveOfRun(ctx, record.workstream, phase);
+  return normalizePhaseName((resolution.status === 'directory' ? phaseNumberOf(resolution) : undefined) ?? body);
+}
+
+/** The phase number that a resolution gives. */
+const phaseNumberOf = (resolution: { phase?: unknown }): string | undefined =>
+  (resolution.phase as { phase_number?: string } | null | undefined)?.phase_number;
+
+/**
+ * The phase part of a file name of the phase: the `padded_phase` of `init`, from the same number (#7878). Empty where
+ * `init` gives none. `phase_padded` names the phase in ROADMAP.md, and the two differ for a custom id.
+ */
+function phaseFilePrefix(ctx: ProjectContext, record: RunRecord): string {
+  const phase = phaseOf(record);
+  if (phase === '') return '';
+  const number = phaseNumberOf(resolveOfRun(ctx, record.workstream, phase));
+  return number ? normalizePhaseName(number) : '';
 }
 
 function resumeLine(ctx: ProjectContext, record: RunRecord): string {
   const [name, ...rest] = (grammarOf(record.workflow) as Grammar).command.split(' ') as [string, ...string[]];
-  return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record)].join(' ');
+  return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record, ctx.projectRoot)].join(' ');
 }
 
 /** The workstream whose planning paths the run uses: that of its batch, which can be in another scope (#7888). */
@@ -805,6 +1073,7 @@ const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) 
   // ADR-6178 D3: the resolved mode set of a quick run, in the form of `--quick-modes`.
   quick_modes: (_ctx, record) => (record.workflow !== 'quick' ? null
     : ['discuss', 'research', 'validate'].filter((mode) => record.values[mode] === true).join(',') || 'none'),
+  phase_file_prefix: phaseFilePrefix,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
 });
@@ -866,7 +1135,11 @@ function runValue(ctx: ProjectContext, id: string, key?: string): Result<unknown
 function substituteRunRefs(ctx: ProjectContext, loaded: LoadedRun, args: readonly string[]): Result<string[]> {
   let failure: Result<never> | null = null;
   const replaced = args.map((arg) => arg.replace(/@run:([a-z_]+)/g, (match, key: string) => {
-    const value = valueOf(ctx, loaded, key);
+    let value = valueOf(ctx, loaded, key);
+    // An empty prefix would make `-REVIEW.md` of a file name, an argument that reads as a flag (#7878).
+    if (key === 'phase_file_prefix' && value.ok && value.value === '') {
+      value = fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${loaded.record.run} has no value "${key}"`);
+    }
     if (value.ok) return String(value.value);
     failure ??= value;
     return match;
@@ -908,7 +1181,7 @@ function resumeConflict(record: RunRecord, workflow: string, parsed: Parsed, ws:
     const positional = grammar.positionals.find((p) => p.key === key);
     const stored = record.values[key];
     const same = positional?.type === 'phase' ? samePhaseReference(String(value), String(stored), code) : value === stored;
-    const kept = !Object.values(grammar.flags).some((f) => f.key === key && f.onResume === 'drop');
+    const kept = !Object.values(grammar.flags).some((f) => f.key === key && f.onResume !== 'keep');
     if (kept && !same) return `"${key}" differs`;
   }
   return null;
@@ -924,9 +1197,13 @@ function continueRun(ctx: ProjectContext, loaded: LoadedRun, input: StartInput, 
   const touched = updateRecord(loaded, (current) => {
     const values = { ...current.values };
     for (const flag of Object.values(grammar.flags)) {
-      if (flag.onResume === 'drop') values[flag.key] = parsed.values[flag.key] ?? unset(flag);
+      if (flag.onResume !== 'keep') values[flag.key] = parsed.values[flag.key] ?? unset(flag);
     }
-    return good({ ...current, values, changed: new Date(clock.now()).toISOString() });
+    // The record is checked, so each field of its state is one of the grammar.
+    const state = current.state === undefined ? undefined : Object.fromEntries(
+      Object.entries(current.state).filter(([field]) => grammar.state?.[field]?.onContinue === 'keep'),
+    );
+    return good({ ...current, values, ...(state === undefined ? {} : { state }), changed: new Date(clock.now()).toISOString() });
   });
   if (!touched.ok) return touched;
   const next = { ...loaded, record: touched.value };
@@ -1005,7 +1282,11 @@ function createRun(ctx: ProjectContext, input: StartInput, parsed: Parsed, clock
   const folder = target.value;
 
   const values: Values = {};
-  for (const flag of Object.values(grammar.flags)) values[flag.key] = parsed.values[flag.key] ?? unset(flag);
+  for (const flag of Object.values(grammar.flags)) {
+    if (flag.required && parsed.values[flag.key] === undefined) return missingFlag(input.workflow, grammar, flag);
+    values[flag.key] = parsed.values[flag.key] ?? unset(flag);
+  }
+  if (grammar.laneFlags) values['reviewers'] = parsed.values['reviewers'] ?? null;
   for (const sub of Object.values(grammar.subcommands ?? {})) values[sub.key] = parsed.values[sub.key] ?? null;
   for (const positional of grammar.positionals) {
     const value = parsed.values[positional.key];
@@ -1065,7 +1346,7 @@ function openRuns(ctx: ProjectContext, folder: RunsFolder, record: RunRecord): L
 function startRun(ctx: ProjectContext, input: StartInput): Result<Started> {
   requireProjectContext(ctx, 'startRun');
   const clock = input.clock ?? Date;
-  const parsed = parseArguments(input.workflow, input.text);
+  const parsed = parseArguments(input.workflow, input.text, ctx.projectRoot);
   if (!parsed.ok) return parsed;
   const { ws, run } = parsed.value;
   if (ws !== null && input.ws && ws !== input.ws) {
@@ -1121,6 +1402,30 @@ function setRunValue(
   return written.ok ? good({ run: id, key, value: trimmed }) : written;
 }
 
+/**
+ * The only writer of the typed state. `change` gets the newest state under the lock of the record, and its result
+ * is checked as each read checks it. A refusal of `change`, or a bad result, leaves the file as it is.
+ */
+function updateRunState(
+  ctx: ProjectContext,
+  id: string,
+  change: (state: RunState) => Result<RunState>,
+  { clock = Date }: { clock?: Clock } = {},
+): Result<RunState> {
+  const loaded = readRun(ctx, id);
+  if (!loaded.ok) return loaded;
+  const written = updateRecord(loaded.value, (current) => {
+    const changed = change(current.state ?? {});
+    if (!changed.ok) return changed;
+    // Checked in the form that the file gives back.
+    const state = JSON.parse(JSON.stringify(changed.value)) as RunState;
+    const fault = stateFault(grammarOf(current.workflow) as Grammar, state);
+    if (fault !== null) return fail(ERROR_REASON.INVALID_ARGUMENT, `the run ${id} is not changed: ${fault}`);
+    return good({ ...current, state, changed: new Date(clock.now()).toISOString() });
+  });
+  return written.ok ? good(written.value.state as RunState) : written;
+}
+
 function listRuns(ctx: ProjectContext): Result<Record<string, unknown>[]> {
   requireProjectContext(ctx, 'listRuns');
   return good(usableRuns(lookupFolders(ctx)).map(({ record }) => ({
@@ -1137,13 +1442,17 @@ function listRuns(ctx: ProjectContext): Result<Record<string, unknown>[]> {
 function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: true; left?: string }> {
   const loaded = readRun(ctx, id);
   if (!loaded.ok) return loaded;
-  const left = removeMergeFile(loaded.value.file);
-  try {
-    platformRemoveSync(loaded.value.file, {});
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(loaded.value.file, messageOf(error));
-  }
-  return good({ run: id, ended: true, ...(left === null ? {} : { left }) });
+  const { dir, file } = loaded.value;
+  // Under the lock: a writer that has read the record would else write it again after the removal.
+  return locked<{ run: string; ended: true; left?: string }>(dir, () => {
+    const left = removeMergeFile(file);
+    try {
+      platformRemoveSync(file, {});
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(file, messageOf(error));
+    }
+    return good({ run: id, ended: true, ...(left === null ? {} : { left }) });
+  });
 }
 
 function resumeCommand(ctx: ProjectContext, id: string): Result<string> {
@@ -1159,8 +1468,10 @@ export = {
   readRun,
   runValue,
   setRunValue,
+  updateRunState,
   listRuns,
   endRun,
   resumeCommand,
   substituteRunRefs,
+  isDirectory,
 };
