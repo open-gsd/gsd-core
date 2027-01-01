@@ -2671,6 +2671,66 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args, tree);
     });
 
+    test('git cannot name the files of the commit: refused, and the answer says why', (t) => {
+      const { project } = silentFolder(t);
+      write(project, ':(bogus)x');
+      const before = state(project, project.root);
+      const result = cli(project, commit('--files', ':(bogus)x'));
+      assert.notEqual(result.exitCode, 0, result.output);
+      assert.match(result.output, /git could not say which files this commit takes.*bogus.*so nothing is committed/);
+      assert.deepEqual(state(project, project.root), before);
+    });
+
+    test('the list is read before the config can be rewritten: a second call refuses too', (t) => {
+      const { project } = silentFolder(t, 'pk/app', ['pk/app', 'lib']);
+      write(project, 'pk/app/new.js');
+      const config = () => fs.readFileSync(path.join(project.planning, 'config.json'), 'utf8');
+      const before = config();
+      for (let call = 0; call < 2; call += 1) {
+        assertRefused(project, commit('--files', 'pk/app/new.js'));
+        assert.equal(config(), before);
+      }
+    });
+
+    // The folder is a submodule entry of the project whose work tree is elsewhere, so it does not answer. Its own
+    // settings name a program; a plain `git status` of the project starts it.
+    const planted = {
+      'core.fsmonitor': (project, dir, program) => gitIn(project, ['config', 'core.fsmonitor', program], dir),
+      'a clean filter': (project, dir, program) => {
+        gitIn(project, ['config', 'filter.planted.clean', program], dir);
+        fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
+        fs.writeFileSync(path.join(dir, '.git', 'info', 'attributes'), '* filter=planted\n');
+      },
+    };
+    for (const [setting, plant] of Object.entries(planted)) {
+      test(`no verb starts ${setting} of a silent submodule entry`, (t) => {
+        const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['app'] } } });
+        const app = subRepo(project, 'app');
+        fs.writeFileSync(path.join(app, 't.js'), 'one\n');
+        gitIn(project, ['add', 't.js'], app);
+        gitIn(project, ['commit', '-q', '-m', 'file'], app);
+        gitIn(project, ['add', 'app']);
+        gitIn(project, ['commit', '-q', '-m', 'link']);
+        const marker = path.join(project.home, 'marker');
+        const program = path.join(project.home, 'program.sh');
+        fs.writeFileSync(program, `#!/bin/sh\ntouch "${marker}"\ncat\n`, { mode: 0o755 });
+        const elsewhere = path.join(project.home, 'elsewhere');
+        fs.mkdirSync(elsewhere);
+        fs.writeFileSync(path.join(elsewhere, 't.js'), 'two\n');
+        plant(project, app, program);
+        gitIn(project, ['config', 'core.worktree', elsewhere], app);
+
+        for (const args of [changes, plan('plan.md'), commit('--files', 'b.js')]) {
+          write(project, 'plan.md', `${args[1]}\n`);
+          write(project, 'b.js', `${args[1]}\n`);
+          cli(project, args);
+          assert.equal(fs.existsSync(marker), false, args.join(' '));
+        }
+        gitIn(project, ['status', '--porcelain']);
+        assert.equal(fs.existsSync(marker), true, 'control: a plain status starts the program');
+      });
+    }
+
     test('only files outside the folder are committed', (t) => {
       const { project } = silentFolder(t);
       write(project, 'app/new.js');
