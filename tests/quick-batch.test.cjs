@@ -1977,17 +1977,22 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     fs.unlinkSync(path.join(api, '.git', 'HEAD'));
     refusedIn(tree, /git did not answer/);
 
-    // Proven: the project folder, a plain folder of it, one with a `.git` folder without HEAD, and a linked
-    // worktree of its repository.
+    // Proven: the project folder, a plain folder of it, and a linked worktree of its repository without .planning.
     const plain = path.join(project.root, 'docs');
     fs.mkdirSync(path.join(plain, 'empty', '.git'), { recursive: true });
+    gitIn(project, ['rm', '-r', '-q', '--cached', '.planning']);
+    gitIn(project, ['commit', '-q', '-m', 'untrack']);
     const other = makeProject(t, { planning: false });
     const linked = path.join(other.root, 'linked');
     gitIn(project, ['worktree', 'add', '-q', '-b', 'linked', linked]);
-    for (const cwd of [project.root, plain, path.join(plain, 'empty'), linked]) {
+    for (const cwd of [project.root, plain, linked]) {
       const done = cli(project, ['quick-batch', 'update', '--batch', id, '--record-head'], { cwd });
       assert.equal(done.exitCode, 0, `${cwd}: ${done.output}`);
     }
+    // A `.git` folder without HEAD is no entry (#8113). The root walk stops there, so the context is given.
+    const inEmpty = { ...resolveProjectContext(project.root), startDir: path.join(plain, 'empty') };
+    const resumed = resumeBatch(inEmpty, id, { currentBaseRevision: gitIn(project, ['rev-parse', 'HEAD']) });
+    assert.equal(resumed.ok, true, resumed.ok ? '' : resumed.reason);
   });
 
   test('a shell whose context lookup failed is not answered from the project folder', (t) => {
