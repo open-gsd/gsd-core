@@ -163,7 +163,7 @@ import { transitionCore, isStatePastPhase } from './state-transition.cjs';
 import { countsToWrite } from './state-document.cjs';
 import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
-import { PathAcceptance, tryWithinRoot } from './security.cjs';
+import { PathAcceptance, tryWithinRoot, isSameOnDisk } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- roadmap.cjs is an export= CommonJS module
@@ -2125,7 +2125,8 @@ function collectSiblingWorktreePhaseNums(
   const ws = process.env['GSD_WORKSTREAM'] ?? null;
   const siblingPlanningDir = (wt: string): string => planningWorkspace.planningDirFrom(wt, ws);
   for (const { path: wt } of ownOrGone()) {
-    if (path.resolve(wt) === path.resolve(cwd)) continue;
+    // On disk names: git's `wt` and the project's `cwd` can spell the own folder apart (#7888).
+    if (isSameOnDisk(wt, cwd)) continue;
     try {
       // A `.planning` behind a link counts too, unlike in the run lookup (#7888): a number too many leaves a gap, and a
       // missed one is given twice.

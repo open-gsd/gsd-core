@@ -38,7 +38,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, isSameEntry, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
@@ -720,7 +720,8 @@ export interface CommitRepository {
 function commitRepository(dir: string, leading: readonly string[] = []): CommitRepository {
   const runner = localObjectsOnly(execGitSeam);
   return {
-    dir: tryWithinRoot(dir, dir, PathAcceptance.AbsoluteInsideRoot) ?? dir,
+    // As the disk names it (#7888): a message shows it beside the folders that git names.
+    dir: tryWithinOnDisk(dir, dir) ?? dir,
     git: (args) => runner([...leading, ...args], { cwd: dir }),
   };
 }
@@ -1551,12 +1552,18 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
   const planning = [path.join(project, '.planning'), path.join(realProject, '.planning')];
   /**
    * The path of `file` below the first spelling that holds it, by its words, or null. The letter case must match: on a
-   * disk that ignores case, `API/a.js` for the folder `api` is read in the main folder.
+   * disk that ignores case, `API/a.js` for the folder `api` is read in the main folder. An absolute name (`typed`) can
+   * also spell the folder itself otherwise (#7888): the folder on its way that is that entry of the disk counts, as in
+   * `typedRoot` of git-base-branch.cts. Below it the words count all the same.
    */
-  const below = (file: string, folders: string[]): string | null => {
+  const below = (file: string, folders: string[], typed: boolean): string | null => {
     for (const folder of folders) {
       const inside = tryWithinRootLexical(file, folder);
       if (inside !== null) return path.relative(folder, inside);
+    }
+    if (!typed) return null;
+    for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) {
+      if (folders.some((folder) => isSameEntry(at, folder))) return path.relative(at, file);
     }
     return null;
   };
@@ -1571,10 +1578,11 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
   return {
     of: (file) => {
       const full = path.resolve(project, file);
+      const typed = path.isAbsolute(file);
       if (tree !== null) {
-        if (below(full, spellings(tree.top)) !== null) return { candidate: full, root: tree.top };
-        if (below(full, planning) === null) {
-          const rest = below(full, tree.stands);
+        if (below(full, spellings(tree.top), typed) !== null) return { candidate: full, root: tree.top };
+        if (below(full, planning, typed) === null) {
+          const rest = below(full, tree.stands, typed);
           if (rest !== null) return { candidate: path.join(tree.place, rest), root: tree.top };
         }
       }

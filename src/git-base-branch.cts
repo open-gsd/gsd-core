@@ -38,7 +38,7 @@ import configLoader = require('./config-loader.cjs');
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
 import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
-import { sanitizeLabel, tryWithinOnDisk, isSameOnDisk, tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
+import { sanitizeLabel, tryWithinOnDisk, isSameOnDisk, isSameEntry,tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -827,6 +827,33 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
   return holder(named, placeOf(top.stdout));
 }
 
+/**
+ * Whether the index name `name` is the entry `folder` of the checkout `cwd`, or lies below it: by the words, or because a
+ * folder on the way is that entry of the disk. A removed file is decided by the folders above it.
+ */
+function isAtOrInEntry(cwd: string, name: string, folder: string): boolean {
+  const words = folder.split(path.sep).join('/');
+  if (name === words || name.startsWith(`${words}/`)) return true;
+  const target = path.resolve(cwd, folder);
+  const parts = name.split('/');
+  return parts.some((_part, index) => isSameEntry(path.resolve(cwd, ...parts.slice(0, index + 1)), target));
+}
+
+/** `args` in groups that each fit on one command line (Windows takes 32,767 characters). */
+function argvGroups(args: readonly string[]): string[][] {
+  const groups: string[][] = [];
+  let length = 0;
+  for (const arg of args) {
+    if (groups.length === 0 || length + arg.length > 28_000) {
+      groups.push([]);
+      length = 0;
+    }
+    groups[groups.length - 1].push(arg);
+    length += arg.length + 1;
+  }
+  return groups;
+}
+
 /** Commit every change of the working tree; `.planning` stays out when `commit_docs` is false. Commit hooks run. */
 export function commitAllChanges(
   ctx: ProjectContext,
@@ -846,9 +873,14 @@ export function commitAllChanges(
     // stages the link under the second name. A path outside this checkout has nothing staged here.
     const inside = [...new Set([options.planningPath, options.linkedPath ?? options.planningPath])]
       .filter((entry) => entry !== '' && !entry.startsWith('..') && !path.isAbsolute(entry));
-    for (const entry of inside) {
-      const unstaged = stepGit(cwd, ['reset', '-q', '--', literalPathspec(entry)]);
-      if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(entry)} out`, unstaged.stderr);
+    // The names are read whole, since a pathspec keeps the letter case apart: the index can name the folder
+    // `.Planning` where the disk names it `.planning` (#7888). `diff.relative=false`: see `heldSilentFolder`.
+    const listed = listGit(cwd, ['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '--no-renames', '-z']);
+    if (listed.exitCode !== 0) return failed('unknown', 'could not read the staged changes', listed.stderr);
+    const names = listed.stdout.split('\0').filter((name) => name !== '' && inside.some((entry) => isAtOrInEntry(cwd, name, entry)));
+    for (const group of argvGroups(names.map(literalPathspec))) {
+      const unstaged = stepGit(cwd, ['reset', '-q', '--', ...group]);
+      if (unstaged.exitCode !== 0) return failed('unknown', `could not leave ${printableArg(inside[0])} out`, unstaged.stderr);
     }
   }
   const staged = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;

@@ -316,6 +316,20 @@ export const isSameOnDisk = (a: string, b: string, realpath: (file: string) => s
   tryWithinOnDisk(a, b, realpath) !== null && tryWithinOnDisk(b, a, realpath) !== null;
 
 /**
+ * Whether two paths name one entry of the disk, whatever their spelling. A link is its own entry and is not followed
+ * (on the last part). False where one of the two is not there, or the file system gives no file number.
+ */
+export function isSameEntry(a: string, b: string): boolean {
+  try {
+    const first = fs.lstatSync(a, { bigint: true });
+    const second = fs.lstatSync(b, { bigint: true });
+    return first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Validate a file path and throw on traversal attempt.
  * Convenience wrapper around validatePath for use in CLI commands.
  *
