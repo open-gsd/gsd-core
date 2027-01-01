@@ -20,7 +20,7 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext, requireProjectContext, plainDescent, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { execFileSync } from 'node:child_process';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
@@ -2127,8 +2127,8 @@ function collectSiblingWorktreePhaseNums(
   for (const { path: wt } of ownOrGone()) {
     if (path.resolve(wt) === path.resolve(cwd)) continue;
     try {
-      // #7888: a folder behind a link, or of a repository inside that worktree, can be that of another project.
-      if (!plainDescent(wt, siblingPlanningDir(wt))) continue;
+      // A `.planning` behind a link counts too, unlike in the run lookup (#7888): a number too many leaves a gap, and a
+      // missed one is given twice.
       collectPhaseDirNums(path.join(siblingPlanningDir(wt), 'phases'), used, bracketContext);
     } catch {
       /* worktree has no .planning (or no copy of this scope) — normal, contributes nothing */

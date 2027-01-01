@@ -1557,7 +1557,7 @@ describe('#7888: a line break in the path of the project cuts the top level that
     });
   }
 
-  test('the own .planning may be a link, and a linked one of another worktree gives no phase number', { skip }, (t) => {
+  test('the own .planning may be a link, and the phase numbers behind a linked one of another worktree stay taken', { skip }, (t) => {
     const holder = fs.realpathSync.native(createTempDir('gsd-7888-step-'));
     const home = createTempDir('gsd-7888-home-');
     t.after(() => { cleanup(holder); cleanup(home); });
@@ -1577,7 +1577,8 @@ describe('#7888: a line break in the path of the project cuts the top level that
     fs.symlinkSync(path.join(other, '.planning'), path.join(linked, '.planning'), 'junction');
     const run = startRun(project, 'quick', 'mine');
     assert.equal(cli(project, ['run', 'list']).output.includes(run), true);
-    assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 2);
+    // A number too many leaves a gap, and a missed one is given twice.
+    assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 8);
   });
 
   // Layouts in which the first worktree is the own one, though its path or its `.git` file is not the plain form.
