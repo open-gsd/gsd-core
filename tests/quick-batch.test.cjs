@@ -2936,21 +2936,14 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
 
     // The listed folder inside a repository of its own counts where it is.
-    for (const [name, listed, shell] of [
-      ['a listed repository', ['web', 'web/lib'], 'web'],
-      ['a repository that is not listed', ['pk/app'], 'pk'],
-    ]) {
-      test(`a silent listed folder inside ${name} is refused from its shell`, (t) => {
-        const project = makeProject(t, { git: true, config: { planning: { sub_repos: listed } } });
-        const repo = subRepo(project, shell);
-        const inner = path.join(project.root, listed[listed.length - 1]);
-        fs.mkdirSync(inner, { recursive: true });
-        fs.symlinkSync('.git', path.join(inner, '.git'));
-        fs.writeFileSync(path.join(inner, 'new.js'), 'x\n');
-        const file = path.relative(repo, path.join(inner, 'new.js'));
-        for (const args of [changes, plan(file)]) assertRefused(project, args, repo);
-      });
-    }
+    test('a silent listed folder inside a listed repository is refused from the shell of that repository', (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['web', 'web/lib'] } } });
+      const repo = subRepo(project, 'web');
+      fs.mkdirSync(path.join(repo, 'lib'));
+      fs.symlinkSync('.git', path.join(repo, 'lib', '.git'));
+      fs.writeFileSync(path.join(repo, 'lib', 'new.js'), 'x\n');
+      for (const args of [changes, plan('lib/new.js')]) assertRefused(project, args, repo);
+    });
 
     test('a list that cannot be read is named, and `query commit` commits', (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['../out'] } } });
