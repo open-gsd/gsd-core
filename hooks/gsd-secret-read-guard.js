@@ -1269,25 +1269,58 @@ function expandBraces(glob) {
   return out;
 }
 
-// Anchored regex for one brace-free glob alternative (`*` → `[^/]*`,
-// `?` → `[^/]`, `[…]` classes passed through with `[!` → `[^`).
-function globAltToRegex(alt) {
-  let out = '^';
+// Steps of the Grep glob matcher, summed over the process: one for each
+// character of an alternative it reads and each position of a probe name it
+// visits. The tests hold it linear in the length of a filter (module.exports).
+let grepGlobSteps = 0;
+
+// The token of one or more `*`. Each other token is a test of one character.
+const WILDCARD_RUN = null;
+
+// The tokens of one brace-free glob alternative. A `[…]` class is read by
+// RegExp, with `[!` → `[^`, and throws when RegExp cannot parse it. A `[` with
+// no `]` after it is a literal; the last `]` is found once, so a run of open
+// brackets does not read the rest of the alternative again for each of them.
+function globTokens(alt) {
+  const tokens = [];
+  const lastClose = alt.lastIndexOf(']');
+  grepGlobSteps += alt.length;
   for (let i = 0; i < alt.length; i++) {
     const ch = alt[i];
-    if (ch === '*') out += '[^/]*';
-    else if (ch === '?') out += '[^/]';
-    else if (ch === '[') {
+    grepGlobSteps++;
+    if (ch === '*') {
+      if (tokens.length === 0 || tokens[tokens.length - 1] !== WILDCARD_RUN) tokens.push(WILDCARD_RUN);
+    } else if (ch === '?') tokens.push((c) => c !== '/');
+    else if (ch === '[' && i < lastClose) {
       const j = alt.indexOf(']', i + 1);
-      if (j === -1) out += '\\[';
-      else {
-        const body = alt.slice(i + 1, j);
-        out += '[' + (body.startsWith('!') ? '^' + body.slice(1) : body).replace(/\\/g, '\\\\') + ']';
-        i = j;
-      }
-    } else out += ch.replace(/[.+^${}()|\\]/g, '\\$&');
+      const body = alt.slice(i + 1, j);
+      const re = new RegExp('[' + (body.startsWith('!') ? '^' + body.slice(1) : body).replace(/\\/g, '\\\\') + ']');
+      tokens.push((c) => re.test(c));
+      grepGlobSteps += j - i;
+      i = j;
+    } else tokens.push((c) => c === ch);
   }
-  return new RegExp(out + '$');
+  return tokens;
+}
+
+// Do the tokens match the whole of `name`, a probe name (it holds no `/`)?
+// `reached` is each position the tokens so far can end at, in rising order. No
+// position is visited twice for one token, so nothing is tried again (#7983).
+function globTokensMatch(tokens, name) {
+  let reached = [0];
+  for (const token of tokens) {
+    const next = [];
+    if (token === WILDCARD_RUN) {
+      for (let p = reached[0]; p <= name.length; p++) next.push(p);
+      grepGlobSteps += next.length;
+    } else {
+      for (const p of reached) if (p < name.length && token(name[p])) next.push(p + 1);
+      grepGlobSteps += reached.length;
+    }
+    if (next.length === 0) return false;
+    reached = next;
+  }
+  return reached[reached.length - 1] === name.length;
 }
 
 // Does this single alternative select any secret name? (See header.)
@@ -1310,13 +1343,13 @@ function globAltSelectsSecret(alt) {
     return true;
   }
   if (lit !== '' && ('.env.'.startsWith(lit) || '.secrets'.startsWith(lit))) return true;
-  let re;
+  let tokens;
   try {
-    re = globAltToRegex(alt);
+    tokens = globTokens(alt);
   } catch {
     return true; // an unparsable class — Grep would reject it too; deny is the safe side
   }
-  return GLOB_PROBES.some((probe) => re.test(probe));
+  return GLOB_PROBES.some((probe) => globTokensMatch(tokens, probe));
 }
 
 // classifyGrepGlob, with a glob of so many brace groups that expanding them
@@ -15015,7 +15048,7 @@ module.exports = {
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, judgeBashCommand, fillAfresh, underFirstState,
   stateFlags: STATE_FLAGS, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, scanFurtherReading, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, PRINTED_WORD_COST, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
-  spanReaderSteps: () => spanReaderSteps, stackRanOut,
+  spanReaderSteps: () => spanReaderSteps, stackRanOut, grepGlobVerdict, grepGlobSteps: () => grepGlobSteps,
   GIT_COMMAND_CONFIG_KEYS, GIT_BANG_COMMAND_CONFIG_KEYS, GIT_CREDENTIAL_HELPER_KEYS, GIT_ENV_CONFIG_KEYS, MAX_SCAN_WORK,
   scanWork(command) {
     const ctx = newScanContext();
