@@ -889,11 +889,13 @@ export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
     return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
   };
   const ofShell = !project && isProjectRepository();
-  // One rule for all layouts: where a repository answers for the shell, its top level is a repository of its own, or
-  // bare and without one, and it has the same common git folder.
+  // One rule for all layouts: where a repository answers for the shell, its top level contains the folder of the shell,
+  // is a repository of its own, or bare and without one, and has the same common git folder.
   const isOwnTop = (): boolean => {
     const { gitCommonDir } = ctx;
     if (gitCommonDir === null) return true;
+    // `core.worktree` can name a linked worktree of the same repository, which only this tells apart.
+    if (!isInside(worktreeRoot, startDir)) return false;
     const of = resolveProjectContext(worktreeRoot, { explicit: worktreeRoot }).gitCommonDir;
     if (of === null || !isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return false;
     return probeSubRepo(worktreeRoot) === 'own'
