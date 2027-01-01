@@ -2218,6 +2218,10 @@ describe('#7888: a project folder that --cwd names in another letter case', () =
   for (const hidden of [true, false]) {
     test(`the commit overrides diff.ignoreSubmodules ${hidden ? 'where that setting hides the change' : 'in no other case'}`, (t) => {
       const made = makeProject(t, { git: true });
+      // The in-process commit runs through the real execGit seam, which carries no GIT_IDENTITY env,
+      // so the repository itself names the author, as sibling fixtures do with `git config`.
+      gitIn(made, ['config', 'user.email', 't@example.test']);
+      gitIn(made, ['config', 'user.name', 't']);
       write(made, 'code.js');
       const { execGit } = shellProjection;
       const commits = [];

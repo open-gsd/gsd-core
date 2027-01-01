@@ -2537,7 +2537,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // failure, not `nothing_to_commit`. Ignored files show nothing in `status`, so they keep their
       // present answer.
       const unstaged = ((): boolean => {
-        if (relevant.length === 0) return false;
+        // Only a single named file: a `status` of `.` or of a folder reads the whole tree below it,
+        // including a silent submodule entry whose clean filter must not start (#7888, XX6).
+        if (relevant.length === 0 || !fs.statSync(fullPath).isFile()) return false;
         const records = execGit(['status', '--porcelain', '-z', '--untracked-files=all', '--', literalPathspec(file)], { cwd }).stdout.split('\0');
         for (let i = 0; i < records.length; i += 1) {
           const record = records[i] ?? '';
