@@ -2268,6 +2268,15 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
       if (other === null) return t.skip('the disk keeps the letter case apart');
       assert.deepEqual(listed(resolveProjectContext(tree), path.join(other, 'src', 'x.js')), found('of the worktree\n'));
     });
+
+    test(`an absolute name through a link to the folder ${which} gives the file of the worktree`, (t) => {
+      const { backend, tree } = subRepoTree(false);
+      const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-alias-'));
+      dirs.push(holder);
+      const alias = path.join(holder, 'alias');
+      fs.symlinkSync(which === 'of the sub-repo' ? backend : tree, alias, 'junction');
+      assert.deepEqual(listed(resolveProjectContext(tree), path.join(alias, 'src', 'x.js')), found('of the worktree\n'), t.name);
+    });
   }
 
   test('a repository of the list is named as the disk names it, also when the project folder is not', (t) => {

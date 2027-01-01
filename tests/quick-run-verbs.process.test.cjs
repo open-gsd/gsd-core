@@ -15,7 +15,7 @@ const path = require('node:path');
 const { STATE, makeProject, writeConfig, gitIn, cli, ok, refused, startRun, snapshot } = require('./helpers/quick-run-cli.cjs');
 const { parseWorktreeEntries, listLinkedWorktreePaths } = require('../gsd-core/bin/lib/worktree-safety.cjs');
 const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
-const { runNode, runHook } = require('./helpers/process-seam.cjs');
+const { runNode, runHook, runGit } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -2111,5 +2111,105 @@ describe('#7888: a project folder that --cwd names in another letter case', () =
     write(made, '.Planning/new.md');
     assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
     assert.deepEqual(lastFiles(made), ['.Planning/new.md']);
+  });
+
+  /** The files of the last commit. Plumbing, so that no setting hides a submodule. */
+  const committed = (made) => gitIn(made, ['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD']).split('\n');
+  /** Commits a file below `folder` that only the index holds: its name has a byte that is no UTF-8. */
+  const addNameThatNoTextCarries = (made, folder) => {
+    const object = gitIn(made, ['hash-object', '-w', 'README.md']);
+    const input = Buffer.concat([Buffer.from(`100644 ${object}\t${folder}/a`), Buffer.from([0xff, 0])]);
+    const added = runGit(['update-index', '-z', '--index-info'], { cwd: made.root, input });
+    assert.equal(added.exitCode, 0, added.stderr);
+    gitIn(made, ['commit', '-q', '-m', 'a name']);
+  };
+
+  test('commit_docs false: a removed planning file whose name no text carries stays out', (t) => {
+    const made = makeProject(t, { git: true, config: { commit_docs: false } });
+    addNameThatNoTextCarries(made, '.planning');
+    write(made, 'code.js');
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(committed(made), ['code.js']);
+  });
+
+  test('commit_docs false: the same name below .Planning, which is the planning folder of the disk, stays out', (t) => {
+    const made = upperPlanning(t);
+    if (otherCase(t, made.planning.replace('.planning', '.Planning')) === null) return;
+    fs.renameSync(path.join(made.root, '.Planning'), path.join(made.root, 'moved'));
+    fs.renameSync(path.join(made.root, 'moved'), made.planning);
+    addNameThatNoTextCarries(made, '.Planning');
+    write(made, 'code.js');
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(committed(made), ['code.js']);
+  });
+
+  /** A project whose `.planning` is a submodule with one commit that the project has not recorded. */
+  const submodulePlanning = (t, commitDocs) => {
+    const made = makeProject(t, { git: true, planning: false });
+    const holder = createTempDir('gsd-7888-records-');
+    t.after(() => cleanup(holder));
+    const records = path.join(holder, 'records');
+    gitIn(made, ['init', '-q', '-b', 'main', records]);
+    fs.writeFileSync(path.join(records, 'config.json'), JSON.stringify({ commit_docs: commitDocs }));
+    gitIn(made, ['add', '-A'], records);
+    gitIn(made, ['commit', '-q', '-m', 'records'], records);
+    gitIn(made, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', records, '.planning']);
+    gitIn(made, ['commit', '-q', '-m', 'add records']);
+    gitIn(made, ['commit', '-q', '--allow-empty', '-m', 'newer'], made.planning);
+    gitIn(made, ['config', 'diff.ignoreSubmodules', 'all']);
+    return made;
+  };
+
+  test('commit_docs false: a .planning submodule stays out, also when git is set to hide it', (t) => {
+    const made = submodulePlanning(t, false);
+    write(made, 'code.js');
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(committed(made), ['code.js']);
+  });
+
+  test('a new commit of a submodule is committed, also when git is set to hide it', (t) => {
+    const made = submodulePlanning(t, true);
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(committed(made), ['.planning']);
+  });
+
+  const LITERAL = { env: { GIT_LITERAL_PATHSPECS: '1' } };
+
+  test('GIT_LITERAL_PATHSPECS: commit_docs false still keeps the planning files out', (t) => {
+    const made = makeProject(t, { git: true, config: { commit_docs: false } });
+    write(made, '.planning/new.md');
+    write(made, 'code.js');
+    assert.equal(ok(made, ['query', 'git.commit-changes', 'fix: a thing'], LITERAL).committed, true);
+    assert.deepEqual(committed(made), ['code.js']);
+  });
+
+  test('GIT_LITERAL_PATHSPECS: git.commit-plan commits the plan', (t) => {
+    const made = makeProject(t, { git: true });
+    const plan = '.planning/quick/261021-abc-PLAN.md';
+    write(made, plan);
+    const done = ok(made, ['query', 'git.commit-plan', 'docs: plan', '--plan', plan], LITERAL);
+    assert.deepEqual([done.committed, done.plan_in_commit], [true, true]);
+    assert.deepEqual(committed(made), [plan]);
+  });
+
+  test('GIT_LITERAL_PATHSPECS: query commit records a declared removal', (t) => {
+    const made = makeProject(t, { git: true });
+    write(made, '.planning/gone.md');
+    gitIn(made, ['add', '-A']);
+    gitIn(made, ['commit', '-q', '-m', 'gone']);
+    fs.unlinkSync(path.join(made.planning, 'gone.md'));
+    assert.equal(ok(made, ['query', 'commit', 'docs: removed', '--files-removed', '.planning/gone.md'], LITERAL).committed, true);
+    assert.deepEqual(committed(made), ['.planning/gone.md']);
+  });
+
+  test('commit_docs false: a worktree inside the project that has no .planning keeps its removal out', (t) => {
+    const made = makeProject(t, { git: true, config: { commit_docs: false } });
+    const tree = path.join(made.root, 'trees', 'wt');
+    gitIn(made, ['worktree', 'add', '-q', tree, '-b', 'side']);
+    cleanup(path.join(tree, '.planning'));
+    const inTree = { ...made, root: tree, planning: path.join(tree, '.planning') };
+    write(inTree, 'code.js');
+    assert.equal(ok(inTree, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(committed(inTree), ['code.js']);
   });
 });
