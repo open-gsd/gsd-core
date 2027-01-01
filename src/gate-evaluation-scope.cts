@@ -1565,7 +1565,8 @@ export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => 
     const above: string[] = [];
     for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) above.unshift(at);
     // The highest one, so that a link further down that leads back to the folder is not taken for it.
-    const found = above.find((at) => fs.existsSync(at) && folders.some((folder) => isSameOnDisk(at, folder)));
+    // A name that is not there keeps its words in `isSameOnDisk`, and the words matched no folder above.
+    const found = above.find((at) => folders.some((folder) => isSameOnDisk(at, folder)));
     return found === undefined ? null : path.relative(found, file);
   };
   // The worktree of the shell (`top`), what it stands for, and the folder of `top` that takes that place.
