@@ -38,7 +38,7 @@ import configLoader = require('./config-loader.cjs');
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
 import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
-import { sanitizeLabel, tryWithinOnDisk, isSameOnDisk, isSameEntry,tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
+import { sanitizeLabel, tryWithinOnDisk, isSameOnDisk, isSameEntry, tryWithinRootLexical, resolveThroughAncestor } from './security.cjs';
 import { maskIfSecret } from './secrets.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
