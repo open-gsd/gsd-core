@@ -209,6 +209,16 @@ describe('#7878: review.scope, the phase commits', () => {
     assert.ok(!messagesOf(scope).includes('src/a.js'), messagesOf(scope));
   });
 
+  test('a SUMMARY name through a link below .planning takes no changed file out of the scope (row 9)', (t) => {
+    for (const listed of [['.planning/lnk/a.js', 'src/b.js'], ['.planning/lnk/a.js', '.planning/lnk/b.js']]) {
+      const { root } = h.project(t, { summary: listed });
+      fs.symlinkSync(path.join(root, 'src'), path.join(root, '.planning', 'lnk'), 'junction');
+      const scope = scopeOf(root, '2');
+      assert.equal(scope.action, 'review', messagesOf(scope));
+      assert.deepEqual(scope.files, ['src/a.js', 'src/b.js'], messagesOf(scope));
+    }
+  });
+
   test('the scope is the union of the task commits; a commit between them is named and stays out (row 9)', (t) => {
     const { root, phase } = h.project(t, { sources: [], summary: null });
     const add = (rel, message) => {
@@ -570,6 +580,26 @@ describe('#7878: one name and one rule for each file', () => {
     for (const cwd of [root, backend]) {
       const run = h.ok(cwd, ['run', 'start', 'code-review', '--stdin'], { input: '2 --files backend/src/a.js\n', home }).json.run;
       assert.equal(h.ok(cwd, ['query', 'review.scope', '--run', run], { home }).json.depth, 'deep', cwd);
+    }
+  });
+
+  test('a depth rule names a file of another sub-repo also when the workspace is reached through a link', (t) => {
+    const config = { planning: { sub_repos: ['backend', 'frontend'] }, workflow: { code_review_depth: 'quick', code_review_depth_overrides: [{ paths: ['frontend'], depth: 'deep' }] } };
+    const { root } = h.project(t, { sources: [], summary: null, config });
+    for (const name of ['backend', 'frontend']) {
+      h.write(root, `${name}/src/a.js`, 'x\n');
+      h.git(path.join(root, name), 'init', '-q');
+      h.commit(path.join(root, name), 'feat(02-01): work');
+    }
+    const elsewhere = createTempDir('gsd-7878-elsewhere-');
+    t.after(() => cleanup(elsewhere));
+    const link = path.join(elsewhere, 'link');
+    fs.symlinkSync(root, link, 'junction');
+    for (const workspace of [root, link]) {
+      const at = ['--cwd', path.join(workspace, 'backend')];
+      const { run } = h.ok(elsewhere, [...at, 'run', 'start', 'code-review', '--stdin'], { input: '2 --files frontend/src/a.js\n' }).json;
+      const scope = h.ok(elsewhere, [...at, 'query', 'review.scope', '--run', run]).json;
+      assert.equal(scope.depth, 'deep', `${workspace}: ${messagesOf(scope)}`);
     }
   });
 
