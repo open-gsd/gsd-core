@@ -2732,6 +2732,43 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       });
     }
 
+    // The index names the submodule entry in another letter case than the disk does.
+    test('no clean filter starts where the index and the disk differ in letter case', (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['idx'] } } });
+      const idx = subRepo(project, 'idx');
+      if (!fs.existsSync(path.join(project.root, 'IDX'))) return t.skip('the disk tells letter cases apart');
+      fs.writeFileSync(path.join(idx, 't.js'), 'one\n');
+      gitIn(project, ['add', 't.js'], idx);
+      gitIn(project, ['commit', '-q', '-m', 'file'], idx);
+      gitIn(project, ['update-index', '--add', '--cacheinfo', `160000,${gitIn(project, ['rev-parse', 'HEAD'], idx)},IDX`]);
+      gitIn(project, ['commit', '-q', '-m', 'link']);
+      const marker = path.join(project.home, 'marker');
+      const program = path.join(project.home, 'program.sh');
+      fs.writeFileSync(program, `#!/bin/sh\ntouch "${marker}"\ncat\n`, { mode: 0o755 });
+      const elsewhere = path.join(project.home, 'elsewhere');
+      fs.mkdirSync(elsewhere);
+      fs.writeFileSync(path.join(elsewhere, 't.js'), 'two\n');
+      gitIn(project, ['config', 'filter.planted.clean', program], idx);
+      fs.mkdirSync(path.join(idx, '.git', 'info'), { recursive: true });
+      fs.writeFileSync(path.join(idx, '.git', 'info', 'attributes'), '* filter=planted\n');
+      gitIn(project, ['config', 'core.worktree', elsewhere], idx);
+      write(project, 'outside.js');
+      for (const args of [changes, commit('--files', '.')]) {
+        write(project, 'outside.js', `${args.join(' ')}\n`);
+        cli(project, args);
+        assert.equal(fs.existsSync(marker), false, args.join(' '));
+      }
+    });
+
+    test('the warning of a list that cannot be read cuts a long name', (t) => {
+      const project = makeProject(t, { git: true, config: { planning: { sub_repos: [`../${'x'.repeat(5000)}`] } } });
+      write(project, '.planning/note.md');
+      const result = cli(project, commit('--files', '.planning/note.md'));
+      assert.equal(result.exitCode, 0, result.output);
+      const warning = result.stderr.split('\n').find((line) => line.includes('planning.sub_repos cannot be read'));
+      assert.ok(warning && warning.length < 300, result.stderr);
+    });
+
     // An entry that takes files out of the others, and a file that `status` does not name.
     test('an exclude entry beside a file of the folder', (t) => {
       const { project } = silentFolder(t);
