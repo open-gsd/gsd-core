@@ -108,6 +108,18 @@ function calledWith(faultyGit, prefix) {
   return faultyGit.calls.some((c) => prefix.every((token, i) => c.args[i] === token));
 }
 
+/** `fn` with `GIT_LITERAL_PATHSPECS` set, as a user can have it: git then reads no pathspec magic. */
+function withLiteralPathspecs(fn) {
+  const before = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = before;
+  }
+}
+
 // ─── Fixture construction ────────────────────────────────────────────────────
 
 function initRepo(dir) {
@@ -1201,7 +1213,16 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     });
   }
 
-  test('an ignored SUMMARY that is a link keeps the folder', { skip: process.platform === 'win32' }, () => {
+  test('GIT_LITERAL_PATHSPECS: an ignored .env that the main checkout does not hold still keeps the folder', () => {
+    const f = ignoring('literal');
+    write(f.wtDir, '.env', 'only here\n');
+
+    const { rec, row } = withLiteralPathspecs(() => reapIn(f));
+
+    assertKept(f, rec, row, 'residue_has_user_data');
+  });
+
+  test('an ignored SUMMARY that is a link keeps the folder',{ skip: process.platform === 'win32' }, () => {
     const f = ignoring('summarylink');
     fs.mkdirSync(path.join(f.wtDir, '.planning'), { recursive: true });
     fs.symlinkSync(path.join(tmpBase, 'elsewhere.md'), path.join(f.wtDir, SUMMARY));
@@ -1842,6 +1863,51 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
 
       assert.ok(rows(repo).some((r) => r[0] === NAME && r[2] === 'residue_tracked'), JSON.stringify(rows(repo)));
       assert.ok(fs.existsSync(wt));
+    });
+
+    test('[security] GIT_LITERAL_PATHSPECS: a file git tracks under the name still keeps the directory as tracked', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      cleanup(wt);
+      fs.mkdirSync(wt, { recursive: true });
+      fs.writeFileSync(path.join(wt, 'tracked.txt'), 'committed content\n');
+      git(['add', '-f', path.join('.claude', 'worktrees', NAME, 'tracked.txt')], repo);
+      git(['commit', '-m', 'track a file under the harness name'], repo);
+
+      assert.deepStrictEqual(withLiteralPathspecs(() => rows(repo)), [[NAME, 'skipped', 'residue_tracked']]);
+    });
+
+    /** A repository without a `.gitignore`, which alone would count as work; `ignored` goes to `info/exclude`. */
+    function plainRepo(ignored) {
+      const repo = path.join(tmpBase, 'plain');
+      initRepo(repo);
+      fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), ignored);
+      return repo;
+    }
+
+    test('[security] GIT_LITERAL_PATHSPECS: a submodule path that holds a file is still work', () => {
+      const repo = plainRepo('node_modules/\n');
+      const sha = git(['rev-parse', 'HEAD'], repo).trim();
+      git(['update-index', '--add', '--cacheinfo', `160000,${sha},vendor`], repo);
+      git(['commit', '-m', 'a submodule entry'], repo);
+      const wt = residueDir(repo);
+      fs.writeFileSync(path.join(wt, 'vendor', 'only-here.txt'), 'only here\n');
+
+      const literal = withLiteralPathspecs(() => rows(repo));
+
+      assert.ok(fs.existsSync(path.join(wt, 'vendor', 'only-here.txt')), JSON.stringify(literal));
+      assert.strictEqual(literal[0][1], 'skipped');
+    });
+
+    test('[security] GIT_LITERAL_PATHSPECS: an ignored .env still keeps the directory', () => {
+      const repo = plainRepo('node_modules/\n.env\n');
+      const wt = residueDir(repo);
+      fs.writeFileSync(path.join(wt, '.env'), 'SECRET=1\n');
+
+      const literal = withLiteralPathspecs(() => rows(repo));
+
+      assert.ok(fs.existsSync(path.join(wt, '.env')), JSON.stringify(literal));
+      assert.strictEqual(literal[0][1], 'skipped');
     });
 
     test('[security] a repository at any depth keeps the directory, a nested .git entry or a bare layout, even inside node_modules', () => {
