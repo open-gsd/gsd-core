@@ -205,7 +205,7 @@ describe('#3057 reapOrphanWorktrees: default-branch discovery verdicts', () => {
     assert.deepStrictEqual(result, []);
     assert.deepStrictEqual(probed, [], 'admin directory must not be read once --git-dir failed');
     // the residue pass locates its root first (#4941), then the admin pass asks for --git-dir
-    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel', 'rev-parse --git-dir --git-common-dir', 'rev-parse --git-dir']);
+    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel', 'rev-parse --git-dir --git-common-dir', 'rev-parse --git-dir --is-inside-work-tree']);
     assert.ok(fs.existsSync(f.wtDir), 'the worktree must survive a fail-closed bail-out');
   });
 
@@ -225,7 +225,7 @@ describe('#3057 reapOrphanWorktrees: default-branch discovery verdicts', () => {
     // Distinguishes this bail-out from the --git-dir one above: --git-dir DID
     // run and succeed, and nothing after the admin listing was attempted.
     // the residue pass locates its root first (#4941), then the admin pass asks for --git-dir
-    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel', 'rev-parse --git-dir --git-common-dir', 'rev-parse --git-dir']);
+    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel', 'rev-parse --git-dir --git-common-dir', 'rev-parse --git-dir --is-inside-work-tree']);
   });
 
   test('returns no rows for a repo that has no linked worktrees at all', () => {
