@@ -2539,38 +2539,6 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
-  test('config-get planning.sub_repos reads the older key of each config file, as the gates do', (t) => {
-    const { readSubRepoNames } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
-    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-    const project = makeProject(t, { workstreams: ['ws'] });
-    const workstreamConfig = path.join(project.planning, 'workstreams', 'ws', 'config.json');
-    const names = () => {
-      const before = process.env.GSD_WORKSTREAM;
-      process.env.GSD_WORKSTREAM = 'ws';
-      try {
-        return readSubRepoNames(resolveProjectContext(project.root));
-      } finally {
-        if (before === undefined) delete process.env.GSD_WORKSTREAM;
-        else process.env.GSD_WORKSTREAM = before;
-      }
-    };
-    for (const [root, workstream, expected] of [
-      [{}, { sub_repos: ['api'] }, ['api']],
-      [{ planning: { sub_repos: ['web'] } }, { sub_repos: ['api'] }, ['api']],
-      [{ sub_repos: ['web'] }, {}, ['web']],
-      [{}, { sub_repos: ['api'], planning: { sub_repos: ['web'] } }, ['web']],
-    ]) {
-      writeConfig(project, root);
-      fs.writeFileSync(workstreamConfig, JSON.stringify(workstream));
-      const got = cli(project, ['config-get', 'planning.sub_repos', '--default', '[]'], { env: { GSD_WORKSTREAM: 'ws' } });
-      assert.deepEqual(got.json, expected, `${JSON.stringify({ root, workstream })}: ${got.output}`);
-      assert.deepEqual(names(), expected, JSON.stringify({ root, workstream }));
-    }
-    // Without a workstream the root file is the file of the scope.
-    writeConfig(project, { sub_repos: ['web'] });
-    assert.deepEqual(cli(project, ['config-get', 'planning.sub_repos', '--default', '[]']).json, ['web']);
-  });
-
   for (const list of [['../out', 'api'], ['api', '../out']]) {
     test(`a planning.sub_repos list that cannot be read is refused with the reason, ${JSON.stringify(list)}`, (t) => {
       const project = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });

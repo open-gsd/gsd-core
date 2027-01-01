@@ -2276,13 +2276,6 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
 
-  // #7888: the gates read the older key `sub_repos` of the same file where it has no `planning.sub_repos`
-  // (`readSubRepoNames`), so config-get does too. The other aliases keep their one spelling here (#5470).
-  if (kp === 'planning.sub_repos' && readDeep(config, kp) === undefined) {
-    const older = readDeep(config, 'sub_repos');
-    if (older !== undefined) { emitConfigValue(kp, older, raw); return; }
-  }
-
   // Traverse dot-notation path (e.g., "workflow.auto_advance")
   const keys = kp.split('.');
   let current: unknown = config;
