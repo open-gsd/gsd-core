@@ -87,10 +87,22 @@ not resumed: start it again.
 ### Capability hooks in quick tasks
 
 Installed capabilities can run inside a quick task. A hook whose manifest lists `"quick"` in
-`executionContexts` runs at the point it declares, whatever flags you passed. At `plan:pre`, steps and gates run
-before the planner, and planner contributions go into its prompt. At `execute:post`, steps and gates
-run after every successful executor run, and after the merge-back when the task runs in a worktree. Hooks without the field
-behave as before. When such a hook is scheduled, GSD writes `{quick_id}-TASK.json` in the task
+`executionContexts` runs at the point it declares. Two points run whatever flags you passed. At `plan:pre`, steps
+and gates run before the planner, and planner contributions go into its prompt. At `execute:post`, steps and gates
+run after every successful executor run, and after the merge-back when the task runs in a worktree.
+
+The other points need a flag, and `--full` sets both flags:
+
+- With `--discuss`, `discuss:pre` hooks run before the first question. `discuss:post` hooks run after the
+  discussion, also when you select "All clear".
+- With `--validate`, `verify:pre` hooks run before the verifier. `verify:post` hooks run after it, but only when
+  the verification passed. If such a hook changes a file that the verification covered, the task is not recorded as
+  `Verified`.
+
+Contributions at `discuss:pre` and `verify:pre` go to the agent that runs `/gsd-quick`, never to the verifier.
+Hooks without the field behave as before.
+
+When a hook that lists `"quick"` is scheduled, GSD writes `{quick_id}-TASK.json` in the task
 directory so the hook can read the task description. A blocking gate that fails stops the task
 before the next step and reports why. It does not offer `resume`, so fix the cause and start the
 task again. `resume` itself runs no annotated hook. For a task with a `{quick_id}-TASK.json`, `status` and the

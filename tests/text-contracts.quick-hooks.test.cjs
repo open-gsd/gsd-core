@@ -1,13 +1,14 @@
 'use strict';
 
 /**
- * #6533 (ADR-6178): the quick-hook text contracts. The shipped tree passes each; each mutation below, made to a copy
+ * #6533, #6534 (ADR-6178): the quick-hook text contracts. The shipped tree passes each; each mutation below, made to a copy
  * of the quick workflows, is exactly the findings named.
  *
  * `quick-legacy-hook-dispatch` is the text half of the compatibility test (tests/quick-hooks-compat.test.cjs): the
  * legacy render calls of /gsd-quick and /gsd-quick-batch, where they sit and which kinds they dispatch.
  * `quick-annotated-hook-dispatch` holds the annotated call sites (their guards, places, arguments and stop report)
- * and `quick-executor-commit-subject` the executor prompt's commit-subject rule.
+ * and `quick-executor-commit-subject` the executor prompt's commit-subject rule. `quick-mode-gated-hooks` holds the
+ * `discuss:*` and `verify:*` call sites and the flag gates in front of them.
  */
 
 const { test, describe } = require('node:test');
@@ -122,8 +123,8 @@ describe('quick-legacy-hook-dispatch (#6533)', () => {
 });
 
 /** Each contract's shipped-tree pass, its mutations (each exactly one finding) and their expected messages. */
-function contractSuite(contract, summary, mutations) {
-  describe(`${contract} (#6533)`, () => {
+function contractSuite(contract, summary, mutations, issue = '#6533') {
+  describe(`${contract} (${issue})`, () => {
     test(`theShippedTreePasses: ${summary}`, () => {
       assert.deepEqual(textContracts.run({ root: ROOT, only: [contract], minContracts: 1 }), []);
     });
@@ -288,3 +289,124 @@ contractSuite('quick-executor-commit-subject', 'the executor prompt requires the
     [QUICK]: replaceOnce(COMMIT_RULE, COMMIT_RULE.replace('`<type>(quick-${quick_id}): <description>`', '`<type>({phase}-{plan}): <description>`')),
   }, /\(the rule is not in the executor constraints\)/],
 ]);
+
+const DISCUSSION = 'gsd-core/workflows/quick/steps/discussion-phase.md';
+const GUARD = { [DISCUSSION]: 'Skip this step entirely if NOT `$DISCUSS_MODE`.\n', [VERIFICATION]: 'Skip this step entirely if NOT `$VALIDATE_MODE`.\n' };
+const VERIFY_POST_LINE = /^QUICK_VERIFY_POST_JSON=""; [^\n]*$/m;
+/** Moves the text from `from` up to `to` in front of the first `before`. */
+const moved = (from, to, before) => (text) => {
+  const start = text.indexOf(from);
+  const end = text.indexOf(to, start);
+  assert.ok(start !== -1 && end !== -1);
+  const rest = text.slice(0, start) + text.slice(end);
+  const at = rest.indexOf(before);
+  assert.ok(at !== -1);
+  return rest.slice(0, at) + text.slice(start, end) + rest.slice(at);
+};
+contractSuite('quick-mode-gated-hooks', 'the discuss:* and verify:* call sites keep their mode gates, places and target', [
+  ...Object.entries(GUARD).flatMap(([file, guard]) => [
+    [`theSkipGuardRemoved ${file}`, { [file]: replaceOnce(guard, '') }, /line 3 must be the skip guard on \$(?:DISCUSS|VALIDATE)_MODE/],
+    [`theSkipGuardOnAnotherMode ${file}`, { [file]: replaceOnce(guard, guard.replace(/\$\w+/, '$FULL_MODE')) }, /line 3 must be the skip guard/],
+  ]),
+  ['fullImpliesNoDiscuss', {
+    [QUICK]: replaceOnce('`$FULL_MODE=true`, `$DISCUSS_MODE=true`,', '`$FULL_MODE=true`,'),
+  }, /Step 1 must map --discuss, --validate and --full .* \(missing: - `--full` flag/],
+  ['fullImpliesNoValidate', {
+    [QUICK]: replaceOnce('`$RESEARCH_MODE=true`, `$VALIDATE_MODE=true`', '`$RESEARCH_MODE=true`'),
+  }, /\(missing: - `--full` flag/],
+  ['theValidateFlagUnread', { [QUICK]: replaceOnce('- `--validate` flag → store `$VALIDATE_MODE=true`\n', '') }, /\(missing: - `--validate` flag/],
+  ['theDiscussFlagUnread', { [QUICK]: replaceOnce('- `--discuss` flag → store `$DISCUSS_MODE=true`\n', '') }, /\(missing: - `--discuss` flag/],
+  ['theThreeFlagsAreNotFull', {
+    [QUICK]: replaceOnce('are all true, set `$FULL_MODE=true`', 'are all true, continue'),
+  }, /\(missing: if `\$DISCUSS_MODE` and/],
+  ...['DISCUSS', 'VALIDATE', 'FULL'].map((flag) => [`initQuickWithout${flag}`, {
+    [QUICK]: withLine(/^INIT=\$\(gsd_run query init\.quick [^\n]*$/m, (l) => l.replace(` $${flag}_PARAM`, '')),
+  }, /Step 2 must pass --discuss, --research, --validate and --full to init\.quick/]),
+  ['discussPreAfterTheQuestions', {
+    [DISCUSSION]: moved('**Annotated `discuss:pre`', '\nDisplay banner:', '**4.5b. Present gray areas**'),
+  }, /discuss:pre must run before the first question.* \(discuss:pre is not before 4\.5a\)/],
+  ['discussPreFeedsThePlanner', {
+    [DISCUSSION]: replaceOnce('`into == "orchestrator"`', '`into == "planner"`'),
+  }, /\(its contributions do not reach the orchestrator\)/],
+  ['discussPostBeforeTheContext', {
+    [DISCUSSION]: (text) => moved('**4.5e. ', '\u0000', '**4.5d. Write CONTEXT.md**')(`${text}\u0000`).replace('\u0000', ''),
+  }, /\(discuss:post is not last, in 4\.5e\)/],
+  ['allClearSkipsDiscussPost', {
+    [DISCUSSION]: replaceOnce('skip 4.5c and 4.5d and go to 4.5e.', 'skip to Step 5.'),
+  }, /\("All clear" skips discuss:post\)/],
+  ['discussPostTakesAContribution', {
+    [DISCUSSION]: (text) => `${text}\nInject every \`kind == "contribution"\` entry.\n`,
+  }, /\(discuss:post takes a contribution\)/],
+  ['verifyPreAfterTheVerifier', {
+    [VERIFICATION]: moved('**Annotated `verify:pre`', 'Display banner:', 'Read verification status via'),
+  }, /verify:pre must run before the verifier.* \(verify:pre is not before the verifier\)/],
+  ['verifyPreFeedsTheVerifier', {
+    [VERIFICATION]: replaceOnce('`into == "orchestrator"`', '`into == "verifier"`'),
+  }, /\(its contributions do not reach the orchestrator\)/],
+  ['verifyPreWithoutTheVerifierRule', {
+    [VERIFICATION]: replaceOnce('Never put them into the `gsd-verifier` prompt', 'Use them'),
+  }, /\(nothing keeps them out of the verifier prompt\)/],
+  ['theVerifierPromptCarriesTheFragments', {
+    [VERIFICATION]: replaceOnce('${AGENT_SKILLS_VERIFIER}\n', '${AGENT_SKILLS_VERIFIER}\n\n{each `fragment.inline` of the verify:pre entries}\n'),
+  }, /\(the verifier prompt carries hook content\)/],
+  ['verifyPostBeforeTheVerifier', {
+    [VERIFICATION]: moved('**Annotated `verify:post`', '**Re-run executor to fix gaps', 'Display banner:'),
+  }, /verify:post must run after the verifier.* \(verify:post is not after the verifier and the routing table\)/],
+  ['thePassedRowSkipsVerifyPost', {
+    [VERIFICATION]: replaceOnce('| `passed` | Run **Annotated', '| `passed` | Skip **Annotated'),
+  }, /\(the passed row does not run it\)/],
+  ...[['discussion-phase', 'quick-verification'], ['quick-verification', 'discussion-phase']].flatMap(([id, other]) => [
+    [`${id} loadedUnderAnotherSection`, {
+      [QUICK]: replaceOnce(`or \`"${id}"\` is in its`, `or \`"${other}"\` is in its`),
+    }, /each mode-gated step file must load in its own section/],
+    [`${id} loadsAnotherFile`, {
+      [QUICK]: replaceOnce(`read and execute \`gsd-core/workflows/quick/steps/${id}.md\``, `read and execute \`gsd-core/workflows/quick/steps/${other}.md\``),
+    }, /each mode-gated step file must load in its own section/],
+  ]),
+  ['verifyPostOnAnyVerdict', {
+    [VERIFICATION]: withLine(VERIFY_POST_LINE, (l) => l.replace('[ "$STATUS" != passed ] || ', '')),
+  }, /\(the call does not need the passed verdict\)/],
+  ['verifyPostOnACarriedVerdict', {
+    [VERIFICATION]: (text) => {
+      const at = text.lastIndexOf('STATUS=$(gsd_run', text.search(VERIFY_POST_LINE));
+      assert.ok(at !== -1);
+      return text.slice(0, at) + text.slice(text.indexOf('\n', at) + 1);
+    },
+  }, /\(its block does not read the verdict\)/],
+  ['verifyPostAfterHumanNeeded', {
+    [VERIFICATION]: replaceOnce('| `human_needed` | Display', '| `human_needed` | Run **Annotated `verify:post`** below. Display'),
+  }, /\(routed from: `passed`, `human_needed`\)/],
+  ['passedSkipsVerifyPost', {
+    [VERIFICATION]: replaceOnce('| `passed` | Run **Annotated `verify:post`** below, then store', '| `passed` | Store'),
+  }, /\(routed from: no status\)/],
+  ['acceptAsIsCountsAsPassed', {
+    [VERIFICATION]: replaceOnce(', and after "Accept as-is", dispatch nothing', ', dispatch nothing'),
+  }, /\(the text does not limit it to passed\)/],
+  ['verifiedWithoutASecondRead', {
+    [VERIFICATION]: replaceOnce('run the canonical status query above again', 'continue'),
+  }, /\(the status is not read again after its hooks\)/],
+  ['theSecondReadIsNotRouted', {
+    [VERIFICATION]: replaceOnce('If the new `$STATUS` is not `passed`, take its row in the table', 'Report the new `$STATUS`'),
+  }, /\(the status is not read again after its hooks\)/],
+  ['theSecondReadBeforeTheHooks', {
+    [VERIFICATION]: moved('A hook can change a file', '**Re-run executor to fix gaps', 'In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_VERIFY_POST_JSON`'),
+  }, /\(the status is not read again after its hooks\)/],
+  ['theSecondReadDispatchesAgain', {
+    [VERIFICATION]: replaceOnce(' Dispatch no `verify:post` hook again for this verifier run.', ''),
+  }, /\(the second read can dispatch its hooks again\)/],
+  ['thePassedRowIgnoresTheSecondRead', {
+    [VERIFICATION]: replaceOnce(' if the status is still `passed`', ''),
+  }, /\(the passed row ignores the second read\)/],
+  ['verifyPostTakesAContribution', {
+    [VERIFICATION]: (text) => `${text}\nInject every \`kind == "contribution"\` entry.\n`,
+  }, /\(verify:post takes a contribution\)/],
+  ['theGapsRerunSkipsTheVerifyHooks', {
+    [VERIFICATION]: replaceOnce(' from its start, with its annotated `verify:*` hooks', ''),
+  }, /each new verifier run must pass through verify:pre and verify:post again/],
+  ['theVerifierRerunSkipsThem', {
+    [VERIFICATION]: replaceOnce('also runs this step again from its start', 'spawns the verifier again'),
+  }, /each new verifier run must pass through verify:pre and verify:post again/],
+  ...['at `discuss:*`, `plan:pre`, `verify:*` or here', 'After a stop at `discuss:*`, the research, Step 5 and Step 6 do not run', 'After a stop at `verify:*`, Step 7 and Step 8 do not run'].map((part) => [`theGateStopWithout ${part}`, {
+    [QUICK]: replaceOnce(part, 'something'),
+  }, new RegExp(`the gate stop must cover .* \\(missing: ${escapeRegex(part)}\\)`)]),
+], '#6534');

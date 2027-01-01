@@ -111,7 +111,8 @@ describe('#6533 an unannotated manifest dispatches exactly as v1.21.0 on every q
   const calls = quickHookCallLines();
 
   test('the quick hosts render plan:pre and execute:post, and quick-batch renders plan:pre, from the shipped fences', () => {
-    const points = (host) => [...new Set(calls.filter((c) => c.host === host && /loop render-hooks/.test(c.text))
+    // An annotated render (`--context quick`) returns no hook of this manifest, whatever its point: the rows below check that.
+    const points = (host) => [...new Set(calls.filter((c) => c.host === host && /loop render-hooks/.test(c.text) && !/--context quick(?=\s)/.test(c.text))
       .map((c) => /loop render-hooks\s+([a-z:]+)/.exec(c.text)[1]))].sort();
     assert.deepEqual(points('quick'), ['execute:post', 'plan:pre']);
     assert.deepEqual(points('quick-batch'), ['plan:pre']);

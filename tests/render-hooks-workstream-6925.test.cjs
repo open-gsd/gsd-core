@@ -81,7 +81,8 @@ function blockScript(block, args, dedent) {
 }
 
 /**
- * Run each block in its own bash shell under a stub gsd_run. Returns the argument vectors (`[a][b]` text) each
+ * Run each block in its own bash shell under a stub gsd_run, which answers a verification status read with `passed`: the
+ * quick `verify:post` call needs that verdict. Returns the argument vectors (`[a][b]` text) each
  * call site passed to `loop render-hooks`, keyed by file:line.
  */
 function runBlocks(blocks, { args, preset, dedent = false }) {
@@ -90,7 +91,7 @@ function runBlocks(blocks, { args, preset, dedent = false }) {
   const got = new Map();
   try {
     const driver = [
-      `gsd_run() { case "$1 $2" in "loop render-hooks") { printf '%s\\t' "$GSD_TEST_SITE"; printf '[%s]' "$@"; printf '\\n'; } >> "${outFile}" ;; esac; }`,
+      `gsd_run() { case "$1 $2" in "loop render-hooks") { printf '%s\\t' "$GSD_TEST_SITE"; printf '[%s]' "$@"; printf '\\n'; } >> "${outFile}" ;; "query verification.status") echo passed ;; esac; }`,
     ];
     blocks.forEach((block, i) => {
       const blockFile = posix(path.join(dir, `block-${i}.sh`));
@@ -186,6 +187,8 @@ const CALL_ARGUMENTS = {
   'gsd-core/workflows/quick.md': [
     quick('plan:pre'), legacy('plan:pre', 'quick-legacy'), quick('execute:post'), legacy('execute:post', 'quick-legacy'),
   ],
+  'gsd-core/workflows/quick/steps/discussion-phase.md': [quick('discuss:pre'), quick('discuss:post')],
+  'gsd-core/workflows/quick/steps/quick-verification.md': [quick('verify:pre'), quick('verify:post')],
   'gsd-core/workflows/review.md': [raw('review:pre')],
   'gsd-core/workflows/secure-phase.md': [raw('verify:post')],
   'gsd-core/workflows/ship.md': [raw('ship:pre'), raw('ship:post')],
@@ -197,7 +200,7 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
   const calls = renderHookCalls();
 
   test('the scan finds exactly the known call sites (a new call site updates this count and must forward --ws)', () => {
-    assert.equal(calls.length, 33, `expected 33 render-hooks calls, saw ${calls.length}`);
+    assert.equal(calls.length, 37, `expected 37 render-hooks calls, saw ${calls.length}`);
     assert.ok(calls.some((c) => c.file === 'gsd-core/references/autonomous-ui-design-contract.md'), 'the references directory is scanned');
   });
 

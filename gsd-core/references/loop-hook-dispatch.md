@@ -229,7 +229,8 @@ printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
 - A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call. The JSON is the
   whole `args` string and replaces `${GSD_WS}`: `task_dir` already points into the workstream. An
   agent step gets the object as a `<quick_context>` block at the start of its prompt. Contributions go into their
-  target prompt behind one `<quick_context>` block. `quickContext` is
+  target prompt behind one `<quick_context>` block. For `into: "orchestrator"` the target is the context of
+  `/gsd:quick` itself, never the `gsd-verifier` prompt. `quickContext` is
   `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }`, built by core. It is
   `null` when no annotated hook is active at the point.
 - `task_file` names `<quick_id>-TASK.json` (schema 1: `quick_id`, `slug`, `batch_id`,
@@ -241,6 +242,9 @@ printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
   nothing to evaluate, never a failure, whatever its reason: `no-matching-commits`, `merge-only` or
   `empty-after-exclusions`. An `unresolvable` result (exit 69) is an error of that hook: a step
   gets `error` and the host continues, a gate follows its `onError`.
+- The `discuss:*` points run only with `--discuss`, the `verify:*` points only with `--validate`. `--full`
+  sets both. `discuss:post` also runs after "All clear", when no CONTEXT.md exists. `verify:post` runs only
+  after a `passed` verification, and the host reads the status again after its hooks.
 - A gate stops the task as in the phase loop. `/gsd:quick` then prints its stop report and
   records nothing.
 
@@ -255,4 +259,14 @@ the call sites and the version table (an `engines.gsd` floor at a cell's version
 | `quick` | `plan:pre` | contribution | `planner` | always | `quick.md` | 1.27.0 |
 | `quick` | `execute:post` | step | — | always | `quick.md` | 1.27.0 |
 | `quick` | `execute:post` | gate | — | always | `quick.md` | 1.27.0 |
+| `quick` | `discuss:pre` | step | — | discuss | `quick/steps/discussion-phase.md` | 1.27.0 |
+| `quick` | `discuss:pre` | gate | — | discuss | `quick/steps/discussion-phase.md` | 1.27.0 |
+| `quick` | `discuss:pre` | contribution | `orchestrator` | discuss | `quick/steps/discussion-phase.md` | 1.27.0 |
+| `quick` | `discuss:post` | step | — | discuss | `quick/steps/discussion-phase.md` | 1.27.0 |
+| `quick` | `discuss:post` | gate | — | discuss | `quick/steps/discussion-phase.md` | 1.27.0 |
+| `quick` | `verify:pre` | step | — | validate | `quick/steps/quick-verification.md` | 1.27.0 |
+| `quick` | `verify:pre` | gate | — | validate | `quick/steps/quick-verification.md` | 1.27.0 |
+| `quick` | `verify:pre` | contribution | `orchestrator` | validate | `quick/steps/quick-verification.md` | 1.27.0 |
+| `quick` | `verify:post` | step | — | validate | `quick/steps/quick-verification.md` | 1.27.0 |
+| `quick` | `verify:post` | gate | — | validate | `quick/steps/quick-verification.md` | 1.27.0 |
 <!-- QUICK-HOST-MATRIX:END -->

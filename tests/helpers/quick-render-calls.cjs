@@ -9,8 +9,9 @@
  *
  * A call line is a shell line that assigns a variable and invokes `gsd_run loop render-hooks` or
  * `gsd_run quick-tasks-task-json`. A fence is its own shell, so each call runs with its fence from the first line, in
- * a shell of its own that holds only what the workflow text tells the reader to carry (`fenceShell`). A value that
- * only an earlier fence sets is unset here, and reading it stops the fence.
+ * a shell of its own that holds only what the workflow text tells the reader to carry (`fenceShell`, and `QUICK_DIR` in
+ * a step file whose "From the caller:" line names it). A value that only an earlier fence sets is unset here, and
+ * reading it stops the fence.
  */
 
 const assert = require('node:assert/strict');
@@ -53,7 +54,7 @@ function quickHookCallLines() {
 }
 
 /** What a fence reads from an earlier one if it does not set it itself: never inherited from the test's own shell. */
-const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'QUICK_DIR', 'DESCRIPTION', 'GSD_ARGS', 'GSD_WS', 'RESUME_SLUG'];
+const FENCE_LOCALS = ['QUICK_MODES', 'QUICK_RESUMED', 'QUICK_DIR', 'STATUS', 'DESCRIPTION', 'GSD_ARGS', 'GSD_WS', 'RESUME_SLUG'];
 const quote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 
 /**
@@ -80,15 +81,19 @@ function fenceLines(call, args, { whole = false } = {}) {
   assert.ok(open >= 0 && /^\s*```bash\s*$/.test(lines[open]), `${call.file}:${call.line} stands in a bash fence`);
   const end = whole ? lines.findIndex((l, i) => i >= call.line && /^\s*```\s*$/.test(l)) : call.line;
   assert.notEqual(end, -1, `${call.file}:${call.line} stands in a closed fence`);
-  return lines.slice(open + 1, end).map((l) => l.split('$ARGUMENTS').join(args));
+  const fromCaller = lines.find((l) => l.startsWith('From the caller:')) || '';
+  // quick.md Step 4: QUICK_DIR="${task_dir}".
+  const carried = fromCaller.includes('`QUICK_DIR`') ? ['QUICK_DIR="${task_dir}"'] : [];
+  return [...carried, ...lines.slice(open + 1, end).map((l) => l.split('$ARGUMENTS').join(args))];
 }
 
 /**
  * Run each call with its own fence under a stub gsd_run and return, per call line, the argument vectors it passed.
  *
  * @param {Array<{file: string, line: number, text: string}>} calls
- * @param {{quickId?: string, modes?: string, resumed?: boolean, args?: string, description?: string}} vars
- *   `args` is the typed text; without it, it is built from `modes` and `resumed`
+ * @param {{quickId?: string, modes?: string, resumed?: boolean, args?: string, description?: string, status?: string}} vars
+ *   `args` is the typed text; without it, it is built from `modes` and `resumed`. `status` is what the stub answers
+ *   for `query verification.status`
  * @returns {Map<string, string[][]>} `<file>:<line>` → the argv of each gsd_run call the line made
  */
 function recordInvocations(calls, vars = {}) {
@@ -98,7 +103,7 @@ function recordInvocations(calls, vars = {}) {
   const args = vars.args ?? argumentsFor(vars);
   const script = [
     // A tab separates the arguments: no shipped call passes one. Only the two verbs under test are recorded.
-    `gsd_run() { case "$1 $2" in 'loop render-hooks'|'quick-tasks-task-json '*) ;; *) return 0;; esac; printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
+    `gsd_run() { case "$1 $2" in 'loop render-hooks'|'quick-tasks-task-json '*) ;; 'query verification.status') printf '%s\\n' ${quote(vars.status ?? 'passed')}; return 0;; *) return 0;; esac; printf 'ARGS' >> "${outFile}"; for a in "$@"; do printf '\\t%s' "$a" >> "${outFile}"; done; printf '\\n' >> "${outFile}"; }`,
     ...fenceShell({ quickId: vars.quickId, taskDir: posix(dir), descriptionFile: posix(descriptionFile) }),
     ...calls.map((c) => `printf 'CALL:${c.file}:${c.line}\\n' >> "${outFile}"\n(\n${fenceLines(c, args).join('\n')}\n) || exit 1`),
   ].join('\n');
@@ -170,4 +175,4 @@ function evalAssignments(names, vars = {}) {
   return result;
 }
 
-module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell };
+module.exports = { quickHostFiles, quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell, quote };

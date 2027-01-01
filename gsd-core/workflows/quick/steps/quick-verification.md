@@ -2,7 +2,25 @@
 
 Skip this step entirely if NOT `$VALIDATE_MODE`.
 
-From the caller: `QUICK_DIR`. Write its value into each block that reads it.
+From the caller: `QUICK_DIR`, `quick_id`. Write their values into each block that reads them. Write the parent command's original argument string in place of `$ARGUMENTS` (#4772).
+
+**Annotated `verify:pre` (ADR-6178 D2):** runs before each verifier run. A resumed run skips these hooks.
+<!-- gsd:quick-cell host=quick point=verify:pre kinds=step,gate mode=validate -->
+<!-- gsd:quick-cell host=quick point=verify:pre kinds=contribution into=orchestrator mode=validate -->
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+QUICK_RESUMED=""; case "$GSD_ARGS" in resume[[:space:]]*) QUICK_RESUMED=true;; esac # ADR-6178 D2: a resumed run dispatches no annotated hook
+QUICK_MODES=""; for _m in discuss research validate; do case " $GSD_ARGS " in *[[:space:]]--"$_m"[[:space:]]*|*[[:space:]]--full[[:space:]]*) QUICK_MODES="${QUICK_MODES:+$QUICK_MODES,}$_m";; esac; done; QUICK_MODES="${QUICK_MODES:-none}" # ADR-6178 D3: the resolved mode set
+QUICK_VERIFY_PRE_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_VERIFY_PRE_JSON=$(gsd_run loop render-hooks verify:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated verify:pre hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
+printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_VERIFY_PRE_JSON"
+```
+
+Read `QUICK_VERIFY_PRE_JSON` (empty when skipped). First take each active entry with `kind == "contribution"` and `into == "orchestrator"` into your own context, behind one `<quick_context>` block holding `quickContext` as JSON. Use its `fragment.inline` verbatim plus its resolved `configValues`. Never put them into the `gsd-verifier` prompt. Then, in registry order and before you spawn the verifier, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6 of `quick.md`.
 
 Display banner:
 ```
@@ -59,12 +77,32 @@ The query is **total** over the closed VerificationStatus set (#5118): beyond th
 
 | `$STATUS` | Action |
 |--------|--------|
-| `passed` | Store `$VERIFICATION_STATUS = "Verified"`, continue to step 7 |
+| `passed` | Run **Annotated `verify:post`** below, then store `$VERIFICATION_STATUS = "Verified"` if the status is still `passed`, and continue to step 7 |
 | `human_needed` | Display items needing manual check, store `$VERIFICATION_STATUS = "Needs Review"`, continue |
 | `gaps_found` | Display gap summary, offer: 1) Re-run executor to fix gaps, 2) Accept as-is. Store `$VERIFICATION_STATUS = "Gaps"` |
 | anything else — `missing`, `stale`, `unparseable`, `phase_dir_not_found` | Do **not** improvise a result. Report that verification produced no usable status, naming `$STATUS`, then offer: 1) Re-run the verifier, 2) Accept as-is without verification. Store `$VERIFICATION_STATUS = "Unverified (${STATUS})"` |
 
-**Re-run executor to fix gaps (`gaps_found`, ADR-6178 D2):** run Step 6 again under the same isolation. An isolated re-run spawns a new executor worktree and merges it back as Step 6 does. The re-run succeeds when the executor returned success and, when isolated, its merge-back succeeded. Then the annotated `execute:post` dispatch at the end of Step 6 runs again, then this verification runs again. Whether Step 6.25 runs again is unchanged.
+**Annotated `verify:post` (ADR-6178 D2):** runs only after `passed`. After each other status, and after "Accept as-is", dispatch nothing. The block reads the status itself. A resumed run skips these hooks.
+<!-- gsd:quick-cell host=quick point=verify:post kinds=step,gate mode=validate -->
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+QUICK_RESUMED=""; case "$GSD_ARGS" in resume[[:space:]]*) QUICK_RESUMED=true;; esac # ADR-6178 D2: a resumed run dispatches no annotated hook
+QUICK_MODES=""; for _m in discuss research validate; do case " $GSD_ARGS " in *[[:space:]]--"$_m"[[:space:]]*|*[[:space:]]--full[[:space:]]*) QUICK_MODES="${QUICK_MODES:+$QUICK_MODES,}$_m";; esac; done; QUICK_MODES="${QUICK_MODES:-none}" # ADR-6178 D3: the resolved mode set
+STATUS=$(gsd_run query verification.status "${QUICK_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this task's report — see the error above." >&2; exit 1; }
+QUICK_VERIFY_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || [ "$STATUS" != passed ] || QUICK_VERIFY_POST_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated verify:post hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
+printf 'QUICK_MODES=%s\n%s\n' "$QUICK_MODES" "$QUICK_VERIFY_POST_JSON"
+```
+
+In registry order, dispatch every `kind == "step"` hook and evaluate every `kind == "gate"` hook from `QUICK_VERIFY_POST_JSON` per @~/.claude/gsd-core/references/loop-hook-dispatch.md "Quick tasks". Give a command step or query gate `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"` in place of `--phase`. Give a skill, agent or agent-verdict gate the envelope's `quickContext`. A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6 of `quick.md`.
+
+A hook can change a file that the verification covered. When at least one of these hooks ran, run the canonical status query above again. If the new `$STATUS` is not `passed`, take its row in the table. Dispatch no `verify:post` hook again for this verifier run.
+
+**Re-run executor to fix gaps (`gaps_found`, ADR-6178 D2):** run Step 6 again under the same isolation. An isolated re-run spawns a new executor worktree and merges it back as Step 6 does. The re-run succeeds when the executor returned success and, when isolated, its merge-back succeeded. Then the annotated `execute:post` dispatch at the end of Step 6 runs again. Then this verification runs again from its start, with its annotated `verify:*` hooks. "Re-run the verifier" also runs this step again from its start. Whether Step 6.25 runs again is unchanged.
 
 > **Why the status only, and not `next_action` / `next_command`.** The query projects those two for
 > the phase pipeline — they name `execute-phase`, `plan-phase --gaps` and `verify-work`, and they

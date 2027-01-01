@@ -28,5 +28,11 @@
     "rule": "L2",
     "command": "gsd_run query frontmatter.set \"$VERIFICATION_FILE\" --field status --value passed",
     "reason": "#5105 design census §1b: $VERIFICATION_FILE is always the phase's own *-VERIFICATION.md report path (resolved via verification.resolve-file) — this is the canonicalization write to the report's own status, which is filtered from the covered-file set (v3) and therefore inert by construction."
+  },
+  {
+    "file": "gsd-core/workflows/quick/steps/quick-verification.md",
+    "rule": "L1",
+    "command": "QUICK_VERIFY_POST_JSON=\"\"; [ -n \"$QUICK_RESUMED\" ] || [ \"$STATUS\" != passed ] || QUICK_VERIFY_POST_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick \"${quick_id}\" --quick-modes \"$QUICK_MODES\" --raw) || { echo \"ERROR: annotated verify:post hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3).\" >&2; exit 1; }",
+    "reason": "#6534: a quick task has no verify:post dispatch before its fingerprint, so there is no second dispatch to drop. ADR-6178 D2 has each pass through a point dispatch its annotated hooks again, and --after-fingerprint would drop a step whose artifact an earlier pass wrote."
   }
 ]

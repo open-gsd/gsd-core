@@ -82,14 +82,24 @@ describe('#6533 the version table and the generated quick host contract', () => 
     assert.deepEqual(contractCells.map(cellKey).sort(), QUICK_CELL_VERSIONS.map(cellKey).sort());
   });
 
-  test('increment 1 declares the /gsd-quick plan:pre and execute:post cells', () => {
+  test('the /gsd-quick cells are the ADR-6178 D2 matrix: discuss:* with --discuss, verify:* with --validate, the others always', () => {
     const quick = QUICK_HOST_CONTRACT.find((h) => h.host === 'quick');
     assert.deepEqual(quick.cells.map((c) => `${c.point} ${c.kind}${c.into ? ` into ${c.into}` : ''} ${c.mode} ${c.file}`).sort(), [
+      'discuss:post gate discuss quick/steps/discussion-phase.md',
+      'discuss:post step discuss quick/steps/discussion-phase.md',
+      'discuss:pre contribution into orchestrator discuss quick/steps/discussion-phase.md',
+      'discuss:pre gate discuss quick/steps/discussion-phase.md',
+      'discuss:pre step discuss quick/steps/discussion-phase.md',
       'execute:post gate always quick.md',
       'execute:post step always quick.md',
       'plan:pre contribution into planner always quick.md',
       'plan:pre gate always quick.md',
       'plan:pre step always quick.md',
+      'verify:post gate validate quick/steps/quick-verification.md',
+      'verify:post step validate quick/steps/quick-verification.md',
+      'verify:pre contribution into orchestrator validate quick/steps/quick-verification.md',
+      'verify:pre gate validate quick/steps/quick-verification.md',
+      'verify:pre step validate quick/steps/quick-verification.md',
     ]);
   });
 

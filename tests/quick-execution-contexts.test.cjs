@@ -6,7 +6,7 @@
  * the `quick-tasks-task-json` verb and the validator refuse what the ADR refuses.
  *
  * The capabilities are installed overlays under a temporary GSD_HOME and every check drives the real CLI or the
- * exported seam. The quick cells ship in a release after this
+ * exported seam. The `#6534` tests cover the `discuss:*` and `verify:*` points, which a flag enables. The quick cells ship in a release after this
  * branch's base, so an overlay that declares their floor loads only on a host at it: `withHost` passes loadRegistry's
  * own `hostVersion` option.
  */
@@ -18,8 +18,8 @@ const path = require('node:path');
 
 const { createTempProject, createTempDir, cleanup, runGsdToolsCaptured, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell } = require('./helpers/quick-render-calls.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { quickHookCallLines, recordInvocations, evalAssignments, fenceLines, fenceShell, quote } = require('./helpers/quick-render-calls.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveAtFileOutput, captureStdoutMaybeSync } = require('../gsd-core/bin/lib/io.cjs');
@@ -27,6 +27,7 @@ const loader = require('../gsd-core/bin/lib/capability-loader.cjs');
 const validator = require('../gsd-core/bin/lib/capability-validator.cjs');
 const registryGenerator = require('../scripts/gen-capability-registry.cjs');
 const contractGenerator = require('../scripts/gen-loop-host-contract.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions.cjs');
 const loopResolver = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
@@ -725,6 +726,8 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
       { contributions: [contribution('execute:post', 'verifier', 'X', BOTH)] },
       { contributions: [contribution('execute:post', 'executor', 'X', BOTH)] },
       { contributions: [contribution('plan:pre', 'checker', 'X', BOTH)] },
+      { contributions: [contribution('verify:post', 'orchestrator', 'X', BOTH)] },
+      { contributions: [contribution('discuss:post', 'orchestrator', 'X', BOTH)] },
       { steps: [step('plan:post', 'demo plan-post', BOTH)] },
       { gates: [gate('ship:pre', 'demo-ship-gate', BOTH)] },
     ];
@@ -822,6 +825,13 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
     const two = { ...gateCap('query', BOTH), gates: [gate('plan:pre', 'a', BOTH), gate('execute:post', 'b', ['quick'])] };
     assert.equal(validator.collectQuickCellWarnings(two).length, 2);
     for (const contexts of [undefined, ['phase']]) assert.deepEqual(validator.collectQuickCellWarnings(gateCap('query', contexts)), []);
+    // A mode-gated point stops or passes only the tasks that run it.
+    for (const [point, reached] of [['execute:post', 'execute:post'], ['discuss:pre', 'discuss:pre (with --discuss)'], ['verify:post', 'verify:post (with --validate)']]) {
+      for (const [onError, effect] of [['halt', `stops every quick task that reaches ${reached};`], ['skip', `lets every quick task that reaches ${reached} pass;`]]) {
+        const [warning] = validator.collectQuickCellWarnings({ ...gateCap('query', BOTH), gates: [gate(point, 'x', BOTH, { onError })] });
+        assert.ok(warning.includes(`onError "${onError}" ${effect}`), warning);
+      }
+    }
     // A range the validator refuses does not hide the warning.
     assert.equal(validator.collectQuickCellWarnings({ ...gateCap('query', BOTH), engines: undefined }).length, 1);
   });
@@ -872,6 +882,13 @@ describe('#6533 manifest validation (ADR-6178 D1, D2, D5)', () => {
       ['execute:post', 'UAT.md', false, false],
       ['plan:pre', 'VERIFICATION.md', false, false],
       ['execute:post', 'VERIFICATION.md', false, false],
+      ['discuss:pre', 'CONTEXT.md', false, false],
+      ['discuss:post', 'CONTEXT.md', true, true],
+      ['discuss:post', 'RESEARCH.md', false, false],
+      ['verify:pre', 'CONTEXT.md', false, true],
+      ['verify:pre', 'SUMMARY.md', true, true],
+      ['verify:pre', 'VERIFICATION.md', false, false],
+      ['verify:post', 'VERIFICATION.md', true, false],
     ];
     for (const [point, artifact, quick, phase] of rows) {
       assert.equal(errors(consumer(point, ['quick'], artifact)).length === 0, quick, `quick ${point} ${artifact}`);
@@ -1048,7 +1065,7 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
   const annotatedArgv = (args) => [...recordInvocations(annotatedCalls, { quickId: QUICK_ID, args }).values()].flat();
 
   test('each annotated call gets the mode set its own fence reads from the typed arguments', () => {
-    assert.equal(annotatedCalls.length, 3, 'the task file, plan:pre and execute:post');
+    assert.equal(annotatedCalls.length, 7, 'the task file and the six points');
     for (const [args, modes] of [
       ['demo task', 'none'],
       ['--validate demo --discuss task', 'discuss,validate'],
@@ -1059,7 +1076,7 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
       ['demo --validated --fuller x--discuss task', 'none'],
     ]) {
       const argv = annotatedArgv(args);
-      assert.deepEqual(argv.map((a) => a[a.indexOf('--quick-modes') + 1]), [modes, modes, modes], JSON.stringify(args));
+      assert.deepEqual(argv.map((a) => a[a.indexOf('--quick-modes') + 1]), annotatedCalls.map(() => modes), JSON.stringify(args));
       // The real CLI takes what the fence passed: an empty mode set is a usage error.
       for (const a of argv.filter((v) => v[0] === 'loop')) assert.notEqual(json(cli(a), args).quickContext, undefined, args);
     }
@@ -1070,7 +1087,7 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
       assert.deepEqual(annotatedArgv(args), [], JSON.stringify(args));
     }
     for (const args of ['resumed work on the parser', 'fix resume demo-task', 'resume']) {
-      assert.equal(annotatedArgv(args).length, 3, JSON.stringify(args));
+      assert.equal(annotatedArgv(args).length, annotatedCalls.length, JSON.stringify(args));
     }
   });
 
@@ -1112,6 +1129,144 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
         assert.equal(r.exitCode, 0, `${call.file}:${call.line} ${args}: ${r.stderr}`);
         assert.equal(r.stderr, '', `${call.file}:${call.line} ${args}`);
       }
+    }
+  });
+});
+
+describe('#6534 the discuss:* and verify:* hooks of /gsd-quick (ADR-6178 D2)', { skip: skipUnless('bash') }, () => {
+  const POINTS = { 'discuss:pre': 'discuss', 'discuss:post': 'discuss', 'verify:pre': 'validate', 'verify:post': 'validate' };
+  const PRE = ['discuss:pre', 'verify:pre'];
+  const slug = (point) => point.replace(':', '-');
+  /** A capability with every kind of hook that /gsd-quick supports at the four points, all in `contexts`. */
+  const modeGated = (id, contexts) => manifest(id, {
+    engines: { gsd: FLOOR },
+    steps: Object.keys(POINTS).map((point) => step(point, `${id} ${slug(point)}`, contexts)),
+    contributions: PRE.map((point) => contribution(point, 'orchestrator', `${id} ${point} FRAGMENT`, contexts)),
+    gates: Object.keys(POINTS).map((point) => gate(point, `${id}-${slug(point)}`, contexts)),
+  });
+  const CAPS = [modeGated('gated-quick', ['quick']), modeGated('gated-both', BOTH), modeGated('gated-phase', ['phase']), modeGated('gated-plain', undefined)];
+  const calls = quickHookCallLines().filter((c) => c.host === 'quick');
+  const pointOf = (argv) => argv[2];
+  let home;
+  before(() => { home = installHome('gsd-6534-home-', CAPS); });
+  after(() => cleanup(home));
+
+  /**
+   * The recorded gsd_run calls at the four points, for the flags `modes` and the verdict `status`. The harness runs the
+   * calls of every step file: which file a mode loads is tested in tests/section-manifest-init-facts.test.cjs.
+   */
+  const callsAt = (vars) => [...recordInvocations(calls, { quickId: QUICK_ID, ...vars }).entries()]
+    .flatMap(([where, argvs]) => argvs.filter((argv) => argv[0] === 'loop' && pointOf(argv) in POINTS).map((argv) => ({ where, argv })));
+  const gatedHooks = (argv) => json(cli(argv, { home }), argv.join(' ')).activeHooks.filter((h) => h.capId.startsWith('gated-'));
+
+  test('every shape the four points support is valid, and the capability loads', () => {
+    for (const cap of CAPS) {
+      assert.deepEqual([...validator.validateCapability(cap, cap.id), ...validator.validateAgainstContract(cap, cap.id)], [], cap.id);
+    }
+    assert.deepEqual([...new Set(inProcess('verify:pre', {}, home).activeHooks.map((h) => h.capId).filter((id) => id.startsWith('gated-')))].sort(),
+      ['gated-both', 'gated-phase', 'gated-plain'], 'control: the phase loop sees all but the ["quick"] one');
+  });
+
+  for (const modes of ['discuss', 'validate', 'discuss,research,validate']) {
+    test(`with the modes ${modes}, each point's call is made once and returns its annotated hooks and no other`, () => {
+      const made = callsAt({ modes });
+      assert.deepEqual(made.map(({ argv }) => pointOf(argv)), Object.keys(POINTS));
+      for (const { argv } of made) {
+        const point = pointOf(argv);
+        assert.deepEqual(gatedHooks(argv).map((h) => `${h.capId}:${h.kind}`).sort(),
+          ['gated-both', 'gated-quick'].flatMap((id) => [...(PRE.includes(point) ? [`${id}:contribution`] : []), `${id}:gate`, `${id}:step`]), point);
+        assert.deepEqual(json(cli(argv, { home }), point).quickContext.modes, modes.split(','), point);
+      }
+    });
+  }
+
+  test('each call stands in the step file that its mode loads', () => {
+    for (const { where, argv } of callsAt({ modes: 'discuss,research,validate' })) {
+      const file = POINTS[pointOf(argv)] === 'discuss' ? 'discussion-phase.md' : 'quick-verification.md';
+      assert.equal(path.posix.basename(where.replace(/:\d+$/, '')), file, where);
+    }
+  });
+
+  test('a contribution at verify:pre and discuss:pre is for the orchestrator and holds its fragment', () => {
+    for (const { argv } of callsAt({ modes: 'discuss,research,validate' }).filter((c) => PRE.includes(pointOf(c.argv)))) {
+      const contributions = gatedHooks(argv).filter((h) => h.kind === 'contribution');
+      assert.deepEqual(contributions.map((h) => `${h.into}: ${h.fragment.inline}`).sort(),
+        ['gated-both', 'gated-quick'].map((id) => `orchestrator: ${id} ${pointOf(argv)} FRAGMENT`));
+    }
+  });
+
+  test('verify:post is rendered after `passed` and after no other verdict', () => {
+    const pointsAfter = (status) => callsAt({ modes: 'validate', status }).map(({ argv }) => pointOf(argv));
+    assert.ok(pointsAfter('passed').includes('verify:post'));
+    for (const status of ['gaps_found', 'human_needed', 'missing', 'stale', 'unparseable', 'phase_dir_not_found', '', 'not passed']) {
+      const points = pointsAfter(status);
+      assert.ok(points.includes('verify:pre'), 'control: the calls ran');
+      assert.equal(points.includes('verify:post'), false, JSON.stringify(status));
+    }
+  });
+
+  /** Run the whole verify:post fence on `quickDir` with `gsdRun` as the stub's body, and return its result and the calls it made. */
+  function runVerifyPost(t, gsdRun, quickDir = '.') {
+    const dir = createTempDir('gsd-6534-verify-post-');
+    t.after(() => cleanup(dir));
+    const script = path.join(dir, 'fence.sh');
+    const call = calls.find((c) => c.text.includes('render-hooks verify:post'));
+    assert.ok(call, 'the verify:post call exists');
+    fs.writeFileSync(script, [`gsd_run() { echo "$1 $2" >> calls.txt; ${gsdRun}; }`,
+      ...fenceShell({ quickId: QUICK_ID, taskDir: quickDir, descriptionFile: 'd.txt' }), ...fenceLines(call, 'demo --validate', { whole: true }), ''].join('\n'));
+    const r = runHook(posix(script), [], { interpreter: 'bash', cwd: dir, env: { ...process.env, ...TEST_ENV_BASE } });
+    return { r, made: splitLines(fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim()) };
+  }
+
+  test('the verify:post block takes the verdict of the report in the task directory from the real CLI, and a covered edit ends `passed`', (t) => {
+    const report = path.join(taskDir, `${QUICK_ID}-VERIFICATION.md`);
+    const covered = path.join(project, 'covered.js');
+    t.after(() => { cleanup(report); cleanup(covered); });
+    const realCli = `if [ "$1" = query ]; then (cd ${quote(posix(project))} && ${quote(posix(process.execPath))} ${quote(posix(TOOLS_PATH))} "$@"); fi`;
+    const rendersAfter = () => {
+      const { r, made } = runVerifyPost(t, realCli, posix(taskDir));
+      assertSeamExit(assert, r);
+      return made.includes('loop render-hooks');
+    };
+    assert.equal(rendersAfter(), false, 'missing');
+    for (const verdict of ['gaps_found', 'human_needed', 'passed']) {
+      fs.writeFileSync(report, `---\nstatus: ${verdict}\n---\n# Verification\n`);
+      assert.equal(rendersAfter(), verdict === 'passed', verdict);
+    }
+    fs.writeFileSync(covered, 'a=1\n');
+    const print = json(cli(['query', 'verification.fingerprint', taskDir, 'covered.js'], { home }), 'fingerprint');
+    fs.writeFileSync(report, ['---', 'status: passed', 'covered_files:', ...print.covered_files.map((f) => `  - ${f}`), `covered_digest: "${print.covered_digest}"`, '---', ''].join('\n'));
+    assert.equal(rendersAfter(), true, 'control: the report is fresh');
+    fs.writeFileSync(covered, 'a = 1\n');
+    assert.equal(rendersAfter(), false, 'stale');
+  });
+
+  test('a verdict that cannot be read stops the verify:post block with its error, and nothing is rendered', (t) => {
+    const { r, made } = runVerifyPost(t, 'echo "bad report" >&2; return 1');
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr, /bad report/);
+    assert.deepEqual(made, ['query verification.status']);
+  });
+
+  test('a failed verify:post render stops the block and names the gate stop', (t) => {
+    const { r, made } = runVerifyPost(t, 'case "$1" in query) echo passed;; *) return 1;; esac');
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr, /annotated verify:post hooks cannot be given task .* stop per Gate stop/);
+    assert.deepEqual(made, ['query verification.status', 'loop render-hooks']);
+  });
+
+  test('a resumed run renders none of them', () => {
+    assert.deepEqual(callsAt({ modes: 'discuss,research,validate', resumed: true }), []);
+  });
+
+  test('quick-tasks-task-json schedules them under their own mode only', (t) => {
+    const clear = () => { for (const f of listing(taskDir)) cleanup(path.join(taskDir, f)); };
+    t.after(clear);
+    // Two capabilities list "quick", and each has five hooks per mode.
+    for (const [modes, scheduled] of [['none', 0], ['research', 0], ['discuss', 10], ['validate', 10], ['discuss,research,validate', 20]]) {
+      clear();
+      const result = json(cli(['quick-tasks-task-json', '--quick-id', QUICK_ID, '--quick-modes', modes, '--raw'], { home, stdin: 'demo task' }), modes);
+      assert.deepEqual([result.scheduled, result.written], [scheduled, scheduled > 0], modes);
     }
   });
 });

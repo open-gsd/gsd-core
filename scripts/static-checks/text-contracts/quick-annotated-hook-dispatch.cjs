@@ -44,9 +44,12 @@ function calls(text) {
   return [...text.matchAll(CALL_RE)].map((m) => ({ point: m[1], index: m.index, annotated: ANNOTATED_RE.test(m[0]), line: lineAt(text, m.index) }));
 }
 
-/** The guard every annotated call line carries: `VAR=""; [ -n "$QUICK_RESUMED" ] || VAR=$(…) || { …; exit 1; }`. */
+/**
+ * The guard every annotated call line carries: `VAR=""; [ -n "$QUICK_RESUMED" ] || VAR=$(…) || { …; exit 1; }`. The
+ * `verify:post` line has its verdict test before the assignment (the `quick-mode-gated-hooks` contract requires it).
+ */
 function guardProblem(line) {
-  const m = /^\s*([A-Z_]+)=""; \[ -n "\$QUICK_RESUMED" \] \|\| ([A-Z_]+)=\$\(/.exec(line);
+  const m = /^\s*([A-Z_]+)=""; \[ -n "\$QUICK_RESUMED" \] \|\| (?:\[ "\$STATUS" != passed \] \|\| )?([A-Z_]+)=\$\(/.exec(line);
   if (!m || m[1] !== m[2]) return 'not skipped when $QUICK_RESUMED is set';
   if (!/\) \|\| \{ .*exit 1; \}(?:\s*#.*)?$/.test(line)) return 'a failed call does not stop the task';
   if (/--phase\b/.test(line)) return 'passes --phase';

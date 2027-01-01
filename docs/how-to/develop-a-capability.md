@@ -125,10 +125,26 @@ A hook without `executionContexts` keeps running where it always did: in the pha
 `/gsd-quick`'s legacy call sites. To dispatch it as part of a quick task with the quick arguments,
 add `"executionContexts": ["phase", "quick"]` (or `["quick"]` for quick tasks only). To keep it out
 of every quick call site, add `["phase"]`. An annotated hook must use a cell the quick host
-publishes. The generated quick matrix of
-[`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks) lists them:
-`plan:pre` steps, gates and planner contributions, and `execute:post` steps and gates. Raise the manifest's
-`engines.gsd` floor to the version that table names, since an older GSD would never dispatch it.
+publishes:
+
+| Point | Runs | Kinds |
+|---|---|---|
+| `discuss:pre` | With `--discuss`, before the first question | Steps, gates, contributions into `orchestrator` |
+| `discuss:post` | With `--discuss`, after the discussion | Steps, gates |
+| `plan:pre` | In every fresh task | Steps, gates, contributions into `planner` |
+| `execute:post` | After every successful executor run | Steps, gates |
+| `verify:pre` | With `--validate`, before the verifier | Steps, gates, contributions into `orchestrator` |
+| `verify:post` | With `--validate`, after a `passed` verification | Steps, gates |
+
+`--full` sets both flags. A contribution into `orchestrator` goes into the context of `/gsd-quick` itself. The
+verifier never sees it. After "All clear", `discuss:post` runs with no `CONTEXT.md`, so a hook there must accept
+that the file is missing. A `verify:post` hook must not change a file that the verification covered. The status
+is read again after these hooks, and such a change makes the report `stale`. The task is then not recorded as
+`Verified`, and the user can run the verifier again.
+
+Raise the manifest's `engines.gsd` floor to the version at which the cell was added, since an older GSD would
+never dispatch the hook. The "Since" column of the generated quick matrix in
+[`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md#quick-tasks) gives that version.
 A command step or query gate receives `--quick "<quick_id>" --quick-modes "<set>"` instead of
 `--phase`. A skill, agent or agent-verdict gate receives the `quickContext` object of
 `loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set>`. Either can read
