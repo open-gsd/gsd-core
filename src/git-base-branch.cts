@@ -45,7 +45,14 @@ import { execGit as execGitSeam } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
 import cliSurface = require('./cli-surface.cjs');
 
-const { error, ERROR_REASON, printableArg, formatDiagnosticToken, refuseShellUnsafeText, refuseBranchNameText } = io;
+const { error, ERROR_REASON, printableArg, formatDiagnosticToken, isShellUnsafeText, shellUnsafeMessage, refuseShellUnsafeText, refuseBranchNameText } = io;
+
+/** What a refusal calls the base branch, and its remedy. */
+function baseBranchWording(configured: string | null): { what: string; remedy: string } {
+  return configured !== null
+    ? { what: 'The setting git.base_branch', remedy: 'Change the setting git.base_branch in .planning/config.json.' }
+    : { what: 'The base branch of the repository', remedy: 'Rename the branch, or set git.base_branch to a different branch.' };
+}
 const { loadConfig: loadConfigSeam } = configLoader;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -648,9 +655,10 @@ export function switchToWorkBranch(
   }
 
   // #7888: the configured branch is that of the project; git detects the default branch where the verb acts.
+  const { baseBranch: configured } = readEffectiveGitConfig(ctx);
   const { branch: base, verified } = resolveBaseBranchDiagnosticsWithConfig(
     resolveProjectContext(cwd, { explicit: cwd }),
-    readEffectiveGitConfig(ctx).baseBranch,
+    configured,
     // The query of the remote stops on a prompt or a stalled transfer, as the fetch below does.
     { execGit: (args, opts) => (args[0] === 'remote'
       ? execGitSeam([...STALL_LIMITS, ...args], { ...opts, env: fetchEnv(cwd) })
@@ -662,6 +670,11 @@ export function switchToWorkBranch(
   // #7888: the configured name is read as a branch only, never as an option or another ref.
   if (base.startsWith('-') || stepGit(cwd, ['check-ref-format', `refs/heads/${base}`]).exitCode !== 0) {
     return failed('base_branch_unverified', `the default branch ${printableArg(base)} is not a branch name, so no branch was made`);
+  }
+  // #7976: git permits some characters that GSD refuses in each branch value, as `git.base-branch` does.
+  if (isShellUnsafeText(base)) {
+    const { what, remedy } = baseBranchWording(configured);
+    return failed('base_branch_unverified', shellUnsafeMessage(what, base, remedy));
   }
   const remoteBase = `refs/remotes/origin/${base}`;
   const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', `refs/heads/${base}`], fetchEnv(cwd));
@@ -1035,10 +1048,7 @@ export function cmdGitBaseBranch(
     );
   }
   // #7976: the answer goes into shell text in workflows, and into git argument lists.
-  const what = configuredBase !== null ? 'The setting git.base_branch' : 'The base branch of the repository';
-  const remedy = configuredBase !== null
-    ? 'Change the setting git.base_branch in .planning/config.json.'
-    : 'Rename the branch, or set git.base_branch to a different branch.';
+  const { what, remedy } = baseBranchWording(configuredBase);
   if (branch.startsWith('-')) {
     error(`${what} ${formatDiagnosticToken(branch)} is not permitted. It must not start with "-". ${remedy}`, ERROR_REASON.USAGE);
   }
