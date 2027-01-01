@@ -52,6 +52,7 @@ const UNREAD_KINDS = [
 const MARK_NAMES = [
   'section', 'dispatch', 'write-continue', 'protected', 'guard', 'plan-revision-conflicts',
   'loop-host', 'ui-interaction-capture', 'live-dom-families', 'generated', 'prior-review',
+  'quick-cell',
 ];
 
 const reservedNames = (names) => names.filter((name) => MARK_NAMES.includes(name));
@@ -74,8 +75,8 @@ const STAMP_PROBE = 'windsurf';
 /**
  * #6053: the installer rewrites these reads per runtime by their exact form, so a
  * form it does not recognize leaves every runtime with Claude's answer. A claude
- * tree holds the forms as shipped. A read without a fallback shows the stored
- * value and is left as it is.
+ * tree holds the forms as shipped. A read of `workflow.use_worktrees` without
+ * `--default` and without `||`, or with an empty `--default`, shows the stored value and is left as it is.
  */
 function settingReadFindings(files, base) {
   const { _stampNonClaudeRuntimeDefaults: stamp } = lib('runtime-artifact-conversion.cjs');
@@ -93,7 +94,8 @@ function settingReadFindings(files, base) {
       const read = /^[^)]*\)?/.exec(text.slice(match.index))[0];
       const key = match[1];
       if (stamp(read, STAMP_PROBE) !== read) return [];
-      if (key === 'workflow.use_worktrees' && !read.includes('||') && !read.includes('--default')) return [];
+      const storedOnly = !read.includes('--default') || /--default\s+(""|'')(?=[\s)])/.test(read);
+      if (key === 'workflow.use_worktrees' && !read.includes('||') && storedOnly) return [];
       return [`${posix(path.relative(base, file))}:${line}: unrecognized_setting_read: the installer does not `
         + `recognize this read of ${key}, so every runtime gets Claude's value`];
     })));

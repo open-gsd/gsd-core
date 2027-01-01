@@ -12,6 +12,9 @@ const fs = require('fs');
 const { runGsdTools, createTempProject, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
+// #7975: the hook cases read the context files at os.tmpdir(), so it is private for the whole file.
+require('./helpers/private-tmpdir.cjs').usePrivateTmpdir();
+
 const {
   requireSafePath,
   scanForInjection,

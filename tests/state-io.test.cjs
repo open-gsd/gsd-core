@@ -11,8 +11,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createStateIO } = require('../gsd-core/bin/lib/state-io.cjs');
 const { normalizeContent } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, createCanonicalTempDir, cleanup } = require('./helpers.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+
+/** True when `text` holds `dir` in one of its two spellings: Windows can give the temp folder an 8.3 name. */
+const showsFolder = (text, dir) => [dir, fs.realpathSync.native(dir)].some((spelled) => text.includes(spelled));
 
 test('filesystem stateIO: read/write delegate to fs (today behavior)', () => {
   const dir = createTempDir();
@@ -158,7 +161,7 @@ test('filesystem stateIO with a root: a rejection names the boundary and never d
   let message = '';
   try { io.read(secret); } catch (e) { message = String(e && e.message); }
   assert.match(message, /must be inside \.planning\//);
-  assert.ok(!message.includes(secret) && !message.includes(dir), `message leaked a path: ${message}`);
+  assert.ok(!message.includes(secret) && !showsFolder(message, dir), `message leaked a path: ${message}`);
 });
 
 test('filesystem stateIO with a root that is itself a symlink (a supported .planning layout): in-target paths work, escapes are rejected (#6146)', (t) => {
@@ -189,7 +192,9 @@ test('filesystem stateIO with a root: an absolute path inside the root still rea
 });
 
 test('filesystem stateIO: a failed write of a file other than STATE.md names no absolute path (#7949)', (t) => {
-  const dir = fs.realpathSync(createTempDir('state-io-7949-write-'));
+  // The adapter names the file as the disk spells it (on Windows the long name), so the mock does too.
+  const made = createTempDir('state-io-7949-write-');
+  const dir = fs.realpathSync.native(made);
   t.after(() => cleanup(dir));
   const file = path.join(dir, 'notes.md');
   const realWrite = fs.writeFileSync;
@@ -200,7 +205,7 @@ test('filesystem stateIO: a failed write of a file other than STATE.md names no 
 
   assert.throws(
     () => createStateIO({ io: 'filesystem' }, { root: dir }).write(file, 'x\n'),
-    (err) => err.code === 'EACCES' && err.message.includes('notes.md') && !err.message.includes(dir),
+    (err) => err.code === 'EACCES' && err.message.includes('notes.md') && !showsFolder(err.message, made),
   );
 });
 
@@ -211,8 +216,8 @@ test('filesystem stateIO: a failed write of a file other than STATE.md names no 
 // A STATE.md destination now takes the lock and writes through the seam, the
 // cmdStateMilestoneSwitch shape; every other destination is unchanged.
 test('filesystem stateIO: a STATE.md destination is written through the seam, under the STATE.md lock (#5120)', (t) => {
-  // The adapter writes the confined (real) path, so the fixture is named by its real path too.
-  const dir = fs.realpathSync(createTempDir('state-io-5120-'));
+  // The adapter writes the confined path as the disk spells it (on Windows the long name), so the fixture does too.
+  const dir = createCanonicalTempDir('state-io-5120-');
   t.after(() => cleanup(dir));
   const file = path.join(dir, 'STATE.md');
   const original = '---\r\nstatus: executing\r\n---\r\n# State\r\nline one\r\n\r\n\r\nline two\r\n';
@@ -238,7 +243,7 @@ test('filesystem stateIO: a STATE.md destination is written through the seam, un
 });
 
 test('filesystem stateIO: a STATE.md write that cannot take the lock throws and writes nothing (#5120)', (t) => {
-  const dir = fs.realpathSync(createTempDir('state-io-5120-nolock-'));
+  const dir = createCanonicalTempDir('state-io-5120-nolock-');
   t.after(() => cleanup(dir));
   const file = path.join(dir, 'STATE.md');
   fs.writeFileSync(file, '# before\n');
@@ -257,7 +262,8 @@ test('filesystem stateIO: a STATE.md write that cannot take the lock throws and 
 });
 
 test('filesystem stateIO: a lock error names no absolute path when the linked root is retargeted during the wait (#5120)', (t) => {
-  const dir = fs.realpathSync(createTempDir('state-io-5120-retarget-'));
+  const made = createTempDir('state-io-5120-retarget-');
+  const dir = fs.realpathSync.native(made);
   t.after(() => cleanup(dir));
   const before = path.join(dir, 'private-plans');
   const after = path.join(dir, 'other-plans');
@@ -280,10 +286,32 @@ test('filesystem stateIO: a lock error names no absolute path when the linked ro
 
   assert.throws(
     () => createStateIO({ io: 'filesystem' }, { root }).write(path.join(root, 'STATE.md'), '# new\n'),
-    (err) => err.code === 'EROFS' && err.message.includes('STATE.md.lock') && !err.message.includes(dir),
+    (err) => err.code === 'EROFS' && err.message.includes('STATE.md.lock') && !showsFolder(err.message, made),
   );
   mock.restoreAll();
-  assert.equal(fs.realpathSync(root), after, 'precondition: the root was retargeted');
+  assert.equal(fs.realpathSync.native(root), after, 'precondition: the root was retargeted');
+});
+
+test('filesystem stateIO: a volume where the native real path fails still reads and writes (#7948)', (t) => {
+  const dir = createTempDir('state-io-7948-');
+  t.after(() => cleanup(dir));
+  // As on a volume with no final path name.
+  t.mock.method(fs.realpathSync, 'native', () => {
+    throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' });
+  });
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  const file = path.join(dir, 'NOTES.md');
+  io.write(file, '# x\n');
+  assert.equal(io.read(file), '# x\n');
+
+  // The other form still follows the links, so a folder link that leads out of the root is refused.
+  const outside = createTempDir('state-io-7948-outside-');
+  t.after(() => cleanup(outside));
+  fs.writeFileSync(path.join(outside, 'secret.md'), 'secret\n');
+  fs.symlinkSync(outside, path.join(dir, 'out'), 'junction');
+  assert.throws(() => io.read(path.join(dir, 'out', 'secret.md')), /must be inside /);
+  assert.throws(() => io.write(path.join(dir, 'out', 'secret.md'), 'x'), /must be inside /);
+  assert.equal(fs.readFileSync(path.join(outside, 'secret.md'), 'utf8'), 'secret\n');
 });
 
 test('filesystem stateIO: every other destination is written byte-for-byte with no lock (ADR-1239 today\'s behavior)', (t) => {
@@ -345,7 +373,6 @@ test('filesystem stateIO: a STATE.md path whose directory cannot hold it fails a
 // #5120 with #6146: confinement runs before the STATE.md checks and the lock.
 test('filesystem stateIO: a STATE.md path outside the root, or a link leaving it, gets the fixed text and takes no lock (#5120)', (t) => {
   const { dir, root, outside } = makeConfinementFixture(t);
-  const realDir = fs.realpathSync(dir);
   const io = createStateIO({ io: 'filesystem' }, { root });
   const outsideState = path.join(outside, 'STATE.md');
   fs.writeFileSync(outsideState, '# outside\n');
@@ -372,7 +399,7 @@ test('filesystem stateIO: a STATE.md path outside the root, or a link leaving it
   assert.throws(
     () => io.write(path.join(root, 'STATE.md'), '# new\n'),
     (err) => err.code === 'ENXIO' && err.message.startsWith('ENXIO: cannot write .planning/STATE.md: ')
-      && !err.message.includes(dir) && !err.message.includes(realDir),
+      && !showsFolder(err.message, dir),
   );
 });
 
@@ -385,7 +412,8 @@ test('filesystem stateIO: a STATE.md directory swapped before the lock is held g
     { label: 'replaced by another directory', swap: (ws) => fs.mkdirSync(ws) },
   ];
   for (const { label, swap } of cases) {
-    const dir = fs.realpathSync(createTempDir('state-io-5120-swap-'));
+    const made = createTempDir('state-io-5120-swap-');
+    const dir = fs.realpathSync.native(made);
     t.after(() => cleanup(dir));
     const root = path.join(dir, '.planning');
     const ws = path.join(root, 'workstreams', 'a');
@@ -408,7 +436,7 @@ test('filesystem stateIO: a STATE.md directory swapped before the lock is held g
 
     assert.throws(
       () => createStateIO({ io: 'filesystem' }, { root }).write(file, '# after\n'),
-      (err) => err.code === 'ESTALE' && !err.message.includes(dir),
+      (err) => err.code === 'ESTALE' && !showsFolder(err.message, made),
       label,
     );
     mock.restoreAll();
@@ -523,8 +551,8 @@ test('tools/call gsd_write_state: a symlinked STATE.md returns a tool error and 
 // targetsStatePath in scripts/lint-state-write-path-drift.cjs matches /STATE\.md/;
 // scripts/raw-state-write-guard.cjs matches the basename exactly). Another spelling
 // is written as given with no lock. It is a different file only on a
-// case-sensitive filesystem; on a case-insensitive one it reaches STATE.md itself,
-// unlocked, which src/state-io.cts states beside the match.
+// case-sensitive filesystem; on a case-insensitive one a new file of that name is
+// STATE.md itself, unlocked, which src/state-io.cts states beside the match.
 test('filesystem stateIO: the STATE.md match is case-sensitive (#5120)', (t) => {
   const dir = createTempDir('state-io-case-');
   t.after(() => cleanup(dir));
@@ -537,6 +565,78 @@ test('filesystem stateIO: the STATE.md match is case-sensitive (#5120)', (t) => 
     assert.equal(fs.readFileSync(file, 'utf8'), crlf, `${name} is written exactly as given, not through the seam`);
     assert.deepEqual(fs.readdirSync(sub), [name], `${name} leaves no extra file beside it`);
   }
+});
+
+// U+017F (long s) folds to `s`, so some disks take the second name for STATE.md too.
+for (const spelled of ['state.md', '\u017ftate.md']) test(`filesystem stateIO: ${spelled} of a symlinked STATE.md is refused like the exact name (#7948)`, (t) => {
+  const dir = createTempDir('state-io-7948-case-link-');
+  t.after(() => cleanup(dir));
+  const target = path.join(dir, 'shared.md');
+  fs.writeFileSync(target, 'shared\n');
+  if (!trySymlink(target, path.join(dir, 'STATE.md'))) {
+    assert.equal(process.platform, 'win32', 'only Windows without the symlink privilege may skip this row');
+    t.skip('fs.symlinkSync needs a privilege on this Windows host');
+    return;
+  }
+  if (!fs.lstatSync(path.join(dir, spelled), { throwIfNoEntry: false })) {
+    t.skip(`this disk does not take ${spelled} for STATE.md, so it is another file`);
+    return;
+  }
+
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  assert.throws(() => io.write(path.join(dir, spelled), '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
+});
+
+test('filesystem stateIO: state.md through many folder links is refused like the exact name (#7948)', (t) => {
+  // As the disk spells it: where the native real path of the long path cannot be made, the other form keeps the names
+  // of the link targets, so they must be the names of the root.
+  const dir = createCanonicalTempDir('state-io-7948-many-links-');
+  t.after(() => cleanup(dir));
+  const target = path.join(dir, 'shared.md');
+  fs.writeFileSync(target, 'shared\n');
+  if (!trySymlink(target, path.join(dir, 'STATE.md'))) {
+    assert.equal(process.platform, 'win32', 'only Windows without the symlink privilege may skip this row');
+    t.skip('fs.symlinkSync needs a privilege on this Windows host');
+    return;
+  }
+  if (!fs.lstatSync(path.join(dir, 'state.md'), { throwIfNoEntry: false })) {
+    t.skip('this disk does not take state.md for STATE.md, so it is another file');
+    return;
+  }
+  // More links than one system call follows on any platform.
+  fs.symlinkSync(dir, path.join(dir, 'a'), 'junction');
+  const long = path.join(dir, ...new Array(100).fill('a'), 'state.md');
+
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  assert.throws(() => io.write(long, '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'shared\n', 'the link target keeps its bytes');
+});
+
+/** A STATE.md with the second name `other.md`, and a state IO on its folder. */
+function makeTwoNames(t) {
+  const dir = createTempDir('state-io-7948-two-names-');
+  t.after(() => cleanup(dir));
+  const state = path.join(dir, 'STATE.md');
+  fs.writeFileSync(state, 'shared\n');
+  fs.linkSync(state, path.join(dir, 'other.md'));
+  return { dir, state, io: createStateIO({ io: 'filesystem' }, { root: dir }) };
+}
+
+test('filesystem stateIO: another name of STATE.md, a hard link, is refused like the exact name (#7948)', (t) => {
+  const { dir, state, io } = makeTwoNames(t);
+  assert.throws(() => io.write(path.join(dir, 'other.md'), '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(state, 'utf8'), 'shared\n', 'both names keep their bytes');
+});
+
+test('filesystem stateIO: STATE.md::$DATA is refused like the exact name (#7948)', (t) => {
+  if (process.platform !== 'win32') {
+    t.skip('only Windows has stream names');
+    return;
+  }
+  const { state, io } = makeTwoNames(t);
+  assert.throws(() => io.write(`${state}::$DATA`, '# new\n'), REFUSAL);
+  assert.equal(fs.readFileSync(state, 'utf8'), 'shared\n');
 });
 
 // #5120: a hard-linked STATE.md is refused like a symlink. The seam's atomic rename
@@ -576,7 +676,7 @@ test('filesystem stateIO: a missing root below a linked folder is named by no ab
   for (const call of [() => io.read(file), () => io.write(file, 'x\n')]) {
     assert.throws(call, (err) => {
       assert.equal(err.code, 'ENOENT');
-      assert.ok(!err.message.includes(dir) && !err.message.includes(fs.realpathSync(dir)), err.message);
+      assert.ok(!showsFolder(err.message, dir), err.message);
       return true;
     });
   }

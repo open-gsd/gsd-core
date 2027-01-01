@@ -657,3 +657,22 @@ describe('quick-batch workflow: the batch records the HEAD it leaves behind (#62
     assert.match(readStep('resume-mode.md'), /quick-batch resume --batch "\$RESUME_BATCH_ID" --current-base-revision "\$CURRENT_BASE"/);
   });
 });
+
+describe('quick-batch workflow: a failed isolation record stops the wave (#7876)', () => {
+  test('the block ends with the status of the record call, and nothing after it runs', { skip: require('./helpers/bash-probe.cjs').skipUnless('bash') }, () => {
+    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+    const lines = span('gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', 'if [ "$ISOLATION" = "harness-worktree" ]', 'gsd_run query dispatch-isolation');
+    // No `set -e`: the shipped line alone has to end the block.
+    const r = runBash(lines, { stdout: '', rc: 0 }, {
+      setE: false,
+      preamble: [
+        'ISOLATION=harness-worktree; GSD_WS=""',
+        'gsd_run() { case "$*" in *--force-isolation*) echo RECORD >&2; return 7 ;; *shouldDegrade*) echo false ;; *) echo "LATER $*" >&2 ;; esac; }',
+      ],
+      probe: 'echo AFTER >&2',
+    });
+    assert.equal(r.status, 7, r.stderr);
+    assert.match(r.stderr, /^RECORD$/m, 'the forced record call ran');
+    assert.doesNotMatch(r.stderr, /^(LATER|AFTER)/m, 'nothing after the failed call runs');
+  });
+});

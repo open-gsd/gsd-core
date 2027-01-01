@@ -449,8 +449,10 @@ describe('CR-WORKFLOW: code review workflow structure', () => {
 
       assert.ok(/gsd_run query config-get workflow\.code_review\b/.test(stepContent),
         'check_config_gate must read workflow.code_review via gsd_run query config-get');
-      assert.ok(/\|\| echo "true"/.test(stepContent),
+      assert.ok(/config-get workflow\.code_review --default true\b/.test(stepContent),
         'check_config_gate must default to active when workflow.code_review is absent');
+      assert.ok(/CODE_REVIEW_ENABLED=\$\(gsd_run [^\n]*\) \|\| \{ rc=\$\?; [^\n]*exit "\$rc"; \}$/m.test(stepContent),
+        'a failed read stops with the status of the call (#7876), it never reads as active');
       assert.ok(!stepContent.includes('render-hooks execute:post'),
         'check_config_gate must not gate on render-hooks execute:post — it must work for any workflow.code_review_point');
       assert.ok(stepContent.includes('Code review fix skipped (code-review capability inactive)'),

@@ -29,9 +29,24 @@ Write a command that follows the **exit-0-on-success** contract. It receives
 the project root as its cwd and the inherited process environment.
 
 ```bash
-# Example: a bundled check script shipped with the capability
-node "${GSD_CAP_DIR}/checks/pre-ship.js"
+# Example: a bundled check script of the capability "my-cap", installed with --scope project
+node .gsd/capabilities/my-cap/checks/pre-ship.js
 ```
+
+GSD gives no variable for the folder of your capability. The path to a bundled
+script depends on the install scope:
+
+| Install scope | Path to use in the command |
+|---|---|
+| `project` | `.gsd/capabilities/<id>/checks/pre-ship.js`, relative to the project root |
+| `global` | `"${GSD_HOME:-$HOME}/.gsd/capabilities/<id>/checks/pre-ship.js"` |
+
+One command cannot be correct for both scopes. Write the command for one scope,
+and tell your users to install with that scope. Do not make a global gate try the
+project path first, because a project can hold its own file at that path.
+
+A command with a project path, installed with the global scope, runs the file
+that each project has at that path.
 
 Read loop context from the namespaced environment variables provided to the
 child. Quote their shell expansion so each value is passed as literal data:
@@ -42,7 +57,7 @@ child. Quote their shell expansion so each value is passed as literal data:
 | `GSD_GATE_PHASE_DIR` | the resolved absolute phase directory |
 | `GSD_GATE_PHASE_REQ_IDS` | the phase's requirement ids |
 
-For example, `node checks/pre-ship.js "$GSD_GATE_PHASE_DIR"` passes the directory
+For example, `test -d "$GSD_GATE_PHASE_DIR"` passes the directory
 as one argument even if its name contains spaces, quotes, backticks or `$(...)`.
 GSD never rewrites the command text. Missing phase values are empty strings and
 override any inherited variables with these names. Other variables (`${HOME}`,
@@ -73,7 +88,7 @@ config key with `when`:
       "check": {
         "predicate": {
           "kind": "command-exit-zero",
-          "command": "node \"${GSD_CAP_DIR}/checks/pre-ship.js\" \"$GSD_GATE_PHASE_DIR\"",
+          "command": "node .gsd/capabilities/my-cap/checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"",
           "timeout": 30
         }
       },
@@ -90,6 +105,12 @@ Field rules (enforced by the evaluator):
 - `predicate.command` — required, non-empty string, ≤ 4096 chars.
 - `predicate.timeout` — optional, positive finite number of seconds (default 30).
 - `predicate.kind` — must be exactly `"command-exit-zero"`.
+
+A person who installs your capability sees the loop point, the `when` key and the
+full command of each gate. The text also shows `blocking`, `onError`, the timeout
+in seconds and each other declared field. It shows the declared default of each
+config key that the gate names. The person must give consent. A change to one of
+these values in a new version needs consent again.
 
 ## Step 3 — choose `blocking` and `onError`
 
@@ -111,7 +132,7 @@ into a loop point:
 
 ```bash
 gsd_exec check predicate \
-  --predicate '{"kind":"command-exit-zero","command":"node checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"","timeout":30}' \
+  --predicate '{"kind":"command-exit-zero","command":"node .gsd/capabilities/my-cap/checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"","timeout":30}' \
   --phase-dir ".planning/phases/03-my-phase" \
   --phase-number "03" \
   --raw

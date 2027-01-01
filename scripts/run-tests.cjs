@@ -231,8 +231,8 @@ function parseShardArg(value) {
 // Parse RUN_TESTS_SHARD_RESERVE (#4070) — "<index>:<weight>", e.g. "1:77":
 // give shard `index` (1-based) a virtual head start of `weight` LPT weight
 // units before any real file is placed. This is an advisory operator knob,
-// not a CLI flag with a hard-error contract like --shard: it is set from a
-// GitHub Actions matrix expression (test.yml), so a malformed or absent value
+// not a CLI flag with a hard-error contract like --shard: a caller sets it in
+// the environment (no workflow does since #8081), so a malformed or absent value
 // must degrade to "no reserve" rather than take the whole job down — the same
 // fail-open precedent as positiveNumberEnv elsewhere in this file. Returns
 // `null` for anything malformed; the caller is responsible for checking
@@ -275,14 +275,11 @@ function parseShardReserve(value) {
 // round-robin byte-identical — callers with no timing data lose nothing.
 //
 // `initialWeights` (#4070, optional): per-bin starting weight, indexed 0..
-// total-1 (bin 0 = shard 1). Some shards carry a FIXED cost this function has
-// no other way to see — test.yml pins four aux suites to shard 1 only, so
-// shard 1's real cost is always "its LPT-balanced unit-test slice PLUS that
-// fixed aux cost," while shards 2..N carry only their slice. Giving bin 0 a
-// virtual head start before any file is placed makes LPT route FEWER files to
-// it, converging every bin's FINAL total (assigned weight + its initial
-// weight) toward equal instead of converging raw assigned weight toward
-// equal — which is what left shard 1 structurally overloaded. Only meaningful
+// total-1 (bin 0 = shard 1). A shard can carry a FIXED cost this function has
+// no other way to see (until #8081, test.yml ran four other suites on shard 1).
+// A virtual head start for that bin before any file is placed makes LPT route
+// FEWER files to it, converging every bin's FINAL total (assigned weight + its
+// initial weight) toward equal instead of raw assigned weight. Only meaningful
 // on the weighted (LPT) path: the round-robin fallback below has no notion of
 // weight to rebalance around, so `initialWeights` is a no-op there — a caller
 // with no timing table has no basis to compute a meaningful reserve either.
@@ -361,7 +358,7 @@ function positiveNumberEnv(raw, fallback) {
 // call site in main() (win32 arithmetic derivation, backstop citations, and
 // the count-floor-vs-weight-ceiling explanation for the conformance pool).
 function defaultMaxFilesPerChunk(platform) {
-  return platform === 'win32' ? 21 : 60;
+  return platform === 'win32' ? 20 : 37;
 }
 
 // Per-chunk UNMEASURED-file-count budget default, by platform. See the
@@ -1788,8 +1785,8 @@ async function main() {
     // LPT weight units (same units fileWeightOf() already produces — no ms
     // conversion needed) BEFORE any file is placed, so the packer routes
     // fewer files to a shard that test.yml already knows carries a fixed
-    // extra cost outside this script's model (the aux suites pinned to shard
-    // 1 only). Every shard job of a run must build the IDENTICAL
+    // extra cost outside this script's model (no workflow sets it since
+    // #8081). Every shard job of a run must build the IDENTICAL
     // initialWeights array — the partition is recomputed independently in
     // each shard's own process, so a value that differed between them would
     // silently desync which files land where (the same hazard the `sig`
@@ -1999,6 +1996,13 @@ async function main() {
   // Lowered from 90 to 60 after #1575 — macOS Node 22 shard 2/3 chunk 2 (~80 files
   // including state.test.cjs, perf-*, worktree-cleanup) exceeded 600s with 90.
   //
+  // 2026-12-31 (#8081): from 60 to 37. The cap is a number of weight units, and
+  // one unit is the mean of the Linux table. The new table has a mean of 10,243ms
+  // (6,433ms before), so 60 units cost 615s, over the backstop when a runner is
+  // slow. 37 units cost 379s, and 398s with a mean 5% higher, so the cap holds
+  // CHUNK_WORKING_BUDGET_MS through a small rise of the mean.
+  // tests/run-tests-harness.test.cjs holds the cap to the committed table.
+  //
   // 2026-09-14: on `next` @ca8d9d4459 a Windows conformance chunk (shard 2/3,
   // chunk 4/6, 29 files) was KILLED at 600018ms against the 600000ms backstop.
   // The same shard/chunk position on PR #4726 (green, larger pool) measured
@@ -2017,6 +2021,13 @@ async function main() {
   // 2026-12-25: the re-measured win32 table priced one weight unit at 18395ms,
   // dearer than the rate above: 22 units cost 404688ms, over the working budget,
   // and 21 cost 386293ms -> 21.
+  //
+  // 2026-12-31 (#7877): the Linux table has a higher mean, so one weight unit
+  // costs 19203ms on win32: 21 units cost 403271ms, over the working budget,
+  // and 20 cost 384068ms -> 20.
+  //
+  // 2026-12-31 (#8081): with the new Linux table one weight unit costs 18259ms
+  // on win32, so 20 units cost 365188ms. The cap stays 20.
   //
   // This cap is a WEIGHT floor here, not a count floor — an earlier version
   // of this comment claimed the opposite, misreading a single PACKED chunk's
@@ -2263,8 +2274,8 @@ async function main() {
   // RUN_TESTS_CHUNK_TIMEOUT_MS.
   //
   // Correction: this used to be justified as "below the 20m job cap" — that is
-  // stale. The full-test lane is now SHARDED 3x with `timeout-minutes: 45` in
-  // .github/workflows/test.yml, and that budget is asserted by
+  // stale. The full Ubuntu lane now has seven shards with `timeout-minutes: 32`
+  // in .github/workflows/test.yml (#8081), and that budget is asserted by
   // tests/ci-test-job-timeout-budget.test.cjs. Consequence: the 600s
   // per-chunk cap below is now the BINDING constraint, not the job cap.
   // Evidence (measured 2026-08-28): windows shards ran 19m+ while every macos

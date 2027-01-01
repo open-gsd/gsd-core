@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { cleanup, captureFdSync } = require('./helpers.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, withHome } = require('./helpers/isolated-env.cjs');
 
 /**
  * A `config-get` CLI call with a deliberately pathological 50KB key,
@@ -2137,3 +2137,119 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
     });
   });
 }
+
+// #7876: a shipped block takes its default from the verb, not from `|| echo`. Each row holds a key, the literal
+// that a shipped text gives for it, and what an unset key reads where that is not the literal.
+describe('#7876 config-get --default gives each shipped literal and nothing else changes', () => {
+  const SHIPPED_LITERALS = [
+    ['brave_search', 'null', '(unset)'],
+    ['commit_docs', 'true'],
+    ['context_window', '200000'],
+    ['exa_search', 'null', '(unset)'],
+    ['executor.stall_detect_interval_minutes', '5'],
+    ['executor.stall_threshold_minutes', '10'],
+    ['features.global_learnings', 'false'],
+    ['features.graduation', 'true'],
+    ['features.graduation_threshold', '3'],
+    ['features.graduation_window', '5'],
+    ['firecrawl', 'null', '(unset)'],
+    ['granularity', 'standard'],
+    ['mode', 'interactive'],
+    ['model_policy', '{}'],
+    ['phase_id_convention', 'sequential'],
+    ['planner.stall_detect_interval_minutes', '5'],
+    ['planner.stall_detection_enabled', 'true'],
+    ['planner.stall_threshold_minutes', '10'],
+    ['planning.chunked_parallel', 'false'],
+    ['project_code', ''],
+    ['response_language', ''],
+    ['review.default_reviewers', ''],
+    ['review.parallel_lanes', 'false'],
+    ['runtime', 'claude'],
+    ['search_gitignored', 'false'],
+    ['ship.pr_body_sections', '[]'],
+    ['workflow._auto_chain_active', 'false'],
+    ['workflow.ai_integration_phase', 'true'],
+    ['workflow.auto_advance', 'false'],
+    ['workflow.build_command', ''],
+    ['workflow.code_review', 'true'],
+    ['workflow.code_review_command', ''],
+    ['workflow.code_review_depth_overrides', '[]'],
+    ['workflow.code_review_point', 'execute:post'],
+    ['workflow.compact_content', 'false'],
+    ['workflow.context_coverage_gate', 'true'],
+    ['workflow.cross_ai_command', ''],
+    ['workflow.cross_ai_execution', 'false'],
+    ['workflow.cross_ai_timeout', '300'],
+    ['workflow.discuss_mode', 'discuss'],
+    ['workflow.human_verify_mode', 'end-of-phase'],
+    ['workflow.inline_plan_threshold', '2'],
+    ['workflow.live_dom_uat', 'false'],
+    ['workflow.mvp_mode', 'false'],
+    ['workflow.node_repair', 'true'],
+    ['workflow.plan_bounce_passes', '2'],
+    ['workflow.plan_chunked', 'false'],
+    ['workflow.plan_review_convergence', 'false'],
+    ['workflow.security_asvs_level', '1'],
+    ['workflow.security_block_on', 'high'],
+    ['workflow.skip_discuss', 'false'],
+    ['workflow.specless_probe_fallback', 'true'],
+    ['workflow.test_command', ''],
+    ['workflow.test_gate_timeout', '600'],
+    ['workflow.ui_interaction_capture', 'false'],
+    ['workflow.ui_phase', 'true'],
+    ['workflow.use_worktrees', 'true'],
+    ['workflow.worktree_skip_hooks', 'false'],
+  ];
+  // A secret key shows the end of its value only.
+  const SECRET = new Set(['brave_search', 'exa_search', 'firecrawl']);
+  // A boolean setting that reads as on for each stored value except false: the set case stores false.
+  const SET_VALUE = { 'planner.stall_detection_enabled': false };
+
+  const nested = (key, value) => key.split('.').reduceRight((inner, part) => ({ [part]: inner }), value);
+
+  /** What `config-get <key> [--default <value>] --raw` prints in a project whose config.json holds `config`. */
+  function read(t, key, defaultValue, { config: stored, planning = true } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7876-default-'));
+    t.after(() => cleanup(dir));
+    withHome(t, dir);
+    const project = path.join(dir, 'project');
+    fs.mkdirSync(planning ? path.join(project, '.planning') : project, { recursive: true });
+    if (stored !== undefined) fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify(stored));
+    return captureFdWrite(1, () => config.cmdConfigGet(stubProjectContext(project), key, true, defaultValue)).trim();
+  }
+
+  for (const [key, literal, unset = literal] of SHIPPED_LITERALS) {
+    for (const [state, options] of [
+      ['unset', { config: {} }],
+      ['no config.json', {}],
+      ['no .planning/', { planning: false }],
+    ]) {
+      test(`${key}, ${state}: --default ${JSON.stringify(literal)} reads ${JSON.stringify(unset)}`, (t) => {
+        assert.equal(read(t, key, literal, options), unset);
+      });
+    }
+    test(`${key}, set: the stored value, not the default`, (t) => {
+      const value = Object.hasOwn(SET_VALUE, key) ? SET_VALUE[key] : 'zz-set-value';
+      assert.notEqual(String(value), literal);
+      const printed = SECRET.has(key) ? '****alue' : String(value);
+      assert.equal(read(t, key, literal, { config: nested(key, value) }), printed);
+    });
+  }
+
+  for (const key of ['workflow.use_worktrees', 'workflow.test_command', 'project_code']) {
+    for (const [value, printed] of [['', ''], [null, 'null']]) {
+      test(`${key} set to ${JSON.stringify(value)}: the default does not replace it`, (t) => {
+        assert.equal(read(t, key, 'zz-default', { config: nested(key, value) }), printed);
+      });
+    }
+  }
+
+  test('workflow.code_review_depth unset, read as shipped without --default: the schema default "standard"', (t) => {
+    assert.equal(read(t, 'workflow.code_review_depth', undefined, { config: {} }), 'standard');
+  });
+
+  test('workflow.code_review_depth set to "": it reads as ""', (t) => {
+    assert.equal(read(t, 'workflow.code_review_depth', undefined, { config: nested('workflow.code_review_depth', '') }), '');
+  });
+});

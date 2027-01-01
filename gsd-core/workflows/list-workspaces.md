@@ -13,7 +13,7 @@ Read all files referenced by the invoking prompt's execution_context before star
 ## 1. Setup
 
 ```bash
-INIT=$(gsd_run query init.list-workspaces)
+INIT=$(gsd_run query init.list-workspaces) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 

@@ -186,7 +186,7 @@ function reviewWorkflowText() {
 function reviewerContributionFence() {
   // Pulled by its first words (so a reflow of the prose around it does not break the test) and run as one unit. It ends
   // with the fence's own print: the orchestrator can only hand over what it read from the output (#6915).
-  const lines = span(RULES_STEP, 'REVIEWER_POINT=$(', `printf '%s' "$REVIEWER_CONTRIBUTIONS"`);
+  const lines = span(RULES_STEP, 'if ! REVIEWER_POINT=$(', `printf '%s' "$REVIEWER_CONTRIBUTIONS"`);
   assert.ok(lines.length >= 5 && lines.length < 20, `the reviewer-contribution block should be a short contiguous span, got ${lines.length} lines`);
   return lines.join('\n');
 }
@@ -278,6 +278,19 @@ describe('delivery of reviewer contributions to the reviewer prompt (#4790)', { 
       envelopes: { 'execute:post': { point: 'execute:post', activeHooks: [hook('code-reviewer', FRAGMENT)], rendered: '' } },
     });
     assert.ok(r.stdout.includes(FRAGMENT));
+    // #7876: the rules are advisory, so the failed read shows and the review goes on.
+    assert.equal(r.status, 0);
+    assert.match(r.stderr, /config boom/);
+    assert.match(r.stderr, /cannot read workflow\.code_review_point/);
+  });
+
+  test('a failed render warns, adds nothing to the prompt and never fails the review', () => {
+    const script = `gsd_run() { if [ "$2" = config-get ]; then printf execute:post; else echo "render boom" >&2; return 7; fi; }\n${reviewerContributionFence()}\n`;
+    const r = runHook('-c', [script], { interpreter: 'bash' });
+    assertSeamExit(assert, r, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /render boom/);
+    assert.match(r.stderr, /cannot render the capability review rules/);
   });
 
   test('an envelope handed back as an @file: overflow path is read', () => {

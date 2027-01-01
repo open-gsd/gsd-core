@@ -88,14 +88,14 @@ function runChunkedParallelResolution(t, opts) {
     'gsd_run() {',
     '  if [ "$1" = "query" ] && [ "$2" = "config-get" ] && [ "$3" = "planning.chunked_parallel" ]; then',
     '    if [ "$STUB_CONFIG_GET_FAILS" = "1" ]; then',
-    '      return 1',
+    '      echo "Error: no answer" >&2; return 7',
     '    fi',
     '    printf %s "$STUB_CONFIG_VALUE"',
     '    return 0',
     '  fi',
     '  if [ "$1" = "query" ] && [ "$2" = "dispatch-capacity" ]; then',
     '    if [ "$STUB_CAPACITY_FAILS" = "1" ]; then',
-    '      return 1',
+    '      echo "Error: no answer" >&2; return 7',
     '    fi',
     '    printf %s "$STUB_CAPACITY_VALUE"',
     '    return 0',
@@ -246,11 +246,13 @@ describe('#3777 broken config/capacity tooling fails safe to serial', () => {
   test('configGetFailureFallsBackToSerial', (t) => {
     const result = runChunkedParallelResolution(t, { configValue: 'true', capacityValue: 20, configGetFails: true });
     assert.equal(result.chunkedParallel, 'false');
+    assert.match(result.stderr, /Error: no answer\s+config-get failed: chunked planning goes on serial\./, 'the failure is visible (#7876)');
   });
 
   test('capacityQueryFailureFallsBackToSerial', (t) => {
     const result = runChunkedParallelResolution(t, { configValue: 'true', capacityValue: 20, capacityFails: true });
     assert.equal(result.chunkedParallel, 'false');
+    assert.match(result.stderr, /Error: no answer\s+dispatch-capacity failed: chunked planning goes on serial\./, 'the failure is visible (#7876)');
   });
 });
 

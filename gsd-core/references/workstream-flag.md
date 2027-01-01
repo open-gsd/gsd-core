@@ -155,18 +155,18 @@ first. The reserved list has a single owner
 
 ```bash
 # All query commands accept --ws
-gsd_run query state.json --ws feature-a
-gsd_run query find-phase 3 --ws feature-b
+gsd_run query state.json --ws feature-a || exit
+gsd_run query find-phase 3 --ws feature-b || exit
 
 # Session-local switching without --ws on every command
-GSD_SESSION_KEY=my-terminal-a gsd_run query workstream.set feature-a
-GSD_SESSION_KEY=my-terminal-a gsd_run query state.json
-GSD_SESSION_KEY=my-terminal-b gsd_run query workstream.set feature-b
-GSD_SESSION_KEY=my-terminal-b gsd_run query state.json
+GSD_SESSION_KEY=my-terminal-a gsd_run query workstream.set feature-a || exit
+GSD_SESSION_KEY=my-terminal-a gsd_run query state.json || exit
+GSD_SESSION_KEY=my-terminal-b gsd_run query workstream.set feature-b || exit
+GSD_SESSION_KEY=my-terminal-b gsd_run query state.json || exit
 
 # Workstream CRUD
-gsd_run query workstream.create <name>
-gsd_run query workstream.list
-gsd_run query workstream.status <name>
+gsd_run query workstream.create <name> || exit
+gsd_run query workstream.list || exit
+gsd_run query workstream.status <name> || exit
 gsd_run query workstream.complete <name>
 ```

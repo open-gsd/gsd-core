@@ -191,7 +191,7 @@ A shipped shell block calls at most one GSD verb. The extractor of ADR-4909 gets
 ## Known limits
 
 - The model must still copy the run id. A wrong id stops the step with `run_not_found`.
-- The Claude Code documentation does not say if an allow rule matches a command with a heredoc. #7877 measures it. If it does not match, `run start` causes one prompt for each run.
+- Measured for #7877 with Claude Code 2.1.358: the rule `Bash(gsd_run *)` also covers a command with a quoted heredoc. A second command after that command is still refused. `run start` causes no prompt.
 - Claude Code refused some heredocs in isolated worktrees (#6216). Such a session can start a run only with a text that needs no heredoc. For each other text, the message of Claude Code stops the step.
 - On Claude Code the plugin and an install in the project can both be present. The text of one can then call the tools of the other. The launcher reports a verb that its version does not have.
 - An install in the project folder of the session runs without a prompt. Claude Code asks the user to trust that folder before it uses the folder's settings and hooks. The allow rule relies on that same decision.
@@ -281,3 +281,8 @@ The seventh review changed these limits.
 - The settings files and MCP server files that `docs/explanation/security-model.md` lists are protected places. The `plugins` and `extensions` folders and each folder that the installer fills for a runtime are too.
 - `uat complete-session` takes only a UAT file.
 - Under `gsd_run`, `review-lane invoke` and `review-lane dispatch-step` need `--run-dir`.
+
+## Amendment (2026-12-31): the run verbs as built (D2, D3, D7 point 6)
+
+- The module builds the path of `~/.gsd/runs/` itself. A caller does not name it, so the write places of D7 point 6 do not apply to it.
+- With `--run`, the dispatcher replaces `@run:<key>` in each argument with the value of the run. It does this one time, and an argument stays one argument. An unknown key stops the call. Without `--run`, nothing is replaced.

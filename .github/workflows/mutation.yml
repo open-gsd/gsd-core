@@ -88,8 +88,8 @@ jobs:
           JSON=$(node scripts/mutation-matrix.cjs --base "${BASE_REF}")
 
           # Extract has_work and the compact matrix string for GITHUB_OUTPUT.
-          HAS_WORK=$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).has_work)" <<< "${JSON}")
-          MATRIX=$(node -e "process.stdout.write(JSON.stringify(JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).matrix))" <<< "${JSON}")
+          HAS_WORK=$(node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0).toString('utf8')).has_work)" <<< "${JSON}")
+          MATRIX=$(node -e "process.stdout.write(JSON.stringify(JSON.parse(require('fs').readFileSync(0).toString('utf8')).matrix))" <<< "${JSON}")
 
           echo "has_work=${HAS_WORK}" >> "${GITHUB_OUTPUT}"
           echo "matrix=${MATRIX}" >> "${GITHUB_OUTPUT}"

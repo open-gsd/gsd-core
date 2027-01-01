@@ -126,8 +126,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Resolve the debugger model before spawning:
 ```bash
 : "${GSD_WS?}"
-command -v "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" >/dev/null 2>&1 || { echo "ERROR: __GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run is not defined here: this block did not run" >&2; exit 1; }
-debugger_model=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query resolve-model gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null | jq -r '.model' 2>/dev/null || true)
+_MODEL_JSON=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query resolve-model gsd-debugger ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+debugger_model=$(printf '%s' "$_MODEL_JSON" | jq -r '.model' 2>/dev/null || true)
 ```
 
 ## Step 3: Handle Agent Return
@@ -372,7 +372,7 @@ back to Step 3.
    # resolved session — path spelled literally; this agent receives `slug` and
    # `debug_file_path`, NOT a `debug_dir` variable (see <session_parameters>).
    : "${GSD_WS?}"
-   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs(debug): resolve {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/resolved/{slug}.md
+   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs(debug): resolve {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/debug/resolved/{slug}.md || exit
    # abandoned session (checkpoint retained for `/skill:gsd-debug continue {slug}`)
    "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query commit "docs(debug): checkpoint {slug} session" ${GSD_WS:+--ws=${GSD_WS##* }} --files {debug_file_path}
    ```

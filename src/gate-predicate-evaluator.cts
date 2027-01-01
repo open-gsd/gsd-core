@@ -43,6 +43,12 @@ const COMMAND_MAX_LENGTH = 4096;
 /** Predicate kinds this evaluator recognises (extensible — add to KIND_TABLE). */
 const EVALUATOR_KINDS = Object.freeze(['command-exit-zero', 'artifact-frontmatter-equals']);
 
+/**
+ * The kinds that run a manifest-declared command (#7971). The capability trust gate discloses each
+ * gate of these kinds and asks for consent. A new kind that starts a program must be listed here.
+ */
+const COMMAND_KINDS: ReadonlyArray<string> = Object.freeze(['command-exit-zero']);
+
 // ─── Types (internal; runtime API is the `export =` block) ────────────────────
 
 interface PredicateContext {
@@ -292,7 +298,8 @@ function evaluatePredicate(predicate: unknown, context: unknown, deps: unknown):
     }
   }
 
-  const handler = KIND_TABLE[kind];
+  // Own keys only: a kind such as "constructor" names no handler.
+  const handler = Object.prototype.hasOwnProperty.call(KIND_TABLE, kind) ? KIND_TABLE[kind] : undefined;
   if (!handler) {
     throw new Error(`Unknown predicate kind: "${kind}". Known kinds: ${EVALUATOR_KINDS.join(', ')}`);
   }
@@ -308,4 +315,5 @@ export = {
   COMMAND_MAX_OUTPUT_CHARS,
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
+  COMMAND_KINDS,
 };

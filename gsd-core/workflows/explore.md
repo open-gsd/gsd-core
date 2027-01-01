@@ -76,8 +76,8 @@ runtime-substituted name (`gpt-5.6-luna` on codex) where a tier map exists. `--r
 
 ```bash
 : "${GSD_WS?}"
-RESEARCHER_TIER=$(gsd_run query resolve-model gsd-phase-researcher --pick tier ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
-RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-phase-researcher --pick model ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true)
+RESEARCHER_TIER=$(gsd_run query resolve-model gsd-phase-researcher --pick tier ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-phase-researcher --pick model ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Print: `◆ Spawning explorer... (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)`

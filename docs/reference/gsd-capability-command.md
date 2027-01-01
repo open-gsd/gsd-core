@@ -37,7 +37,16 @@ gsd_exec capability install <spec> [--integrity sha512-<hash>] [--scope global|p
 
 **Behaviour**
 
-Resolves `<spec>` to a versioned, staged capability bundle. The pipeline is: fetch → verify integrity or SHA pin → check `engines.gsd` against the installed GSD version → disclose executable surfaces (hooks, command modules, MCP servers) and instruction surfaces (skills) → obtain consent (a declarative capability needs none; an executable one requires `--yes` — disclosed instruction surfaces do not by themselves trigger this requirement) → validate the incoming manifest against the trust invariants → extract to the scope root → write the ledger entry atomically.
+Resolves `<spec>` to a versioned, staged capability bundle. The steps of the pipeline are, in order:
+
+1. Fetch.
+2. Verify the integrity or the SHA pin.
+3. Check `engines.gsd` against the installed GSD version.
+4. Disclose the executable surfaces and the instruction surfaces (skills). The executable surfaces are hooks, command modules, MCP servers, reviewer lanes, gate commands, and task content resolvers.
+5. Get consent. A declarative capability needs none. An executable capability requires `--yes`. A disclosed instruction surface alone does not require it.
+6. Validate the incoming manifest against the trust invariants.
+7. Extract to the scope root.
+8. Write the ledger entry atomically.
 
 An overlay whose `id` uses a reserved first-party prefix (`gsd-`, `gsd-core-`, `anthropic-`) is rejected before extraction. Install never executes capability code; staging is copy-only. A declined install (executable surface, no `--yes`) writes **nothing** — no bundle, no ledger entry, no shared-file edits.
 
@@ -67,16 +76,25 @@ gsd_exec capability update [<id> | --all] [--scope global|project] [--yes] [--sh
 |---|---|
 | `--all` | Re-resolve and update **every** installed overlay capability in the chosen scope. |
 | `--scope` | Scope root to operate in (`global` default; see [Install layout](#install-layout)). |
-| `--yes` | Grant consent when the new version's executable set differs from the previously consented one. |
+| `--yes` | Grant the consent that the update asks for (see **Behaviour**). |
 | `--shared-file` | As for `install` — where to splice the (re-derived) hook / MCP fragments. |
 
 **Behaviour**
 
-Re-resolves the capability's **recorded source** (the `source` stored in its ledger entry at install time) and, if the resolved version differs, performs an atomic stage-then-swap: the new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact; a crash after the ledger write leaves the new version intact, and a reconciliation sweep on the next run resolves any orphaned files.
+Re-resolves the capability's **recorded source**, which is the `source` of its ledger entry from the install. Then it performs an atomic stage-then-swap, also when the version is the same. The new bundle is fully staged, verified, and validated before the ledger write commits the swap. A crash during staging leaves the previous version intact. A crash after the ledger write leaves the new version intact. A reconciliation sweep on the next run resolves any orphaned files.
 
-For third-party capabilities, a version whose executable set (hooks, command modules, MCP servers) differs from the previously consented version requires `--yes` to re-consent before the swap completes; without it the update is aborted and the old version is left fully intact.
+This applies to third-party capabilities. The executable set is hooks, command modules, MCP servers, reviewer lanes, gate commands, and task content resolvers. A new version can have a set that differs from the consented set. Then the swap requires `--yes`. Without it, the update is aborted and the old version stays intact.
 
-In a project, a version with executable parts also needs `--yes` in two more cases. The first case is that this machine has no consent record of the installed bundle. The second case is that you did not accept the source of the update on this machine. A record without a source asks once. The question names the source. For a local source, GSD compares the absolute path, not the text that you gave.
+A project update also requires `--yes` in these cases, with the same set:
+
+- This machine has no consent record for the installed bundle.
+- You did not accept the source of the update on this machine.
+- A reviewer host differs from the consent record.
+- The consent record has no reviewer host.
+
+A record without a source asks once. The question names the source. For a local source, GSD compares the absolute path, not the text that you gave.
+
+One exception applies. A project update to a version without an executable surface asks nothing.
 
 `--all` iterates every ledger entry in the scope and reports a per-capability outcome (`upgraded` / `not_installed` / `aborted` / `blocked`). Update availability is source-dependent:
 

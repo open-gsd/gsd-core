@@ -317,7 +317,7 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
-**Tratamento de payloads grandes:** Quando a saída excede ~50KB, o CLI grava em um arquivo temporário e retorna `@file:/tmp/gsd-init-XXXXX.json`. Os fluxos de trabalho verificam o prefixo `@file:` e leem do disco:
+**Tratamento de payloads grandes:** Quando a saída excede ~50KB, o CLI grava em um arquivo temporário e retorna `@file:<temporary directory>/<folder>/gsd-XXXXX.json`. `<temporary directory>` é o diretório temporário do sistema. `<folder>` é `gsd-<uid>` quando essa pasta é privada, depois `gsd`, depois uma nova `gsd-<uid>`. Uma pasta privada é uma pasta real do usuário atual na qual outros usuários não podem escrever. Os fluxos de trabalho verificam o prefixo `@file:` e leem do disco:
 
 ```bash
 INIT=$(node gsd-tools.cjs init execute-phase "1")

@@ -226,6 +226,15 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       assert.deepStrictEqual(forbiddenPaths(files, strictOpts), ['.planning/phases.md']);
     });
 
+    test('#7975: a .planning/tmp/ path does not reach the PR branch in either mode', () => {
+      const files = ['.planning/tmp/gsd-release-map-v1.0/release-map.json'];
+      for (const strict of [false, true]) {
+        const opts = { ...readWorkflow(), strict };
+        assert.deepStrictEqual(forbiddenPaths(files, opts), files);
+        assert.strictEqual(classifyCommit(files, opts), 'exclude');
+      }
+    });
+
     test('13: BOUNDARY [.planning/phases/x.md] forbidden in both modes', () => {
       const files = ['.planning/phases/x.md'];
       assert.deepStrictEqual(forbiddenPaths(files, defaultOpts), ['.planning/phases/x.md']);
@@ -851,11 +860,12 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
 
   // ── L6: drift guard over the shipped workflow (prose) ────────────────
   describe('L6: drift guard over the shipped workflow (prose)', () => {
-    test('43: workflow declares TRANSIENT_DIRS/STRUCTURAL_RE exactly once; 9 dirs incl. phases + ui-reviews', () => {
+    test('43: workflow declares TRANSIENT_DIRS/STRUCTURAL_RE exactly once; 10 dirs incl. phases + ui-reviews + tmp', () => {
       const { transientDirs } = readWorkflow();
-      assert.strictEqual(transientDirs.length, 9, `expected 9 transient dirs, got: ${transientDirs.join(', ')}`);
+      assert.strictEqual(transientDirs.length, 10, `expected 10 transient dirs, got: ${transientDirs.join(', ')}`);
       assert.ok(transientDirs.includes('phases'));
       assert.ok(transientDirs.includes('ui-reviews'));
+      assert.ok(transientDirs.includes('tmp'));
     });
 
     test('44: verify step derives from FORBIDDEN_RE, not the old unconditional wc -l count', () => {

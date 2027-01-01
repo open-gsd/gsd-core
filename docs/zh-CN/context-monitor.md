@@ -8,10 +8,12 @@
 
 ## 工作原理
 
-1. 状态栏钩子将上下文指标写入 `/tmp/claude-ctx-{session_id}.json`
+1. 状态栏钩子将上下文指标写入 `<context folder>/claude-ctx-{session_id}.json`
 2. 每次工具调用结束后，上下文监视器读取这些指标
 3. 当剩余上下文低于阈值时，以 `additionalContext` 的形式注入警告
 4. Agent 在对话中接收到警告后即可采取相应措施
+
+`<context folder>`（上下文文件夹）：当只有当前用户可以访问系统临时目录时（例如 macOS 的默认目录），它就是该临时目录。在 Windows 上，它始终是临时目录。其他情况下（例如 Linux 的 `/tmp`），它是临时目录中的私有文件夹 `gsd` 或 `gsd-<uid>`。私有文件夹是当前用户的真实文件夹，其他用户无法写入。
 
 ## 阈值
 
@@ -34,7 +36,7 @@
 Statusline Hook (gsd-statusline.js)
     | writes
     v
-/tmp/claude-ctx-{session_id}.json
+<context folder>/claude-ctx-{session_id}.json
     ^ reads
     |
 Context Monitor (gsd-context-monitor.js, PostToolUse)

@@ -196,6 +196,85 @@ When supplied, `subcommand` must be a string; explicit JSON `null` is rejected
 (omit the field to invoke a family-only command). Commands that require one keep
 their existing CLI validation.
 
+### The commands that `gsd_invoke_command` starts
+
+The tool starts only the commands that the GSD command registry declares for
+MCP. It refuses each other command with a tool error that names the command.
+The table gives examples.
+
+| The tool starts | The tool refuses |
+|-----------------|------------------|
+| Commands that read and change the planning files: `state`, `roadmap`, `phase`, `milestone`, `requirements`, `todo`, `frontmatter`, `config-get`, `config-set` | `capability`, `graphify`, `learnings`, `worktree`, `review-lane`, `research-store`, `claude-orchestration`, `lane-evidence`, `dispatch-*`, `git base-branch`, `commit-docs-guard`, `effort sync`, `run` |
+| Commands that examine a project: `init` (not `init update` and the workspace commands), `verify`, `validate`, `progress`, `check` (not `check predicate` and `check prohibition-enforcement`) | Workspace commands, `run-with-timeout`, `websearch`, commands that write profile or instruction files, and commands that change the GSD installation or its defaults |
+| `commit`, `template`, `workstream` | `commit-to-subrepo`, `pr-subrepo` |
+
+To run a refused command, run it with `gsd-tools` in a terminal.
+
+A call must not give `--cwd`. A call must not give `--run`, which names the run
+of a workflow. The `--project-dir` flag must name the project
+folder or a folder in it. A file or folder argument must also be in the project,
+or in the planning store that the server configuration names. Do not use `..` or
+`~` in a path. Text arguments, such as a commit message or a description, are not
+paths. The `--default` value of `config-get` is only printed, so it is not a
+path.
+
+For `config-set` and for the choices of `config-new-project`, the setting
+decides. A value of one of these settings names a file or folder, so it must be
+in the project:
+
+- `agent_skills.<name>` and `agent_skills_security.trusted_global_roots`
+- `claude_md_path` and `graphify.graph_path`
+- `external_job.artifact_dir` and `hooks.secret_read_exempt`
+- `planning.sub_repos`, `project_code` and
+  `workflow.code_review_depth_overrides`
+
+The value of a setting that GSD does not ship must also be in the project. The
+value of each other setting is text. To set a path outside the project, run
+`gsd-tools config-set` in a terminal.
+
+A value of a text setting of the `git.` section must not start with `-`, also
+after blanks, and must not hold a control character. This applies to each entry
+of `git.protected_branches`.
+
+A linked worktree with its own `.planning` folder is a project of its own. A call
+from that worktree cannot name the main checkout with `--project-dir`.
+
+Some settings hold a command. The MCP tools do not add, change or remove these
+settings:
+
+- `workflow.test_command`, `workflow.build_command`,
+  `workflow.cross_ai_command`, `workflow.code_review_command` and
+  `workflow.plan_bounce_script`. GSD workflows run these values.
+- `autopause.guard_command`, `autopause.clear_command`,
+  `autopause.claim_command` and `autopause.context_command`. The autopause hooks
+  run these values. The hooks read them only from the user defaults and the
+  environment, not from a project `config.json`.
+
+A setting whose name ends in `_command`, `_script` or `_cmd` is handled in the
+same way. There are two exceptions. `statusline.show_last_command` is a display
+option. In a name family such as `agent_skills.<name>`, you choose the name and
+GSD does not run the value.
+
+Set a command setting with `gsd-tools config-set` in a terminal. Change each
+other setting with `config-set` or `config-new-project`.
+
+There is one exception. `workstream complete` moves the config of a workstream
+to the archive, with each command setting that it holds. A new workstream with
+the same name then uses the value of the root `config.json`.
+
+- `gsd_write_state` does not write a `config.json`, in the project or in a
+  workstream. It also does not write a link that can lead to one, or a file that
+  has a second hard link. It also does not write a file below a folder with the
+  name `config.json`.
+- A command that changes settings does not write a `config.json` larger than
+  1 MiB (1,048,576 bytes), because GSD does not read a larger one.
+- `config-new-project` does not take choices with more than 8 objects inside each
+  other.
+- `frontmatter set`, `frontmatter merge`, `intel patch-meta`, `prompt-budget`,
+  `uat complete-session` and `review-scope append` do not write a `config.json`.
+- `from-gsd2 --force` does not replace a `config.json` that holds a command
+  setting, or one that GSD cannot read.
+
 ## 4. Browse the catalog (resources and prompts)
 
 The server also exposes GSD's own content tree as MCP resources and the
@@ -269,9 +348,16 @@ as the package server, as `gsd://commands/*` resources and as prompts.
   `git status` in that folder, which must succeed. Then try again.
 - **`gsd_invoke_command` says that a call must not give `--cwd`** — remove the
   flag from the call. To name a project folder, use `--project-dir`.
+- **`gsd_invoke_command` says "--run is not available from MCP."** — remove the
+  flag from the call. To use the values of a run, run the command with
+  `gsd-tools` in a terminal.
 - **`gsd_invoke_command` gives a message about `--project-dir`** — give the flag
   in `args`, not as `family` or `subcommand`. Give it one time, with a value,
   and before a bare `--`.
+- **`gsd_invoke_command` says that a command is not available from MCP, or
+  that a value is outside the project** — the tool does not start that call. Run
+  the command with `gsd-tools` in a terminal, or give a path in the project. See
+  [The commands that `gsd_invoke_command` starts](#the-commands-that-gsd_invoke_command-starts).
 - **`command not found: gsd-mcp-server`** — use one of the two forms above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
 - **`gsd_read_state` / `gsd_write_state` fail with a "state path must be inside
@@ -300,7 +386,7 @@ as the package server, as `gsd://commands/*` resources and as prompts.
 
 | Tool | Arguments | Returns |
 |------|-----------|---------|
-| `gsd_invoke_command` | `{family: string, subcommand?: string, args?: unknown[]}` | the command's stdout as text |
+| `gsd_invoke_command` | `{family: string, subcommand?: string, args?: string[]}` — a [declared command](#the-commands-that-gsd_invoke_command-starts) | the command's stdout as text |
 | `gsd_read_state` | `{path: string}` — under `<cwd>/.planning`, absolute or cwd-relative | the file contents as text |
 | `gsd_write_state` | `{path: string, content: string}` — under `<cwd>/.planning`, absolute or cwd-relative | `{ok: true, path}` as JSON text |
 

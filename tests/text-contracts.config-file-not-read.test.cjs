@@ -183,6 +183,8 @@ describe('harmless mentions, one rule each', () => {
     ['code-tests-the-path', bash('if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then')],
     ['code-hands-it-to-gsd', bash('gsd_run query commit "chore: add config" --files "{config_path}"')],
     ['code-assigns-the-path', bash('GSD_CONFIG_PATH="$(gsd_run query config-path --raw)"')],
+    ['code-assigns-the-path', bash('GSD_CONFIG_PATH="$(gsd_run query config-path --raw)" || exit')],
+    ['code-assigns-the-path', bash('SAVED_SETTINGS=$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit')],
     ['code-builds-the-path', bash('const p = path.join(process.cwd(), ".planning", "config.json");')],
   ];
   for (const [rule, text] of HARMLESS) {
@@ -256,6 +258,17 @@ describe('what is not the config file', () => {
 
   for (const text of ['Read `.planning/config.json`.', 'Read `.planning/workstreams/alpha/config.json`.', 'Read `{phase_dir}/config.json`.']) {
     test(`still the config file: ${text}`, () => assert.deepEqual(rulesOf(text), [null]));
+  }
+
+  // #7876: an assignment of the path may end in `|| exit` only; a handler that runs a command is not an assignment.
+  for (const line of [
+    'SAVED_SETTINGS=$(gsd_run query config-path --raw) || cat "$SAVED_SETTINGS"',
+    'GSD_CONFIG_PATH=".planning/config.json" || exit; cat "$GSD_CONFIG_PATH"',
+  ]) {
+    test(`not only an assignment: ${line}`, () => {
+      const rules = contract.findMentions(bash(line)).map((mention) => mention.rule);
+      assert.ok(rules.length > 0 && !rules.includes('code-assigns-the-path'), JSON.stringify(rules));
+    });
   }
 });
 

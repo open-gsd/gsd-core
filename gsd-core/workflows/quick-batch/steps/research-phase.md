@@ -11,7 +11,7 @@ only writes `${item_dir}/${quick_id}-RESEARCH.md`, never touches git), so the
 compute concurrency with `mutating=false`:
 
 ```bash
-QB_RESEARCH_CONC_JSON=$(gsd_run quick-batch effective-concurrency --jobs "$JOBS" --task-count "$ITEM_COUNT" --capacity "$CAPACITY" --isolation "$ISOLATION" --raw)
+QB_RESEARCH_CONC_JSON=$(gsd_run quick-batch effective-concurrency --jobs "$JOBS" --task-count "$ITEM_COUNT" --capacity "$CAPACITY" --isolation "$ISOLATION" --raw) || exit
 RESEARCH_CONCURRENCY=$(printf '%s' "$QB_RESEARCH_CONC_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(String(j.concurrency))}catch{process.stdout.write("1")}})')
 ```
 
@@ -24,7 +24,7 @@ Set `quick_id` to the item's id. The description is user text: the block reads i
 
 ```bash
 description=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(j.items.find((i)=>i.quick_id===process.argv[2])?.description??"")' "${quick_batches_dir}/${BATCH_ID}/BATCH.json" "$quick_id")
-SLUG=$(gsd_run query generate-slug " $description" --raw)
+SLUG=$(gsd_run query generate-slug " $description" --raw) || exit
 ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
 mkdir -p "$ITEM_DIR"
 ```

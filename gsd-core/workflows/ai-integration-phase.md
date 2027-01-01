@@ -33,7 +33,7 @@ PHASE=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' 
 case "$PHASE" in \"*\"|\'*\') PHASE=${PHASE#?}; PHASE=${PHASE%?} ;; esac
 [[ -z "$PHASE" || "$PHASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$PHASE" >&2; exit 1; }
 echo "PHASE=$PHASE"
-INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands)
+INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -48,10 +48,10 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Resolve agent models:
 ```bash
 : "${GSD_WS?}"
-SELECTOR_MODEL=$(gsd_run query resolve-model gsd-framework-selector ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
-RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ai-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
-DOMAIN_MODEL=$(gsd_run query resolve-model gsd-domain-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
-PLANNER_MODEL=$(gsd_run query resolve-model gsd-eval-planner ${GSD_WS:+--ws=${GSD_WS##* }} --pick model 2>/dev/null || true)
+SELECTOR_MODEL=$(gsd_run query resolve-model gsd-framework-selector ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
+RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ai-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
+DOMAIN_MODEL=$(gsd_run query resolve-model gsd-domain-researcher ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
+PLANNER_MODEL=$(gsd_run query resolve-model gsd-eval-planner ${GSD_WS:+--ws=${GSD_WS##* }} --pick model) || exit
 ```
 
 <!-- #2517 model-omit-on-inherit -->
@@ -63,8 +63,7 @@ value through as an argument fails the spawn on runtimes without native tier ali
 Check the settings:
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-AI_PHASE_ENABLED=$(gsd_run query config-get workflow.ai_integration_phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+AI_PHASE_ENABLED=$(gsd_run query config-get workflow.ai_integration_phase --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `AI_PHASE_ENABLED` is `false`:**
@@ -81,7 +80,7 @@ If `PHASE` is empty, this orchestrator (not `gsd-tools.cjs`) detects the next un
 
 ```bash
 : "${GSD_WS?}"
-PHASE_INFO=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+PHASE_INFO=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 ```
 
 **If `found` is false:** Error with available phases.

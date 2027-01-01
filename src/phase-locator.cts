@@ -534,7 +534,7 @@ function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unkn
         const count = fs.readSync(identityFd, buffer, 0, buffer.length, 0);
         const id = buffer.toString('utf8', 0, count).trim();
         if (id) {
-          phaseIdModule.phaseDirectoryName(id, '');
+          phaseIdModule.phaseDirectoryShape(id, '');
           ids[dir] = id;
         }
       } catch { /* An absent or unusable marker supplies no ownership proof. */ }

@@ -127,7 +127,7 @@ export function cmdLaneEvidencePersist(args: string[], error: Report): void {
   const [reviewPath, suffix, mode] = args;
   if (!reviewPath || !suffix || !mode) { error('Usage: lane-evidence-persist <review-path> <suffix> <auto|once>', ERROR_REASON.USAGE); return; }
   let block: string;
-  try { block = fs.readFileSync(0, 'utf8'); } catch (e) {
+  try { block = fs.readFileSync(0).toString('utf8'); } catch (e) {
     // The reviewer may still cite the lane dir, so keep it now; a `once` state (read ignores it)
     // lets the clear in commit_review find and remove it later. Recorded before `error`, which may
     // exit. A bad suffix throws: nothing to record.

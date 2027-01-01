@@ -63,8 +63,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 # is excluded from staging ONLY when commit_docs is false — otherwise this path is
 # byte-identical to an unconditional `git add -A`, unchanged from before #3585.
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$COMMIT_DOCS" = "false" ]; then
   git add -A -- ':!.planning'
 else
@@ -93,15 +92,15 @@ commit message (#5830). A longer `--task` is still written in full, but the comm
 ```bash
 : "${GSD_WS?}"
 # Detect whether STATE.md has a Quick Tasks Completed table
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 if grep -q "Quick Tasks Completed" "${PLANNING_ROOT}/STATE.md" 2>/dev/null; then
   # #3730: bring a legacy pre-registry table onto the canonical schema BEFORE
   # appending — silent no-op when already canonical, so this runs harmlessly
   # on every fast task and migrates exactly once, on the first.
-  gsd_run quick-tasks-migrate ${GSD_WS:+--ws=${GSD_WS##* }} || true
+  gsd_run quick-tasks-migrate ${GSD_WS:+--ws=${GSD_WS##* }} || echo "⚠ fast.md log_to_state: could not migrate the Quick Tasks table (see message above); continuing." >&2
   TASK_TITLE="$TASK"  # always this task's text; swap in a one-line summary only if $TASK is long
-  gsd_run quick-tasks-append --task "$TASK_TITLE" ${GSD_WS:+--ws=${GSD_WS##* }} || echo "⚠ fast.md log_to_state: could not append Quick Tasks row (see message above); continuing."
+  gsd_run quick-tasks-append --task "$TASK_TITLE" ${GSD_WS:+--ws=${GSD_WS##* }} || echo "⚠ fast.md log_to_state: could not append Quick Tasks row (see message above); continuing." >&2
 fi
 ```
 </step>

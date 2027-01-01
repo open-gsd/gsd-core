@@ -23,7 +23,9 @@ path is resolved through the shipped `gsd_run` launcher on PATH. Therefore it wo
 from a local checkout, a config-dir install and a global install alike:
 
 ```bash
-SCOPE="$(cat "${PHASE_DIR}"/*-PLAN.md 2>/dev/null) $(gsd_run query roadmap.get-phase "${PHASE}" 2>/dev/null || true)"
+ROADMAP_FAILED=""
+ROADMAP_PHASE=$(gsd_run query roadmap.get-phase "${PHASE}") || { echo "roadmap.get-phase failed: the scope is incomplete" >&2; ROADMAP_FAILED=1; }
+SCOPE="$(cat "${PHASE_DIR}"/*-PLAN.md 2>/dev/null) $ROADMAP_PHASE"
 # Resolve the shipped gsd-core/bin the way the gsd_run launcher itself does:
 # the PATH entry of gsd_run. Symlinks are followed so an npm-style global install
 # lands in the real gsd-core/bin — the directory that holds lib/.
@@ -44,11 +46,13 @@ API_COVERAGE_JSON=""
 if [ -n "$API_COVERAGE_BIN" ]; then
   API_COVERAGE_JSON=$(printf '%s' "$SCOPE" | node "$API_COVERAGE_BIN" --json 2>/dev/null) || true
 fi
-if [ -z "$API_COVERAGE_JSON" ]; then
-  if [ -n "$API_COVERAGE_BIN" ]; then
-    _GSD_WHY="$API_COVERAGE_BIN not found or failed to start"
-  else
+if [ -z "$API_COVERAGE_JSON" ] || [ -n "$ROADMAP_FAILED" ]; then
+  if [ -z "$API_COVERAGE_BIN" ]; then
     _GSD_WHY="no gsd_run launcher reachable in this shell"
+  elif [ -n "$ROADMAP_FAILED" ]; then
+    _GSD_WHY="roadmap.get-phase failed"
+  else
+    _GSD_WHY="$API_COVERAGE_BIN not found or failed to start"
   fi
   printf 'ERROR: api-coverage detector did not run (%s) — report this to the user before planning; it is not a "no API integration" verdict.\n' "$_GSD_WHY" >&2
   API_COVERAGE_JSON='{"skipped":true,"reason":"probe_unavailable"}'
@@ -76,12 +80,12 @@ treat it as `detected:false`. Read `API_COVERAGE_JSON.detected` only when
 yourself.
 
 **If `skipped` is `true`:** two causes, two duties. `probe_unavailable` means
-the detector could not be located or started at all — **report this to the
-user** (the `ERROR:` line was already printed for them) and fix the install
-before planning this phase; a checkpoint that never ran must not be skipped
-silently. `no_input` / `stdin_error` mean the scope could not be established —
-skip the checkpoint for this run rather than asserting a verdict about input
-that was never examined; do not raise those with the user.
+the detector did not run, or the ROADMAP query failed. In that case, **report
+this to the user** (the `ERROR:` line was already printed for them). Fix the
+cause before planning this phase. A checkpoint that never ran must not be
+skipped silently. `no_input` / `stdin_error` mean the scope could not be
+established. Skip the checkpoint for this run rather than asserting a verdict
+about input that was never examined. Do not raise those with the user.
 
 **If `detected` is `false`:** this phase does not integrate an external API. Skip
 the checkpoint entirely and continue planning. Do not raise it with the user.

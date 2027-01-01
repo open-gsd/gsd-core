@@ -53,7 +53,9 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-LAST_PLAN_COMMIT=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --all-branches --commits-only --committed-since "${DISPATCH_TS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const t=JSON.parse(s).latestCommitTime;process.stdout.write(t?String(t):'')}catch{}})") || LAST_PLAN_COMMIT=""
+LAST_SCOPE=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --all-branches --commits-only --committed-since "${DISPATCH_TS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && LAST_SCOPE_RC=0 || LAST_SCOPE_RC=$?
+[ "$LAST_SCOPE_RC" -eq 0 ] || [ "$LAST_SCOPE_RC" -eq 69 ] || exit "$LAST_SCOPE_RC"
+LAST_PLAN_COMMIT=$(printf '%s' "$LAST_SCOPE" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const t=JSON.parse(s).latestCommitTime;process.stdout.write(t?String(t):'')}catch{}})")
 ```
 
 Re-run it every `${EXECUTOR_STALL_INTERVAL_MINUTES}` minutes with the other probes. The no-progress clock runs from the

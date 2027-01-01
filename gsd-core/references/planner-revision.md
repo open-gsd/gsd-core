@@ -12,7 +12,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md
 ```
@@ -113,7 +113,7 @@ ruled one, and name the `D-NN` and the task that makes the change.
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "fix($PHASE): revise plans based on checker feedback" --files "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md
 ```

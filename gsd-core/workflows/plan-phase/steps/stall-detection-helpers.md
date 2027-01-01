@@ -169,12 +169,12 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 
 ```bash
 : "${GSD_WS?}"
-PLANNER_STALL_DETECTION_ENABLED=$(gsd_run query config-get planner.stall_detection_enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+PLANNER_STALL_DETECTION_ENABLED=$(gsd_run query config-get planner.stall_detection_enabled --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # Defense in depth for hand-edited config and old runtimes: only the exact
 # canonical false token may disable the default-on recovery policy.
 [ "$PLANNER_STALL_DETECTION_ENABLED" = "false" ] || PLANNER_STALL_DETECTION_ENABLED=true
-PLANNER_STALL_INTERVAL_MINUTES=$(gsd_run query config-get planner.stall_detect_interval_minutes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "5")
-PLANNER_STALL_THRESHOLD_MINUTES=$(gsd_run query config-get planner.stall_threshold_minutes --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "10")
+PLANNER_STALL_INTERVAL_MINUTES=$(gsd_run query config-get planner.stall_detect_interval_minutes --default 5 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+PLANNER_STALL_THRESHOLD_MINUTES=$(gsd_run query config-get planner.stall_threshold_minutes --default 10 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 # Both values are stored in the project config.json, editable by any repo
 # contributor, and both flow into `$(( ))` arithmetic below. A non-numeric
 # value there is NOT a code-execution risk (empirically verified: bash's

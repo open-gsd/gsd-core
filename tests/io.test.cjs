@@ -703,6 +703,11 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   plans_no_line: 'FAIL',
   quick_resume_not_found: 'NO_INPUT',
   quick_resume_ambiguous: 'USAGE',
+  quick_task_dir_not_found: 'NO_INPUT',
+  quick_task_dir_ambiguous: 'UNAVAILABLE',
+  quick_task_unreadable: 'UNAVAILABLE',
+  quick_task_file_exists: 'FAIL',
+  quick_task_write_failed: 'FAIL',
   // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
   review_scope_plan_not_found: 'NO_INPUT',
   review_scope_plan_ambiguous: 'USAGE',
@@ -718,6 +723,20 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   verification_status_invalid: 'UNAVAILABLE',
   // #7875 adds WRONG_LAUNCHER, a verb asked of the other launcher: 47 -> 48.
   wrong_launcher: 'USAGE',
+  // #7877 adds the thirteen refusals of the run context: 48 -> 61.
+  unknown_workflow: 'USAGE',
+  unknown_flag: 'USAGE',
+  flag_needs_value: 'USAGE',
+  flag_conflict: 'USAGE',
+  missing_argument: 'USAGE',
+  unexpected_argument: 'USAGE',
+  invalid_argument: 'USAGE',
+  run_not_found: 'NO_INPUT',
+  run_unusable: 'UNAVAILABLE',
+  resume_conflict: 'USAGE',
+  phase_moved: 'UNAVAILABLE',
+  unsafe_phase_folder: 'UNAVAILABLE',
+  unknown_run_key: 'USAGE',
   usage: 'USAGE',
   unknown: 'FAIL',
 };
@@ -730,7 +749,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 48-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 66-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });

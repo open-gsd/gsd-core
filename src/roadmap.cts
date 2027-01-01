@@ -22,7 +22,7 @@ const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
 import cliExit = require('./cli-exit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC } = phaseIdMod;
+const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC, samePhaseReference, comparePhaseNum } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#6956)
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
 const { milestoneToken } = phaseIdDisplayMod;
@@ -38,7 +38,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo, currentMilestoneRawRanges, sameMilestoneVersion, blankCodeAndComments, detailsSummaryText, hasNameableContent, VERSION_TOKEN } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
@@ -198,10 +198,11 @@ function countPhasePlansAndSummaries(phaseDir: string, convention?: string | nul
  * pre-escaped phase source. Extracted (#3412) so tests can assert against the
  * exact production pattern instead of hand-duplicating it.
  * #1729: OPTIONAL_PHASE_TAG_SOURCE after the number tolerates a pre-colon ( ) tag.
+ * `captureBracket` adds the bracket id as the first group (bracket convention).
  */
-function buildPhaseHeadingRegex(escapedPhase: string, convention?: string | null): RegExp {
+function buildPhaseHeadingRegex(escapedPhase: string, convention?: string | null, captureBracket = false): RegExp {
   return new RegExp(
-    `^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}${escapedPhase}${OPTIONAL_PHASE_TAG_SOURCE}:\\s*(.+)$`,
+    `^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention, captureBracket)}${escapedPhase}${OPTIONAL_PHASE_TAG_SOURCE}:\\s*(.+)$`,
     'i'
   );
 }
@@ -385,6 +386,241 @@ function lookupRoadmapPhase(ctx: ProjectContext, phaseNum: string): PhaseSearchR
   return malformed ?? { found: false, phase_number: phaseNum };
 }
 
+/**
+ * The identity of a phase section. `bracket` is set for a heading with a bracket id, which is a part of the identity.
+ * `current` says that the section belongs to the current milestone; then `versions` holds the current version. Else
+ * it names the milestones of the section. An empty `versions` means: not known.
+ */
+type PhaseSection = { number: string; bracket?: { project: string; milestone: string }; versions: string[]; current: boolean };
+
+/** The text of a list item, heading or summary line without its marker. */
+const listText = (line: string): string => line
+  .replace(/^\s{0,10}(?:[-*+]|#{1,3})?\s{0,10}(?:\[[ xX]\]\s{0,10})?(?:<summary>\s{0,10})?/, '')
+  .replace(/<[^>]{0,200}>|\*/g, '');
+
+type Ancestor = { level: number; version: string | null; parent: Ancestor | null };
+
+/**
+ * The milestone version over each line: the summary of the innermost open `<details>` block, else the nearest heading
+ * above it that names one. One pass; `step` counts the work.
+ */
+function milestoneByLine(content: string, step: () => void = () => {}): Array<string | null> {
+  const doc = splitLines(content).join('\n');
+  const headings = new Map(tokenizeHeadings(doc).map((heading) => [heading.offset, heading]));
+  const tags = [...blankCodeAndComments(doc).matchAll(/<\/?details\b/gi)];
+  // A closed block restores the ancestors, so a heading inside it is no ancestor of a later line.
+  const blocks: Array<{ restore: Ancestor | null; summary: string | null }> = [];
+  let top: Ancestor | null = null;
+  let next = 0;
+  let offset = 0;
+  return splitLines(doc).map((line) => {
+    step();
+    for (; next < tags.length && tags[next].index <= offset; next += 1) {
+      step();
+      const at = tags[next].index;
+      if (tags[next][0].startsWith('</')) {
+        const closed = blocks.pop();
+        if (closed) top = closed.restore;
+      } else {
+        // Up to the next tag, so a block without a summary does not take a later one.
+        const summary = detailsSummaryText(doc.slice(at, Math.min(at + 1200, tags[next + 1]?.index ?? doc.length)));
+        blocks.push({ restore: top, summary: summary?.match(VERSION_TOKEN)?.[0] ?? null });
+      }
+    }
+    const heading = headings.get(offset);
+    offset += line.length + 1;
+    while (heading && top && top.level >= heading.level) {
+      step();
+      top = top.parent;
+    }
+    const version = blocks.at(-1)?.summary ?? top?.version ?? null;
+    if (heading) {
+      top = { level: heading.level, version: listMilestoneHeadings(`## ${heading.text}`)[0]?.version ?? top?.version ?? null, parent: top };
+    }
+    return version;
+  });
+}
+
+/** A line that can name phases, its milestone (null: none), and whether it is an unchecked checklist entry. */
+type PhaseEntry = { text: string; ids: string[]; version: string | null; open: boolean };
+
+/** The phase entries of ROADMAP.md: phase headings, checklist bullets and table rows. */
+function phaseEntries(content: string, convention: string | null): PhaseEntry[] {
+  const doc = splitLines(content).join('\n');
+  const versions = milestoneByLine(doc);
+  const byRow = new Map<string, string | null>();
+  // The milestone bullet that holds the lines indented below it.
+  let bullet: { indent: number; version: string } | null = null;
+  const lines = splitLines(blankFencesAndComments(doc)).flatMap((line, index) => {
+    const indent = line.length - line.trimStart().length;
+    const own = /^\s{0,40}[-*+]\s/.test(line) ? listMilestoneHeadings(`## ${listText(line)}`)[0]?.version : undefined;
+    if (own) bullet = { indent, version: own };
+    else if (line.trim() && bullet && indent <= bullet.indent) bullet = null;
+    const version = bullet?.version ?? versions[index];
+    byRow.set(line.trim(), version);
+    const ids = [...scanMilestonePhaseIds(line, convention)];
+    return ids.length > 0 ? [{ text: line, ids, version, open: /^\s{0,40}[-*+]\s{1,10}\[ \]/.test(line) }] : [];
+  });
+  const rows = collectTablePhaseRows(doc)
+    .map((row) => ({ text: row.row, ids: [row.id], version: byRow.get(row.row.trim()) ?? null, open: false }));
+  return [...lines, ...rows];
+}
+
+type RangeList = { version: string; first: string; last: string };
+
+/**
+ * The one phase list of a version line, without its markup; empty without one. The grammar:
+ *
+ *   list   = opener ("Phase" | "Phases") item { ("," | "&" | "and") [ "Phase" | "Phases" ] item }
+ *   opener = a dash or "--" with a space before it, an opening bracket, a colon or a comma
+ *   item   = number [ ("-" | "to" | "through") number ], with number = digits [ "." digits ]
+ *
+ * A number ends only at a space, the end of the text, a bracket, a comma, a ".", a ";", a ":" or a dash; a "/", "%",
+ * "+", "*" or "=" does not end it, even after a space (`1/4`, `1 %`). An item is valid when its number ends there and no
+ * word or number follows it, apart from a separator. A range as the first item after `Phases` is valid whatever follows.
+ * A pair makes a range when it runs upward; a second number with a leading zero needs a first number with one
+ * (`Phase 1-01` is an id). Else the first number is tried alone. The list ends before an item that is not valid. The
+ * first list with a valid item outside brackets counts, else the first inside them.
+ */
+function phaseList(text: string): Array<[string, string]> {
+  const tokens = [...text.matchAll(/\d+(?:\.\d+)?|\p{L}+|--|\S/gu)]
+    .map((match) => ({ word: match[0].toLowerCase(), spaced: /\s/.test(text.charAt(match.index - 1)) }));
+  const word = (at: number): string => tokens[at]?.word ?? '';
+  const isNumber = (at: number): boolean => /^\d/.test(word(at));
+  const isDash = (at: number): boolean => ['-', '–', '—', '--'].includes(word(at));
+  const isKeyword = (at: number): boolean => word(at) === 'phase' || word(at) === 'phases';
+  const isSeparator = (at: number): boolean => [',', '&', 'and'].includes(word(at));
+
+  const isAlnum = (at: number): boolean => hasNameableContent(word(at));
+  // The number before `at` ends there. A dash or "." with a letter or digit glued behind it goes on with the number.
+  const ends = (at: number): boolean => {
+    if (at >= tokens.length) return true;
+    if (tokens[at].spaced) return !['/', '%', '+', '*', '='].includes(word(at));
+    if (['(', ')', '[', ']', ',', ';', ':'].includes(word(at))) return true;
+    return (isDash(at) || word(at) === '.') && !(isAlnum(at + 1) && !tokens[at + 1].spaced);
+  };
+  const isValid = (end: number): boolean => ends(end) && (isSeparator(end) || !isAlnum(end));
+
+  // How deep each token stands in brackets. A bracket that never closes, or never opens, is none.
+  const depth = new Array<number>(tokens.length + 1).fill(0);
+  const open: Record<string, number[]> = { ')': [], ']': [] };
+  tokens.forEach((token, at) => {
+    if (token.word === '(' || token.word === '[') open[token.word === '(' ? ')' : ']'].push(at);
+    const from = open[token.word]?.pop();
+    if (from === undefined) return;
+    depth[from + 1] += 1;
+    depth[at] -= 1;
+  });
+  for (let at = 1; at < depth.length; at += 1) depth[at] += depth[at - 1];
+
+  let sideNote: Array<[string, string]> = [];
+  for (let opener = 0; opener < tokens.length; opener += 1) {
+    const opens = ['(', '[', ':', ','].includes(word(opener)) || (isDash(opener) && tokens[opener].spaced);
+    if (!opens || !isKeyword(opener + 1) || !tokens[opener + 2]?.spaced) continue;
+    const inside = depth[opener + 1] > 0;
+    // One list in brackets is enough; this keeps the work linear.
+    if (inside && sideNote.length > 0) continue;
+    const ranges: Array<[string, string]> = [];
+    let at = opener + 2;
+    while (isNumber(at)) {
+      const first = word(at);
+      const second = word(at + 2);
+      const isRange = ['-', '–', '—', 'to', 'through'].includes(word(at + 1)) && isNumber(at + 2) && ends(at + 3)
+        && (/^0\d/.test(first) || !/^0\d/.test(second)) && comparePhaseNum(first, second) <= 0
+        && ((ranges.length === 0 && word(opener + 1) === 'phases') || isValid(at + 3));
+      if (!isRange && !isValid(at + 1)) break;
+      const end = at + (isRange ? 3 : 1);
+      ranges.push([first, isRange ? second : first]);
+      if (!isSeparator(end)) break;
+      at = end + (isKeyword(end + 1) ? 2 : 1);
+    }
+    if (ranges.length === 0) continue;
+    if (!inside) return ranges;
+    sideNote = ranges;
+  }
+  return sideNote;
+}
+
+/** The phase lists of the versions, such as `- v1.0 MVP - Phases 1-4`: a bullet, heading or summary. */
+function rangeLists(content: string): RangeList[] {
+  return splitLines(blankFencesAndComments(content)).flatMap((line) => {
+    if (!/^\s{0,10}(?:[-*+]\s|#{1,3}\s|<summary)/.test(line)) return [];
+    const text = listText(line);
+    const ranges = phaseList(text);
+    const version = ranges.length > 0 ? listMilestoneHeadings(`## ${text}`)[0]?.version : undefined;
+    return version ? ranges.map(([first, last]) => ({ version, first, last })) : [];
+  });
+}
+
+/** A range holds each numbered phase from its first to its last number, in the order of phases. */
+function rangeHolds({ first, last }: RangeList, number: string): boolean {
+  return /^\d+(?:\.\d+)*$/.test(number) && comparePhaseNum(number, first) >= 0 && comparePhaseNum(number, last) <= 0;
+}
+
+/**
+ * The section that `roadmap get-phase` finds for `phaseNum`: the id that its heading (or table row) gives, and the
+ * milestone that it belongs to. Null without a section. Throws when ROADMAP.md is missing or cannot be read.
+ */
+function phaseSection(ctx: ProjectContext, phaseNum: string): PhaseSection | null {
+  requireProjectContext(ctx, 'phaseSection');
+  const raw = fs.readFileSync(planningPaths(ctx).roadmap, 'utf-8');
+  const found = lookupRoadmapPhase(ctx, phaseNum);
+  if (found.found !== true || !('section' in found) || !found.section) return null;
+  const section = found.section;
+  const convention = resolvePhaseIdConvention(ctx);
+  const heading = tokenizeHeadings(section)[0]?.text ?? '';
+  const capturing = convention === 'bracket';
+  const match = heading.match(buildPhaseHeadingRegex('([^\\s:(]+)', convention, capturing));
+  const [bracketId, headingNumber] = capturing ? [match?.[1], match?.[2]] : [undefined, match?.[1]];
+  const [project, milestone] = bracketId?.split('.') ?? [];
+  const number = headingNumber
+    ?? collectTablePhaseRows(raw).find((row) => row.row.trim() === section)?.id
+    ?? phaseNum;
+  const bracket = project && milestone ? { project, milestone } : undefined;
+
+  const ranges = currentMilestoneRawRanges(raw, ctx, convention);
+  const inRange = [ranges?.primary, ranges?.details].some((range) => !!range && raw.slice(range.start, range.end).includes(section));
+  const headingVersion = ranges ? listMilestoneHeadings(splitLines(raw.slice(ranges.primary.start))[0])[0]?.version : undefined;
+  // Without a heading of the current milestone, the version of STATE.
+  const currentVersion = headingVersion ?? getMilestoneInfo(ctx).value?.version;
+  const isCurrent = (version: string): boolean => currentVersion === undefined ? inRange : sameMilestoneVersion(version, currentVersion);
+  const belongsTo = (versions: string[], current: boolean): PhaseSection => {
+    const ofCurrent = currentVersion === undefined ? [] : [currentVersion];
+    return { number, bracket, versions: current ? ofCurrent : versions, current };
+  };
+
+  // Its own milestone heading decides.
+  const at = Math.max(raw.indexOf(section), 0);
+  const own = milestoneByLine(raw)[splitLines(raw.slice(0, at)).length - 1];
+  if (own !== null) return belongsTo([own], isCurrent(own));
+  // Shared details: the lists of the milestones decide.
+  const entries = phaseEntries(raw, convention);
+  const named = entries.filter((entry) => (!bracket || entry.text.includes(`${bracket.project}.${bracket.milestone}`))
+    && entry.ids.some((id) => samePhaseReference(id, number)));
+  const withRange = rangeLists(raw);
+  // Restarted numbers: a current milestone that names no phase has the open entries that no milestone holds.
+  const namesNone = currentVersion !== undefined
+    && ![...entries, ...withRange].some((list) => list.version !== null && isCurrent(list.version));
+  const listed = [...new Set([
+    ...named.flatMap((entry) => entry.version ?? []),
+    ...withRange.filter((list) => !bracket && rangeHolds(list, number)).map((list) => list.version),
+    ...(namesNone && named.some((entry) => entry.open && entry.version === null) ? [currentVersion] : []),
+  ])];
+  if (listed.length > 0) return belongsTo(listed, listed.some(isCurrent));
+  // A roadmap without any milestone section or list has only current sections, as `roadmap analyze` reads it.
+  const located = withRange.length > 0 || listMilestoneHeadings(raw).length > 0 || /<summary[^>]{0,200}>[^<]{0,200}v\d+\.\d+/i.test(raw);
+  return belongsTo([], inRange || !located);
+}
+
+/** The id of each phase section of ROADMAP.md: its phase headings and table rows. */
+function phaseSectionIds(ctx: ProjectContext): string[] {
+  requireProjectContext(ctx, 'phaseSectionIds');
+  const raw = fs.readFileSync(planningPaths(ctx).roadmap, 'utf-8');
+  const pattern = buildPhaseHeadingRegex('([^\\s:(]+)', resolvePhaseIdConvention(ctx));
+  const headings = tokenizeHeadings(raw).flatMap((heading) => heading.text.match(pattern)?.[1] ?? []);
+  return [...headings, ...collectTablePhaseRows(raw).map((row) => row.id)];
+}
+
 function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapGetPhase');
   // A sentinel id is answered as not found whether or not there is a ROADMAP.md.
@@ -457,6 +693,21 @@ type AnalyzePhaseCollection = {
 // milestone-qualified occurrence identity, #2761 M1) live in roadmap-parser.cts
 // beside `checklistEntrySrc`: `state`'s declared-phase count (#6785) reads the
 // same bullets through the same three owners.
+
+/** The disk status of one phase folder, for the report rows and for {@link phaseFolderStatus} (#7877). */
+function readDiskStatus(dirPath: string, convention: string | null | undefined, has: { hasResearch: boolean; hasContext: boolean }) {
+  const ps = phaseStatus(dirPath, { convention });
+  return { statusError: ps.value.statusError, diskStatus: toDiskStatus(ps.value.status, has) as string, scope: ps.scope };
+}
+
+/** The same reading for one folder. `partial` says that a part of the folder could not be read. */
+function phaseFolderStatus(ctx: ProjectContext, dirPath: string): { statusError: PhaseStatusError; diskStatus: string; partial: boolean } {
+  const convention = resolvePhaseIdConvention(ctx);
+  const counts = countPhasePlansAndSummaries(dirPath, convention);
+  const read = readDiskStatus(dirPath, convention, counts);
+  const partial = [counts.scope, read.scope].some((scope) => scope === SCOPE.UNREADABLE || scope === SCOPE.TRUNCATED);
+  return { statusError: read.statusError, diskStatus: read.diskStatus, partial };
+}
 
 /**
  * #3165: scan `content` for phase-detail headings (`##/###/#### Phase N: Name`)
@@ -614,9 +865,9 @@ function collectAnalyzePhases(
       // if/else re-derivation. `convention` still threads through so a
       // bracket phase's verification report resolves and scopes like its
       // legacy twin (#612).
-      const ps = phaseStatus(path.join(phasesDir, dirMatch), { convention });
-      statusError = firstStatusError(statusError, ps.value.statusError);
-      diskStatus = toDiskStatus(ps.value.status, { hasResearch, hasContext });
+      const read = readDiskStatus(path.join(phasesDir, dirMatch), convention, { hasResearch, hasContext });
+      statusError = firstStatusError(statusError, read.statusError);
+      diskStatus = read.diskStatus;
     }
 
     // Check ROADMAP checkbox status. #4965: line-anchored, label-first — the
@@ -712,9 +963,9 @@ function collectAnalyzePhases(
       tContextScope = counts.scope;
       // #5060: route through the Phase Status Module's owner rather than the
       // fixed 'ok' sentinel this row used to emit.
-      const tps = phaseStatus(path.join(phasesDir, dirMatchA), { convention });
-      statusError = firstStatusError(statusError, tps.value.statusError);
-      tDiskStatus = toDiskStatus(tps.value.status, { hasResearch: tHasResearch, hasContext: tHasContext });
+      const read = readDiskStatus(path.join(phasesDir, dirMatchA), convention, { hasResearch: tHasResearch, hasContext: tHasContext });
+      statusError = firstStatusError(statusError, read.statusError);
+      tDiskStatus = read.diskStatus;
     }
     phases.push({
       number: tr.id,
@@ -2739,6 +2990,11 @@ export = {
   lookupRoadmapPhase,
   getRoadmapPhaseWithFallback,
   cmdRoadmapAnalyze,
+  phaseSection,
+  phaseSectionIds,
+  milestoneByLine,
+  phaseList,
+  phaseFolderStatus,
   cmdRoadmapMilestoneScope,
   cmdRoadmapUpdatePlanProgress,
   cmdRoadmapAnnotateDependencies,

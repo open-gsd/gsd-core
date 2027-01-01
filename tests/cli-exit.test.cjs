@@ -670,9 +670,11 @@ describe('regressions', () => {
       // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 36 -> 37.
       // #6530 adds QUICK_RESUME_NOT_FOUND and QUICK_RESUME_AMBIGUOUS for `init.quick --resume`: 37 -> 39.
       // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
-      // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 46 -> 47.
-      // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 47 -> 48.
-      assert.strictEqual(seen.reasonCount, 48);
+      // #6533 adds the five QUICK_TASK_* refusals of the quick render and quick-tasks-task-json: 46 -> 51.
+      // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 51 -> 52.
+      // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 52 -> 53.
+      // #7877 adds the thirteen refusals of the run context: 53 -> 66.
+      assert.strictEqual(seen.reasonCount, 66);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -686,9 +688,13 @@ describe('regressions', () => {
         'CONFIG_DEFAULTS_INVALID', 'CONFIG_DEFAULTS_WRITE_FAILED', 'CONFIG_DEFAULTS_LOCK_UNAVAILABLE',
         'CONFIG_DEFAULTS_LOCK_RELEASE_FAILED', 'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE', 'STATE_PLANS_NO_LINE',
         'QUICK_RESUME_NOT_FOUND', 'QUICK_RESUME_AMBIGUOUS', 'LOCK_UNAVAILABLE',
+        'QUICK_TASK_DIR_NOT_FOUND', 'QUICK_TASK_DIR_AMBIGUOUS', 'QUICK_TASK_UNREADABLE', 'QUICK_TASK_FILE_EXISTS', 'QUICK_TASK_WRITE_FAILED',
         'REVIEW_SCOPE_PLAN_NOT_FOUND', 'REVIEW_SCOPE_PLAN_AMBIGUOUS', 'REVIEW_SCOPE_PLAN_NAME_CLASH',
         'REVIEW_SCOPE_EMPTY', 'REVIEW_SCOPE_UNREADABLE', 'REVIEW_SCOPE_APPEND_REFUSED', 'REVIEW_SCOPE_WRITE_FAILED',
         'WRONG_LAUNCHER',
+        'UNKNOWN_WORKFLOW', 'UNKNOWN_FLAG', 'FLAG_NEEDS_VALUE', 'FLAG_CONFLICT', 'MISSING_ARGUMENT',
+        'UNEXPECTED_ARGUMENT', 'INVALID_ARGUMENT', 'RUN_NOT_FOUND', 'RUN_UNUSABLE',
+        'RESUME_CONFLICT', 'PHASE_MOVED', 'UNSAFE_PHASE_FOLDER', 'UNKNOWN_RUN_KEY',
       ].sort());
       assert.deepEqual(seen.phaseReasons, ['phase_id_collision', 'ambiguous_phase_owner', 'phase_naming_not_custom']);
       assert.ok(

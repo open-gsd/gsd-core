@@ -25,8 +25,8 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the dispatch check did not run" >&2; exit 1; }
 CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)
 : "${GSD_WS?}"
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || IS_PROTECTED=""
-if [ -z "$IS_PROTECTED" ]; then
+IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ git.base-branch --is-protected failed; the check goes on without the answer" >&2; IS_PROTECTED=unknown; }
+if [ -z "$IS_PROTECTED" ] || [ "$IS_PROTECTED" = unknown ]; then
   echo "⚠ Could not determine whether '$CURRENT_BRANCH' is protected — the query failed. Continuing." >&2
 elif [ "$IS_PROTECTED" != false ]; then
   echo "PROTECTED_SEQUENTIAL_DISPATCH: '$CURRENT_BRANCH' is a protected branch and git.allow_default_branch_commits is not true; the sequential executor would refuse every commit." >&2
@@ -47,7 +47,7 @@ The check halts on any value other than `false`, matching the executor's `!= "fa
 A non-zero exit WITHOUT the marker (for example a shell that does not find `gsd_run`)
 also means stop: do not dispatch.
 
-Never dispatch the sequential executor while this check halts. Only the empty-result "could not
+Never dispatch the sequential executor while this check halts. Only the "could not
 determine" warning continues: the executor's own fail-closed refusal still applies.
 
 ## Root pin — ORCHESTRATOR build-time embed (#4254; NOT a sub-agent runtime step)

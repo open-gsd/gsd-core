@@ -1023,23 +1023,15 @@ const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs'
 
 test('codex emit stamps its own runtime default into the runtime-resolution line', () => {
   const line =
-    'RUNTIME=$(gsd_run query config-get runtime --default claude --raw 2>/dev/null || echo "claude")\n';
+    'RUNTIME=$(gsd_run query config-get runtime --default claude --raw) || exit\n';
   const out = conversion._applyRuntimeRewrites(line, 'codex', '$HOME/.codex/', true, undefined);
   assert.ok(
     out.includes('config-get runtime --default codex --raw'),
     `Expected 'config-get runtime --default codex --raw' in output; got:\n${out}`,
   );
   assert.ok(
-    out.includes('|| echo "codex")'),
-    `Expected '|| echo "codex")' in output; got:\n${out}`,
-  );
-  assert.ok(
     !out.includes('--default claude'),
     `Expected '--default claude' to be fully rewritten; got:\n${out}`,
-  );
-  assert.ok(
-    !out.includes('echo "claude"'),
-    `Expected 'echo "claude"' to be fully rewritten; got:\n${out}`,
   );
 });
 
@@ -1056,7 +1048,7 @@ test('codex emit leaves workflow.use_worktrees at the true default — isolation
   // is now held by the isolation gate's fail-closed resolution, not by a
   // name-scoped install-time default.
   const line =
-    'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")\n';
+    'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit\n';
   const out = conversion._applyRuntimeRewrites(line, 'codex', '$HOME/.codex/', true, undefined);
   assert.strictEqual(
     conversion._negotiatedDispatchIsolation('codex'),
@@ -1075,7 +1067,7 @@ test('claude runtime does NOT rewrite the runtime default — stamping is non-cl
   // #1521 generalizes stamping to ALL non-Claude runtimes. The negative case
   // (no stamping) is now the 'claude' runtime, not other non-Claude runtimes.
   const line =
-    'RUNTIME=$(gsd_run query config-get runtime --default claude --raw 2>/dev/null || echo "claude")\n';
+    'RUNTIME=$(gsd_run query config-get runtime --default claude --raw) || exit\n';
   const out = conversion._applyRuntimeRewrites(line, 'claude', '$HOME/.claude/', true, undefined);
   assert.ok(
     out.includes('--default claude --raw'),
@@ -1098,10 +1090,10 @@ test('regression: every edited workflow gets codex-stamped (source↔engine pari
   // requires a typed-IR builder for. No such IR exists yet for the shell
   // rewrite output; production change out of scope here. Tracked under #3090.
   const WORKFLOWS = ['execute-phase.md', 'autonomous.md', 'manager.md', 'diagnose-issues.md', 'quick.md'];
-  const CLAUDE_RUNTIME = 'config-get runtime --default claude --raw 2>/dev/null || echo "claude"';
-  const CODEX_RUNTIME = 'config-get runtime --default codex --raw 2>/dev/null || echo "codex"';
-  const TRUE_WT = 'config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"';
-  const FALSE_WT = 'config-get workflow.use_worktrees --default false --raw 2>/dev/null || echo "false"';
+  const CLAUDE_RUNTIME = 'config-get runtime --default claude --raw';
+  const CODEX_RUNTIME = 'config-get runtime --default codex --raw';
+  const TRUE_WT = 'config-get workflow.use_worktrees --default true --raw';
+  const FALSE_WT = 'config-get workflow.use_worktrees --default false --raw';
   for (const wf of WORKFLOWS) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', wf), 'utf8');
     const out = conversion._applyRuntimeRewrites(src, 'codex', '$HOME/.codex/', true, undefined);
@@ -1128,7 +1120,7 @@ test('property: runtime stamping applies for ALL non-claude runtimes; only claud
   // Use the canonical list from the conversion module to avoid hand-rolled array drift.
   const { NON_CLAUDE_RUNTIMES } = conversion;
   const RUNTIMES = ['claude', ...NON_CLAUDE_RUNTIMES];
-  const line = 'RUNTIME=$(gsd_run query config-get runtime --default claude --raw 2>/dev/null || echo "claude")\n';
+  const line = 'RUNTIME=$(gsd_run query config-get runtime --default claude --raw) || exit\n';
   fc.assert(fc.property(fc.constantFrom(...RUNTIMES), (rt) => {
     const out = conversion._applyRuntimeRewrites(line, rt, `$HOME/.${rt}/`, true, undefined);
     return rt === 'claude'
@@ -1140,8 +1132,8 @@ test('property: runtime stamping applies for ALL non-claude runtimes; only claud
 test('property: codex stamping is idempotent on resolution lines (#1515)', () => {
   fc.assert(fc.property(fc.constantFrom('runtime', 'use_worktrees'), (which) => {
     const line = which === 'runtime'
-      ? 'RUNTIME=$(gsd_run query config-get runtime --default claude --raw 2>/dev/null || echo "claude")\n'
-      : 'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")\n';
+      ? 'RUNTIME=$(gsd_run query config-get runtime --default claude --raw) || exit\n'
+      : 'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit\n';
     const once = conversion._applyRuntimeRewrites(line, 'codex', '$HOME/.codex/', true, undefined);
     const twice = conversion._applyRuntimeRewrites(once, 'codex', '$HOME/.codex/', true, undefined);
     return once === twice;
@@ -1189,9 +1181,9 @@ const WORKFLOWS = [
   'execute-phase.md', 'autonomous.md', 'manager.md', 'diagnose-issues.md', 'quick.md',
 ];
 
-const CLAUDE_RUNTIME_LINE = 'config-get runtime --default claude --raw 2>/dev/null || echo "claude"';
-const TRUE_WT_LINE = 'config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"';
-const FALSE_WT_LINE = 'config-get workflow.use_worktrees --default false --raw 2>/dev/null || echo "false"';
+const CLAUDE_RUNTIME_LINE = 'config-get runtime --default claude --raw';
+const TRUE_WT_LINE = 'config-get workflow.use_worktrees --default true --raw';
+const FALSE_WT_LINE = 'config-get workflow.use_worktrees --default false --raw';
 
 // ---------------------------------------------------------------------------
 // Parity across ALL non-Claude runtimes × all 5 workflows
@@ -1203,6 +1195,10 @@ test('parity: every non-Claude runtime stamps its own runtime default, and use_w
   // source — substring-matching it is the "Rendered file" row CONTRIBUTING
   // requires a typed-IR builder for. No such IR exists yet for the shell
   // rewrite output; production change out of scope here. Tracked under #3090.
+  const executePhase = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
+  assert.ok(executePhase.includes(CLAUDE_RUNTIME_LINE) && executePhase.includes(TRUE_WT_LINE),
+    'execute-phase.md holds neither read in the form the installer rewrites');
+
   for (const rt of NON_CLAUDE) {
     const isolation = conversion._negotiatedDispatchIsolation(rt);
     for (const wf of WORKFLOWS) {
@@ -1221,7 +1217,7 @@ test('parity: every non-Claude runtime stamps its own runtime default, and use_w
       // If the source had a runtime read, the output must have --default <rt>
       if (src.includes(CLAUDE_RUNTIME_LINE)) {
         assert.ok(
-          out.includes(`config-get runtime --default ${rt} --raw 2>/dev/null || echo "${rt}"`),
+          out.includes(`config-get runtime --default ${rt} --raw`),
           `${rt}/${wf}: runtime line not stamped to --default ${rt}`,
         );
       }
@@ -1263,7 +1259,7 @@ test('parity: every non-Claude runtime stamps its own runtime default, and use_w
 
 test('regression #2652: _stampNonClaudeRuntimeDefaults leaves use_worktrees alone for every runtime that negotiates a worktree isolation', () => {
   const line =
-    'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")\n';
+    'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit\n';
 
   // The set is derived from the registry, not hand-listed, so a newly declared
   // worktree host is covered the moment it lands — the same reason
@@ -1468,7 +1464,7 @@ test('claude runtime leaves runtime default and use_worktrees=true unchanged (#1
 
 test('property: _stampNonClaudeRuntimeDefaults stamps each non-claude runtime and leaves claude unchanged (#1521)', () => {
   const line =
-    'RUNTIME=$(gsd_run query config-get runtime --default claude --raw 2>/dev/null || echo "claude")\n';
+    'RUNTIME=$(gsd_run query config-get runtime --default claude --raw) || exit\n';
   fc.assert(
     fc.property(fc.constantFrom(...NON_CLAUDE, 'claude'), (rt) => {
       const out = conversion._applyRuntimeRewrites(line, rt, `$HOME/.${rt}/`, true, undefined);
@@ -1492,8 +1488,8 @@ test('property: _stampNonClaudeRuntimeDefaults is idempotent (#1521)', () => {
       (rt, which) => {
         const line =
           which === 'runtime'
-            ? 'RUNTIME=$(gsd_run query config-get runtime --default claude --raw 2>/dev/null || echo "claude")\n'
-            : 'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")\n';
+            ? 'RUNTIME=$(gsd_run query config-get runtime --default claude --raw) || exit\n'
+            : 'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit\n';
         const once = conversion._applyRuntimeRewrites(line, rt, `$HOME/.${rt}/`, true, undefined);
         const twice = conversion._applyRuntimeRewrites(once, rt, `$HOME/.${rt}/`, true, undefined);
         return once === twice;
@@ -1655,8 +1651,8 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
   const { NON_CLAUDE_RUNTIMES } = conversion;
 
   const RUNTIME_BRANCH_WORKFLOWS = ['settings.md', 'health.md'];
-  const CLAUDE_RUNTIME_LINE = 'config-get runtime --default claude --raw 2>/dev/null || echo "claude"';
-  const TRUE_WT_LINE = 'config-get workflow.use_worktrees --raw 2>/dev/null || echo "true"';
+  const CLAUDE_RUNTIME_LINE = 'config-get runtime --default claude --raw';
+  const TRUE_WT_LINE = 'config-get workflow.use_worktrees --default true --raw';
   // #2486 review round 2 (#2584): the capability read that replaced the runtime-name
   // gate. Round 4: `inspect-dispatch-isolation`, the side-effect-free inspection verb —
   // the recording `dispatch-isolation` verb stamps the executor-dispatch sentinel as an
@@ -1669,10 +1665,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
   // actually learned, the same shape the execution-side isolation gate uses.
   // Pinned as two invariants rather than one long literal so that reformatting
   // the block does not fail the test while a semantic regression still does.
-  // The read may carry the workstream argument between `--raw` and the redirect.
-  const ISOLATION_LINE = /_INSPECTED_RAW=\$\(gsd_run query inspect-dispatch-isolation --raw(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? 2>\/dev\/null\)/;
+  // The read may carry the workstream argument after `--raw`. Its stderr shows (#7876).
+  const ISOLATION_LINE = /_INSPECTED_RAW=\$\(gsd_run query inspect-dispatch-isolation --raw(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\)/;
   const ISOLATION_RESOLVED_FLAG = 'INSPECTED_RESOLVED';
-  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw[^\n]*2>\/dev\/null \|\| echo/;
+  const ISOLATION_COLLAPSING_FALLBACK = /inspect-dispatch-isolation --raw[^\n]*\|\| echo/;
   const readWorkflow = (wf) =>
     fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', wf), 'utf8');
 
@@ -1795,10 +1791,10 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       }
     });
 
-    // settings.md's current-value read: bare (no --default, no fallback, so absence is
-    // empty output) and aimed at the active workstream's config (#7417).
+    // settings.md's current-value read: `--default ""` (so absence is empty output), a stop on a
+    // failed read (#7876), and aimed at the active workstream's config (#7417).
     const SETTINGS_WT_READ =
-      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)';
+      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit';
 
     test('the isolation read is runtime-neutral — no per-runtime stamping rewrites it', () => {
       // inspect-dispatch-isolation resolves the runtime internally and fail-closes,
@@ -1905,11 +1901,11 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // on a stamped emit, wrong on the un-stamped source/Claude emit. Pin the
       // stamp-independent shape settings.md already uses.
       assert.ok(
-        src.includes('USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
-        'health.md: the W025 worktrees read must be bare — a --default/|| fallback collapses key-absent into explicit-true (#2486 Major 1)',
+        src.includes('USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default "" --raw) || exit'),
+        'health.md: the W025 read must give empty for an absent key and stop on a failed read (#2486 Major 1, #7876)',
       );
       assert.ok(
-        !/workflow\.use_worktrees --raw 2>\/dev\/null \|\| echo/.test(src),
+        !/config-get workflow\.use_worktrees[^\n]*\|\| echo/.test(src),
         'health.md: the W025 read reintroduced a fallback, so it depends on install-time stamping again (#2486 Major 1)',
       );
       assert.ok(
@@ -1937,25 +1933,32 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
           'gsd_run() {',
           '  case "$*" in',
           `    *inspect-dispatch-isolation*) printf '%s' ${JSON.stringify(isolation)} ;;`,
-          // Faithful to the real CLI: `config-get` EXITS NON-ZERO for an absent
-          // key, it does not print empty and succeed. A stub that succeeds here
-          // would let `|| echo "true"` be reintroduced and still pass — the
-          // fallback only triggers on failure (#2486 round-7 review, Major 4).
-          worktreesOut === ''
-            ? '    *"config-get workflow.use_worktrees"*) return 1 ;;'
-            : `    *"config-get workflow.use_worktrees"*) printf '%s' ${JSON.stringify(worktreesOut)} ;;`,
+          // Faithful to the real CLI: for an absent key `config-get` EXITS NON-ZERO
+          // without `--default`, and prints the default with it (#2486 round-7
+          // review, Major 4). `worktreesOut === null` is a read that fails.
+          worktreesOut === null
+            ? '    *"config-get workflow.use_worktrees"*) echo "Error: config read failed" >&2; return 3 ;;'
+            : worktreesOut === ''
+              ? '    *"config-get workflow.use_worktrees --default "*) printf \'\' ;;\n    *"config-get workflow.use_worktrees"*) return 1 ;;'
+              : `    *"config-get workflow.use_worktrees"*) printf '%s' ${JSON.stringify(worktreesOut)} ;;`,
           "    *) printf '' ;;",
           '  esac; }',
           block,
         ].join('\n');
-        const scriptPath = path.join(scratch, `w025-${isolation}-${worktreesOut || 'absent'}.sh`);
+        const scriptPath = path.join(scratch, `w025-${isolation}-${worktreesOut === null ? 'failed' : worktreesOut || 'absent'}.sh`);
         fs.writeFileSync(scriptPath, harness);
         const res = runHook(scriptPath, [], { interpreter: 'bash' });
         assert.equal(
           res.outcome, 'exited',
           `W025 block did not complete cleanly: outcome=${res.outcome} ${res.stderr || ''}`,
         );
-        assert.equal(res.exitCode, 0, `W025 block exited ${res.exitCode}: ${res.stderr}`);
+        if (worktreesOut === null) {
+          // #7876: the block stops with the status of the read, and its message shows.
+          assert.equal(res.exitCode, 3, res.stderr);
+          assert.match(res.stderr, /config read failed/);
+        } else {
+          assert.equal(res.exitCode, 0, `W025 block exited ${res.exitCode}: ${res.stderr}`);
+        }
         return res.stdout.includes('W025:');
       };
 
@@ -1966,6 +1969,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
         false,
         'W025 fired on an ABSENT use_worktrees key — the warning claims the config "sets" a non-false value, and it does not (#2486 Major 1 repro)',
       );
+      assert.equal(fire('none', null), false, 'W025 fired after a failed read of the key');
       // The defect W025 actually exists for.
       assert.equal(
         fire('none', 'true'),
@@ -3124,4 +3128,33 @@ describe('#5790: Copilot and Codex agent converters read block-list tools', () =
       assert.strictEqual(installJs.convertClaudeAgentToCodexAgent(src), moduleJs.convertClaudeAgentToCodexAgent(src));
     }
   });
+});
+
+// #7876: a shipped read takes its default from the verb and stops its block on failure. The installer must set the
+// same default for each runtime in that form, with and without the forwarded workstream.
+describe('#7876 installer defaults in the form that stops on failure', () => {
+  const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+  const workstreams = [
+    ['no workstream', ''],
+    ['the workstream', ' ${GSD_WS:+--ws=${GSD_WS##* }}'],
+    ['the workstream, spelled with [[:space:]]', ' ${GSD_WS:+--ws=${GSD_WS##*[[:space:]]}}'],
+  ];
+  const rewrite = (line, runtime) => conversion._stampNonClaudeRuntimeDefaults(line, runtime);
+
+  for (const [name, ws] of workstreams) {
+    test(`runtime read with ${name}: each runtime gets its own name as the default`, () => {
+      const line = (value) => `RUNTIME=$(gsd_run query config-get runtime --default ${value} --raw${ws}) || exit\n`;
+      for (const runtime of ['claude', ...conversion.NON_CLAUDE_RUNTIMES]) {
+        assert.strictEqual(rewrite(line('claude'), runtime), line(runtime), runtime);
+      }
+    });
+
+    test(`use_worktrees read with ${name}: a runtime without isolation gets false, each other keeps true`, () => {
+      const line = (value) => `USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default ${value} --raw${ws}) || exit\n`;
+      for (const runtime of ['claude', ...conversion.NON_CLAUDE_RUNTIMES]) {
+        const isolated = conversion._negotiatedDispatchIsolation(runtime) !== 'none';
+        assert.strictEqual(rewrite(line('true'), runtime), line(isolated ? 'true' : 'false'), runtime);
+      }
+    });
+  }
 });

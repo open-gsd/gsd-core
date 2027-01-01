@@ -325,6 +325,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         toVersion: r.toVersion ?? null,
         requiresConsent: r.requiresConsent ?? null,
         blockReasons: r.blockReasons ?? null,
+        consentReasons: r.consentReasons ?? null,
         disclosure: r.disclosure ? trust.summarizeDisclosure(r.disclosure) : null,
         // #7875: the ledger names the source, so it goes out through the filter.
         ...(r.source === undefined ? {} : { source: printableArg(r.source), sourceAccepted: r.sourceAccepted }),
@@ -363,7 +364,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         // 'aborted' always means "needs consent" (see install) — handle it independently of the
         // requiresConsent flag so it never falls through to the generic blocked arm.
         error(
-          [`capability update for "${id}" needs your consent to its executable surface:`]
+          [`capability update for "${id}" needs your consent:`]
+            .concat((r.consentReasons || []).map((code) => '  ' + lifecycle.CONSENT_REASON_TEXT[code]))
             .concat(r.source === undefined ? [] : [
               `  source: ${r.source}${r.sourceAccepted ? '' : ' (not a source that you accepted on this machine)'}`,
             ])

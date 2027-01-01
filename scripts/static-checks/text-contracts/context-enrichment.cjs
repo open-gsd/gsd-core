@@ -11,6 +11,8 @@ const VERIFY_STEP = 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md
 const PLAN = 'gsd-core/workflows/plan-phase.md';
 const GATE = 'CONTEXT_WINDOW >= 500000';
 const ENRICHMENT_WINDOW = 500;
+// `--default` gives the value of an absent key, and a failed read stops the block (#7876).
+const DEFAULTED_READ = /^CONTEXT_WINDOW=\$\(gsd_run query config-get context_window --default 200000 --raw[^\n]*\) \|\| exit$/m;
 
 module.exports = {
   id: 'context-enrichment',
@@ -18,7 +20,7 @@ module.exports = {
     ctx.doc(EXECUTE)
       .has('CONTEXT_WINDOW', 'execute-phase.md should reference the CONTEXT_WINDOW variable')
       .has('config-get context_window', 'execute-phase.md should read context_window via config-get')
-      .has('|| echo "200000"', 'execute-phase.md should default CONTEXT_WINDOW to 200000')
+      .has(DEFAULTED_READ, 'execute-phase.md should default CONTEXT_WINDOW to 200000')
       .has(GATE, 'execute-phase.md should gate enrichment on CONTEXT_WINDOW >= 500000')
       .has('prior_wave_summaries', 'execute-phase.md should include prior_wave_summaries in the enrichment block')
       .has('CONTEXT.md', 'execute-phase.md should reference CONTEXT.md in the conditional enrichment')
@@ -50,6 +52,6 @@ module.exports = {
       .has('CONTEXT.md', 'plan-phase.md should reference CONTEXT.md in the cross-phase enrichment')
       .satisfies((text) => text.includes('cross-phase') || text.includes('Cross-phase'), 'plan-phase.md should mention cross-phase context')
       .has('SUMMARY.md', 'plan-phase.md should reference prior SUMMARY.md files')
-      .has('|| echo "200000"', 'plan-phase.md should default CONTEXT_WINDOW to 200000');
+      .has(DEFAULTED_READ, 'plan-phase.md should default CONTEXT_WINDOW to 200000');
   },
 };

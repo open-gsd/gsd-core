@@ -71,7 +71,7 @@ When SUBCMD=list:
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 ls -d "${PLANNING_ROOT}"/quick/*/  2>/dev/null
 ```
@@ -81,7 +81,7 @@ For each directory found:
 - Check whether `SUMMARY.md` exists. If so, read `status` from its frontmatter via:
   ```bash
   : "${GSD_WS?}"
-  PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+  PLANNING_ROOT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
   : "${PLANNING_ROOT:?}"
   "__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query frontmatter.get "${PLANNING_ROOT}/quick/{dir}/SUMMARY.md" status
   ```
@@ -119,7 +119,7 @@ When SUBCMD=status and SLUG is set (already validated):
 Look the task up by its exact slug using the same lookup that `resume` uses (never a `*-{SLUG}` glob):
 ```bash
 : "${GSD_WS?}"
-STATUS_INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}")
+STATUS_INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}") || exit
 ```
 
 If the command fails, print its message and stop (no task has that slug, or it names several).
@@ -136,6 +136,7 @@ Last action: {last meaningful line of the summary, or "none"}
 
 ---
 Resume with: /skill:gsd-quick resume {slug}
+{If `resume.has_task_file` is true: "Note: this task scheduled annotated capability hooks. A resumed run does not evaluate its annotated hooks and gates again, not even a gate that stopped the task."}
 ```
 
 Do not spawn an agent. STOP after printing.
@@ -150,7 +151,7 @@ When SUBCMD=resume and SLUG is set (already validated):
    `task_dir`, and `branch_name`, and never allocates a new ID:
    ```bash
    : "${GSD_WS?}"
-   RESUME_INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}")
+   RESUME_INIT=$("__GSD_PI_ENGINE_ROOT__/gsd-core/bin/gsd_run" query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}") || exit
    ```
 2. If the command fails, print its message and stop. It fails when no task has that slug
    (`No quick task found with slug: {SLUG}`) and when the slug names more than one task directory

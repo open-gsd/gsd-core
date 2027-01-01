@@ -27,7 +27,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.manager ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.manager ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -75,7 +75,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.manager ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.manager ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -266,8 +266,7 @@ Planning runs autonomously. **First resolve whether background dispatch is safe.
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `FLATTEN` is `false`:** Spawn a background agent that delegates to the Skill pipeline with any configured flags:
@@ -322,8 +321,7 @@ Execution runs autonomously. **First resolve whether background dispatch is safe
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "true")
+FLATTEN=$(gsd_run query dispatch-should-flatten --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 **If `FLATTEN` is `false`:** Spawn a background agent that delegates to the Skill pipeline with any configured flags:

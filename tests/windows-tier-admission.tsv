@@ -8,7 +8,7 @@ tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spa
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its `.planning` store is a junction on Windows, and its file-symlink cases skip themselves there (symlink creation needs privilege)
 tests/6906-antigravity-resolved-config-dir.test.cjs	#6906: joins the tier: config-dir paths are written into installed hooks
 tests/7111-complete-milestone-quick-root.test.cjs	#7111: joins the tier: runs the shipped complete-milestone shell fences against real workstream paths
-tests/add-remove-phase-workstream.test.cjs	#7117: runs the shipped add-phase and remove-phase shell fences against real git and workstream paths
+tests/active-workstream-store.platform.test.cjs	#7975: the session pointer rules use mode bits, file links and owner checks
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
 tests/adr-612-bracket-write-path.test.cjs	baseline (#6551)
 tests/adr-index-gate.test.cjs	baseline (#6551)
@@ -46,6 +46,7 @@ tests/check-update-config-dir.test.cjs	baseline (#6551)
 tests/check-update-fail-open.test.cjs	baseline (#6551)
 tests/chunked-planning-parallel.test.cjs	baseline (#6551)
 tests/ci-conformance-pr-gating.test.cjs	baseline (#6551)
+tests/ci-full-lane-sharding.test.cjs	#8081: joins the tier: runs the shard count step of the workflow in bash through the process seam, carries the win32 skip
 tests/ci-rebase-check.test.cjs	baseline (#6551)
 tests/ci-test-scope.test.cjs	baseline (#6551)
 tests/claude-loader-env.test.cjs	baseline (#6551)
@@ -141,6 +142,7 @@ tests/gate-contained-path-symlinked-planning.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify-stderr.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope-consumers.test.cjs	#7317: runs git over paths and sub-repo directories, and matches them with platform path separators
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
+tests/gate-phase-not-started.test.cjs	#7877: makes real folder links, one of which leads nowhere, and asserts how the gate lists and refuses them; Windows makes junctions
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence-containment.test.cjs	baseline (#6551)
 tests/gate-tdd-review-checkpoint-hardening.test.cjs	baseline (#6551)
@@ -197,8 +199,6 @@ tests/in-tier-sh-pipeline-timing.test.cjs	baseline (#6551)
 tests/ingest-classifier-output-file-6692.test.cjs	#6692: runs the shipped classifier fence under a real `bash`, the signal the tier exists for
 tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its symlinked classification file is refused on a real filesystem, the signal the tier exists for
 tests/init-manager.test.cjs	baseline (#6551)
-tests/insert-phase-init-context.test.cjs	baseline (#6551)
-tests/insert-phase-note-literal.test.cjs	baseline (#6551)
 tests/install-file-plan.test.cjs	#7472: joins the tier: symlink or junction refusal and native destination paths of the install plan
 tests/install-manifest-record.process.test.cjs	#6331: branches on process.platform for rows that cannot run on win32
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
@@ -236,6 +236,7 @@ tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/locking-bugs-1909-1916-1925-1927.test.cjs	baseline (#6551)
 tests/map-codebase-instruction-refresh.test.cjs	#7107: runs the shipped map-codebase refresh fences under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/mcp-catalog.test.cjs	baseline (#6551)
+tests/mcp-command-policy.test.cjs	#7948: joins the tier: path values are compared by real path through directory links (junctions on Windows, the /var to /private/var temp root on macOS)
 tests/mempalace-capture-headless-invocation.test.cjs	baseline (#6551)
 tests/milestone-archive.test.cjs	baseline (#6551)
 tests/milestone-lock.test.cjs	baseline (#6551)
@@ -315,6 +316,7 @@ tests/pr-branch-gh-base.test.cjs	baseline (#6551)
 tests/pr-branch-planning-filter.test.cjs	baseline (#6551)
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
+tests/private-temp.test.cjs	#7975: joins the tier: its case for the unchanged Windows paths and its context-file cases need a real Windows run
 tests/process-seam-inflight.test.cjs	#7174: the git-alias marker test runs a node script through Git for Windows sh with C:/ paths
 tests/process-seam.process.test.cjs	baseline (#6551)
 tests/profile-output.test.cjs	baseline (#6551)
@@ -328,6 +330,7 @@ tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
+tests/quick-execution-contexts.test.cjs	#6533: joins the tier: it runs the shipped quick.md fences and compares the task directory and file paths that the real render and quick-tasks-task-json return, whose separators and drive letters only a real Windows lane proves
 tests/quick-isolation-record-run-key-6596.test.cjs	#6596: joins the tier: lifts quick.md's force call through the process seam's bash and writes the isolation record through the real gsd-tools writer
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real Windows signal for the resume lookup's real-directory filter (symlink creation needs privilege there and the case skips itself when it fails)
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
@@ -363,10 +366,12 @@ tests/revision-remediation-binding.test.cjs	baseline (#6551)
 tests/roadmap-upgrade-bracket.test.cjs	baseline (#6551)
 tests/roadmap-upgrade.test.cjs	baseline (#6551)
 tests/roadmap.test.cjs	baseline (#6551)
+tests/run-context.test.cjs	#7877: run records are files; folder names, path separators and linked worktrees differ on Windows
 tests/run-tests-accounting.test.cjs	baseline (#6551)
 tests/run-tests-harness.test.cjs	baseline (#6551)
 tests/run-tests-temp-root.test.cjs	baseline (#6551)
 tests/run-with-timeout.test.cjs	baseline (#6551)
+tests/run-workflows.process.test.cjs	#7877: runs the shipped blocks of six workflows with the built CLI in bash, and in zsh on macOS, against real git and workstream paths
 tests/runtime-artifact-layout-surface.test.cjs	baseline (#6551)
 tests/runtime-artifact-layout.test.cjs	baseline (#6551)
 tests/runtime-converters.test.cjs	baseline (#6551)
@@ -414,6 +419,7 @@ tests/tdd-mode.platform.test.cjs	baseline (#6551)
 tests/tdd-review-checkpoint-cross-plan.test.cjs	baseline (#6551)
 tests/template.test.cjs	#7951: joins the tier: the tests put a linked file at the plan path and check that the link target is not written
 tests/test-gate-watch-mode.test.cjs	baseline (#6551)
+tests/text-contracts.gsd-call-failure.test.cjs	#7876: joins the tier: it carries the win32 skip of the case that runs generated shell blocks in bash
 tests/text-contracts.test.cjs	baseline (#6551)
 tests/timeout-evidence-from-ci.test.cjs	baseline (#6551)
 tests/timeout-evidence.test.cjs	baseline (#6551)

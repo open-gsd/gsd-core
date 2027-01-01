@@ -90,7 +90,7 @@ interface RouteQuickBatchCommandOptions {
 
 /** Default stdin reader for `parse-args --stdin` (fd 0, UTF-8, whole stream). */
 function readProcessStdin(): string {
-  return nodeFs.readFileSync(0, 'utf8');
+  return nodeFs.readFileSync(0).toString('utf8');
 }
 
 // ─── Small arg-parsing helpers (local — no new shared convention needed) ────

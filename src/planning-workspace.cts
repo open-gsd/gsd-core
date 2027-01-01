@@ -40,6 +40,8 @@ const {
   setActiveWorkstream: setStoredActiveWorkstream,
   clearActiveWorkstream: clearStoredActiveWorkstream,
   diagnoseUnresolvedActiveWorkstream: diagnoseUnresolvedStoredActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
 } = activeWorkstreamStore;
 
 // Track .planning/.lock files held by this process, each with the body it wrote, so they can be removed on exit.
@@ -500,6 +502,10 @@ interface PlanningPaths {
 function quickDirFrom(planningBase: string): string {
   return path.join(planningBase, 'quick');
 }
+
+// The quick-id grammar `cmdInitQuick` (src/init.cts) and `allocateQuickIds` (src/quick-batch.cts) mint: YYMMDD, a dash,
+// three base-36 characters. Every reader of a quick id tests this one pattern (#6533).
+const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
 
 // #4256: the todos directory — deliberately ROOT-SCOPED, like debug (#5042).
 // Todos are shared project state by construction: the
@@ -1092,6 +1098,7 @@ export = {
   planningPaths,
   isPlanningSegment,
   quickDirFrom,
+  QUICK_ID_RE,
   debugDirFrom,
   debugDir,
   todosDirFrom,
@@ -1103,6 +1110,8 @@ export = {
   getActiveWorkstream,
   peekActiveWorkstream,
   setActiveWorkstream,
+  sessionPointerProblem,
+  assertSessionPointerWritable,
   diagnoseUnresolvedActiveWorkstream,
   describeUnresolvedWorkstreamReason,
   findContextMdIn,

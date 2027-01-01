@@ -41,8 +41,7 @@ Exit.
 
 Check the `commit_docs` setting:
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw) || exit
 ```
 </step>
 

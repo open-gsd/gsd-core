@@ -21,8 +21,8 @@ Set `TEXT_MODE=true` if `--text` is present in `$ARGUMENTS` OR `text_mode` from 
 
 ```bash
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: no state was read" >&2; exit 1; }
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
-SNAPSHOT=$(gsd_run smart-entry --json 2>/dev/null)
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw) || exit
+SNAPSHOT=$(gsd_run smart-entry --json) || exit
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.

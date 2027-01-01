@@ -47,7 +47,7 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.
 ```bash
 : "${GSD_WS?}"
-INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
+INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -273,10 +273,9 @@ Check if auto mode is active at executor start (chain flag or user preference):
 
 ```bash
 : "${GSD_WS?}"
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
-AUTO_CHAIN=$(gsd_run query config-get workflow._auto_chain_active --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
-AUTO_CFG=$(gsd_run query config-get workflow.auto_advance --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "false")
-HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "end-of-phase")
+AUTO_CHAIN=$(gsd_run query config-get workflow._auto_chain_active --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+AUTO_CFG=$(gsd_run query config-get workflow.auto_advance --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+HUMAN_VERIFY_MODE=$(gsd_run query config-get workflow.human_verify_mode --default end-of-phase --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 Auto mode is active if either `AUTO_CHAIN` or `AUTO_CFG` is `"true"`. Store the result for checkpoint handling below.
@@ -399,7 +398,7 @@ specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules"
 Set `TASK_FILE` to a scratch file under `.planning/` that holds only this task's `<task>` block; remove it after the check.
 
 ```bash
-IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding)
+IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding) || exit
 ```
 
 The verb owns the canonical predicate (tdd="true" frontmatter AND `<behavior>` block AND non-test source files in `<files>`). Pure doc-only / config-only / test-only tasks return `false` and are exempt. Full result also exposes per-check breakdown (`checks.tdd_true`, `checks.has_behavior_block`, `checks.has_source_files`) and a human-readable `reason` — use these in the halt-and-report payload when the gate trips. See `gsd-core/references/execute-mvp-tdd.md` for halt protocol.
@@ -461,15 +460,8 @@ if [ "$HEAD_REF" = "DETACHED" ]; then
   echo "FATAL: refusing to commit — HEAD is detached." >&2
   exit 1
 fi
-# #3819: real default branch; override git.allow_default_branch_commits; else five-name fallback.
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || IS_PROTECTED="__GSD_RUN_UNAVAILABLE__"
-if [ "$IS_PROTECTED" = "__GSD_RUN_UNAVAILABLE__" ] || [ -z "$IS_PROTECTED" ]; then
-  if echo "$ACTUAL_BRANCH" | grep -Eq '^(main|master|develop|trunk|release/.*)$'; then
-    IS_PROTECTED="true"
-  else
-    IS_PROTECTED="false"
-  fi
-fi
+# #3819: real default branch; override git.allow_default_branch_commits. A failed query stops the step.
+IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$ACTUAL_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [ "$IS_PROTECTED" != "false" ]; then
   echo "FATAL: refusing to commit — HEAD is on '$ACTUAL_BRANCH' (protected/default branch)." >&2
   echo "Re-home onto a phase/agent branch (#2924, #3819); override: the user sets it in the project config.json: git.allow_default_branch_commits:true." >&2
@@ -754,16 +746,16 @@ Then update STATE.md using `gsd_run query` state handlers (named flags):
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }}
-gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query state.advance-plan ${GSD_WS:+--ws=${GSD_WS##* }} || exit
+gsd_run query state.update-progress ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 gsd_run query state.record-metric ${GSD_WS:+--ws=${GSD_WS##* }} \
   --phase "${PHASE}" --plan "${PLAN}" --duration "${DURATION}" \
-  --tasks "${TASK_COUNT}" --files "${FILE_COUNT}"
+  --tasks "${TASK_COUNT}" --files "${FILE_COUNT}" || exit
 
 # --phase is required here: without it the verb falls back to STATE.md's global
 # pointer, which misattributes decisions when plans execute out of pointer order (#4763).
 for decision in "${DECISIONS[@]}"; do
-  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 done
 
 # Update session info (stopped-at, resume-file; timestamp set automatically).
@@ -801,7 +793,7 @@ gsd_run query state.add-blocker --text "Blocker description" ${GSD_WS:+--ws=${GS
 This commit must re-run the Step 0 assertion above (#3819).
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs({phase}-{plan}): complete [plan-name] plan" ${GSD_WS:+--ws=${GSD_WS##* }} --files \
   "${PLANNING_ROOT}/phases/XX-name/{phase}-{plan}-SUMMARY.md" "${PLANNING_ROOT}/STATE.md" "${PLANNING_ROOT}/ROADMAP.md" "${PLANNING_ROOT}/REQUIREMENTS.md"

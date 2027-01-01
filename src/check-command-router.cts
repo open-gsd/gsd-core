@@ -44,6 +44,8 @@ import { evaluateSchemaDriftGate } from './gate-schema-drift.cjs';
 import { evaluateCodebaseDriftGate } from './gate-codebase-drift.cjs';
 import type { ProjectContext } from './gate-codebase-drift.cjs';
 import { evaluateContextDriftGate } from './gate-context-drift.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: gate-phase-not-started.cjs is an export= CommonJS module
+import phaseNotStarted = require('./gate-phase-not-started.cjs');
 import { evaluateProhibitionEnforcementGate } from './gate-prohibition-enforcement.cjs';
 
 type ErrorReason = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
@@ -148,8 +150,14 @@ function cmdProhibitionEnforcement(ctx: ProjectContext, args: string[], raw: boo
   emitGateResult(evaluateProhibitionEnforcementGate({ ctx, args: args.slice(2) }), raw);
 }
 
+function cmdPhaseNotStarted(ctx: ProjectContext, args: string[], raw: boolean, runValues: RouteCheckCommandOptions['runValues']): void {
+  emitGateResult(phaseNotStarted.evaluatePhaseNotStarted({ ctx: ctx, args: args.slice(2), runValues }), raw);
+}
+
 interface RouteCheckCommandOptions {
   args: string[];
+  /** The stored values of the run that `--run` names (#7877). */
+  runValues?: Readonly<Record<string, unknown>> | null;
   raw: boolean;
   /** The environment the gates' flags are read from; the process environment when absent. */
   env?: NodeJS.ProcessEnv;
@@ -157,7 +165,17 @@ interface RouteCheckCommandOptions {
   ctx: ProjectContext;
 }
 
-function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckCommandOptions): void {
+/** A quick task's flag, in either form. */
+const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
+/**
+ * The verb that may be given one (#6533, ADR-6178 D3: a quick id is never passed as a phase number):
+ * `evaluation-scope` resolves `--quick <id>` itself (and refuses `--quick-modes`). Every other verb answers for a
+ * phase or the whole checkout, so the router refuses the flag: no verdict is delivered, and the gate follows its
+ * `onError`. A quick task's `predicate` gate is run without the flags.
+ */
+const QUICK_FLAG_VERB = 'evaluation-scope';
+
+function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
   // directly runnable as `gsd_run check ui.plan-gate` — the dot is normalized to
@@ -166,7 +184,13 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
   // so the declared query must be dispatchable exactly as declared.
   const rawSubcommand = args[1];
   const subcommand = typeof rawSubcommand === 'string' ? rawSubcommand.replace(/\./g, '-') : rawSubcommand;
+  if (subcommand !== QUICK_FLAG_VERB && args.slice(2).some((a) => QUICK_FLAG_RE.test(a))) {
+    error(`check ${JSON.stringify(subcommand)} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
+  }
   switch (subcommand) {
+    case 'phase-not-started':
+      cmdPhaseNotStarted(ctx, args, raw, runValues);
+      return;
     case 'auto-mode':
       cmdAutoMode(ctx, args, raw);
       return;
@@ -252,7 +276,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

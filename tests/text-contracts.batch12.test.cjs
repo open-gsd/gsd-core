@@ -3182,6 +3182,10 @@ describe('a gaps_found verdict takes back the compliance mark (#7233)', () => {
     ['the failed-commit warning gone', STEP, eraseAll('WARNING: VALIDATION.md was not committed'), /a failed commit must be visible/],
     ['the commit stderr redirected', STEP, swap('after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} --files', 'after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null --files'), /the commit's stderr must not be redirected/],
     ['the step writing the mark itself', STEP, swap('<step name="verifier_dispatch">', '<step name="verifier_dispatch">\ngsd_run query frontmatter.set x'), /the shared step writes nothing itself/],
+    // #7876: the one handler allowed between the write and the read-back is one that stops the block.
+    ['a failed mark write swallowed', VERIFIER, swap('--value false || { rc=$?; echo "ERROR: $VALIDATION_FILE was not updated" >&2; exit "$rc"; }', '--value false || true'), /the mark is set, then read back/],
+    ['a failed mark write only printed', VERIFIER, swap('was not updated" >&2; exit "$rc"; }', 'was not updated" >&2; }'), /the mark is set, then read back/],
+    ['a failed commit call stopping the step', STEP, swap('>&2; COMMIT_REASON=failed; }', '>&2; exit 1; }'), /the status-read fence must end by committing VALIDATION\.md/],
   ]) {
     test(`${rel}: ${label}`, (t) => {
       const root = copy(t);

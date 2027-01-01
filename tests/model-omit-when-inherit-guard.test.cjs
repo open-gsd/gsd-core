@@ -107,7 +107,7 @@ test('#2517: every workflow that dispatches model= documents omitting it on inhe
 // a `node "$GSD_TOOLS" query …` spelling, and init-JSON fields such as `integration_checker_model` that are
 // never bound by `$(…)`; pass detection is file-level (a pass anywhere in the combined text), the same
 // granularity as the omit-rule guard, and does not read a workflow's `detail/` fragments.
-const RESOLVE_MODEL_BINDING_G_RE = /^[ \t]*(?:(?:if|export|local|declare)[ \t]+)?([A-Za-z0-9_]+)="?\$\(\s*(?:gsd_run|gsd-sdk)\s+query\s+resolve-model\b/gm;
+const RESOLVE_MODEL_BINDING_G_RE = /^[ \t]*(?:(?:if(?:[ \t]+!)?|export|local|declare)[ \t]+)?([A-Za-z0-9_]+)="?\$\(\s*(?:gsd_run|gsd-sdk)\s+query\s+resolve-model\b/gm;
 // `(?<![-\w])` keeps a CLI flag such as `--model=opus` and `submodel=x` from reading as a spawn argument.
 const UNQUOTED_MODEL_ARG_RE = /(?<![-\w])model=[A-Za-z_][A-Za-z0-9_]*\b/;
 const PROSE_MODEL_SPAWN_RE = /\b(?:with|using) model `[A-Za-z0-9_]+`/i;
@@ -163,6 +163,7 @@ test('#5996: the widened derivation recognises each spawn form, and only spawn f
   assert.equal(spawnsWithAResolvedModel('# doc\nexport M=$(gsd_run query resolve-model gsd-x --pick model)\n'), true, 'export binding');
   assert.equal(spawnsWithAResolvedModel('# doc\nM="$(gsd_run query resolve-model gsd-x --pick model)"\n'), true, 'quoted binding');
   assert.equal(spawnsWithAResolvedModel('# doc\nM=$(gsd-sdk query resolve-model gsd-x --pick model)\n'), true, 'gsd-sdk binding');
+  assert.equal(spawnsWithAResolvedModel('# doc\nif ! M=$(gsd_run query resolve-model gsd-x --pick model); then M=""; fi\n'), true, 'checked binding');
   assert.equal(spawnsWithAResolvedModel('# doc\nSpawn the agent using model `M`.\n'), true, '"using model" prose');
   assert.equal(spawnsWithAResolvedModel('# doc\nRun the tool with --model=opus for this step.\n'), false, 'a CLI flag is not a spawn argument');
   assert.equal(spawnsWithAResolvedModel('# doc\nset submodel=value in the config\n'), false, 'a suffix match is not a spawn argument');
@@ -362,9 +363,9 @@ function extractModelPlaceholders(content) {
   return [...content.matchAll(/model="\{([A-Za-z0-9_]+)\}"/g)].map((m) => m[1]);
 }
 
-/** `NAME=$(...)` shell assignments. `^`/`$` under /m are CRLF-safe; \s absorbs the \r. */
+/** `NAME=$(...)` shell assignments, also as `if ! NAME=$(...)`. `^`/`$` under /m are CRLF-safe; \s absorbs the \r. */
 function shellAssignedNames(content) {
-  return new Set([...content.matchAll(/^[ \t]*([A-Za-z0-9_]+)=\$\(/gm)].map((m) => m[1]));
+  return new Set([...content.matchAll(/^[ \t]*(?:if[ \t]+(?:![ \t]+)?)?([A-Za-z0-9_]+)=\$\(/gm)].map((m) => m[1]));
 }
 
 /** Init surfaces the file queries: both `init.<name>` and the `<name>-init` spelling. */

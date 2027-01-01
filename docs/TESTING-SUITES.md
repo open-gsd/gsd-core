@@ -340,7 +340,7 @@ conflict runs no CI at all until the conflict is resolved** (#3833).
 
 The bootstrap row is a consequence of the checkout being pinned to the base sha: the script is absent on the pull request that introduces it, and absent is one more thing the gate cannot determine, so it fails open. The verdict polls `GET /repos/{owner}/{repo}/pulls/{number}` until `mergeable` is non-null; only `mergeable === true` / `=== false` decides it, and `mergeable_state` never does. The reasoning is in [Why the test suites are guarded the way they are](explanation/testing-suites-design.md#why-the-mergeability-preflight-is-shaped-the-way-it-is).
 
-Gated: `test.yml` (`lint-tests`, `lint-installs`, `test`, `test-inert`,
+Gated: `test.yml` (`lint-tests`, `lint-installs`, `test`, `test-extra-suites`, `test-inert`,
 `test-conformance`, `coverage-gate`, `qa-loop-walk`, `required-tests`), `install-smoke.yml`,
 `mutation.yml`, `security-scan.yml`, `docs-required.yml`,
 `changeset-required.yml`, `default-flip-documentation.yml`, `branch-naming.yml`.
@@ -381,12 +381,20 @@ only supported runtime.
 
 | Job | Lanes | Gated on | Purpose |
 |---|---|---|---|
-| `test` | `ubuntu-latest` (1 targeted + 4-shard full) | `product_changed == 'true'` | The default, always-scoped PR signal — the full `unit`/`integration`/`security` suites run once, sharded, on Linux. **Linux only**: its three `scope: windows` shards were deleted in #4641 (ADR-4641), which found them a second, redundant Windows selector alongside `test-conformance` |
+| `test` | `ubuntu-latest` (1 targeted + 7-shard full) | `product_changed == 'true'` | The default, always-scoped PR signal. The full `unit` suite runs one time, in shards, on Linux. **Linux only**: #4641 (ADR-4641) removed its three `scope: windows` shards, because they were a second Windows selector beside `test-conformance` |
+| `test-extra-suites` | `ubuntu-latest` | `product_changed == 'true'` | Runs the `integration` and `security` suites one time. When `full_matrix == 'true'`, it also runs the `install` and `slow` suites. These suites ran on shard 1 of `test` until #8081 |
 | `test-inert` | `ubuntu-latest` | `code_changed == 'true' && product_changed != 'true'` | A lightweight lane for PRs that touch only CI YAML (every `.github/**/*.yml\|*.yaml` file: workflows, composite actions, dependabot and issue-form config; code changed, but nothing that needs the real matrix). Since #6075 `classify()` reports `code_changed=true`, `product_changed=false`, `full_matrix=false` for these and targets only the workflow-lint and workflow-contract tests; the full matrix never runs for a CI-YAML-only PR |
 | `test-conformance` | `windows-latest` + `macos-latest`, both sharded | `code_changed == 'true' && full_matrix == 'true'`, and — only while the repo variable `GSD_PR_LINUX_ONLY` is `true` — on a `pull_request` also the `full-matrix` label (#5604; a label added after a run started does not re-run it — push a commit or dispatch the branch) | Runs only the **platform-conformance-tier** file list (`scripts/lib/platform-conformance-tier.generated.cjs`, epic #4589 Phase 2/#4591) on real Windows/macOS — since #4641 the **sole** Windows and macOS selector in CI, not merely the sole gating one. Retired the parallel legacy full-suite matrix in #4603; #4641 removed the second Windows selector in `test` and narrowed the tier from 548 to 266 of 932 eligible unit-suite files (58.8% → 28.5%, measured 2026-09-11; the absolute counts track `next`'s test count, the percentages are what the ceiling test binds on). |
 | `coverage-gate` | `ubuntu-latest` | `product_changed == 'true' && test.result == 'success'` | Merges every `test` shard's coverage dumps and evaluates the threshold once (sharding moved this out of the `test` job itself — #2952) |
 | `qa-loop-walk` | `ubuntu-latest` | `product_changed == 'true'` | The QA smell-ratchet scenario walk (see "The QA smell ratchet" below) |
 | `required-tests` | `ubuntu-latest` | `always()` | Aggregates every job above into the one branch-protection-required check |
+
+The seven `test` shards have a thin margin (#8081). The limit for the slowest
+shard is 1,156 s. In three runs on 2026-12-31 the slowest shard took 1,141 s.
+This is 15 s below the limit. A model of the shard times said at most 997 s.
+The real maximum was 144 s above the model. Do not use the model error of about
+75 s. Measure three runs after each change of the shard layout. The record is in
+`tests/ci-test-job-timeout-budget.test.cjs`.
 
 The `Tests` workflow does not run on label events (#6076). Adding or removing `fix-next` re-runs only the `Base branch health` job of the PR's latest `Tests` run through `.github/workflows/fix-next-rerun.yml`; the label's use is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
@@ -424,7 +432,7 @@ mis-ranked files badly enough that the slowest chunk ran ~3.9x the lightest.
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `RUN_TESTS_MAX_FILES_PER_CHUNK` | `60` (`21` on win32) | Per-chunk weight budget. Weights are normalized so an **average-cost** file weighs 1, so this still reads as "about 60 average files" (about 21 on win32). Windows gets a lower cap than Linux/macOS because the weight table's calibration does not transfer 1:1 to the Windows runner for install/subprocess-heavy work — see the derivation comment above `DEFAULT_MAX_FILES_PER_CHUNK` in `scripts/run-tests.cjs`. |
+| `RUN_TESTS_MAX_FILES_PER_CHUNK` | `37` (`20` on win32) | Per-chunk weight budget. Weights are normalized so an **average-cost** file weighs 1, so this still reads as "about 37 average files" (about 20 on win32). Windows gets a lower cap than Linux/macOS because the weight table's calibration does not transfer 1:1 to the Windows runner for install/subprocess-heavy work — see the derivation comment above `DEFAULT_MAX_FILES_PER_CHUNK` in `scripts/run-tests.cjs`. |
 | `RUN_TESTS_MAX_CMDLINE_CHARS` | `28000` | argv ceiling per chunk, with headroom under the Windows 32,767 limit. |
 | `RUN_TESTS_TIMINGS_FILE` | `tests/test-timings.json` | Path to the timing table. Tests override it to inject a synthetic cost profile. |
 | `RUN_TESTS_PLATFORM_TIMINGS_FILE` | `tests/test-timings.<platform>.json` | Path to the table measured on the platform the runner is on (`process.platform` spelling: `win32`, `darwin`, `linux`). Only `tests/test-timings.win32.json` is committed. When `RUN_TESTS_TIMINGS_FILE` is overridden and this variable is not, no platform table is loaded, so an injected cost profile is used exactly as given. |

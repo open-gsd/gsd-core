@@ -15,9 +15,15 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 # #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null) || REVIEWER_POINT="execute:post"
+if ! REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw ${GSD_WS:+--ws=${GSD_WS##* }}); then
+  echo "Warning: cannot read workflow.code_review_point (see the error above) — the review goes on with execute:post." >&2
+  REVIEWER_POINT=""
+fi
 case "$REVIEWER_POINT" in execute:post|execute:wave:post) ;; *) REVIEWER_POINT="execute:post" ;; esac
-REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEWER_HOOKS_JSON=""
+if ! REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw); then
+  echo "Warning: cannot render the capability review rules (see the error above) — the review goes on without them." >&2
+  REVIEWER_HOOKS_JSON=""
+fi
 if [[ "$REVIEWER_HOOKS_JSON" == @file:* ]]; then REVIEWER_HOOKS_JSON=$(cat "${REVIEWER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
 REVIEWER_CONTRIBUTIONS=$(printf '%s' "$REVIEWER_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="code-reviewer"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.split("</capability_review_rules>").join("<"+String.fromCharCode(92)+"/capability_review_rules>"));if(h.length)process.stdout.write("<capability_review_rules>\n"+h.join("\n\n")+"\n</capability_review_rules>")}catch(e){}})' 2>/dev/null || true)

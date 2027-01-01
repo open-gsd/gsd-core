@@ -123,13 +123,32 @@ Updates are **atomic**: GSD fully fetches and validates the new version before s
 
 ### Consent when the executable surface changes
 
-The CLI is **non-interactive** — it never stops to ask a question. The new version can add or remove hooks, MCP server entries, or command modules. In that case `gsd_exec capability update <id>` **aborts** and does not swap. It prints the disclosed surface change and tells you to re-run with `--yes`. The current version stays fully in place. Re-running with `--yes` grants consent for the new surface and completes the swap:
+The CLI is **non-interactive** — it never stops to ask a question. The new version can add, remove, or change an executable surface of the installed version. The surfaces are hooks, MCP server entries, command modules, reviewer lanes, gate commands, and task content resolvers. A new `activationKey`, or a new default of a key that a gate names, is also such a change. Then `gsd_exec capability update <id>` **aborts** and does not swap. It prints the disclosed surface change and tells you to run it again with `--yes`. The current version stays in place. Re-running with `--yes` grants consent for the new surface and completes the swap. In a project, a version without an executable surface asks nothing:
 
 ```bash
 gsd_exec capability update <id> --yes
 ```
 
-This re-consent is required every time the surface changes. It is scoped to the declared executable surface of a specific version. Therefore a changed surface is always a fresh `--yes`. In a global install, a version whose executable surface is unchanged updates without `--yes`. In a project, a version with executable parts also needs `--yes` if this machine has no consent record of the installed bundle. It also needs `--yes` if you did not accept the source of the update on this machine.
+A project update also stops in these cases, with the same surface:
+
+- This machine has no consent record for the installed bundle.
+- You did not accept the source of the update on this machine.
+- A reviewer host differs from the consent record.
+- The consent record has no reviewer host.
+
+The message gives one sentence for each reason. It also names the source.
+`gsd_exec capability update --all` gives one code for each reason in `consentReasons` of its JSON result.
+The codes are `surface_changed`, `no_consent_record`, `source_not_accepted`, `reviewer_host_differs` and `no_recorded_host`.
+For a project update, add the scope:
+
+```bash
+gsd_exec capability update <id> --scope project --yes
+```
+
+This re-consent is required every time the surface changes.
+It applies to the declared executable surface of one version.
+In a global install, a version with an unchanged surface updates without `--yes`.
+In a project, it does so if the consent record covers it and you accepted its source.
 
 ### When `engines.gsd` no longer matches
 

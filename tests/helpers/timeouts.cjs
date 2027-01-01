@@ -405,13 +405,13 @@ const TASK_RESOLVER_INVOKE_TIMEOUT_MS = 10000;
 /**
  * NOT a subprocess spawn timeout. Fixture DATA -- the default `timeoutMs`
  * value for an `http-reachable`-kind reviewer-lane probe declaration,
- * validated by `validateReviewerBody()` (pure schema validation, never a
- * real HTTP call or spawn in these tests).
+ * read by the schema validation or put in a lane plan. No test makes a real
+ * HTTP call with it.
  *
  * Shared across 2 files in batch #4527 of the ad hoc timeout literal
  * migration, epic #4445 -- every site independently arrived at this exact
  * value -- that is why it lives here rather than as a file-local constant.
- * Evidence (TIMEOUT_EVIDENCE.HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS): fixture-data — timeoutMs value inside an http-reachable reviewer-lane declaration fixture, schema-validated only, not a spawn timeout.
+ * Evidence (TIMEOUT_EVIDENCE.HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS): fixture-data — timeoutMs value inside an http-reachable reviewer-lane declaration fixture, no real HTTP request is made, not a spawn timeout.
  */
 const HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS = 2000;
 
@@ -449,7 +449,7 @@ const TIMEOUT_EVIDENCE = Object.freeze({
   PATHOLOGICAL_INPUT_TEST_TIMEOUT_MS: { kind: 'test-backstop', reason: 'node:test per-test hang backstop around an algorithmic bound, not a spawn timeout' },
   FIXTURE_HOOK_TIMEOUT_SECONDS: { kind: 'fixture-data', reason: 'seconds value inside a settings.json hook-entry fixture, not a spawn timeout' },
   TASK_RESOLVER_INVOKE_TIMEOUT_MS: { kind: 'fixture-data', reason: 'invoke.timeoutMs value inside a task-content-resolver manifest fixture, not a spawn timeout' },
-  HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS: { kind: 'fixture-data', reason: 'timeoutMs value inside an http-reachable reviewer-lane declaration fixture, schema-validated only, not a spawn timeout' },
+  HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS: { kind: 'fixture-data', reason: 'timeoutMs value inside an http-reachable reviewer-lane declaration fixture, no real HTTP request is made, not a spawn timeout' },
 });
 
 module.exports = {

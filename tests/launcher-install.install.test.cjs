@@ -10,10 +10,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { RUNTIME_META, installRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
+const { RUNTIME_META, copyRuntimeFixture, installRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { runHook, runNode, runGit, requireExited } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS, INSTALL_TIMEOUT_MS } =require('./helpers/timeouts.cjs');
 const { launcherReference, nameLaunchers } = require('../gsd-core/bin/lib/launcher-text.cjs');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cjs');
 
 const REPO = path.join(__dirname, '..');
@@ -250,4 +251,46 @@ describe('a Claude Code install (B16, D1, D2)', () => {
             'shipped\nmine\n',
         );
     });
+});
+
+describe('#7876 an installed gate block never reads a failed config read as a setting', { skip: onWindows }, () => {
+    /** The shipped check_config_gate block of an install, run in a new shell in a project with `config`. */
+    function gate(t, { configDir, root }, config) {
+        const project = createTempDir('gsd-7876-gate-');
+        t.after(() => cleanup(project));
+        fs.mkdirSync(path.join(project, '.planning'));
+        fs.writeFileSync(path.join(project, '.planning', 'config.json'), config);
+        const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'workflows', 'code-review.md'), 'utf8');
+        const block = shellFences(text).find((f) => f.body.includes('CODE_REVIEW_ENABLED=$(') && f.body.includes('workflow.code_review '));
+        assert.ok(block, 'the installed code-review workflow holds the gate block');
+        return requireExited(runHook('-c', [`GSD_WS=""\n${block.body}\nprintf 'GATE=[%s]\\n' "$CODE_REVIEW_ENABLED"`], {
+            interpreter: 'bash', cwd: project, env: isolatedEnv({ home: root }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+        }), 'gate block');
+    }
+    const off = JSON.stringify({ workflow: { code_review: false } });
+
+    for (const runtime of ['codex', 'opencode']) {
+        test(`${runtime}: code_review false reads as false with status 0`, (t) => {
+            const result = gate(t, installRuntimeFixture({ runtime, scope: 'global' }), off);
+            assert.strictEqual(result.exitCode, 0, result.stderr);
+            assert.match(result.stdout, /^GATE=\[false\]$/m);
+        });
+
+        test(`${runtime}: a broken config.json stops the block with status 1 and a visible message`, (t) => {
+            const result = gate(t, installRuntimeFixture({ runtime, scope: 'global' }), '{');
+            assert.strictEqual(result.exitCode, 1, `${result.stdout}${result.stderr}`);
+            assert.match(result.stderr, /Failed to read config\.json/);
+            assert.doesNotMatch(result.stdout, /GATE=/);
+        });
+
+        test(`${runtime}: a removed launcher stops the block, names gsd_run and gives no value`, (t) => {
+            const install = copyRuntimeFixture({ runtime, scope: 'global' });
+            t.after(() => cleanup(install.root));
+            fs.unlinkSync(path.join(install.configDir, 'gsd-core', 'bin', 'gsd_run'));
+            const result = gate(t, install, off);
+            assert.notStrictEqual(result.exitCode, 0, result.stdout);
+            assert.match(result.stderr, /gsd_run/);
+            assert.doesNotMatch(result.stdout, /GATE=/);
+        });
+    }
 });

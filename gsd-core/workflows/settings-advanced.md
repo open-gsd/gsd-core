@@ -26,9 +26,9 @@ Ensure config exists and resolve the workstream-aware config path (mirrors `sett
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
-  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})"
+  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})" || exit
 fi
 ```
 
@@ -558,15 +558,15 @@ keys and sibling sub-objects.
 # Example — only write keys the user changed. "Keep current" selections are skipped.
 : "${GSD_WS?}"
 WS="${GSD_WS:+--ws=${GSD_WS##* }}"
-gsd_run query config-set planner.stall_detection_enabled false ${WS:+$WS}
-gsd_run query config-set workflow.plan_bounce_passes 5 ${WS:+$WS}
-gsd_run query config-set workflow.subagent_timeout 300000 ${WS:+$WS}
-gsd_run query config-set git.base_branch main ${WS:+$WS}
-gsd_run query config-set context_window 1000000 ${WS:+$WS}
+gsd_run query config-set planner.stall_detection_enabled false ${WS:+$WS} || exit
+gsd_run query config-set workflow.plan_bounce_passes 5 ${WS:+$WS} || exit
+gsd_run query config-set workflow.subagent_timeout 300000 ${WS:+$WS} || exit
+gsd_run query config-set git.base_branch main ${WS:+$WS} || exit
+gsd_run query config-set context_window 1000000 ${WS:+$WS} || exit
 # Runtime model tier examples (antigravity ships no built-in tier defaults, so
 # overrides are how you pin its models):
-gsd_run query config-set runtime antigravity ${WS:+$WS}
-gsd_run query config-set model_profile_overrides.antigravity.opus gemini-3.1-pro-preview ${WS:+$WS}
+gsd_run query config-set runtime antigravity ${WS:+$WS} || exit
+gsd_run query config-set model_profile_overrides.antigravity.opus gemini-3.1-pro-preview ${WS:+$WS} || exit
 gsd_run query config-set model_profile_overrides.antigravity.haiku null ${WS:+$WS}
 ```
 
@@ -793,17 +793,17 @@ Proceed to Step E.
 # Known-provider path — write all four keys atomically:
 : "${GSD_WS?}"
 WS="${GSD_WS:+--ws=${GSD_WS##* }}"
-gsd_run query config-set model_policy.provider "<provider>" ${WS:+$WS} # e.g., anthropic / anthropic-fable / openai / google / qwen
-gsd_run query config-set model_policy.budget "<budget>" ${WS:+$WS} # high / medium / low
-gsd_run query config-set model_policy.high "<high-id>" ${WS:+$WS}
-gsd_run query config-set model_policy.medium "<medium-id>" ${WS:+$WS}
-gsd_run query config-set model_policy.low "<low-id>" ${WS:+$WS}
+gsd_run query config-set model_policy.provider "<provider>" ${WS:+$WS} || exit # e.g., anthropic / anthropic-fable / openai / google / qwen
+gsd_run query config-set model_policy.budget "<budget>" ${WS:+$WS} || exit # high / medium / low
+gsd_run query config-set model_policy.high "<high-id>" ${WS:+$WS} || exit
+gsd_run query config-set model_policy.medium "<medium-id>" ${WS:+$WS} || exit
+gsd_run query config-set model_policy.low "<low-id>" ${WS:+$WS} || exit
 
 # Generic-provider path — write only tiers the user changed ("Keep current" skipped):
-gsd_run query config-set model_policy.provider "custom" ${WS:+$WS}
-gsd_run query config-set model_policy.budget null ${WS:+$WS}
-gsd_run query config-set model_policy.high "<high-id>" ${WS:+$WS}
-gsd_run query config-set model_policy.medium "<medium-id>" ${WS:+$WS}
+gsd_run query config-set model_policy.provider "custom" ${WS:+$WS} || exit
+gsd_run query config-set model_policy.budget null ${WS:+$WS} || exit
+gsd_run query config-set model_policy.high "<high-id>" ${WS:+$WS} || exit
+gsd_run query config-set model_policy.medium "<medium-id>" ${WS:+$WS} || exit
 gsd_run query config-set model_policy.low "<low-id>" ${WS:+$WS}
 ```
 

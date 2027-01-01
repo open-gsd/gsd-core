@@ -1154,12 +1154,13 @@ export function resolveGsdToolsPath(): string {
  * hook dispatch.
  *
  * Output-flag choice (verified by direct invocation — see #2102 dispatch
- * notes for the sample invocations): always pass `--raw` (undecorated,
+ * notes for the sample invocations): pass `--raw` (undecorated,
  * programmatically-consumable stdout on success) and `--json-errors` (a
  * structured `{ok:false,reason,message}` JSON object on stderr, with a
  * non-zero exit, instead of a free-text "Error: ..." line). Both are global
- * flags accepted by every gsd-tools.cjs family/subcommand, so passing them
- * unconditionally is safe for the full command surface.
+ * flags accepted by every gsd-tools.cjs family/subcommand. A call with
+ * `--pick` gets no `--raw`: `--pick` reads the JSON output of the command,
+ * and `--raw` can replace that output with plain text (#7948).
  *
  * `family` maps 1:1 onto gsd-tools.cjs's first positional argv token;
  * `subcommand` (when present) onto the second — e.g.
@@ -1183,6 +1184,7 @@ export function dispatchGsdCommand({
   cwd,
   timeout = 30_000,
   gsdToolsPath,
+  env,
 }: {
   family?: string;
   subcommand?: string;
@@ -1190,6 +1192,8 @@ export function dispatchGsdCommand({
   cwd?: string;
   timeout?: number;
   gsdToolsPath?: string;
+  /** Environment variables that the command gets above those of this process. */
+  env?: Record<string, string>;
 } = {}): DispatchGsdCommandResult {
   if (typeof family !== 'string' || family.length === 0) {
     return {
@@ -1203,19 +1207,25 @@ export function dispatchGsdCommand({
 
   const resolvedCwd = cwd || process.cwd();
   const toolsPath = gsdToolsPath || resolveGsdToolsPath();
+  const call = [family, ...(subcommand ? [subcommand] : []), ...(Array.isArray(args) ? args : [])];
+  // #7948: main() reads no --cwd after a bare `--`, so the flags of the dispatcher go before it.
+  const dashes = call.indexOf('--');
+  const end = dashes === -1 ? call.length : dashes;
+  // `--pick` reads the JSON output of the command, and `--raw` can replace that output with plain text.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #7948: a global flag (GLOBAL_FLAGS), read before the verb is known
+  const picks = call.slice(0, end).includes('--pick');
   const argv = [
     toolsPath,
-    family,
-    ...(subcommand ? [subcommand] : []),
-    ...(Array.isArray(args) ? args : []),
+    ...call.slice(0, end),
     '--cwd', resolvedCwd,
-    '--raw',
+    ...(picks ? [] : ['--raw']),
     '--json-errors',
+    ...call.slice(end),
   ];
 
   let result: SpawnResultOutput;
   try {
-    result = execTool(process.execPath, argv, { cwd: resolvedCwd, timeout });
+    result = execTool(process.execPath, argv, { cwd: resolvedCwd, timeout, env });
   } catch (e) {
     // Defensive belt-and-suspenders: execTool is spawnSync-based and does not
     // throw today, but a degraded result here keeps this seam's no-throw

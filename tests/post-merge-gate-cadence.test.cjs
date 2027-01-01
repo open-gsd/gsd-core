@@ -370,11 +370,11 @@ describe('#5822: the gate reads workflow.use_worktrees the way execute-phase doe
 
   test('#6053: the stamped reads keep the forwarded workstream', () => {
     for (const forward of ['', ' ${GSD_WS:+--ws=${GSD_WS##* }}', ' ${GSD_WS:+--ws=${GSD_WS##*[[:space:]]}}']) {
-      const read = (key, fallback) => `X=$(gsd_run query config-get ${key} --raw${forward} 2>/dev/null || echo "${fallback}")`;
+      const read = (key, fallback) => `X=$(gsd_run query config-get ${key} --default ${fallback} --raw${forward}) || exit`;
       assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('workflow.use_worktrees', 'true'), 'windsurf'),
-        read('workflow.use_worktrees --default false', 'false'));
-      assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('runtime --default claude', 'claude'), 'windsurf'),
-        read('runtime --default windsurf', 'windsurf'));
+        read('workflow.use_worktrees', 'false'));
+      assert.equal(conversion._stampNonClaudeRuntimeDefaults(read('runtime', 'claude'), 'windsurf'),
+        read('runtime', 'windsurf'));
     }
   });
 });

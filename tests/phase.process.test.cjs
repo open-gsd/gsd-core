@@ -795,6 +795,177 @@ describe('phase add --ws workstream-scoped allocation vs sibling git worktrees (
   });
 });
 
+describe('import names the target folder of the phase (#7877)', () => {
+  let root;
+  const importWorkflow = path.join(__dirname, '..', 'gsd-core/workflows/import.md');
+  const tools = path.join(__dirname, '..', 'gsd-core/bin/gsd-tools.cjs');
+  beforeEach(() => {
+    root = fs.realpathSync(createFixture());
+    const roadmap = '# Roadmap\n\n### Phase 3: Three\n\n**Goal:** g\n\n### Phase 4: Four\n\n**Goal:** g\n';
+    for (const scope of [[], ['workstreams', 'alpha']]) {
+      fs.mkdirSync(absPlanningPath(root, ...scope, 'phases'), { recursive: true });
+      fs.writeFileSync(absPlanningPath(root, ...scope, 'ROADMAP.md'), roadmap);
+    }
+  });
+  afterEach(() => cleanup(root));
+
+  /** Runs every shipped bash block of the step that names the folder, in one shell, and prints `phase_dir`. */
+  function runBlocks(phase, workstream = '') {
+    const step = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_convert">')[1].split('</step>')[0];
+    const blocks = step.split('```bash').slice(1).map((part) => part.split('```')[0]);
+    const script = path.join(root, 'import-target.sh');
+    fs.writeFileSync(script, [
+      'gsd_run() { node "$GSD_TEST_TOOLS" "$@"; }',
+      ...blocks,
+      'printf "PHASE_DIR=%s\\n" "$phase_dir"',
+    ].join('\n').replaceAll('{NN}', phase));
+    const result = runHook(script, [], {
+      interpreter: 'bash',
+      cwd: root,
+      env: { ...process.env, GSD_TEST_TOOLS: tools, GSD_WS: workstream },
+      timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    });
+    assert.equal(result.outcome, OUTCOME.EXITED, result.stderr);
+    return result;
+  }
+  const folderOf = (result) => /^PHASE_DIR=(.*)$/m.exec(result.stdout)?.[1];
+  const posix = (value) => value.split(path.sep).join('/');
+  const phases = (...scope) => fs.readdirSync(absPlanningPath(root, ...scope, 'phases')).sort();
+
+  test('a phase with a folder takes that folder', () => {
+    seedPhase(root, '03-three', {});
+    const result = runBlocks('3');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(folderOf(result), posix(absPlanningPath(root, 'phases', '03-three')));
+    assert.deepEqual(phases(), ['03-three']);
+  });
+
+  test('a phase without a folder gets the folder that init names', () => {
+    const result = runBlocks('4');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(folderOf(result), posix(absPlanningPath(root, 'phases', '04-four')));
+    assert.deepEqual(phases(), ['04-four']);
+  });
+
+  test('the workstream of the call holds the folder', () => {
+    const result = runBlocks('4', '--ws alpha');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(folderOf(result), posix(absPlanningPath(root, 'workstreams', 'alpha', 'phases', '04-four')));
+    assert.deepEqual([phases(), phases('workstreams', 'alpha')], [[], ['04-four']]);
+  });
+
+  /** Adds phase 2 with `title` through phase.add, removes its folder, and returns the name that phase.add gave it. */
+  function addedWithoutFolder(config, title) {
+    fs.writeFileSync(absPlanningPath(root, 'config.json'), JSON.stringify(config));
+    fs.writeFileSync(absPlanningPath(root, 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: One\n\n**Goal:** g\n');
+    const added = runGsdTools(['query', 'phase.add', title], root);
+    assert.ok(added.success, added.error);
+    const made = phases();
+    assert.equal(made.length, 1);
+    cleanup(absPlanningPath(root, 'phases', made[0]));
+    return made[0];
+  }
+
+  for (const config of [{}, { project_code: 'CK' }]) {
+    test(`a title without a slug gets the folder name of phase.add, with ${JSON.stringify(config)}`, () => {
+      const name = addedWithoutFolder(config, '日本語');
+      const expected = posix(absPlanningPath(root, 'phases', name));
+      const init = (verb) => JSON.parse(runGsdTools(['init', verb, '2'], root).output);
+      for (const verb of ['phase-op', 'plan-phase']) {
+        const got = init(verb);
+        assert.deepEqual([got.phase_found, got.phase_dir, got.expected_phase_dir, got.phase_slug], [true, null, expected, null], verb);
+      }
+
+      const imported = runBlocks('2');
+      assert.equal(imported.exitCode, 0, imported.stderr);
+      assert.equal(folderOf(imported), expected);
+      assert.deepEqual(phases(), [name]);
+      for (const verb of ['phase-op', 'plan-phase']) {
+        const got = init(verb);
+        assert.deepEqual([got.phase_dir, got.phase_slug], [expected, null], `${verb} finds the folder again`);
+      }
+
+      cleanup(absPlanningPath(root, 'phases', name));
+      const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core/workflows/plan-phase.md'), 'utf8');
+      const mkdir = workflow.split('**If `phase_dir` is null:**')[1].split('```bash')[1].split('```')[0];
+      const script = path.join(root, 'plan-folder.sh');
+      fs.writeFileSync(script, `expected_phase_dir=$(node "$GSD_TEST_TOOLS" query init.plan-phase 2 --pick expected_phase_dir)\n${mkdir}`);
+      const planned = runHook(script, [], {
+        interpreter: 'bash', cwd: root, env: { ...process.env, GSD_TEST_TOOLS: tools }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      });
+      assert.equal(planned.exitCode, 0, planned.stderr);
+      assert.deepEqual(phases(), [name]);
+    });
+  }
+
+  /** Runs the shipped commit block of `plan_finalize` for `phase`, with a `gsd_run` that prints what it commits. */
+  function runCommit(phase, plan = `0${phase}-01`) {
+    const finalize = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_finalize">')[1];
+    const block = finalize.split('```bash')[1].split('```')[0].replaceAll('{plan}', plan).replaceAll('{basename FILEPATH}', 'a $(touch ran) plan.md');
+    const script = path.join(root, 'import-commit.sh');
+    fs.writeFileSync(script, [
+      `gsd_run() { if [[ "$*" == 'query commit '* ]]; then printf 'COMMIT=%s\\n' "$@"; else node "$GSD_TEST_TOOLS" "$@"; fi; }`,
+      block,
+    ].join('\n'));
+    const result = runHook(script, [], {
+      interpreter: 'bash', cwd: root, env: { ...process.env, GSD_TEST_TOOLS: tools, GSD_WS: '', PHASE: phase }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+    });
+    assert.equal(result.outcome, OUTCOME.EXITED, result.stderr);
+    return result;
+  }
+
+  test('a folder whose name a command cannot carry is named, and nothing is written or committed', () => {
+    seedPhase(root, '03-a$b', {});
+    const imported = runBlocks('3');
+    assert.notEqual(imported.exitCode, 0);
+    assert.match(imported.stderr, /03-a\$b.*Rename/);
+    assert.equal(folderOf(imported), undefined);
+    const committed = runCommit('3');
+    assert.notEqual(committed.exitCode, 0);
+    assert.doesNotMatch(committed.stdout, /COMMIT=/);
+    assert.deepEqual(fs.readdirSync(absPlanningPath(root, 'phases', '03-a$b')), []);
+  });
+
+  test('a folder name with a space works to the commit, and no text of the plan runs', () => {
+    seedPhase(root, '03-a b', {});
+    const imported = runBlocks('3');
+    assert.equal(imported.exitCode, 0, imported.stderr);
+    const folder = posix(absPlanningPath(root, 'phases', '03-a b'));
+    assert.equal(folderOf(imported), folder);
+    fs.writeFileSync(path.join(folder, '03-01-PLAN.md'), '# plan\n');
+    const committed = runCommit('3');
+    assert.equal(committed.exitCode, 0, committed.stderr);
+    assert.ok(committed.stdout.includes(`COMMIT=${folder}/03-01-PLAN.md\n`), committed.stdout);
+    assert.ok(committed.stdout.includes('COMMIT=docs(03-a b): import plan from a $(touch ran) plan.md\n'), committed.stdout);
+    assert.ok(!fs.existsSync(path.join(root, 'ran')));
+  });
+
+  test('a plan id that is not a plan id is refused before the commit', () => {
+    seedPhase(root, '03-three', {});
+    const committed = runCommit('3', '../../STATE');
+    assert.notEqual(committed.exitCode, 0);
+    assert.match(committed.stderr, /does not name a plan/);
+    assert.doesNotMatch(committed.stdout, /COMMIT=/);
+  });
+
+  test('two folders for one number are named, and nothing is made', () => {
+    seedPhase(root, '03-three', {});
+    seedPhase(root, '03-other', {});
+    const result = runBlocks('3');
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /more than one folder: .*03-other.*03-three/);
+    assert.deepEqual(phases(), ['03-other', '03-three']);
+  });
+
+  test('a phase that has no folder and no folder name stops, and makes nothing', () => {
+    const result = runBlocks('9');
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr, /no folder and no folder name/);
+    assert.equal(folderOf(result), undefined);
+    assert.deepEqual(phases(), []);
+  });
+});
+
 describe('planning threat-ID revision issues from fresh plans', () => {
   let root;
   const fragment = path.join(__dirname, '..', 'gsd-core/workflows/plan-phase/steps/threat-id-check.md');
@@ -807,18 +978,19 @@ describe('planning threat-ID revision issues from fresh plans', () => {
   }
   function extractImportCommitBlock() {
     const finalize = fs.readFileSync(importWorkflow, 'utf8').split('<step name="plan_finalize">')[1] || '';
-    return finalize.split('```bash')[1]?.split('```')[0] || '';
+    return (finalize.split('```bash')[1]?.split('```')[0] || '').replaceAll('{plan}', '47-01');
   }
   function extractPlannerCommitBlock() {
     const section = fs.readFileSync(fragment, 'utf8').split('### Planner commit')[1] || '';
     return section.split('```bash')[1]?.split('```')[0] || '';
   }
-  function runScan({ workstream = '', phase = '47', cli = 'node "$GSD_TEST_TOOLS" "$@"', commit, unset = '' } = {}) {
+  function runScan({ workstream = '', phase = '47', cli = 'node "$GSD_TEST_TOOLS" "$@"', commit, unset = '', prelude = '' } = {}) {
     const afterScan = commit === 'planner' ? extractPlannerCommitBlock() : 'printf "%s" "$THREAT_ID_ISSUES"';
     const script = [
       'set -u',
       `gsd_run() { if [[ "$*" == 'query commit '* ]]; then echo 'commit reached'; else ${cli}; fi; }`,
       unset,
+      prelude,
       commit === "import" ? extractImportCommitBlock() : `${extractScanBlock()}\n${afterScan}`,
     ].join('\n');
     const scriptPath = path.join(root, 'threat-scan.sh');
@@ -979,5 +1151,80 @@ describe('planning threat-ID revision issues from fresh plans', () => {
     const result = runScan(options);
     assert.equal(result.exitCode, 1);
     assert.match(result.stderr, /BLOCKED: cannot read threat-ID scan payload/);
+  });
+
+  // #7877: an `@file:` answer has no size limit; one environment variable or argument does (32,767 characters on
+  // Windows, 128 KB on Linux, about 1 MB in all on macOS). The size here is above each of them.
+  function largeScan(duplicates) {
+    fs.writeFileSync(path.join(root, 'scan.json'), JSON.stringify({
+      phase_found: true,
+      phase_dir: 'phases/47-security',
+      threat_id_duplicates: duplicates,
+      threat_id_duplicate_count: duplicates.length,
+      filler: 'x'.repeat(1_200_000),
+    }));
+    return { cli: "printf '%s' '@file:scan.json'" };
+  }
+  const collision = [{ id: 'T-47-01', plans: ['47-01-PLAN.md', '47-02-PLAN.md'] }];
+
+  test('a large scan without duplicates passes both shipped blocks', () => {
+    const options = largeScan([]);
+    assert.deepEqual(scan(options), []);
+    for (const commit of ['planner', 'import']) {
+      const result = runScan({ ...options, commit });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(result.stdout, /commit reached/);
+    }
+  });
+  test('a large scan with a duplicate stops both shipped blocks and names it', () => {
+    const options = largeScan(collision);
+    assert.match(scan(options)[0].description, /T-47-01/);
+    const planner = runScan({ ...options, commit: 'planner' });
+    assert.equal(planner.exitCode, 1);
+    assert.match(planner.stderr, /phase commit requires a clear threat-ID scan/);
+    const imported = runScan({ ...options, commit: 'import' });
+    assert.equal(imported.exitCode, 1);
+    assert.match(imported.stderr, /BLOCKED: imported plan threat-ID scan did not clear.*T-47-01/);
+  });
+  // #7877, nodejs/node#66341: Node overflows a buffer when `readFileSync(0, 'utf8')` gets more than 64 KiB from a pipe
+  // in short reads. On a Node without that fault this passes with either form of the call. The `printf` here sends the
+  // scan to the shipped program as many pieces of 4000 bytes and then one large piece; a two-byte character lies across
+  // the border of the 18th and 19th piece.
+  test('a scan that arrives in pieces keeps a character that lies across a border', () => {
+    const scanWith = (length) => JSON.stringify({
+      phase_found: true,
+      threat_id_duplicate_count: 1,
+      filler: 'x'.repeat(length),
+      threat_id_duplicates: [{ id: 'T-47-01', plans: ['47-é-PLAN.md', '47-02-PLAN.md'] }],
+      tail: 'x'.repeat(200_000),
+    });
+    const empty = scanWith(0);
+    const before = Buffer.byteLength(empty.slice(0, empty.indexOf('é')));
+    const payload = scanWith(4000 * 18 - 1 - before);
+    assert.equal(Buffer.from(payload).indexOf('é'), 4000 * 18 - 1);
+    fs.writeFileSync(path.join(root, 'scan.json'), payload);
+    const prelude = [
+      `printf() { command printf "$@" | node -e '`,
+      'const data = require("fs").readFileSync(0); let at = 0; let count = 0;',
+      'const next = () => { if (at >= data.length) return; const end = count++ < 20 ? at + 4000 : data.length;',
+      'const piece = data.subarray(at, end); at = end; process.stdout.write(piece, () => setTimeout(next, 1)); }; next();',
+      `'; }`,
+    ].join('\n');
+    const options = { cli: "printf '%s' '@file:scan.json'", prelude };
+    assert.match(scan(options)[0].description, /47-é-PLAN\.md/);
+    const planner = runScan({ ...options, commit: 'planner' });
+    assert.equal(planner.exitCode, 1);
+    assert.match(planner.stderr, /phase commit requires a clear threat-ID scan/);
+    const imported = runScan({ ...options, commit: 'import' });
+    assert.equal(imported.exitCode, 1);
+    assert.match(imported.stderr, /BLOCKED: imported plan threat-ID scan did not clear.*47-é-PLAN\.md/);
+  });
+  test('an empty or broken file-backed scan blocks', () => {
+    for (const text of ['', '{']) {
+      fs.writeFileSync(path.join(root, 'scan.json'), text);
+      const result = runScan({ cli: "printf '%s' '@file:scan.json'" });
+      assert.equal(result.exitCode, 1);
+      assert.match(result.stderr, /BLOCKED: cannot validate threat-ID scan/);
+    }
   });
 });

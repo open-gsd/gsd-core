@@ -35,8 +35,12 @@ import shellCommandProjection = require('./shell-command-projection.cjs');
 const { dispatchGsdCommand } = shellCommandProjection;
 import fs from 'node:fs';
 import path from 'node:path';
-import { isContainedIn, tryWithinRoot, PathAcceptance } from './security.cjs';
+import { isContainedIn, realPathOnDisk, validatePath } from './security.cjs';
 import { gitCanMoveProjectFolder, resolveProjectContext } from './project-context.cjs';
+import { commandSettingRefusal, configWriteRefusal, resolveMcpCommand } from './mcp-command-policy.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7948: config-file-read exports through `export =`
+import configFileRead = require('./config-file-read.cjs');
+const { MCP_CALL_ENV } = configFileRead;
 import {
   buildCatalog,
   readResource,
@@ -132,13 +136,14 @@ export interface JsonRpcRequest {
 const TOOLS = [
   {
     name: 'gsd_invoke_command',
-    description: 'Invoke a GSD command via the command-routing hub (interface point 1).',
+    description: 'Run a GSD command (interface point 1). The tool starts only the commands that the GSD registry declares for MCP, '
+      + 'mainly those that read and change the planning files. --cwd is refused. --project-dir and file arguments must stay in the project.',
     inputSchema: {
       type: 'object',
       properties: {
         family: { type: 'string', description: 'Command family (e.g. "query", "state", "phase").' },
         subcommand: { type: 'string', description: 'Subcommand name, if the command takes one. Omit or leave empty for family-only commands.' },
-        args: { type: 'array', items: {}, description: 'Positional args.' },
+        args: { type: 'array', items: { type: 'string' }, description: 'Positional args.' },
       },
       required: ['family'],
     },
@@ -288,6 +293,25 @@ function planningStoreState(projectFolder: string, store: string | undefined): P
   }
 }
 
+/** Whether two paths name one folder that is there. */
+function isSameFolder(a: string, b: string): boolean {
+  try {
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * #7948: the configured store when the `.planning` of one of these project folders links to it, so that a setting
+ * that no link uses gives a file argument no access.
+ */
+function linkedStore(projectFolders: string[], store: string | undefined): string | undefined {
+  return projectFolders.some(
+    (folder) => planningStoreState(folder, undefined) === 'outside' && planningStoreState(folder, store) === 'allowed',
+  ) ? store : undefined;
+}
+
 /**
  * Dispatch-edge confinement (#6146): resolve a tool path against the server cwd and
  * return it only if it stays inside `<cwd>/.planning`; the filesystem state adapter
@@ -296,7 +320,9 @@ function planningStoreState(projectFolder: string, store: string | undefined): P
  */
 function statePathOrNull(cwd: string, p: string): string | null {
   const abs = path.resolve(cwd, p);
-  return tryWithinRoot(abs, path.join(cwd, '.planning'), PathAcceptance.AbsoluteInsideRoot) === null ? null : abs;
+  // #7948: by the spelling of the disk, so a path that spells a folder in another letter case is the same path.
+  const inside = validatePath(abs, path.join(cwd, '.planning'), { allowAbsolute: true, realpath: realPathOnDisk });
+  return inside.safe ? abs : null;
 }
 
 function callTool(name: string, args: unknown, ctx: McpContext): { content: Array<{ type: string; text: string }>; isError?: boolean } {
@@ -324,13 +350,42 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       if (a.subcommand !== undefined && subcommand === null) {
         return { isError: true, content: [{ type: 'text', text: 'gsd_invoke_command requires string "subcommand" when provided.' }] };
       }
-      // The process gets each element as text, so the check reads that text and the process gets the same.
-      const named = readCallFolder(family, subcommand, Array.isArray(a.args) ? a.args.map(String) : [], cwd);
+      // #7948: a finite number is read as its text. Each other type stays, for the policy to refuse.
+      const given = Array.isArray(a.args)
+        ? a.args.map((arg: unknown) => (typeof arg === 'number' && Number.isFinite(arg) ? String(arg) : arg))
+        : a.args;
+      // #7949: the folder flags are read first, and `--project-dir` is written back with the absolute path.
+      const named = readCallFolder(family, subcommand, Array.isArray(given) ? given.map(String) : [], cwd);
       if ('refusal' in named) return { isError: true, content: [{ type: 'text', text: named.refusal }] };
-      // A program of the caller never starts here, because `gsd-tools` refuses each `gsd_exec` verb (#7875), so the
-      // named folder is the only one that a command uses.
-      // Without a named folder the command line finds its own, above `cwd` or in the main checkout.
-      const context = resolveProjectContext(cwd, { explicit: named.folder });
+      // The command line finds its own project folder, above `cwd` or in the main checkout.
+      const server = resolveProjectContext(cwd);
+      const root = server.projectRoot;
+      // A linked worktree with no `.planning` uses the one of the main checkout: both are folders of the project.
+      const checkout = server.provenance.source === 'main-checkout' ? server.worktreeRoot : undefined;
+      const call = resolveMcpCommand({
+        family,
+        subcommand: a.subcommand,
+        // Args that are not a list of strings go on as given, and the policy refuses them.
+        args: given === undefined || (Array.isArray(given) && given.every((arg) => typeof arg === 'string'))
+          ? named.words
+          : given,
+        root,
+        cwd,
+        checkout,
+        store: (folder) => linkedStore([root, resolveProjectContext(folder).projectRoot], ctx.planningStore),
+      });
+      if (!call.ok) {
+        // A store that is not permitted comes first, because its refusal names the setting that corrects the problem.
+        // Only for the folder of the server: the answer tells a client nothing about another folder that the call names.
+        const store = named.folder === null || isSameFolder(named.folder, root) ? storeRefusal(() => root) : null;
+        if (store) return store;
+        // With no answer from git, `root` is only the start folder, so a named main checkout reads as outside it. The
+        // message then names that cause too.
+        const unknown = named.folder !== null && !isContainedIn(named.folder, root)
+          && server.provenance.degraded && server.provenance.source === 'none' && gitCanMoveProjectFolder(cwd);
+        return { isError: true, content: [{ type: 'text', text: unknown ? `${call.reason} ${PROJECT_FOLDER_UNKNOWN}` : call.reason }] };
+      }
+      const context = resolveProjectContext(call.cwd, { explicit: call.projectDir });
       // With no answer from git, `projectRoot` is only the start folder: in a linked worktree the command can find
       // another one. An unclear `.git` entry counts as one.
       if (context.provenance.degraded && context.provenance.source === 'none' && gitCanMoveProjectFolder(cwd)) {
@@ -338,7 +393,11 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       }
       const refused = storeRefusal(() => context.projectRoot);
       if (refused) return refused;
-      const res = dispatchGsdCommand({ family, subcommand: subcommand ?? undefined, args: named.words, cwd });
+      const held = commandSettingRefusal(call, context.projectRoot);
+      if (held) return { isError: true, content: [{ type: 'text', text: held }] };
+      const res = dispatchGsdCommand({
+        family: call.family, subcommand: call.subcommand, args: call.args, cwd: call.cwd, env: { [MCP_CALL_ENV]: '1' },
+      });
       if (!res.ok) {
         return { isError: true, content: [{ type: 'text', text: res.stderr || res.stdout || `dispatch failed (exit ${res.code})` }] };
       }
@@ -362,6 +421,8 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
       if (refused) return refused;
       const target = statePathOrNull(cwd, p);
       if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
+      const held = configWriteRefusal(target, path.join(cwd, '.planning'));
+      if (held) return { isError: true, content: [{ type: 'text', text: held }] };
       const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
       io.write(target, content);
       return { content: [{ type: 'text', text: JSON.stringify({ ok: true, path: p }) }] };

@@ -65,6 +65,19 @@ export function realPathOf(file: string, platform: NodeJS.Platform = process.pla
 }
 
 /**
+ * The real path in the spelling that the disk holds, letter case and long names included, on every platform (#7948).
+ * The native call fails for a folder on a volume with no final path name; `fs.realpathSync` then still follows the
+ * links. A path that is not there throws.
+ */
+export function realPathOnDisk(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return fs.realpathSync(file);
+  }
+}
+
+/**
  * A resolved path named through the real path of its nearest ancestor that exists, with the segments below that
  * ancestor re-appended. The last segment is never followed. Two paths named this way cannot differ because of a
  * link above a missing folder (macOS `/var` -> `/private/var`), however many leading folders are missing.

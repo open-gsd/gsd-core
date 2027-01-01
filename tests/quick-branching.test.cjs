@@ -21,7 +21,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { cleanup, readFileNormalized } = require('./helpers.cjs');
+const { cleanup, readFileNormalized, TOOLS_PATH } = require('./helpers.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -148,13 +148,17 @@ function setupFixture(defaultBranch = 'trunk') {
   return { root, clonePath, defaultBranch };
 }
 
-function runStep(bash, cwd, branchName) {
+/** `gsd_run` bound to the real CLI. Forward slashes: bash eats the backslashes of a Windows path. */
+const REAL_GSD_RUN = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
+
+/** Run the step's script with `gsdRun` as the launcher function and give the raw process result. */
+function spawnStep(bash, cwd, branchName, gsdRun = REAL_GSD_RUN) {
   // Write the script to a sibling tempdir, not inside the repo — putting it in
   // `cwd` would create an untracked file that trips `git status --porcelain`
   // and steers the step into the dirty-tree path.
   const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-quick-step-'));
   const scriptPath = path.join(scriptDir, 'step25.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\nbranch_name="${branchName}"\n${bash}\n`;
+  const script = `#!/usr/bin/env bash\nset -uo pipefail\n${gsdRun}\nbranch_name="${branchName}"\n${bash}\n`;
   fs.writeFileSync(scriptPath, script, { mode: 0o755 });
   try {
     // Step 2.5's script is a bash FAN-OUT (multiple git commands in sequence
@@ -166,12 +170,16 @@ function runStep(bash, cwd, branchName) {
     // `new quick-task branch branches off origin/main (#2916)`): SIGTERM,
     // outcome=timed_out exitCode=null. See HOOK_FANOUT_TIMEOUT_MS in
     // ./helpers/timeouts.cjs for the class rationale.
-    const r = runHook(scriptPath, [], { interpreter: 'bash', cwd, env: GIT_ENV, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
-    throwIfFailed(r, `runStep: bash ${scriptPath}`);
-    return r.stdout;
+    return runHook(scriptPath, [], { interpreter: 'bash', cwd, env: GIT_ENV, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
   } finally {
     cleanup(scriptDir);
   }
+}
+
+function runStep(bash, cwd, branchName) {
+  const r = spawnStep(bash, cwd, branchName);
+  throwIfFailed(r, `runStep: bash step 2.5 for ${branchName}`);
+  return r.stdout;
 }
 
 describe('quick workflow: branching support', () => {
@@ -281,6 +289,22 @@ describe('quick workflow: branching support', () => {
       }
     });
   }
+
+  test('Step 2.5 stops with the status of a failed base-branch query and does not fall back to main (#7876)', () => {
+    const bash = extractStep25Bash();
+    const { root, clonePath } = setupFixture('main');
+
+    try {
+      const r = spawnStep(bash, clonePath, 'quick/02-new-task', 'gsd_run() { echo "Error: cannot read the base branch" >&2; return 3; }');
+
+      assert.equal(r.exitCode, 3, r.stderr);
+      assert.match(r.stderr, /cannot read the base branch/);
+      assert.equal(git(clonePath, 'rev-parse', '--abbrev-ref', 'HEAD'), 'quick/01-prev-task');
+      assert.equal(git(clonePath, 'branch', '--list', 'quick/02-new-task'), '');
+    } finally {
+      cleanup(root);
+    }
+  });
 
   test('Step 2.5 reuses an existing quick-task branch instead of forking again', () => {
     const bash = extractStep25Bash();

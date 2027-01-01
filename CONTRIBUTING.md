@@ -1467,15 +1467,15 @@ The bash block executes whatever the sentence above it says. Write the check in 
 the form `gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md` already uses:
 
 ```bash
-COMMIT_DOCS=$(gsd_run query config-get commit_docs 2>/dev/null || echo "true")
+COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw) || exit
 if [ "$COMMIT_DOCS" != "false" ]; then
   git add "${ARTIFACT}"
 fi
 ```
 
-Both polarities are accepted (`!= "false"` and `= "true"`). The `|| echo "true"` fallback is
-deliberate: a tooling failure must fail *open*, or a broken `gsd-tools` silently stops committing
-planning docs for someone who wants them.
+Both polarities are accepted (`!= "false"` and `= "true"`). `--default true` gives the value for a
+project that did not set the key. `|| exit` stops the block when the call fails, so a broken tool
+does not decide for the user.
 
 Three consequences worth knowing before you edit shipped content:
 
@@ -1508,6 +1508,71 @@ lines. The scan also only models `git add` and `git commit -a`/`--all` as stagin
 does not recognize `git stash`, `git rm --cached`, `git restore --staged`, or
 `git update-index --add`, any of which can also move `.planning/` content into a state a later
 commit picks up.
+
+### Every `gsd_run` and `gsd_exec` call in shipped content must stop its block when it fails
+
+A missing launcher, a missing verb or a damaged settings file must not read as a normal answer
+(#7876). `scripts/static-checks/text-contracts/gsd-call-failure.cjs` reads each shell fence and
+reports a call that hides its failure. The check has no baseline and no allowlist.
+
+The check accepts only the forms below. It reports each other form.
+
+| The call | Write it like this |
+|---|---|
+| reads a value | `X=$(gsd_run query <verb> …) \|\| exit` |
+| reads a setting | `X=$(gsd_run query config-get <key> --default <value> --raw) \|\| exit` |
+| has a command after it | `gsd_run query <verb> … \|\| exit` |
+| is the last command of the block | `gsd_run query <verb> …` |
+| is optional | `gsd_run query <verb> … \|\| echo "<what> failed; the step goes on without it" >&2` |
+| needs a clean-up first | `X=$(gsd_run …) \|\| { rc=$?; rm -f "$F"; exit "$rc"; }` |
+| needs its own message | `X=$(gsd_run …) \|\| { echo "<what> failed" >&2; exit 1; }` |
+| gives a status that the block reads | `gsd_run … && RC=0 \|\| RC=$?`, then use `$RC` |
+| selects a branch | `if ! X=$(gsd_run …); then echo "<what> failed" >&2; exit 1; fi` |
+
+The check finds mistakes in shipped text. Its test builds a set of blocks that use these forms. It runs each block that
+the check accepts in `bash`, with a failing call and with a healthy call. The test does not prove each possible form.
+
+- `exit` and `return` take no status, `"$?"`, or a number from 1 to 255. A bare `exit` is the only command of its group.
+- Only `echo`, `printf`, `rm` and GSD calls can stand before the `exit` of a group. No `exec`, `command` or `env` can
+  stand before them, and no expansion can write a variable.
+- A group can end with `false` when its statement is the last command of the block. A later `||` needs its own accepted form.
+- The `|| echo` form is only for output that nothing takes: no `$( )`, no file, no function. `>/dev/null` is permitted.
+- A group with a redirect is not an accepted handler.
+- A value is a literal that names the failure. It does not use `$`, and `no error` is not such a value. After a
+  `$( )` call, set the captured variable, or a flag such as `VERIFY_ERROR=1`.
+- When the handler prints no warning, something must read the variable. The reader is the block, or its text with
+  `$VERIFY_ERROR` or `VERIFY_ERROR=1` in backquotes.
+- The status that `RC=$?` saves must keep its value until something reads it. Do not save it in the captured variable.
+- In a loop, read a saved value in the same turn. A read after the loop counts only for `|| RC=$?` or `|| FLAG=1`, when
+  nothing in the loop sets the variable back.
+- A status that a `( )` or `$( )` child shell saves does not count.
+- A captured `2>&1` message, or a `2>file` message, must be printed where a failed call still arrives.
+- With a saved status, print that message before a statement can leave the block. Or print it in the failure branch of
+  that statement. The print stands in the same `if` or loop body as the call.
+- Write a test of that saved status as `[ "$RC" -ne 0 ]` or `[ "$RC" -eq 0 ]`. Set `RC=0` first when the variable can be empty.
+- A function call can end with `&` only in one form. The next statement keeps `$!`, for example `PIDS="$PIDS $!"`.
+  Later, `wait "$PID" || RC=$?` waits for that id, or for each id of the list in a `for` loop. Then
+  `[ "$RC" -eq 0 ] || exit "$RC"` reads the status.
+- A list of jobs keeps its old value: `PIDS="$PIDS $!"`. Use `PID=$!` only outside a loop, with no other write of `PID`.
+- A call of `f() ( … )`, or of a function with a child shell inside, needs its own accepted form.
+- Do not write `$((gsd_run`. Put a space between the two parentheses.
+- The next statement can read the status only with `RC=$?`. `if [ $? … ]` and `set -e` do not count.
+- The condition of an `if` is the call alone, or `! call`, with no `elif`. One more shape is accepted:
+  `[ … ] && ! call`, also in an `elif` chain, because a failed call there always takes that branch.
+- The failure branch of an `if` ends with a number from 1 to 255, or prints a warning to stderr or to the user.
+  It can give a variable an empty value or a value that names the failure. It does not use `$?`.
+- When the `if` captures the output, the branch must do more than print. In a loop, it can print a line and use `continue`.
+- A branch can end with `false` when the `if` is the last command of the block.
+
+- Do not send the error text to `/dev/null`. The message tells the user what to repair.
+- Do not put a normal answer in the place of a failed call, as `|| echo "true"` does.
+- A block can continue with a value that names the failure, for example `|| STATE=unknown`. The text
+  after the block must then treat that value differently from each normal answer.
+- A pipe, `local X=$(…)` and `[ "$(…)" ]` lose the status. Give the call an assignment of its own.
+- In a function that runs inside `$( )`, `exit` ends only the subshell. The outer assignment also
+  needs `|| exit`.
+- `--pick` takes no default. When a field can be absent, use a call that answers the absence with
+  status 0, for example `init.phase-op --pick phase_name`.
 
 ### How to fix a `lint-shipped-contract` finding
 

@@ -276,6 +276,14 @@ text (unstable).
 | `sdk_fail_fast` | SDK fail-fast policy triggered |
 | `wrong_launcher` | `gsd_run` or `gsd-tools` got a verb that only `gsd_exec` runs. Nothing runs. Also when a `gsd_run` call names a place that `gsd_run` does not write. Also when a `gsd_run capability remove` call would change a settings file of the runtime. A handler can refuse a later write, and then an earlier write of the same call stays. The exit code is 2 for a verb or a named place. The message shows the call to use. When it cannot show that call exactly, for example with a line break in an argument, it names the launcher only. |
 
+When a `sdk_unknown_command` error is for a verb that this version does not have, `message` ends with one more line. The line starts with a line break.
+
+```text
+gsd-core <version> does not have "<verb>". If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest
+```
+
+The line omits the version when the tools cannot read it. A call that has a known verb and bad arguments does not get the line.
+
 ### Usage / flag errors
 
 | Code | When emitted |
@@ -323,6 +331,11 @@ Every remaining command is declared since #6090 and refuses an undeclared flag, 
 | `summary_no_planning` | Summary operation when no `.planning/` directory exists |
 | `quick_resume_not_found` | `init.quick --resume <slug>` found no quick task directory named `<quick_id>-<slug>` (or a legacy `YYYYMMDD-<slug>` or three-digit `NNN-<slug>`) |
 | `quick_resume_ambiguous` | `init.quick --resume <slug>` found more than one task directory for the slug; `matches` lists them, sorted, and nothing is picked |
+| `quick_task_dir_not_found` | `loop render-hooks --context quick` or `quick-tasks-task-json` found no task directory for the quick id |
+| `quick_task_dir_ambiguous` | the same commands found more than one task directory for the quick id |
+| `quick_task_unreadable` | the same commands could not read the quick directory, the task's `TASK.json` or the description on stdin; `code` is the filesystem error code |
+| `quick_task_file_exists` | `quick-tasks-task-json` found a `<quick_id>-TASK.json` already written; it is written once |
+| `quick_task_write_failed` | `quick-tasks-task-json` could not write the task's files; `code` is the filesystem error code |
 | `review_scope_plan_not_found` | `review-scope select` was given a `--plans` id that no live plan of the phase has; `missing` lists every such id and `available` the phase's plan ids |
 | `review_scope_plan_ambiguous` | `review-scope select` was given a short plan id that matches more than one plan; `token` is the id and `matches` the plans it names |
 | `review_scope_plan_name_clash` | two plan files in the phase have the same id after Unicode (NFC) normalization; any `review-scope select`, scoped or not, refuses before reading a plan. `plan` and `matches` name them, and the message lists each file with non-ASCII escaped as `\uXXXX` and tagged `NFC`, `NFD` or `neither NFC nor NFD`; rename one |

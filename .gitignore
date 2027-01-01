@@ -97,6 +97,7 @@ build/
 /gsd-core/bin/lib/state-io.cjs
 /gsd-core/bin/lib/mcp-server.cjs
 /gsd-core/bin/lib/mcp-catalog.cjs
+/gsd-core/bin/lib/mcp-command-policy.cjs
 /gsd-core/bin/lib/external-descriptor-trust.cjs
 /gsd-core/bin/lib/cli-skew-check.cjs
 /gsd-core/bin/lib/context-composer.cjs
@@ -283,6 +284,7 @@ build/
 /gsd-core/bin/lib/command-routing-hub.cjs
 /gsd-core/bin/lib/core-utils.cjs
 /gsd-core/bin/lib/io.cjs
+/gsd-core/bin/lib/private-temp.cjs
 /gsd-core/bin/lib/phase-id.cjs
 /gsd-core/bin/lib/phase-id-card.cjs
 /gsd-core/bin/lib/phase-id-display.cjs
@@ -302,6 +304,10 @@ build/
 /gsd-core/bin/lib/file-overlap-partitioner.cjs
 # #3675: compiled from src/quick-batch.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/quick-batch.cjs
+# #7877: the run context.
+/gsd-core/bin/lib/run-context.cjs
+/gsd-core/bin/lib/run-command-router.cjs
+/gsd-core/bin/lib/gate-phase-not-started.cjs
 # #3676: compiled from src/quick-batch-dispatch.cts and
 # src/quick-batch-command-router.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/quick-batch-dispatch.cjs

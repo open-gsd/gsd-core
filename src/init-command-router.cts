@@ -24,6 +24,9 @@ import { readVerbArgs, specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import quickResume = require('./quick-resume.cjs');
 const { splitQuickResumeArgs, assertQuickResumeArgs } = quickResume;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7876 io.cjs is a CommonJS module
+import ioMod = require('./io.cjs');
+const { printableArg } = ioMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -97,7 +100,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
     subcommands: INIT_SUBCOMMANDS,
     unsupported: {},
     error,
-    unknownMessage: (_subcommand: string, available: string[]) => `Unknown init workflow: ${_subcommand}\nAvailable: ${available.join(', ')}`,
+    unknownMessage: (_subcommand: string, available: string[]) => `Unknown init workflow: ${printableArg(_subcommand)}\nAvailable: ${available.join(', ')}`,
     handlers: {
       // #2932/#2992: `parseNamedArgs` never yields `undefined` for an absent
       // flag (value-flags default to `null`, booleanFlags default to `false`);

@@ -428,7 +428,7 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       const { scanBashCommand, workSpent } = require(HOOK_PATH);
       const cmd = `echo ${'$'.repeat(1024 * 1024 - 'echo ; ls'.length)}; ls`;
       assert.equal(scanBashCommand(cmd), null);
-      assert.deepEqual(workSpent(), { scan: cmd.length, reader: 0, separators: 1, exhausted: false });
+      assert.deepEqual(workSpent(), { scan: cmd.length, reader: 0, separators: 1, exhausted: false, helper: 0 });
       const read = `echo ${'$'.repeat(1024 * 1024 - 'echo ; cat .env'.length)}; cat .env`;
       assert.deepEqual(scanBashCommand(read), { code: 'secret-read', text: '.env' });
     });
@@ -787,10 +787,10 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     test('in process: the scan budget is compared at limit - 1, limit and limit + 1', () => {
       // No reading trigger: the command is tokenized once, so its work is its length.
       const cmd = `echo ${'a'.repeat(995)}`;
-      assert.deepEqual(need(cmd), { scan: 1000, reader: 0, separators: 0, exhausted: false });
+      assert.deepEqual(need(cmd), { scan: 1000, reader: 0, separators: 0, exhausted: false, helper: 0 });
       assert.deepEqual(scanBashCommand(cmd, 999), TOO_COMPLEX, 'limit - 1');
       // A refused charge charges nothing, so workSpent reports the work done.
-      assert.deepEqual(workSpent(), { scan: 0, reader: 0, separators: 0, exhausted: true });
+      assert.deepEqual(workSpent(), { scan: 0, reader: 0, separators: 0, exhausted: true, helper: 0 });
       assert.equal(scanBashCommand(cmd, 1000), null, 'limit');
       assert.equal(scanBashCommand(cmd, 1001), null, 'limit + 1');
     });
@@ -812,7 +812,7 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       assert.equal(separators, 100);
       assert.deepEqual(scanBashCommand(cmd, BIG, separators - 1), TOO_COMPLEX, 'limit - 1');
       // The tokenize ran before its separators were charged, so they are work done.
-      assert.deepEqual(workSpent(), { scan: cmd.length, reader: 0, separators: 100, exhausted: true });
+      assert.deepEqual(workSpent(), { scan: cmd.length, reader: 0, separators: 100, exhausted: true, helper: 0 });
       assert.equal(scanBashCommand(cmd, BIG, separators), null, 'limit');
       assert.equal(scanBashCommand(cmd, BIG, separators + 1), null, 'limit + 1');
     });

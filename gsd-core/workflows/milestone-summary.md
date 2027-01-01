@@ -34,7 +34,7 @@ Determine whether the milestone is **archived** or **current**:
 Resolve the scope root first (named project and workstream runs keep these files under their own planning root):
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 ```
 
@@ -57,7 +57,7 @@ Note: The audit file moves to `${PLANNING_ROOT}/milestones/` on archive (per `co
 **Always available:**
 ```bash
 : "${GSD_WS?}"
-PROJECT_PATH="$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)"
+PROJECT_PATH="$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)" || exit
 RETRO_PATH=".planning/RETROSPECTIVE.md"
 STATE_PATH="${PLANNING_ROOT}/STATE.md"
 ```
@@ -113,7 +113,7 @@ git log --oneline --since="<started_at_date>" | wc -l
 Find the earliest `{planning_root}/phases/` commit:
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 git log --oneline --diff-filter=A -- "${PLANNING_ROOT}/phases/" | tail -1
 ```

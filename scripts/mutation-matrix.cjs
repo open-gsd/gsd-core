@@ -494,9 +494,9 @@ const COVERED = {
   },
   'active-workstream-store': {
     cjs: 'gsd-core/bin/lib/active-workstream-store.cjs',
-    // CI run 33012034388 (2026-08-25, #3881 ratchet): measured 87.42%. Floor =
-    // floor(87.42) - 1 = 86.
-    minScore: 86,
+    // CI run 52846880938 (2026-12-30, #7975): measured 95.14% with the new pointer tests. Floor =
+    // floor(95.14) - 1 = 94.
+    minScore: 94,
   },
   'core-utils': {
     cjs: 'gsd-core/bin/lib/core-utils.cjs',

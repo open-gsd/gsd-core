@@ -42,21 +42,21 @@ Set `plan_id` to this plan's `id` from the `phase-plan-index` JSON, in each bloc
 Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: this block did not run" >&2; exit 1; }
 # One resolution from the plan on disk: the routing toggle (workflow.agent_hint_routing, default
 # on), the plan's own agent_hint and the installed-agent check, the same one the dispatch-isolation
 # record uses. stderr stays visible: a refused GSD-role hint prints its warning there (stdout is the name only).
 : "${GSD_WS?}"
-EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo "gsd-executor")
+EXECUTOR_TYPE=$(gsd_run query resolve-agent --phase "${PHASE_NUMBER:-}" --plan "$plan_id" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 
 # #6213: the model follows the routed executor (hinted name first, gsd-executor's tier when the
 # hint has no model_overrides entry and no catalog tier). A failed resolve is NOT "omit model=":
 # it prints EXECUTOR_MODEL_SOURCE=init and the orchestrator keeps init's {executor_model}.
-if EXECUTOR_MODEL=$(gsd_run query resolve-model "$EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null); then
+EXECUTOR_MODEL_SOURCE=init
+if EXECUTOR_MODEL=$(gsd_run query resolve-model "$EXECUTOR_TYPE" --fallback-agent gsd-executor --raw ${GSD_WS:+--ws=${GSD_WS##* }}); then
   EXECUTOR_MODEL_SOURCE=resolved
 else
+  echo "⚠ resolve-model failed; the dispatch goes on with init's executor model" >&2
   EXECUTOR_MODEL=""
-  EXECUTOR_MODEL_SOURCE=init
 fi
 
 # #1689 v1 routes only the Agent()-based dispatch. On the orchestrator-worktree
@@ -72,9 +72,9 @@ printf 'EXECUTOR_TYPE=%s\nEXECUTOR_MODEL=%s\nEXECUTOR_MODEL_SOURCE=%s\n' "$EXECU
 
 `gsd_run query resolve-agent` consults the **active runtime's agent directory**
 (both project-local and user-global, across runtime filename variants — `.md`,
-`.agent.md`, `.toml`, the kimi `subagents/<name>.{yaml,md}` pair) and fails
-closed to `gsd-executor` when the named agent does not resolve or on any error,
-so a missing or misspelled hint never blocks dispatch.
+`.agent.md`, `.toml`, the kimi `subagents/<name>.{yaml,md}` pair). It fails
+closed to `gsd-executor` when the named agent does not resolve. So a missing or
+misspelled hint never blocks dispatch. A call that fails stops the block.
 
 ## Scope
 

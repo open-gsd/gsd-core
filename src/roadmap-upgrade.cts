@@ -1255,6 +1255,15 @@ function readMigrationConfig(configPath: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+/** The config.json that the stamp writes. #7948: throws when an MCP call would write one that the readers refuse. */
+function migrationConfigText(configPath: string, convention: string): string {
+  const configData = readMigrationConfig(configPath);
+  configData['phase_id_convention'] = convention;
+  const { text, refusal } = configFileReadMod.configJsonText(configData, '\n');
+  if (refusal !== null) throw new Error(`config.json cannot be updated: ${refusal}`);
+  return text;
+}
+
 function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
   const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
@@ -2413,7 +2422,8 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
   const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
   // #7517: a config.json the stamp cannot keep, and a lock that cannot be taken for it, are refused before the first
   // rename or write. Ahead of the tree check, as holding the lock removes what a killed command left in `.planning/`.
-  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { readMigrationConfig(configPath); });
+  const convention = plan.targetConvention ?? 'milestone-prefixed';
+  if (writesConfig) planningWorkspace.withConfigFileLock(configPath, () => { migrationConfigText(configPath, convention); });
 
   // ── Real run: verify clean working tree ───────────────────────────────────
   let gitStatus: string;
@@ -2666,10 +2676,8 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
       // #7517: read and written under the lock config-set holds, so neither drops the other's write.
       planningWorkspace.withConfigFileLock(configPath, () => {
         // Read again: the file may have changed since the check before the renames (#7517).
-        const configData = readMigrationConfig(configPath);
-        configData['phase_id_convention'] = plan.targetConvention ?? 'milestone-prefixed';
+        const configText = migrationConfigText(configPath, convention);
         snapshotFile(configPath);
-        const configText = JSON.stringify(configData, null, 2) + '\n';
         writeInFlight.add(configPath);
         try {
           platformWriteInPlaceSync(configPath, configText, 'utf8');

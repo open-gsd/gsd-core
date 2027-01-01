@@ -217,3 +217,11 @@ The 2000-character cap on the whole `message`, prefix included, is unchanged. Wh
 ## Amendment (2026-12-29): the command that runs a predicate
 
 Since [ADR-7874](7874-workflow-run-context.md) D7 point 5, `check predicate` runs through `gsd_exec`, not through `gsd_run`. Where this record says `gsd_run check predicate`, run `gsd_exec check predicate`. `gsd_run` refuses the verb.
+
+## Amendment (2026-12-30): a gate command needs consent (#7971)
+
+The install names each gate command and needs consent for it. The consent text
+shows the loop point, the `when` key, the full command, `blocking`, `onError`,
+the timeout and each other declared field. An update that adds or changes a gate
+command needs consent again. In a project, a version without an executable
+surface asks nothing.

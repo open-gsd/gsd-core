@@ -20,7 +20,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.todos ${GSD_WS:+--ws=${GSD_WS##* }})
+INIT=$(gsd_run query init.todos ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -127,7 +127,7 @@ Generate slug for the title. Put the title, on one line, in place of `<title>` b
 IFS= read -r title <<'GSD_TITLE_END'
 <title>
 GSD_TITLE_END
-slug=$(gsd_run query generate-slug " $title" --raw)
+slug=$(gsd_run query generate-slug " $title" --raw) || exit
 ```
 
 Write to `.planning/todos/pending/${date}-${slug}.md`:
@@ -165,7 +165,7 @@ Commit the todo and any updated state:
 
 ```bash
 : "${GSD_WS?}"
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs: capture todo - [title]" --files .planning/todos/pending/[filename] "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```

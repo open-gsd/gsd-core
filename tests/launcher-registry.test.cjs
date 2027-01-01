@@ -140,6 +140,7 @@ const PROCESS_STARTERS = {
   'src/project-context.cts': ['git'],
   'src/review-lane-runner.cts': ['git'],
   'src/roadmap-upgrade.cts': ['git'],
+  'src/run-context.cts': ['git'],
   'src/shell-command-projection.cts': ['fixed', 'git', 'caller'], // the seam: its caller decides
   'src/smart-entry.cts': ['fixed', 'git'],
   'src/state.cts': ['git'],

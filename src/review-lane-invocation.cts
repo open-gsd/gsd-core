@@ -239,7 +239,8 @@ export function configString(raw: unknown): string | null {
  * dismiss the one warning that matters.
  *
  * Returns the input trimmed when it is not parseable as a URL: an unparseable host is compared
- * verbatim rather than silently rewritten.
+ * verbatim rather than silently rewritten. Its user name and password are removed (#7971), so
+ * that neither form puts them in the consent record.
  */
 export function normalizeHost(raw: string): string {
   const trimmed = String(raw ?? '').trim();
@@ -248,13 +249,13 @@ export function normalizeHost(raw: string): string {
   try {
     u = new URL(trimmed);
   } catch {
-    return trimmed.replace(/\/+$/, '');
+    return verbatimHost(trimmed);
   }
   // `new URL('localhost:11434')` PARSES — protocol `localhost:`, empty hostname — so a plausible
   // but scheme-less config value would otherwise be rewritten to `localhost://11434` and compared
   // (and requested) as though it were a real destination. No hostname means this is not a URL;
   // return it verbatim so it fails visibly rather than silently becoming something else.
-  if (!u.hostname) return trimmed.replace(/\/+$/, '');
+  if (!u.hostname) return verbatimHost(trimmed);
   const scheme = u.protocol.toLowerCase();
   const isDefaultPort =
     (scheme === 'http:' && u.port === '80') || (scheme === 'https:' && u.port === '443');
@@ -262,6 +263,66 @@ export function normalizeHost(raw: string): string {
   const host = u.hostname.toLowerCase();
   const pathPart = u.pathname.replace(/\/+$/, '');
   return `${scheme}//${host}${port ? `:${port}` : ''}${pathPart}`;
+}
+
+/** #7971: the note that the consent text shows with a host that `normalizeHost` shortens. */
+export const USERINFO_REMOVED_NOTE = 'the user name and password in the configured URL are not shown';
+
+/** #7971: true when `normalizeHost` removes a user name or password from `raw`. */
+export function hasUserInfo(raw: string): boolean {
+  const trimmed = String(raw ?? '').trim();
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname) return !!(u.username || u.password);
+  } catch {
+    // Text that is not a URL: `verbatimHost` removes all up to its last `@`.
+  }
+  return trimmed.includes('@');
+}
+
+/** Text that is not a URL: as it is, without all up to its last `@` and without trailing slashes. */
+function verbatimHost(text: string): string {
+  return text.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[\s\S]*@/i, '$1').replace(/\/+$/, '');
+}
+
+/** #7971: the value that a consent record holds for a lane with no host at the consent. */
+export const NO_HOST_AT_CONSENT = '(no host at consent)';
+
+/** The request path of an `openai-http` lane that declares none. */
+export const DEFAULT_REQUEST_PATH = '/v1/chat/completions';
+
+/**
+ * #7971: a path that is appended to a host must not change that host: one `/`, which no `/` or `\`
+ * follows. The capability validator applies the same rule.
+ */
+export function isRequestPath(path: string): boolean {
+  return /^\/(?![/\\])/.test(path);
+}
+
+/**
+ * The URL of a lane request, or null when `host` is not an `http` or `https` URL, or when the URL
+ * does not parse with the host and port of `host`. The run, the probe and the consent text build
+ * each URL here (#7971).
+ */
+export function requestUrl(host: string, path: string): string | null {
+  const url = `${host}${path}`;
+  try {
+    const { protocol, host: want } = new URL(host);
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    return want && new URL(url).host === want ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #7971: the config key of the host that an `http-reachable` probe sends a request to, or '' when
+ * the lane has no such probe or is `openai-http`, whose probe goes to the invoke host.
+ */
+export function separateProbeHostKey(lane: Record<string, unknown>): string {
+  const probe = lane['probe'] as { kind?: unknown; hostConfigKey?: unknown } | null | undefined;
+  if (lane['transport'] === 'openai-http' || probe?.kind !== 'http-reachable') return '';
+  return typeof probe.hostConfigKey === 'string' ? probe.hostConfigKey : '';
 }
 
 /**
@@ -700,6 +761,12 @@ export function resolveLanePlan(input: ResolveInput): ResolveResult {
     typeof lane.modelConfigKey === 'string' ? input.configGet(lane.modelConfigKey) : undefined,
   );
 
+  // #7971: the runner appends the probe path to the host, for either transport.
+  const probe = lane.probe as { kind?: unknown; path?: unknown } | undefined;
+  if (probe?.kind === 'http-reachable' && !(typeof probe.path === 'string' && isRequestPath(probe.path))) {
+    return fail(LANE_UNAVAILABLE.MALFORMED_LANE, `lane '${slug}' declares a probe path that does not start with one '/'`);
+  }
+
   if (lane.transport === 'openai-http') {
     const rawInvoke: unknown = lane.invoke;
     // The spawn branch below guards with `inv?.binary`; this one must too. Without it a lane
@@ -732,7 +799,17 @@ export function resolveLanePlan(input: ResolveInput): ResolveResult {
         `lane '${slug}' resolves no host: '${hostConfigKey}' is unset and it declares no defaultHost`,
       );
     }
-    const apiPath = typeof inv.path === 'string' && inv.path ? inv.path : '/v1/chat/completions';
+    const apiPath = typeof inv.path === 'string' && inv.path ? inv.path : DEFAULT_REQUEST_PATH;
+    if (!isRequestPath(apiPath)) {
+      return fail(LANE_UNAVAILABLE.MALFORMED_LANE, `lane '${slug}' declares a request path that does not start with one '/'`);
+    }
+    const url = requestUrl(host, apiPath);
+    if (url === null) {
+      return fail(
+        LANE_UNAVAILABLE.MALFORMED_LANE,
+        `lane '${slug}' resolves a host that is not the host of its request URL: set '${hostConfigKey}' to an http or https URL`,
+      );
+    }
     const discovers = inv.modelDiscovery === 'first-from-models-endpoint';
     return {
       ok: true,
@@ -743,8 +820,8 @@ export function resolveLanePlan(input: ResolveInput): ResolveResult {
         host,
         hostConfigKey,
         hostConfigured: configured !== null,
-        url: `${host}${apiPath}`,
-        modelsUrl: discovers ? `${host}/v1/models` : null,
+        url,
+        modelsUrl: discovers ? requestUrl(host, '/v1/models') : null,
         model,
         fallbackModel: typeof inv.fallbackModel === 'string' ? inv.fallbackModel : 'local-model',
         promptPath,

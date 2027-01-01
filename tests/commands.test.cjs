@@ -4195,8 +4195,8 @@ describe('user-story validate command (bug #1145)', () => {
   });
 
   test('mvp-phase.md call shape: result has .valid boolean, .errors array, and .slots', () => {
-    // gsd_run query user-story.validate --story "$USER_STORY"
-    // mvp-phase.md uses: jq -r '.valid' and jq -r '.errors[]'
+    // gsd_run query user-story.validate --story @run:user_story --run {run}
+    // mvp-phase.md reads `valid` and `errors` from the answer.
     const out = validateStory('As a product manager, I want to export reports, so that I can share progress with stakeholders.');
     assert.ok(Object.prototype.hasOwnProperty.call(out, 'valid'), 'missing "valid" field');
     assert.ok(Object.prototype.hasOwnProperty.call(out, 'errors'), 'missing "errors" field');

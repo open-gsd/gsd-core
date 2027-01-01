@@ -17,6 +17,7 @@ const { runGit } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { scrubGitLocationEnv } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
+const { HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS } = require('./helpers/timeouts.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { resolveLanePlan, resolveLaneEffort, LANE_UNAVAILABLE } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
 const {
@@ -166,6 +167,76 @@ describe('runner — egress host re-verification (ADR-2782 D5 rules 2-4)', () =>
     // A stale host on a spawn lane must be inert, not a block.
     const r = await runLane(p, d, { consentedHost: 'http://stale.example', repoRoot: ROOT });
     assert.equal(r.ok, true);
+  });
+
+  test('#7971: the message for a changed host names the update command', async () => {
+    const d = deps();
+    const r = await runLane(plan('ollama'), d, { consentedHost: 'http://elsewhere.example', capabilityId: 'acme', repoRoot: ROOT });
+    assert.equal(r.consentCommand, 'gsd_exec capability update acme --scope project');
+    assert.equal(r.consentedHost, 'http://elsewhere.example');
+    assert.deepEqual(d.warnings, [r.detail]);
+  });
+});
+
+describe('#7971: a spawn lane with an HTTP probe', () => {
+  const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+  const probedPlan = (probePath = '/health') => {
+    const r = resolveLanePlan({
+      lane: {
+        slug: 'probed_cli',
+        transport: 'spawn',
+        probe: { kind: 'http-reachable', hostConfigKey: 'review.probe_host', path: probePath, timeoutMs: HTTP_REACHABLE_PROBE_TIMEOUT_FIXTURE_MS },
+        invoke: { binary: 'probed-tool', args: [], promptChannel: 'stdin', outputChannel: 'stdout', effortChannel: 'none' },
+      },
+      configGet: () => undefined,
+      runDir: RUN,
+      repoRoot: ROOT,
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.plan;
+  };
+  const run = async (configured, consentedHost, probePath) => {
+    const urls = [];
+    const d = deps({
+      configGet: () => configured,
+      httpJson: async (url) => { urls.push(url); return { ok: true, status: 200, body: '{}' }; },
+      spawn: () => ({ status: 0, stdout: 'review', stderr: '' }),
+    });
+    const r = await runLane(probedPlan(probePath), d, { consentedHost, capabilityId: 'probed', repoRoot: ROOT });
+    return { r, urls };
+  };
+
+  test('a host that changed after the consent gets no request', async () => {
+    for (const consented of ['http://old.test', NO_HOST_AT_CONSENT]) {
+      const { r, urls } = await run('http://new.test', consented);
+      assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED, consented);
+      assert.equal(r.consentCommand, 'gsd_exec capability update probed --scope project', consented);
+      assert.deepEqual(urls, [], consented);
+    }
+  });
+
+  test('the recorded host, or a record with no host field, permits the probe', async () => {
+    for (const consented of ['http://new.test', undefined]) {
+      const { r, urls } = await run('http://new.test/', consented);
+      assert.equal(r.ok, true, String(consented));
+      assert.deepEqual(urls, ['http://new.test/health']);
+    }
+  });
+
+  test('the probe reads the host as the invoke does', async () => {
+    for (const configured of ['null', 'undefined', '  ']) {
+      const { r, urls } = await run(configured, undefined);
+      assert.equal(r.reason, LANE_UNAVAILABLE.HOST_UNREACHABLE, configured);
+      assert.deepEqual(urls, [], configured);
+    }
+  });
+
+  test('a host that does not stay the host of the URL gets no request', async () => {
+    for (const configured of ['https:', 'https://', 'localhost:1']) {
+      const { r, urls } = await run(configured, undefined, '/a.test/v1');
+      assert.equal(r.reason, LANE_UNAVAILABLE.MALFORMED_LANE, configured);
+      assert.deepEqual(urls, [], configured);
+    }
   });
 });
 
@@ -2025,6 +2096,17 @@ describe('#2295 — runLane reports the resolved model', () => {
     assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED);
     assert.deepEqual(r.model, UNRESOLVED_MODEL);
     assert.equal(d.spawns.length, 0);
+  });
+
+  test('#7971: a lane consented with no host is blocked and names the command that asks again', async () => {
+    const { NO_HOST_AT_CONSENT } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
+    const p = plan('ollama');
+    const d = deps();
+    const r = await runLane(p, d, { repoRoot: ROOT, consentedHost: NO_HOST_AT_CONSENT, capabilityId: 'acme-reviewer' });
+    assert.equal(typeof NO_HOST_AT_CONSENT, 'string');
+    assert.equal(r.reason, LANE_UNAVAILABLE.EGRESS_HOST_CHANGED);
+    assert.equal(r.consentedHost, NO_HOST_AT_CONSENT);
+    assert.equal(r.consentCommand, 'gsd_exec capability update acme-reviewer --scope project');
   });
 
   test('a stubbed lane still reports the model it invoked', async () => {

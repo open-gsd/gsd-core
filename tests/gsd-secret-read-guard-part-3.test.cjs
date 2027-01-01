@@ -714,9 +714,12 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
   });
 
-  test('backticks in a delimiter are part of the word: allows a quoted read after the span', () => {
+  // #7977: a backquote in a delimiter is a form that is not read with certainty, so a protected name refuses it.
+  test('backticks in a delimiter are part of the word: refuses it with a protected name, permits it without', () => {
     const cmd = 'echo "$(case x in y) cat <<E`x;`F ;;\nbody )\nE`x;`F\nx) echo ok;; esac)"; echo "; cat .env; "';
-    assertAllowed(runHook(bash(cmd)), cmd);
+    assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', code: 'shell-form-unread' });
+    const control = cmd.replace('.env', 'README.md');
+    assertAllowed(runHook(bash(control)), control);
   });
 
   test('a `<<-` delimiter with quotes ends at its tab-indented line: blocks a read after the span', () => {

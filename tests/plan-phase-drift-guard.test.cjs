@@ -715,11 +715,12 @@ describe('plan-phase.md — filesystem fallback (#2310)', () => {
   const content = fs.readFileSync(PLAN_PHASE, 'utf-8');
 
   test('step 9 checks PLAN.md count on disk when planner return lacks completion marker', () => {
-    assert.ok(
-      content.includes('DISK_PLANS=$(gsd_run query find-phase') &&
-        content.includes("jq -r '.plan_count_all // 0')"),
+    assert.match(
+      content,
+      /^DISK_PLANS=\$\(gsd_run query find-phase [^\n]* --pick plan_count_all\) \|\| exit\nDISK_PLANS="\$\{DISK_PLANS:-0\}"$/m,
       'step 9a must check disk for PLAN.md files via DISK_PLANS variable ' +
-        '(sourced from gsd_run query find-phase\'s plan_count_all, ADR-3180 §7.5)'
+        '(sourced from gsd_run query find-phase\'s plan_count_all, ADR-3180 §7.5), stop on a failed call ' +
+        'and count an absent phase as 0 (#7876)'
     );
   });
 
@@ -1866,13 +1867,15 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
 
   // `gsd_run` is a stub that answers the lookups by their --pick field and logs every call. `set -u`: a variable
   // the fence uses without assigning it is an error, which is the defect (each fence is its own shell, #4915).
+  // Like the CLI, roadmap.get-phase without --pick answers status 0 with the JSON; an absent phase has no name in it.
   function run13b({ name = 'Foundation Setup', nameRc = 0, count = '2', ws = '' }) {
     const dir = fs13.mkdtempSync(path13.join(os13.tmpdir(), 'gsd-6257-'));
     const log = path13.join(dir, 'calls.log');
     const script = [
       'set -u',
       'gsd_run() { printf "%s\\n" "$*" >> "$CALL_LOG"; case "$2:$*" in',
-      '  roadmap.get-phase:*"--pick phase_name") printf %s "$NAME_OUT"; return "$NAME_RC";;',
+      '  roadmap.get-phase:*"--pick phase_name") printf %s "$NAME_OUT";;',
+      '  roadmap.get-phase:*) if [ -n "$NAME_OUT" ]; then printf \'{"found": true, "phase_name": "%s"}\' "$NAME_OUT"; else printf \'{"found": false}\'; fi; return "$NAME_RC";;',
       '  find-phase:*"--pick plan_count") printf %s "$COUNT_OUT";;',
       'esac; }',
       step13bFence(`01 ${ws}`),
@@ -1893,8 +1896,8 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
     assert.strictEqual(res.exitCode, 0, res.stderr);
     assert.strictEqual(planned.length, 1);
     assert.match(planned[0], /--phase 01 --name Foundation Setup --plans 2$/);
-    assert.match(calls[0], /roadmap\.get-phase .* --pick phase_name$/, 'the name is the ROADMAP display name');
-    assert.match(calls[1], /find-phase .* --pick plan_count$/);
+    assert.match(calls[1], /roadmap\.get-phase .* --pick phase_name$/, 'the name is the ROADMAP display name');
+    assert.match(calls[2], /find-phase .* --pick plan_count$/);
   });
 
   test('the plan count is checked at limit-1, limit and limit+1', { skip: !HAS_BASH }, () => {
@@ -1913,15 +1916,22 @@ describe('plan-phase step 13b records the phase name and plan count (#6257)', ()
   }
 
   test('a phase the ROADMAP does not name still records its plan count, with an empty name (the curated name is kept)', { skip: !HAS_BASH }, () => {
-    const { res, planned } = run13b({ name: '', nameRc: 1 });
+    const { res, planned } = run13b({ name: '' });
     assert.strictEqual(res.exitCode, 0, res.stderr);
     assert.match(planned[0], /--name\s+--plans 2$/);
+  });
+
+  test('a failed name lookup stops the step with its status and records nothing (#7876)', { skip: !HAS_BASH }, () => {
+    const { res, calls, planned } = run13b({ nameRc: 7 });
+    assert.strictEqual(res.exitCode, 7, res.stderr);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(planned.length, 0, 'state.planned-phase must not run');
   });
 
   test('a workstream scope reaches every lookup and the write', { skip: !HAS_BASH }, () => {
     const { res, calls } = run13b({ ws: '--ws alpha' });
     assert.strictEqual(res.exitCode, 0, res.stderr);
-    assert.strictEqual(calls.length, 3);
+    assert.strictEqual(calls.length, 4);
     for (const c of calls) assert.ok(c.includes('--ws=alpha'), `missing --ws=alpha in: ${c}`);
   });
 

@@ -1424,7 +1424,15 @@ test('runGsdTools runs the command in this process (#6333)', async (t) => {
     const { version } = require('../package.json');
     assert.deepEqual(
       runGsdTools('no-such-command-zz'),
-      { success: false, output: '', error: `Error: Unknown command: no-such-command-zz (gsd-core ${version})`, exitCode: 1 },
+      {
+        success: false,
+        output: '',
+        // #7876: the refusal of a verb that this version does not have says how to update.
+        error: `Error: Unknown command: no-such-command-zz (gsd-core ${version})\n`
+          + `gsd-core ${version} does not have "no-such-command-zz". `
+          + 'If the installed text is newer than the tools, update: npx -y @opengsd/gsd-core@latest',
+        exitCode: 1,
+      },
     );
     assert.equal(seam.mock.callCount(), 0);
   });

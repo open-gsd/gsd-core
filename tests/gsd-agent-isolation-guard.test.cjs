@@ -56,7 +56,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook: runHookSeam, runGit } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { createTempDir, createTempProject, createTempGitProject, runGsdTools, cleanup } = require('./helpers.cjs');
+const { createTempDir, createTempProject, createTempGitProject, runGsdTools, runGsdToolsCaptured, cleanup } = require('./helpers.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { SENTINEL_RELATIVE_PATH, SENTINEL_STALE_MS, readSentinel } = require('../hooks/lib/isolation-sentinel.js');
@@ -1154,6 +1154,82 @@ describe('#3045 CORE REDESIGN — dispatch-isolation records as an unconditional
     assert.equal(recorded.recorded, false);
     assert.match(recorded.error, /sentinel directory is a symlink/);
     assert.equal(fs.readdirSync(outside).length, 0);
+  });
+
+  for (const form of ['--raw', '--json']) {
+    test(`dispatch-isolation ${form}: a failed write warns on stderr and leaves status and stdout as they are (#7876)`, (t) => {
+      const healthy = createTempProject('gsd-7876-healthy-');
+      const dir = createTempProject('gsd-7876-linked-dir-');
+      const outside = createTempDir('gsd-7876-outside-');
+      t.after(() => { cleanup(healthy); cleanup(dir); cleanup(outside); });
+      try {
+        fs.symlinkSync(outside, path.join(dir, '.gsd'), 'junction');
+      } catch (err) {
+        if (['EPERM', 'EACCES', 'ENOTSUP'].includes(err.code)) return t.skip(`symlink unavailable: ${err.code}`);
+        throw err;
+      }
+      const call = (cwd) => runGsdToolsCaptured(
+        ['query', 'dispatch-isolation', form], cwd,
+        isolatedEnv({ home: cwd, override: { GSD_RUNTIME: 'claude' } }),
+      );
+      const answer = (stdout) => {
+        if (form !== '--json') return stdout;
+        const { decidedAt: _time, ...rest } = JSON.parse(stdout);
+        return rest;
+      };
+
+      const written = call(healthy);
+      assert.equal(written.exitCode, 0, written.stderr);
+      assert.equal(written.stderr, '');
+
+      const failed = call(dir);
+      assert.equal(failed.exitCode, 0, failed.stderr);
+      assert.deepEqual(answer(failed.stdout), answer(written.stdout));
+      assert.match(
+        failed.stderr,
+        /^warning: dispatch-isolation: the decision was not recorded \([^\n]*sentinel directory is a symlink[^\n]*\); an older record can stay in force\n$/,
+      );
+      assert.equal(fs.readdirSync(outside).length, 0);
+    });
+  }
+
+  test('dispatch-isolation: a failed write warns on one line when the error text holds control characters (#7876)', (t) => {
+    if (process.platform === 'win32') return t.skip('Windows forbids a line break and an escape character in a file name');
+    const parent = createTempDir('gsd-7876-control-');
+    t.after(() => cleanup(parent));
+    const dir = path.join(parent, 'a\nb\u001bc');
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    // A folder at the record's path: the rename fails, and the file system error holds the path.
+    fs.mkdirSync(path.join(dir, '.gsd', 'dispatch-isolation-sentinel.json'), { recursive: true });
+
+    const result = runGsdToolsCaptured(
+      ['query', 'dispatch-isolation', '--raw'], dir,
+      isolatedEnv({ home: parent, override: { GSD_RUNTIME: 'claude' } }),
+    );
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(result.stderr, /^warning: dispatch-isolation: the decision was not recorded \(\P{Cc}*\\u001b\P{Cc}*\); an older record can stay in force\n$/u);
+  });
+
+  test('dispatch-isolation: a failed keyed write warns, with the same status and stdout (#7876)', (t) => {
+    const healthy = createTempProject('gsd-7876-keyed-healthy-');
+    const dir = createTempProject('gsd-7876-keyed-blocked-');
+    t.after(() => { cleanup(healthy); cleanup(dir); });
+    // A folder at the keyed record's path: only that write fails.
+    fs.mkdirSync(path.join(dir, '.gsd', 'dispatch-isolation', '7.json'), { recursive: true });
+    const call = (cwd) => runGsdToolsCaptured(
+      ['query', 'dispatch-isolation', '--raw', '--phase', '7'], cwd,
+      isolatedEnv({ home: cwd, override: { GSD_RUNTIME: 'claude' } }),
+    );
+
+    const written = call(healthy);
+    assert.equal(written.exitCode, 0, written.stderr);
+    assert.equal(written.stderr, '');
+
+    const failed = call(dir);
+    assert.equal(failed.exitCode, 0, failed.stderr);
+    assert.equal(failed.stdout, written.stdout);
+    assert.equal(failed.stderr, 'warning: dispatch-isolation: the record for this phase or plan was not saved\n');
+    assert.equal(readSentinelRaw(dir).isolation, 'harness-worktree');
   });
 
   test('a symlinked local ignore file cannot redirect writes (#5086)', (t) => {
@@ -3229,7 +3305,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
   });
 
   // The per-plan gate's record block as shipped, on the pinned clock.
-  const runPlanRecord = (dir, now, planId, gsdRun) => {
+  const spawnPlanRecord = (dir, now, planId, gsdRun) => {
     const gate = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-worktree-gate.md');
     const lines = splitLines(fs.readFileSync(gate, 'utf8'));
     const marker = lines.findIndex((l) => l.includes('if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]; then'));
@@ -3246,10 +3322,28 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
     ].join('\n'));
     const childEnv = { ...process.env, ...env(dir, now) };
     delete childEnv.CLAUDE_ENV_FILE;
-    const run = runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+    return runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+  };
+  const runPlanRecord = (dir, now, planId, gsdRun) => {
+    const run = spawnPlanRecord(dir, now, planId, gsdRun);
     assert.equal(run.exitCode, 0, run.stderr);
+    return run;
   };
   const noBash = process.platform === 'win32';
+
+  // #7876: when the forced write fails, the older `none` stays in force and the guard can allow a dispatch
+  // without isolation, so the block ends with that status and reports no dispatch.
+  test('a forced record that fails stops the plan with its status, before PLAN_DISPATCH is printed', { skip: noBash }, (t) => {
+    const dir = guardProject(t);
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const stub = (status) => `gsd_run() { case "$*" in *inspect-dispatch-isolation*) printf harness-worktree ;; *--force-isolation*) return ${status} ;; *) node ${JSON.stringify(tools)} "$@" ;; esac; }`;
+
+    const failed = spawnPlanRecord(dir, T0, A.plan, stub(7));
+    assert.equal(failed.exitCode, 7, failed.stderr);
+    assert.doesNotMatch(failed.stdout, /^PLAN_DISPATCH=/m);
+
+    assert.match(runPlanRecord(dir, T0 + 1000, A.plan, stub(0)).stdout, /^PLAN_DISPATCH=/m, 'control: a written record reports the dispatch');
+  });
 
   test('a plan that decides `true` inside its own ten minutes is not held: its gate forces the capability, so the guard demands the flag', { skip: noBash }, (t) => {
     const dir = guardProject(t);

@@ -1052,8 +1052,8 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
     const content = readGate();
     assert.match(
       content,
-      /DRIFT=\$\(gsd_run verify codebase-drift \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} 2>\/dev\/null\) && DRIFT_EXIT=0 \|\| DRIFT_EXIT=\$\?/,
-      'drift check must call `gsd_run verify codebase-drift` and capture its status (exit 69 keeps its payload; #5170)',
+      /DRIFT=\$\(gsd_run verify codebase-drift \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) && DRIFT_EXIT=0 \|\| DRIFT_EXIT=\$\?/,
+      'drift check must call `gsd_run verify codebase-drift`, keep its message visible (#7876) and capture its status (exit 69 keeps its payload; #5170)',
     );
     assert.doesNotMatch(
       content,

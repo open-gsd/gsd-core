@@ -125,7 +125,8 @@ function main(argv) {
   }
   let doc;
   try {
-    const text = fs.readFileSync(0, 'utf8');
+    // Bytes first: Node can crash on a piped read with an encoding (nodejs/node#66341).
+    const text = fs.readFileSync(0).toString('utf8');
     if (stream && [...text].every((ch) => JSON_WHITESPACE.has(ch))) return 0;
     doc = JSON.parse(text);
   } catch (err) {

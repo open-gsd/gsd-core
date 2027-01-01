@@ -21,22 +21,30 @@ Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <
 : "${GSD_WS?}"
 # GSD_WS (--ws <name> or empty) is set first in this shell: by init_context inline, by the prompt's <workstream> line in a spawned executor.
 # Each section takes the first heading name that returns text; the names are the ones the state writers accept.
+STATE_STATUS=""
 _state_section() {
   for _name in "$@"; do
-    _body=$(gsd_run query state.get "$_name" ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || _body=""
+    _rc=0
+    _body=$(gsd_run query state.get "$_name" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+      # 80: the section is absent (exit contract v2). An unchecked file may fail to read.
+      [ "$_rc" -eq 80 ] || [ "$STATE_STATUS" = unchecked ] || exit "$_rc"
+      _body=""
+    fi
     if [ -n "$_body" ]; then printf '%s' "$_body"; return 0; fi
   done
 }
 STATE_POSITION="" STATE_DECISIONS="" STATE_BLOCKERS=""
 # state.load --raw prints config flags and state_exists only, never the file; same scope resolution as the reads.
-STATE_EXISTS=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null | sed -n 's/^state_exists=//p') || STATE_EXISTS=""
+_load=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} --raw ) || { echo "state.load failed: STATE_STATUS=unchecked" >&2; _load=state.load-failed; }
+STATE_EXISTS=$(printf '%s\n' "$_load" | sed -n 's/^state_exists=//p')
 if [ "$STATE_EXISTS" = "false" ]; then
   STATE_STATUS=missing
 else
   if [ "$STATE_EXISTS" = "true" ]; then STATE_STATUS=read; else STATE_STATUS=unchecked; fi
-  STATE_POSITION=$(_state_section "Current Position")
-  STATE_DECISIONS=$(_state_section "Decisions" "Decisions Made")
-  STATE_BLOCKERS=$(_state_section "Blockers/Concerns" "Blockers" "Concerns")
+  STATE_POSITION=$(_state_section "Current Position") || exit
+  STATE_DECISIONS=$(_state_section "Decisions" "Decisions Made") || exit
+  STATE_BLOCKERS=$(_state_section "Blockers/Concerns" "Blockers" "Concerns") || exit
 fi
 printf 'STATE_STATUS=%s\n\n## Current Position\n%s\n\n## Decisions\n%s\n\n## Blockers\n%s\n' \
   "$STATE_STATUS" "${STATE_POSITION:-(empty)}" "${STATE_DECISIONS:-(empty)}" "${STATE_BLOCKERS:-(empty)}"

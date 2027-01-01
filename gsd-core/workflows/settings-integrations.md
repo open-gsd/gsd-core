@@ -50,10 +50,10 @@ Ensure config exists and resolve the active config path (flat vs workstream, #22
 
 ```bash
 : "${GSD_WS?}"
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
-gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }} || exit
 if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
-  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})"
+  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})" || exit
 fi
 ```
 
@@ -74,10 +74,10 @@ integration field, compute one of:
 
 ```bash
 : "${GSD_WS?}"
-BRAVE=$(gsd_run query config-get brave_search --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }})
-FIRECRAWL=$(gsd_run query config-get firecrawl --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }})
-EXA=$(gsd_run query config-get exa_search --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }})
-SEARCH_GITIGNORED=$(gsd_run query config-get search_gitignored --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }})
+BRAVE=$(gsd_run query config-get brave_search --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+FIRECRAWL=$(gsd_run query config-get firecrawl --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+EXA=$(gsd_run query config-get exa_search --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+SEARCH_GITIGNORED=$(gsd_run query config-get search_gitignored --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
 ```
 
 For each secret key (`brave_search`, `firecrawl`, `exa_search`) show what
@@ -139,9 +139,9 @@ descriptions or confirmation text. Write the value via:
 
 ```bash
 : "${GSD_WS?}"
-gsd_run query config-set brave_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}     # masked in output
-gsd_run query config-set firecrawl "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}        # masked in output
-gsd_run query config-set exa_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}       # masked in output
+gsd_run query config-set brave_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }} || exit     # masked in output
+gsd_run query config-set firecrawl "<value>" ${GSD_WS:+--ws=${GSD_WS##* }} || exit        # masked in output
+gsd_run query config-set exa_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }} || exit       # masked in output
 gsd_run query config-set search_gitignored "<true|false>" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
