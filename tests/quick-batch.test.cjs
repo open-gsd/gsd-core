@@ -46,7 +46,7 @@ const { runGsdTools, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { listLinkedWorktreePaths } = require('../gsd-core/bin/lib/worktree-safety.cjs');
 const { makeProject, writeConfig, gitIn, cli, startRun } = require('./helpers/quick-run-cli.cjs');
-const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, runGit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -2418,8 +2418,9 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
-  // The states of a `.git` entry that git passes over, and those that are a repository or that git refuses. The root
-  // search takes the second group alone for the border of a project (`hasGitEntry`), as detection does.
+  // The states of a `.git` entry that are no repository, and those that are one or that git refuses. The root search
+  // takes the second group alone for the border of a project (`hasGitEntry`), as detection does. git passes over the
+  // folder forms of the first group; a FIFO it passes over only before it checks for one (2.39 does, 2.54 refuses).
   const passedOver = {
     'an empty folder': (entry) => fs.mkdirSync(entry),
     'a folder without HEAD': (entry) => fs.mkdirSync(path.join(entry, 'info'), { recursive: true }),
@@ -2462,15 +2463,36 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
         fs.writeFileSync(path.join(project.planning, 'STATE.md'), '# State\n\nchanged\n');
         fs.writeFileSync(path.join(project.planning, 'plan.md'), '# Plan\n');
         const committed = () => gitIn(project, ['show', '--name-only', '--format=', 'HEAD']).split('\n');
-        const all = cli(project, ['git', 'commit-changes', 'feat: x'], { cwd: api });
-        assert.equal(all.exitCode, 0, all.output);
-        assert.ok(committed().includes('api/src/x.js'), committed().join(' '));
-        assert.deepEqual(committed().filter((file) => file.startsWith('.planning/')), []);
-        const head = gitIn(project, ['rev-parse', 'HEAD']);
-        const plan = cli(project, ['git', 'commit-plan', 'docs: plan', '--plan', '.planning/plan.md'], { cwd: api });
-        assert.equal(plan.exitCode, 0, plan.output);
-        assert.equal(plan.json.committed, false);
-        assert.equal(gitIn(project, ['rev-parse', 'HEAD']), head);
+        const head = () => gitIn(project, ['rev-parse', 'HEAD']);
+        // The git of this machine is asked, not its version: newer git refuses each command in a folder with a FIFO.
+        const answers = runGit(['rev-parse', '--show-toplevel'], { cwd: api }).exitCode === 0;
+        if (!answers) assert.equal(state, 'a FIFO', `git refuses ${state}`);
+        const commitFrom = (cwd) => {
+          const all = cli(project, ['git', 'commit-changes', 'feat: x'], { cwd });
+          assert.equal(all.exitCode, 0, all.output);
+          assert.ok(committed().includes('api/src/x.js'), committed().join(' '));
+          assert.deepEqual(committed().filter((file) => file.startsWith('.planning/')), []);
+        };
+        const planFromApi = () => {
+          const before = head();
+          const plan = cli(project, ['git', 'commit-plan', 'docs: plan', '--plan', '.planning/plan.md'], { cwd: api });
+          assert.equal(plan.exitCode, 0, plan.output);
+          assert.equal(plan.json.committed, false);
+          assert.equal(head(), before);
+        };
+        if (answers) {
+          commitFrom(api);
+          planFromApi();
+          return;
+        }
+        const before = head();
+        const refused = cli(project, ['git', 'commit-changes', 'feat: x'], { cwd: api });
+        assert.notEqual(refused.exitCode, 0, refused.output);
+        assert.match(refused.output, /not a regular file/);
+        assert.equal(head(), before);
+        assert.equal(gitIn(project, ['diff', '--cached', '--name-only']), '');
+        planFromApi();
+        commitFrom(project.root);
       });
     }
 
@@ -2484,7 +2506,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     });
   }
 
-  test('the root search passes a .git that git passes over, and stops at each other one', (t) => {
+  test('the root search passes a .git that is no repository (a folder without HEAD, a FIFO), and stops at each other one', (t) => {
     const { walkUpForPlanning } = require('../gsd-core/bin/lib/project-context.cjs');
     const project = makeProject(t, { git: true });
     const web = subRepo(project, 'web');
