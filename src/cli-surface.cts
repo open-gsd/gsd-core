@@ -1768,7 +1768,8 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
  * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
  * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
- * tell a workflow how to start agents, which an MCP client does not do through GSD.
+ * tell a workflow how to start agents, which an MCP client does not do through GSD. The `review` verbs of a code-review
+ * run and `skills-sync` take their values from a run record (`--run`, #7878), which MCP does not take.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
@@ -1786,9 +1787,11 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
   'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
-  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'run-with-timeout',
+  'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'review.accept',
+  'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
+  'review.structural-findings', 'run-with-timeout',
   'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest',
-  'skills-root', 'task.resolve-content', 'update-context', 'websearch',
+  'skills-root', 'skills-sync', 'task.resolve-content', 'update-context', 'websearch',
   'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
   'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
   'worktree.worker-status', 'write-profile',
