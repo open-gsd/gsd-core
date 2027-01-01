@@ -2139,6 +2139,31 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     assert.equal(silentCheckout(resolveProjectContext(app))?.reason, 'other-top-level');
   });
 
+  /** A repository `p` inside another one, both made by git. */
+  function nested() {
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-nested-'));
+    dirs.push(holder);
+    const env = { ...process.env, ...IDENTITY };
+    const p = path.join(holder, 'p');
+    for (const dir of [holder, p]) gitOrThrow(['init', '--initial-branch=main', dir], { cwd: path.dirname(holder), env });
+    write(p, '.planning/config.json', '{}');
+    return { holder, p, env };
+  }
+
+  test('a project at the top of its repository whose top level is the folder above is told of another top level', () => {
+    const { holder, p, env } = nested();
+    // The folder above is no repository.
+    cleanup(path.join(holder, '.git'));
+    gitOrThrow(['config', 'core.worktree', holder], { cwd: p, env });
+    assert.equal(silentCheckout(resolveProjectContext(p))?.reason, 'other-top-level');
+  });
+
+  test('a project whose own .git git passes over, below another repository, is one where git did not answer', () => {
+    const { p } = nested();
+    fs.writeFileSync(path.join(p, '.git', 'HEAD'), 'garbage\n');
+    assert.equal(silentCheckout(resolveProjectContext(p))?.reason, 'no-answer');
+  });
+
   test('a listed sub-repo that is a link is named by its folder, too', (t) => {
     if (process.platform === 'win32') return t.skip('a folder link needs a privilege on Windows');
     const { backend, tree } = subRepoTree(false);
