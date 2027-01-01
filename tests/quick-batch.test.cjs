@@ -2017,7 +2017,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     refusedIn(tree, /a repository that is not in planning\.sub_repos/);
 
     // Proven: the project folder, a plain folder of it, and a linked worktree of its repository without .planning.
-    const plain = path.join(project.root, 'docs');
+    const plain = path.join(project.root, 'notes');
     fs.mkdirSync(path.join(plain, 'empty', '.git'), { recursive: true });
     gitIn(project, ['rm', '-r', '-q', '--cached', '.planning']);
     gitIn(project, ['commit', '-q', '-m', 'untrack']);
