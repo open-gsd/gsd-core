@@ -2875,18 +2875,20 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
           cleanup(path.join(app, '.git'));
           fs.writeFileSync(path.join(app, '.git'), 'gitdir: /nowhere\n');
         }
-        for (const args of [changes, commit('--files', 'app')]) {
-          gitIn(project, ['commit', '-q', '--allow-empty', '-m', args[1]], inTree);
-          const result = cli(project, args, { cwd: tree });
-          assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
-          assert.match(gitIn(project, ['show', '--name-status', '--format=', 'HEAD'], tree), /^M\tapp$/m, args.join(' '));
-        }
+        gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'new'], inTree);
+        const result = cli(project, changes, { cwd: tree });
+        assert.equal(result.exitCode, 0, result.output);
+        assert.match(gitIn(project, ['show', '--name-status', '--format=', 'HEAD'], tree), /^M\tapp$/m);
       });
     }
 
-    /** A project that ignores `.planning` and tracks `app/t.js`, so that a linked worktree holds no project folder. */
+    /**
+     * A project that ignores `.planning` and tracks `app/t.js`, so that a linked worktree holds no project folder.
+     * `commit_docs` is set, or `git commit-plan` would commit nothing for the ignored folder. `query commit` is refused
+     * from such a worktree as outside it, so the rows there use the `git` verbs.
+     */
     function trackedApart(t) {
-      const project = makeProject(t, { config: { planning: { sub_repos: ['app'] } } });
+      const project = makeProject(t, { config: { commit_docs: true, planning: { sub_repos: ['app'] } } });
       gitIn(project, ['init', '-q', '-b', 'main']);
       write(project, '.gitignore', '.planning/\n');
       write(project, 'app/t.js');
@@ -2903,16 +2905,17 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       fs.writeFileSync(path.join(project.root, '.git', 'HEAD'), 'junk\n');
       fs.symlinkSync('.git', path.join(tree, 'app', '.git'));
       fs.writeFileSync(path.join(tree, 'app', 'new.js'), 'x\n');
-      for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args, tree);
+      for (const args of [changes, plan('app/new.js')]) assertRefused(project, args, tree);
     });
 
     test('an ordinary folder of a linked worktree is committed while the main app does not answer', (t) => {
       const { project, tree } = trackedApart(t);
       fs.symlinkSync('.git', path.join(project.root, 'app', '.git'));
-      for (const args of [changes, plan('app/plan.js'), commit('--files', 'app/t.js')]) {
-        for (const file of ['t.js', 'plan.js']) fs.writeFileSync(path.join(tree, 'app', file), `${args.join(' ')}\n`);
+      for (const [args, file] of [[changes, 't.js'], [plan('app/plan.js'), 'plan.js']]) {
+        fs.writeFileSync(path.join(tree, 'app', file), 'edited\n');
         const result = cli(project, args, { cwd: tree });
         assert.equal(result.exitCode, 0, `${args.join(' ')}: ${result.output}`);
+        assert.match(gitIn(project, ['show', '--name-only', '--format=', 'HEAD'], tree), new RegExp(`^app/${file}$`, 'm'));
       }
     });
 
@@ -2928,11 +2931,11 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const below = path.join(main, '.claude', 'w');
       gitIn(project, ['worktree', 'add', '-q', '-b', 'w', below], bare);
       fs.mkdirSync(path.join(main, '.planning'), { recursive: true });
-      writeConfig({ planning: path.join(main, '.planning') }, { planning: { sub_repos: ['app'] } });
+      writeConfig({ planning: path.join(main, '.planning') }, { commit_docs: true, planning: { sub_repos: ['app'] } });
       fs.mkdirSync(path.join(below, 'app'));
       fs.symlinkSync('.git', path.join(below, 'app', '.git'));
       fs.writeFileSync(path.join(below, 'app', 'new.js'), 'x\n');
-      for (const args of [changes, plan('app/new.js'), commit('--files', 'app/new.js')]) assertRefused(project, args, below);
+      for (const args of [changes, plan('app/new.js')]) assertRefused(project, args, below);
     });
 
     // The listed folder inside a repository of its own counts where it is.
