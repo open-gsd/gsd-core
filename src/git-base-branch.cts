@@ -832,9 +832,8 @@ export function heldSilentFolder(ctx: ProjectContext, silent: readonly SilentFol
  * folder on the way is that entry of the disk. A removed file is decided by the folders above it.
  */
 function isAtOrInEntry(cwd: string, name: string, folder: string): boolean {
-  const words = folder.split(path.sep).join('/');
-  if (name === words || name.startsWith(`${words}/`)) return true;
   const target = path.resolve(cwd, folder);
+  if (tryWithinRootLexical(path.resolve(cwd, name), target) !== null) return true;
   const parts = name.split('/');
   return parts.some((_part, index) => isSameEntry(path.resolve(cwd, ...parts.slice(0, index + 1)), target));
 }
