@@ -1222,7 +1222,7 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     assertKept(f, rec, row, 'residue_has_user_data');
   });
 
-  test('an ignored SUMMARY that is a link keeps the folder',{ skip: process.platform === 'win32' }, () => {
+  test('an ignored SUMMARY that is a link keeps the folder', { skip: process.platform === 'win32' }, () => {
     const f = ignoring('summarylink');
     fs.mkdirSync(path.join(f.wtDir, '.planning'), { recursive: true });
     fs.symlinkSync(path.join(tmpBase, 'elsewhere.md'), path.join(f.wtDir, SUMMARY));

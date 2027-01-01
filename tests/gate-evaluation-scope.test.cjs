@@ -2279,6 +2279,23 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     });
   }
 
+  test('a folder that .planning links to is read in the worktree under its own name', (t) => {
+    const repo = makeRepo({ deferScaffold: true });
+    write(repo.dir, 'docs/g.md', 'of the main folder\n');
+    repo.git('add', 'docs');
+    repo.git('commit', '-m', 'docs: g');
+    const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-link-'));
+    dirs.push(holder);
+    const tree = path.join(holder, 'wt');
+    repo.git('worktree', 'add', '-q', '-b', 'feature', tree);
+    // Only the main checkout has `.planning`, so the project of the worktree is that of the main checkout.
+    write(repo.dir, 'docs/config.json', '{}');
+    fs.symlinkSync(path.join(repo.dir, 'docs'), path.join(repo.dir, '.planning'), 'junction');
+    write(tree, 'docs/g.md', 'of the worktree\n');
+    const ctx = resolveProjectContext(tree);
+    assert.deepEqual(listed(ctx, path.join(realOf(repo.dir), 'docs', 'g.md')), found('of the worktree\n'));
+  });
+
   test('a repository of the list is named as the disk names it, also when the project folder is not', (t) => {
     const { backend } = subRepoTree(false);
     const workspace = fs.realpathSync.native(path.dirname(backend));

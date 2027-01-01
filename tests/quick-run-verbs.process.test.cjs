@@ -19,7 +19,7 @@ const { runNode, runHook, runGit } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const runtimeSlash = require('../gsd-core/bin/lib/runtime-slash.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { commitAllChanges, commitPlanFiles, heldSilentFolder } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+const { commitAllChanges, commitPlanFiles, heldSilentFolder, phaseStartCommit } = require('../gsd-core/bin/lib/git-base-branch.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const NOW = Date.parse('2026-03-01T12:00:00.000Z');
@@ -2211,5 +2211,125 @@ describe('#7888: a project folder that --cwd names in another letter case', () =
     write(inTree, 'code.js');
     assert.equal(ok(inTree, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
     assert.deepEqual(committed(inTree), ['code.js']);
+  });
+
+  // git 2.39 applies `diff.ignoreSubmodules` to its own question whether there is something to commit; a newer git
+  // does not. The injected answer stands in for the setting, and the arguments of the commit are what is checked.
+  for (const hidden of [true, false]) {
+    test(`the commit overrides diff.ignoreSubmodules ${hidden ? 'where that setting hides the change' : 'in no other case'}`, (t) => {
+      const made = makeProject(t, { git: true });
+      write(made, 'code.js');
+      const { execGit } = shellProjection;
+      const commits = [];
+      t.mock.method(shellProjection, 'execGit', (args, opts) => {
+        if (args.includes('commit')) commits.push(args);
+        const answer = execGit(args, opts);
+        return hidden && args.join(' ') === 'diff --cached --quiet' ? { ...answer, exitCode: 0 } : answer;
+      });
+      const out = commitAllChanges(resolveProjectContext(made.root), 'fix: x', { commitDocs: true, planningPath: '.planning' });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      const override = hidden ? ['-c', 'diff.ignoreSubmodules=none'] : [];
+      assert.deepEqual(commits, [[...override, 'commit', '-q', '-m', 'fix: x']]);
+    });
+  }
+
+  test('commit_docs false: the removed .Planning of a linked worktree stays out', (t) => {
+    const made = upperPlanning(t);
+    if (otherCase(t, made.planning.replace('.planning', '.Planning')) === null) return;
+    // The disk of the main checkout names the folder `.planning`, and the index `.Planning`.
+    fs.renameSync(path.join(made.root, '.Planning'), path.join(made.root, 'moved'));
+    fs.renameSync(path.join(made.root, 'moved'), made.planning);
+    const holder = createTempDir('gsd-7888-gone-');
+    t.after(() => cleanup(holder));
+    const tree = path.join(holder, 'wt');
+    gitIn(made, ['worktree', 'add', '-q', tree, '-b', 'side']);
+    cleanup(path.join(tree, '.Planning'));
+    const inTree = { ...made, root: tree, planning: path.join(tree, '.planning') };
+    write(inTree, 'code.js');
+    assert.equal(ok(inTree, ['query', 'git.commit-changes', 'fix: a thing']).committed, true);
+    assert.deepEqual(committed(inTree), ['code.js']);
+  });
+
+  test('a planning name that stays staged refuses the commit and says why', (t) => {
+    const made = makeProject(t, { git: true, config: { commit_docs: false } });
+    write(made, '.planning/new.md');
+    const head = gitIn(made, ['rev-parse', 'HEAD']);
+    const { execGit } = shellProjection;
+    // A `reset` that takes nothing out, as for a name that git does not match.
+    t.mock.method(shellProjection, 'execGit', (args, opts) => (args[0] === 'reset'
+      ? { exitCode: 0, stdout: '', stderr: '', signal: null, error: null, timedOut: false }
+      : execGit(args, opts)));
+    const out = commitAllChanges(resolveProjectContext(made.root), 'fix: x', { commitDocs: false, planningPath: '.planning' });
+    assert.equal(out.ok, false, JSON.stringify(out));
+    assert.match(out.message, /new\.md.* is still staged, because git does not match its name\. Nothing is committed, and the changes stay staged/);
+    assert.equal(gitIn(made, ['rev-parse', 'HEAD']), head);
+  });
+
+  /** A project with the silent sub-repo `api`, which the index holds as a submodule. */
+  const silentSubmodule = (t) => {
+    const made = makeProject(t, { git: true, config: { planning: { sub_repos: ['api'] } } });
+    gitIn(made, ['update-index', '--add', '--cacheinfo', `160000,${gitIn(made, ['rev-parse', 'HEAD'])},api`]);
+    gitIn(made, ['commit', '-q', '-m', 'a submodule']);
+    write(made, 'api/.git');
+    fs.writeFileSync(path.join(made.root, 'api', '.git'), 'gitdir: /nonexistent\n');
+    return made;
+  };
+
+  for (const beside of [false, true]) {
+    test(`query commit --files records a new file in a folder beside a silent submodule${beside ? ', with a changed one' : ''}`, (t) => {
+      const made = silentSubmodule(t);
+      const files = ['.planning/new.md', ...(beside ? ['.planning/STATE.md'] : [])];
+      for (const file of files) write(made, file);
+      assert.equal(ok(made, ['query', 'commit', 'docs: x', '--files', ...files]).committed, true);
+      assert.deepEqual(committed(made).sort(), [...files].sort());
+    });
+  }
+
+  test('GIT_ICASE_PATHSPECS: query commit records a declared removal', (t) => {
+    const made = makeProject(t, { git: true });
+    write(made, '.planning/gone.md');
+    gitIn(made, ['add', '-A']);
+    gitIn(made, ['commit', '-q', '-m', 'gone']);
+    fs.unlinkSync(path.join(made.planning, 'gone.md'));
+    const done = ok(made, ['query', 'commit', 'docs: removed', '--files-removed', '.planning/gone.md'],
+      { env: { GIT_ICASE_PATHSPECS: '1' } });
+    assert.equal(done.committed, true);
+    assert.deepEqual(committed(made), ['.planning/gone.md']);
+  });
+
+  /** A project with one commit of plan `03-01`: a planning file and a test file. */
+  const planCommit = (t) => {
+    const made = makeProject(t, { git: true });
+    write(made, '.planning/n.md');
+    write(made, 'tests/a.test.js');
+    gitIn(made, ['add', '-A']);
+    gitIn(made, ['commit', '-q', '-m', 'feat(03-01): a']);
+    return made;
+  };
+
+  test('GIT_LITERAL_PATHSPECS: the evaluation scope still leaves the planning files out', (t) => {
+    const made = planCommit(t);
+    const scope = ok(made, ['check', 'evaluation-scope', '--plan', '03-01', '--raw'], LITERAL);
+    assert.deepEqual([scope.status, scope.files], ['resolved', ['tests/a.test.js']]);
+  });
+
+  test('GIT_LITERAL_PATHSPECS: a --pathspec with magic still finds the commit of the test', (t) => {
+    const made = planCommit(t);
+    const scope = ok(made, ['check', 'evaluation-scope', '--plan', '03-01', '--pathspec', ':(icase)TESTS/', '--raw'], LITERAL);
+    assert.deepEqual([scope.status, scope.reason ?? null], ['resolved', null]);
+  });
+
+  test('GIT_LITERAL_PATHSPECS: the start of a phase is the commit of its first plan', (t) => {
+    const made = makeProject(t, { git: true });
+    write(made, '.planning/phases/03-x/03-01-PLAN.md');
+    gitIn(made, ['add', '-A']);
+    gitIn(made, ['commit', '-q', '-m', 'docs(03): plan']);
+    const before = process.env.GIT_LITERAL_PATHSPECS;
+    process.env.GIT_LITERAL_PATHSPECS = '1';
+    t.after(() => {
+      if (before === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+      else process.env.GIT_LITERAL_PATHSPECS = before;
+    });
+    assert.equal(phaseStartCommit(resolveProjectContext(made.root), '.planning/phases/03-x'), gitIn(made, ['rev-parse', 'HEAD']));
   });
 });
