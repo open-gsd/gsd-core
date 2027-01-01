@@ -1586,8 +1586,29 @@ describe('#7888: a line break in the path of the project cuts the top level that
     gitIn(project, [...LOCAL, 'submodule', 'add', '-q', source, '.planning']);
   };
 
-  // `.planning` leads to another place of the own checkout, or into a submodule of the own repository.
+  /** `.planning` of the main checkout is a worktree of the repository itself, on a branch that holds the plans. */
+  const addPlanningWorktree = (project) => {
+    const names = ['config.json', 'STATE.md'];
+    fs.writeFileSync(path.join(project.root, names[0]), '{"commit_docs":false}');
+    fs.writeFileSync(path.join(project.root, names[1]), STATE);
+    gitIn(project, ['add', '-A']);
+    gitIn(project, ['commit', '-q', '-m', 'plans']);
+    for (const branch of ['plan', 'plan-side']) gitIn(project, ['branch', branch]);
+    gitIn(project, ['rm', '-q', ...names]);
+    gitIn(project, ['commit', '-q', '-m', 'code']);
+    gitIn(project, ['worktree', 'add', '-q', '.planning', 'plan']);
+  };
+
+  // `.planning` leads to another place of the own checkout, or into a submodule or a worktree of the own repository.
   const OWN_FORMS = {
+    'a git worktree of the repository, in each checkout': {
+      fill: addPlanningWorktree,
+      after: (project, linked) => gitIn(project, ['worktree', 'add', '-q', '.planning', 'plan-side'], linked),
+    },
+    'a git worktree of the repository, empty in the linked worktree': {
+      fill: addPlanningWorktree,
+      after: (project, linked) => fs.mkdirSync(path.join(linked, '.planning')),
+    },
     'a submodule, empty in the linked worktree': { fill: addPlanningSubmodule },
     'a submodule, initialised in the linked worktree': {
       fill: addPlanningSubmodule,
@@ -1673,6 +1694,21 @@ describe('#7888: a line break in the path of the project cuts the top level that
     const made = runHook(path.join(inLinked.planning, 'ROADMAP.md'), [], { interpreter: 'mkfifo' });
     assert.equal(made.exitCode, 0, made.stderr);
     assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 2);
+  });
+
+  test('phase add with bracket names does not wait at a STATE.md of another worktree that is a FIFO', { skip }, (t) => {
+    const { project, inLinked } = twoCheckouts(t, 'gsd-7888-fifo-', () => {});
+    for (const { planning } of [project, inLinked]) {
+      fs.mkdirSync(planning, { recursive: true });
+      fs.writeFileSync(path.join(planning, 'config.json'), '{"commit_docs":false,"phase_id_convention":"bracket","project_code":"GSD"}');
+      fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v1.0\n---\n# State\n');
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0: First\n');
+    }
+    const state = path.join(inLinked.planning, 'STATE.md');
+    fs.unlinkSync(state);
+    const made = runHook(state, [], { interpreter: 'mkfifo' });
+    assert.equal(made.exitCode, 0, made.stderr);
+    assert.equal(ok(project, ['phase', 'add', 'Add auth']).phase_number, 1);
   });
 
   test('init.onboard in "p " beside "p" names "p " as the git worktree root', { skip }, (t) => {

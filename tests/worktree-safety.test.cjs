@@ -8796,7 +8796,7 @@ describe('quick.md executor pre-commit submodule guard (#2772)', () => {
     assert.match(md, /<submodule_commit_guard>/, 'guard block must exist');
     assert.match(
       md,
-      /git diff --cached --name-only/,
+      /diff --cached --name-only/,
       'guard must inspect staged paths before commit'
     );
     assert.match(
@@ -8840,10 +8840,27 @@ describe('quick.md executor pre-commit submodule guard (#2772)', () => {
     { name: 'the submodule name is outside ASCII', modules: 'm\u00f3dulo', stage: stageFile('m\u00f3dulo/a.js'), hit: 'dulo' },
     { name: 'the call is made in a subfolder', modules: 'vendor/foo', stage: stageFile('vendor/foo/bar.ts'), at: 'vendor', hit: 'bar.ts' },
     { name: 'git cannot list the staged files', modules: 'vendor/foo', stage: () => {}, brokenIndex: true, fails: true },
+    { name: 'the list of submodules is empty', modules: '', stage: stageFile('vendor/foo/bar.ts') },
+    { name: 'the list of submodules ends with an empty line', modules: 'lib/two\n', stage: stageFile('src/a.js') },
+    {
+      name: 'diff.relative=true and a call in a subfolder',
+      modules: 'vendor/foo',
+      stage: (repo, git) => {
+        stageFile('vendor/foo/bar.ts')(repo, git);
+        git('config', 'diff.relative', 'true');
+        fs.mkdirSync(path.join(repo, 'src'));
+      },
+      at: 'src',
+      hit: 'vendor/foo/bar.ts',
+    },
+    { name: 'an ordinary commit with a git that refuses --no-relative', modules: 'vendor/foo', stage: stageFile('src/a.js'), oldGit: true },
+    { name: 'GIT_LITERAL_PATHSPECS is set', modules: 'vendor/foo', stage: stageFile('vendor/foo/bar.ts'), literal: true, hit: 'vendor/foo/bar.ts' },
   ];
+  /** git before 2.28, which rejects the option, as a function of the shell in front of the block. */
+  const OLD_GIT = 'git() { for a; do case $a in --no-relative) echo "error: invalid option: $a" >&2; return 129;; esac; done; command git "$@"; }\n';
   const hasShell = (shell) => seamRunHookGate('-c', ['exit 0'], { interpreter: shell }).exitCode === 0;
   for (const shell of ['bash', 'zsh']) {
-    for (const { name, modules, stage, at = '.', hit, brokenIndex, fails } of CASES) {
+    for (const { name, modules, stage, at = '.', hit, brokenIndex, fails, oldGit, literal } of CASES) {
       test(`guard in ${shell}: ${name}`, (t) => {
         if (!hasShell(shell)) return t.skip(`${shell} is not installed`);
         const repo = createTempGitProject('gsd-test-2772-quick-guard-');
@@ -8854,7 +8871,8 @@ describe('quick.md executor pre-commit submodule guard (#2772)', () => {
           env.GIT_INDEX_FILE = path.join(repo, 'broken-index');
           fs.writeFileSync(env.GIT_INDEX_FILE, 'not an index\n');
         }
-        const result = seamRunHookGate('-c', [guardBlock()], {
+        if (literal) env.GIT_LITERAL_PATHSPECS = '1';
+        const result = seamRunHookGate('-c', [(oldGit ? OLD_GIT : '') + guardBlock()], {
           interpreter: shell, cwd: path.join(repo, at), timeoutMs: SUBPROCESS_TIMEOUT_MS, env,
         });
         assert.equal(result.exitCode, hit || fails ? 1 : 0, result.stderr);
