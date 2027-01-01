@@ -195,6 +195,20 @@ describe('#7878: review.scope, the phase commits', () => {
     assert.ok(messagesOf(scope).includes('src/b.js'), messagesOf(scope));
   });
 
+  // One folder can have two spellings: a link here, a short name such as RUNNER~1 on Windows.
+  test('a project that is reached through a link misses no file that its SUMMARY lists (row 9)', (t) => {
+    const { root } = h.project(t, { summary: ['src/a.js'] });
+    const elsewhere = createTempDir('gsd-7878-elsewhere-');
+    t.after(() => cleanup(elsewhere));
+    const link = path.join(elsewhere, 'link');
+    fs.symlinkSync(root, link, 'junction');
+    const { run } = h.ok(elsewhere, ['--cwd', link, 'run', 'start', 'code-review', '--stdin'], { input: '2\n' }).json;
+    const scope = h.ok(elsewhere, ['--cwd', link, 'query', 'review.scope', '--run', run]).json;
+    assert.equal(scope.files.length, 2);
+    assert.ok(messagesOf(scope).includes('SUMMARY scope was missing 1 in-scope file(s)'), messagesOf(scope));
+    assert.ok(!messagesOf(scope).includes('src/a.js'), messagesOf(scope));
+  });
+
   test('the scope is the union of the task commits; a commit between them is named and stays out (row 9)', (t) => {
     const { root, phase } = h.project(t, { sources: [], summary: null });
     const add = (rel, message) => {
