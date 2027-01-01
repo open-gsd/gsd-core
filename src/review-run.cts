@@ -474,7 +474,7 @@ function resolveDepth(run: Run, files: string[]): { depth: string; provenance: s
   const project = realExisting(run.ctx.projectRoot);
   const top = realExisting(checkoutOf(run));
   const aliases = files
-    .map((name) => ({ name, alias: toPosix(path.relative(project, path.resolve(top, name))) }))
+    .map((name) => ({ name, alias: toPosix(path.relative(project, placeOf(path.resolve(top, name)))) }))
     .filter(({ name, alias }) => alias !== name && alias !== '..' && !alias.startsWith('../') && !path.isAbsolute(alias))
     .map(({ alias }) => alias);
   const result = resolveCodeReviewDepth({
@@ -779,8 +779,9 @@ function cmdReviewScope(ctx: ProjectContext, id: string, raw: boolean): void {
       if (missing.length) {
         messages.push(`Warning: SUMMARY scope was missing ${missing.length} in-scope file(s) the evaluation scope surfaced; adding them to the review scope:`,
           ...missing.map((entry) => `  - ${printableArg(entry.name)}`));
-        files.push(...missing);
       }
+      // Each file of git, not only the missing ones: no name in a SUMMARY takes one out. storedNames drops the doubles.
+      files.push(...changed);
     }
   }
 
