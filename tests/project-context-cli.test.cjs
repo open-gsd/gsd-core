@@ -953,7 +953,7 @@ describe('project-context CLI: workspace and verb', () => {
       git(['clone', '-q', '--bare', seed, bare], workspace);
       const first = addWorktree(bare, path.join(workspace, 'old'), 'one');
       const shell = addWorktree(bare, path.join(workspace, 'zz'), 'side');
-      fs.rmSync(first, { recursive: true, force: true });
+      cleanup(first);
       // The project folder is the workspace above the repository, which is no checkout.
       write(path.join(workspace, '.planning', 'config.json'), '{"planning":{"sub_repos":["zz"]}}');
       const plan = path.join(workspace, 'PLAN.md');
