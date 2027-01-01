@@ -89,18 +89,22 @@ module.exports = {
       .has('resolve-model gsd-assumptions-analyzer', 'discuss-phase-assumptions.md must resolve the routed model')
       .satisfies((text) => threadsModel(text, 'gsd-assumptions-analyzer', 'ANALYZER_MODEL') || 'no such spawn', 'the gsd-assumptions-analyzer spawn must thread the resolved model="{ANALYZER_MODEL}"');
 
+    // Both code review workflows read the models from the init.code-review answer (#7878). That the verb resolves them
+    // as resolve-model does, with model_overrides, is held by the test "the agent skills and the models are those of the
+    // queries" of tests/code-review-run.process.test.cjs.
     ctx.doc(`${WORKFLOWS}/code-review.md`)
-      .has('resolve-model gsd-code-reviewer', 'code-review.md must resolve the routed model')
-      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'REVIEWER_MODEL') || 'no such spawn', 'the gsd-code-reviewer spawn of code-review.md must thread model="{REVIEWER_MODEL}"');
+      .has('init.code-review --run {run}', 'code-review.md must resolve the routed model')
+      .has('`reviewer_model` of `init.code-review`', 'code-review.md must resolve the routed model into the spawn')
+      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'reviewer_model') || 'no such spawn', 'the gsd-code-reviewer spawn of code-review.md must thread model="{reviewer_model}"');
 
     ctx.doc(`${WORKFLOWS}/code-review-fix.md`)
-      .has('resolve-model gsd-code-reviewer', 'the code-review-fix.md re-review must resolve the routed model')
-      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'REVIEWER_MODEL') || 'no such spawn', 'the re-review spawn of code-review-fix.md must thread model="{REVIEWER_MODEL}"')
-      .has('resolve-model gsd-code-fixer', 'code-review-fix.md must resolve the fixer model')
+      .has('`reviewer_model` of `init.code-review`', 'the code-review-fix.md re-review must resolve the routed model')
+      .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'reviewer_model') || 'no such spawn', 'the re-review spawn of code-review-fix.md must thread model="{reviewer_model}"')
+      .has('`fixer_model` of `init.code-review`', 'code-review-fix.md must resolve the fixer model')
       .satisfies((text) => {
-        const fixerSpawns = text.split('subagent_type="gsd-code-fixer", model="{FIXER_MODEL}"').length - 1;
+        const fixerSpawns = text.split('subagent_type="gsd-code-fixer", model="{fixer_model}"').length - 1;
         return fixerSpawns === 2 || `found ${fixerSpawns}`;
-      }, 'both gsd-code-fixer spawns of code-review-fix.md must thread FIXER_MODEL');
+      }, 'both gsd-code-fixer spawns of code-review-fix.md must thread fixer_model');
 
     ctx.doc(`${WORKFLOWS}/quick.md`)
       .satisfies((text) => threadsModel(text, 'gsd-code-reviewer', 'reviewer_model', true) || 'no such spawn', 'the quick.md review step must thread the reviewer\'s own model="{reviewer_model}" from the init.quick bundle')

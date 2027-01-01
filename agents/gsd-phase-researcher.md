@@ -621,18 +621,19 @@ If `exists` is `false`, continue to Step 1.5 without graph context.
 
 If the status response has `stale: true`, note for later: "Graph is {age_hours}h old -- treat semantic relationships as approximate." Include this annotation inline with any graph context injected below.
 
-The same response carries `graph_path` — the resolved graph location. Substitute it for `<graph>` below. `graph_path` comes from the `graphify.graph_path` setting, trusted elsewhere; if it ever carried attacker-controlled content, the literal double-quoted substitution below would need escaping.
-
 Query the graph for each major capability in the phase scope (2-3 queries per D-05, discovery-focused). Prefer the `graphify` CLI when it is on PATH; fall back to the built-in reader otherwise:
 
 ```bash
 : "${GSD_WS?}"
 if command -v graphify >/dev/null 2>&1; then
-  graphify query "<capability-keyword>" --graph "<graph>" --budget 1500
+  GRAPH=$(gsd_run graphify status --pick graph_path ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+  graphify query "<capability-keyword>" --graph "$GRAPH" --budget 1500
 else
   gsd_run graphify query "<capability-keyword>" --budget 1500 ${GSD_WS:+--ws=${GSD_WS##* }}
 fi
 ```
+
+If the block stops, report the error and continue without graph context.
 
 Why the CLI is preferred: it ranks seeds (IDF weighting, fuzzy matching) and applies context filters before traversal, where the built-in reader seeds by case-insensitive substring over label and description — so a term like "auth" seeds equally on `author` and `authorize` — and then expands a fixed two hops.
 

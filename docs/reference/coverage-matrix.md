@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 314 | 314 | 314 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 323 | 323 | 323 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -94,7 +94,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-ui-review` | [COMMANDS.md#gsd-ui-review](../COMMANDS.md#gsd-ui-review) | Reference | n/a | — |
 | `/gsd-ultraplan-phase` | [COMMANDS.md#gsd-ultraplan-phase](../COMMANDS.md#gsd-ultraplan-phase) | Reference | n/a | — |
 | `/gsd-undo` | [COMMANDS.md#gsd-undo](../COMMANDS.md#gsd-undo) | Reference | 3/3 | — |
-| `/gsd-update` | [COMMANDS.md#gsd-update](../COMMANDS.md#gsd-update) | Reference | 5/5 | — |
+| `/gsd-update` | [COMMANDS.md#gsd-update](../COMMANDS.md#gsd-update) | Reference | 9/9 | — |
 | `/gsd-validate-phase` | [COMMANDS.md#gsd-validate-phase](../COMMANDS.md#gsd-validate-phase) | Reference | n/a | — |
 | `/gsd-verify-work` | [COMMANDS.md#gsd-verify-work](../COMMANDS.md#gsd-verify-work) | Reference | 1/1 | — |
 | `/gsd-workspace` | [COMMANDS.md#gsd-workspace](../COMMANDS.md#gsd-workspace) | Reference | 3/3 | — |
@@ -134,7 +134,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `check.decision-format` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
 | `check.evaluation-scope` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 14/14 | — |
 | `check.gap-analysis-plan-post` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
-| `check.phase-not-started` | [CLI-TOOLS.md#run-commands](../CLI-TOOLS.md#run-commands) | Reference | 1/1 | — |
+| `check.phase-not-started` | [CLI-TOOLS.md#check-phase-not-started](../CLI-TOOLS.md#check-phase-not-started) | Reference | 1/1 | — |
 | `check.predicate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 4/4 | — |
 | `check.prohibition-enforcement` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
 | `check.tdd-red-evidence` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
@@ -196,7 +196,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `history-digest` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `ingest-docs.cycle-check` | [CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir](../CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir) | Reference | 1/1 | — |
 | `init.autonomous` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
-| `init.code-review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
+| `init.code-review` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 2/2 | — |
 | `init.complete-milestone` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.debug` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
 | `init.discuss-phase-assumptions` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
@@ -233,7 +233,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `intel.status` | [CLI-TOOLS.md#intel-maintenance](../CLI-TOOLS.md#intel-maintenance) | Reference | n/a | — |
 | `intel.update` | [CLI-TOOLS.md#intel-maintenance](../CLI-TOOLS.md#intel-maintenance) | Reference | n/a | — |
 | `intel.validate` | [CLI-TOOLS.md#intel-maintenance](../CLI-TOOLS.md#intel-maintenance) | Reference | n/a | — |
-| `lane-evidence-clear` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | 1/1 | — |
+| `lane-evidence-clear` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 1/1 | — |
 | `lane-evidence-persist` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
 | `lane-evidence-read` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
 | `learnings.copy` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | n/a | — |
@@ -243,7 +243,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `learnings.query` | [CLI-TOOLS.md#learnings--the-global-knowledge-store](../CLI-TOOLS.md#learnings--the-global-knowledge-store) | Reference | 1/1 | — |
 | `list-seeds` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `list-todos` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
-| `loop.render-hooks` | [CLI-TOOLS.md#loop-hooks](../CLI-TOOLS.md#loop-hooks) | Reference | 4/4 | — |
+| `loop.render-hooks` | [CLI-TOOLS.md#loop-hooks](../CLI-TOOLS.md#loop-hooks) | Reference | 7/7 | — |
 | `migrate-config` | [CLI-TOOLS.md#config-commands](../CLI-TOOLS.md#config-commands) | Reference | n/a | — |
 | `milestone.archive-quick` | [CLI-TOOLS.md#milestone-commands](../CLI-TOOLS.md#milestone-commands) | Reference | 1/1 | — |
 | `milestone.complete` | [CLI-TOOLS.md#milestone-complete-refuses-an-untrustworthy-window](../CLI-TOOLS.md#milestone-complete-refuses-an-untrustworthy-window) | Reference | 9/9 | — |
@@ -286,6 +286,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `quick-batch.verification-routing` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 1/1 | — |
 | `quick-tasks-append` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 5/5 | — |
 | `quick-tasks-migrate` | [CLI-TOOLS.md#quick-tasks-migrate](../CLI-TOOLS.md#quick-tasks-migrate) | Reference | n/a | — |
+| `quick-tasks-task-json` | [CLI-TOOLS.md#quick-tasks-task-json](../CLI-TOOLS.md#quick-tasks-task-json) | Reference | 2/2 | — |
 | `record-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 7/7 | — |
 | `refactor.accept` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 1/1 | — |
 | `refactor.decline` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 2/2 | — |
@@ -305,7 +306,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `resolve-package-manager` | [CLI-TOOLS.md#resolve-package-manager-script](../CLI-TOOLS.md#resolve-package-manager-script) | Reference | n/a | — |
 | `restore-custom-files` | [CLI-TOOLS.md#update-backup-and-restore](../CLI-TOOLS.md#update-backup-and-restore) | Reference | 2/2 | — |
 | `review-lane.availability` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
-| `review-lane.dispatch-step` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 8/8 | — |
+| `review-lane.dispatch-step` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 9/9 | — |
 | `review-lane.explicit-from-argv` | [CLI-TOOLS.md#review-lane-explicit-from-argv---selected-ab---run-dir-dir---repo-root-dir----argument](../CLI-TOOLS.md#review-lane-explicit-from-argv---selected-ab---run-dir-dir---repo-root-dir----argument) | Reference | 3/3 | — |
 | `review-lane.flags` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 3/3 | — |
 | `review-lane.invoke` | [CLI-TOOLS.md#review-lanes](../CLI-TOOLS.md#review-lanes) | Reference | 10/10 | — |
@@ -314,10 +315,17 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review-scope.append` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 3/3 | — |
 | `review-scope.carry` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 2/2 | — |
 | `review-scope.select` | [CLI-TOOLS.md#review-scope](../CLI-TOOLS.md#review-scope) | Reference | 1/1 | — |
+| `review.accept` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
 | `review.archive-pass` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.check-ids` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
+| `review.fix-finish` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 1/1 | — |
+| `review.fix-loop` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | 1/1 | — |
+| `review.fix-start` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
 | `review.id-seed` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.open-findings` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 6/6 | — |
+| `review.scope` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
+| `review.start` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
+| `review.structural-findings` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
 | `roadmap.analyze` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
 | `roadmap.annotate-dependencies` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
 | `roadmap.get-phase` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
@@ -338,6 +346,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `select-revert-commits` | [CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id](../CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id) | Reference | 3/3 | — |
 | `skill-manifest` | [CLI-TOOLS.md#skill-manifest](../CLI-TOOLS.md#skill-manifest) | Reference | 2/2 | — |
 | `skills-root` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | n/a | — |
+| `skills-sync` | [CLI-TOOLS.md#code-review-and-skill-sync](../CLI-TOOLS.md#code-review-and-skill-sync) | Reference | n/a | — |
 | `smart-entry` | [CLI-TOOLS.md#smart-entry](../CLI-TOOLS.md#smart-entry) | Reference | 1/1 | — |
 | `stamp-codebase-map` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | 1/1 | — |
 | `state-snapshot` | [CLI-TOOLS.md#state-snapshot](../CLI-TOOLS.md#state-snapshot) | Reference | n/a | — |

@@ -21,7 +21,7 @@ import { execGit, platformAppendSync, platformEnsureDir } from './shell-command-
 import { splitLines } from './text-lines.cjs';
 
 /** Refuse a bare repository that git finds from the folder. git 2.38 and later read this. */
-const NO_PLANTED_REPOSITORY = ['-c', 'safe.bareRepository=explicit'];
+export const NO_PLANTED_REPOSITORY: readonly string[] = ['-c', 'safe.bareRepository=explicit'];
 
 /** Escape gitignore metacharacters so a directory or file name matches literally. */
 function escapeGitignore(s: string): string {

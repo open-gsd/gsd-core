@@ -33,7 +33,7 @@ import { readGateArgs } from './gate-args.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceFound } from './gate-evidence.cjs';
 import type { Observed } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor, toMessageText } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, createAncestryCheck, toMessageText } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -135,11 +135,11 @@ const shasOfKind = (commits: readonly PlanCommit[], kind: string): string[] =>
  * `true` as soon as one pair is in order; `null` when git could not answer for a pair and none was
  * in order (an environment fault is not a violation, so the caller keeps the credit); else `false`.
  */
-function greenFollowsRed(ctx: ProjectContext, reds: readonly string[], greens: readonly string[]): boolean | null {
+function greenFollowsRed(isAncestor: ReturnType<typeof createAncestryCheck>, reds: readonly string[], greens: readonly string[]): boolean | null {
   let unanswered = false;
   for (const red of reds) {
     for (const green of greens) {
-      const redIsAncestor = commitIsAncestor(ctx, red, green);
+      const redIsAncestor = isAncestor(red, green);
       if (redIsAncestor === true) return true;
       if (redIsAncestor === null) unanswered = true;
     }
@@ -289,6 +289,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   // For each TDD plan, extract the plan ID (e.g. "01-02-PLAN.md" → "01-02") and check git log
   const rows: TddPlanRow[] = [];
+  // One per review: the repositories are looked for once, however many commit pairs are asked about.
+  const isAncestor = createAncestryCheck(ctx);
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
     const own = planCommits(ctx, planId);
@@ -301,7 +303,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     // #5275: with a RED present, a GREEN counts only when it descends from a RED. Without one there is
     // nothing to order against and the plan is already missing RED, so a GREEN commit stays credited.
     const inOrder = (greens: readonly string[]): boolean =>
-      greens.length > 0 && (!red || greenFollowsRed(ctx, reds, greens) !== false);
+      greens.length > 0 && (!red || greenFollowsRed(isAncestor, reds, greens) !== false);
 
     const ownGreens = greenShas(commits);
     const ownOk = inOrder(ownGreens);

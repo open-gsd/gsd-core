@@ -2131,7 +2131,7 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
 
-The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase` and `mvp-phase`.
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `code-review` and `sync-skills`.
 
 ```bash
 # Start a run. The arguments stand after `--`, or come from a quoted heredoc.
@@ -2154,7 +2154,7 @@ gsd_run run list
 gsd_run run end --run <id>
 ```
 
-`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_file_prefix`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
 
 An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
 
@@ -2165,6 +2165,65 @@ A phase folder name must not hold a quote, a backtick, `$`, a backslash or a con
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
+
+### Code review and skill sync
+
+These verbs read the arguments from the record of a `code-review` or `sync-skills` run (#7878). The workflows `code-review` and `code-review --fix` use the `code-review` run.
+
+```bash
+# Print the fields of the review, with the values of the reviewer and fixer prompts
+gsd_run query init.code-review --run <id>
+
+# Print the file scope, the depth and the next action
+gsd_run query review.scope --run <id>
+
+# Send the scope to the external reviewers of the run
+gsd_run review-lane dispatch-step --run <id>
+
+# Archive the last pass and print the id seed, right before the reviewer
+gsd_run query review.start --run <id>
+
+# Print the structural findings of fallow (runs fallow)
+gsd_exec query review.structural-findings --run <id>
+
+# Check and commit REVIEW.md, and print the summary
+gsd_run query review.accept --run <id>
+
+# Start a fix pass, step the --auto loop, and finish the fix
+gsd_run query review.fix-start --run <id>
+gsd_run query review.fix-loop --run <id> [--after review|fix]
+gsd_run query review.fix-finish --run <id> [--agent-failed]
+
+# Remove the reviewer evidence of the review of the run
+gsd_run lane-evidence-clear --run <id>
+
+# Sync the skills of a runtime to itself
+gsd_run skills-sync --run <id>
+```
+
+`review.scope` prints `action` (`review`, `stop` or `fix`), `source`, `base`, `files`, `files_note`, `depth`, `finish_owed` and `messages`. In the top folder of the checkout, `files` holds names that are relative to that folder. In another folder, it holds full paths. A depth rule can name a file from that folder or from the project folder. The `init.code-review --run` answer also holds `finish_owed`. It exits with 69 when no file is in the scope, the scope of the phase cannot be read and no `--files` value is given. With `--fix` and a `REVIEW.md`, it answers `fix` then. Call it before `dispatch-step --run`.
+
+The verb leaves planning files out of the scope and names each one. It reads the place of a file as it was looked up, below the checkout or the project. A file of your home folder that a `SUMMARY.md` names is listed with its full path in `REVIEW.md`.
+
+A `--files` entry that is outside the repository is not in the scope. When no entry is left, the verb stops.
+
+`review.structural-findings` takes `fallow` from `node_modules/.bin` of the project, then from the same place in the main checkout, then from `PATH`. It searches the main checkout only when the git folder of that checkout lists the worktree. It never runs a program that is inside a linked worktree of a repository, or that a link in such a worktree leads to. It names each one that it does not use.
+
+`review.fix-start` stores the step of the fix. A second call of the run takes it up, with `resumed` true, and does not run an agent whose result is there. It answers `ended` when the fix has ended, with `finished` true after the finish. A fix that was started stays owed until `review.fix-finish`. While it is owed, `review.start` refuses and changes nothing. After the finish, `review.start` removes the stored step, because a new review starts a new loop.
+
+`review.fix-loop` names the agent that the loop waits for in `action` (`review`, `fix` or `done`). Give `--after` with the agent that returned. A call that does not name the awaited agent changes nothing. In the first pass, the fixer is the awaited agent also without `--after`. The loop ends after three review passes.
+
+With `--auto`, `review.fix-finish` shows a partial result when a pass did not get the result of its agent. After a finish, `review.fix-start` answers `ended`, and a second finish changes no file, makes no commit and shows the result again. A finish that was cut off stays owed until a finish ends. A report with the same bytes as the report of an earlier run does not count as the report of the pass. After a finish with `--agent-failed`, `review.fix-start` starts the first pass again. `review.fix-loop` and `review.fix-finish` refuse while the earlier report is not moved aside.
+
+When no fix was started, `review.fix-loop` and `review.fix-finish` say so and change nothing. `review.fix-loop` refuses after a finish with `--agent-failed`, and names `review.fix-start`.
+
+Give `review.fix-finish --agent-failed` when the first fixer failed. The verb then makes no commit and keeps the `.iterN.md` backups. It shows no summary of success. With no `REVIEW-FIX.md`, the verb prints a warning and exits with 0, so that the run can be ended.
+
+`review.accept`, `review.fix-loop` and `review.fix-finish` refuse a report that is a link. A configuration that cannot be read ends a review verb.
+
+`skills-sync` refuses a sync from one runtime to a different runtime (#3025). Use the installer for the other runtime. It fails when the skills folder of the runtime does not exist.
+
+### check phase-not-started
 
 ```bash
 # Answer if a command may convert a phase
@@ -2638,7 +2697,7 @@ gsd-tools review-lane sections [--selected <a,b>] [--run-dir <dir>] [--repo-root
 gsd-tools review-lane invoke --slug <lane> [--as <name>] [--agent <name>] [--model <id>] [--prompt-file <f>] [--explicit] [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>] [--json]
 gsd-tools review-lane flags [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>]
 gsd-tools review-lane availability [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>]
-gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point>] [--run-dir <dir>] [--repo-root <dir>]
+gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point> [--context <quick|quick-legacy|quick-batch-legacy>]] [--run-dir <dir>] [--repo-root <dir>]
 ```
 
 The lane roster is the first-party lanes plus installed third-party lanes. Without `--selected`, every lane is used. `dispatch-step` always uses the whole roster and does not take this flag.
@@ -2649,7 +2708,7 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 - **`sections`** prints one `<slug><TAB><reviews section>` line per lane.
 - **`flags`** prints the reviewer flags the roster declares, one per line in roster order, for the first-party and installed lanes (a lane can declare more than one, for example `--antigravity` and `--agy`). Only flags of the form `--` followed by lowercase letters, digits and hyphens are printed, so the output is safe to word-split in a shell loop; with no flag there is no output and no trailing newline.
 - **`availability`** prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`), in roster order. The probe is a bounded GET of `/v1/models` on the host `review.<lane>_host` names, or the lane's built-in default host when that key is unset. A host left at the built-in default counts as `available` only when the listing answers with a 2xx OpenAI-style `/v1/models` response, and warnings go to stderr.
-- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
+- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. `--context` is the context the step runs in, with the meaning it has for [`loop render-hooks`](#loop-hooks): pass `quick` for a step dispatched in a quick task. Without it the trait is looked up in the phase loop, where a step that lists only `quick` in `executionContexts` is not found; any other value is a usage error. The changed file paths are read from stdin, one per line (none when stdin is a terminal). With `--run <id>`, all these inputs come from the run record of a code review, and the flags above have no effect.
 - **`invoke`** runs the lane named by `--slug` and prints its result as JSON; an unknown or not-ok lane prints `{ slug, ok: false, reason, detail }`. `--as <name>` runs the lane as a [reviewer instance](CONFIGURATION.md#review-settings) of that name, writing `gsd-review-<name>.md` under `--run-dir`, with `--model` and `--agent` supplying the instance's model and agent. `--prompt-file` substitutes a different prompt. `--explicit` marks the lane as explicitly requested. A prompt over the lane's cap is refused, never trimmed.
 
 ### Review scope
@@ -2697,9 +2756,13 @@ Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass write
 
 ```bash
 gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
+gsd-tools loop render-hooks <point> --context <quick-legacy|quick-batch-legacy> [...]
+gsd-tools loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set> [...]
 ```
 
 Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
+
+`--context` filters by a hook's `executionContexts` (ADR-6178). Without it the render is the phase loop's: hooks with no field or one listing `phase`. `quick-legacy` returns hooks with no field (the legacy `/gsd-quick` call sites); `quick-batch-legacy` returns hooks with no field or one listing `quick`, never a `["phase"]` hook (the quick-batch planner site only). `quick` returns hooks listing `quick` and adds `quickContext`: `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }` for the one task directory `<planning_root>/quick/<quick_id>-*/`, or `null` when no such hook is active, in which case no file is read. `--quick` (`^\d{6}-[0-9a-z]{3}$`) and `--quick-modes` (`discuss`, `research`, `validate` in that order, comma-separated, or `none`) are required with `--context quick` and refused without it. Any other `--context` value, a malformed id or mode set, and, with an annotated hook active, no task directory or more than one, are errors.
 
 ### Package legitimacy
 
@@ -3020,13 +3083,13 @@ node gsd-tools.cjs select-revert-commits --range HEAD~20..HEAD --phase 3 --raw
 
 ### `commit-to-subrepo "<message>" --files <path>...`
 
-Commits files in the sub-repositories listed in `sub_repos` of `.planning/config.json`, one commit per sub-repository. The message is required, `sub_repos` must be non-empty, and `--files` is required, each a usage error. Each path is assigned to the sub-repository whose name is the longest prefix of the path (`sub_repos: ["packages", "packages/core"]` sends `packages/core/x.ts` to `packages/core`); a path matching none is reported on stderr and listed in `unmatched`. Within each sub-repository the verb stages the named paths (relative to it) and commits only those, never the rest of the index. A path that fails to stage unstages what this call staged and records `staging_failed` (or `staging_timeout`) for that sub-repository.
+Commits files in the sub-repositories listed in `sub_repos` of `.planning/config.json`, one commit per sub-repository. The message is required, `sub_repos` must be non-empty, and `--files` is required, each a usage error. Each path is assigned to the sub-repository whose name is the longest prefix of the path (`sub_repos: ["packages", "packages/core"]` sends `packages/core/x.ts` to `packages/core`); a path matching none is reported on stderr and listed in `unmatched`. Each sub-repository that has files in the call must be a git repository of its own. This also applies to a name in `config.json` that the detected folders do not include. The stop applies to each folder name (text) in the list. The list of the active workstream file wins over the root list, also in the older `sub_repos` spelling. If such a folder is not a repository of its own, the verb stops with an error. It then stages nothing, commits nothing and does not change `config.json`. Within each sub-repository the verb stages the named paths (relative to it) and commits only those, never the rest of the index. A path that fails to stage unstages what this call staged and records `staging_failed` (or `staging_timeout`) for that sub-repository.
 
 Output: `{committed, repos: {<repo>: {committed, hash, files, reason?, error?}}, unmatched?}`. `committed` is `true` when any sub-repository committed. A sub-repository that did not commit carries `reason`: `nothing_to_commit`, `staging_failed`, `staging_timeout`, `commit_timeout` or `error`. With `--raw` the output is `<repo>:<hash>` pairs, `skip` standing for a missing hash.
 
 ### `pr-subrepo "<message>" --repo <path> --branch <name>`
 
-Puts a sub-repository's tracked changes on a new branch and pushes it, ready for a pull request. The message, `--repo` and `--branch` are required; `--branch` must not start with `-`; `--repo` must resolve inside the project root (an escaping path is refused). The verb collects the tracked changes of the sub-repository (untracked files are excluded; a rename counts both paths), refuses when the branch already exists, creates the branch, stages exactly those files, commits them with the message, and runs `git push --set-upstream origin <branch>`. It does not open the pull request.
+Puts a sub-repository's tracked changes on a new branch and pushes it, ready for a pull request. The message, `--repo` and `--branch` are required; `--branch` must not start with `-`; `--repo` must resolve inside the project root (an escaping path is refused). The folder must be a git repository of its own. If it is not, the verb stops with an error before it runs `git status`. The verb collects the tracked changes of the sub-repository (untracked files are excluded; a rename counts both paths), refuses when the branch already exists, creates the branch, stages exactly those files, commits them with the message, and runs `git push --set-upstream origin <branch>`. It does not open the pull request.
 
 | Result | Output |
 |--------|--------|
@@ -3034,6 +3097,14 @@ Puts a sub-repository's tracked changes on a new branch and pushes it, ready for
 | Pushed | `{ok: true, repo, branch, committed: true, files, commit_hash, remote_url, remote_slug}`; `remote_slug` is the `owner/repo` of a GitHub `origin`, else `null` |
 | Staging or commit fails | The branch is deleted and the previous branch restored; the verb exits with an error |
 | Push fails | The error names the retry command; the local branch and its commit are kept |
+
+### `quick-tasks-task-json`
+
+```bash
+printf '%s' "$DESCRIPTION" | node gsd-tools.cjs quick-tasks-task-json --quick-id <quick_id> --quick-modes <set> --raw
+```
+
+Decides whether a `/gsd-quick` task schedules an annotated hook (one whose `executionContexts` lists `quick`, ADR-6178 D3) and writes `<quick_id>-TASK.json` in its task directory only when it does. For every quick-host cell the mode set enables (the `always` cells, plus `discuss` and `validate` cells when those modes are set), the hooks the quick context resolves at the cell's point that match its kind and target count as scheduled. With at least one, it writes `{ schema_version: 1, quick_id, slug, batch_id: null, description, description_truncated }` atomically and prints `{ written: true, task_file, scheduled }`; with none it writes nothing, looks up no directory and prints `{ written: false, task_file: null, scheduled: 0 }`. The description is read from stdin, never from argv. Past 16 KiB of UTF-8 it is cut at a character boundary, `description_truncated` is `true`, and the full text is written first to `<quick_id>-DESCRIPTION.md`. A malformed id or mode set and a missing flag are errors; so are, when a hook is scheduled, a task directory that does not exist (or more than one), an empty or unreadable description, and a task file that already exists (it is written once).
 
 ### `quick-tasks-migrate`
 

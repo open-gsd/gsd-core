@@ -1560,7 +1560,10 @@ describe('#3587 per-phase commit_docs override', () => {
     });
 
     test('multiRepo: true with detected sub-repos reads false through both keys', () => {
-      for (const name of ['app', 'lib']) fs.mkdirSync(path.join(tmpDir, name, '.git'), { recursive: true });
+      for (const name of ['app', 'lib']) {
+        fs.mkdirSync(path.join(tmpDir, name, '.git'), { recursive: true });
+        fs.writeFileSync(path.join(tmpDir, name, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      }
       writeConfig(tmpDir, { multiRepo: true });
       assert.strictEqual(runtimeCommitDocs(), false);
       assert.strictEqual(configGet('commit_docs'), 'false');

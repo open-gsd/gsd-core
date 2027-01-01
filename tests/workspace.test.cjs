@@ -12,7 +12,9 @@ const path = require('path');
 const { runGsdTools, createTempProject, createTempDir, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const { detectChildRepos } = require('../gsd-core/bin/lib/init.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -75,6 +77,151 @@ describe('detectChildRepos', () => {
   test('returns empty array for non-existent directory', () => {
     const repos = detectChildRepos(stubProjectContext(path.join(tmpDir, 'does-not-exist')));
     assert.strictEqual(repos.length, 0);
+  });
+
+  test('#8113: lists only repositories of their own, and keeps one that git cannot read', () => {
+    fs.mkdirSync(path.join(tmpDir, 'empty-git', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'unreadable'));
+    fs.writeFileSync(path.join(tmpDir, 'unreadable', '.git'), 'gitdir: /nonexistent\n');
+    // git passes over a `.git` folder with an invalid HEAD and answers from the parent: not listed.
+    gitOrThrow(['init', '-q'], { cwd: tmpDir });
+    fs.mkdirSync(path.join(tmpDir, 'bad-head', '.git'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'bad-head', '.git', 'HEAD'), 'x\n');
+    const listed = [['unreadable', false]];
+    // A `.git` link to itself cannot be read at all.
+    if (process.platform !== 'win32') {
+      fs.mkdirSync(path.join(tmpDir, 'looped'));
+      fs.symlinkSync('.git', path.join(tmpDir, 'looped', '.git'));
+      listed.unshift(['looped', false]);
+    }
+    // Permission bits do not stop root, and Windows has none.
+    const locked = [];
+    if (process.platform !== 'win32' && process.getuid() !== 0) {
+      // The `.git` folder cannot be entered: the entry is there.
+      fs.mkdirSync(path.join(tmpDir, 'closed-git', '.git'), { recursive: true });
+      locked.push(path.join(tmpDir, 'closed-git', '.git'));
+      listed.unshift(['closed-git', false]);
+      // The folder itself cannot be entered: nothing shows that it holds an entry.
+      fs.mkdirSync(path.join(tmpDir, 'closed-folder', '.git'), { recursive: true });
+      locked.push(path.join(tmpDir, 'closed-folder'));
+    }
+
+    try {
+      for (const dir of locked) fs.chmodSync(dir, 0o000);
+      const repos = detectChildRepos(stubProjectContext(tmpDir));
+      assert.deepStrictEqual(repos.map(r => [r.name, r.has_uncommitted]).sort(), listed);
+    } finally {
+      for (const dir of locked) fs.chmodSync(dir, 0o755);
+    }
+  });
+});
+
+// ─── new-workspace.md section 5: the source repository check ─────────────────
+
+describe('#8113 new-workspace.md: the source check refuses a folder for which git uses a different top level', () => {
+  const folders = require('./helpers/sub-repo-folders.cjs');
+
+  /** The body of the one documented fence that holds `marker`. */
+  function blockWith(marker) {
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'new-workspace.md'), 'utf-8');
+    const lines = splitLines(workflow);
+    const bodies = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((body) => body.includes(marker));
+    assert.strictEqual(bodies.length, 1, `one bash fence holds ${marker}`);
+    return bodies[0];
+  }
+
+  test('the documented block accepts a repository of its own and nothing else', (t) => {
+    const block = blockWith('Not a git repo');
+
+    const base = fs.realpathSync.native(createTempDir('gsd-8113-source-'));
+    t.after(() => cleanup(base));
+    const root = folders.makeRepo(path.join(base, 'root'));
+    const at = (name) => path.join(root, name);
+    const worktreeAt = (name, target) => gitOrThrow(['config', 'core.worktree', target], { cwd: folders.makeRepo(at(name)) });
+    folders.makeRepo(at('own'));
+    folders.makePlainFolder(root, 'plain');
+    folders.makeLooseRepositoryFolder(at('loose'));
+    fs.mkdirSync(path.join(folders.makePlainFolder(root, 'bad-head'), '.git'));
+    fs.writeFileSync(path.join(at('bad-head'), '.git', 'HEAD'), 'x\n');
+    fs.mkdirSync(path.join(base, 'elsewhere'));
+    worktreeAt('away', path.join(base, 'elsewhere'));
+    worktreeAt('up', root);
+    fs.mkdirSync(path.join(at('down'), 'inner'), { recursive: true });
+    worktreeAt('down', path.join(at('down'), 'inner'));
+    // Refused before this change too: a `.git` file (#8148).
+    folders.makeLinkedWorktree(at('linked'), path.join(base, 'main'));
+    // A `.git` folder that is a bare repository: no work tree, as with `away`, and accepted.
+    gitOrThrow(['clone', '-q', '--bare', at('own'), path.join(at('bare'), '.git')], { cwd: base });
+    fs.mkdirSync(path.join(folders.makePlainFolder(root, 'empty'), '.git'));
+
+    const status = (name, env = {}) => requireExited(
+      runHook('-c', [block], { interpreter: 'bash', env: { ...process.env, ...env, REPO_PATH: at(name) } }),
+    ).exitCode;
+    assert.strictEqual(status('own'), 0);
+    assert.strictEqual(status('bare'), 0);
+    for (const name of ['plain', 'loose', 'bad-head', 'empty', 'away', 'up', 'down', 'linked']) {
+      assert.strictEqual(status(name), 1, name);
+    }
+    // A repository-location variable from the caller does not change the answer.
+    const inherited = { GIT_DIR: path.join(at('own'), '.git') };
+    for (const name of ['bad-head', 'empty']) {
+      assert.strictEqual(status(name, inherited), 1, `GIT_DIR: ${name}`);
+    }
+  });
+
+  test('the create blocks run git only in the source repository and in the new copy', (t) => {
+    const base = fs.realpathSync.native(createTempDir('gsd-8113-create-'));
+    t.after(() => cleanup(base));
+    const current = folders.makeRepo(path.join(base, 'current'));
+    const source = folders.makeRepo(path.join(base, 'source'));
+    const target = path.join(base, 'target');
+    fs.mkdirSync(target);
+    const branches = (dir) => splitLines(gitOrThrow(['branch', '--format=%(refname:short)'], { cwd: dir })).filter(Boolean).sort();
+
+    // Each block is a command of its own, run from the current repository.
+    const run = (marker, env) => requireExited(runHook('-c', [blockWith(marker)], {
+      interpreter: 'bash',
+      cwd: current,
+      env: {
+        ...process.env,
+        GIT_DIR: path.join(current, '.git'),
+        SOURCE_REPO_PATH: source,
+        TARGET_PATH: target,
+        BRANCH_NAME: 'work',
+        ...env,
+      },
+    })).exitCode;
+
+    assert.notStrictEqual(run('git clone', { SOURCE_REPO_PATH: path.join(base, 'missing'), REPO_NAME: 'gone' }), 0);
+    assert.deepStrictEqual(branches(current), ['main'], 'a failed clone makes no branch');
+
+    assert.strictEqual(run('git clone', { REPO_NAME: 'copy' }), 0);
+    assert.deepStrictEqual(branches(path.join(target, 'copy')), ['main', 'work']);
+
+    gitOrThrow(['branch', 'work'], { cwd: source });
+    assert.notStrictEqual(run('worktree add "$TARGET_PATH/$REPO_NAME" -b "$BRANCH_NAME"', { REPO_NAME: 'tree' }), 0);
+    assert.strictEqual(run('TIMESTAMP=$(date', { REPO_NAME: 'tree' }), 0);
+    assert.strictEqual(branches(source).filter((name) => name.startsWith('work-')).length, 1);
+    assert.deepStrictEqual(branches(current), ['main']);
+
+    // `git -C ""` runs in the current folder: a missing value stops the block before git runs.
+    const worktrees = () => splitLines(gitOrThrow(['worktree', 'list', '--porcelain'], { cwd: current }))
+      .filter((line) => line.startsWith('worktree '));
+    const blocks = ['worktree add "$TARGET_PATH/$REPO_NAME" -b "$BRANCH_NAME"', 'TIMESTAMP=$(date', 'git clone'];
+    for (const marker of blocks) {
+      for (const value of ['', undefined]) {
+        const env = { SOURCE_REPO_PATH: value, REPO_NAME: 'none' };
+        assert.notStrictEqual(run(marker, env), 0, marker);
+        assert.deepStrictEqual(branches(current), ['main'], marker);
+        assert.strictEqual(worktrees().length, 1, marker);
+      }
+      for (const name of ['TARGET_PATH', 'REPO_NAME', 'BRANCH_NAME']) {
+        assert.notStrictEqual(run(marker, { REPO_NAME: 'none', [name]: '' }), 0, `${marker}: ${name}`);
+        assert.ok(!fs.existsSync(path.join(target, 'none')), `${marker}: ${name}`);
+      }
+    }
   });
 });
 

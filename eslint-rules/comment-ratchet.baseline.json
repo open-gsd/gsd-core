@@ -1783,9 +1783,6 @@
     "block": 14,
     "directive": 1
   },
-  "tests/code-review-tier3-files-override-scoping.test.cjs": {
-    "block": 1
-  },
   "tests/code-review.test.cjs": {
     "directive": 15,
     "block": 2

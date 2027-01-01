@@ -857,6 +857,7 @@ describe('Config Value Resolution Module (#5096)', () => {
     withLayers((cwd) => {
       const subrepo = path.join(cwd, 'api', '.git');
       fs.mkdirSync(subrepo, { recursive: true });
+      fs.writeFileSync(path.join(subrepo, 'HEAD'), 'ref: refs/heads/main\n');
       const file = writeLayer(cwd, 'root', { multiRepo: true });
       const before = fs.readFileSync(file, 'utf8');
       const result = resolveConfigValue('planning.sub_repos', { cwd });
@@ -880,6 +881,7 @@ describe('Config Value Resolution Module (#5096)', () => {
       resolveConfigValue('planning.sub_repos', { cwd });
       assert.equal(scans, 1, 'all legacy layers share one discovery, even when empty');
       fs.mkdirSync(path.join(cwd, 'api', '.git'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, 'api', '.git', 'HEAD'), 'ref: refs/heads/main\n');
       const result = resolveConfigValue('planning.sub_repos', { cwd });
       assert.deepEqual(result.value, ['api']);
       assert.equal(result.layer, 'workstream');

@@ -6,6 +6,7 @@ tests/5100-win32-bare-bash-sentinel.property.test.cjs	baseline (#6551)
 tests/6420-plan-document-linear.test.cjs	#6420: joins the tier
 tests/6503-api-coverage-probe-install-lookup.test.cjs	#6503: joins the tier: spawns POSIX sh through the process seam, carries the win32 skip
 tests/6811-moved-phase-verification.test.cjs	#6811: joins the tier: its symlinked `.planning` store and symlinked covered inputs are real macOS signal for the realpath containment
+tests/7976-shell-text-blocks.test.cjs	#7976: runs shipped shell blocks in bash and zsh, the macOS default shell
 tests/active-workstream-store.platform.test.cjs	#7975: the session pointer rules use mode bits, file links and owner checks
 tests/active-workstream-store.unit.test.cjs	baseline (#6551)
 tests/adr-612-bracket-phase-remove.test.cjs	baseline (#6551)
@@ -64,13 +65,20 @@ tests/cli-surface-parity.test.cjs	#6088: joins the tier: its --json cases compar
 tests/cli-surface-remaining-router-locks.test.cjs	#6090: joins the tier: runs the CLI against git projects under the resolved temp directory, and branches on process.platform for rows that run echo
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
+tests/code-review-fix-finish.process.test.cjs	#7878: real git commits of the fix verbs under the macOS temp directory link
+tests/code-review-fix-loop.process.test.cjs	#7878: the shipped loop blocks under bash and zsh, the macOS default shell
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
-tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: it runs the shipped fix and ledger fences with real git and the macOS mv and awk, under bash and under zsh (the zsh rows run on darwin only)
-tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link), and the commit_review glob fence runs under zsh, the macOS default shell, where an unmatched glob is an error
+tests/code-review-fix-report-files.process.test.cjs	#7878: report files and lane evidence of the fix verbs below the macOS temp directory link
+tests/code-review-flags.process.test.cjs	#7878: the shipped start block under bash and zsh, the macOS default shell
+tests/code-review-iteration-backup-name.property.process.test.cjs	#7878: backup file names below the macOS temp directory link
+tests/code-review-lanes-run.process.test.cjs	#7878: starts a stand-in reviewer with a lane folder below the macOS temp directory link
+tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link)
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
-tests/code-review-structural-findings.process.test.cjs	#7422: runs the shipped structural findings block with the macOS BSD sed, which refuses a byte that is not UTF-8 in a UTF-8 locale, under bash and zsh
-tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
-tests/code-review.test.cjs	baseline (#6551)
+tests/code-review-run.process.test.cjs	#7878: run records and linked paths below the macOS temp directory link
+tests/code-review-scope-run.process.test.cjs	#7878: path containment across the macOS temp directory link
+tests/code-review-shipped-blocks.process.test.cjs	#7878: every shipped block in a new zsh, the macOS default shell
+tests/code-review-structural-findings.process.test.cjs	#7878: runs the shipped findings block under bash and zsh
+tests/code-review-verbs-entry.process.test.cjs	#7878: each review verb against linked phase folders below the macOS temp directory link
 tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
 tests/codex-agentless-dangling-config-5951.test.cjs	#5951: joins the tier: it runs the shipped installer as a real subprocess against a dangling config.toml symlink, symlink-refusal behavior only a real macOS lane proves
 tests/codex-config-agents-part-3.test.cjs	baseline (#6551)
@@ -227,6 +235,7 @@ tests/list-seeds.test.cjs	baseline (#6551)
 tests/lockfile-cve-audit.test.cjs	baseline (#6551)
 tests/markdown-sectionizer.test.cjs	baseline (#6551)
 tests/mcp-catalog.test.cjs	baseline (#6551)
+tests/mcp-command-policy.test.cjs	#7948: joins the tier: path values are compared by real path through directory links (junctions on Windows, the /var to /private/var temp root on macOS)
 tests/merge-commit-pr.test.cjs	baseline (#6551)
 tests/milestone-archive.test.cjs	baseline (#6551)
 tests/milestone-release-tags.test.cjs	baseline (#6551)
@@ -298,6 +307,7 @@ tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
 tests/quick-commit-boundary.test.cjs	baseline (#6551)
+tests/quick-execution-contexts.test.cjs	#6533: joins the tier: it compares realpath-resolved task and project paths, the /var to /private/var aliasing only a real macOS lane proves
 tests/quick-research.test.cjs	baseline (#6551)
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real macOS signal for the resume lookup's real-directory filter
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
@@ -311,6 +321,7 @@ tests/require-issue-link-policy.test.cjs	baseline (#6551)
 tests/response-language-coverage.test.cjs	baseline (#6551)
 tests/retired-artifact-cleanup.test.cjs	baseline (#6551)
 tests/review-build-prompt-optional-sections.test.cjs	baseline (#6551)
+tests/review-lane-dispatch-effort.test.cjs	#6989: joins the tier: it spawns a claude-shaped shim through the real review-lane routes and reads back the spawned argv, behavior only a real OS lane proves
 tests/review-lane-invocation.test.cjs	baseline (#6551)
 tests/review-lane-prompt-cap.test.cjs	baseline (#6551)
 tests/review-lane-runner.test.cjs	baseline (#6551)
@@ -354,6 +365,7 @@ tests/shipped-lib-beside-launcher.process.test.cjs	#7875: joins the tier: it run
 tests/shipped-markdown.test.cjs	#7473: the reader behind lint-shipped-contract splits shipped markdown and shell text, and the tier sweep puts it on a real macOS lane
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
+tests/skills-sync-run.process.test.cjs	#7878: skill roots below the macOS temp directory link, and the sync blocks under zsh
 tests/skip-root-resolution-invoking-dir.test.cjs	#6898: joins the tier: it creates a real linked git worktree and runs the file-path verbs and research-store from it, git behavior only a real macOS lane proves
 tests/slurm-adapter.process.test.cjs	#7875: joins the tier: it runs the installed Slurm adapter against an executable stub sbatch, mode-bit behavior only a real macOS lane proves
 tests/smart-entry.unit.test.cjs	baseline (#6551)
@@ -364,7 +376,7 @@ tests/state-transition.test.cjs	baseline (#6551)
 tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword and realpath match fs method names in fixture source text; no link is created or resolved and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
 tests/state.test.cjs	baseline (#6551)
-tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
+tests/structural-pre-pass-fence.process.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/tdd-gate-model-overrides.test.cjs	baseline (#6551)
 tests/template.test.cjs	#7951: joins the tier: the tests put a linked file at the plan path and check that the link target is not written

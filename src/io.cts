@@ -492,6 +492,13 @@ const ERROR_REASON = Object.freeze({
   // `YYYYMMDD-<slug>` / `NNN-<slug>`), or more than one is; the ambiguity carries the candidates in `matches`.
   QUICK_RESUME_NOT_FOUND: 'quick_resume_not_found',
   QUICK_RESUME_AMBIGUOUS: 'quick_resume_ambiguous',
+  // loop render-hooks --context quick and quick-tasks-task-json (#6533): no task directory for the quick id, or more
+  // than one; the directory, TASK.json or the description on stdin cannot be read; TASK.json is already there; a write failed.
+  QUICK_TASK_DIR_NOT_FOUND: 'quick_task_dir_not_found',
+  QUICK_TASK_DIR_AMBIGUOUS: 'quick_task_dir_ambiguous',
+  QUICK_TASK_UNREADABLE: 'quick_task_unreadable',
+  QUICK_TASK_FILE_EXISTS: 'quick_task_file_exists',
+  QUICK_TASK_WRITE_FAILED: 'quick_task_write_failed',
   // review-scope select|carry (#4863): a named plan id no plan has, a short id two plans share, an empty derived selection, a phase dir or REVIEWS.md that cannot be read, two plan files whose ids are the same after Unicode normalization.
   REVIEW_SCOPE_PLAN_NOT_FOUND: 'review_scope_plan_not_found',
   REVIEW_SCOPE_PLAN_AMBIGUOUS: 'review_scope_plan_ambiguous',
@@ -629,6 +636,41 @@ function formatDiagnosticToken(value: string): string {
 }
 
 /**
+ * Text that a workflow cannot safely put into shell text (#7976, ADR-7874 D3 point 8): a backtick, a
+ * quotation mark, an apostrophe, a backslash, a line break, NUL or a dollar sign. Between double
+ * quotes the shell also changes `$NAME`, `$1` and `$$`, so no `$` arrives as written.
+ */
+const SHELL_UNSAFE_TEXT_RE = /[`'"\\\n\r\0$]/;
+
+function isShellUnsafeText(value: string): boolean {
+  return SHELL_UNSAFE_TEXT_RE.test(value);
+}
+
+/** The refusal of such a value: what it is, the value, the characters that are not permitted, and the remedy. */
+function shellUnsafeMessage(what: string, value: string, remedy: string): string {
+  return `${what} ${formatDiagnosticToken(value)} is not permitted. It must not contain a backtick, a quotation mark, `
+    + `an apostrophe, a backslash, a line break, a NUL character or a dollar sign. ${remedy}`;
+}
+
+/** Refuse the command when the value is such text. */
+function refuseShellUnsafeText(what: string, value: string, remedy: string): void {
+  if (isShellUnsafeText(value)) error(shellUnsafeMessage(what, value, remedy), ERROR_REASON.USAGE);
+}
+
+/** Characters that `git check-ref-format` permits in no branch name (#7976). The backslash is shell text above. */
+const NOT_IN_BRANCH_NAME_RE = /[\x00-\x20\x7f~^:?*[]/;
+
+/** The refusal of such a branch name. */
+function branchNameMessage(what: string, value: string, remedy: string): string {
+  return `${what} ${formatDiagnosticToken(value)} is not permitted. git does not permit this character in a branch name. ${remedy}`;
+}
+
+/** Refuse the command when the branch name has such a character. */
+function refuseBranchNameText(what: string, value: string, remedy: string): void {
+  if (NOT_IN_BRANCH_NAME_RE.test(value)) error(branchNameMessage(what, value, remedy), ERROR_REASON.USAGE);
+}
+
+/**
  * A value from argv for a message that prints it bare or inside quotes of its own: unchanged, unless it
  * holds a control or invisible character, which is then shown escaped. A quote or a backslash (a
  * Windows path) does not change it.
@@ -691,6 +733,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.CONFIG_KEY_NOT_FOUND]: 'NO_INPUT',
   // #6530: no quick task has that slug — a named thing that does not exist.
   [ERROR_REASON.QUICK_RESUME_NOT_FOUND]: 'NO_INPUT',
+  // #6533: the quick id has no task directory.
+  [ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND]: 'NO_INPUT',
   // #4863: a named plan id no plan has, or a scope filter that selects no plan.
   [ERROR_REASON.REVIEW_SCOPE_PLAN_NOT_FOUND]: 'NO_INPUT',
   [ERROR_REASON.REVIEW_SCOPE_EMPTY]: 'NO_INPUT',
@@ -736,6 +780,9 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.VERIFICATION_STATUS_INVALID]: 'UNAVAILABLE',
   // #4863: the phase directory or REVIEWS.md could not be read — a broken prerequisite.
   [ERROR_REASON.REVIEW_SCOPE_UNREADABLE]: 'UNAVAILABLE',
+  // #6533: two directories hold the quick id, or the task's directory or files cannot be read. The argv is right; the project is not.
+  [ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS]: 'UNAVAILABLE',
+  [ERROR_REASON.QUICK_TASK_UNREADABLE]: 'UNAVAILABLE',
   // #4863: two plan files whose ids are the same after Unicode normalization. It involves no argv, so it is not USAGE: the phase directory is the broken prerequisite, as for REVIEW_SCOPE_UNREADABLE.
   [ERROR_REASON.REVIEW_SCOPE_PLAN_NAME_CLASH]: 'UNAVAILABLE',
   // #4863: an input document the command cannot accept, the same shape as VERIFICATION_STATUS_INVALID above.
@@ -744,6 +791,9 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.ACCOMPLISHMENTS_FILE_INVALID]: 'UNAVAILABLE',
   // #4863: the write itself failed; no other write failure here has a closer fit than the honest FAIL default.
   [ERROR_REASON.REVIEW_SCOPE_WRITE_FAILED]: 'FAIL',
+  // #6533: the task file is written once, and its write can fail.
+  [ERROR_REASON.QUICK_TASK_FILE_EXISTS]: 'FAIL',
+  [ERROR_REASON.QUICK_TASK_WRITE_FAILED]: 'FAIL',
 
   // Self-failure: the run itself broke, not its inputs.
   [ERROR_REASON.SDK_FAIL_FAST]: 'INTERNAL',
@@ -866,6 +916,11 @@ export = {
   setMissingVerb,
   writeUsageRefusal,
   formatDiagnosticToken,
+  isShellUnsafeText,
+  shellUnsafeMessage,
+  refuseShellUnsafeText,
+  branchNameMessage,
+  refuseBranchNameText,
   printableArg,
   printableMessage,
   INVISIBLE_OR_BIDI_RE,

@@ -46,7 +46,6 @@ module.exports = [
   'auto-chain-transition-delegation',
   'config-get-raw-guard',
   'next-queue-ruleset',
-  'sync-skills-cross-runtime-refuse',
   'template-phase-prompt-dependson-3427',
   'release-finalize-syncs-next-version',
 ];

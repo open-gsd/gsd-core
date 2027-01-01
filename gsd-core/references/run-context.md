@@ -27,6 +27,8 @@ The call prints JSON with `run`, `values`, `derived`, `resumed` and `notices`.
 - Keep `run`. Write it as `{run}` in each later call.
 - Read `values` and `derived` from this answer. Write one of them as `{name}` only in prose and in a command for the user.
 - In a call, write a value as `@run:<key>`. Do not copy typed text into a call.
+- For a workflow with a phase, `derived.phase_padded` names the phase in ROADMAP.md, and `derived.phase_file_prefix` is the phase part of its file names. Do not use one for the other. A call that names an empty `derived.phase_file_prefix` as `@run:<key>` fails.
+- A value that the call did not give is `null`. A call that names it as `@run:<key>` fails.
 - Pass `--run {run}` to each later call. Do not add `--ws` to such a call.
 - Show each line of `notices` to the user.
 
@@ -38,4 +40,4 @@ Store a text that the user typed later, or that a step made, with `gsd_run run s
 
 The last call of a workflow is `gsd_run run end --run {run}`. Run it also when the workflow itself stops: a refusal in its text, or a question that the user declines.
 
-To continue an interrupted run, give the same arguments with `--run <id>`.
+To continue an interrupted run, give the same arguments with `--run <id>`. The resume command that GSD prints contains the flags and their values. The command does not contain a flag value that has a double quote, a backtick, `$(` or a line break. The run keeps that value. If one line cannot contain the other values, the command contains only `--ws` and `--run`.

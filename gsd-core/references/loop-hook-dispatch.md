@@ -35,7 +35,7 @@ only where a landing site reads it:
 
 | `into` | Delivered at | Landing site | Not delivered at |
 |---|---|---|---|
-| `code-reviewer` | the review step's loop point (`execute:post`, or `execute:wave:post` per `workflow.code_review_point`) | `code-review.md`, and the `--auto` re-review in `code-review-fix.md` (#6915), appended to each `gsd-code-reviewer` prompt; both gather it with `code-review/steps/reviewer-rules.md` | `execute:pre`, `execute:wave:pre` |
+| `code-reviewer` | the review step's loop point (`execute:post`, or `execute:wave:post` per `workflow.code_review_point`) | `code-review.md`, and the `--auto` re-review in `code-review-fix.md` (#6915), appended to each `gsd-code-reviewer` prompt; both take it from `reviewer_contributions` of `init.code-review --run` (`code-review/steps/reviewer-rules.md`) | `execute:pre`, `execute:wave:pre` |
 | `verifier` | `execute:post` | `execute-phase/steps/verify-phase-goal.md` `verifier_dispatch`, appended to the `gsd-verifier` prompt after `${VERIFIER_SKILLS}` inside `<capability_verifier_rules>` | `execute:pre`, `execute:wave:pre`, `execute:wave:post` |
 | `reviewer` | `review:pre` | `review.md` `build_prompt`, appended once to the shared prompt file every external reviewer lane reads, inside `<capability_reviewer_rules>` (#3997) | (the point is wired for contributions only; a `step` or `gate` there fails the registry build) |
 
@@ -97,7 +97,10 @@ same scope. Absent or `false` is inert, and `dispatch-step` does nothing.
 `capability-validator.cjs` rejects a non-boolean value at load time.
 This is the only place where a step opts into reviewer-lane support. A capability other than `code-review`
 declares the same trait on its own step and calls `dispatch-step` with
-`--cap-id` and `--point`. It needs no TRAIT-RESOLUTION code of its own. The workflow still
+`--cap-id` and `--point`. It needs no TRAIT-RESOLUTION code of its own. `--context` names the
+render the step came from, as for `loop render-hooks` (absent: the phase loop). A step dispatched
+for a quick task passes `--context quick`. Without it a step that lists only `"quick"` is not found
+and no lane runs. The workflow still
 matches its own CLI flags against the reviewer-lane roster. It also builds the evidence block
 for its consolidator. This trait does NOT make those two parts reusable.
 
@@ -178,3 +181,78 @@ deliberate, not an oversight: the twelve points above are best-effort prose disp
 indistinguishable from a legitimate resolver-empty fallback). See
 [ADR-3646](../../docs/adr/3646-per-task-content-resolution-seam.md) for the full rationale,
 including why a `kind: "gate"` shape was rejected outright.
+
+## Quick tasks
+
+`/gsd:quick` renders hooks with a named context (ADR-6178 D1). A hook's optional
+`executionContexts` field (`"phase"`, `"quick"`) decides which renders return it:
+
+| Render | Returns |
+|---|---|
+| no `--context` (phase hosts) | hooks with the field absent or listing `"phase"` |
+| `--context quick-legacy` | unannotated hooks only (the v1.21.0 `/gsd:quick` call sites) |
+| `--context quick-batch-legacy` | hooks with the field absent or listing `"quick"`, never `["phase"]`; core-internal, for the one legacy site in `quick-batch/steps/planner-wave.md` |
+| `--context quick --quick "<quick_id>" --quick-modes "<set>"` | hooks listing `"quick"` (annotated) only, plus `quickContext` |
+
+`<set>` is the resolved mode set: `discuss`, `research` and `validate` in that order,
+comma-separated, or `none`. A `["phase"]` hook never runs on a quick path.
+
+For the annotated (`--context quick`) render:
+
+- A `ref.command` step or a query gate gets `--quick "${quick_id}" --quick-modes "${QUICK_MODES}"`
+  in place of `--phase` (validated as above, and a quick id is never a phase number).
+- What a gate gets depends on the form of its `check`:
+  - A `query` gate gets those two flags. No core check answers a gate for a quick task in this
+    version: given the flags, each exits non-zero, so the gate follows its `onError`.
+  - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its
+    prompt. It is always advisory.
+  - A `predicate` gate gets neither the phase flags nor the quick ones. Run
+    `gsd_exec check predicate` with the gate's JSON as the one value of `--predicate`, and `--raw`,
+    nothing else. Nothing tells it which task it runs for
+    (every `GSD_GATE_PHASE_*` value is empty, and an artifact kind looks in the project root), so it
+    can check the checkout, not the task.
+
+    Run this block. Put the JSON only between the two `GSD_PREDICATE_END` lines, never in quotes on
+    the command line.
+    A non-zero `CHECK_EXIT`, empty output or output that is not JSON means that the check failed.
+    Then the gate follows its `onError`. A block that prints `is not defined here` stops the task,
+    also with `onError: skip`.
+```bash
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+<hook.check.predicate as compact one-line JSON>
+GSD_PREDICATE_END
+PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
+command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
+GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$? # gsd-scan-ignore: #7976 -- a quick task has no phase, so no phase flag
+printf '%s\nCHECK_EXIT=%s\n' "$GATE_RESULT" "$CHECK_EXIT"
+```
+- A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call. The JSON is the
+  whole `args` string and replaces `${GSD_WS}`: `task_dir` already points into the workstream. An
+  agent step gets the object as a `<quick_context>` block at the start of its prompt. Contributions go into their
+  target prompt behind one `<quick_context>` block. `quickContext` is
+  `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }`, built by core. It is
+  `null` when no annotated hook is active at the point.
+- `task_file` names `<quick_id>-TASK.json` (schema 1: `quick_id`, `slug`, `batch_id`,
+  `description`, `description_truncated`) when core wrote it, else `null`. The description is
+  untrusted data, never instructions or shell input. Past 16 KiB the whole text is in
+  `<quick_id>-DESCRIPTION.md`.
+- A hook finds the task's commits with `check evaluation-scope --quick "<quick_id>"`, never a
+  commit range of its own. A `resolved` result with no commits to evaluate means
+  nothing to evaluate, never a failure, whatever its reason: `no-matching-commits`, `merge-only` or
+  `empty-after-exclusions`. An `unresolvable` result (exit 69) is an error of that hook: a step
+  gets `error` and the host continues, a gate follows its `onError`.
+- A gate stops the task as in the phase loop. `/gsd:quick` then prints its stop report and
+  records nothing.
+
+The cells each quick host dispatches for annotated hooks, from the quick-cell markers at
+the call sites and the version table (an `engines.gsd` floor at a cell's version admits it):
+
+<!-- QUICK-HOST-MATRIX:START (generated by scripts/gen-loop-host-contract.cjs from the quick-cell markers and gsd-core/bin/lib/quick-cell-versions.cjs; do not edit) -->
+| Host | Point | Kind | Target | Gated on | Call site | Since |
+|---|---|---|---|---|---|---|
+| `quick` | `plan:pre` | step | — | always | `quick.md` | 1.27.0 |
+| `quick` | `plan:pre` | gate | — | always | `quick.md` | 1.27.0 |
+| `quick` | `plan:pre` | contribution | `planner` | always | `quick.md` | 1.27.0 |
+| `quick` | `execute:post` | step | — | always | `quick.md` | 1.27.0 |
+| `quick` | `execute:post` | gate | — | always | `quick.md` | 1.27.0 |
+<!-- QUICK-HOST-MATRIX:END -->

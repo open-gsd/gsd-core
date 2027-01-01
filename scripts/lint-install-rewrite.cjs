@@ -52,6 +52,7 @@ const UNREAD_KINDS = [
 const MARK_NAMES = [
   'section', 'dispatch', 'write-continue', 'protected', 'guard', 'plan-revision-conflicts',
   'loop-host', 'ui-interaction-capture', 'live-dom-families', 'generated', 'prior-review',
+  'quick-cell',
 ];
 
 const reservedNames = (names) => names.filter((name) => MARK_NAMES.includes(name));

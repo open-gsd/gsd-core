@@ -1,10 +1,11 @@
 @~/.claude/gsd-core/references/response-language-directive.md
 
 <purpose>
-Auto-fix issues from REVIEW.md. Validates phase, checks config gate, verifies REVIEW.md exists and has fixable issues, spawns gsd-code-fixer agent, handles --auto iteration loop (capped at 3), commits REVIEW-FIX.md once at the end, and presents results.
+Apply the findings of `REVIEW.md` with the `gsd-code-fixer` agent. With `--auto`, review again and fix again, up to 3 passes. The verbs keep the count of the passes, commit `REVIEW-FIX.md` one time and write the summary.
 </purpose>
 
 <required_reading>
+@~/.claude/gsd-core/references/run-context.md
 Read all files referenced by the invoking prompt's execution_context before starting.
 </required_reading>
 
@@ -16,460 +17,109 @@ Read all files referenced by the invoking prompt's execution_context before star
 <process>
 
 <step name="initialize">
-Parse arguments and load project state:
+Start the run of `code-review` as `run-context.md` says. The line `--fix` comes after the arguments, so this run always fixes.
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-PHASE_ARG="${1}"
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}") || exit
-if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_FIXER=$(gsd_run query agent-skills gsd-code-fixer ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-AGENT_SKILLS_REVIEWER=$(gsd_run query agent-skills gsd-code-reviewer ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-# #2072: resolve the routed models so model_overrides / models.<phaseType> are honored
-# (gsd-code-reviewer → "verification", gsd-code-fixer → "execution"); thread them below.
-REVIEWER_MODEL=$(gsd_run query resolve-model gsd-code-reviewer --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-FIXER_MODEL=$(gsd_run query resolve-model gsd-code-fixer --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-N=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}" --pick phase_name) || exit
-PHASE_NAME_FILE=$(mktemp) && printf '%s' "$N" >"$PHASE_NAME_FILE" && echo "PHASE_NAME_FILE=$PHASE_NAME_FILE"
+gsd_run run start code-review --stdin <<'GSD_RUN_{random}'
+{arguments} --fix
+GSD_RUN_{random}
 ```
 
-Parse from init JSON: `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `phase_name`, `padded_phase` as `PADDED_PHASE`, `commit_docs` as `COMMIT_DOCS`. Write these values into each block that reads them: no shell variable survives a block. Set `PHASE_NAME_FILE` to the printed path.
+The arguments hold one phase number, with `--all`, `--auto` or both. When `code-review.md` started this workflow, they also hold `--run` with its run. The run record then keeps each flag (#7696).
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Keep `run` as `{run}`. Keep `values.phase` as `{phase}`, `values.all`, `values.auto` and `derived.workstream_args` as `{workstream_args}`.
 
-**Input sanitization (defense-in-depth):**
-```bash
-# Validate PADDED_PHASE matches the canonical phase-number grammar (src/phase-id.cts): digits,
-# an optional single uppercase letter, then dotted segments (e.g., "02", "03.1", "23.1.2", "12A")
-if ! [[ "$PADDED_PHASE" =~ ^[0-9]+[A-Z]?(\.[0-9]+)*$ ]]; then
-  echo "Error: Invalid phase number format: '${PADDED_PHASE}'. Expected digits with an optional letter suffix (e.g., 02, 03.1, 23.1.2, 12A)."
-  # Exit workflow
-fi
-```
-
-**Phase validation (before config gate):** `REVIEW_PATH` is not known yet, so this exit has no
-lane evidence to remove.
-If `phase_found` is false, report error and exit:
-```
-Error: Phase ${PHASE_ARG} not found. Run /gsd:progress to see available phases.
-```
-
-This runs BEFORE config gate check so user errors are surfaced immediately regardless of config state.
-
-Parse optional flags from $ARGUMENTS:
+Then read the values of the phase.
 
 ```bash
-FIX_ALL=false
-AUTO_MODE=false
-for arg in "$@"; do
-  if [[ "$arg" == "--all" ]]; then FIX_ALL=true; fi
-  if [[ "$arg" == "--auto" ]]; then AUTO_MODE=true; fi
-done
+gsd_run query init.code-review --run {run}
 ```
 
-Compute scope variable:
+If the answer starts with `@file:`, read that file. Keep `phase_found`, `phase_dir` and `phase_number`.
 
-```bash
-if [ "$FIX_ALL" = "true" ]; then
-  FIX_SCOPE="all"
-else
-  FIX_SCOPE="critical_warning"
-fi
+Parse JSON for: `fixer_model`, `agent_skills_fixer`, `reviewer_model`, `agent_skills_reviewer`, `reviewer_contributions` and `finish_owed`. The two models are the ones that `resolve-model` gives, so `model_overrides` apply (#2072).
+
+If `phase_found` is false, show this error, run step `end_run` and exit:
+
+```text
+Error: Phase {phase} not found. Run /gsd:progress to see available phases.
 ```
 
-Compute review and fix report paths:
-
-```bash
-REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-FIX_REPORT_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW-FIX.md"
-for _s in REVIEW REVIEW-FIX REVIEW-FIX.previous REVIEW-CARRIED REVIEW.iter2 REVIEW.iter3 REVIEW-FIX.iter2 REVIEW-FIX.iter3; do
-  _f="${PHASE_DIR}/${PADDED_PHASE}-$_s.md"
-  [ ! -L "$_f" ] || { echo "Error: $_f is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
-done
-```
+This check runs before the config gate, so a user sees a wrong phase first.
 </step>
 
 <step name="check_config_gate">
-Check if code review is active via `workflow.code_review` (the capability's on/off toggle — independent of `workflow.code_review_point`, the loop-point selector; a manual invocation must work regardless of which automatic point is currently configured):
+`workflow.code_review` is the on/off toggle of the capability. It is independent of `workflow.code_review_point`.
 
 ```bash
-: "${GSD_WS?}"
-CODE_REVIEW_ENABLED=$(gsd_run query config-get workflow.code_review --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
+gsd_run query config-get workflow.code_review --default true --raw --run {run} || exit
 ```
 
-If `CODE_REVIEW_ENABLED` is not `"true"`:
-```
+If the call fails, show its message and make the `lane-evidence-clear` call of this step, so that no later run reads the evidence (#5019). Then stop. Do not run `run end`.
+
+If the answer is not `true`, show this line:
+
+```text
 Code review fix skipped (code-review capability inactive)
 ```
-Remove the spent lane evidence (#5019), then exit workflow:
-```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH"
-```
 
-Default is active (`workflow.code_review` schema default is `true`) — only skip when explicitly disabled. This check runs AFTER phase validation so invalid phase errors are shown first.
-</step>
+When `finish_owed` of `init.code-review` is true, a fix of this run is not finished. Do not spawn an agent. Go to step `record_disposition` and continue from there, so that the fix gets its finish.
 
-<step name="check_review_exists">
-Verify that REVIEW.md exists:
+Without an owed finish, remove the lane evidence that an earlier review left (#5019), run step `end_run` and exit.
 
 ```bash
-if [ ! -f "${REVIEW_PATH}" ]; then
-  echo "Error: No REVIEW.md found for Phase ${PHASE_ARG}. Run /gsd:code-review ${PHASE_ARG} first."
-  # #5019: spent lane evidence goes before the exit
-  gsd_run lane-evidence-clear "$REVIEW_PATH"
-  exit 1
-fi
+gsd_run lane-evidence-clear --run {run}
 ```
 
-Do NOT auto-run code-review. Require explicit user action to ensure review intent is clear.
-</step>
-
-<step name="check_review_status">
-Parse REVIEW.md frontmatter to check status and extract context for --auto loop:
-
-```bash
-# Parse status field
-REVIEW_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
-  const fs = require('fs');
-  const content = fs.readFileSync(process.env.REVIEW_PATH, 'utf-8');
-  const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-  if (match && /status:\s*(\S+)/.test(match[1])) {
-    console.log(match[1].match(/status:\s*(\S+)/)[1]);
-  } else {
-    console.log('unknown');
-  }
-" 2>/dev/null)
-```
-
-If status is "clean" or "skipped" (#6699):
-```bash
-: "${GSD_WS?}"
-EARLIER_IDS=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format ids ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "Error: review history unreadable; not exiting clean." >&2; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
-echo "earlier_open_ids: ${EARLIER_IDS:-none}"
-```
-Take the exit below only when that exited 0 and echoed `earlier_open_ids: none`; with ids go on to spawn_fixer:
-```
-No issues to fix in Phase ${PHASE_ARG} REVIEW.md (status: ${REVIEW_STATUS}).
-```
-Remove the spent lane evidence (#5019), then exit workflow:
-```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH"
-```
-
-If status is "unknown":
-```
-Warning: Could not parse REVIEW.md status. Proceeding with fix attempt.
-```
-
-Extract review depth for --auto re-review:
-
-```bash
-REVIEW_DEPTH=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
-  const fs = require('fs');
-  const content = fs.readFileSync(process.env.REVIEW_PATH, 'utf-8');
-  const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-  if (match && /depth:\s*(\S+)/.test(match[1])) {
-    console.log(match[1].match(/depth:\s*(\S+)/)[1]);
-  } else {
-    console.log('standard');
-  }
-" 2>/dev/null)
-```
-
-Extract original review file list for --auto re-review scope persistence:
-
-```bash
-# Extract review file list — portable bash 3.2+ (no mapfile, handles spaces in paths)
-REVIEW_FILES_ARRAY=()
-while IFS= read -r line; do
-  [ -n "$line" ] && REVIEW_FILES_ARRAY+=("$line")
-done < <(REVIEW_PATH="${REVIEW_PATH}" node -e "
-  const fs = require('fs');
-  const content = fs.readFileSync(process.env.REVIEW_PATH, 'utf-8');
-  const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-  if (match) {
-    const fm = match[1];
-    // Try YAML array format: files_reviewed_list: [file1, file2]
-    const bracketMatch = fm.match(/files_reviewed_list:\s*\[([^\]]+)\]/);
-    if (bracketMatch) {
-      bracketMatch[1].split(',').map(f => f.trim()).filter(Boolean).forEach(f => console.log(f));
-    } else {
-      // Try YAML list format: files_reviewed_list:\n  - file1\n  - file2
-      let inList = false;
-      for (const line of fm.split('\n')) {
-        if (/files_reviewed_list:/.test(line)) { inList = true; continue; }
-        if (inList && /^\s+-\s+(.+)/.test(line)) { console.log(line.match(/^\s+-\s+(.+)/)[1].trim()); }
-        else if (inList && /^\S/.test(line)) { break; }
-      }
-    }
-  }
-" 2>/dev/null)
-```
-
-If REVIEW.md contains a `files_reviewed_list` frontmatter field, use that as the re-review scope. If not present, fall back to re-reviewing the full phase (same behavior as initial code-review).
+The default is active. Skip the fix only when the configuration turns it off.
 </step>
 
 <step name="spawn_fixer">
-Spawn the gsd-code-fixer agent with config (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze):
+One verb prepares the first pass.
 
 ```bash
-# Build config for agent
-: "${GSD_WS?}"
-echo "Applying fixes from ${REVIEW_PATH}..."
-echo "Fix scope: ${FIX_SCOPE}"
-CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md" ${GSD_WS:+--ws=${GSD_WS##* }}) || { gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
-echo "carried_findings_path: ${CARRIED_PATH:-none}"
-# #7304: an older report must not prove this pass.
-PREV="${FIX_REPORT_PATH%.md}.previous.md"
-if [ -f "$FIX_REPORT_PATH" ] && { [ -d "$PREV" ] || ! mv -f "$FIX_REPORT_PATH" "$PREV"; }; then
-  echo "Error: cannot move the earlier REVIEW-FIX.md aside; no fix was attempted. Run the Agent-failure removal fence, then exit." >&2
-  { gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
-fi
+gsd_run query review.fix-start --run {run}
 ```
 
-Use Agent() to spawn agent (`{CARRIED_PATH}` = the echoed path; `none`: drop its two lines):
+The verb refuses a review artifact that is a link. A phase without `REVIEW.md` is a failed call. Do not run a review for the user, because the user must ask for it.
+
+A second call of one run takes up the stored step, with `resumed` true. It does not run an agent whose result is there. It does not lower the count (#7610).
+
+Show each line of `messages`. A report with status `clean` or `skipped` can have earlier open findings (#6699). The verb carries them into this pass.
+
+| `action` | Do this |
+|---|---|
+| `fix` | Make the fixer call below, with the `iteration` of the answer. |
+| `review` | Go to step `auto_iteration_loop` and do what this answer says. |
+| `ended` | The fix has ended. When `finished` is true, run step `end_run` and exit. Else go to step `record_disposition`. |
+| `done` | There is nothing to fix. Run step `end_run` and exit. |
+
+The answer also holds `phase_dir`, `padded_phase`, `review_path`, `fix_report_path`, `fix_scope`, `iteration`, `depth`, `files`, `files_note` and `carried_findings_path`. Each placeholder of the fixer prompt is the field of the same name.
+
+| Placeholder | Value |
+|---|---|
+| `{fixer_model}` | `fixer_model` of `init.code-review` |
+| `{CARRIED_PATH}` | `carried_findings_path`. With `none`, drop its two lines. |
+| `${REVIEW_PATH}`, `${PHASE_DIR}`, `${PADDED_PHASE}` | `review_path`, `phase_dir`, `padded_phase` |
+| `${FIX_SCOPE}`, `${FIX_REPORT_PATH}`, `${ITERATION}` | `fix_scope`, `fix_report_path`, `iteration` |
+| `{files_note}` | `files_note`. Omit its line when it is empty. |
+| `{GSD_WS}` | `{workstream_args}` without its first space |
+| `${AGENT_SKILLS_FIXER}` | `agent_skills_fixer` of `init.code-review` |
+
+The older report is moved aside first, so it cannot prove this pass (#7304).
+
+The agent runs in a subagent. It returns no output until it is done, about 1 to 5 minutes. This is expected, not a freeze.
 
 <!-- #2508 runtime-aware-dispatch -->
 
-> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. Before dispatching on a built-in-only runtime (kimi-code — three built-ins only), resolve the role to a built-in via `: "${GSD_WS?}"; gsd_run query resolve-dispatch-type --requested <role> --raw ${GSD_WS:+--ws=${GSD_WS##* }}`. On named-dispatch runtimes (Claude/OpenCode/…) the role is returned unchanged; on kimi-code it maps to `coder`/`explore`/`plan` by role-suffix. The persona rides `${AGENT_SKILLS_<ROLE>}` (Phase 3) regardless. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
+> **Runtime-aware dispatch (#2508 Phase 4).** GSD workflows dispatch specialized subagents by role. On a built-in-only runtime (kimi-code), resolve the role first with `gsd_run query resolve-dispatch-type --requested <role> --raw --run {run}`. The persona rides `${AGENT_SKILLS_<ROLE>}`. See @~/.claude/gsd-core/references/runtime-aware-dispatch.md.
 
 <!-- #2517 model-omit-on-inherit -->
 
-> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`FIXER_MODEL`, `REVIEWER_MODEL`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
+> **Model omission (#2517).** Omit the `model` parameter entirely when the value it would carry (`fixer_model`, `reviewer_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
 ```text
-Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
-<required_reading>
-${REVIEW_PATH}
-{CARRIED_PATH}
-</required_reading>
-
-<config>
-phase_dir: ${PHASE_DIR}
-padded_phase: ${PADDED_PHASE}
-review_path: ${REVIEW_PATH}
-carried_findings_path: {CARRIED_PATH}
-fix_scope: ${FIX_SCOPE}
-fix_report_path: ${FIX_REPORT_PATH}
-iteration: 1
-</config>
-<workstream>GSD_WS="{GSD_WS}"</workstream>
-
-Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md (orchestrator handles that).
-${AGENT_SKILLS_FIXER}")
-```
-```bash
-[ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-```
-```bash
-if [ -f "$FIX_REPORT_PATH" ]; then rm -f "${FIX_REPORT_PATH%.md}.previous.md"; fi
-```
-
-> **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
-
-**Agent failure handling:**
-
-If Agent() fails:
-```
-Error: Code fix agent failed: ${error_message}
-```
-
-Remove the carried file and the spent lane evidence (#5019):
-```bash
-[ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-gsd_run lane-evidence-clear "$REVIEW_PATH"
-```
-
-Check if FIX_REPORT_PATH exists:
-- If yes: "Partial success — some fixes may have been committed."
-- If no: "No fixes applied."
-
-Either way:
-```
-Some fix commits may already exist in git history — check git log for fix(${PADDED_PHASE}) commits.
-You can retry with /gsd:code-review ${PHASE_ARG} --fix.
-```
-
-With no report, run the first `present_results` fence: it restores an earlier run's report.
-
-Exit workflow (skip auto loop).
-</step>
-
-<step name="auto_iteration_loop">
-Only runs if AUTO_MODE is true. If AUTO_MODE is false, skip this step entirely.
-
-First read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`: it sets
-`REVIEWER_CONTRIBUTIONS`, which every re-review prompt below ends with when it is not empty (#6915).
-
-The loop is not one shell command: it exits 70 at each `DISPATCH` line. Make that `Agent()` call
-(under the fence), then run the lines after it, keeping the `if`, `while` and `break` conditions.
-Each run is a new shell: set the current `ITERATION`, `MAX_ITERATIONS`, `NO_SCOPE_LEFT` and
-`REVIEW_FILES_ARRAY` first. The zero-scope check needs no shell function.
-
-ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task until the
-subagent returns its result: read no more files, edit no code, run no related tests.
-
-```bash
-: "${GSD_WS?}"
-if [ "$AUTO_MODE" = "true" ]; then
-  # The initial fix pass is iteration 1; MAX_ITERATIONS counts all passes (-lt).
-  ITERATION=1
-  MAX_ITERATIONS=3
-  # #3190: `cleanup_iteration_backups` owns backup removal (keep/remove from the final REVIEW.md status).
-
-  # #4100: out-of-scope-only findings never reach `clean`; only REVIEW-FIX.md `findings_in_scope` 0
-  # proves zero scope; an unusable value keeps looping, a missing report stops below.
-  # Written out at both places: no shell function survives Agent().
-  NO_SCOPE_LEFT=false
-  if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
-    NO_SCOPE_LEFT=true
-    echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."
-  fi
-  if [ ! -f "${FIX_REPORT_PATH}" ]; then
-    NO_SCOPE_LEFT=true # no report: nothing to loop on
-    echo "Warning: Iteration 1 fixer failed to produce fix report. Stopping auto-loop."
-  fi
-
-  # shellcheck disable=SC2317 # DISPATCH exits on purpose
-  while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do
-    ITERATION=$((ITERATION + 1))
-    
-    echo ""
-    echo "═══════════════════════════════════════════════════════"
-    echo "  --auto: Starting iteration ${ITERATION}/${MAX_ITERATIONS}"
-    echo "═══════════════════════════════════════════════════════"
-    echo ""
-    
-    echo "Re-reviewing phase ${PHASE_ARG} at ${REVIEW_DEPTH} depth..."
-    
-    if [ -f "${REVIEW_PATH}" ]; then
-      cp "${REVIEW_PATH}" "${REVIEW_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
-    fi
-    if [ -f "${FIX_REPORT_PATH}" ]; then
-      cp "${FIX_REPORT_PATH}" "${FIX_REPORT_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
-    fi
-    
-    FILES_CONFIG=""
-    if [ ${#REVIEW_FILES_ARRAY[@]} -gt 0 ]; then
-      FILES_CONFIG="files:"
-      for f in "${REVIEW_FILES_ARRAY[@]}"; do
-        FILES_CONFIG="${FILES_CONFIG}
-  - ${f}"
-      done
-    fi
-    
-    # #6699: the seed spans the `.iterN.md` copies just written
-    ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
-    echo "id_seed: ${ID_SEED}"
-    # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
-    # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
-    LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH") || { rc=$?; gsd_run lane-evidence-clear "$REVIEW_PATH"; exit "$rc"; }
-    # The prompt below starts with exactly what this prints (nothing: no evidence).
-    printf '%s' "$LANE_EVIDENCE"
-    EXTERNAL_EVIDENCE_BLOCK=""
-    [ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\n\n'
-    echo "DISPATCH gsd-code-reviewer" >&2; exit 70
-    
-    # Check new REVIEW.md status
-    NEW_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
-      const fs = require('fs');
-      const content = fs.readFileSync(process.env.REVIEW_PATH, 'utf-8');
-      const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-      if (match && /status:\s*(\S+)/.test(match[1])) {
-        console.log(match[1].match(/status:\s*(\S+)/)[1]);
-      } else {
-        console.log('unknown');
-      }
-    " 2>/dev/null)
-    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo "Warning: the finding ids were not checked (see the error above). The review goes on." >&2
-    
-    if [ "$NEW_STATUS" = "clean" ]; then
-      # Converged: REVIEW.md stays `status: clean`, which `cleanup_iteration_backups` reads.
-      echo ""
-      EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "review.open-findings failed — see the error above." >&2; EARLIER="the review history could not be read"; }
-      if [ -z "$EARLIER" ]; then echo "✓ All issues resolved after iteration ${ITERATION}."; else echo "⚠ ${EARLIER}. Re-run /gsd:code-review ${PHASE_ARG} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')."; fi
-      break
-    fi
-    
-    # Still has issues — spawn fixer again (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
-    echo "Issues remain. Applying fixes for iteration ${ITERATION}..."
-    CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md" ${GSD_WS:+--ws=${GSD_WS##* }}) || { gsd_run lane-evidence-clear "$REVIEW_PATH"; exit 1; }
-    echo "carried_findings_path: ${CARRIED_PATH:-none}"
-    # {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)
-    # #7304: move the report, so a missing one below means this pass wrote none.
-    ITER_COPY="${FIX_REPORT_PATH%.md}.iter${ITERATION}.md"
-    if [ -d "$ITER_COPY" ] || ! mv -f "${FIX_REPORT_PATH}" "$ITER_COPY"; then
-      echo "Error: cannot move REVIEW-FIX.md aside. Stopping."
-      [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-      gsd_run lane-evidence-clear "$REVIEW_PATH"
-      exit 1
-    fi
-    echo "DISPATCH gsd-code-fixer" >&2; exit 70
-    [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-    
-    # Check if fixer succeeded
-    if [ ! -f "${FIX_REPORT_PATH}" ]; then
-      echo "Warning: Iteration ${ITERATION} fixer failed to produce fix report. Stopping auto-loop."
-      break
-    fi
-    if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
-      NO_SCOPE_LEFT=true
-      echo ""
-      echo "✓ No in-scope findings remain after iteration ${ITERATION} (scope: ${FIX_SCOPE}). Out-of-scope findings remain in ${REVIEW_PATH}."
-      break
-    fi
-  done
-  
-  # After loop: ITERATION == MAX_ITERATIONS also holds on final-iteration convergence; re-derive it from the review left.
-  if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then
-    LOOP_END_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
-      const fs = require('fs');
-      try {
-        const content = fs.readFileSync(process.env.REVIEW_PATH, 'utf-8');
-        const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-        console.log(match && /status:\s*(\S+)/.test(match[1]) ? match[1].match(/status:\s*(\S+)/)[1] : 'unknown');
-      } catch (e) { console.log('unknown'); }
-    " 2>/dev/null)
-    if [ "$LOOP_END_STATUS" = "clean" ]; then
-      # SILENT: the break already printed; only the degradation warning is skipped.
-      :
-    else
-      echo ""
-      echo "⚠ Reached maximum iterations (${MAX_ITERATIONS}).$([ -f "${FIX_REPORT_PATH}" ] && echo ' Remaining issues documented in REVIEW-FIX.md.')"
-    fi
-  fi
-fi
-```
-
-**Re-review dispatch** (every iteration):
-
-```text
-Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
-${EXTERNAL_EVIDENCE_BLOCK}<config>
-depth: ${REVIEW_DEPTH}
-phase_dir: ${PHASE_DIR}
-review_path: ${REVIEW_PATH}
-id_seed: {the id_seed echoed above; omit this line when empty}
-${FILES_CONFIG}
-</config>
-<workstream>GSD_WS="{GSD_WS}"</workstream>
-
-Re-review the phase at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
-Do NOT commit the output — the orchestrator handles that.
-${AGENT_SKILLS_REVIEWER}${REVIEWER_CONTRIBUTIONS:+
-
-${REVIEWER_CONTRIBUTIONS}}")
-```
-
-**Re-fix dispatch** (`{CARRIED_PATH}` = the echoed path; `none`: drop its two lines):
-
-```text
-Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
+Agent(subagent_type="gsd-code-fixer", model="{fixer_model}", prompt="
 <required_reading>
 ${REVIEW_PATH}
 {CARRIED_PATH}
@@ -484,6 +134,120 @@ fix_scope: ${FIX_SCOPE}
 fix_report_path: ${FIX_REPORT_PATH}
 iteration: ${ITERATION}
 </config>
+{files_note}
+<workstream>GSD_WS="{GSD_WS}"</workstream>
+
+Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md (orchestrator handles that).
+${AGENT_SKILLS_FIXER}")
+```
+
+> **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
+
+**Agent failure handling:**
+
+If Agent() fails, show this error:
+
+```text
+Error: Code fix agent failed: {error_message}
+```
+
+When `iteration` is more than 1, do what step `auto_iteration_loop` says for a failed agent. Else do not start the loop and do not run step `record_disposition`. Run the finishing call with `--agent-failed`:
+
+```bash
+gsd_run query review.fix-finish --run {run} --agent-failed
+```
+
+It makes no commit and removes no `.iterN.md` backup. It removes the carried file and the lane evidence. With no report, it restores the report of an earlier run. Its messages say what may be committed and give the retry command. Then run step `present_results`.
+</step>
+
+<step name="auto_iteration_loop">
+This step runs only if `values.auto` is true.
+
+`workflow.code_review` passed. The verb keeps the count of the passes, so a new shell does not lose it (#7610). The limit is 3 passes, and the first fix pass is pass 1.
+
+After a fixer returns, ask with `--after fix`. After a reviewer returns, ask with `--after review`. The answer holds `action`, `message` and the same fields as `review.fix-start`. Show `message`. Then do what `action` says. A `review` answer of `review.fix-start` starts this table at once.
+
+| `action` | Do this | Then ask |
+|---|---|---|
+| `review` | Make the re-review call below. | `--after review` |
+| `fix` | Make the re-fix call below. | `--after fix` |
+| `done` | Leave this step. | nothing |
+
+After the reviewer returns:
+
+```bash
+gsd_run query review.fix-loop --run {run} --after review
+```
+
+After the fixer returns:
+
+```bash
+gsd_run query review.fix-loop --run {run} --after fix
+```
+
+Read each answer the same way, until `action` is `done`. The verb copies the review to an `.iterN.md` backup, moves the fix report to one, carries the earlier findings and checks the finding ids. Out-of-scope findings never reach `clean`, so only `findings_in_scope` 0 proves that no work is left (#4100).
+
+ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task. Wait for the result of the subagent. Read no more files, edit no code and run no related tests.
+
+Each agent runs about 1 to 5 minutes with no output. This is expected, not a freeze. If an agent fails, leave the loop and go to step `record_disposition`. The finishing call then has no `--agent-failed`, because the earlier passes made fixes.
+
+A re-review takes its values from the last answer of the loop:
+
+| Placeholder | Value |
+|---|---|
+| `{reviewer_model}` | `reviewer_model` of `init.code-review` |
+| `${EXTERNAL_EVIDENCE_BLOCK}` | `lane_evidence` and one empty line. Nothing when it is empty (#5019). |
+| `${REVIEW_DEPTH}` | `depth` |
+| `${PHASE_DIR}`, `${REVIEW_PATH}` | `phase_dir`, `review_path` |
+| `{id_seed}` | `id_seed`. Omit its line when it is empty. |
+| `{files_note}` | `files_note`. Omit its line when it is empty. |
+| `${FILES_CONFIG}` | the line `files:` and one line `  - <file>` for each entry of `files`. Nothing when `files` is empty. |
+| `{GSD_WS}` | `{workstream_args}` without its first space |
+| `${AGENT_SKILLS_REVIEWER}` | `agent_skills_reviewer` of `init.code-review` |
+| `${REVIEWER_CONTRIBUTIONS}` | `reviewer_contributions` of `init.code-review` |
+
+`files` is the list of the first review, so the scope does not change between passes. The verbs list the backups themselves, so no shell glob differs between bash and zsh (#2962). When `files` is empty, the reviewer reviews the whole phase. The rules of the last row are in `gsd-core/workflows/code-review/steps/reviewer-rules.md` (#6915).
+
+**Re-review dispatch** (every iteration):
+
+```text
+Agent(subagent_type="gsd-code-reviewer", model="{reviewer_model}", prompt="
+${EXTERNAL_EVIDENCE_BLOCK}<config>
+depth: ${REVIEW_DEPTH}
+phase_dir: ${PHASE_DIR}
+review_path: ${REVIEW_PATH}
+id_seed: {id_seed}
+${FILES_CONFIG}
+</config>
+{files_note}
+<workstream>GSD_WS="{GSD_WS}"</workstream>
+
+Re-review the phase at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
+Do NOT commit the output — the orchestrator handles that.
+${AGENT_SKILLS_REVIEWER}${REVIEWER_CONTRIBUTIONS:+
+
+${REVIEWER_CONTRIBUTIONS}}")
+```
+
+**Re-fix dispatch.** The placeholders are the ones of `spawn_fixer`, with the values of the last answer. With `none` as the carried path, drop its two lines.
+
+```text
+Agent(subagent_type="gsd-code-fixer", model="{fixer_model}", prompt="
+<required_reading>
+${REVIEW_PATH}
+{CARRIED_PATH}
+</required_reading>
+
+<config>
+phase_dir: ${PHASE_DIR}
+padded_phase: ${PADDED_PHASE}
+review_path: ${REVIEW_PATH}
+carried_findings_path: {CARRIED_PATH}
+fix_scope: ${FIX_SCOPE}
+fix_report_path: ${FIX_REPORT_PATH}
+iteration: ${ITERATION}
+</config>
+{files_note}
 <workstream>GSD_WS="{GSD_WS}"</workstream>
 
 Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md.
@@ -494,313 +258,57 @@ With --auto, read `gsd-core/workflows/code-review-fix/auto-loop-design.md` too.
 </step>
 
 <step name="commit_fix_report">
-After ALL iterations complete (or single pass in non-auto mode), validate and commit REVIEW-FIX.md:
+`REVIEW-FIX.md` is committed one time, after all the passes. The finishing call of step `cleanup_iteration_backups` commits it, so this step runs no command.
 
-```bash
-: "${GSD_WS?}"
-HAS_STATUS=invalid
-if [ -f "${FIX_REPORT_PATH}" ]; then
-  # Validate REVIEW-FIX.md has valid YAML frontmatter with status field
-  # #3190: export FIX_REPORT_PATH (the var the body reads), not REVIEW_PATH.
-  HAS_STATUS=$(FIX_REPORT_PATH="${FIX_REPORT_PATH}" node -e "
-    const fs = require('fs');
-    const content = fs.readFileSync(process.env.FIX_REPORT_PATH, 'utf-8');
-    const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-    if (match && /status:/.test(match[1])) { console.log('valid'); } else { console.log('invalid'); }
-  " 2>/dev/null)
-  
-  if [ "$HAS_STATUS" = "valid" ]; then
-    echo "REVIEW-FIX.md created at ${FIX_REPORT_PATH}"
-  else
-    echo "Warning: REVIEW-FIX.md has invalid frontmatter (no status field). Not committing REVIEW-FIX.md."
-    echo "Agent may have produced malformed output. Review manually: ${FIX_REPORT_PATH}"
-    # Only when git sees the report.
-    FIX_REPORT_DIRTY=$(git status --porcelain -- "${FIX_REPORT_PATH}" 2>/dev/null)
-    if [ -n "$FIX_REPORT_DIRTY" ]; then
-      echo "The working tree stays dirty: /gsd:ship will ask you to commit or stash until ${FIX_REPORT_PATH} is fixed and committed, or deleted."
-    fi
-  fi
-else
-  echo "Warning: REVIEW-FIX.md not found at ${FIX_REPORT_PATH}."
-  echo "Agent may have failed before writing report."
-  echo "Check git log for any fix(${PADDED_PHASE}) commits that were applied."
-fi
-
-if [ "$COMMIT_DOCS" = "true" ]; then
-  # #3190: --auto's re-review loop overwrote REVIEW.md each iteration
-  # (auto_iteration_loop), but the only prior REVIEW.md commit is the
-  # initial code-review pass (iteration-1 content). Stage the converged
-  # REVIEW.md alongside REVIEW-FIX.md in this single docs commit so the two
-  # committed artifacts agree. Non-auto single-pass runs never rewrite
-  # REVIEW.md, so it is left untouched (guarded on AUTO_MODE).
-  # #5527: stage REVIEW.md even when the fix report is invalid/missing, else the
-  # rewritten tracked REVIEW.md stays dirty. A malformed report is never staged.
-  COMMIT_FILES=()
-  COMMIT_MSG="docs(${PADDED_PHASE}): update code review report"
-  if [ "$HAS_STATUS" = "valid" ]; then
-    COMMIT_FILES+=("${FIX_REPORT_PATH}")
-    COMMIT_MSG="docs(${PADDED_PHASE}): add code review fix report"
-  fi
-  if [ "$AUTO_MODE" = "true" ] && [ -f "${REVIEW_PATH}" ]; then
-    COMMIT_FILES+=("${REVIEW_PATH}")
-  fi
-  # #7304: commit a tracked report's removal by the loop, unless present_results restores it.
-  REMOVED=()
-  if [ "$AUTO_MODE" = "true" ] && [ ! -f "${FIX_REPORT_PATH}" ] && [ ! -f "${FIX_REPORT_PATH%.md}.previous.md" ] &&
-    git ls-files --error-unmatch -- "${FIX_REPORT_PATH}" >/dev/null 2>&1; then
-    REMOVED=(--files-removed "${FIX_REPORT_PATH}")
-  fi
-  if [ "${#COMMIT_FILES[@]}" -gt 0 ]; then
-    gsd_run query commit "$COMMIT_MSG" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${COMMIT_FILES[@]}" ${REMOVED[@]+"${REMOVED[@]}"}
-  elif [ "${#REMOVED[@]}" -gt 0 ]; then
-    gsd_run query commit "$COMMIT_MSG" ${GSD_WS:+--ws=${GSD_WS##* }} --files-removed "${FIX_REPORT_PATH}"
-  fi
-fi
-```
-
+A report without a `status` field is not committed. In `--auto`, the commit also holds `REVIEW.md` (#3190, #5527). With `commit_docs` off, nothing is committed.
 </step>
 
 <step name="record_disposition">
 **Reconcile the per-finding disposition ledger, now that REVIEW-FIX.md exists.** Read and execute
-`gsd-core/workflows/execute-phase/steps/code-review-disposition.md`. It consumes `PHASE_DIR` and
-`PHASE_NUMBER` and derives everything else, and it is advisory throughout: it never blocks.
+`gsd-core/workflows/execute-phase/steps/code-review-disposition.md`. It consumes `PHASE_DIR` and `PHASE_NUMBER`. They are `phase_dir` and `phase_number` of the `init.code-review` answer. Its `GSD_WS` is `{workstream_args}` without its first space.
 
-It runs AFTER `commit_fix_report`, so the report is on disk before the ledger claims anything about
-it. It is idempotent: a re-render that changes nothing reports `unchanged` and writes no file.
+The step is advisory and never blocks. It runs before the backups go, because it reads them. A second render that changes nothing writes no file.
 </step>
 
 <step name="cleanup_iteration_backups">
-The `.iterN.md` backup removal below runs only if AUTO_MODE is true. The #5019 lane-evidence removal fence at the end of this step runs whatever AUTO_MODE is.
-
-**Removes the `.iterN.md` scratch — run after `record_disposition`, not at the end of the loop.**
+One verb finishes the run. Run it after `record_disposition`, because it removes files that the ledger reads.
 
 ```bash
-: "${GSD_WS?}"
-if [ "$AUTO_MODE" = "true" ]; then
-  FINAL_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
-    const fs = require('fs');
-    try {
-      const content = fs.readFileSync(process.env.REVIEW_PATH, 'utf-8');
-      const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-      console.log(match && /status:\s*(\S+)/.test(match[1]) ? match[1].match(/status:\s*(\S+)/)[1] : 'unknown');
-    } catch (e) { console.log('unknown'); }
-  " 2>/dev/null)
-  # zsh-safe nullglob: the #2962 idiom (complete-milestone.md), each half behind `|| true` so the
-  # other shell's missing builtin cannot abort a `set -e` caller; the caller's setting is restored.
-  NG_WAS_SET=false; { shopt -q nullglob || [[ -o NULL_GLOB ]]; } 2>/dev/null && NG_WAS_SET=true
-  shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
-  # A backup is exactly <stem>.iter<digits>.md, the name auto_iteration_loop writes; the glob also
-  # takes .iter2-notes.md. Same rule in execute-phase/steps/code-review-disposition.md.
-  BACKUP_FILES=()
-  for _f in "${REVIEW_PATH%.md}".iter[0-9]*.md "${FIX_REPORT_PATH%.md}".iter[0-9]*.md; do
-    _n=${_f##*/}; _n=${_n#*.iter}; _n=${_n%.md}
-    case "$_n" in ''|*[!0-9]*) ;; *) BACKUP_FILES+=("$_f") ;; esac
-  done
-  [ "$NG_WAS_SET" = true ] || shopt -u nullglob 2>/dev/null || unsetopt NULL_GLOB 2>/dev/null || :
-  # #5506: with COMMIT_DOCS=true the retained backups, and the removal of committed ones, are
-  # committed so the tree stays clean. Untracked backups are only deleted.
-  COMMIT_BACKUPS=()
-  # Anything but a proven-clean final review RETAINS the backups. An unreadable or unparseable
-  # review is not evidence of convergence, and retaining costs a few scratch files where deleting
-  # costs the post-mortem trail the retention rule exists for.
-  if [ "$FINAL_STATUS" = "clean" ]; then
-    # Converged: the backups are spent scratch and go.
-    if [ "${#BACKUP_FILES[@]}" -gt 0 ]; then
-      if [ "$COMMIT_DOCS" = "true" ]; then
-        for _f in "${BACKUP_FILES[@]}"; do
-          if git ls-files --error-unmatch -- "$_f" >/dev/null 2>&1; then COMMIT_BACKUPS+=("$_f"); fi
-        done
-      fi
-      rm -f "${BACKUP_FILES[@]}" 2>/dev/null || true
-    fi
-    BACKUP_ACTION="remove spent"
-    BACKUP_HINT="the files are already deleted, so commit the removal yourself"
-    BACKUP_HINT="$BACKUP_HINT (git add -u -- <the listed files>)"
-    BACKUP_SKIP_HINT=" — $BACKUP_HINT"
-  else
-    echo "Iteration backups retained (final review status: ${FINAL_STATUS}) — post-mortem trail."
-    if [ "$COMMIT_DOCS" = "true" ] && [ "${#BACKUP_FILES[@]}" -gt 0 ]; then
-      COMMIT_BACKUPS=("${BACKUP_FILES[@]}")
-    fi
-    BACKUP_ACTION="retain"
-    BACKUP_HINT="a rejected commit can leave them staged (git restore --staged)"
-    BACKUP_SKIP_HINT=""
-  fi
-  # The guard is load-bearing: `query commit` given no path commits all of .planning/.
-  if [ "${#COMMIT_BACKUPS[@]}" -gt 0 ]; then
-    # --raw prints the hash, "committed", "nothing", "skipped" or "failed"; a policy skip exits 0,
-    # so judge by output. A removal uses --files-removed, a retain --files.
-    if [ "$FINAL_STATUS" = "clean" ]; then
-      BACKUP_COMMIT=$(gsd_run query commit \
-        "docs(${PADDED_PHASE}): ${BACKUP_ACTION} code review iteration backups" \
-        ${GSD_WS:+--ws=${GSD_WS##* }} --files-removed "${COMMIT_BACKUPS[@]}" --raw) || { echo "query commit failed — see the error above." >&2; BACKUP_COMMIT=failed; }
-    else
-      BACKUP_COMMIT=$(gsd_run query commit \
-        "docs(${PADDED_PHASE}): ${BACKUP_ACTION} code review iteration backups" \
-        ${GSD_WS:+--ws=${GSD_WS##* }} --files "${COMMIT_BACKUPS[@]}" --raw) || { echo "query commit failed — see the error above." >&2; BACKUP_COMMIT=failed; }
-    fi
-    case "$BACKUP_COMMIT" in
-      nothing|committed) ;; # unchanged, or committed without a hash
-      skipped)
-        echo "Note: commit skipped by the commit_docs policy (per-phase override or" \
-          "gitignored .planning); iteration backups not committed:" \
-          "$(printf '%q ' "${COMMIT_BACKUPS[@]}")${BACKUP_SKIP_HINT}" ;;
-      ''|*[!0-9a-f]*)
-        echo "Warning: iteration backup commit failed (${BACKUP_COMMIT:-no output});" \
-          "${BACKUP_HINT}: $(printf '%q ' "${COMMIT_BACKUPS[@]}")" ;;
-    esac
-  fi
-fi
+gsd_run query review.fix-finish --run {run}
 ```
 
-**#5019 lane-evidence removal:** the evidence is spent once the loop ends, converged or not. The
-early exits above remove it where they exit; this fence covers the end of the run (no state: a no-op).
-
-```bash
-gsd_run lane-evidence-clear "$REVIEW_PATH"
-```
+It removes the carried file, commits the report and removes the lane evidence (#5019). In `--auto`, it removes the `.iterN.md` backups when the last review is `clean`. Else it keeps them and commits them (#3190, #5506).
 </step>
 
 <step name="present_results">
-Parse REVIEW-FIX.md frontmatter and present formatted summary to user.
+Show each line of `messages` from that answer, without changes. The summary holds the fix scope, the counts, the status and the next step. A missing fix report gives a warning and the retry command.
 
-First check if fix report exists:
+Then run step `end_run`.
+</step>
 
-```bash
-if [ ! -f "${FIX_REPORT_PATH}" ]; then
-  echo ""
-  echo "═══════════════════════════════════════════════════════════════"
-  echo ""
-  echo "  ⚠ No fix report generated"
-  echo ""
-  echo "───────────────────────────────────────────────────────────────"
-  echo ""
-  echo "The fixer agent may have failed before completing."
-  echo "Check git log for any fix(${PADDED_PHASE}) commits."
-  echo ""
-  PREV="${FIX_REPORT_PATH%.md}.previous.md"
-  if [ -f "$PREV" ] && mv -f "$PREV" "$FIX_REPORT_PATH"; then
-    echo "${FIX_REPORT_PATH} is from an earlier run."
-    echo ""
-  else
-    LAST=""
-    for _n in 3 2; do
-      _f="${FIX_REPORT_PATH%.md}.iter${_n}.md"
-      if [ -f "$_f" ] && { [ -z "$LAST" ] || [ "$_f" -nt "$LAST" ]; }; then LAST=$_f; fi
-    done
-    [ -z "$LAST" ] || printf 'Latest saved report (may be from an earlier run): %s\n\n' "$LAST"
-  fi
-  echo "Retry: /gsd:code-review ${PHASE_ARG} --fix"
-  echo ""
-  echo "═══════════════════════════════════════════════════════════════"
-  exit 1
-fi
-```
-
-Extract frontmatter fields:
+<step name="end_run">
+Run this step last, also when the workflow itself stops. Do not run it after a failed call.
 
 ```bash
-# Extract only the YAML frontmatter block (between first two --- lines)
-# #3190: export FIX_REPORT_PATH (the var the body reads), not REVIEW_PATH.
-FIX_FRONTMATTER=$(FIX_REPORT_PATH="${FIX_REPORT_PATH}" node -e "
-  const fs = require('fs');
-  const content = fs.readFileSync(process.env.FIX_REPORT_PATH, 'utf-8');
-  const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-  if (match) process.stdout.write(match[1]);
-" 2>/dev/null)
-
-# Parse fields from frontmatter only (not full file)
-FIX_STATUS=$(echo "$FIX_FRONTMATTER" | grep "^status:" | cut -d: -f2 | xargs)
-FINDINGS_IN_SCOPE=$(echo "$FIX_FRONTMATTER" | grep "^findings_in_scope:" | cut -d: -f2 | xargs)
-FIXED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^fixed:" | cut -d: -f2 | xargs)
-SKIPPED_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^skipped:" | cut -d: -f2 | xargs)
-ITERATION_COUNT=$(echo "$FIX_FRONTMATTER" | grep "^iteration:" | cut -d: -f2 | xargs)
-```
-
-Display formatted inline summary:
-
-```bash
-echo ""
-echo "═══════════════════════════════════════════════════════════════"
-echo ""
-PHASE_NAME=$(cat -- "${PHASE_NAME_FILE}") && rm -f -- "${PHASE_NAME_FILE}"
-echo "  Code Review Fix Complete: Phase ${PHASE_NUMBER} (${PHASE_NAME})"
-echo ""
-echo "───────────────────────────────────────────────────────────────"
-echo ""
-echo "  Fix Scope:       ${FIX_SCOPE}"
-echo "  Findings:        ${FINDINGS_IN_SCOPE}"
-echo "  Fixed:           ${FIXED_COUNT}"
-echo "  Skipped:         ${SKIPPED_COUNT}"
-if [ "$AUTO_MODE" = "true" ]; then
-  echo "  Iterations:      ${ITERATION_COUNT}"
-fi
-echo "  Status:          ${FIX_STATUS}"
-echo ""
-echo "───────────────────────────────────────────────────────────────"
-echo ""
-```
-
-If status is "all_fixed":
-```bash
-: "${GSD_WS?}"
-if [ "${FINDINGS_IN_SCOPE:-}" = "0" ]; then
-  # #4100: a vacuous all_fixed (nothing was in scope) must not claim the review is resolved.
-  echo "○ No findings were in fix scope (${FIX_SCOPE}). Out-of-scope findings (Info, and necessity unless --all) remain in ${REVIEW_PATH}."
-  echo ""
-  if [ "${FIX_SCOPE}" != "all" ]; then
-    echo "Next step:"
-    echo "  /gsd:code-review ${PHASE_NUMBER} --fix --all  — Include them in the fix scope"
-    echo ""
-  fi
-elif [ "$FIX_STATUS" = "all_fixed" ]; then
-  EARLIER=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format summary ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "review.open-findings failed — see the error above." >&2; EARLIER="the review history could not be read"; }
-  if [ -z "$EARLIER" ]; then echo "✓ All issues resolved."; else echo "⚠ ${EARLIER}."; fi
-  echo ""
-  echo "Full report: ${FIX_REPORT_PATH}"
-  echo ""
-  echo "Next step:"
-  if [ -z "$EARLIER" ]; then echo "  /gsd:verify-work  — Verify phase completion"; else echo "  /gsd:code-review ${PHASE_NUMBER} --fix$([ "$FIX_SCOPE" = all ] && echo ' --all')  — Fix them (see ${PADDED_PHASE}-REVIEW-DISPOSITION.md)"; fi
-  echo ""
-fi
-```
-
-If status is "partial" or "none_fixed":
-```bash
-if [ "$FIX_STATUS" = "partial" ] || [ "$FIX_STATUS" = "none_fixed" ]; then
-  echo "⚠ Some issues could not be fixed automatically."
-  echo ""
-  echo "Full report: ${FIX_REPORT_PATH}"
-  echo ""
-  echo "Next steps:"
-  echo "  cat ${FIX_REPORT_PATH}                     — View fix report"
-  echo "  /gsd:code-review ${PHASE_NUMBER}           — Re-review code"
-  echo "  /gsd:verify-work                           — Verify phase completion"
-  echo ""
-fi
-```
-
-```bash
-echo "═══════════════════════════════════════════════════════════════"
+gsd_run run end --run {run}
 ```
 </step>
 
 </process>
 
 <platform_notes>
-**Windows:** needs Git Bash or WSL (bash arrays and loops); native PowerShell is not supported.
+**Windows:** use Git Bash or WSL. Native PowerShell is not supported.
 </platform_notes>
 
 <success_criteria>
 - [ ] Phase validated before config gate check
 - [ ] Capability gate checked (`workflow.code_review` config key)
-- [ ] REVIEW.md existence verified (error if missing)
-- [ ] REVIEW.md status checked (skip if clean/skipped)
+- [ ] REVIEW.md existence checked by `review.fix-start`
 - [ ] Agent spawned with correct config (review_path, fix_scope, fix_report_path)
 - [ ] Agent failure handled with partial-success awareness (some fix commits may exist)
 - [ ] --auto iteration loop respects 3-iteration cap
 - [ ] --auto re-review uses persisted file scope (not lost between iterations)
 - [ ] REVIEW-FIX.md committed ONCE after all iterations (not per-iteration)
-- [ ] Missing fix report handled with explicit error message in present_results
+- [ ] Missing fix report handled with explicit message in present_results
 - [ ] Results presented inline with next step suggestion
 </success_criteria>
