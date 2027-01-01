@@ -1193,7 +1193,8 @@ describe('#7888: a line break in the path of the project cuts the top level that
   /** A folder with a `git` that has no `-z` for `worktree list`, as before git 2.36, for the front of `PATH`. */
   const oldGit = (holder) => {
     const dir = path.join(holder, 'old-git');
-    fs.mkdirSync(dir);
+    // One row can ask for it more than once.
+    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n'
       + 'if [ "$1 $2" = "worktree list" ]; then for a in "$@"; do [ "$a" = -z ] && exit 129; done; fi\n'
       + `PATH='${process.env.PATH}'\nexport PATH\nexec git "$@"\n`, { mode: 0o755 });
