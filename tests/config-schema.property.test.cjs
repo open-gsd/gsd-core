@@ -1037,17 +1037,7 @@ describe('feat-3210 / #1012: code-review workflow invokes fallow with the real C
   );
   const combinedSrc = workflowSrc + '\n' + fallowStepSrc;
 
-  test('uses audit --format json and --quiet (real fallow 2.x flags)', () => {
-    assert.ok(
-      fallowStepSrc.includes('audit --format json'),
-      'workflow must invoke: audit --format json',
-    );
-    assert.ok(
-      fallowStepSrc.includes('--quiet'),
-      'workflow must pass --quiet to suppress progress output',
-    );
-  });
-
+  // The flags that the call does pass are a case of review.structural-findings (#7878).
   test('does NOT use removed flags: --json , --profile, --stdin-files', () => {
     assert.ok(
       !combinedSrc.includes('--json '),
@@ -1060,36 +1050,6 @@ describe('feat-3210 / #1012: code-review workflow invokes fallow with the real C
     assert.ok(
       !combinedSrc.includes('--stdin-files'),
       'workflow must not use --stdin-files (removed in fallow 2.x)',
-    );
-  });
-
-  test('uses --max-crap for threshold control (profile maps to max-crap)', () => {
-    assert.ok(
-      fallowStepSrc.includes('--max-crap'),
-      'workflow must use --max-crap to control threshold (profile mapped to this flag)',
-    );
-  });
-
-  test('scopes phase via --changed-since (native fallow git-ref scoping)', () => {
-    assert.ok(
-      fallowStepSrc.includes('--changed-since'),
-      'workflow must use --changed-since for phase scoping',
-    );
-  });
-
-  test('normalizes fallow output via normalizeFallowReportFile before embedding', () => {
-    // Still in the host (spawn_reviewer step, unconditional) — not gated by
-    // state:fallow-enabled, since the reviewer prompt assembly always runs.
-    assert.ok(
-      workflowSrc.includes('normalizeFallowReportFile'),
-      'workflow must call normalizeFallowReportFile to normalize before embedding into reviewer prompt',
-    );
-  });
-
-  test('exit-handling gates on valid JSON (verdict in o), not on exit code', () => {
-    assert.ok(
-      fallowStepSrc.includes("'verdict' in o"),
-      "workflow exit-handling must use 'verdict' in o to decide success (not exit code)",
     );
   });
 });
@@ -1186,9 +1146,11 @@ describe('feat-3210: workflow and config contracts', () => {
       path.join(ROOT, 'gsd-core', 'workflows', 'code-review', 'steps', 'structural-pre-pass.md'),
       'utf8',
     );
+    // #7878: the verb of this call writes FALLOW.json. That the shipped block leaves the file is asked by running
+    // it: code-review-structural-findings.process.test.cjs (row 2) and structural-pre-pass-fence.process.test.cjs.
     assert.ok(
-      stepFile.includes('FALLOW.json'),
-      'structural-pre-pass.md step file must reference the FALLOW.json output artifact',
+      stepFile.includes('gsd_exec query review.structural-findings --run {run}'),
+      'structural-pre-pass.md step file must call the verb that writes FALLOW.json',
     );
   });
 

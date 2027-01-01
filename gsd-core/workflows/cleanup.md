@@ -98,10 +98,19 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 [ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
-ls -d "${PLANNING_ROOT}"/phases/*/ 2>/dev/null || true
+setopt +o nomatch 2>/dev/null || true
+for d in "${PLANNING_ROOT}"/phases/*/; do
+  [ -d "$d" ] || continue
+  n=${d%/}; n=${n##*/}
+  case $n in *[\`\'\"\\\$]*|*$'\n'*|*$'\r'*)
+    printf 'ERROR: the phase folder %q has a character that is not permitted. Rename the folder.\n' "$n" >&2; exit 1;; esac
+done
+for d in "${PLANNING_ROOT}"/phases/*/; do
+  [ ! -d "$d" ] || printf '%s\n' "$d"
+done
 ```
 
-Match phase directories to milestone membership. Only include directories that still exist in `{planning_root}/phases/`.
+Stop if the block gives an error. Match phase directories to milestone membership. Only include directories that still exist in `{planning_root}/phases/`.
 
 </step>
 

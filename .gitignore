@@ -97,6 +97,7 @@ build/
 /gsd-core/bin/lib/state-io.cjs
 /gsd-core/bin/lib/mcp-server.cjs
 /gsd-core/bin/lib/mcp-catalog.cjs
+/gsd-core/bin/lib/mcp-command-policy.cjs
 /gsd-core/bin/lib/external-descriptor-trust.cjs
 /gsd-core/bin/lib/cli-skew-check.cjs
 /gsd-core/bin/lib/context-composer.cjs
@@ -154,7 +155,6 @@ build/
 /gsd-core/bin/lib/cli-exit.cjs
 # #4145: emitted artifact of src/pristine-baseline.cts — never edited.
 /gsd-core/bin/lib/pristine-baseline.cjs
-/gsd-core/bin/lib/code-review-flags.cjs
 /gsd-core/bin/lib/code-review-depth.cjs
 /gsd-core/bin/lib/code-unit-cap.cjs
 /gsd-core/bin/lib/context-utilization.cjs
@@ -317,6 +317,10 @@ build/
 /gsd-core/bin/lib/review-scope.cjs
 # #6699: compiled from src/review-history.cts (ADR-457 build-at-publish).
 /gsd-core/bin/lib/review-history.cjs
+# #7878: compiled from src/review-run.cts (ADR-457 build-at-publish).
+/gsd-core/bin/lib/review-run.cjs
+# #7878: compiled from src/skills-sync.cts (ADR-457 build-at-publish).
+/gsd-core/bin/lib/skills-sync.cjs
 /gsd-core/bin/lib/phase-estimation.cjs
 /gsd-core/bin/lib/estimate-cli.cjs
 /gsd-core/bin/lib/roadmap-parser.cjs

@@ -6999,3 +6999,120 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
     }
   });
 }
+
+// ─── A new config of a workstream (#7948) ────────────────────────────────────
+//
+// A null in the file of a workstream hides the value of the root file. So the file that GSD writes from its template
+// leaves out each command setting that is null there.
+
+describe('#7948: a new workstream config keeps the root command settings in effect', () => {
+  const { COMMAND_CONFIG_KEYS } = require('../gsd-core/bin/lib/configuration.cjs');
+  const ROOT = { workflow: { code_review_command: './review.sh', plan_bounce_script: './bounce.sh', test_command: 'npm test' } };
+  const CREATORS = [['config-new-project'], ['config-ensure-section'], ['config-set-model-profile', 'quality']];
+  const NULL_KEYS = ['code_review_command', 'plan_bounce_script'];
+
+  function makeProject(t, { root, defaults } = {}) {
+    const project = createTempProject('gsd-ws-template-');
+    const home = createTempDir('gsd-ws-template-home-');
+    t.after(() => { cleanup(project); cleanup(home); });
+    const planning = path.join(project, '.planning');
+    fs.mkdirSync(path.join(planning, 'workstreams', 'alpha'), { recursive: true });
+    if (root !== undefined) fs.writeFileSync(path.join(planning, 'config.json'), root);
+    if (defaults !== undefined) {
+      fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.gsd', 'defaults.json'), JSON.stringify(defaults));
+    }
+    const env = { ...homeSandboxEnv(home), GSD_HOME: home, GSD_WORKSTREAM: '', GSD_PROJECT: '' };
+    const run = (argv) => {
+      const result = runGsdTools(argv, project, env);
+      assert.ok(result.success, `${argv.join(' ')}: ${result.error}`);
+      return result.output;
+    };
+    const read = (...parts) => fs.readFileSync(path.join(planning, ...parts, 'config.json'), 'utf-8');
+    return { run, read, readWorkstream: () => read('workstreams', 'alpha') };
+  }
+
+  for (const creator of CREATORS) {
+    test(`${creator[0]} leaves out each command setting that the root file sets`, (t) => {
+      const { run, readWorkstream } = makeProject(t, { root: JSON.stringify(ROOT), defaults: { workflow: { test_command: null } } });
+      run([...creator, '--ws', 'alpha']);
+      const { workflow } = JSON.parse(readWorkstream());
+      for (const key of [...NULL_KEYS, 'test_command']) assert.equal(Object.hasOwn(workflow, key), false, key);
+      for (const [key, value] of Object.entries(ROOT.workflow)) {
+        assert.equal(run(['config-get', `workflow.${key}`, '--raw', '--ws', 'alpha']).trim(), value, key);
+      }
+    });
+
+    test(`${creator[0]} writes no null command setting for a workstream, and the root file as before`, (t) => {
+      const atRoot = makeProject(t);
+      atRoot.run(creator);
+      const template = JSON.parse(atRoot.read());
+      for (const key of NULL_KEYS) assert.equal(template.workflow[key], null, key);
+      // The write ends the file with one line break.
+      assert.equal(atRoot.read(), `${JSON.stringify(template, null, 2)}\n`);
+      for (const key of NULL_KEYS) delete template.workflow[key];
+      const expected = `${JSON.stringify(template, null, 2)}\n`;
+      for (const root of [
+        undefined,
+        '{}',
+        '{"workflow":{"code_review_command":null,"plan_bounce_script":null}}',
+        '{not json',
+      ]) {
+        const project = makeProject(t, { root });
+        project.run([...creator, '--ws', 'alpha']);
+        assert.equal(project.readWorkstream(), expected, String(root));
+      }
+    });
+
+    test(`${creator[0]} copies a command of the user defaults only when the root file does not set it`, (t) => {
+      const defaults = { workflow: { test_command: 'make check' } };
+      const without = makeProject(t, { defaults });
+      without.run([...creator, '--ws', 'alpha']);
+      assert.equal(JSON.parse(without.readWorkstream()).workflow.test_command, 'make check');
+      const held = makeProject(t, { root: JSON.stringify(ROOT), defaults });
+      held.run([...creator, '--ws', 'alpha']);
+      assert.equal(Object.hasOwn(JSON.parse(held.readWorkstream()).workflow, 'test_command'), false);
+      assert.equal(held.run(['config-get', 'workflow.test_command', '--raw', '--ws', 'alpha']).trim(), 'npm test');
+    });
+
+    test(`${creator[0]} copies no command of the user defaults that is null in the root file`, (t) => {
+      const root = '{"workflow":{"test_command":null}}';
+      const project = makeProject(t, { root, defaults: { workflow: { test_command: 'make check' } } });
+      project.run([...creator, '--ws', 'alpha']);
+      assert.equal(Object.hasOwn(JSON.parse(project.readWorkstream()).workflow, 'test_command'), false);
+      assert.equal(JSON.parse(project.read()).workflow.test_command, null);
+    });
+  }
+
+  test('a value that the user sets later in the root file is visible in the workstream', (t) => {
+    const { run } = makeProject(t);
+    run(['config-ensure-section', '--ws', 'alpha']);
+    run(['config-set', 'workflow.code_review_command', './later.sh']);
+    assert.equal(run(['config-get', 'workflow.code_review_command', '--raw', '--ws', 'alpha']).trim(), './later.sh');
+  });
+
+  test('a null that the user chooses is written', (t) => {
+    const { run, readWorkstream } = makeProject(t, { root: JSON.stringify(ROOT) });
+    run(['config-new-project', '{"workflow":{"code_review_command":null}}', '--ws', 'alpha']);
+    const { workflow } = JSON.parse(readWorkstream());
+    assert.equal(workflow.code_review_command, null);
+    assert.equal(Object.hasOwn(workflow, 'plan_bounce_script'), false);
+  });
+
+  // The template holds no key for most command settings, and a user default would fill the key.
+  for (const key of COMMAND_CONFIG_KEYS) {
+    const [section, field] = key.split('.');
+    const choices = JSON.stringify({ [section]: { [field]: null } });
+    for (const [state, defaults] of [['with', { [section]: { [field]: 'make check' } }], ['with no', undefined]]) {
+      test(`a chosen null of ${key} is written ${state} user default, for a workstream and for the root`, (t) => {
+        const root = JSON.stringify({ [section]: { [field]: 'npm test' } });
+        const inWorkstream = makeProject(t, { root, defaults });
+        inWorkstream.run(['config-new-project', choices, '--ws', 'alpha']);
+        assert.equal(JSON.parse(inWorkstream.readWorkstream())[section][field], null);
+        const atRoot = makeProject(t, { defaults });
+        atRoot.run(['config-new-project', choices]);
+        assert.equal(JSON.parse(atRoot.read())[section][field], null);
+      });
+    }
+  }
+});

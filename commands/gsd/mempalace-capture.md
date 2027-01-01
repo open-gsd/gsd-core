@@ -58,7 +58,7 @@ This step uses `onError: skip` at `discuss:post`, `plan:post`, and `verify:post`
    - `PLAN.md` maps to `planning`
    - `SUMMARY.md` maps to `milestones`
    (Confirmed problem-to-fix pairs go to `problems`. See the `capture-problems` fragment used at `execute:post`.)
-3. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise use `config.project_code`. Otherwise fall back to the repository directory name.
+3. **Wing.** Use `config.mempalace.wing` if non-empty. Otherwise use `config.project_code`. Otherwise use the name of the project folder. In a linked worktree, this is the folder in the main checkout.
 4. **Mode and transport.** Read `config.mempalace.memory_mode`. Prefer MCP (`mempalace_*`) when your MemPalace MCP server is registered and your runtime permits those tools. Otherwise use the `mempalace` CLI (covered by this skill's `Bash` allow-tool), as in `mempalace-recall`.
 
 ## Step 3 -- File verbatim (idempotent)
@@ -70,58 +70,67 @@ On any error or timeout, stop and let the phase continue. Capture is best-effort
 
    **`mempalace mine` has no `--room` flag**. Only `search` accepts `--room` ([CLI reference](https://mempalaceofficial.com/reference/cli.html)). Room assignment is driven by `detect_room()` matching folder-path segments against the `rooms:` list in `mempalace.yaml` ([mining guide](https://mempalaceofficial.com/guide/mining.html), [config reference](https://mempalaceofficial.com/guide/configuration.html)). Stage the artifact under a room-named folder so `detect_room()` assigns it correctly:
 
-   ```bash
-   STAGE=".planning/.mempalace-stage"
-   # One-time: declare the GSD room taxonomy so detect_room() recognizes these folders
-   mkdir -p "$STAGE"
-   [ -f "$STAGE/mempalace.yaml" ] || cat > "$STAGE/mempalace.yaml" <<'YAML'
-   # Each entry MUST be a dict with a `name` key (the miner's detect_room()
-   # indexes room["name"] — a bare-string list crashes _mine_impl with
-   # TypeError: string indices must be integers, not 'str'). Optional fields:
-   # `description`, `keywords` (matched against folder-path segments).
-   rooms:
-     - name: decisions
-     - name: planning
-     - name: milestones
-     - name: problems
-     - name: general
-   YAML
-   # Suppress MemPalace cache artifacts written into the scanned tree
-   [ -f "$STAGE/.gitignore" ] || echo "mempalace_embedder.json" > "$STAGE/.gitignore"
-   # Stage under <room>/<phase-id>/<basename> — stable path so mine's content-hash
-   # idempotency (file_already_mined keys on absolute source_file + mtime) deduplicates
-   # instead of creating duplicate drawers on re-runs.
-   ROOM_DIR="$STAGE/<room>/<phase-id>"
-   mkdir -p "$ROOM_DIR"
-   cp "<artifact-path>" "$ROOM_DIR/<basename>"
-   # Mine with --wing only — no --room flag; detect_room() assigns from the folder path.
-   # #6266: use the daemon route only when a daemon is ALREADY running. --daemon
-   # auto-starts one that holds the palace writer lock for its whole life, and
-   # every MCP write tool is then refused until `mempalace daemon stop`. Never
-   # start the daemon from a capture.
-   # #4700: MemPalace wraps every mine in a per-palace lock, and a locked palace
-   # must never drop the capture silently: a running daemon queues the job
-   # (--daemon --background); otherwise a --direct mine (a plain mine follows a
-   # configured prefer/require policy, which would start the daemon) is retried
-   # with bounded backoff while it exits 1 (a held lock), and a failure is
-   # reported. Exit 2 from the probe is a CLI without the daemon subcommand
-   # (and without --direct): a plain mine. The probe-to-mine window is small
-   # and accepted: a daemon that stops in it is restarted by --daemon.
-   mempalace daemon status >/dev/null 2>&1; PROBE=$?
-   if [ "$PROBE" = 0 ]; then
-     mempalace mine "$STAGE" --wing <wing> --daemon --background
-   else
-     DIRECT=1; [ "$PROBE" = 2 ] && DIRECT=
-     MINED=0
-     for DELAY in 1 2 4; do
-       mempalace mine "$STAGE" --wing <wing> ${DIRECT:+--direct} && { MINED=1; break; }
-       MRC=$?
-       [ "$MRC" = 1 ] || break
-       [ "$DELAY" = 4 ] || sleep "$DELAY"
-     done
-     [ "$MINED" = 1 ] || { [ "$MRC" = 1 ] && echo "MemPalace capture skipped — palace locked" || echo "MemPalace capture skipped — mine failed (exit $MRC)"; }
-   fi
-   ```
+```bash
+STAGE=".planning/.mempalace-stage"
+# One-time: declare the GSD room taxonomy so detect_room() recognizes these folders
+mkdir -p "$STAGE"
+[ -f "$STAGE/mempalace.yaml" ] || cat > "$STAGE/mempalace.yaml" <<'YAML'
+# Each entry MUST be a dict with a `name` key (the miner's detect_room()
+# indexes room["name"] — a bare-string list crashes _mine_impl with
+# TypeError: string indices must be integers, not 'str'). Optional fields:
+# `description`, `keywords` (matched against folder-path segments).
+rooms:
+  - name: decisions
+  - name: planning
+  - name: milestones
+  - name: problems
+  - name: general
+YAML
+# Suppress MemPalace cache artifacts written into the scanned tree
+[ -f "$STAGE/.gitignore" ] || echo "mempalace_embedder.json" > "$STAGE/.gitignore"
+# Stage under <room>/<phase-id>/<basename> — stable path so mine's content-hash
+# idempotency (file_already_mined keys on absolute source_file + mtime) deduplicates
+# instead of creating duplicate drawers on re-runs.
+ROOM_DIR="$STAGE/<room>/<phase-id>"
+mkdir -p "$ROOM_DIR"
+cp "<artifact-path>" "$ROOM_DIR/<basename>"
+# Mine with --wing only — no --room flag; detect_room() assigns from the folder path.
+# #6266: use the daemon route only when a daemon is ALREADY running. --daemon
+# auto-starts one that holds the palace writer lock for its whole life, and
+# every MCP write tool is then refused until `mempalace daemon stop`. Never
+# start the daemon from a capture.
+# #4700: MemPalace wraps every mine in a per-palace lock, and a locked palace
+# must never drop the capture silently: a running daemon queues the job
+# (--daemon --background); otherwise a --direct mine (a plain mine follows a
+# configured prefer/require policy, which would start the daemon) is retried
+# with bounded backoff while it exits 1 (a held lock), and a failure is
+# reported. Exit 2 from the probe is a CLI without the daemon subcommand
+# (and without --direct): a plain mine. The probe-to-mine window is small
+# and accepted: a daemon that stops in it is restarted by --daemon.
+# The wing is read into a variable: mempalace.wing, else project_code, else the name of the project folder.
+: "${GSD_WS?}"
+WING=$(gsd_run query config-get mempalace.wing --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1
+case "$WING" in ''|null) WING=$(gsd_run query config-get project_code --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) WING=$(gsd_run query init.resume --pick project_folder_name ${GSD_WS:+--ws=${GSD_WS##* }}) || exit 1 ;; esac
+case "$WING" in ''|null) echo "ERROR: the project folder is not known, so there is no MemPalace wing." >&2; exit 1 ;; esac
+mempalace daemon status >/dev/null 2>&1; PROBE=$?
+if [ "$PROBE" = 0 ]; then
+  mempalace mine "$STAGE" --wing "$WING" --daemon --background
+else
+  DIRECT=1; [ "$PROBE" = 2 ] && DIRECT=
+  MINED=0
+  for DELAY in 1 2 4; do
+    mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} && { MINED=1; break; }
+    MRC=$?
+    [ "$MRC" = 1 ] || break
+    [ "$DELAY" = 4 ] || sleep "$DELAY"
+  done
+  [ "$MINED" = 1 ] || { [ "$MRC" = 1 ] && echo "MemPalace capture skipped — palace locked" || echo "MemPalace capture skipped — mine failed (exit $MRC)"; }
+fi
+```
+If a GSD command fails, or there is no project folder name, the block stops and files nothing.
+Report the skipped capture.
+
 3. **Mirror KG facts** unless `config.mempalace.mirror_kg === false` (the registry default is true, so an absent key means enabled). Extract decision or delivery facts and call `mempalace_kg_add` with `valid_from` set to the phase date. Under `augment`, these facts are an *additive* mirror of GSD's native `.planning/graphs/`. Under `kg_backend` or `replace`, the palace KG is the *authoritative* fact store. GSD still produces `.planning/graphs/` through its normal graphify step, so an unreachable palace never loses a fact.
 4. Re-running a phase MUST NOT create duplicate drawers (enforced by deterministic IDs and `check_duplicate`).
 

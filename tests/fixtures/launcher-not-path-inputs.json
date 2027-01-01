@@ -132,6 +132,7 @@
   "resolve-granularity": "granularity *",
   "resolve-model": "fallback-agent *",
   "resolve-package-manager": "#1",
+  "review.fix-loop": "after",
   "review-lane.availability": "selected",
   "review-lane.dispatch-step": "context selected base-sha cap-id depth explicit point",
   "review-lane.explicit-from-argv": "selected",

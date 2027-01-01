@@ -48,7 +48,7 @@ function extractTrackShippingScript() {
 }
 
 // Runs the step's bash block with gsd_run / git / gh stubbed; records every call.
-function runTrackShipping({ failPush = false, unsetWs = false } = {}) {
+function runTrackShipping({ failPush = false, unsetWs = false, branch = 'fix/ship-note' } = {}) {
   const tmpDir = createTempDir('gsd-ship-note-');
   const callsPath = path.join(tmpDir, 'calls.log');
   try {
@@ -57,7 +57,8 @@ function runTrackShipping({ failPush = false, unsetWs = false } = {}) {
       // `query planning.inspect --pick generated_from.planning_root` returns the fixture's absolute
       // `.planning` dir (#5861); every call is recorded.
       'gsd_run() { printf "gsd_run %s\\n" "$*" >> "$CALLS"; if [ "$2" = "planning.inspect" ]; then printf "%s" "$PWD/.planning"; fi; }',
-      'git() { printf "git %s\\n" "$*" >> "$CALLS"; if [ "$1" = push ] && [ -n "$FAIL_PUSH" ]; then return 1; fi; }',
+      // #7976: each block reads the branch from git, so the stand-in answers as git does.
+      'git() { printf "git %s\\n" "$*" >> "$CALLS"; if [ "$1 $2" = "branch --show-current" ]; then printf "%s\\n" "$FIXTURE_BRANCH"; fi; if [ "$1" = push ] && [ -n "$FAIL_PUSH" ]; then return 1; fi; }',
       'gh() { printf "gh %s\\n" "$*" >> "$CALLS"; }',
     ].join('\n');
     const env = {
@@ -66,7 +67,7 @@ function runTrackShipping({ failPush = false, unsetWs = false } = {}) {
       GSD_WS: '',
       CALLS: callsPath,
       FAIL_PUSH: failPush ? '1' : '',
-      CURRENT_BRANCH: 'fix/ship-note',
+      FIXTURE_BRANCH: branch,
       PHASE_NUMBER: '7',
       PR_NUMBER: '123',
       padded_phase: '07',
@@ -119,7 +120,7 @@ describe('#6173 executing track_shipping', { skip: process.platform === 'win32' 
     assert.doesNotMatch(commits[0], SKIP_TOKEN_RE);
     assert.match(commits[0], /^gsd_run query commit docs\(07\): ship phase 7 .*PR #123 --files /);
     assert.match(commits[0], /--files \S*\/\.planning\/STATE\.md$/);
-    const pushIdx = calls.indexOf('git push origin fix/ship-note');
+    const pushIdx = calls.indexOf('git push origin refs/heads/fix/ship-note');
     assert.notStrictEqual(pushIdx, -1, `the ship-note must still be pushed to the PR branch; calls: ${calls.join(' | ')}`);
     // #2138: the push only carries the ship-note if it follows the commit; the activity line is written before both.
     const stateIdx = calls.findIndex((c) => c.startsWith('gsd_run query state.update ') && c.includes('Last Activity'));
@@ -138,7 +139,12 @@ describe('#6173 executing track_shipping', { skip: process.platform === 'win32' 
   test('a failed push leaves the commit in place, warns and does not fail the step (control)', () => {
     const { calls, stdout } = runTrackShipping({ failPush: true });
     assert.strictEqual(calls.filter((c) => c.startsWith('gsd_run query commit ')).length, 1);
-    assert.match(stdout, /track_shipping: ship-note push failed — it is local-only; rerun: git push origin fix\/ship-note/);
+    assert.match(stdout, /track_shipping: ship-note push failed — it is local-only; rerun: git push origin refs\/heads\/fix\/ship-note\n/);
+  });
+
+  test('the printed rerun command quotes an apostrophe of the branch name (#7976)', () => {
+    const { stdout } = runTrackShipping({ failPush: true, branch: "it's" });
+    assert.match(stdout, /rerun: git push origin refs\/heads\/it\\'s\n/);
   });
 
   test('issues no recovery commit and never queries the PR merge state', () => {

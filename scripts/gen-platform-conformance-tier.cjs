@@ -470,6 +470,33 @@ const ALWAYS_REAL_OS = new Map([
     'Runs the shipped Codex installer over user config.toml files with CRLF and multiline values; these ' +
       'install-driving blocks ran on the Windows lane as part of codex-config-agents-part-3.test.cjs.',
   ],
+  // #7878: its process start is in tests/helpers/code-review-run-cli.cjs, so the file carries no token.
+  [
+    'tests/code-review-iteration-backup-name.property.process.test.cjs',
+    'review.fix-finish removes backup files through the built CLI, where Windows file name and delete ' +
+      'semantics differ.',
+  ],
+  [
+    'tests/code-review-run.process.test.cjs',
+    'Run records and linked paths through the built CLI, and shipped blocks under a shell; Windows paths ' +
+      'differ.',
+  ],
+  [
+    'tests/code-review-shipped-blocks.process.test.cjs',
+    'Every shipped block of the run workflows in a new shell; on Windows that shell is Git Bash.',
+  ],
+  [
+    'tests/skills-sync-run.process.test.cjs',
+    'Resolves skill roots below the home folder through the built CLI, and runs shipped blocks under bash.',
+  ],
+  [
+    'tests/code-review-flags.process.test.cjs',
+    'Runs the shipped start block in a shell; its cases skip on win32, so it is admitted for its skip path.',
+  ],
+  [
+    'tests/code-review-fix-loop.process.test.cjs',
+    'The --fix --auto loop renames report files through the built CLI, where Windows rename semantics differ.',
+  ],
 ]);
 
 /**

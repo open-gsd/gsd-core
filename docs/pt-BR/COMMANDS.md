@@ -1145,12 +1145,12 @@ Atualiza o GSD com prévia do changelog, e opcionalmente sincroniza skills ou re
 
 | Flag | Descrição |
 |------|-----------|
-| `--sync` | Sincroniza skills do registro GSD após a atualização |
+| `--sync --from <runtime> --to <runtime>` | Verifica as skills GSD de um runtime. `--to` deve indicar o mesmo runtime que `--from` |
 | `--reapply` | Restaura modificações locais (patches) após a atualização |
 
 ```bash
 /gsd-update                         # Verifica atualizações e instala
-/gsd-update --sync                  # Atualiza e sincroniza skills
+/gsd-update --sync --from claude --to claude   # Verifica as skills de um runtime
 /gsd-update --reapply               # Atualiza e reaplicar patches locais
 ```
 

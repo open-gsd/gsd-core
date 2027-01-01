@@ -25,6 +25,21 @@ const { readSmallRegularFile, readSmallRegularFileBuffer } = capabilityLedgerMod
  */
 const CONFIG_MAX_BYTES = 1024 * 1024;
 
+/** #7948: the MCP server sets this variable for each command that it starts. */
+const MCP_CALL_ENV = 'GSD_MCP_CALL';
+
+/**
+ * #7948: the text of a config.json that holds `config`, and why an MCP call does not write it, or null. The readers
+ * ignore a larger file. `end` is what the file holds after the JSON, so the size is the one of the written file.
+ */
+function configJsonText(config: unknown, end: '' | '\n'): { text: string; refusal: string | null } {
+  const text = JSON.stringify(config, null, 2) + end;
+  if (!process.env[MCP_CALL_ENV] || Buffer.byteLength(text) <= CONFIG_MAX_BYTES) return { text, refusal: null };
+  const refusal = `The new config.json would be larger than ${CONFIG_MAX_BYTES} bytes. GSD does not read a larger `
+    + 'config.json, so MCP does not write it.';
+  return { text, refusal };
+}
+
 /**
  * Read a config.json as a bounded regular file (#5759). Opens non-blocking and fstats the
  * fd, so a FIFO or device with no writer is refused instead of blocking open(2) forever.
@@ -138,6 +153,8 @@ function configShapeError(value: unknown): string | null {
 
 export = {
   CONFIG_MAX_BYTES,
+  MCP_CALL_ENV,
+  configJsonText,
   configShapeError,
   readFailureReason,
   NOT_A_JSON_OBJECT,
