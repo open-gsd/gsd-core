@@ -10,6 +10,7 @@ module.exports = {
   "tests/6420-plan-document-linear.test.cjs",
   "tests/6503-api-coverage-probe-install-lookup.test.cjs",
   "tests/6811-moved-phase-verification.test.cjs",
+  "tests/7976-shell-text-blocks.test.cjs",
   "tests/active-workstream-store.platform.test.cjs",
   "tests/active-workstream-store.unit.test.cjs",
   "tests/adr-612-bracket-phase-remove.test.cjs",

@@ -483,6 +483,53 @@ describe('run context: derived values (#7877)', () => {
     }
   });
 
+  test('a folder name with a line break and ESC is shown escaped on one line (#7976)', () => {
+    const escaped = (result, reason) => {
+      assert.equal(reasonOf(result), reason);
+      assert.ok(!result.message.includes('\n') && !result.message.includes('\u001b'), JSON.stringify(result.message));
+      assert.ok(result.message.includes('\\n') && result.message.includes('\\u001b'), result.message);
+    };
+    phaseFolder(root, '05-name-5');
+    const run = begin('edit-phase', '5');
+    writeRecord(root, run.run, { ...readRecord(root, run.run), phase_folder: '05-x\n\u001b[31m' });
+    escaped(runValue(ctx, run.run, 'phase_dir'), 'phase_moved');
+    // A Windows folder name cannot hold these characters.
+    if (process.platform !== 'win32') {
+      fs.renameSync(path.join(root, '.planning', 'phases', '05-name-5'), path.join(root, '.planning', 'phases', '05-a\n\u001b[31m'));
+      escaped(startRun(ctx, { workflow: 'edit-phase', text: '5', clock }), 'unsafe_phase_folder');
+    }
+  });
+
+  // The folders that contain the phase folder go into the path too.
+  test('an archive folder with such a name stops the run, and the phase folder name is safe (#7976)', () => {
+    // A phase that the ROADMAP lists is not taken from an archive, so the list has another phase.
+    writeRoadmap(root, ['15']);
+    fs.mkdirSync(path.join(root, '.planning', 'milestones', "v1.0'x-phases", '05-name-5'), { recursive: true });
+    const result = startRun(ctx, { workflow: 'edit-phase', text: '5', clock });
+    assert.equal(reasonOf(result), 'unsafe_phase_folder');
+  });
+
+  const assertEscaped = (result, reason) => {
+    assert.equal(reasonOf(result), reason);
+    assert.ok(!result.message.includes('\n') && !result.message.includes('\u001b'), JSON.stringify(result.message));
+    assert.ok(result.message.includes('\\u001b'), result.message);
+  };
+
+  test('the text of a record that is not JSON is quoted escaped (#7976)', () => {
+    phaseFolder(root, '05-name-5');
+    const run = begin('edit-phase', '5');
+    fs.writeFileSync(recordPath(root, run.run), '\u001b\n x');
+    assertEscaped(runValue(ctx, run.run, 'phase'), 'run_unusable');
+  });
+
+  test('the resume command of an open run is shown escaped (#7976)', () => {
+    phaseFolder(root, '05-name-5');
+    const open = begin('insert-phase', '5 a\u001b[31mb');
+    const result = startRun(ctx, { workflow: 'insert-phase', text: '5 x --run insert-phase-0123456789abcdef', clock });
+    assertEscaped(result, 'run_not_found');
+    assert.ok(result.message.includes(open.run), result.message);
+  });
+
   test('paths of a workstream run', () => {
     fs.mkdirSync(path.join(root, '.planning', 'workstreams', 'alpha'), { recursive: true });
     phaseFolder(root, '05-name-5', path.join('.planning', 'workstreams', 'alpha'));

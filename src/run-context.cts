@@ -736,7 +736,8 @@ function lstatOrNull(target: string): fs.Stats | null {
 
 const unusable = (file: string, why: string): Result<never> => fail(
   ERROR_REASON.RUN_UNUSABLE,
-  `the run record ${file} cannot be used: ${why}`,
+  // `why` can quote the text of the record.
+  `the run record ${file} cannot be used: ${printableArg(why)}`,
 );
 
 /** The names in `dir` that git tracks, or null when git cannot say. A tracked record is content of the repository. */
@@ -927,7 +928,8 @@ function resolveOfRun(ctx: ProjectContext, ws: string | null, phase: string): Re
   if (ws === null) delete process.env['GSD_WORKSTREAM'];
   else process.env['GSD_WORKSTREAM'] = ws;
   try {
-    return resolvePhase(ctx, phase);
+    // #7976: checkedPhaseDir checks the folder, so the refusal comes back as a result of the run.
+    return resolvePhase(ctx, phase, { callerChecksFolder: true });
   } finally {
     if (before === undefined) delete process.env['GSD_WORKSTREAM'];
     else process.env['GSD_WORKSTREAM'] = before;
@@ -953,12 +955,14 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
   try {
     found = phase === '' ? null : phaseDirectory(ctx, record.workstream, phase);
   } catch (error) {
-    return fail(ERROR_REASON.INVALID_ARGUMENT, messageOf(error));
+    return fail(ERROR_REASON.INVALID_ARGUMENT, printableArg(messageOf(error)));
   }
   if (found === null) return good({ dir: '', folder: record.phase_folder });
   const folder = path.basename(found);
-  if (isUnsafeFolderName(folder)) {
-    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${printableArg(folder)}" holds a character that a command cannot carry. Rename it.`);
+  // #7976: the folders that contain the phase folder, such as an archive, go into the path too.
+  const unsafe = path.relative(planningRoot(ctx), found).split(path.sep).find(isUnsafeFolderName);
+  if (unsafe !== undefined) {
+    return fail(ERROR_REASON.UNSAFE_PHASE_FOLDER, `the phase folder "${printableArg(unsafe)}" holds a character that a command cannot carry. Rename it.`);
   }
   if (record.phase_folder !== null && record.phase_folder !== folder) {
     return fail(ERROR_REASON.PHASE_MOVED, `phase ${phase} was in "${printableArg(record.phase_folder)}" and is now in "${printableArg(folder)}". Start a new run.`);
@@ -1366,7 +1370,7 @@ function startRun(ctx: ProjectContext, input: StartInput): Result<Started> {
         .find((other) => other.record.workflow === input.workflow && (named === null || other.record.workstream === named)
           && samePhaseReference(phaseOf(other.record), phase, projectCodeOf(ctx, other.record.workstream)));
       if (open !== undefined) {
-        return fail(ERROR_REASON.RUN_NOT_FOUND, `no run record for ${run.slice(0, 80)}. An open run of this phase is ${open.record.run}: ${resumeLine(ctx, open.record)}`);
+        return fail(ERROR_REASON.RUN_NOT_FOUND, `no run record for ${run.slice(0, 80)}. An open run of this phase is ${open.record.run}: ${printableArg(resumeLine(ctx, open.record))}`);
       }
     }
   }

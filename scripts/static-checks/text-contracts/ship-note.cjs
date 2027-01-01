@@ -21,7 +21,7 @@ module.exports = {
   check(ctx) {
     ctx.doc('gsd-core/workflows/ship.md')
       .step('track_shipping')
-      .has(/git push origin \$\{CURRENT_BRANCH\}/, 'track_shipping must push the ship-note commit onto the PR branch so it survives merge (#2138)')
+      .has(/^git push origin "refs\/heads\/\$\{CURRENT_BRANCH\}"/m, 'track_shipping must push the ship-note commit onto the PR branch so it survives merge (#2138)')
       .lacks(SKIP_TOKEN_RE, 'the ship-note commit must carry no CI skip token (#6173)')
       .lacks(RECOVERY_RE, 'track_shipping must not poll the PR merge state or push an empty recovery commit (#6173)')
       .has(/ship phase \$\{PHASE_NUMBER\}[^\n]{0,500}PR #\$\{PR_NUMBER\}/, 'track_shipping must still commit the phase + PR-number ship-note into STATE')

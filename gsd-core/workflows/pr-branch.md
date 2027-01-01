@@ -30,6 +30,7 @@ default branch via the single resolver (#1146).
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
 TARGET=${1:-$(gsd_run query git.base-branch)} || exit
+[ -n "$TARGET" ] || { echo "ERROR: git.base-branch gave no base branch." >&2; exit 1; }
 # #5972: `gh --base` takes the bare branch name; git operations keep the full ref in $TARGET.
 PR_BASE=$(git remote 2>/dev/null | T="$TARGET" awk 'index(ENVIRON["T"], $0 "/") == 1 && length($0) > best { best = length($0) } END { t = ENVIRON["T"]; b = (best && length(t) > best + 1) ? substr(t, best + 2) : t; if (substr(b, 1, 1) == "-") b = t; print b }')
 ```
@@ -559,7 +560,7 @@ UNMERGED_PATHS_EOF
     else
       # Never claim a restore that did not happen — say exactly where they are.
       echo "Could not return to $CURRENT_BRANCH; you are still on $PR_BRANCH." >&2
-      echo "Run: git checkout $CURRENT_BRANCH && git branch -D $PR_BRANCH" >&2
+      printf 'Run: git checkout %q -- && git branch -D %q\n' "$CURRENT_BRANCH" "$PR_BRANCH" >&2
     fi
     echo "Resolve the conflict against $TARGET, then re-run /gsd:pr-branch." >&2
     exit 1
@@ -578,7 +579,7 @@ done
 
 Return to original branch:
 ```bash
-git checkout "$CURRENT_BRANCH"
+git checkout "$CURRENT_BRANCH" --
 ```
 </step>
 
@@ -639,6 +640,17 @@ value means the PR branch would DELETE planning files the target branch tracks
 them). That is data loss, not filtering — report it, do not tell the user to push, and
 rebuild the branch.
 
+A branch name can hold an apostrophe. Print the three values of the next steps with shell
+quoting, and copy them as printed into `{PUSH_REF}`, `{HEAD_ARG}` and `{BASE_ARG}`. Carry
+`$PR_BASE` from `detect_state` into this block:
+```bash
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] && [ -n "${PR_BASE:-}" ] \
+  || { echo "ERROR: no current branch or no PR_BASE: run this on the feature branch" >&2; exit 1; }
+PR_BRANCH="${CURRENT_BRANCH}-pr"
+printf 'PUSH_REF=%q\nHEAD_ARG=%q\nBASE_ARG=%q\n' "refs/heads/${PR_BRANCH}" "${PR_BRANCH}" "${PR_BASE}"
+```
+
 Display results:
 ```
 ✅ PR branch created: {PR_BRANCH}
@@ -650,8 +662,8 @@ Planning paths in diff: {PLANNING_TOTAL} (allowed {ALLOWED}, forbidden {FORBIDDE
 Planning deletions: {PLANNING_DELETIONS} (must be 0 — #3679)
 
 Next steps:
-  git push origin {PR_BRANCH}
-  gh pr create --base '{PR_BASE}' --head '{PR_BRANCH}'
+  git push origin {PUSH_REF}
+  gh pr create --base {BASE_ARG} --head {HEAD_ARG}
 
 Or use /gsd:ship to create the PR automatically.
 ```

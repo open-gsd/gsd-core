@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output: coreOutput, error: coreError } = ioMod;
+const { output: coreOutput, error: coreError, printableArg } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
@@ -775,14 +775,28 @@ function validateQuickArgs(quickId: unknown, modes: unknown): void {
 
 const modesArray = (modes: string): string[] => (modes === 'none' ? [] : modes.split(','));
 
+/** The refusal for a failed read of `what`; its message shows the path escaped, never the error's own text. */
+function unreadable(what: string, err: unknown): Error {
+  const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
+  return quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${printableArg(toPosixPath(what))} (${code})`, code);
+}
+
 /** `read()`, or `absent` when the path does not exist; any other failure is thrown with its code (#6533). */
 function readUnlessAbsent<T>(what: string, absent: T, read: () => T): T {
   try {
     return read();
   } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
-    if (code === 'ENOENT') return absent;
-    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${toPosixPath(what)} (${code})`, code);
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return absent;
+    throw unreadable(what, err);
+  }
+}
+
+/** The path of `file` with its links resolved; a failure is thrown as `unreadable`. */
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync(file);
+  } catch (err: unknown) {
+    throw unreadable(file, err);
   }
 }
 
@@ -804,10 +818,10 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
   const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix) && e.name.length > prefix.length);
   if (matches.length !== 1) {
     throw quickRefusal(matches.length === 0 ? ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND : ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS,
-      `quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
+      `quick task ${quickId}: expected exactly one directory ${printableArg(toPosixPath(path.join(quickRoot, prefix)))}*/, found ${matches.length}`);
   }
   const writeDir = path.join(quickRoot, matches[0].name);
-  return { dir: fs.realpathSync(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
+  return { dir: realPath(writeDir), writeDir, slug: matches[0].name.slice(prefix.length) };
 }
 
 /**
@@ -817,7 +831,7 @@ function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; 
 function hasQuickTaskFile(taskFile: string): boolean {
   const stats = readUnlessAbsent<fs.Stats | null>(taskFile, null, () => fs.lstatSync(taskFile));
   if (stats && !stats.isFile()) {
-    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `${toPosixPath(taskFile)} is not a regular file`);
+    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `${printableArg(toPosixPath(taskFile))} is not a regular file`);
   }
   return stats !== null;
 }
@@ -831,7 +845,7 @@ function buildQuickContext(ctx: ProjectContext, quickId: string, modes: string):
     quick_id: quickId,
     task_dir: toPosixPath(dir),
     task_file: hasTaskFile ? toPosixPath(taskFile) : null,
-    cwd: toPosixPath(fs.realpathSync(ctx.projectRoot)),
+    cwd: toPosixPath(realPath(ctx.projectRoot)),
     modes: modesArray(modes),
     batch_id: null,
     planning: null,
@@ -985,7 +999,7 @@ function cmdQuickTasksTaskJson(
       coreOutput({ written: false, task_file: toPosixPath(taskFile), scheduled }, raw);
       return;
     }
-    coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
+    coreError(`quick-tasks-task-json: ${printableArg(toPosixPath(taskFile))} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
     return;
   }
   let description: string;
@@ -1019,8 +1033,12 @@ function cmdQuickTasksTaskJson(
     };
     platformWriteSync(path.join(taskDir.writeDir, path.basename(taskFile)), JSON.stringify(body, null, 2) + '\n', { atomic: true });
   } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    const text = err instanceof Error ? err.message : String(err);
+    // A file system error has a code and holds the path as it is. A refusal of the write guard has no code: it
+    // escapes its own paths, and it has a line break before its command.
     quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_WRITE_FAILED,
-      `could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
+      `could not write ${printableArg(toPosixPath(taskFile))}: ${code === undefined ? text : printableArg(text)}`, code));
     return;
   }
   coreOutput({ written: true, task_file: toPosixPath(taskFile), scheduled }, raw);

@@ -588,6 +588,41 @@ function formatDiagnosticToken(value: string): string {
 }
 
 /**
+ * Text that a workflow cannot safely put into shell text (#7976, ADR-7874 D3 point 8): a backtick, a
+ * quotation mark, an apostrophe, a backslash, a line break, NUL or a dollar sign. Between double
+ * quotes the shell also changes `$NAME`, `$1` and `$$`, so no `$` arrives as written.
+ */
+const SHELL_UNSAFE_TEXT_RE = /[`'"\\\n\r\0$]/;
+
+function isShellUnsafeText(value: string): boolean {
+  return SHELL_UNSAFE_TEXT_RE.test(value);
+}
+
+/** The refusal of such a value: what it is, the value, the characters that are not permitted, and the remedy. */
+function shellUnsafeMessage(what: string, value: string, remedy: string): string {
+  return `${what} ${formatDiagnosticToken(value)} is not permitted. It must not contain a backtick, a quotation mark, `
+    + `an apostrophe, a backslash, a line break, a NUL character or a dollar sign. ${remedy}`;
+}
+
+/** Refuse the command when the value is such text. */
+function refuseShellUnsafeText(what: string, value: string, remedy: string): void {
+  if (isShellUnsafeText(value)) error(shellUnsafeMessage(what, value, remedy), ERROR_REASON.USAGE);
+}
+
+/** Characters that `git check-ref-format` permits in no branch name (#7976). The backslash is shell text above. */
+const NOT_IN_BRANCH_NAME_RE = /[\x00-\x20\x7f~^:?*[]/;
+
+/** The refusal of such a branch name. */
+function branchNameMessage(what: string, value: string, remedy: string): string {
+  return `${what} ${formatDiagnosticToken(value)} is not permitted. git does not permit this character in a branch name. ${remedy}`;
+}
+
+/** Refuse the command when the branch name has such a character. */
+function refuseBranchNameText(what: string, value: string, remedy: string): void {
+  if (NOT_IN_BRANCH_NAME_RE.test(value)) error(branchNameMessage(what, value, remedy), ERROR_REASON.USAGE);
+}
+
+/**
  * A value from argv for a message that prints it bare or inside quotes of its own: unchanged, unless it
  * holds a control or invisible character, which is then shown escaped. A quote or a backslash (a
  * Windows path) does not change it.
@@ -841,6 +876,11 @@ export = {
   setMissingVerb,
   writeUsageRefusal,
   formatDiagnosticToken,
+  isShellUnsafeText,
+  shellUnsafeMessage,
+  refuseShellUnsafeText,
+  branchNameMessage,
+  refuseBranchNameText,
   printableArg,
   printableMessage,
   INVISIBLE_OR_BIDI_RE,

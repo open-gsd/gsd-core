@@ -793,6 +793,8 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
       const file = path.join(configDir, String(entry));
       // The corpus under gsd-core/commands stays canonical; only what a runtime loads is stamped.
       if (!file.endsWith('.md') || String(entry).startsWith('gsd-core')) continue;
+      // Other installed files use the same end word, so the file is selected by its name.
+      if (!String(entry).includes('graphify')) continue;
       const text = fs.readFileSync(file, 'utf8');
       if (!text.includes("<<'GSD_TERM_END")) continue;
       const lines = splitLines(text.split('### Step 2a -- Query')[1]);

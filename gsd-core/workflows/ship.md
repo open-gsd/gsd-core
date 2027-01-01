@@ -61,7 +61,10 @@ Detect base branch for PRs and merges:
 ```bash
 : "${GSD_WS?}"
 BASE_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+[ -n "$BASE_BRANCH" ] || { echo "ERROR: git.base-branch gave no base branch." >&2; exit 1; }
 ```
+
+Each block runs in its own shell. Write `BASE_BRANCH`, in single quotes, into each block below that reads it.
 </step>
 
 <step name="preflight_checks">
@@ -239,12 +242,16 @@ A gate carrying neither — including an `agentVerdict` check, which has no runn
 Push the current branch to remote:
 
 ```bash
-git push origin ${CURRENT_BRANCH} 2>&1
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: there is no current branch to push." >&2; exit 1; }
+git push origin "refs/heads/${CURRENT_BRANCH}" 2>&1
 ```
 
 If push fails (e.g., no upstream): set upstream:
 ```bash
-git push --set-upstream origin ${CURRENT_BRANCH} 2>&1
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: there is no current branch to push." >&2; exit 1; }
+git push --set-upstream origin "refs/heads/${CURRENT_BRANCH}" 2>&1
 ```
 
 Report: "Pushed `{branch}` to origin ({commit_count} commits ahead of ${BASE_BRANCH})"
@@ -450,8 +457,8 @@ If `REVIEW_CMD` is non-empty and not `"null"`, run the external review:
 1. **Generate diff and stats:**
    ```bash
    # What the command receives leaves out the planning settings files, which hold API keys.
-   DIFF=$(git diff ${BASE_BRANCH}...HEAD -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*')
-   DIFF_STATS=$(git diff --stat ${BASE_BRANCH}...HEAD)
+   DIFF=$(git diff "${BASE_BRANCH}...HEAD" -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*')
+   DIFF_STATS=$(git diff --stat "${BASE_BRANCH}...HEAD")
    ```
 
 2. **Load phase context from STATE.md:**
@@ -556,7 +563,9 @@ branch; that is accepted.
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs(${padded_phase}): ship phase ${PHASE_NUMBER} — PR #${PR_NUMBER}" --files "${PLANNING_ROOT}/STATE.md" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
-git push origin ${CURRENT_BRANCH} 2>&1 || echo "⚠ track_shipping: ship-note push failed — it is local-only; rerun: git push origin ${CURRENT_BRANCH}"
+CURRENT_BRANCH=$(git branch --show-current)
+[ -n "$CURRENT_BRANCH" ] || { echo "ERROR: there is no current branch to push." >&2; exit 1; }
+git push origin "refs/heads/${CURRENT_BRANCH}" 2>&1 || printf '⚠ track_shipping: ship-note push failed — it is local-only; rerun: git push origin %q\n' "refs/heads/${CURRENT_BRANCH}"
 ```
 </step>
 

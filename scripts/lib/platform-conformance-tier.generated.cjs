@@ -9,6 +9,7 @@ module.exports = {
   "tests/6811-moved-phase-verification.test.cjs",
   "tests/6906-antigravity-resolved-config-dir.test.cjs",
   "tests/7111-complete-milestone-quick-root.test.cjs",
+  "tests/7976-shell-text-blocks.test.cjs",
   "tests/active-workstream-store.platform.test.cjs",
   "tests/adr-612-bracket-phase-remove.test.cjs",
   "tests/adr-612-bracket-write-path.test.cjs",

@@ -1151,21 +1151,21 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     ['overrides_applied gone from the verifier', 'agents/gsd-verifier.md', eraseAll('overrides_applied'), 'verification-overrides', /the gsd-verifier\.md frontmatter template should include the overrides_applied counter/],
     // mempalace-capture-headless-invocation
     ...['skills/gsd-mempalace-capture/SKILL.md', 'commands/gsd/mempalace-capture.md'].flatMap((rel) => [
-      [`--room added to the daemon mine of ${rel}`, rel, swap('mempalace mine "$STAGE" --wing <wing> --daemon --background', 'mempalace mine "$STAGE" --wing <wing> --room x --daemon --background'), 'mempalace-capture-headless-invocation', /a "mempalace mine" command must not include --room \(mine has no such flag/],
-      [`--room added to the plain mine of ${rel}`, rel, swap('mempalace mine "$STAGE" --wing <wing> ${DIRECT:+--direct} &&', 'mempalace mine "$STAGE" --wing <wing> --room x &&'), 'mempalace-capture-headless-invocation', /a "mempalace mine" command must not include --room \(mine has no such flag/],
+      [`--room added to the daemon mine of ${rel}`, rel, swap('mempalace mine "$STAGE" --wing "$WING" --daemon --background', 'mempalace mine "$STAGE" --wing "$WING" --room x --daemon --background'), 'mempalace-capture-headless-invocation', /a "mempalace mine" command must not include --room \(mine has no such flag/],
+      [`--room added to the plain mine of ${rel}`, rel, swap('mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} &&', 'mempalace mine "$STAGE" --wing "$WING" --room x &&'), 'mempalace-capture-headless-invocation', /a "mempalace mine" command must not include --room \(mine has no such flag/],
       [`mempalace.yaml gone from ${rel}`, rel, eraseAll('mempalace.yaml'), 'mempalace-capture-headless-invocation', /must reference mempalace\.yaml for room taxonomy/],
       [`detect_room gone from ${rel}`, rel, eraseAll('detect_room'), 'mempalace-capture-headless-invocation', /must reference detect_room\(\) as the room-assignment mechanism/],
       [`.mempalace-stage gone from ${rel}`, rel, eraseAll('.mempalace-stage'), 'mempalace-capture-headless-invocation', /must use the \.mempalace-stage staging directory/],
       [`a bare-string rooms entry in ${rel} is a forbidden shape`, rel, swap('- name: decisions', '- decisions'), 'mempalace-capture-headless-invocation', /the rooms: block must not contain bare-string entries[^]*offenders: \[" +- decisions"\]/],
       [`a rooms entry without a name in ${rel}`, rel, swap('- name: general', '- title: general'), 'mempalace-capture-headless-invocation', /every rooms: entry must be a dict with a name key[^]*rooms:\[4\] must have a non-empty name string/],
-      [`only four rooms in ${rel}`, rel, erase(/ {5}- name: general\n/), 'mempalace-capture-headless-invocation', /at least 5 rooms\), got 4/],
-      [`the rooms: line gone from ${rel}`, rel, swap('rooms:\n     - name: decisions', 'items:\n     - name: decisions'), 'mempalace-capture-headless-invocation', /could not locate a rooms: YAML block/],
-      [`the YAML sentinel gone from ${rel}`, rel, swap('   YAML\n   # Suppress', '   # Suppress'), 'mempalace-capture-headless-invocation', /could not locate a rooms: YAML block/],
+      [`only four rooms in ${rel}`, rel, erase(/ {2}- name: general\n/), 'mempalace-capture-headless-invocation', /at least 5 rooms\), got 4/],
+      [`the rooms: line gone from ${rel}`, rel, swap('rooms:\n  - name: decisions', 'items:\n  - name: decisions'), 'mempalace-capture-headless-invocation', /could not locate a rooms: YAML block/],
+      [`the YAML sentinel gone from ${rel}`, rel, swap('YAML\n# Suppress', '# Suppress'), 'mempalace-capture-headless-invocation', /could not locate a rooms: YAML block/],
       [`invalid YAML in the rooms block of ${rel}`, rel, swap('- name: decisions', '- name: [decisions'), 'mempalace-capture-headless-invocation', /the rooms: block is not valid YAML/],
-      [`rooms that is a mapping in ${rel}`, rel, swap('     - name: decisions\n     - name: planning\n     - name: milestones\n     - name: problems\n     - name: general\n', '     decisions: 1\n     planning: 2\n'), 'mempalace-capture-headless-invocation', /rooms: must parse to an array/],
+      [`rooms that is a mapping in ${rel}`, rel, swap('  - name: decisions\n  - name: planning\n  - name: milestones\n  - name: problems\n  - name: general\n', '  decisions: 1\n  planning: 2\n'), 'mempalace-capture-headless-invocation', /rooms: must parse to an array/],
       [`a third mempalace mine line in ${rel}`, rel, append('mempalace mine "$STAGE" --wing w'), 'mempalace-capture-headless-invocation', /found 3 mempalace mine lines, expected one guarded daemon mine and one plain mine/],
-      [`the plain mine line gone from ${rel}`, rel, swap('mempalace mine "$STAGE" --wing <wing> ${DIRECT:+--direct} &&', 'true &&'), 'mempalace-capture-headless-invocation', /found 1 mempalace mine lines/],
-      [`a mine line outside the daemon guard in ${rel}`, rel, (text) => `${swap('mempalace mine "$STAGE" --wing <wing> ${DIRECT:+--direct} &&', 'true &&')(text)}\nmempalace mine "$STAGE" --wing w\n`, 'mempalace-capture-headless-invocation', /the daemon guard holds 1 mempalace mine lines, expected 2/],
+      [`the plain mine line gone from ${rel}`, rel, swap('mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} &&', 'true &&'), 'mempalace-capture-headless-invocation', /found 1 mempalace mine lines/],
+      [`a mine line outside the daemon guard in ${rel}`, rel, (text) => `${swap('mempalace mine "$STAGE" --wing "$WING" ${DIRECT:+--direct} &&', 'true &&')(text)}\nmempalace mine "$STAGE" --wing w\n`, 'mempalace-capture-headless-invocation', /the daemon guard holds 1 mempalace mine lines, expected 2/],
       [`the #6266 comment gone from ${rel}`, rel, swap('#6266: use the daemon route only when', '#6266: x'), 'mempalace-capture-headless-invocation', /the #6266 daemon-route comment must be present/],
       [`the daemon guard of ${rel} not closed by fi`, rel, (text) => within('#6266: use the daemon route only when', '```', (section) => section.split('fi\n').join('done\n'))(text), 'mempalace-capture-headless-invocation', /the daemon guard must be closed by fi/],
       [`queued gone from ${rel}`, rel, eraseAll('queued'), 'mempalace-capture-headless-invocation', /the report must name queued captures/],
@@ -3515,10 +3515,10 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     for (const rel of ['skills/gsd-mempalace-capture/SKILL.md', 'commands/gsd/mempalace-capture.md']) {
       passes(`prose that mentions mine with --room is not a command line in ${rel}`, rel, append('Run `mempalace mine x --room y` only in a test.'), 'mempalace-capture-headless-invocation');
       passes(`a longer word after mine is not a mine command in ${rel}`, rel, append('mempalace minefield --room x'), 'mempalace-capture-headless-invocation');
-      passes(`a sixth room is allowed in ${rel}`, rel, swap('     - name: general\n', '     - name: general\n     - name: sixth\n'), 'mempalace-capture-headless-invocation');
-      passes(`extra keys on a room entry are allowed in ${rel}`, rel, swap('- name: general', '- name: general\n       description: anything'), 'mempalace-capture-headless-invocation');
+      passes(`a sixth room is allowed in ${rel}`, rel, swap('  - name: general\n', '  - name: general\n  - name: sixth\n'), 'mempalace-capture-headless-invocation');
+      passes(`extra keys on a room entry are allowed in ${rel}`, rel, swap('- name: general', '- name: general\n    description: anything'), 'mempalace-capture-headless-invocation');
       passes(`a hyphenated word list item outside the rooms block is not a bare entry in ${rel}`, rel, append('- note-taking'), 'mempalace-capture-headless-invocation');
-      passes(`the YAML sentinel with surrounding blanks still ends the block in ${rel}`, rel, swap('   YAML\n', '   \tYAML  \n'), 'mempalace-capture-headless-invocation');
+      passes(`the YAML sentinel with surrounding blanks still ends the block in ${rel}`, rel, swap('\nYAML\n', '\n\tYAML  \n'), 'mempalace-capture-headless-invocation');
     }
 
     // no-hardcoded-home-gsd-tools: shapes the old patterns did not match stay unmatched; the per-directory bash-block floor.
@@ -3660,8 +3660,8 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     findsOne('a run of three X before a suffix is a suffixed template (limit)', 'gsd-core/workflows/ship.md', append('mktemp /tmp/gsd-XXX.json'), 'no-hardcoded-home-gsd-tools', 'a workflow mktemp template must keep XXXXXX as the final path component');
     findsOne('a run of four X before a suffix is a suffixed template (limit + 1)', 'gsd-core/workflows/ship.md', append('mktemp /tmp/gsd-XXXX.json'), 'no-hardcoded-home-gsd-tools', 'a workflow mktemp template must keep XXXXXX as the final path component');
     // One finding for one cause.
-    findsOne('a missing rooms: line in the skill is one finding', 'skills/gsd-mempalace-capture/SKILL.md', swap('rooms:\n     - name: decisions', 'items:\n     - name: decisions'), 'mempalace-capture-headless-invocation', 'could not locate a rooms: YAML block');
-    findsOne('a missing YAML sentinel in the command is one finding', 'commands/gsd/mempalace-capture.md', swap('   YAML\n   # Suppress', '   # Suppress'), 'mempalace-capture-headless-invocation', 'could not locate a rooms: YAML block');
+    findsOne('a missing rooms: line in the skill is one finding', 'skills/gsd-mempalace-capture/SKILL.md', swap('rooms:\n  - name: decisions', 'items:\n  - name: decisions'), 'mempalace-capture-headless-invocation', 'could not locate a rooms: YAML block');
+    findsOne('a missing YAML sentinel in the command is one finding', 'commands/gsd/mempalace-capture.md', swap('YAML\n# Suppress', '# Suppress'), 'mempalace-capture-headless-invocation', 'could not locate a rooms: YAML block');
     findsOne('the import command gone from the ultraplan workflow is one finding', 'gsd-core/workflows/ultraplan-phase.md', swap('gsd:import', 'gsd:imp'), 'ultraplan-phase', 'the workflow must direct the user to run /gsd-import --from after ultraplan completes');
     findsOne('the /ultraplan trigger gone from the ultraplan workflow is one finding', 'gsd-core/workflows/ultraplan-phase.md', swap('/ultraplan', 'ultraplan'), 'ultraplan-phase', 'the workflow must trigger /ultraplan');
     findsOne('the jq-dependent lanes declaration gone from review.md is one finding', 'gsd-core/workflows/review.md', swap('jq-dependent reviewer lanes', 'jq reviewers'), 'workflow-jq-dependency', 'review.md must declare the jq-dependent reviewer lanes');
@@ -3907,7 +3907,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       ['a double-quoted rooms entry', swap('- name: decisions', '- "decisions"')],
       ['a single-quoted rooms entry', swap('- name: decisions', "- 'decisions'")],
       ['a rooms entry with a trailing comment', swap('- name: decisions', '- decisions # note')],
-      ['a flow list of bare rooms', swap('     - name: decisions\n     - name: planning\n     - name: milestones\n     - name: problems\n     - name: general\n', '     [decisions, planning, milestones, problems, general]\n')],
+      ['a flow list of bare rooms', swap('  - name: decisions\n  - name: planning\n  - name: milestones\n  - name: problems\n  - name: general\n', '  [decisions, planning, milestones, problems, general]\n')],
     ]) {
       for (const rel of ['skills/gsd-mempalace-capture/SKILL.md', 'commands/gsd/mempalace-capture.md']) {
         findsOne(`${title} in ${rel} is one finding`, rel, edit, 'mempalace-capture-headless-invocation', 'every rooms: entry must be a dict with a name key');

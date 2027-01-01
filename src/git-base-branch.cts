@@ -45,7 +45,7 @@ import { execGit as execGitSeam } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
 import cliSurface = require('./cli-surface.cjs');
 
-const { error, ERROR_REASON, printableArg } = io;
+const { error, ERROR_REASON, printableArg, formatDiagnosticToken, refuseShellUnsafeText, refuseBranchNameText } = io;
 const { loadConfig: loadConfigSeam } = configLoader;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -1034,6 +1034,16 @@ export function cmdGitBaseBranch(
       `a git query timed out or could not run. See #3057.\n`
     );
   }
+  // #7976: the answer goes into shell text in workflows, and into git argument lists.
+  const what = configuredBase !== null ? 'The setting git.base_branch' : 'The base branch of the repository';
+  const remedy = configuredBase !== null
+    ? 'Change the setting git.base_branch in .planning/config.json.'
+    : 'Rename the branch, or set git.base_branch to a different branch.';
+  if (branch.startsWith('-')) {
+    error(`${what} ${formatDiagnosticToken(branch)} is not permitted. It must not start with "-". ${remedy}`, ERROR_REASON.USAGE);
+  }
+  refuseShellUnsafeText(what, branch, remedy);
+  refuseBranchNameText(what, branch, remedy);
   const write = deps?.write ?? ((s: string) => process.stdout.write(s));
   write(branch + '\n');
   return branch;

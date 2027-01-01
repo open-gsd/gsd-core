@@ -343,6 +343,66 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
     fs.chmodSync(quickRoot(), 0o000);
     for (const argv of [RENDER, VERB]) assert.equal(refusal(argv).code, 'EACCES', argv[0]);
   });
+
+  // A line break and ESC, in a folder name.
+  const ODD = 'a\n\u001b[31m';
+  const oddName = process.platform === 'win32' ? 'a Windows folder name cannot hold these characters' : false;
+  /** A project of its own, removed after the test. */
+  const oddProject = (t, prefix = 'gsd-7976-quick-') => {
+    const odd = createTempProject(prefix);
+    t.after(() => cleanup(odd));
+    fs.writeFileSync(path.join(odd, '.planning', 'ROADMAP.md'), '# Roadmap\n');
+    return odd;
+  };
+  /** `argv` in `cwd` fails with `reason`, and its message shows ODD escaped. Returns the payload. */
+  const escapedIn = (cwd, argv, reason) => {
+    const payload = refusal(argv, { stdin: 'demo task', cwd });
+    assert.equal(payload.reason, reason);
+    assert.ok(!payload.message.includes('\n') && !payload.message.includes('\u001b'), JSON.stringify(payload.message));
+    assert.ok(payload.message.includes('\\n') && payload.message.includes('\\u001b'), payload.message);
+    return payload;
+  };
+
+  test('a project folder name with a line break and ESC is shown escaped when no task folder matches (#7976)', { skip: oddName }, (t) => {
+    const odd = oddProject(t, `gsd-7976-${ODD}-`);
+    for (const argv of [RENDER, VERB]) {
+      assert.match(escapedIn(odd, argv, 'quick_task_dir_not_found').message, /expected exactly one directory/, argv[0]);
+    }
+  });
+
+  test('a task folder that can be listed but not entered is unreadable, with its name escaped (#7976)', {
+    skip: oddName || (process.getuid() === 0 ? 'root enters every directory' : false),
+  }, (t) => {
+    const odd = oddProject(t);
+    const root = path.join(odd, '.planning', 'quick');
+    fs.mkdirSync(path.join(root, `${QUICK_ID}-${ODD}`), { recursive: true });
+    const mode = fs.statSync(root).mode;
+    fs.chmodSync(root, 0o400);
+    // Restore here, not in t.after: those hooks run in the order of registration, so the removal of the
+    // project by oddProject would run first and fail on this folder.
+    try {
+      for (const argv of [RENDER, VERB]) assert.equal(escapedIn(odd, argv, 'quick_task_unreadable').code, 'EACCES', argv[0]);
+    } finally {
+      fs.chmodSync(root, mode);
+    }
+  });
+
+  test('a task folder name with a line break and ESC is shown escaped in each message with its path (#7976)', { skip: oddName }, (t) => {
+    const odd = oddProject(t);
+    const dir = path.join(odd, '.planning', 'quick', `${QUICK_ID}-${ODD}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(fs.realpathSync(dir), `${QUICK_ID}-TASK.json`);
+    const escaped = (argv, reason) => escapedIn(odd, argv, reason);
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      throw Object.assign(new Error(`EXDEV: rename '${from}' -> '${to}'`), { code: 'EXDEV' });
+    });
+    escaped(VERB, 'quick_task_write_failed');
+    t.mock.restoreAll();
+    fs.writeFileSync(file, 'an earlier write');
+    escaped(VERB, 'quick_task_file_exists');
+    failOn(t, 'statSync', file, 'EACCES');
+    escaped(RENDER, 'quick_task_unreadable');
+  });
 });
 
 describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
@@ -408,7 +468,10 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
           fs.unlinkSync(path.join(task, `${QUICK_ID}-TASK.json`));
         } else {
           assert.notEqual(r.exitCode, 0);
-          assert.equal(JSON.parse(r.stderr).reason, 'quick_task_write_failed');
+          const { reason, message } = JSON.parse(r.stderr);
+          assert.equal(reason, 'quick_task_write_failed');
+          // The refusal keeps its line break: the command stands on a line of its own (#7976).
+          assert.match(message, /use:\n {2}gsd_exec /);
           assert.deepEqual(listing(task), []);
         }
       }

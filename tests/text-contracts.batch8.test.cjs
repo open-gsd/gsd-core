@@ -963,7 +963,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           (text) => { const pkg = JSON.parse(text); delete pkg.files; return JSON.stringify(pkg, null, 2); }, 'package-manifest', /package\.json has no "files" array/],
         ['package.json no longer valid JSON (#1852)', 'package.json', (text) => `${text}}`, 'package-manifest', /package\.json is not valid JSON/],
         // ---- ship-note
-        ['the ship-note push gone from track_shipping (#2138)', 'gsd-core/workflows/ship.md', within('<step name="track_shipping">', '</step>', erase(/git push origin \$\{CURRENT_BRANCH\}/g)), 'ship-note', /must push the ship-note commit onto the PR branch/],
+        ['the ship-note push gone from track_shipping (#2138)', 'gsd-core/workflows/ship.md', within('<step name="track_shipping">', '</step>', erase(/^git push origin "refs\/heads\/\$\{CURRENT_BRANCH\}"/gm)), 'ship-note', /must push the ship-note commit onto the PR branch/],
         // One row per alternative of the contract's token pattern, in both cases; the tokens are assembled so this file
         // carries no literal one.
         // The trailer rows cover the bare pattern's spacings: none, one, two spaces and a tab.
