@@ -43,7 +43,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
-import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, probeOwnRepository, readOwnGitEntry, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -524,11 +524,22 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
     } catch (error) {
       if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
     }
-    const gits: Git[] = [
-      ...(rootGit === null ? [] : [rootGit]),
-      ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
-    ];
-    for (const git of gits) {
+    const dirs = names.map((name) => containedSubRepoDir(ctx, name));
+    // The root first (null stands for it), then each listed folder.
+    for (const dir of [...(rootGit === null ? [] : [null]), ...dirs]) {
+      let git = rootGit;
+      if (dir !== null) {
+        // A folder that is missing or cannot be read leaves the whole question unanswered.
+        const stat = statEvidence(dir);
+        if (stat.kind !== 'found' || !stat.value.isDirectory()) return null;
+        const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
+        // #8113: a folder with no `.git` entry is skipped. One with an entry that is not a repository of its
+        // own (cannot be read, not accepted, no answer) can hide the answer, so the question is unanswered.
+        if (own.kind === 'no-entry') continue;
+        if (own.kind !== 'own') return null;
+        git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
+      }
+      if (git === null) continue;
       try {
         return isAncestor(git, sha, of);
       } catch (error) {
@@ -645,9 +656,22 @@ function holdsRef(git: Git, dir: string, ref: string): boolean {
 }
 
 /**
+ * The first folder from `start` up to `stop` with its own `.git` entry (`readOwnGitEntry`), or null. An entry
+ * that git passes over does not count, and one that cannot be read throws. Both paths are real paths.
+ */
+function nearestGitEntryDir(name: string, start: string, stop: string): string | null {
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    const entry = readOwnGitEntry(dir);
+    if (entry.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${entry.reason}`);
+    if (entry.kind === 'found') return dir;
+    if (dir === stop || path.dirname(dir) === dir) return null;
+  }
+}
+
+/**
  * Every repo a `planning.sub_repos` workspace's history lives in: the workspace root when it is
  * itself a repo (its own toplevel), then each configured sub-repo. A configured sub-repo that
- * cannot be read, or is not the root of its own repo (git would otherwise answer from a parent),
+ * cannot be read, or is not a repository of its own (`probeOwnRepository`, #8113),
  * makes the whole scope `unresolvable` and names the repo.
  */
 function openSources(ctx: ProjectContext, names: readonly string[], runner: GitRunner, ref: string): RepoSource[] {
@@ -682,18 +706,23 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     if (stat.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${stat.reason}`);
     if (stat.kind === 'none' || !stat.value.isDirectory()) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-directory`);
     const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
+    const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
+    // Never covered by the root: git would pass over the entry and answer from a parent.
+    if (own.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${own.reason}`);
+    if (own.kind === 'no-entry') {
+      // A plain folder of the workspace root's own repo is already covered by the root source. Decided
+      // from the filesystem: git is not started in a folder that is not a repository of its own (#8113).
+      if (rootCovers && nearestGitEntryDir(name, realDir(dir), realDir(projectDir)) === realDir(projectDir)) continue;
+      throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-repo-root`);
+    }
+    // A folder with its own `.git` entry is never covered by the root: git passed over the entry.
+    if (own.kind === 'other-top-level') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-repo-root`);
     let top: string;
     try {
-      top = topLevelOf(dir, runner, SUB_REPO_GIT_HARDENING);
+      top = own.kind === 'no-answer' ? stdoutOrThrow(own.result, ['rev-parse']) : own.topLevel;
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
-    }
-    if (realDir(top) !== realDir(dir)) {
-      // A plain folder of the workspace root's own repo is already covered by the root source; any
-      // other directory would make git answer from a parent repo it does not own.
-      if (rootCovers && realDir(top) === realDir(projectDir)) continue;
-      throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-repo-root`);
     }
     if (seen.has(realDir(dir))) continue;
     seen.add(realDir(dir));

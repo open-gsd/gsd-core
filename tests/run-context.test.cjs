@@ -16,9 +16,11 @@ const { runGit } = require('./helpers/process-seam.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 
 const runContext = require('../gsd-core/bin/lib/run-context.cjs');
+const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { routeRunCommand } = require('../gsd-core/bin/lib/run-command-router.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+const { ERROR_REASON, captureStdoutMaybeSync, resolveAtFileOutput } = require('../gsd-core/bin/lib/io.cjs');
+const init = require('../gsd-core/bin/lib/init.cjs');
 
 const { parseArguments, startRun, readRun, runValue, setRunValue, listRuns, endRun, resumeCommand, substituteRunRefs } =
   runContext;
@@ -449,6 +451,26 @@ describe('run context: derived values (#7877)', () => {
     assert.equal(value(runValue(ctx, run.run, 'phase')), '5');
   });
 
+  test('phase_moved prints both folder names escaped (#7878)', () => {
+    const dir = phaseFolder(root, '05-a\u202e');
+    const run = begin('edit-phase', '5');
+    fs.renameSync(dir, path.join(path.dirname(dir), '05-b\u2066'));
+    const result = runValue(ctx, run.run, 'phase_dir');
+    assert.equal(reasonOf(result), 'phase_moved');
+    assert.ok(result.message.includes('05-a\\u202e') && result.message.includes('05-b\\u2066'), result.message);
+    assert.ok(!/[\u202e\u2066]/.test(result.message), result.message);
+  });
+
+  test('@run: of an empty phase_file_prefix is refused, and other empty values are not (#7878)', () => {
+    const run = begin('edit-phase', '9');
+    assert.equal(run.derived.phase_file_prefix, '');
+    const loaded = value(readRun(ctx, run.run));
+    const refused = substituteRunRefs(ctx, loaded, ['@run:phase_file_prefix-REVIEW.md']);
+    assert.equal(reasonOf(refused), 'unknown_run_key');
+    assert.ok(refused.message.includes('has no value "phase_file_prefix"'), refused.message);
+    assert.deepEqual(value(substituteRunRefs(ctx, loaded, ['a@run:workstream_args'])), ['a']);
+  });
+
   test('row 21: a folder name with shell text is refused with the name', () => {
     const names = ['05-a$(x)', '05-a`x`', "05-a'x"];
     if (process.platform !== 'win32') names.push('05-a"x', '05-a\nx');
@@ -475,6 +497,80 @@ describe('run context: derived values (#7877)', () => {
     assert.equal(run.derived.phase_dir, '');
     assert.equal(run.derived.phase_padded, '');
   });
+});
+
+describe('run context: the phase values of a run beside the padded_phase of init (#7878)', () => {
+  // [typed, the number in the ROADMAP, the folder, the configuration]
+  const CASES = [
+    ['3', '3', '03-orders'],
+    ['03', '3', '03-orders'],
+    ['3a', '3A', '03A-orders'],
+    ['3A', '3A', '03A-orders'],
+    ['03a', '3A', '03A-orders'],
+    ['2.1', '2.1', '02.1-orders'],
+    ['12a.1.2', '12A.1.2', '12A.1.2-orders'],
+    ['CK-05', '05', 'CK-05-orders', { project_code: 'CK' }],
+  ];
+
+  for (const [typed, number, folder, config] of CASES) {
+    for (const onDisk of [true, false]) {
+      test(`phase_padded of ${typed} is that of init, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+        const root = createTempProject('gsd-run-padded-');
+        t.after(() => cleanup(root));
+        writeRoadmap(root, [number]);
+        if (config) fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        if (onDisk) phaseFolder(root, folder);
+        const ctx = resolveProjectContext(root);
+        const run = value(startRun(ctx, { workflow: 'edit-phase', text: typed, clock: makeFakeClock(START) }));
+        const fields = JSON.parse(resolveAtFileOutput(captureStdoutMaybeSync(() => init.cmdInitCodeReview(ctx, typed, false, {}))));
+        assert.equal(typeof fields.padded_phase, 'string', JSON.stringify(fields));
+        assert.equal(run.derived.phase_padded, fields.padded_phase);
+      });
+    }
+  }
+
+  // A file name takes its phase part from `init`, for each spelling (#7878).
+  const ALL = [
+    ...CASES,
+    ['AUTH-1', 'AUTH-1', 'AUTH-1-orders', { phase_naming: 'custom' }],
+    ['ck-5', '05', 'CK-05-orders', { project_code: 'CK' }],
+  ];
+
+  for (const [typed, number, folder, config] of ALL) {
+    for (const onDisk of [true, false]) {
+      test(`phase_file_prefix of ${typed} is that of init, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+        const root = createTempProject('gsd-run-prefix-');
+        t.after(() => cleanup(root));
+        writeRoadmap(root, [number]);
+        if (config) fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        if (onDisk) phaseFolder(root, folder);
+        const ctx = resolveProjectContext(root);
+        const run = value(startRun(ctx, { workflow: 'edit-phase', text: typed, clock: makeFakeClock(START) }));
+        const fields = JSON.parse(resolveAtFileOutput(captureStdoutMaybeSync(() => init.cmdInitCodeReview(ctx, typed, false, {}))));
+        assert.equal(run.derived.phase_file_prefix, fields.padded_phase ?? '');
+        assert.equal(value(runValue(ctx, run.run, 'phase_file_prefix')), run.derived.phase_file_prefix);
+      });
+    }
+  }
+
+  // `init` gives `01` for the custom id and keeps the lower-case prefix. A run does neither: a custom id names a phase of
+  // the ROADMAP as it is written, and the configured prefix is no part of the number (#7877).
+  for (const [typed, number, folder, config, padded] of [
+    ['AUTH-1', 'AUTH-1', 'AUTH-1-orders', { phase_naming: 'custom' }, 'AUTH-1'],
+    ['ck-5', '05', 'CK-05-orders', { project_code: 'CK' }, '05'],
+  ]) {
+    for (const onDisk of [true, false]) {
+      test(`${typed} stays ${padded}, ${onDisk ? 'with' : 'without'} a folder`, (t) => {
+        const root = createTempProject('gsd-run-padded-');
+        t.after(() => cleanup(root));
+        writeRoadmap(root, [number]);
+        fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(config));
+        if (onDisk) phaseFolder(root, folder);
+        const run = value(startRun(resolveProjectContext(root), { workflow: 'edit-phase', text: typed, clock: makeFakeClock(START) }));
+        assert.equal(run.derived.phase_padded, padded);
+      });
+    }
+  }
 });
 
 describe('run context: after the first reviews (#7877)', () => {
@@ -564,5 +660,226 @@ describe('run context: after the first reviews (#7877)', () => {
         assert.equal(got.values.description, description, `${workflow}: ${description}`);
       }
     }
+  });
+});
+
+// ─── #7888: the grammar extension ────────────────────────────────────────────
+// Matrix: .gsd/phase/feat-7888-quick-batch-modes/50-test-matrix.md.
+
+/** A project for the #7888 grammars, a fresh one for each test. */
+function grammarProject() {
+  const state = {};
+  beforeEach(() => {
+    state.root = createTempProject('gsd-run-7888-');
+    writeRoadmap(state.root);
+    state.ctx = resolveProjectContext(state.root);
+    state.clock = makeFakeClock(START);
+  });
+  afterEach(() => cleanup(state.root));
+  const start = (workflow, text) => startRun(state.ctx, { workflow, text, clock: state.clock });
+  return {
+    state,
+    start,
+    /** The stored record of a new run. */
+    stored: (workflow, text) => readRecord(state.root, value(start(workflow, text)).run),
+    /** A refused start, which leaves no record. */
+    refusal(workflow, text) {
+      const before = recordFiles(state.root);
+      const result = start(workflow, text);
+      assert.equal(result.ok, false, `${workflow} ${JSON.stringify(text)}: ${JSON.stringify(result)}`);
+      assert.deepEqual(recordFiles(state.root), before, text);
+      return result;
+    },
+  };
+}
+
+/** The arguments of a resume command of a `quick` or `quick-batch` run, without the command name. */
+function typedAgain(command, workflow) {
+  const marker = `${workflow} `;
+  const at = command.indexOf(marker);
+  assert.notEqual(at, -1, command);
+  return command.slice(at + marker.length);
+}
+
+describe('run context: the six older grammars are unchanged (#7888 row 36)', () => {
+  const run = grammarProject();
+
+  test('record values, resume command and refusals of each older grammar', () => {
+    const table = [
+      ['add-backlog', '--backlog new thing', { description: 'new thing' }, 'capture --backlog new thing', '--froce', 'invalid_argument'],
+      ['add-phase', 'new thing', { description: 'new thing' }, 'phase new thing', '', 'missing_argument'],
+      ['insert-phase', '15 --sibling x', { after: '15', description: 'x', sibling: true }, 'phase --insert 15 x --sibling', '15', 'missing_argument'],
+      ['edit-phase', '5 --force', { phase: '5', force: true }, 'phase --edit 5 --force', '5 and more', 'unexpected_argument'],
+      ['remove-phase', 'phase 5', { phase: '5' }, 'phase --remove 5', '5 --force', 'unknown_flag'],
+      ['mvp-phase', '5 --force --text', { phase: '5', force: true, text: true }, 'mvp-phase 5 --force --text', '$(x)', 'invalid_argument'],
+    ];
+    for (const [workflow, typed, values, command, wrong, reason] of table) {
+      const started = value(run.start(workflow, typed));
+      assert.deepEqual(readRecord(run.state.root, started.run).values, values, workflow);
+      const line = value(resumeCommand(run.state.ctx, started.run));
+      assert.ok(line.endsWith(`${command} --run ${started.run}`), line);
+      assert.equal(run.refusal(workflow, wrong).reason, reason, `${workflow} ${wrong}`);
+    }
+  });
+
+  test('a line break in a text of an older grammar is still a space, and flags count in the middle', () => {
+    assert.equal(parsed('add-phase', 'one\r\ntwo --ws foo three').values.description, 'one two three');
+    assert.equal(parsed('mvp-phase', '8').values.text, undefined);
+  });
+});
+
+describe('run context: value flags (#7888 rows 37 and 38)', () => {
+  const run = grammarProject();
+
+  test('a value flag that is not given is stored as null, and @run: of it is refused', () => {
+    const record = run.stored('quick-batch', '- one\n- two');
+    assert.equal(record.values.jobs, null);
+    assert.equal(record.values.file, null);
+    assert.equal(record.values.resume, null);
+    const loaded = value(readRun(run.state.ctx, record.run));
+    for (const key of ['jobs', 'file', 'resume']) {
+      assert.equal(reasonOf(substituteRunRefs(run.state.ctx, loaded, [`@run:${key}`])), 'unknown_run_key', key);
+    }
+  });
+
+  test('a given value is stored, printed by @run: and kept in the resume command', () => {
+    const record = run.stored('quick-batch', '--file tasks.md --jobs 2');
+    assert.equal(record.values.file, 'tasks.md');
+    assert.equal(record.values.jobs, '2');
+    const loaded = value(readRun(run.state.ctx, record.run));
+    assert.deepEqual(value(substituteRunRefs(run.state.ctx, loaded, ['@run:file', '@run:jobs'])), ['tasks.md', '2']);
+    const line = value(resumeCommand(run.state.ctx, record.run));
+    for (const words of ['--file tasks.md', '--jobs 2', `--run ${record.run}`]) assert.ok(line.includes(words), line);
+    assert.equal(value(run.start('quick-batch', typedAgain(line, 'quick-batch'))).run, record.run);
+  });
+
+  test('a value with a space is quoted in the resume command', () => {
+    const record = run.stored('quick-batch', '--file "my tasks.md"');
+    assert.equal(record.values.file, 'my tasks.md');
+    const line = value(resumeCommand(run.state.ctx, record.run));
+    assert.ok(line.includes('--file "my tasks.md"'), line);
+    assert.deepEqual(value(run.start('quick-batch', typedAgain(line, 'quick-batch'))).values, record.values);
+  });
+
+  test('a value with quotes comes back from the resume command, or the command is the short form', () => {
+    const record = run.stored('quick-batch', '--file \'a "b" c.md\'');
+    assert.equal(record.values.file, 'a "b" c.md');
+    const line = value(resumeCommand(run.state.ctx, record.run));
+    const typed = typedAgain(line, 'quick-batch');
+    if (typed !== `--run ${record.run}`) assert.equal(parsed('quick-batch', typed).values.file, 'a "b" c.md', line);
+    assert.deepEqual(value(run.start('quick-batch', typed)).values, record.values);
+  });
+
+  test('a value flag twice, and --resume beside --file, are flag_conflict', () => {
+    for (const text of ['--jobs 1 --jobs 2', '--file a.md --file b.md', '--resume b1 --file a.md', '--file a.md --resume b1']) {
+      assert.equal(run.refusal('quick-batch', text).reason, 'flag_conflict', text);
+    }
+  });
+
+  test('--jobs takes "auto" or a positive whole number', () => {
+    for (const jobs of ['1', '2', '10', 'auto']) {
+      assert.equal(run.stored('quick-batch', `--file a.md --jobs ${jobs}`).values.jobs, jobs);
+    }
+    for (const jobs of ['0', '-1', '1.5', 'x', 'Auto']) {
+      assert.equal(run.refusal('quick-batch', `--file a.md --jobs ${jobs}`).reason, 'invalid_argument', jobs);
+    }
+    assert.equal(run.refusal('quick-batch', '--file a.md --jobs').reason, 'flag_needs_value');
+    assert.equal(run.refusal('quick-batch', '--resume').reason, 'flag_needs_value');
+  });
+
+  test('a record with a value flag of a wrong type or outside the list is refused', () => {
+    const good = run.stored('quick-batch', '--file a.md --jobs 2');
+    for (const [key, bad] of [['jobs', '0'], ['jobs', 'x'], ['jobs', 2], ['jobs', true], ['file', 1], ['resume', ['b']],
+      ['validate', null], ['validate', 'true']]) {
+      writeRecord(run.state.root, good.run, { ...good, values: { ...good.values, [key]: bad } });
+      assert.equal(reasonOf(readRun(run.state.ctx, good.run)), 'run_unusable', `${key} = ${JSON.stringify(bad)}`);
+    }
+    writeRecord(run.state.root, good.run, { ...good, values: { ...good.values, jobs: null } });
+    assert.equal(value(readRun(run.state.ctx, good.run)).record.values.jobs, null);
+  });
+});
+
+describe('run context: the quick and quick-batch arguments (#7888 rows 17 to 21 and 25)', () => {
+  const run = grammarProject();
+
+  test('row 17: --discuss and --full are refused for quick-batch with their own text', () => {
+    for (const flag of ['--discuss', '--full']) {
+      for (const text of [`${flag} --file a.md`, `--file a.md ${flag}`, `${flag}\n- one\n- two`]) {
+        const result = run.refusal('quick-batch', text);
+        assert.equal(result.reason, 'invalid_argument', text);
+        assert.ok(result.message.includes(`quick-batch does not support ${flag}`), result.message);
+      }
+    }
+  });
+
+  test('row 18: --full implies the three modes, and the three modes are full', () => {
+    const modes = ({ discuss, research, validate, full }) => [discuss, research, validate, full];
+    for (const text of ['--full do x', '--full --discuss do x', '--discuss --research --validate do x']) {
+      assert.deepEqual(modes(run.stored('quick', text).values), [true, true, true, true], text);
+    }
+    assert.deepEqual(modes(run.stored('quick', '--discuss --research do x').values), [true, true, false, false]);
+    assert.deepEqual(modes(run.stored('quick', 'do x').values), [false, false, false, false]);
+  });
+
+  test('row 19: a flag of quick counts at each place in the text, and "--" first makes all of it text', () => {
+    for (const text of ['--validate fix it', 'fix --validate it', 'fix it --validate', '"fix it --validate"']) {
+      const { values } = run.stored('quick', text);
+      assert.deepEqual([values.task, values.validate], ['fix it', true], text);
+    }
+    const literal = run.stored('quick', '-- fix --validate it').values;
+    assert.deepEqual([literal.task, literal.validate], ['fix --validate it', false]);
+    assert.equal(run.stored('quick', 'say "hi" --text').values.text, true);
+    assert.equal(run.stored('quick', 'say "hi" --text').values.task, 'say "hi"');
+  });
+
+  test('row 20: a flag of quick-batch counts before the list and at the end, and is text inside it', () => {
+    const list = '- add a --validate option\n--research\n- add --full and --discuss to the help';
+    const inside = run.stored('quick-batch', list).values;
+    assert.deepEqual([inside.validate, inside.research], [false, false]);
+    assert.deepEqual(quickBatch.parseTaskList(inside.tasks), quickBatch.parseTaskList(list));
+    for (const text of [`--validate --jobs 2\n${list}`, `${list}\n--validate --jobs 2`, `--validate\n${list}\n--jobs 2`]) {
+      const { values } = run.stored('quick-batch', text);
+      assert.deepEqual([values.validate, values.research, values.jobs], [true, false, '2'], text);
+      assert.deepEqual(quickBatch.parseTaskList(values.tasks), quickBatch.parseTaskList(list), text);
+    }
+    const guarded = run.stored('quick-batch', '-- - one\n- document --research').values;
+    assert.equal(guarded.research, false);
+    assert.deepEqual(quickBatch.parseTaskList(guarded.tasks), quickBatch.parseTaskList('- one\n- document --research'));
+  });
+
+  test('row 21: the task list keeps its lines and its characters', () => {
+    for (const list of [
+      '- one\n- two', '- one\r\n- two\r\n', '-\tone\n-\ttwo', '- say "a b"\n- it\'s done', '- run $(x)\n- use `y`', '1. one\n2. two',
+      '- only one',
+    ]) {
+      const { values } = run.stored('quick-batch', list);
+      assert.deepEqual(quickBatch.parseTaskList(values.tasks), quickBatch.parseTaskList(list), JSON.stringify(list));
+    }
+  });
+
+  test('row 21, property: a list without flags gives the same tasks after the record', () => {
+    const word = fc.string({ unit: fc.constantFrom('a', 'Z', '7', '.', '$', '(', ')', '`', 'ü', '"', "'", '-'), minLength: 1, maxLength: 6 })
+      .map((w) => `w${w}`);
+    const task = fc.array(word, { minLength: 1, maxLength: 4 }).map((words) => words.join(' '));
+    fc.assert(fc.property(fc.array(task, { minLength: 2, maxLength: 6 }), fc.constantFrom('\n', '\r\n'), (tasks, end) => {
+      const list = tasks.map((t) => `- ${t}`).join(end);
+      const got = parsed('quick-batch', list);
+      assert.deepEqual(quickBatch.parseTaskList(got.values.tasks), quickBatch.parseTaskList(list));
+    }), { numRuns: 100 });
+  });
+
+  test('row 25: "resume <slug>" is a subcommand of quick, with the slug rule', () => {
+    for (const slug of ['a', 'fix-login-2', 'a'.repeat(60)]) {
+      const { values } = run.stored('quick', `resume ${slug}`);
+      assert.deepEqual([values.resume, values.task ?? null], [slug, null], slug);
+    }
+    const flagged = run.stored('quick', 'resume a --validate').values;
+    assert.deepEqual([flagged.resume, flagged.validate], ['a', true]);
+    for (const text of [`resume ${'a'.repeat(61)}`, 'resume ../x', 'resume A', 'resume -a']) {
+      assert.equal(run.refusal('quick', text).reason, 'invalid_argument', text);
+    }
+    assert.equal(run.refusal('quick', 'resume').reason, 'missing_argument');
+    const text = run.stored('quick', 'fix the resume button').values;
+    assert.deepEqual([text.task, text.resume ?? null], ['fix the resume button', null]);
   });
 });

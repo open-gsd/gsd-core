@@ -33,11 +33,11 @@ Reinicie seu ambiente de execução após a atualização para carregar os novos
 
 | Flag | O que faz |
 |------|-----------|
-| `--sync` | Após atualizar, sincroniza habilidades do registro GSD |
+| `--sync --from <runtime> --to <runtime>` | Verifica as skills GSD de um runtime. `--to` deve indicar o mesmo runtime que `--from` |
 | `--reapply` | Após atualizar, mescla arquivos GSD modificados localmente de volta a partir de `gsd-local-patches/` |
 
 ```bash
-/gsd-update --sync        # Update and sync skills
+/gsd-update --sync --from claude --to claude   # Verifica as skills de um runtime
 /gsd-update --reapply     # Update and reapply local patches
 ```
 

@@ -43,11 +43,11 @@ Output: `{padded_phase}-REVIEW.md` in the phase directory, plus an inline summar
 <context>
 Phase: specified in the `<arguments>` block (the first positional argument is the phase number).
 
-Optional flags parsed from the `<arguments>` block:
+Optional flags of the `<arguments>` block. The workflow reads them one time, with `run start`:
 - `--depth=VALUE`: Depth override (`quick`, `standard`, or `deep`). When provided, this overrides `workflow.code_review_depth`.
 - `--files=file1,file2,...`: Explicit file list override, which has the highest precedence for file scoping. When provided, the workflow skips `SUMMARY.md` extraction and the git diff fallback entirely.
 
-Context files (`CLAUDE.md`, `SUMMARY.md`, and phase state) are resolved inside the workflow via `gsd_run query init.phase-op` and delegated to the agent via `<required_reading>` blocks.
+The workflow reads the values of the phase with `gsd_run query init.code-review`. The verb `review.scope` names the files, and the agent gets them in a `<required_reading>` block.
 
 ## Outside a phase
 
@@ -59,7 +59,7 @@ Each lane declares its own model key, which is not always its slug (for example,
 </context>
 
 <process>
-This command is a thin dispatch layer that parses arguments and delegates to the workflow.
+This command is a thin dispatch layer that delegates to the workflow. The workflow reads the arguments, and it refuses an unknown flag.
 
 Execute the workflow end-to-end.
 

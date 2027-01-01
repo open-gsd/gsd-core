@@ -163,9 +163,9 @@
       "reductionPct": 33.87
     },
     "gsd-core/workflows/help/modes/full.md": {
-      "offTokens": 10382,
-      "onTokens": 6998,
-      "reductionPct": 32.59
+      "offTokens": 10424,
+      "onTokens": 7025,
+      "reductionPct": 32.61
     }
   }
 }

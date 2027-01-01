@@ -38,10 +38,12 @@ const GIT = 'git -c commit.gpgsign=false -c user.email=t@example.test -c user.na
  * `main` (so a base chosen from the sub-repo's default branch is distinguishable from the requested one). The target
  * fence runs with `target` as its first argument, then the companion-PR fence runs against `repoRel`.
  */
-function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash' }) {
+function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash', prepare = () => {} }) {
   const dir = createTempDir('gsd-5972-');
   try {
     const out = path.join(dir, 'out.log');
+    const gitLog = path.join(dir, 'git.log');
+    prepare(dir);
     const script = [
       'gsd_run() { echo main; }',
       'gh() { printf "%s\\n" "$@" > "$GH_ARGS"; }',
@@ -55,13 +57,14 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       runCompanion ? [
         `ROOT="$PWD"; REPO_REL="${repoRel}"; SUB_BRANCH=feature-sub-pr; COMMIT_MSG=m`,
         `RESULT='{"remote_slug":"o/r"}'`,
+        'git() { printf "%s\\n" "$*" >> "$GIT_LOG"; command git "$@"; }',
         COMPANION_FENCE,
       ].join('\n') : '',
     ].join('\n');
     const res = runHook('-c', [script], {
       interpreter,
       cwd: dir,
-      env: { ...process.env, TARGET_ARG: target, GH_ARGS: out, PR_BASE_OUT: path.join(dir, 'base.txt') },
+      env: { ...process.env, TARGET_ARG: target, GH_ARGS: out, PR_BASE_OUT: path.join(dir, 'base.txt'), GIT_LOG: gitLog },
     });
     assert.equal(res.exitCode, 0, res.stderr);
     const base = fs.readFileSync(path.join(dir, 'base.txt'), 'utf8');
@@ -70,7 +73,8 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       const argv = splitLines(fs.readFileSync(out, 'utf8'));
       ghBase = argv[argv.indexOf('--base') + 1];
     }
-    return { prBase: base, ghBase };
+    const gitCalls = fs.existsSync(gitLog) ? splitLines(fs.readFileSync(gitLog, 'utf8')).filter(Boolean) : [];
+    return { prBase: base, ghBase, gitCalls, stderr: res.stderr };
   } finally {
     cleanup(dir);
   }
@@ -85,6 +89,29 @@ describe('#5972: gh receives the bare base branch, derived once from the target'
 
   test('target origin/main on the unsafe-path branch: the companion PR base is main, not origin/main', () => {
     assert.equal(run({ target: 'origin/main', repoRel: '../outside' }).ghBase, 'main');
+  });
+
+  test('#8113: a folder that is not a repository of its own is refused before git runs in it', () => {
+    const folders = require('./helpers/sub-repo-folders.cjs');
+    const kinds = [
+      ['plain', (dir) => fs.mkdirSync(path.join(dir, 'plain'))],
+      ['loose', (dir) => folders.makeLooseRepositoryFolder(path.join(dir, 'loose'))],
+      ['empty', (dir) => fs.mkdirSync(path.join(dir, 'empty', '.git'), { recursive: true })],
+      ['beside', (dir) => fs.mkdirSync(path.join(folders.makeLooseRepositoryFolder(path.join(dir, 'beside')), '.git'))],
+      ['parent/invalid', (dir) => {
+        const dotGit = path.join(folders.makePlainFolder(folders.makeRepo(path.join(dir, 'parent')), 'invalid'), '.git');
+        fs.mkdirSync(dotGit);
+        fs.writeFileSync(path.join(dotGit, 'HEAD'), 'x\n');
+      }],
+    ];
+    for (const [repoRel, prepare] of kinds) {
+      const r = run({ target: 'main', repoRel, prepare });
+      assert.deepEqual(r.gitCalls.filter((call) => call.startsWith('-C ')), [], repoRel);
+      assert.match(r.stderr, new RegExp(`Refusing .*${repoRel}`));
+      assert.equal(r.ghBase, 'main', repoRel);
+    }
+    const own = run({ target: 'main' });
+    assert.ok(own.gitCalls.some((call) => call.startsWith('-C ')), 'the own repository is asked for the base branch');
   });
 
   test('target main is unchanged', () => {
