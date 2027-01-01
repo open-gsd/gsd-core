@@ -627,10 +627,14 @@ function fetchEnv(cwd: string): Record<string, string> | undefined {
   return { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 }
 
-/** Whether `name` can be given to git as the name of a new or existing branch. */
+/**
+ * Whether `name` can be given to git as the name of a new or existing branch. The answer is the same in each repository,
+ * so git is asked in the project folder: the top of the checkout is a line of git's answer, which a line break in its
+ * path cuts short.
+ */
 export function isWorkBranchName(ctx: ProjectContext, name: string): boolean {
   requireProjectContext(ctx, 'isWorkBranchName');
-  return !name.startsWith('-') && stepGit(ctx.worktreeRoot, ['check-ref-format', '--branch', name]).exitCode === 0;
+  return !name.startsWith('-') && stepGit(ctx.projectRoot, ['check-ref-format', '--branch', name]).exitCode === 0;
 }
 
 /**
@@ -640,11 +644,19 @@ export function isWorkBranchName(ctx: ProjectContext, name: string): boolean {
 export function switchToWorkBranch(
   ctx: ProjectContext,
   name: string,
+  options: { ofRun?: boolean } = {},
 ): GitStep<{ branch: string; created: boolean; warnings: BranchWarning[] }> {
   requireProjectContext(ctx, 'switchToWorkBranch');
   const cwd = ctx.worktreeRoot;
+  // #7976: before git's own check, so that each such name gets the same words. A run keeps the name that it records.
+  if (isShellUnsafeText(name)) {
+    return failed('usage', shellUnsafeMessage('Branch name', name, options.ofRun ? 'Start a new run.' : 'Give a different branch name.'));
+  }
   if (!isWorkBranchName(ctx, name)) {
     return failed('usage', `not a branch name: ${printableArg(name)}`);
+  }
+  if (!fs.existsSync(cwd)) {
+    return failed('unknown', `there is no folder ${printableArg(cwd)}, which git gave as the top of the repository, so no branch was made`);
   }
   const warnings: BranchWarning[] = [];
   if (stepGit(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`]).exitCode === 0) {
@@ -667,14 +679,15 @@ export function switchToWorkBranch(
   if (!verified) {
     return failed('base_branch_unverified', 'git could not report the default branch, so no branch was made');
   }
-  // #7888: the configured name is read as a branch only, never as an option or another ref.
-  if (base.startsWith('-') || stepGit(cwd, ['check-ref-format', `refs/heads/${base}`]).exitCode !== 0) {
-    return failed('base_branch_unverified', `the default branch ${printableArg(base)} is not a branch name, so no branch was made`);
-  }
-  // #7976: git permits some characters that GSD refuses in each branch value, as `git.base-branch` does.
+  // #7976: GSD refuses characters that git permits, as `git.base-branch` does; this comes first, so that each such
+  // value gets the remedy.
   if (isShellUnsafeText(base)) {
     const { what, remedy } = baseBranchWording(configured);
     return failed('base_branch_unverified', shellUnsafeMessage(what, base, remedy));
+  }
+  // #7888: the configured name is read as a branch only, never as an option or another ref.
+  if (base.startsWith('-') || stepGit(cwd, ['check-ref-format', `refs/heads/${base}`]).exitCode !== 0) {
+    return failed('base_branch_unverified', `the default branch ${printableArg(base)} is not a branch name, so no branch was made`);
   }
   const remoteBase = `refs/remotes/origin/${base}`;
   const fetch = stepGit(cwd, [...STALL_LIMITS, 'fetch', '--quiet', 'origin', `refs/heads/${base}`], fetchEnv(cwd));

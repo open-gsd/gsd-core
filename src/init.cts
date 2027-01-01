@@ -1836,12 +1836,16 @@ function cmdInitQuick(
     ? quickResume.quickBranchName(config.quick_branch_template as string, branchId, slug || '')
     : null;
   refuseUnsafeSetting('project_code', config.project_code);
-  refuseUnsafeSetting('git.quick_branch_template', config.quick_branch_template);
-  // A name that a run records is not one of the setting; the check below names the run.
-  if (!settled) refuseUnsafeSetting('git.quick_branch_template', quickBranchName, 'The branch name from the setting');
+  // #7976: the setting is checked where a call makes a name from it. A run that goes on keeps its recorded name, and a
+  // read-only call prints no name that the check below does not pass.
+  const readOnly = options['readOnly'] === true;
+  if (!settled && !readOnly) {
+    refuseUnsafeSetting('git.quick_branch_template', config.quick_branch_template);
+    refuseUnsafeSetting('git.quick_branch_template', quickBranchName, 'The branch name from the setting');
+  }
   // #7888: refused here, before a folder or a record holds a name that a later call cannot use. A call that stores no
-  // name and makes no branch is not refused; it prints none.
-  const stores = run !== undefined && options['readOnly'] !== true;
+  // name is not refused for it; it prints none.
+  const stores = run !== undefined && !readOnly;
   if (quickBranchName !== null && (isUnsafeFolderName(quickBranchName) || !isWorkBranchName(ctx, quickBranchName))) {
     if (!stores) quickBranchName = null;
     else error(

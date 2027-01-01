@@ -844,7 +844,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     });
   }
 
-  function routeGit({ args, cwd, raw, ctx }) {
+  function routeGit({ args, cwd, raw, ctx, workstreamContext }) {
     const subcommand = args[1];
     if (subcommand === 'base-branch') {
       cmdGitBaseBranch(ctx, args.slice(2));
@@ -879,7 +879,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     let step;
     if (subcommand === 'work-branch') {
       if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);
-      step = git.switchToWorkBranch(ctx, word);
+      step = git.switchToWorkBranch(ctx, word, { ofRun: Boolean(workstreamContext?.runId) });
     } else if (subcommand === 'commit-changes') {
       if (!word) error('Usage: git commit-changes <message>', ERROR_REASON.USAGE);
       const { planningRoot } = require('./lib/planning-workspace.cjs');

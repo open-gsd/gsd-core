@@ -356,6 +356,8 @@ do not dispatch until the check passes.
 
 **Worktree manifest.** When `isolation` is `harness-worktree`, write the file `${QUICK_DIR}/${quick_id}-worktrees.json` with your file tool. Its content is `{"worktrees":[]}`. A call names it as `@run:task_dir/{quick_id}-worktrees.json`.
 
+**End words.** In the `Agent()` call below, replace each `{random}` with 8 characters that you choose, so that no path can end a heredoc.
+
 **Harness flag.** In the `Agent()` call below, replace `{harnessFlag}` with `harness_flag` and a comma when `isolation` is `harness-worktree`, else with nothing.
 
 Spawn gsd-executor with plan reference:
@@ -378,9 +380,9 @@ FIRST ACTION after the worktree branch check: ensure the quick PLAN.md exists at
 
 \`\`\`bash
 QUICK_PLAN_COMMIT="{plan_commit}"
-IFS= read -r QUICK_PLAN_PATH <<'GSD_PATH'
+IFS= read -r QUICK_PLAN_PATH <<'GSD_PATH_{random}'
 ${QUICK_DIR_REL}/${quick_id}-PLAN.md
-GSD_PATH
+GSD_PATH_{random}
 if [ ! -f "$QUICK_PLAN_PATH" ]; then
   mkdir -p "$(dirname "$QUICK_PLAN_PATH")"
   git show "${QUICK_PLAN_COMMIT}:${QUICK_PLAN_PATH}" > "$QUICK_PLAN_PATH" || {
@@ -388,9 +390,9 @@ if [ ! -f "$QUICK_PLAN_PATH" ]; then
     exit 42
   }
 fi
-${DISCUSS_MODE ? `IFS= read -r QUICK_CONTEXT_PATH <<'GSD_PATH'
+${DISCUSS_MODE ? `IFS= read -r QUICK_CONTEXT_PATH <<'GSD_PATH_{random}'
 ${QUICK_DIR_REL}/${quick_id}-CONTEXT.md
-GSD_PATH
+GSD_PATH_{random}
 if [ ! -f "$QUICK_CONTEXT_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUICK_CONTEXT_PATH" 2>/dev/null; then
   mkdir -p "$(dirname "$QUICK_CONTEXT_PATH")"
   git show "${QUICK_PLAN_COMMIT}:$QUICK_CONTEXT_PATH" > "$QUICK_CONTEXT_PATH" || {
@@ -398,9 +400,9 @@ if [ ! -f "$QUICK_CONTEXT_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUIC
     exit 42
   }
 fi
-` : ''}${RESEARCH_MODE ? `IFS= read -r QUICK_RESEARCH_PATH <<'GSD_PATH'
+` : ''}${RESEARCH_MODE ? `IFS= read -r QUICK_RESEARCH_PATH <<'GSD_PATH_{random}'
 ${QUICK_DIR_REL}/${quick_id}-RESEARCH.md
-GSD_PATH
+GSD_PATH_{random}
 if [ ! -f "$QUICK_RESEARCH_PATH" ] && git cat-file -e "${QUICK_PLAN_COMMIT}:$QUICK_RESEARCH_PATH" 2>/dev/null; then
   mkdir -p "$(dirname "$QUICK_RESEARCH_PATH")"
   git show "${QUICK_PLAN_COMMIT}:$QUICK_RESEARCH_PATH" > "$QUICK_RESEARCH_PATH" || {
