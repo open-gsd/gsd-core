@@ -29,6 +29,7 @@ const {
   remergeDiffSupported,
   SCOPE_EXCLUSION_PATHSPECS,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { readModifiedFilesContent } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -2020,6 +2021,67 @@ describe('resolveEvaluationScope — a linked worktree of the project', () => {
     assert.equal(scope.reason, 'checkout-unanswered:other-top-level');
   });
 
+  test('a branch without a commit in the main checkout does not stop the scope of the worktree', () => {
+    const { repo, inTree, main, work } = worktreeFixture();
+    summarize(repo, [main, work]);
+    repo.git('checkout', '-q', '--orphan', 'void');
+    for (const unit of [PLAN, PHASE]) {
+      const scope = resolveFrom(inTree.dir, unit);
+      assert.equal(scope.status, 'resolved', scope.reason);
+      assert.deepEqual(scope.files, ['src/wt.js']);
+    }
+  });
+
+  test('the decision coverage reads the listed files in the checkout of the shell', () => {
+    const { repo, inTree } = worktreeFixture();
+    write(repo.dir, 'src/shared.js', 'of the main checkout\n');
+    write(inTree.dir, 'src/shared.js', 'of the worktree\n');
+    const summary = '---\nfiles_modified:\n  - src/shared.js\n---\n';
+    const read = (dir) => readModifiedFilesContent(resolveProjectContext(dir), [summary]);
+    assert.deepEqual(read(inTree.dir), { kind: 'found', value: 'of the worktree\n' });
+    assert.deepEqual(read(repo.dir), { kind: 'found', value: 'of the main checkout\n' });
+  });
+
+  // `core.worktree` of the main checkout moves the place of the project folder relative to the top: the same relative
+  // path from the worktree leads out of it, here to another repository and to the main checkout.
+  for (const [layout, beside] of [['to another repository', false], ['back to the main checkout', true]]) {
+    test(`a folder that would lead ${layout} is a reason, not a scope`, () => {
+      const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-out-'));
+      dirs.push(holder);
+      const main = path.join(holder, 'a', 'main');
+      const tree = path.join(holder, beside ? 'a' : 'b', 'wt');
+      fs.mkdirSync(path.join(holder, 'a', 'other'), { recursive: true });
+      const gitIn = (dir) => (...args) => gitOrThrow(args, { cwd: dir, env: { ...process.env, ...IDENTITY } }).trim();
+      gitOrThrow(['init', '--initial-branch=main', main], { cwd: holder, env: { ...process.env, ...IDENTITY } });
+      const repo = { dir: main, git: gitIn(main) };
+      commit(repo, 'README.md', 'chore: base');
+      repo.git('worktree', 'add', '-q', '-b', 'feature', tree);
+      if (!beside) {
+        const stranger = path.join(holder, 'b', 'main');
+        gitOrThrow(['init', '--initial-branch=main', stranger], { cwd: holder, env: { ...process.env, ...IDENTITY } });
+        commit({ dir: stranger, git: gitIn(stranger) }, 'unrelated.js', 'feat(03-01): unrelated');
+      }
+      repo.git('config', 'core.worktree', path.join(holder, 'a', 'other'));
+      const ctx = { ...resolveProjectContext(tree), projectRoot: main };
+      const scope = resolveEvaluationScope(ctx, PLAN);
+      assert.equal(scope.status, 'unresolvable');
+      assert.equal(scope.reason, 'project-folder-not-in-checkout');
+    });
+  }
+
+  test('a project folder of the worktree that is a link to another repository is a reason', (t) => {
+    if (process.platform === 'win32') return t.skip('a folder link needs a privilege on Windows');
+    const { repo, inTree } = worktreeFixture('proj');
+    const far = makeRepo();
+    commit(far, 'unrelated.js', 'feat(03-01): unrelated');
+    inTree.git('rm', '-r', '-q', 'proj');
+    fs.symlinkSync(far.dir, path.join(inTree.dir, 'proj'));
+    const ctx = { ...resolveProjectContext(inTree.dir), projectRoot: path.join(repo.dir, 'proj') };
+    const scope = resolveEvaluationScope(ctx, PLAN);
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'project-folder-not-in-checkout');
+  });
+
   test('from a repository of its own that is not of the project, the project folder is read', () => {
     const repo = makeRepo();
     const a = commit(repo, 'src/a.js', 'feat(03-01): a');
@@ -2056,5 +2118,8 @@ describe('resolveEvaluationScope — a linked worktree of a sub-repo', () => {
     assert.deepEqual(scope.commits.map((c) => c.sha), [work]);
     // From the sub-repo itself, its own branch is read as before.
     assert.deepEqual(planFrom(backend).commits.map((c) => c.sha), [main]);
+    // The decision coverage reads a listed file of the sub-repo in the worktree too.
+    const summary = '---\nfiles_modified:\n  - backend/src/wt.js\n---\n';
+    assert.deepEqual(readModifiedFilesContent(resolveProjectContext(tree), [summary]), { kind: 'found', value: 'src/wt.js\n' });
   });
 });
