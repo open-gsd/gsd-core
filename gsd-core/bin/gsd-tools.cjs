@@ -6693,6 +6693,12 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
       : checkAt !== -1 && typeof args[checkAt + 1] === 'string' && args[checkAt + 1].replace(/\./g, '-') === 'regression-gate' ? args.slice(checkAt + 2)
       : null;
     if (rest !== null) {
+      // A quick task's flag (#6533, ADR-6178 D3): refused here, before the gate parser and the run lookup,
+      // with the same refusal the check router gives every other verb (src/check-command-router.cts).
+      const QUICK_FLAG_RE = /^--quick(?:-|=|$)/;
+      if (rest.some((arg) => QUICK_FLAG_RE.test(arg))) {
+        error(`check ${JSON.stringify('regression-gate')} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
+      }
       // eslint-disable-next-line local/named-args-spec-from-registry -- global flag, parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts); it is still in argv before the --raw strip below
       const read = readGateArgs('regression-gate', rest.filter((arg) => arg !== '--raw'));
       if ('failure' in read) error(read.failure.message, ERROR_REASON.USAGE);
