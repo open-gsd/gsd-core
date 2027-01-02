@@ -6687,15 +6687,19 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // shared gate parser before the run record is looked up, so a word too many or an undeclared
   // flag is a usage refusal, not `run_not_found`. `--raw` is still in argv here; it is global.
   {
-    const dottedAt = args.indexOf('check.regression-gate');
-    const checkAt = args.indexOf('check');
-    const rest = dottedAt !== -1 ? args.slice(dottedAt + 1)
-      : checkAt !== -1 && typeof args[checkAt + 1] === 'string' && args[checkAt + 1].replace(/\./g, '-') === 'regression-gate' ? args.slice(checkAt + 2)
+    // Command position only: the first non-flag token. A `check` word later in
+    // argv (a value, a subcommand argument) is not this verb.
+    let commandAt = 0;
+    if (args[commandAt] === 'query') commandAt += 1;
+    while (typeof args[commandAt] === 'string' && args[commandAt].startsWith('-')) commandAt += 1;
+    const rest = args[commandAt] === 'check.regression-gate' ? args.slice(commandAt + 1)
+      : args[commandAt] === 'check' && typeof args[commandAt + 1] === 'string' && args[commandAt + 1].replace(/\./g, '-') === 'regression-gate' ? args.slice(commandAt + 2)
       : null;
     if (rest !== null) {
       // A quick task's flag (#6533, ADR-6178 D3): refused here, before the gate parser and the run lookup,
       // with the same refusal the check router gives every other verb (src/check-command-router.cts).
-      const QUICK_FLAG_RE = /^--quick(?:-|=|$)/;
+      // The same scope as the router's QUICK_FLAG_RE: --quick and --quick-modes only, not --quick-id.
+      const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
       if (rest.some((arg) => QUICK_FLAG_RE.test(arg))) {
         error(`check ${JSON.stringify('regression-gate')} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
       }

@@ -10,9 +10,39 @@
  * for a synchronous caller.
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { platformRemoveSync } from './shell-command-projection.cjs';
+
+const MAX_CONFIG_BYTES = 1024 * 1024;
+
+/** The file's text, or null when it is missing or larger than `maxBytes`. */
+function readBoundedFile(file: string, maxBytes: number): string | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size > maxBytes) return null;
+    const buffer = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const read = fs.readSync(fd, buffer, offset, size - offset, offset);
+      if (read === 0) break;
+      offset += read;
+    }
+    return buffer.subarray(0, offset).toString('utf-8');
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 export interface RegressionGateInput {
   cwd: string;
@@ -46,7 +76,9 @@ export interface RegressionGateAnswer {
 /** The `workflow` section of `<planningDir>/config.json`, or `{}` when it cannot be read. */
 function workflowConfig(planningDir: string): Record<string, unknown> {
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(planningDir, 'config.json'), 'utf-8'));
+    const text = readBoundedFile(path.join(planningDir, 'config.json'), MAX_CONFIG_BYTES);
+    if (text === null) return {};
+    const parsed: unknown = JSON.parse(text);
     if (typeof parsed === 'object' && parsed !== null && typeof (parsed as { workflow?: unknown }).workflow === 'object'
       && (parsed as { workflow?: unknown }).workflow !== null) {
       return (parsed as { workflow: Record<string, unknown> }).workflow;
@@ -66,28 +98,76 @@ function resolveCommand(input: RegressionGateInput, workflow: Record<string, unk
 }
 
 function resolveTimeoutSeconds(input: RegressionGateInput, workflow: Record<string, unknown>): number {
-  if (typeof input.timeoutSeconds === 'number' && Number.isFinite(input.timeoutSeconds) && input.timeoutSeconds >= 0) {
+  // 0 is not a timeout: `spawn` with no deadline waits forever. A non-positive
+  // value falls through to the configured value, then to the default.
+  if (typeof input.timeoutSeconds === 'number' && Number.isFinite(input.timeoutSeconds) && input.timeoutSeconds > 0) {
     return input.timeoutSeconds;
   }
   const configured = workflow['test_gate_timeout'];
   const number = typeof configured === 'number' || (typeof configured === 'string' && configured.trim() !== '')
     ? Number(configured) : NaN;
   // The pre-existing default of the step file and of execute-run's gate.
-  return Number.isFinite(number) && number >= 0 ? number : 600;
+  return Number.isFinite(number) && number > 0 ? number : 600;
 }
 
+// The runner runs in a helper process: a synchronous caller cannot poll a
+// child while its own event loop is blocked, so the helper owns the child,
+// kills its whole process group at the deadline, and writes the exit code.
+// Only a deadline kill is a timeout (124); a signal death of the runner
+// itself is reported with exit code 1, never as a timeout.
+const RUNNER_HELPER = `
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const [command, cwd, ms, resultFile] = process.argv.slice(1);
+const child = spawn(command, [], { shell: true, cwd, detached: process.platform !== 'win32', stdio: 'ignore', windowsHide: true });
+let timedOut = false;
+const killGroup = (signal) => {
+  if (child.pid !== undefined && process.platform !== 'win32') {
+    try { process.kill(-child.pid, signal); return; } catch { /* group already gone */ }
+  }
+  child.kill(signal);
+};
+const timer = setTimeout(() => {
+  timedOut = true;
+  killGroup('SIGTERM');
+  setTimeout(() => killGroup('SIGKILL'), 200);
+}, Number(ms));
+const done = (exitCode) => {
+  clearTimeout(timer);
+  try { fs.writeFileSync(resultFile, JSON.stringify({ exitCode })); } catch { /* the poller falls back to 1 */ }
+};
+child.on('exit', (code) => done(timedOut ? 124 : (code ?? 1)));
+child.on('error', () => done(1));
+`;
+
+const RESULT_POLLER = `
+const fs = require('node:fs');
+const view = new Int32Array(new SharedArrayBuffer(4));
+while (!fs.existsSync(process.argv[1])) Atomics.wait(view, 0, 0, 10);
+`;
+
 function defaultRun(call: RegressionGateCall): RegressionGateRunResult {
-  const result = spawnSync(call.command, [], {
-    shell: true,
-    cwd: call.cwd,
-    timeout: call.timeoutSeconds * 1000,
-    killSignal: 'SIGTERM',
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  const timedOut = (result.error as { code?: string } | undefined)?.code === 'ETIMEDOUT'
-    || (result.status === null && result.signal !== null);
-  return { exitCode: timedOut ? 124 : result.status ?? 1, output: '' };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-regression-gate-'));
+  const resultFile = path.join(dir, 'result.json');
+  try {
+    const helper = spawn(process.execPath, ['-e', RUNNER_HELPER, call.command, call.cwd, String(call.timeoutSeconds * 1000), resultFile], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    helper.unref();
+    const waited = spawnSync(process.execPath, ['-e', RESULT_POLLER, resultFile], {
+      timeout: (call.timeoutSeconds + 10) * 1000,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (waited.error !== undefined || waited.status !== 0) return { exitCode: 1, output: '' };
+    const parsed = JSON.parse(fs.readFileSync(resultFile, 'utf-8')) as { exitCode?: unknown };
+    return { exitCode: typeof parsed.exitCode === 'number' ? parsed.exitCode : 1, output: '' };
+  } catch {
+    return { exitCode: 1, output: '' };
+  } finally {
+    platformRemoveSync(dir, { recursive: true, force: true });
+  }
 }
 
 function answerFor(call: RegressionGateCall, exitCode: number): RegressionGateAnswer {
@@ -122,8 +202,15 @@ export function runRegressionGate(
   if (input.priorFiles !== undefined && input.priorFiles.length === 0) {
     return { block: false, reason: null, message: '', command: call.command, exit_code: 0 };
   }
-  const result = (deps.run ?? defaultRun)(call) as RegressionGateRunResult;
-  return answerFor(call, result.exitCode ?? 1);
+  const result = (deps.run ?? defaultRun)(call);
+  if (result !== null && typeof result === 'object' && typeof (result as { then?: unknown }).then === 'function') {
+    return {
+      block: true, reason: 'async-runner',
+      message: `Regression gate runner returned a promise for ${call.command}; the synchronous gate requires a synchronous runner.`,
+      command: call.command, exit_code: 1,
+    };
+  }
+  return answerFor(call, (result as RegressionGateRunResult | undefined)?.exitCode ?? 1);
 }
 
 /** The gate, for an async caller. The runner may answer synchronously or with a promise. */
@@ -141,5 +228,5 @@ export async function regressionGate(
     return { block: false, reason: null, message: '', command: call.command, exit_code: 0 };
   }
   const result = await (deps.run ?? defaultRun)(call);
-  return answerFor(call, result.exitCode ?? 1);
+  return answerFor(call, result?.exitCode ?? 1);
 }

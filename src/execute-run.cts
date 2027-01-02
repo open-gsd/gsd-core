@@ -89,11 +89,11 @@ function setting(ctx: ProjectContext, key: string): unknown {
   return found.found ? found.value : undefined;
 }
 
-/** A configured number of at least zero, else `fallback`. */
+/** A configured positive number, else `fallback`: a duration or a count of zero is never a setting. */
 function numberSetting(ctx: ProjectContext, key: string, fallback: number): number {
   const value = setting(ctx, key);
   const number = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '') ? Number(value) : NaN;
-  return Number.isFinite(number) && number >= 0 ? number : fallback;
+  return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
 // ─── What a run records ──────────────────────────────────────────────────────
@@ -201,9 +201,24 @@ function waveState(
   return written.ok ? good(waveAnswer(written.value, wave)) : written;
 }
 
+/** A shell metacharacter, a quote, a backslash or a whitespace/control character: never part of a test file name. */
+const UNSAFE_TEST_FILE_RE = /[&|<>^%\"'$;\\`() \t\r\n\x00-\x1f\x7f]/;
+
+/** Whether `file` may reach a shell string (the pytest command of the regression gate). */
+function isUnsafeTestFile(file: string): boolean {
+  return file === '' || UNSAFE_TEST_FILE_RE.test(file);
+}
+
+function unsafeTestFileRefusal(file: string): Result<never> {
+  return fail(ERROR_REASON.INVALID_ARGUMENT,
+    `not a test file name: "${file.slice(0, 80)}". A test file name may not carry shell metacharacters (& | < > ^ % " ' $ ; \\ \` ( )), whitespace or control characters.`);
+}
+
 /** Replaces the collected test files of the run with the lines of `text`. */
 function setTestFiles(ctx: ProjectContext, id: string, text: string): Result<{ test_files: string[] }> {
   const files = text.split(/\r?\n/).filter((line) => line.trim() !== '');
+  const unsafe = files.find(isUnsafeTestFile);
+  if (unsafe !== undefined) return unsafeTestFileRefusal(unsafe);
   const written = runContext.updateRunState(ctx, id, (state) => good({ ...state, test_files: files }));
   return written.ok ? good({ test_files: files }) : written;
 }
@@ -703,8 +718,10 @@ function executorPrompt(
         `FATAL: found no executor prompt file, or more than one, for plan ${plan}. Halting.`, { prompt: null });
     }
     const text = fs.readFileSync(files[0], 'utf-8');
-    platformRemoveSync(files[0], { force: true });
     const fault = PROMPT_FAULTS.find(([holds]) => holds(text));
+    // One-shot consumption: the file is removed only after its text is read and
+    // checked, so a fault leaves no retryable state behind either.
+    platformRemoveSync(files[0], { force: true });
     return fault === undefined
       ? answer(false, null, '', { prompt: text })
       : answer(true, 'prompt-rejected', fault[1](plan), { prompt: null });
@@ -782,18 +799,54 @@ function isFile(root: string, name: string): boolean {
   }
 }
 
+/** The collected test files of the run, or undefined when no collection was made. */
+function collectedTestFiles(run: RunOfPlan): string[] | undefined {
+  const stored = run.state['test_files'];
+  if (!Array.isArray(stored)) return undefined;
+  return stored.filter((file): file is string => typeof file === 'string' && file !== '');
+}
+
+const MAX_MAKEFILE_BYTES = 1024 * 1024;
+
+/** The file's text, or null when it is missing or larger than `maxBytes`. */
+function readBoundedFile(file: string, maxBytes: number): string | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size > maxBytes) return null;
+    const buffer = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const read = fs.readSync(fd, buffer, offset, size - offset, offset);
+      if (read === 0) break;
+      offset += read;
+    }
+    return buffer.subarray(0, offset).toString('utf-8');
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** The test command the regression gate runs, by the order the step file used. */
-function regressionCommand(ctx: ProjectContext, run: RunOfPlan): string {
+function regressionCommand(ctx: ProjectContext, run: RunOfPlan, priorFiles: string[] | undefined): string {
   const configured = setting(ctx, 'workflow.test_command');
   if (typeof configured === 'string' && configured.trim() !== '') return configured;
   const root = ctx.projectRoot;
-  if (isFile(root, 'Makefile') && /^test:/m.test(fs.readFileSync(path.join(root, 'Makefile'), 'utf-8'))) return 'make test';
+  const makefile = isFile(root, 'Makefile') ? readBoundedFile(path.join(root, 'Makefile'), MAX_MAKEFILE_BYTES) : null;
+  if (makefile !== null && /^test:/m.test(makefile)) return 'make test';
   if (isFile(root, 'Justfile') || isFile(root, 'justfile')) return 'just test';
   if (isFile(root, 'package.json')) return normalizeTestCommand.resolvePackageManagerCommand('test', ctx) || 'npm test';
   if (isFile(root, 'Cargo.toml')) return 'cargo test';
   if (isFile(root, 'go.mod')) return 'go test ./...';
   if (isFile(root, 'requirements.txt') || isFile(root, 'pyproject.toml')) {
-    const files = (run.state['test_files'] as unknown[] | undefined)?.filter((file): file is string => typeof file === 'string' && file !== '') ?? [];
+    const files = priorFiles ?? [];
     return files.length > 0 ? `python -m pytest -q --tb=short -- ${files.map(shellEscapeWord).join(' ')}` : 'true';
   }
   return 'true';
@@ -807,12 +860,19 @@ function regressionCommand(ctx: ProjectContext, run: RunOfPlan): string {
 function regressionGate(ctx: ProjectContext, id: string): Result<Judgement> {
   const run = runOf(ctx, id);
   if (!run.ok) return run;
-  const command = normalizeTestCommand.normalizeTestCommand(regressionCommand(ctx, run.value), ctx);
+  // The collected files are passed explicitly: an empty collection means no
+  // prior-phase tests to re-run, and the gate's short-circuit answers without
+  // running anything. `workflow.test_gate_timeout` is owned by the gate, read
+  // from the run's planning root (workstream-aware), not re-resolved here.
+  const priorFiles = collectedTestFiles(run.value);
+  const unsafe = priorFiles?.find(isUnsafeTestFile);
+  if (unsafe !== undefined) return unsafeTestFileRefusal(unsafe);
+  const command = normalizeTestCommand.normalizeTestCommand(regressionCommand(ctx, run.value, priorFiles), ctx);
   const gated = runRegressionGate({
     cwd: ctx.projectRoot,
-    planningDir: path.join(ctx.projectRoot, '.planning'),
+    planningDir: planningDir(ctx),
+    priorFiles,
     command,
-    timeoutSeconds: numberSetting(ctx, 'workflow.test_gate_timeout', 600),
   });
   return answer(gated.block, gated.reason, gated.message, { command: gated.command, exit_code: gated.exit_code });
 }
@@ -832,12 +892,11 @@ function namesIn(dir: string): string[] {
 
 /**
  * #6813: the verification reports of every phase but the current one. The current phase is excluded by its resolved
- * folder, never by a pattern on its number. The collected test files of the run are cleared first, so a list of an
- * earlier phase never reaches the regression gate, also when the lookup then fails (#4915).
+ * folder, never by a pattern on its number. The collected test files are left as `run test-files` set them: the
+ * regression gate reads them explicitly, and clearing them here would vacate the Python gate (#4915's stale-list
+ * risk is met by `run test-files` replacing the list wholesale, not by clearing it).
  */
 function priorVerifications(ctx: ProjectContext, id: string): Result<{ verifications: string[] }> {
-  const cleared = runContext.updateRunState(ctx, id, (state) => good({ ...state, test_files: [] }));
-  if (!cleared.ok) return cleared;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   if (run.value.phaseDir === '') {

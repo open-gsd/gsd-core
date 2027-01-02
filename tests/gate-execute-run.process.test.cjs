@@ -443,12 +443,47 @@ describe('#7879: the regression gate', () => {
     const p = started(t);
     write(path.join(p.dir, 'pyproject.toml'), '');
     assert.equal(run(p).command, 'true');
-    collect(p, ['tests/test_a.py', 'tests/my test.py']);
-    assert.equal(run(p).command, 'python -m pytest -q --tb=short -- tests/test_a.py tests/my\\ test.py');
-    assert.deepEqual(record(p.planning, p.run).state.test_files, ['tests/test_a.py', 'tests/my test.py']);
+    collect(p, ['tests/test_a.py', 'tests/test_b.py']);
+    assert.equal(run(p).command, 'python -m pytest -q --tb=short -- tests/test_a.py tests/test_b.py');
+    assert.deepEqual(record(p.planning, p.run).state.test_files, ['tests/test_a.py', 'tests/test_b.py']);
     // A new collection replaces the list: nothing left of an earlier one is run.
     collect(p, []);
     assert.equal(run(p).command, 'true');
+  });
+
+  test('prior-verifications does not vacate the collected files: the Python gate still runs pytest on them', (t) => {
+    const p = started(t);
+    write(path.join(p.dir, 'pyproject.toml'), '');
+    collect(p, ['tests/test_a.py']);
+    gate(p, ['prior-verifications', '--run', p.run]);
+    assert.deepEqual(record(p.planning, p.run).state.test_files, ['tests/test_a.py']);
+    assert.equal(run(p).command, 'python -m pytest -q --tb=short -- tests/test_a.py');
+  });
+
+  test('a collected test file with shell metacharacters or whitespace is refused before it reaches a shell', (t) => {
+    const p = started(t);
+    write(path.join(p.dir, 'pyproject.toml'), '');
+    for (const bad of ['tests/test_a.py & calc', 'tests/my test.py', 'tests/$(touch ran).py', 'tests/a.py;id', 'tests/a.py|id']) {
+      const result = cli(p.dir, ['run', 'test-files', '--run', p.run, '--stdin'], { input: `${bad}\n` });
+      assert.notEqual(result.exitCode, 0, bad);
+      assert.match(result.stderr, /not a test file name/, bad);
+    }
+    assert.deepEqual(record(p.planning, p.run).state.test_files ?? [], []);
+    assert.equal(run(p).command, 'true');
+  });
+
+  test('check regression-gate refuses --quick and --quick-modes in command position, but not --quick-id or a later check word', (t) => {
+    const p = started(t);
+    for (const args of [['check', 'regression-gate', '--run', p.run, '--quick', '1'], ['check.regression-gate', '--run', p.run, '--quick-modes=full']]) {
+      const result = runNode([TOOLS_PATH, '--json-errors', ...args], { cwd: p.dir, env: environment() });
+      assert.notEqual(result.exitCode, 0, result.stdout);
+      assert.match(result.stderr, /does not answer for a quick task/, result.stderr);
+    }
+    const quickId = runNode([TOOLS_PATH, '--json-errors', 'check', 'regression-gate', '--run', p.run, '--quick-id', '1'], { cwd: p.dir, env: environment() });
+    assert.notEqual(quickId.exitCode, 0);
+    assert.doesNotMatch(quickId.stderr, /does not answer for a quick task/, quickId.stderr);
+    const later = runNode([TOOLS_PATH, '--json-errors', 'config-get', 'check.regression-gate', '--quick', '1'], { cwd: p.dir, env: environment() });
+    assert.doesNotMatch(later.stderr, /does not answer for a quick task/, later.stderr);
   });
 
   test('a timeout is reported as aborted', (t) => {

@@ -348,6 +348,7 @@ module.exports = {
   "tests/read-guard.test.cjs",
   "tests/reapply-patches.test.cjs",
   "tests/reapply-verify-hunks.test.cjs",
+  "tests/regression-gate.test.cjs",
   "tests/release-ancestry.test.cjs",
   "tests/release-backmerge-invariants.test.cjs",
   "tests/release-notes-real-os-5922.test.cjs",
