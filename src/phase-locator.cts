@@ -1357,6 +1357,47 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, a
 }
 
 /**
+ * A bare bracket query prefers the active identity across the whole listing.
+ * Only custom IDs need separate pools: the same basename can have a different
+ * .phase-id in each archive. Preserve live-first, newest-archive-first order.
+ */
+function lookupListedPhaseDir(
+  ctx: ProjectContext, phasesDir: string, lookup: PhaseDirectoryLookup,
+  directoryContext: PhaseDirectoryContext, includeArchived?: boolean,
+): string | ArchivedPhaseDir | undefined {
+  const { candidates } = lookupPhaseInDir(phasesDir, null, {
+    candidates: (entries) => entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b)),
+  });
+  type Entry = string | ArchivedPhaseDir;
+  const live = new Map<string, Entry>(candidates.map((name) => [name, name]));
+  const pools = new Map([[phasesDir, live]]);
+  if (includeArchived) {
+    const custom = directoryContext.phaseNaming === 'custom' && lookup.convention !== 'bracket';
+    for (const entry of getArchivedPhaseDirs(ctx)) {
+      const root = custom ? path.dirname(entry.fullPath) : phasesDir;
+      let pool = pools.get(root);
+      if (!pool) {
+        pool = new Map();
+        pools.set(root, pool);
+      }
+      if (!pool.has(entry.name)) pool.set(entry.name, entry);
+    }
+  }
+
+  // #2528: a bare-number fallback must not hide an exact match in another pool.
+  let fallback: Entry | undefined;
+  for (const [root, pool] of pools) {
+    const context = phaseDirectoryContextForRoot(directoryContext, root);
+    const { matches, usedBareFallback } = matchPhaseDirsForLookup([...pool.keys()], lookup, undefined, context);
+    if (!matches.length) continue;
+    const entry = pool.get(matches[0]);
+    if (!usedBareFallback) return entry;
+    fallback ??= entry;
+  }
+  return fallback;
+}
+
+/**
  * #3804 — the CROSS-WORKSTREAM archive enumeration the audit surfaces need.
  * getArchivedPhaseDirs above is deliberately #2855-SCOPED (an ambient
  * workstream must not leak other trees' phases to findPhaseInternal), but
@@ -1724,6 +1765,7 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
+  lookupListedPhaseDir,
   lookupPhasesInMilestone,
   labelPhaseTargets,
   selectPhaseTarget,

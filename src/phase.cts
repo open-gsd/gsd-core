@@ -92,7 +92,7 @@ import { gateVerdict } from './gate-verdict.cjs';
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
   phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
-  resolvePhaseDirectoryLookup, lookupPhaseInDir, refuseUnsafePhaseFolder,
+  resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupListedPhaseDir, refuseUnsafePhaseFolder,
 } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- cli-exit.cjs is an export= CommonJS module (#7976)
 import cliExitMod = require('./cli-exit.cjs');
@@ -284,10 +284,12 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
     // physical set; only a question about outstanding WORK wants the live
     // set"): a LOOKUP wants the physical set; only "which phases belong to
     // this milestone" wants the scoped set.
-    const archived = includeArchived ? getArchivedPhaseDirs(ctx) : [];
-    const archivedLabels: string[] = archived.map((a) => `${a.name} [${a.milestone}]`);
-
-    let dirs: string[];
+    // Keep the display label separate from the folder used for file reads.
+    const live = (name: string) => ({ label: name, fullPath: path.join(phasesDir, name) });
+    const archived = ({ name, milestone, fullPath }: ReturnType<typeof getArchivedPhaseDirs>[number]) =>
+      ({ label: `${name} [${milestone}]`, fullPath });
+    const directoryContext = phaseDirectoryOptions(ctx);
+    let dirs: ReturnType<typeof live>[];
     // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
     // can tell a genuinely-empty milestone from one it could not scope. Only
     // the ENUMERATION path scopes anything; the LOOKUP path below has no
@@ -298,43 +300,34 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
       // LOOKUP (b): search the physical set, plus archived when asked (#3185).
       // Under bracket, the active project+milestone identity wins before legacy
       // names; other milestones' directories are never first-picked.
-      const directoryContext = phaseDirectoryOptions(ctx);
       const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
-      const { matches } = lookupPhaseInDir(phasesDir, lookup, {
-        directoryContext,
-        candidates: (entries) => [
-          ...entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b)),
-          ...archivedLabels,
-        ],
-      });
-      const match = matches[0];
-      if (!match) {
+      const entry = lookupListedPhaseDir(ctx, phasesDir, lookup, directoryContext, includeArchived);
+      if (!entry) {
         output({ files: [], count: 0, phase_dir: null, error: 'Phase not found' }, raw, '');
         return;
       }
-      picked = match;
+      const match = typeof entry === 'string' ? live(entry) : archived(entry);
       dirs = [match];
+      picked = match.label.replace(/^\d+(?:\.\d+)*-?/, '');
+      // A slugless archive such as `02 [v1.0]` leaves a space before the milestone.
+      if (typeof entry !== 'string') picked = picked.trimStart();
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
       // archived when asked (c).
       const enumerated = listMilestonePhaseDirs(phasesDir, { ctx });
       phaseScope = enumerated.scope;
-      dirs = [...enumerated.value, ...archivedLabels];
-      const directoryContext = phaseDirectoryOptions(ctx);
-      dirs.sort((a, b) => comparePhaseNum(a, b, directoryContext));
+      dirs = enumerated.value.map(live);
+      if (includeArchived) dirs.push(...getArchivedPhaseDirs(ctx).map(archived));
+      dirs.sort((a, b) => comparePhaseNum(a.label, b.label, directoryContext));
     }
 
     // #7976: every name this command gives out goes into shell text in workflows.
-    for (const folder of archived) {
-      if (dirs.includes(`${folder.name} [${folder.milestone}]`)) refuseUnsafePhaseFolder(ctx, folder.fullPath);
-    }
-    for (const dir of dirs) if (!archivedLabels.includes(dir)) refuseUnsafePhaseFolder(ctx, path.join(phasesDir, dir));
+    for (const dir of dirs) refuseUnsafePhaseFolder(ctx, dir.fullPath);
 
     if (type) {
       const files: string[] = [];
       const warnings: string[] = [];
-      for (const dir of dirs) {
-        const dirPath = path.join(phasesDir, dir);
+      for (const { label: dir, fullPath: dirPath } of dirs) {
         const dirFiles = fs.readdirSync(dirPath);
 
         let filtered: string[];
@@ -372,7 +365,7 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
       const result: Record<string, unknown> = {
         files,
         count: files.length,
-        phase_dir: picked !== null ? picked.replace(/^\d+(?:\.\d+)*-?/, '') : null,
+        phase_dir: picked,
         // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
         // can tell a genuinely-empty milestone from one it could not scope.
         phase_scope: phaseScope,
@@ -384,7 +377,8 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
 
     // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
     // can tell a genuinely-empty milestone from one it could not scope.
-    output({ directories: dirs, count: dirs.length, phase_scope: phaseScope }, raw, dirs.join('\n'));
+    const directories = dirs.map((d) => d.label);
+    output({ directories, count: directories.length, phase_scope: phaseScope }, raw, directories.join('\n'));
   } catch (e) {
     // A refusal has written its message already.
     if (e instanceof ExitError) throw e;
