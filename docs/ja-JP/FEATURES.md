@@ -2476,7 +2476,7 @@ capture_thought({
 **目的:** プロジェクトが CLAUDE.md をルート以外の場所に保存できるようにします。`claude_md_path` 設定キーは `/gsd-profile-user` および関連コマンドが生成された CLAUDE.md ファイルを書き込む場所を制御します。
 
 **要件:**
-- REQ-CMDPATH-01: `claude_md_path` はデフォルトで `./CLAUDE.md`
+- REQ-CMDPATH-01: `claude_md_path` はデフォルトで `./.claude/CLAUDE.md`
 - REQ-CMDPATH-02: プロファイル生成コマンドは設定からパスを読み込み、指定された場所に書き込む
 - REQ-CMDPATH-03: 相対パスはプロジェクトルートから解決される
 
