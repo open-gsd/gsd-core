@@ -69,6 +69,25 @@ BUILTIN_COMMIT_TYPES=(feat fix docs style refactor perf test build ci chore)
 
 # Check opt-in config — exit silently if not enabled
 if [ -f .planning/config.json ]; then
+  # #7597: resolve node through the one candidate list gsd-node-runner.sh owns
+  # (--resolve-only), as the sibling .sh hooks do. A bare `node` missed a
+  # runtime only in a manager shim folder (~/.volta/bin, mise shims) when the
+  # hook's PATH is short, and the config read then failed open. With no
+  # runtime resolvable the opt-in config cannot be read, so the hook is a
+  # silent no-op (exit 0), never 127. The runner is only ever looked up beside
+  # this script, never in the cwd, and is sourced in a subshell by the shell
+  # running this hook — no PATH lookup of an interpreter.
+  _gsd_hook_src=${BASH_SOURCE[0]:-$0}
+  case "$_gsd_hook_src" in
+    [A-Za-z]:\\*|\\\\*) _gsd_hook_src=${_gsd_hook_src//\\//} ;;
+  esac
+  case "$_gsd_hook_src" in */*) ;; *) exit 0 ;; esac
+  _gsd_hook_dir=${_gsd_hook_src%/*}
+  [ -n "$_gsd_hook_dir" ] || _gsd_hook_dir=/
+  _gsd_hook_dir=$(CDPATH= cd -P -- "$_gsd_hook_dir" >/dev/null 2>&1 && pwd) || exit 0
+  [ -n "$_gsd_hook_dir" ] || exit 0
+  NODE=$( . "$_gsd_hook_dir/gsd-node-runner.sh" --resolve-only 2>/dev/null ) || exit 0
+  case "$NODE" in /*|[A-Za-z]:/*) ;; *) exit 0 ;; esac
   ENABLED_ERR=$(mktemp)
   # Single node invocation reads BOTH hooks.community (line 1: '1'/'0') and
   # hooks.commit_types (remaining lines: one sanitized extra type per line) —
@@ -77,7 +96,7 @@ if [ -f .planning/config.json ]; then
   # built below, so a configured value can never alter the compiled pattern's
   # structure.
   BUILTIN_COMMIT_TYPES_CSV=$(IFS=,; echo "${BUILTIN_COMMIT_TYPES[*]}")
-  CONFIG_OUT=$(GSD_BUILTIN_COMMIT_TYPES="$BUILTIN_COMMIT_TYPES_CSV" node -e "
+  CONFIG_OUT=$(GSD_BUILTIN_COMMIT_TYPES="$BUILTIN_COMMIT_TYPES_CSV" "$NODE" -e "
     try{
       const c=require('./.planning/config.json');
       process.stdout.write(c.hooks?.community===true?'1':'0');
@@ -136,7 +155,7 @@ CMD_ERR=$(mktemp)
 # #6982: a commit run through another shell tool (lean-ctx ctx_shell/ctx_execute/ctx_call) is mapped to the Bash payload
 # shape by hooks/lib/shell-tool-command.js before the command is read.
 SHELL_TOOL_LIB="$(cd "$(dirname "$0")" && pwd)/lib/shell-tool-command.js"
-CMD=$(echo "$INPUT" | SHELL_TOOL_LIB="$SHELL_TOOL_LIB" node -e "
+CMD=$(echo "$INPUT" | SHELL_TOOL_LIB="$SHELL_TOOL_LIB" "$NODE" -e "
   let d='';
   process.stdin.on('data',c=>d+=c);
   process.stdin.on('end',()=>{
@@ -176,7 +195,7 @@ CLASSIFY_ERR=$(mktemp)
 # starts, the tokenizer then splits it at the space, and a full-path or env-prefixed
 # `git commit` is read as "not a commit". stdin is never converted. The script reads
 # it before anything can throw, so the writer never meets a closed pipe.
-printf '%s' "$CMD" | GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" node -e "
+printf '%s' "$CMD" | GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" "$NODE" -e "
   try {
     const cmd=require('fs').readFileSync(0).toString('utf8');
     const {isGitSubcommand}=require(process.env.GIT_CMD_LIB);
@@ -604,7 +623,7 @@ if [ "$CLASSIFY_STATUS" = "0" ]; then
     fi
 
     if [ "$RESOLVE" = 1 ]; then
-      SUBJECT=$(GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" MSG="$MSG" node -e "
+      SUBJECT=$(GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" MSG="$MSG" "$NODE" -e "
         const {resolveCommitSubject}=require(process.env.GIT_CMD_LIB);
         process.stdout.write(resolveCommitSubject(process.env.MSG));
       " 2>/dev/null) || SUBJECT=$(gsd_first_line "$MSG")

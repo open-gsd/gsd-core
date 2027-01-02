@@ -734,15 +734,30 @@ describe('#6810 community .sh hooks without node on PATH', () => {
   });
 
   describe('sibling hooks stay non-blocking without node (unchanged)', () => {
-    test('14 validate-commit keeps its "validator disabled" notice and exits 0 (#3838)', { skip: SKIP_WIN }, () => {
+    test('14 validate-commit exits 0 with no output when no runtime resolves (#7597)', { skip: SKIP_WIN }, () => {
       const r = runNoNode('gsd-validate-commit.sh', on, BASH_INPUT);
       assert.equal(r.status, 0, r.stderr);
       assert.equal(r.stdout, '');
-      assert.match(r.stderr, /validator disabled/);
+      assert.equal(r.stderr, '');
     });
     test('15 graphify-update exits 0 with no output', { skip: SKIP_WIN }, () => {
       const r = runNoNode('gsd-graphify-update.sh', on, BASH_INPUT);
       assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout, '');
+    });
+  });
+
+  describe('#7597 validate-commit resolves node through the runner when node is only in a manager shim', () => {
+    const BAD = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit -m "not conventional"' } });
+    const GOOD = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git commit -m "fix(core): add locking"' } });
+    test('16a node only in $HOME/.volta/bin, no node on PATH: non-conventional commit blocks', { skip: SKIP_WIN }, () => {
+      const r = run('gsd-validate-commit.sh', noNodeBin, on, BAD, { home: candidateHome });
+      assert.equal(r.status, 2, `exit ${r.status}: ${r.stderr}`);
+      assert.equal(JSON.parse(r.stdout).code, 'CONVENTIONAL_COMMITS_VIOLATION');
+    });
+    test('16b node only in $HOME/.volta/bin, no node on PATH: conforming commit passes', { skip: SKIP_WIN }, () => {
+      const r = run('gsd-validate-commit.sh', noNodeBin, on, GOOD, { home: candidateHome });
+      assert.equal(r.status, 0, `exit ${r.status}: ${r.stderr}`);
       assert.equal(r.stdout, '');
     });
   });
