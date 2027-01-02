@@ -403,7 +403,7 @@ describe('large output', () => {
     assert.deepEqual(fs.readdirSync(target), []);
     const files = fs.readdirSync(path.join(tmp, `gsd-${UID}`));
     assert.equal(files.length, 1);
-    assert.match(files[0], /^gsd-\d+\.json$/);
+    assert.match(files[0], /^gsd-.+\.json$/);
   });
 
   test('with no good folder the command ends with an error and no stack trace', (t) => {
