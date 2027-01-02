@@ -489,10 +489,13 @@ function summaryCandidates(plan: string): string[] {
   const slashIdx = plan.lastIndexOf('/');
   const dir = slashIdx >= 0 ? plan.slice(0, slashIdx + 1) : '';
   const base = (dir ? plan.slice(dir.length) : plan).replace(/\.md$/i, '');
-  const candidates: string[] = [
-    dir + base.replace(/PLAN/i, 'SUMMARY') + '.md',
-    dir + base + '-SUMMARY.md',
-  ];
+  const firstMarkerSwap = base.replace(/PLAN/i, 'SUMMARY');
+  const markerSwap = /-PLAN$/i.test(base)
+    ? base.replace(/-PLAN$/i, '-SUMMARY')
+    : firstMarkerSwap;
+  const candidates: string[] = [dir + markerSwap + '.md'];
+  if (firstMarkerSwap !== markerSwap) candidates.push(dir + firstMarkerSwap + '.md');
+  candidates.push(dir + base + '-SUMMARY.md');
   const extended = base.match(/^(\d+)-PLAN-(\d+)/i);
   if (extended) candidates.push(dir + extended[1] + '-' + extended[2] + '-SUMMARY.md');
   // #3183: canonical-id form. Restores the coverage of the pre-migration
