@@ -34,13 +34,16 @@
  *   list-todos [area]                  Count and enumerate pending todos
  *   list-seeds [status]                List captured seeds (optional status filter)
  *   verify-path-exists <path>          Check file/directory existence
- *   quick-tasks-task-json --quick-id <id> --quick-modes <set>
+ *   quick-tasks-task-json --run <id> | --quick-id <id> --quick-modes <set>
  *                                      Write the quick task's TASK.json when an
  *                                      annotated hook is scheduled (#6533);
- *                                      the description is read from stdin.
+ *                                      without --run the description is read
+ *                                      from stdin.
  *   quick-tasks-migrate                Migrate STATE.md's "Quick Tasks Completed"
  *                                      table onto the canonical schema (#3730).
  *                                      No-op when absent or already canonical.
+ *   quick-tasks-log --run <id>         Log the task of a run as such a row
+ *                                      (#7888); prints why when it logs none.
  *   quick-tasks-append --task <text>   Append a row to STATE.md's "Quick Tasks
  *                                      Completed" table (schema-backed via
  *                                      markdown-table.cjs; #2133/ADR-2143).
@@ -320,7 +323,7 @@ try {
   process.exit(1);
 }
 
-const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
+const { ExitError, runMain, resolveContractVersion, writeAllSync } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput, printableArg, setMissingVerb } = io;
 const { resolveProjectContext } = require('./lib/project-context.cjs');
@@ -841,16 +844,72 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     });
   }
 
-  function routeGit({ args, ctx }) {
+  function routeGit({ args, cwd, raw, ctx, workstreamContext }) {
     const subcommand = args[1];
-    if (subcommand !== 'base-branch') {
+    if (subcommand === 'base-branch') {
+      cmdGitBaseBranch(ctx, args.slice(2));
+      return;
+    }
+    if (subcommand !== 'work-branch' && subcommand !== 'commit-changes' && subcommand !== 'commit-plan') {
       error(
-        `Unknown git subcommand: ${printableArg(String(subcommand || '(none)'))}. Available: base-branch`,
+        `Unknown git subcommand: ${printableArg(String(subcommand || '(none)'))}. Available: base-branch, work-branch, commit-changes, commit-plan`,
         ERROR_REASON.SDK_UNKNOWN_COMMAND,
       );
       return;
     }
-    cmdGitBaseBranch(ctx, args.slice(2));
+    // #7888
+    const parsed = parseNamedArgsOrExit(args, specFor(`git.${subcommand}`), error);
+    const word = args[2] && !args[2].startsWith('--') ? args[2] : '';
+    const git = require('./lib/git-base-branch.cjs');
+    const config = () => require('./lib/config-loader.cjs').loadConfig(ctx, { persist: false });
+    // #7888: git would run in the checkout of the shell, and it can answer there from another repository.
+    const { otherCheckout, silentCheckout, silentListedRepositories, silentText, subReposProblem } = require('./lib/gate-evaluation-scope.cjs');
+    // Without the list, no folder of the shell can be told from another.
+    const problem = subReposProblem(ctx);
+    if (problem !== null) error(`planning.sub_repos cannot be read: ${printableArg(problem)}, so git did nothing`, ERROR_REASON.USAGE);
+    const silent = silentCheckout(ctx);
+    if (silent !== null) error(`${silentText([silent], formatDiagnosticToken)}, so git did nothing`, ERROR_REASON.USAGE);
+    // In a repository that is not of the project the verb acts all the same, and the answer names the folder.
+    const other = otherCheckout(ctx);
+    // A commit takes no file of a listed sub-repo that does not answer into another repository.
+    const silentFolders = () => silentListedRepositories(ctx).map((repo) => ({
+      realPath: repo.realPath,
+      message: `${silentText([repo], formatDiagnosticToken)}, and this commit holds files of it, so git did nothing`,
+    }));
+    let step;
+    if (subcommand === 'work-branch') {
+      if (!word) error('Usage: git work-branch <branch>', ERROR_REASON.USAGE);
+      // A new run helps only when the name is the one that the run records, not one typed beside --run.
+      step = git.switchToWorkBranch(ctx, word, { ofRun: word === workstreamContext?.run?.record.steps.branch_name });
+    } else if (subcommand === 'commit-changes') {
+      if (!word) error('Usage: git commit-changes <message>', ERROR_REASON.USAGE);
+      const { planningRoot } = require('./lib/planning-workspace.cjs');
+      const real = (target) => { try { return require('fs').realpathSync.native(target); } catch { return target; } };
+      const planning = planningRoot(ctx);
+      step = git.commitAllChanges(ctx, word, {
+        commitDocs: config().commit_docs !== false,
+        planningPath: path.relative(real(ctx.worktreeRoot), real(planning)) || '.planning',
+        // The path as the checkout names it, which differs when it is or goes through a link.
+        linkedPath: path.relative(real(ctx.worktreeRoot), path.join(real(path.dirname(planning)), path.basename(planning))),
+        silent: silentFolders(),
+      });
+    } else {
+      if (!word || !parsed.plan) error('Usage: git commit-plan <message> --plan <path> [--also <path>]...', ERROR_REASON.USAGE);
+      step = git.commitPlanFiles(ctx, word, parsed.plan, parsed.also || [], {
+        commitDocs: config().commit_docs !== false,
+        skipHooks: skipsWorktreeHooks(ctx),
+        silent: silentFolders(),
+      });
+    }
+    if (!step.ok) error(step.message, step.reason);
+    output(other === null ? step.value : { ...step.value, folder: other.realPath }, raw);
+  }
+
+  /** `workflow.worktree_skip_hooks` as `config-get` reads it: the config of the active scope, strictly true. */
+  function skipsWorktreeHooks(ctx) {
+    const { resolveConfigValue } = require('./lib/config-value-resolver.cjs');
+    const { value } = resolveConfigValue('workflow.worktree_skip_hooks', { cwd: ctx.projectRoot, allowUndeclared: true });
+    return value === true || value === 'true';
   }
 
   function routeConfigEnsureSection({ args, cwd, raw, ctx }) {
@@ -1043,7 +1102,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     smartEntryMod.runSmartEntry(ctx, args, raw);
   }
 
-  function routeCheck({ args, raw, error, ctx, workstreamContext }) {
+  function routeCheck({ args, cwd, raw, error, ctx, workstreamContext }) {
+    if (args[1] === 'dispatch-gate') {
+      const quickRefusal = require('./lib/gate-args.cjs').quickFlagRefusal(args[1], args);
+      if (quickRefusal !== null) error(quickRefusal, ERROR_REASON.USAGE);
+      routeDispatchGate({ args, cwd, raw, ctx });
+      return;
+    }
     routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values });
   }
 
@@ -1275,10 +1340,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   // `--raw` prints the worktree root.
   function routeProjectContext({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('project-context'), error);
-    output(ctx, raw, ctx.worktreeRoot);
+    // By name: a field that the context holds for GSD alone does not reach the output.
+    const { projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance } = ctx;
+    output({ projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance }, raw, worktreeRoot);
   }
 
-  function routeCommit({ args, cwd, raw, error, ctx }) {
+  function routeCommit({ args, cwd, raw, error, ctx, workstreamContext }) {
     const spec = specFor('commit');
           const parsed = parseNamedArgsOrExit(args, spec, error);
           // #4208: `--files` and `--files-removed` are two path lists, each
@@ -1300,7 +1367,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // unquoted (multi word msg) invocations from different shells
           const head = firstListFlag !== -1 ? args.slice(0, firstListFlag) : args;
           const message = positionalWords(head, spec).join(' ') || undefined;
-          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed']);
+          // #7888: `--run` commits the records of a run in the project folder, also from a shell in a sub-repo.
+          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed'],
+            Boolean(workstreamContext?.runId));
   }
 
   function routeCheckCommit({ args, raw, error, ctx }) {
@@ -1591,12 +1660,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   // #6533 (ADR-6178 D3): decide whether this quick task schedules an annotated hook, and write its TASK.json when
-  // it does. The description is read from stdin, and only when the file is written.
-  function routeQuickTasksTaskJson({ args, raw, error, ctx }) {
+  // it does. With --run the run holds the task (#7888); else the description is read from stdin, and only when the
+  // file is written.
+  function routeQuickTasksTaskJson({ args, raw, error, ctx, workstreamContext }) {
     const parsed = parseNamedArgsOrExit(args, specFor('quick-tasks-task-json'), error);
     loopResolver.cmdQuickTasksTaskJson(ctx, {
       quickId: parsed['quick-id'],
       quickModes: parsed['quick-modes'],
+      run: quickRunInput(ctx, workstreamContext),
       readDescription: () => fs.readFileSync(0).toString('utf8'),
     }, raw);
   }
@@ -1632,6 +1703,77 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       migrated: report.migrated,
       ...(report.migrated ? { from: report.from, rows: report.rows } : {}),
     }, raw);
+  }
+
+  /** The record of `--run` as a router reads it, and the writer of its step values (#7888). */
+  function runInput(ctx, workstreamContext) {
+    const loaded = workstreamContext?.run;
+    if (!loaded) return undefined;
+    const id = workstreamContext.runId;
+    return {
+      values: loaded.record.values,
+      steps: loaded.record.steps,
+      file: loaded.file,
+      store(key, value) {
+        const stored = require('./lib/run-context.cjs').setRunValue(ctx, id, key, value);
+        if (!stored.ok) error(stored.message, stored.reason);
+      },
+      tryStore(key, value) {
+        const stored = require('./lib/run-context.cjs').setRunValue(ctx, id, key, value);
+        return stored.ok ? null : { ok: false, reason: stored.message, code: stored.reason };
+      },
+      stored(key) {
+        const now = require('./lib/run-context.cjs').readRun(ctx, id);
+        return now.ok ? now.value.record.steps[key] : undefined;
+      },
+    };
+  }
+
+  /** The record of `--run` as the two quick hook verbs read it (#7888). */
+  function quickRunInput(ctx, workstreamContext) {
+    const loaded = workstreamContext?.run;
+    if (!loaded) return undefined;
+    const modes = require('./lib/run-context.cjs').runValue(ctx, workstreamContext.runId, 'quick_modes');
+    return {
+      workflow: loaded.record.workflow,
+      steps: loaded.record.steps,
+      values: loaded.record.values,
+      // Only a quick run has a mode set; another run is refused by its workflow.
+      modes: modes.ok ? modes.value : undefined,
+    };
+  }
+
+  /**
+   * #7888 `quick-tasks-log --run <id>`: the row of a fast task, its text taken from the run. A legacy table is migrated
+   * first. Without STATE.md or a table it can take, nothing is written and the reason is printed.
+   */
+  function routeQuickTasksLog({ args, cwd, raw, ctx, workstreamContext }) {
+    parseNamedArgsOrExit(args, specFor('quick-tasks-log'), error);
+    const run = runInput(ctx, workstreamContext);
+    const task = run?.steps.task_text || run?.values.task;
+    if (!task) error('Usage: quick-tasks-log --run <id> (the run holds the task text)', ERROR_REASON.USAGE);
+    const skip = (reason) => output({ logged: false, reason }, raw);
+
+    const statePath = path.join(planningDir(ctx), 'STATE.md');
+    if (!fs.existsSync(statePath)) return skip(`STATE.md not found at ${statePath}`);
+    const { appendQuickTaskRow, migrateQuickTasksTable } = require('./lib/markdown-table.cjs');
+    const { realClock } = require('./lib/clock.cjs');
+    const { execGit } = require('./lib/shell-command-projection.cjs');
+    const hash = execGit(['rev-parse', '--short', 'HEAD'], { cwd });
+    const row = { description: task, date: realClock.localToday(), commit: hash.exitCode === 0 && hash.stdout ? hash.stdout : '—' };
+    const add = (content) => {
+      const migrated = migrateQuickTasksTable(content);
+      return migrated.ok ? appendQuickTaskRow(migrated.value.content, row) : migrated;
+    };
+    const planned = add(fs.readFileSync(statePath, 'utf8'));
+    if (!planned.ok) return skip(planned.reason);
+    let written;
+    state.readModifyWriteStateMd(statePath, (content) => {
+      written = add(content);
+      return written.ok ? written.value.content : content;
+    }, ctx, { resync: false });
+    if (!written.ok) return skip(written.reason);
+    output({ logged: true, row: written.value.row }, raw);
   }
 
   function routeQuickTasksAppend({ args, cwd, raw, error, ctx }) {
@@ -1682,6 +1824,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           const qtaDirectory = qtaParsed['directory']
             || (qtaQuickId && qtaSlug ? `[${qtaQuickId}-${qtaSlug}](./quick/${qtaQuickId}-${qtaSlug}/)` : undefined);
           const qtaStatus = qtaParsed['status'] || undefined;
+          // #7888: a caller that means one branch writes nothing from another.
+          const qtaBranch = qtaParsed['require-branch'] || undefined;
+          if (qtaBranch) {
+            const { execGit } = require('./lib/shell-command-projection.cjs');
+            const current = execGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd });
+            if (current.exitCode !== 0 || current.stdout !== qtaBranch) {
+              error(`quick-tasks-append: the checkout is not on ${printableArg(qtaBranch)}; nothing was written`, ERROR_REASON.WRONG_BRANCH);
+            }
+          }
 
           const statePath = path.join(planningDir(ctx), 'STATE.md');
           if (!fs.existsSync(statePath)) {
@@ -1751,13 +1902,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // repo-wide meaning of that field) and, in --raw mode where stdout
           // carries only the row, goes to stderr.
           if (qtaSkipped) {
-            output({ ok: true, skipped: true, reason: 'row_exists', row: null, warnings: [] }, raw, '');
+            output({ ok: true, skipped: true, reason: 'row_exists', row: null, commit, warnings: [] }, raw, '');
             return;
           }
           if (raw) {
             for (const w of mutation.warnings) process.stderr.write(`⚠ quick-tasks-append: ${w}\n`);
           }
-          output({ ok: true, row: mutation.row, variant: mutation.variant, warnings: mutation.warnings }, raw, mutation.row);
+          output({ ok: true, row: mutation.row, commit, variant: mutation.variant, warnings: mutation.warnings }, raw, mutation.row);
   }
 
   /**
@@ -2700,6 +2851,20 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeDispatchIsolation({ args, cwd, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('dispatch-isolation'), error);
+    readPromptFileArg(parsed, cwd, ctx.worktreeRoot, 'dispatch-isolation');
+    const answer = decideAndRecordDispatch({ parsed, cwd, ctx });
+    if (parsed.json) {
+      output(answer.json, raw);
+    } else {
+      process.stdout.write(answer.json.isolation);
+    }
+  }
+
+  /**
+   * One `dispatch-isolation` query: resolve, record what the guards read, and answer. `check dispatch-gate` (#7888)
+   * asks and records through it too, so both write the same record.
+   */
+  function decideAndRecordDispatch({ parsed, cwd, ctx }) {
     // #2584 Phase 3 (#2627): typed query exposing the negotiated
     // `dispatch.isolation` to the execute-phase wave scheduler, so the
     // scheduler branches on a declared capability instead of on a runtime id.
@@ -2753,7 +2918,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
     // #7876: it shows as one warning line on stderr.
-    readPromptFileArg(parsed, cwd, ctx.worktreeRoot, 'dispatch-isolation');
+    let recordFailure = null;
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
     let { isolation, exec, harnessFlag } = decision;
@@ -2846,6 +3011,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       process.stderr.write(`warning: dispatch-isolation phase ${phaseArg}: executor_types capped at 64 names or did not fit the record; names left out: ${dropped.join(', ')} (#6213)\n`);
     };
     const warnUnrecorded = (error) => {
+      recordFailure = error ? printableArg(String(error)) : 'no reason given';
       // The text of a file system error holds paths: show control characters escaped, on one line.
       process.stderr.write(`warning: dispatch-isolation: the decision was not recorded${error ? ` (${printableArg(String(error))})` : ''}; an older record can stay in force\n`);
     };
@@ -2917,7 +3083,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
         // #7876: a failed write keeps the exit status and stdout, so stderr is where it shows.
         if (written.recorded === false) warnUnrecorded(written.error);
-        if (written.keyedFailed) process.stderr.write('warning: dispatch-isolation: the record for this phase or plan was not saved\n');
+        if (written.keyedFailed) {
+          // #7888: the guards read this record for the phase, so the dispatch gate counts it as not written.
+          recordFailure = 'the record for this phase or plan was not saved';
+          process.stderr.write(`warning: dispatch-isolation: ${recordFailure}\n`);
+        }
       } catch (err) {
         // writeDispatchIsolationSentinel already swallows its own errors into
         // a { recorded: false } result; this catch is defense in depth only.
@@ -2932,11 +3102,73 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       harnessFlag = null;
       exec = null;
     }
-    if (parsed.json) {
-      output({ runtime: runtimeId, executorRuntime: cross.executorRuntime, isolation, exec, harnessFlag, fallback: cross.fallback, held, decidedAt: held ? (heldDegrade.decidedAt ?? null) : null, ...(truncatedRecord ? { executor_types_truncated: true } : {}) }, raw);
-    } else {
-      process.stdout.write(isolation);
+    return {
+      recordFailure,
+      json: { runtime: runtimeId, executorRuntime: cross.executorRuntime, isolation, exec, harnessFlag, fallback: cross.fallback, held, decidedAt: held ? (heldDegrade.decidedAt ?? null) : null, ...(truncatedRecord ? { executor_types_truncated: true } : {}) },
+    };
+  }
+
+  /**
+   * #7888 `check dispatch-gate [--phase <id>] [--single-agent] [--host-only] [--commit-paths <file>...]`: one verdict for
+   * a dispatch, decided by src/dispatch-isolation.cts and recorded through the same query the guards' record comes from.
+   * An answer it cannot read blocks. `--host-only` writes no record.
+   */
+  function routeDispatchGate({ args, cwd, raw, ctx }) {
+    const parsed = parseNamedArgsOrExit(args, specFor('check.dispatch-gate'), error);
+    const phase = parsed.phase || null;
+    const config = () => require('./lib/config-loader.cjs').loadConfig(ctx, { persist: false });
+    const query = (extra) => decideAndRecordDispatch({
+      parsed: { ...Object.fromEntries(specFor('dispatch-isolation').valueFlags.map((flag) => [flag, null])), phase, ...extra },
+      cwd,
+      ctx,
+    });
+    const mustGit = (gitArgs) => {
+      const { execGit } = require('./lib/shell-command-projection.cjs');
+      const result = execGit(gitArgs, { cwd, timeout: 0 });
+      if (result.exitCode !== 0) throw new Error(`git ${gitArgs[0]} failed: ${result.stderr}`);
+      return result.stdout;
+    };
+    const baseCheck = (mode) => require('./lib/worktree-base-ref.cjs').evaluateWorktreeBaseDegradeForCwd(cwd, mode);
+    output(dispatchIsolationOwner().decideDispatchGate(
+      { singleAgent: parsed['single-agent'] === true, hostOnly: parsed['host-only'] === true, commitPaths: parsed['commit-paths'] || [] },
+      {
+        configError: () => configReadError(ctx),
+        optedOut: () => projectWorktreesOptedOut(ctx) || config().use_worktrees === 'false',
+        commitDocs: () => config().commit_docs !== false,
+        // Asked first and by itself: the resolution below answers `none` when this throws.
+        runtime: () => require('./lib/runtime-slash.cjs').resolveRuntime(cwd),
+        resolve: () => {
+          // The query records what it resolves, so a host-only question reads the resolver alone.
+          if (parsed['host-only'] === true) {
+            return { isolation: resolveDispatchIsolationDecision({ parsed: {}, cwd }).isolation, held: false, decidedAt: null };
+          }
+          const { isolation, held, decidedAt } = query({}).json;
+          return { isolation, held, decidedAt };
+        },
+        record: (isolation, renewHeld) => query({ 'force-isolation': isolation, 'renew-held': renewHeld === null ? null : String(renewHeld) }).recordFailure,
+        harnessFlag: () => resolveDispatchIsolationDecision({ parsed: {}, cwd }).harnessFlag,
+        baseCheck,
+        baseRefIsHead: () => baseCheck('orchestrator-worktree').reason === 'baseref-head',
+        pendingFiles: (paths) => {
+          const { literalPathspec } = require('./lib/git-base-branch.cjs');
+          return mustGit(['status', '--porcelain', '--untracked-files=normal', '--ignored', '--', ...paths.map(literalPathspec)]).trim() !== '';
+        },
+      },
+    ), raw);
+  }
+
+  /** Why the project's config cannot be read, or null: a gate that cannot read its input does not pass. */
+  function configReadError(ctx) {
+    const { planningDir, planningRoot } = require('./lib/planning-workspace.cjs');
+    for (const dir of new Set([planningDir(ctx), planningRoot(ctx)])) {
+      const file = path.join(dir, 'config.json');
+      try {
+        JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch (err) {
+        if (err.code !== 'ENOENT') return `${file}: ${printableArg(String(err.message))}`;
+      }
     }
+    return null;
   }
 
   /**
@@ -2979,6 +3211,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    */
   function routeDispatchCapacity({ args, cwd, raw }) {
     const capacityFlags = parseNamedArgsOrExit(args, specFor('dispatch-capacity'), error);
+    const answer = resolveDispatchCapacity(cwd);
+    if (capacityFlags.json) {
+      output(answer, raw);
+    } else {
+      process.stdout.write(String(answer.capacity));
+    }
+  }
+
+  /** The answer of `dispatch-capacity`, also printed by `init.quick-batch` (#7888). */
+  function resolveDispatchCapacity(cwd) {
     const { UNDOCUMENTED, isPositiveSafeInteger } = require('./lib/host-integration.cjs');
 
     let runtimeId = null;
@@ -3039,11 +3281,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       reason = 'non_positive';
     }
 
-    if (capacityFlags.json) {
-      output({ runtime: runtimeId, capacity, declared, source, reason }, raw);
-    } else {
-      process.stdout.write(String(capacity));
-    }
+    return { runtime: runtimeId, capacity, declared, source, reason };
   }
 
   // #3714 follow-up — the dispatch seam gated only on PRESENCE of an explicit
@@ -4397,7 +4635,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdScaffold(ctx, scaffoldType, scaffoldOptions, raw);
   }
 
-  function routeLoop({ args, cwd, raw, error, ctx }) {
+  function routeLoop({ args, cwd, raw, error, ctx, workstreamContext }) {
     // loop render-hooks <point>
           const loopSubcommand = args[1];
           if (loopSubcommand === 'render-hooks') {
@@ -4419,6 +4657,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               context: loopValue('context'),
               quick: loopValue('quick'),
               quickModes: loopValue('quick-modes'),
+              run: quickRunInput(ctx, workstreamContext),
             });
           } else {
             error(
@@ -5730,7 +5969,7 @@ const HOST_COMMAND_ROUTERS = {
   // ran before the router in the old `case 'init':` arm.
   init: (ctx) => {
     try { warnIfStaleBake(ctx.cwd); } catch { /* guard must never break init */ }
-    routeInitCommand({ init, ...ctx });
+    routeInitCommand({ init, ...ctx, run: runInput(ctx.ctx, ctx.workstreamContext), dispatchCapacity: resolveDispatchCapacity });
   },
   // capability → routeCapabilityCommand (ADR-2346 P2). The router is async
   // (install/upgrade/consent ops await the lifecycle); dispatchHostCommand
@@ -5811,8 +6050,9 @@ const HOST_COMMAND_ROUTERS = {
     'quick-tasks-append': routeQuickTasksAppend,
     'quick-tasks-task-json': routeQuickTasksTaskJson,
     'quick-tasks-migrate': routeQuickTasksMigrate,
+    'quick-tasks-log': routeQuickTasksLog,
     // #3676 (Phase 4, epic #3344): quick-batch coordination verbs.
-    'quick-batch': routeQuickBatchCommand,
+    'quick-batch': (call) => routeQuickBatchCommand({ ...call, run: runInput(call.ctx, call.workstreamContext) }),
     run: routeRunCommand,
     'normalize-test-command': routeNormalizeTestCommand,
     'resolve-package-manager': routeResolvePackageManager,
@@ -6205,7 +6445,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
-  'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, quick-tasks-task-json, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, run, runtime-identity, scaffold, smart-entry, state, ' +
+  'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-log, quick-tasks-migrate, quick-tasks-task-json, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, run, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
   'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, skills-sync, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
@@ -6665,7 +6905,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
     }
     if (ws === null) delete process.env.GSD_WORKSTREAM;
     else process.env.GSD_WORKSTREAM = ws;
-    workstreamContext = { ...workstreamContext, ws, source: 'run', run: loadedRun };
+    workstreamContext = { ...workstreamContext, ws, source: 'run', run: loadedRun, runId: runFlag.id };
   }
 
   // Every --raw is global and idempotent. The tail after `--` was split off above, so it is not read.
@@ -6855,7 +7095,7 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
 // A reader that closed the pipe (`| head -1`) has what it wanted: end quietly, as command line tools do.
 function writeStdout(text) {
   try {
-    fs.writeSync(1, text);
+    writeAllSync(1, text);
   } catch (err) {
     if (err.code !== 'EPIPE') throw err;
   }

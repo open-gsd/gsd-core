@@ -21,10 +21,13 @@ import { extractDecisions, citesDecisionId } from './decisions.cjs';
 import type { Decision } from './decisions.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { collectSections, extractXmlTagBodies } from './markdown-sectionizer.cjs';
-import { tryWithinRoot, PathAcceptance } from './security.cjs';
-import { readDirEvidence, readTextEvidence, statEvidence, evidenceFound } from './gate-evidence.cjs';
+import { tryWithinOnDisk } from './security.cjs';
+import { readDirEvidence, readTextEvidence, statEvidence, evidenceFound, evidenceFromError } from './gate-evidence.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import capabilityLedgerMod = require('./capability-ledger.cjs');
+const { readSmallRegularFile } = capabilityLedgerMod;
 import type { Evidence, Observed } from './gate-evidence.cjs';
-import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
+import { historyFilePlaces, resolveEvaluationScope } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 const { rawFrontmatterField, frontmatterKeyBlockText } = frontmatterMod;
@@ -277,12 +280,13 @@ const MODIFIED_FILES_MAX_COUNT = 50;
 const MODIFIED_FILES_MAX_BYTES = 256 * 1024;
 
 /**
- * The contents of every file the SUMMARYs list under frontmatter `files_modified`, contained to
- * `projectDir` and capped at `MODIFIED_FILES_MAX_COUNT` files / `MODIFIED_FILES_MAX_BYTES` each.
+ * The contents of every file the SUMMARYs list under frontmatter `files_modified`, read where the commits are read
+ * (`historyFilePlaces`, #7888), contained to that folder and capped at `MODIFIED_FILES_MAX_COUNT` files /
+ * `MODIFIED_FILES_MAX_BYTES` each.
  */
-export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> {
+export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> & { unread?: string } {
   requireProjectContext(ctx, 'readModifiedFilesContent');
-  const projectDir = ctx.projectRoot;
+  let places: ReturnType<typeof historyFilePlaces> | undefined;
   const out: string[] = [];
   let total = 0;
   for (const summary of summaries) {
@@ -299,15 +303,24 @@ export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[
       // step via the canonical realpath predicate — the eventual read below follows
       // symlinks, so containment must be decided on the resolved target, not a lexical
       // prefix. Read the value the predicate RETURNED; do not re-derive the path.
-      const candidate = path.isAbsolute(file) ? file : path.join(projectDir, file);
-      const contained = tryWithinRoot(candidate, projectDir, PathAcceptance.AbsoluteInsideRoot);
+      places ??= historyFilePlaces(ctx);
+      // As with unread commits (#7317): the other evidence counts, and the gate notes what it did not see.
+      if ('reason' in places) return { ...evidenceFound(''), unread: places.reason };
+      const { candidate, root } = places.of(file);
+      // On disk names (#7888): `root` can be git's answer and `candidate` spelled as the project is.
+      const contained = tryWithinOnDisk(candidate, root);
       if (contained === null) continue;
       // An absent listed file contributes nothing readable (`''`); one that exists but cannot be
       // read is `unreadable` — the decision it may cite was never seen (#5170).
-      const read = readTextEvidence(contained);
-      if (read.kind === 'unreadable') return read;
-      const content = read.kind === 'found' ? read.value : '';
-      out.push(content.length > MODIFIED_FILES_MAX_BYTES ? content.slice(0, MODIFIED_FILES_MAX_BYTES) : content);
+      // A pipe or a device is refused without a wait, and a large file is read up to the limit.
+      let content = '';
+      try {
+        content = readSmallRegularFile(contained, MODIFIED_FILES_MAX_BYTES, { cut: true }) ?? '';
+      } catch (error) {
+        const failed = evidenceFromError<string>(error, contained);
+        if (failed.kind === 'unreadable') return failed;
+      }
+      out.push(content);
       total++;
     }
   }

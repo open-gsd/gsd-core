@@ -38,12 +38,14 @@ import type { GateResult } from './gate-verdict.cjs';
 import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
-import { tryWithinRoot, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, tryWithinRootLexical, tryWithinOnDisk, isSameOnDisk, isSameEntry, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
-import { requireProjectContext, probeGitTopLevel, probeOwnRepository, readOwnGitEntry, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, probeOwnRepository, readOwnGitEntry, readRootGitEntry, resolveProjectContext, type ProjectContext } from './project-context.cjs';
+import { withGitConfig } from './read-only-git-env.cjs';
+import { NO_PLANTED_REPOSITORY } from './git-info-exclude.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -85,7 +87,7 @@ export interface ScopeOptions {
   shaChunk?: number;
 }
 
-export type GitRunner = (args: string[], opts?: { cwd?: string }) => SpawnResultOutput;
+export type GitRunner = (args: string[], opts?: { cwd?: string; env?: Record<string, string> }) => SpawnResultOutput;
 
 export interface ScopeCommit {
   sha: string;
@@ -161,6 +163,11 @@ export function toMessageText(value: string): string {
  */
 export function unreadCommitsNote(reason: string): string {
   return `The phase's commits could not be determined (${toMessageText(reason)}), so evidence in them was not seen.`;
+}
+
+/** #7888: the same note for the files that the summaries list. */
+export function unreadListedFilesNote(reason: string): string {
+  return `The files that the summaries list were not read (${toMessageText(reason)}), so evidence in them was not seen.`;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -406,24 +413,93 @@ class ScopeUnreadable extends Error {
 
 type Git = (args: string[], cwd?: string) => string;
 
-/** The git subcommand of `args`: the first argument after any leading `-c <key=value>` pairs. */
+/** The git subcommand of `args`: the first argument after any leading `-c <key=value>` pairs and a leading top-level long option (`--no-literal-pathspecs`, which precedes the subcommand). */
 function gitSubcommand(args: readonly string[]): string {
   let index = 0;
   while (args[index] === '-c') index += 2;
+  if (args[index]?.startsWith('--')) index += 1;
   return args[index] ?? '';
 }
 
 /**
- * git settings a `planning.sub_repos` workspace's own `.git/config` must not override: a configured
- * repo is checkout content, so no setting that makes a read-only command run a program may apply
- * (an fsmonitor command; `log.showSignature` with a `gpg.program` on a signed commit). Applied to
- * every git call of the sub_repos path, root included; the single-repo path keeps its exact argv.
+ * git settings that hold over a `planning.sub_repos` workspace's own `.git/config`, on every git call of the
+ * sub_repos path, root included:
+ * - `core.fsmonitor`, `log.showSignature`, `gpg.program`: a read-only command starts no program for them.
+ * - `merge.renormalize`: a merge that is made again runs no content filter.
+ * Covered in another way: a fetch of a missing object by `localObjectsOnly`; a merge driver of the sub-repo's own
+ * config by `driverOverrideEnv`, because each has its own name; the settings that change a list of names by
+ * `LISTING_SETTINGS`, on each path.
  * Bounded by construction: at most MAX_SUB_REPOS + 1 repos, each a fixed number of calls, each
  * bounded by the runner's timeout.
  */
 const SUB_REPO_GIT_HARDENING: readonly string[] = [
-  '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'gpg.program=false',
+  '-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '-c', 'gpg.program=false', '-c', 'merge.renormalize=false',
 ];
+
+/**
+ * git's defaults for the settings of a user that change the names that `log`, `show` and `diff` list, in every
+ * repository: `diff.relative` (strips the folder's prefix), `diff.renames` and the rename limits, the merge rename
+ * settings (a merge that is made again), `log.showRoot` (no names for the first commit) and `log.diffMerges` (`-m`
+ * makes a merge again with `remerge`). `core.quotepath` keeps a name as it is. The rename limit of a diff is 1000
+ * and that of a merge 7000, as in git. `diff.ignoreSubmodules=none` leaves out no submodule for the user's sake; a
+ * `submodule.<name>.ignore` still counts, so the project's `.gitmodules` does.
+ */
+const LISTING_SETTINGS: readonly string[] = [
+  'core.quotepath=off', 'diff.relative=false', 'diff.renames=true', 'diff.renameLimit=1000', 'merge.renames=true',
+  'merge.renameLimit=7000', 'merge.directoryRenames=conflict', 'log.showRoot=true', 'log.diffMerges=separate',
+  'diff.ignoreSubmodules=none',
+].flatMap((setting) => ['-c', setting]);
+
+/** The same for `diff.orderFile`, which only an option overrides: one that is not there stops git. */
+const LISTING_OPTIONS: readonly string[] = ['-O/dev/null'];
+
+/**
+ * The environment in which git's own merge stands in for the merge driver of each name of `names`, after the config
+ * entries that `given` already has. In the environment a name may hold `=`; git itself refuses a line break in a
+ * name. A driver that fails, as `git merge-file` does on a binary file, is a conflict that keeps our side, which is
+ * what git does for such a file. Drivers in the workspace root's own config still run: the root is the user's own
+ * repository.
+ */
+export function driverOverrideEnv(
+  names: readonly string[], given: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  let added: Record<string, string> = {};
+  for (const name of names) {
+    // `union` and `binary` are git's own drivers under these names.
+    const union = name === 'union' ? ' --union' : '';
+    const merge = name === 'binary' ? 'exit 1' : `git merge-file${union} --marker-size=%L %A %O %B || exit 1`;
+    added = { ...added, ...withGitConfig({ ...given, ...added }, `merge.${name}.driver`, merge) };
+  }
+  return added;
+}
+
+/**
+ * A lookup never fetches a missing object (#7888). `GIT_NO_LAZY_FETCH` says so to git. A git that does not know it
+ * obeys `GIT_ALLOW_PROTOCOL`: the empty list allows no transport. Used for every call of the sub_repos path and for
+ * the commit lookups in the project folder. The history reads of the single-repo path keep the user's setup.
+ */
+function localObjectsOnly(runner: GitRunner): GitRunner {
+  // `LC_ALL`: git's words for a missing object are read below.
+  return (args, opts) => runner(args, { ...opts, env: { ...opts?.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' } });
+}
+
+/** What git prints when it needs an object that a partial clone does not hold and it cannot fetch it. */
+const MISSING_OBJECT_RE = /could not fetch [0-9a-f]+ from promisor remote|lazy fetching disabled/;
+
+/**
+ * A listing of file names detects renames as git does by default. To compare edited contents git needs both files, and
+ * a partial clone may not hold the old one. The listing is then made again with renames of equal content only, which git
+ * reads from the object ids: a rename with an edit lists both names there, and the old one is in `missingOnDisk`.
+ */
+function listNames(list: (renames: readonly string[]) => string): string {
+  try {
+    return list([]);
+  } catch (error) {
+    if (!(error instanceof ScopeUnreadable && error.reason.endsWith(NOT_IN_CLONE))) throw error;
+    return list(['-M100%']);
+  }
+}
+const NOT_IN_CLONE = ':a needed object is not in this clone';
 
 /**
  * #6272: every `git log` and `git show` whose output this module parses (a sha, a time, a name list) states
@@ -432,8 +508,7 @@ const SUB_REPO_GIT_HARDENING: readonly string[] = [
  * land before its record, so the parser read the first field as something other than a sha and dropped the commit
  * silently, and a `git show --name-only` listed the `gpg:` text as file names. The flag is also stated on the sub_repos
  * path, where `SUB_REPO_GIT_HARDENING` already sets the config. The name-listing calls likewise state
- * `-c diff.relative=false`: a user's `diff.relative=true` strips the working directory's prefix from the listed
- * paths, which the repo-root join then reports as missing (a config, not an option, so every git version accepts it).
+ * `LISTING_SETTINGS` and `LISTING_OPTIONS`.
  */
 const NO_SHOW_SIGNATURE = '--no-show-signature';
 
@@ -444,7 +519,10 @@ function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): stri
   // A spawn error or a signal kill: `execGit` reports exit 1 for it, which is also git's "no". It carries no exit
   // status here, so no caller can read it as an answer (#7317).
   if (result.error || result.signal) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}:did-not-finish`);
-  if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
+  if (result.exitCode !== 0) {
+    const missing = MISSING_OBJECT_RE.test(result.stderr) ? NOT_IN_CLONE : '';
+    throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}${missing}`, result.exitCode);
+  }
   return result.stdout;
 }
 
@@ -454,7 +532,7 @@ function makeGit(dir: string, runner: GitRunner, leading: readonly string[] = []
 
 /** The top level of the work tree that owns `dir`, asked through the seam's probe (ADR-4908 §6) and judged like every other git answer here. */
 function topLevelOf(dir: string, runner: GitRunner, leading: readonly string[] = []): string {
-  return stdoutOrThrow(probeGitTopLevel(dir, runner, { leading }), ['rev-parse']);
+  return stdoutOrThrow(probeGitTopLevel(dir, runner, { leading, whole: true }), ['rev-parse']);
 }
 
 /**
@@ -518,7 +596,8 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
 export function createAncestryCheck(ctx: ProjectContext, execGit?: GitRunner): (sha: string, of: string) => boolean | null {
   requireProjectContext(ctx, 'createAncestryCheck');
   const projectDir = ctx.projectRoot;
-  const runner = execGit ?? execGitSeam;
+  // Ancestry is a commit lookup, so it never fetches a missing object, in the project folder or in a sub-repo.
+  const runner = localObjectsOnly(execGit ?? execGitSeam);
   let names: string[] | undefined;
   let root: { git: Git | null } | undefined;
   // What each listed folder is: its git, `skip` (no `.git` entry), or `unanswered`.
@@ -630,6 +709,423 @@ function containedSubRepoDir(ctx: ProjectContext, name: string): string {
   return contained;
 }
 
+// ─── Commit lookups (#7888) ───────────────────────────────────────────────────
+
+/** One repository that commits are looked up in. */
+export interface CommitRepository {
+  /** The folder of the repository, with symlinks resolved. */
+  dir: string;
+  git(args: readonly string[]): SpawnResultOutput;
+}
+
+function commitRepository(dir: string, leading: readonly string[] = []): CommitRepository {
+  const runner = localObjectsOnly(execGitSeam);
+  return {
+    // As the disk names it (#7888): a message shows it beside the folders that git names.
+    dir: tryWithinOnDisk(dir, dir) ?? dir,
+    git: (args) => runner([...leading, ...args], { cwd: dir }),
+  };
+}
+
+/** What a `planning.sub_repos` folder is (`probeOwnRepository`, #8113); git may run there only when `own`. */
+const probeSubRepo = (dir: string) =>
+  probeOwnRepository(dir, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING }).kind;
+
+/** A repository that cannot be asked: the project folder or the folder of the shell (`name` ''), or a listed one. */
+export interface SilentRepository {
+  name: string;
+  folder: string;
+  realPath: string;
+  /** `not-a-folder`: missing, a file or not readable, so git was not started there. */
+  reason: 'not-a-folder' | 'unreadable' | 'other-top-level' | 'no-answer';
+}
+
+/** How `text` of a refusal names the silent repositories; `show` formats one folder. Null for none. */
+export function silentText(silent: readonly SilentRepository[], show: (dir: string) => string): string | null {
+  // For the project folder (`name` '') git answered, and it named another top level.
+  const astray = (repo: SilentRepository): boolean => repo.name === '' && repo.reason === 'other-top-level';
+  const named = (keep: (repo: SilentRepository) => boolean): string => silent
+    .filter(keep)
+    .map((repo) => show(repo.realPath))
+    .join(' and ');
+  const asked = named((repo) => repo.reason !== 'not-a-folder' && !astray(repo));
+  const other = named((repo) => repo.reason === 'not-a-folder');
+  const elsewhere = named(astray);
+  const parts = [
+    ...(elsewhere ? [`git reports another top level for ${elsewhere} (see core.worktree)`] : []),
+    ...(asked ? [`git did not answer in ${asked}`] : []),
+    ...(other ? [`${other} is no folder that can be read (git was not started there)`] : []),
+  ];
+  return parts.length === 0 ? null : parts.join(' and ');
+}
+
+/**
+ * Each `planning.sub_repos` folder and what it is, by the rule of `commitIsAncestor` (#8113). A list that cannot be
+ * read is a `ScopeUnreadable`.
+ */
+function listedRepositories(ctx: ProjectContext) {
+  const names = readSubRepoNames(ctx).map((name) => ({ name, realPath: containedSubRepoDir(ctx, name) }));
+  return names.map(({ name, realPath }) => {
+    const stat = statEvidence(realPath);
+    const kind = stat.kind === 'found' && stat.value.isDirectory() ? probeSubRepo(realPath) : 'not-a-folder' as const;
+    return { name, folder: path.join(ctx.projectRoot, name), realPath, kind };
+  });
+}
+
+/** The listed folders that cannot be asked: all but a repository of its own and a folder without a `.git` entry. */
+const silentOf = (listed: ReturnType<typeof listedRepositories>): SilentRepository[] =>
+  listed.flatMap(({ kind, ...repo }) => (kind === 'own' || kind === 'no-entry' ? [] : [{ ...repo, reason: kind }]));
+
+/**
+ * The project folder as a silent repository: its `.git` entry cannot be read, git does not answer from it, or git
+ * takes the entry and names a top level above it (`other-top-level`). Null without an entry, and without git, which
+ * the lookups report themselves. A `.git` file (linked worktree, submodule) names another folder than itself, so
+ * there the reason stays `no-answer`.
+ */
+function silentProject(root: string): SilentRepository | null {
+  const entry = readRootGitEntry(root);
+  if (entry.kind === 'none') return null;
+  const silent = (reason: SilentRepository['reason']): SilentRepository => ({ name: '', folder: root, realPath: root, reason });
+  if (entry.kind === 'unreadable') return silent('unreadable');
+  // A prefix says that git answered from a folder above: it passed over the entry, or the top level is above. It ends
+  // in `/`. The git folder is asked first, since an empty last line is lost when the output is trimmed.
+  const query = [...NO_PLANTED_REPOSITORY, 'rev-parse', '--absolute-git-dir', '--show-prefix'];
+  const answer = localObjectsOnly(execGitSeam)(query, { cwd: root });
+  if (answer.exitCode === 127 || (answer.exitCode === 0 && !answer.stdout.trimEnd().endsWith('/'))) return null;
+  if (answer.exitCode !== 0) return silent('no-answer');
+  // A folder name can hold a line break: the git folder has as many lines as the path of the entry.
+  const dotGit = path.join(realDir(root), '.git');
+  const gitDir = answer.stdout.split('\n').slice(0, dotGit.split('\n').length).join('\n');
+  return silent(isInside(gitDir, dotGit) && isInside(dotGit, gitDir) ? 'other-top-level' : 'no-answer');
+}
+
+/**
+ * The repositories that can hold a commit of the project: the project folder, then each `planning.sub_repos` folder
+ * that is a repository of its own. A list of sub-repos that cannot be read leaves the project folder alone.
+ * `unanswered` lists the repositories that cannot say whether they hold a commit.
+ */
+export function commitRepositories(ctx: ProjectContext): { repositories: CommitRepository[]; unanswered: SilentRepository[] } {
+  requireProjectContext(ctx, 'commitRepositories');
+  const project = silentProject(ctx.projectRoot);
+  const repositories = project ? [] : [commitRepository(ctx.projectRoot)];
+  const unanswered = project ? [project] : [];
+  try {
+    const listed = listedRepositories(ctx);
+    for (const repo of listed) {
+      if (repo.kind === 'own') repositories.push(commitRepository(repo.realPath, SUB_REPO_GIT_HARDENING));
+    }
+    unanswered.push(...silentOf(listed));
+  } catch (error) {
+    if (!(error instanceof ScopeUnreadable)) throw error;
+  }
+  return { repositories, unanswered };
+}
+
+/** Whether `dir` is `outer` or below it, as the disk names them: one of the two can be an answer of git. */
+const isInside = (outer: string, dir: string): boolean => tryWithinOnDisk(dir, outer) !== null;
+
+/** Why `planning.sub_repos` cannot be read, or null when it can. */
+export function subReposProblem(ctx: ProjectContext): string | null {
+  requireProjectContext(ctx, 'subReposProblem');
+  try {
+    for (const name of readSubRepoNames(ctx)) containedSubRepoDir(ctx, name);
+    return null;
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return error.reason;
+    throw error;
+  }
+}
+
+/** The nearest folder from `dir` up to, but not including, `root` that has a `.git` entry (`readRootGitEntry`). */
+function repositoryBelow(root: string, dir: string): string | null {
+  for (let at = path.resolve(dir); !isInside(at, root); at = path.dirname(at)) {
+    if (readRootGitEntry(at).kind !== 'none') return at;
+    if (path.dirname(at) === at) break;
+  }
+  return null;
+}
+
+/**
+ * One rule for all layouts: where a repository answers for a folder, its top level contains the folder, is a
+ * repository of its own, or bare and without one, and has the same common git folder. Null where that holds, and
+ * without git, which the lookups report themselves.
+ */
+function topFault(gitCommonDir: string | null, top: string, folder: string): 'other-top-level' | 'no-answer' | null {
+  if (gitCommonDir === null) return null;
+  // `core.worktree` can name a linked worktree of the same repository, which only this tells apart.
+  if (!isInside(top, folder)) return 'other-top-level';
+  const of = resolveProjectContext(top, { explicit: top }).gitCommonDir;
+  // No repository is found at the top level: git can still name it (`core.worktree` on the folder above).
+  if (of === null) return isTopOf(top, folder) ? 'other-top-level' : 'no-answer';
+  if (!isInside(of, gitCommonDir) || !isInside(gitCommonDir, of)) return 'other-top-level';
+  const own = probeOwnRepository(top, localObjectsOnly(execGitSeam), { leading: SUB_REPO_GIT_HARDENING });
+  if (own.kind === 'own' || (own.kind === 'no-answer' && own.result.exitCode === 127)) return null;
+  const bare = localObjectsOnly(execGitSeam)(['rev-parse', '--is-bare-repository'], { cwd: top }).stdout.trim() === 'true';
+  if (bare) return null;
+  return own.kind === 'no-answer' || own.kind === 'unreadable' ? 'no-answer' : 'other-top-level';
+}
+
+/** What `workingCheckout` answers. `dir` is where git runs; `folder` and `realPath` are the listed sub-repo. */
+export type WorkingCheckout =
+  | { kind: 'project'; dir: string; leading: readonly string[] }
+  | { kind: 'sub-repo'; dir: string; leading: readonly string[]; name: string; folder: string; realPath: string }
+  | OtherCheckout
+  | { kind: 'unanswered'; silent: SilentRepository };
+
+/**
+ * A repository of its own in which the shell works and that is neither the project folder's nor a listed one that
+ * answered. It has no `dir`: no commit of a batch is read or recorded there. `beside` is the silent repository below or
+ * beside which it stands, or null when it is only not listed.
+ */
+export interface OtherCheckout {
+  kind: 'other';
+  folder: string;
+  realPath: string;
+  beside: SilentRepository | null;
+  /** Whether `planning.sub_repos` names a folder. */
+  listed: boolean;
+}
+
+/** How a refusal of a batch command names an `other` checkout; `show` formats one folder. */
+export function otherText(checkout: OtherCheckout, show: (dir: string) => string): string {
+  const shell = `the shell is in ${show(checkout.realPath)}, a repository that is not in planning.sub_repos`;
+  const { beside, listed } = checkout;
+  const why = beside === null ? shell : `${shell}, and ${silentText([beside], show)}`;
+  // `name` is '' for the project folder.
+  if (beside?.name === '') return listed ? `${why} (go to a listed folder)` : why;
+  return `${why} (go to ${listed ? 'a listed folder or ' : ''}the project folder)`;
+}
+
+/** `folder` with its links resolved, or as it is where that cannot be done. */
+const realOf = (folder: string): string => tryWithinRoot(folder, folder, PathAcceptance.AbsoluteInsideRoot) ?? folder;
+
+/**
+ * Why git's answer for the top level of the checkout of the shell (`topFault`) cannot be used, as the silent repository
+ * to name; null where it can. `core.worktree` can move the top to another folder.
+ */
+function faultOfShell(ctx: ProjectContext): SilentRepository | null {
+  const startDir = realOf(ctx.startDir ?? ctx.worktreeRoot);
+  const fault = topFault(ctx.gitCommonDir, ctx.worktreeRoot, startDir);
+  if (fault === null) return null;
+  const folder = (startDir && repositoryBelow(ctx.projectRoot, startDir)) || ctx.projectRoot;
+  return { name: '', folder, realPath: realOf(folder), reason: fault };
+}
+
+/**
+ * The checkout in which the user works, where HEAD and names are read, and where the git verbs and a merge of a batch
+ * run. It is the checkout of the shell when its repository is that of a configured sub-repo, linked worktrees included.
+ * The project folder is an answer only when it is proven, in one of two ways: git answers for the shell from its nearest
+ * `.git` entry, and that repository (the common git folder) is the one of the project folder; or there is no `.git`
+ * entry from the folder of the shell up to the project folder. A shell in any other repository of its own
+ * (`probeOwnRepository`) is `other`. A shell for which git does not answer is `unanswered`, as is a shell in a listed
+ * folder that does not answer. A `planning.sub_repos` list that cannot be read is a `ScopeUnreadable`. A shell whose
+ * git reports a top level that is not one of its repository (`core.worktree`) proves nothing for the project folder.
+ */
+export function workingCheckout(ctx: ProjectContext): WorkingCheckout {
+  requireProjectContext(ctx, 'workingCheckout');
+  const { projectRoot, worktreeRoot, repoRoot } = ctx;
+  // The real path: a link into another repository shows no `.git` entry on its own way up.
+  const startDir = realOf(ctx.startDir ?? worktreeRoot);
+  const listed = listedRepositories(ctx);
+  const silent = silentOf(listed);
+  const isOfShell = (dir: string): boolean => {
+    if (!worktreeRoot || !repoRoot) return false;
+    const of = resolveProjectContext(dir, { explicit: dir }).repoRoot;
+    return isInside(of, repoRoot) && isInside(repoRoot, of);
+  };
+  const own = listed.find((repo) => repo.kind === 'own' && isOfShell(repo.realPath));
+  const stands = startDir ? silent.find((repo) => isInside(repo.realPath, startDir)) : undefined;
+  // Asked once, before a branch below can answer with a folder: the comparisons below take git's top as read.
+  const astray = faultOfShell(ctx);
+  if (astray !== null) return { kind: 'unanswered', silent: stands ?? astray };
+  // A `.git` entry below `root` that git passed over: it did not answer for the folder of the shell.
+  const passedOver = (root: string): string | null => {
+    const entry = startDir ? repositoryBelow(root, startDir) : null;
+    return entry === null || (isInside(entry, worktreeRoot) && isInside(worktreeRoot, entry)) ? null : entry;
+  };
+  const unanswered = (folder: string): WorkingCheckout =>
+    ({ kind: 'unanswered', silent: { name: '', folder, realPath: realOf(folder), reason: 'no-answer' } });
+  // Git answers for the shell from its nearest `.git` entry, and that checkout is a repository of its own.
+  const other = (beside: SilentRepository | null): WorkingCheckout | null => {
+    const entry = startDir ? repositoryBelow(projectRoot, startDir) : null;
+    if (ctx.gitCommonDir === null || entry === null || passedOver(projectRoot) !== null) return null;
+    return probeSubRepo(worktreeRoot) === 'own'
+      ? { kind: 'other', folder: worktreeRoot, realPath: realOf(worktreeRoot), beside, listed: listed.length > 0 }
+      : null;
+  };
+  // A sub-repo of the shell that is inside the silent folder answers for the shell.
+  if (stands && !(own && isInside(stands.realPath, own.realPath))) {
+    return other(stands) ?? { kind: 'unanswered', silent: stands };
+  }
+  if (own) {
+    const broken = passedOver(own.realPath);
+    if (broken !== null) return unanswered(broken);
+    const { name, folder, realPath } = own;
+    return { kind: 'sub-repo', dir: worktreeRoot, leading: SUB_REPO_GIT_HARDENING, name, folder, realPath };
+  }
+  const project = silentProject(projectRoot);
+  const below = startDir ? repositoryBelow(projectRoot, startDir) : null;
+  const isProjectRepository = (): boolean => {
+    const { gitCommonDir } = ctx;
+    if (gitCommonDir === null || passedOver(projectRoot) !== null) return false;
+    const of = resolveProjectContext(projectRoot, { explicit: projectRoot }).gitCommonDir;
+    return of !== null && isInside(of, gitCommonDir) && isInside(gitCommonDir, of);
+  };
+  const ofShell = !project && isProjectRepository();
+  if (ofShell || (!project && below === null && startDir && isInside(projectRoot, startDir))) {
+    return { kind: 'project', dir: ofShell ? worktreeRoot : projectRoot, leading: [] };
+  }
+  const first = silent[0] ?? project;
+  return other(first) ?? (first ? { kind: 'unanswered', silent: first } : unanswered(below ?? worktreeRoot));
+}
+
+/** Whether the repository of the shell is that of a configured sub-repo. A list that cannot be read names none. */
+export function isSubRepoShell(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'isSubRepoShell');
+  try {
+    return workingCheckout(ctx).kind === 'sub-repo';
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return false;
+    throw error;
+  }
+}
+
+/** `workingCheckout`, or null for a `planning.sub_repos` list that cannot be read: `subReposProblem` names it. */
+function readableCheckout(ctx: ProjectContext): WorkingCheckout | null {
+  try {
+    return workingCheckout(ctx);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return null;
+    throw error;
+  }
+}
+
+/**
+ * #7888: the linked worktree of a listed sub-repo in which the shell works (`dir`), and the folder of that sub-repo
+ * (`subRepo`, a real path; `folder`, as `planning.sub_repos` names it). Null elsewhere, also for a folder that is no
+ * repository of its own (#8113).
+ */
+export function subRepoWorktree(ctx: ProjectContext): { dir: string; subRepo: string; folder: string } | null {
+  requireProjectContext(ctx, 'subRepoWorktree');
+  const checkout = readableCheckout(ctx);
+  if (checkout?.kind !== 'sub-repo' || realDir(checkout.dir) === realDir(checkout.realPath)) return null;
+  return { dir: checkout.dir, subRepo: realDir(checkout.realPath), folder: checkout.folder };
+}
+
+/** The repository that does not answer and in which the user works, or null. */
+export function silentCheckout(ctx: ProjectContext): SilentRepository | null {
+  requireProjectContext(ctx, 'silentCheckout');
+  const checkout = readableCheckout(ctx);
+  return checkout?.kind === 'unanswered' ? checkout.silent : null;
+}
+
+/** The place of `dir` below itself and below each folder above it: `''` first, then ever longer paths. */
+function placesBelow(dir: string): string[] {
+  const places: string[] = [];
+  for (let at = dir; ; at = path.dirname(at)) {
+    places.push(path.relative(at, dir));
+    if (path.dirname(at) === at) return places;
+  }
+}
+
+/**
+ * The `planning.sub_repos` folders that do not answer, as a commit in the checkout of the shell meets them. Each is
+ * probed where it is.
+ *
+ * In a checkout that holds the project folder, each listed folder counts at its own place, also when it is not there.
+ * In a checkout that does not (a linked worktree without the project folder, or a repository of its own), these places
+ * count for each name: the listed folder's own place when it lies inside that checkout, judged as above; and
+ * `<top>/<below>/<name>`, where `below` is the place of the project folder below itself or below any folder above it. No
+ * one top of the project is chosen, and no `.git` entry is asked for on the way up, since a planted one would decide
+ * the place. Such a folder is silent when it has a `.git` entry and does not answer; a folder without one, or none,
+ * holds only files of the checkout itself.
+ *
+ * A list that cannot be read is `subReposProblem`'s to report.
+ */
+export function silentListedRepositories(ctx: ProjectContext): SilentRepository[] {
+  requireProjectContext(ctx, 'silentListedRepositories');
+  try {
+    const listed = listedRepositories(ctx);
+    const { worktreeRoot, projectRoot } = ctx;
+    if (listed.length === 0 || isInside(worktreeRoot, projectRoot)) return silentOf(listed);
+    const own = listed.filter((repo) => isInside(worktreeRoot, repo.realPath));
+    // As the disk names them, since `realDir` below does; a folder that cannot be resolved stays as it is.
+    const probed = new Set<string>(own.map((repo) => tryWithinOnDisk(repo.realPath, repo.realPath) ?? repo.realPath));
+    const there = placesBelow(realDir(projectRoot)).flatMap((below) => listed.flatMap(({ name, folder }) => {
+      // The place of the name in the project folder: a name can go out of that folder and back in, and joined to
+      // another checkout as written it would leave that one.
+      const inside = tryWithinRootLexical(folder, projectRoot);
+      if (inside === null) return [];
+      const dir = path.join(worktreeRoot, below, path.relative(projectRoot, inside));
+      const stat = statEvidence(dir);
+      if (stat.kind !== 'found' || !stat.value.isDirectory()) return [];
+      // git names the files by the place of the folder, which is another path where `dir` is a link.
+      const realPath = realDir(dir);
+      if (probed.has(realPath)) return [];
+      probed.add(realPath);
+      return [{ name, folder: dir, realPath, kind: probeSubRepo(dir) }];
+    }));
+    return silentOf([...own, ...there]);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return [];
+    throw error;
+  }
+}
+
+/** The `other` repository in which the user works, or null. */
+export function otherCheckout(ctx: ProjectContext): OtherCheckout | null {
+  requireProjectContext(ctx, 'otherCheckout');
+  const checkout = readableCheckout(ctx);
+  return checkout?.kind === 'other' ? checkout : null;
+}
+
+/** The repository of the checkout in which a batch reads commits; null for an `other` or `unanswered` one. */
+export function checkoutRepository(ctx: ProjectContext): CommitRepository | null {
+  requireProjectContext(ctx, 'checkoutRepository');
+  const checkout = workingCheckout(ctx);
+  return checkout.kind === 'unanswered' || checkout.kind === 'other' ? null : commitRepository(checkout.dir, checkout.leading);
+}
+
+/**
+ * Whether a `.git` entry (`readRootGitEntry`) is at `dir` or above it, so that git has a repository to read or to
+ * refuse there.
+ */
+function hasGitEntryAtOrAbove(dir: string): boolean {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    if (readRootGitEntry(at).kind !== 'none') return true;
+    if (path.dirname(at) === at) return false;
+  }
+}
+
+/** The present commit; `no-commit` for no repository or one before its first commit; `no-answer` for anything else. */
+export type HeadCommit = { id: string } | 'no-commit' | 'no-answer';
+
+/** The present commit of the checkout in which the user works. */
+export function headCommit(ctx: ProjectContext): HeadCommit {
+  requireProjectContext(ctx, 'headCommit');
+  try {
+    const checkout = workingCheckout(ctx);
+    if (checkout.kind === 'unanswered' || checkout.kind === 'other') return 'no-answer';
+    const { dir, leading } = checkout;
+    const git = makeGit(dir, localObjectsOnly(execGitSeam), leading);
+    try {
+      return { id: git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).trim() };
+    } catch (error) {
+      if (!(error instanceof ScopeUnreadable)) throw error;
+      if (error.exitCode === 1 && headIsUnborn(git, dir)) return 'no-commit';
+      return error.exitCode === 128 && !hasGitEntryAtOrAbove(dir) ? 'no-commit' : 'no-answer';
+    }
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return 'no-answer';
+    throw error;
+  }
+}
+
+/** Whether the history of the checkout ends at a shallow boundary. */
+export function isShallowCheckout(ctx: ProjectContext): boolean {
+  return checkoutRepository(ctx)?.git(['rev-parse', '--is-shallow-repository']).stdout.trim() === 'true';
+}
+
 interface RepoSource {
   /** '' for the workspace root; otherwise the sub-repo name, which prefixes its paths. */
   prefix: string;
@@ -705,38 +1201,53 @@ function nearestGitEntryDir(name: string, start: string, stop: string): string |
  * cannot be read, or is not a repository of its own (`probeOwnRepository`, #8113),
  * makes the whole scope `unresolvable` and names the repo.
  */
-function openSources(ctx: ProjectContext, names: readonly string[], runner: GitRunner, ref: string): RepoSource[] {
+function openSources(ctx: ProjectContext, names: readonly string[], given: GitRunner, ref: string, rootDir: string): RepoSource[] {
+  // Every call of the sub_repos path: the root and each sub-repo, through `source.git` too.
+  const runner = localObjectsOnly(given);
   const projectDir = ctx.projectRoot;
   const sources: RepoSource[] = [];
   const seen = new Set<string>();
-  const rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
+  const rootEntry = readRootGitEntry(projectDir);
+  // git passes over an entry that cannot be read and can answer from a parent, so it is not asked.
+  if (rootEntry.kind === 'unreadable') throw new ScopeUnreadable(`workspace-root-unreadable:${rootEntry.reason}`);
+  // #7888: the history of the root is read in `rootDir` (`historyFolder`).
+  const rootGit = makeGit(rootDir, runner, SUB_REPO_GIT_HARDENING);
+  if (rootDir !== projectDir) otherCheckoutGits.add(rootGit);
   let rootTop: string | null = null;
   try {
-    rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
+    rootTop = topLevelOf(rootDir, runner, SUB_REPO_GIT_HARDENING);
   } catch (error) {
     // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing, as does a bare one, which has
     // no work tree. Otherwise git refuses the repository (dubious ownership) or its `.git` is broken (#7317).
     if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    if (lstatEvidence(path.join(projectDir, '.git')).kind !== 'none' && !isBareRepository(rootGit)) {
+    if (rootEntry.kind === 'found' && !isBareRepository(rootGit)) {
       throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
     }
   }
-  if (rootTop !== null && realDir(rootTop) === realDir(projectDir)) {
+  if (rootTop !== null && realDir(rootTop) === realDir(rootDir)) {
     seen.add(realDir(projectDir));
     try {
-      if (holdsRef(rootGit, projectDir, ref)) sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
+      if (holdsRef(rootGit, rootDir, ref)) sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
     } catch (error) {
       if (error instanceof ScopeUnreadable && error.reason === 'broken-head') throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`);
       throw error;
     }
   }
   const rootCovers = seen.has(realDir(projectDir));
+  // #7888: the sub-repo of a linked worktree in which the shell works is read there.
+  const worktree = subRepoWorktree(ctx);
   for (const name of names) {
     const dir = containedSubRepoDir(ctx, name);
     const stat = statEvidence(dir);
     if (stat.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${stat.reason}`);
     if (stat.kind === 'none' || !stat.value.isDirectory()) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-directory`);
-    const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
+    const at = worktree !== null && worktree.subRepo === realDir(dir) ? worktree.dir : dir;
+    const git = makeGit(at, runner, SUB_REPO_GIT_HARDENING);
+    if (at !== dir) otherCheckoutGits.add(git);
+    subRepoMergeGits.set(git, () => {
+      const env = driverOverrideEnv(ownDriverNames(git));
+      return makeGit(at, (args, opts) => runner(args, { ...opts, env }), SUB_REPO_GIT_HARDENING);
+    });
     const own = probeOwnRepository(dir, runner, { leading: SUB_REPO_GIT_HARDENING });
     // Never covered by the root: git would pass over the entry and answer from a parent.
     if (own.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${own.reason}`);
@@ -751,6 +1262,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     let top: string;
     try {
       top = own.kind === 'no-answer' ? stdoutOrThrow(own.result, ['rev-parse']) : own.topLevel;
+      if (at !== dir) top = topLevelOf(at, runner, SUB_REPO_GIT_HARDENING);
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
@@ -759,7 +1271,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     seen.add(realDir(dir));
     // An empty repo, or a ref only another repo has, holds nothing to scope.
     try {
-      if (!holdsRef(git, dir, ref)) continue;
+      if (!holdsRef(git, at, ref)) continue;
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
@@ -974,6 +1486,117 @@ function resolvePhaseAcrossSources(
   return merged;
 }
 
+/** #7888: the `Git` of another checkout than that of the project folder; the start of its range is on its own branch. */
+const otherCheckoutGits = new WeakSet<Git>();
+
+/**
+ * #7888: the folder in which git answers for the history of the project: the project folder, or the same folder of the
+ * checkout in which the shell works, when that is another checkout of the repository. A shell in a sub-repo, or in a
+ * repository that is not of the project, reads the project folder. A checkout that does not answer is a reason.
+ */
+function historyFolder(ctx: ProjectContext): { dir: string; top?: string } | { reason: string } {
+  const checkout = workingCheckout(ctx);
+  if (checkout.kind === 'unanswered') return { reason: `checkout-unanswered:${checkout.silent.reason}` };
+  const own = { dir: ctx.projectRoot };
+  if (checkout.kind !== 'project' || checkout.dir === ctx.projectRoot) return own;
+  const top = realDir(resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot }).worktreeRoot);
+  const shellTop = realDir(checkout.dir);
+  if (top === shellTop) return own;
+  // The same folder of the other checkout. For a project below the top of its repository this is a guard only: the
+  // project of the main checkout is not found from such a worktree.
+  const dir = path.join(shellTop, path.relative(top, realDir(ctx.projectRoot)));
+  const stat = statEvidence(dir);
+  // `core.worktree` can name another top for the project, and a folder can be a link: git must answer in `dir` for the
+  // checkout of the shell.
+  const proven = stat.kind === 'found' && stat.value.isDirectory()
+    && topFault(ctx.gitCommonDir, shellTop, dir) === null && isTopOf(shellTop, dir);
+  // `top` is set for another checkout only.
+  return proven ? { dir, top: checkout.dir } : { reason: 'project-folder-not-in-checkout' };
+}
+
+/** Whether git reports `top` as the top level of `folder`. */
+function isTopOf(top: string, folder: string): boolean {
+  try {
+    const of = topLevelOf(folder, localObjectsOnly(execGitSeam));
+    return isInside(of, top) && isInside(top, of);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return false;
+    throw error;
+  }
+}
+
+/**
+ * #7888: where a file that a SUMMARY lists is read (`candidate`), and the folder that it must be in (`root`). The place
+ * follows from the words of the path; the containment check of the caller resolves the links. A relative path starts at
+ * the project folder. In a linked worktree, "the folder that the worktree stands for" is the project folder, or the
+ * folder of its sub-repo: its real path, and the first listed name of it. Another link to it is not that folder, by the
+ * words of the path.
+ *   1. In the worktree of the shell: there.
+ *   2. Else in the planning folder of the project: in the project folder.
+ *   3. Else in the folder that the worktree stands for: the same place of the worktree.
+ *   4. Else, and with no such worktree: in the project folder.
+ */
+export function historyFilePlaces(ctx: ProjectContext): { of: (file: string) => { candidate: string; root: string } } | { reason: string } {
+  requireProjectContext(ctx, 'historyFilePlaces');
+  let at: ReturnType<typeof historyFolder>;
+  try {
+    at = historyFolder(ctx);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return { reason: error.reason };
+    throw error;
+  }
+  if ('reason' in at) return at;
+  const project = ctx.projectRoot;
+  const realProject = realDir(project);
+  // A folder is named as the context has it, or by its real path.
+  const spellings = (folder: string): string[] => [folder, realDir(folder)];
+  const planning = [path.join(project, '.planning'), path.join(realProject, '.planning')];
+  /**
+   * The path of `file` below the first spelling that holds it, by its words, or null. The letter case must match: on a
+   * disk that ignores case, `API/a.js` for the folder `api` is read in the main folder. An absolute name (`typed`) can
+   * also spell the folder itself otherwise (#7888): the folder on its way that is that entry of the disk counts, as in
+   * `typedRoot` of git-base-branch.cts. Below it the words count all the same.
+   */
+  const below = (file: string, folders: string[], typed: boolean, entryOnly = false): string | null => {
+    for (const folder of folders) {
+      const inside = tryWithinRootLexical(file, folder);
+      if (inside !== null) return path.relative(folder, inside);
+    }
+    if (!typed) return null;
+    const above: string[] = [];
+    for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) above.unshift(at);
+    // The highest one, so that a link further down that leads back to the folder is not taken for it.
+    // A name that is not there keeps its words in `isSameOnDisk`, and the words matched no folder above.
+    // The `planning` list only takes the entry itself: a `.planning` that links to a folder inside the project
+    // must not make that folder's files read as planning files (#7888, XX2).
+    const same = entryOnly ? isSameEntry : isSameOnDisk;
+    const found = above.find((at) => folders.some((folder) => same(at, folder)));
+    return found === undefined ? null : path.relative(found, file);
+  };
+  // The worktree of the shell (`top`), what it stands for, and the folder of `top` that takes that place.
+  let tree: { top: string; stands: string[]; place: string } | null = null;
+  const worktree = at.top === undefined ? subRepoWorktree(ctx) : null;
+  if (at.top !== undefined) tree = { top: at.top, stands: [project, realProject], place: at.dir };
+  else if (worktree !== null) {
+    const given = path.join(project, path.relative(realProject, worktree.subRepo));
+    tree = { top: worktree.dir, stands: [given, worktree.subRepo, worktree.folder], place: worktree.dir };
+  }
+  return {
+    of: (file) => {
+      const full = path.resolve(project, file);
+      const typed = path.isAbsolute(file);
+      if (tree !== null) {
+        if (below(full, spellings(tree.top), typed) !== null) return { candidate: full, root: tree.top };
+        if (below(full, planning, typed, true) === null) {
+          const rest = below(full, tree.stands, typed);
+          if (rest !== null) return { candidate: path.join(tree.place, rest), root: tree.top };
+        }
+      }
+      return { candidate: full, root: project };
+    },
+  };
+}
+
 export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, options: ScopeOptions = {}): EvaluationScope {
   requireProjectContext(ctx, 'resolveEvaluationScope');
   const scope = emptyScope(unit);
@@ -987,12 +1610,27 @@ export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, opt
     if (options.allBranches === true && unit.kind === 'phase') throw new ScopeUnreadable('all-branches-needs-plan-or-quick');
     // #5867: a `planning.sub_repos` workspace keeps its history in the sub-repos, not at the root.
     const subRepoNames = readSubRepoNames(ctx);
-    if (subRepoNames.length > 0) return resolveAcrossSources(ctx, unit, options, openSources(ctx, subRepoNames, runner, ref), ref);
-    git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-    const repoRoot = topLevelOf(ctx.projectRoot, runner);
+    if (subRepoNames.length > 0) {
+      const at = historyFolder(ctx);
+      // A repository that cannot be read is named first, with its own reason.
+      const sources = openSources(ctx, subRepoNames, runner, ref, 'dir' in at ? at.dir : ctx.projectRoot);
+      if ('reason' in at) throw new ScopeUnreadable(at.reason);
+      return resolveAcrossSources(ctx, unit, options, sources, ref);
+    }
+    const at = historyFolder(ctx);
+    let history = git;
+    if ('dir' in at && at.dir !== ctx.projectRoot) {
+      history = makeGit(at.dir, runner);
+      otherCheckoutGits.add(history);
+    }
+    // `ref` is read where the history is: the main checkout can be on a branch without a commit. For a checkout that
+    // does not answer, the project folder is asked first, so a project without git keeps its reason.
+    history(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    if ('reason' in at) throw new ScopeUnreadable(at.reason);
+    const repoRoot = topLevelOf(at.dir, runner);
 
-    if (unit.kind === 'phase') resolvePhase(ctx, unit, scope, git, ref, options, repoRoot);
-    else resolveBySubject(ctx, unit, scope, git, ref, options, repoRoot);
+    if (unit.kind === 'phase') resolvePhase(ctx, unit, scope, history, ref, options, repoRoot);
+    else resolveBySubject(ctx, unit, scope, history, ref, options, repoRoot);
     return scope;
   } catch (error) {
     const reason = error instanceof ScopeUnreadable ? error.reason : 'resolver-error';
@@ -1042,6 +1680,25 @@ function supportsRemergeDiff(git: Git): boolean {
   return supported;
 }
 
+/** For the git function of a configured sub-repo: the git function that makes a merge again. */
+const subRepoMergeGits = new WeakMap<Git, () => Git>();
+
+/**
+ * The names of the merge drivers that the repository's own config defines (local or worktree scope, includes too), the
+ * empty name too. `merge.default` and `merge.<name>.recursive` only select a driver by its name: a selected driver of
+ * this list is overridden like one that an attribute names, and any other is git's own or the user's.
+ */
+function ownDriverNames(git: Git): string[] {
+  const fields = git(['config', '--includes', '--list', '--show-scope', '--name-only', '-z']).split('\0');
+  const names = new Set<string>();
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    if (fields[i] !== 'local' && fields[i] !== 'worktree') continue;
+    const name = /^merge\.([\s\S]*)\.driver$/.exec(fields[i + 1])?.[1];
+    if (name !== undefined) names.add(name);
+  }
+  return [...names];
+}
+
 /**
  * A commit's own file set. A non-merge commit contributes what it changed. A merge commit
  * contributes only what the merge itself changed (conflict resolutions and edits, from
@@ -1054,20 +1711,22 @@ function supportsRemergeDiff(git: Git): boolean {
 function commitFiles(git: Git, sha: string, parents: number): string[] {
   if (parents > 1) {
     if (parents !== 2 || !supportsRemergeDiff(git)) return [];
-    return splitNul(git(
-      ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
-    ));
+    // `--remerge-diff` makes the merge again.
+    const merging = subRepoMergeGits.get(git)?.() ?? git;
+    return splitNul(listNames((renames) => merging(
+      [...LISTING_SETTINGS, '--no-literal-pathspecs', 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--remerge-diff', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+    )));
   }
-  const out = git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'show', NO_SHOW_SIGNATURE, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
-  );
+  const out = listNames((renames) => git(
+    [...LISTING_SETTINGS, '--no-literal-pathspecs', 'show', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '--first-parent', '--pretty=format:', '--name-only', '-z', sha, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+  ));
   return splitNul(out);
 }
 
 function rangeFiles(git: Git, base: string, tip: string): string[] {
-  const out = git(
-    ['-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'diff', '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
-  );
+  const out = listNames((renames) => git(
+    [...LISTING_SETTINGS, '--no-literal-pathspecs', 'diff', ...LISTING_OPTIONS, ...renames, '--name-only', '-z', `${base}..${tip}`, '--', '.', ...SCOPE_EXCLUSION_PATHSPECS],
+  ));
   return splitNul(out);
 }
 
@@ -1147,10 +1806,10 @@ function forkedAtOrBeforePhaseStart(git: Git, p1: string, p2: string, rangeBase:
  */
 function phaseSideFiles(git: Git, tip: string, p2: string, rangeBase: string, mergeSha: string): Set<string> {
   const files = new Set<string>();
-  const out = git([
-    '-c', 'core.quotepath=off', '-c', 'diff.relative=false', 'log', NO_SHOW_SIGNATURE, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
+  const out = listNames((renames) => git([
+    ...LISTING_SETTINGS, '--no-literal-pathspecs', 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, '-m', '--format=%x01%H', '--name-only', '-z', tip, `^${p2}`,
     ...(rangeBase === EMPTY_TREE ? [] : [`^${rangeBase}`]), '--', '.', ...SCOPE_EXCLUSION_PATHSPECS,
-  ]);
+  ]));
   let own = false;
   for (const raw of out.split('\0')) {
     const token = raw.replace(/^\n+/, '');
@@ -1226,7 +1885,11 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
  * anchor is the empty tree — `<empty>..<ref>` then includes the root commit's own files.
  */
 function phaseRangeBase(git: Git, phaseDir: string, ref: string): string | null {
-  const first = git(['log', NO_SHOW_SIGNATURE, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir)
+  // #7888: where the checkout of the folder has no commit at `ref`, unborn or broken, no commit there dates the folder.
+  const here = (args: string[]): string => git(args, phaseDir);
+  if (otherCheckoutGits.has(git) && gitOrNo(here, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) === null) return null;
+  const first = listNames((renames) => git(
+    [...LISTING_SETTINGS, 'log', NO_SHOW_SIGNATURE, ...LISTING_OPTIONS, ...renames, ref, '--format=%H', '--diff-filter=A', '--', '.'], phaseDir))
     .split('\n').filter(Boolean).pop();
   if (!first) return null;
   return gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${first}^`]) ?? EMPTY_TREE;
@@ -1306,7 +1969,10 @@ function resolvePhase(
     shas.push(full);
   }
   scope.unreachable = unreachable.sort();
-  scope.rangeBase = options.since ?? (anchored ? phaseRangeBase(git, phaseDir, ref) : null);
+  let base = options.since ?? (anchored ? phaseRangeBase(git, phaseDir, ref) : null);
+  // #7888: the phase folder and `since` can be of the main checkout, whose branch went on after the worktree left it.
+  if (base !== null && base !== EMPTY_TREE && otherCheckoutGits.has(git)) base = gitOrNo(git, ['merge-base', base, ref]) ?? EMPTY_TREE;
+  scope.rangeBase = base;
 
   const union = new Set<string>();
   const merges: string[] = [];
@@ -1413,7 +2079,7 @@ function lookupSubjectCommits(
   }
   const rangeArgs = options.allBranches === true ? ['--branches'] : [range];
   const out = git(
-    ['log', NO_SHOW_SIGNATURE, ...rangeArgs, logFormat(withBody), '-n', String(max * 2), ...sinceArgs, ...grepArgs, '--', ...pathspecs],
+    ['--no-literal-pathspecs', 'log', NO_SHOW_SIGNATURE, ...rangeArgs, logFormat(withBody), '-n', String(max * 2), ...sinceArgs, ...grepArgs, '--', ...pathspecs],
   );
   // `--grep` matches ANY message line; a plan lookup is subject-anchored, so filter on the subject.
   const parentsOf: ParentMap = new Map();

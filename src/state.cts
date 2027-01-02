@@ -139,7 +139,7 @@ import stateMdSchemaMod = require('./state-md-schema.cjs');
 
 // #2573 D5: used to pin `git rev-parse` to the project's own repo. Imports only
 // node builtins, so it introduces no cycle on this path.
-import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, readOwnGitEntry, type ProjectContext } from './project-context.cjs';
 // #3311: advisory (phase, session) claim over the single Current Position slot.
 // Imports only node builtins + planning-workspace + active-workstream-store, so
 // it introduces no cycle on this path.
@@ -4401,7 +4401,7 @@ const STATE_HEAD_HASH_RE = /^[0-9a-f]{4,40}$/i;
  * #2573 D5. `git rev-parse HEAD` walks UP from cwd and stops at the FIRST
  * enclosing `.git`. So the repo that answered is the project's own exactly when
  * the project root itself carries a `.git` entry — a directory for a normal
- * clone, a file for a worktree or submodule, both of which `existsSync` accepts.
+ * clone, a file for a worktree or submodule, both of which `readOwnGitEntry` finds.
  * If it does not, the answer necessarily came from an ancestor repo and the
  * stamp would assert provenance the project cannot claim.
  *
@@ -4414,12 +4414,8 @@ const STATE_HEAD_HASH_RE = /^[0-9a-f]{4,40}$/i;
  * involved here at all.
  */
 function projectOwnsItsRepo(ctx: ProjectContext): boolean {
-  const projectRoot = ctx.projectRoot;
-  try {
-    return fs.existsSync(path.join(projectRoot, '.git'));
-  } catch {
-    return false;
-  }
+  // A `.git` folder that git passes over is no entry (#8113): git then answers from a parent.
+  return readOwnGitEntry(ctx.projectRoot).kind === 'found';
 }
 
 function readGitHeadSha(ctx: ProjectContext | undefined): string | null {

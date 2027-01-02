@@ -731,7 +731,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
   ]) {
     test(`STATE.md entry parity: ${rel} states the same limit as STATE_MD_ENTRY_MAX_CHARS`, () => {
       const text = fs.readFileSync(path.join(__dirname, '..', '..', rel), 'utf8');
-      const limits = [...text.matchAll(/\b(?:at most|over) (\d+) characters\b/g)].map((m) => Number(m[1]));
+      const limits = [...text.matchAll(/\b(?:at most|over|longer than) (\d+) characters\b/g)].map((m) => Number(m[1]));
       assert.deepEqual(limits, [STATE_MD_ENTRY_MAX_CHARS], `${rel} must state the limit exactly once`);
     });
   }

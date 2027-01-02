@@ -464,6 +464,14 @@ function buildContract(workflowsDir) {
       }
       dispatchTexts.push(auxiliaryContent);
 
+      // Without the name, the legacy scan cannot tell the annotated dispatch text from its own (#7888).
+      for (const point of auxiliary.context ? annotatedAnswers(auxiliaryContent).unnamed : []) {
+        allErrors.push(
+          auxiliary.file + ': the `--context quick` call at point "' + point + '" names no answer: follow its shell ' +
+          'block with the sentence "The answer is `NAME`", or assign NAME=$(...) on the call',
+        );
+      }
+
       const scanned = auxiliary.context ? scanContextKinds(auxiliaryContent, auxiliary.into, auxiliary.context) : null;
       const wiredPoints = scanned ? new Set(scanned.keys()) : scanWiredPoints(auxiliaryContent);
       if (!wiredPoints.has(auxiliary.point)) {
@@ -665,13 +673,32 @@ function stripQuickCellRegions(text) {
 }
 
 /**
+ * The names of the answers of the `--context quick` render calls in `text`, and the points of the calls that name
+ * none. A name is a shell assignment on the call, or (ADR-7874 D8: one verb per shell block) the sentence
+ * "The answer is `NAME`" after the call's block (#7888).
+ */
+function annotatedAnswers(text) {
+  const names = [];
+  const unnamed = [];
+  // A call inside backticks in prose is not a call line.
+  for (const call of text.matchAll(/^[^\n`]*\bgsd_run loop render-hooks ([a-z:]+)[^\n]*--context[ =]quick(?=\s|$)[^\n]*/gm)) {
+    const assigned = /\b([A-Z][A-Z0-9_]*)=\$\(gsd_run /.exec(call[0]);
+    const told = /^\n[ \t]*```[ \t]*\r?\n\s*The answer is `([A-Z][A-Z0-9_]*)`/.exec(text.slice(call.index + call[0].length));
+    const name = assigned || told;
+    if (name) names.push(name[1]);
+    else unnamed.push(call[1]);
+  }
+  return { names, unnamed };
+}
+
+/**
  * Per point, the kinds the `--context <context>` calls of `text` dispatch, with every gsd:quick-cell region removed
  * first (ADR-6178 D5, the legacy seam). Each call's dispatch text runs to the next render call of any context.
  */
 function scanContextKinds(text, expectedInto, context) {
   // A line naming the result of a `--context quick` render (`QUICK_PLAN_PRE_JSON`) is annotated dispatch text even
   // outside a quick-cell region (the planner prompt), so it never credits a legacy call.
-  const annotatedVars = [...text.matchAll(/\b([A-Z][A-Z0-9_]*)=\$\(gsd_run loop render-hooks [^\n]*--context[ =]quick(?=\s|$)/gm)].map((v) => v[1]);
+  const annotatedVars = annotatedAnswers(text).names;
   const namesAnnotated = (line) => annotatedVars.some((v) => new RegExp(`\\b${v}\\b`).test(line));
   const stripped = stripQuickCellRegions(text).split('\n').map((line) => (namesAnnotated(line) ? '' : line)).join('\n');
   const sites = [];

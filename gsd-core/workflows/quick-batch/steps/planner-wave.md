@@ -1,53 +1,50 @@
 **Step 4: Per-DAG-layer planning**
 
-From the caller: `BATCH_ID`, `CAPACITY`, `ISOLATION`, `JOBS`. Write their values into each block that reads them.
+From the caller: `run`, `batch_id`, `capacity`, `quick_batches_dir`. The manifest also comes from the caller.
 
 Planning proceeds one DAG layer at a time, driven by the CURRENT wave
-assignment in `$BATCH_MANIFEST_JSON` — not a pre-computed fixed list. A
-planner discovering a dependency on a sibling item (row 14/15/22/23)
-RECOMPUTES waves for the whole batch via `quick-batch update` after each
-layer, so a later layer can genuinely differ from what `quick-batch create`
+assignment in the manifest — not a pre-computed fixed list. A
+planner can discover a dependency on a sibling item (row 14/15/22/23).
+`quick-batch update` RECOMPUTES waves for the whole batch after each
+layer. So a later layer can genuinely differ from what `quick-batch create`
 originally assigned (row 11's documented negative space: everything starts
 in wave 0 before any signal exists).
 
-**Loop, bounded by `$ITEM_COUNT` iterations (fail-safe, mirrors
+**Loop, bounded by `item_count` iterations (fail-safe, mirrors
 `resumeBatch`'s own fixed-point bound) — repeat until no item is both
 `pending` and missing a PLAN.md:**
 
-1. From `$BATCH_MANIFEST_JSON`, find the LOWEST `wave` value among items that
-   are `status == "pending"` AND whose `${item_dir}/${quick_id}-PLAN.md` does
-   not yet exist on disk (derive `$item_dir` via `generate-slug` on each
-   item's `description` with a blank before it, same as every other step). Call this `$CUR_WAVE`.
+1. From the manifest, find the LOWEST `wave` value among items that
+   are `status == "pending"` AND whose `{item_dir}/{quick_id}-PLAN.md` does
+   not yet exist on disk. Get `item_dir` with this call, the same one every other step uses:
+
+   ```bash
+   gsd_run quick-batch item --run {run} --quick-id {quick_id}
+   ```
+
    If no such item exists, the loop is done — continue to Step 5.
 
-2. Collect every item at `$CUR_WAVE` matching that condition — this is the
-   current layer, `$LAYER_ITEMS`.
+2. Collect every item at that wave matching that condition — this is the
+   current layer.
 
 3. **Capability gate** (mirrors `/gsd:quick`'s own):
 
-```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick-batch-legacy --raw) || exit
-```
+   ```bash
+   gsd_run loop render-hooks plan:pre --context quick-batch-legacy --run {run} --raw
+   ```
 
-   In registry order, inject only active entries with `kind == "contribution"`
+   The answer is `PLAN_PRE_HOOKS_JSON`. In registry order, inject only active entries with `kind == "contribution"`
    and `into == "planner"` into each planner prompt below, using
    `fragment.inline` verbatim plus resolved `configValues`. Reuse this
    snapshot for the whole layer.
 
-4. **Concurrency.** Planning is not worktree-isolated — compute with
-   `mutating=false` (row 12's rule applies to any non-mutating wave, not just
-   research). Set `LAYER_ITEMS` to this layer's quick ids, as a shell array, in this block:
+4. **Concurrency.** Planning is not worktree-isolated, so the call has no
+   `--mutating` (row 12's rule applies to any non-mutating wave, not just
+   research). `layer_count` is the number of items in this layer:
    ```bash
-   QB_PLAN_CONC_JSON=$(gsd_run quick-batch effective-concurrency --jobs "$JOBS" --task-count "${#LAYER_ITEMS[@]}" --capacity "$CAPACITY" --isolation "$ISOLATION" --raw) || exit
-   PLAN_CONCURRENCY=$(printf '%s' "$QB_PLAN_CONC_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(String(j.concurrency))}catch{process.stdout.write("1")}})')
+   gsd_run quick-batch effective-concurrency --run {run} --task-count {layer_count} --capacity {capacity}
    ```
+   `concurrency` of the answer is `PLAN_CONCURRENCY`.
 
 5. **Dispatch one `Agent()` per message, `run_in_background: true`, up to
    `$PLAN_CONCURRENCY` in flight — never simultaneous Agent() calls** (row
@@ -142,34 +139,41 @@ PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS
    continue with the rest of the layer — one item's planner failure does not
    block unrelated items (row 33).
 
-7. **If `$VALIDATE_MODE`:** read and execute `gsd-core/workflows/quick-batch/steps/plan-checker-loop.md`
+7. **If `VALIDATE_MODE`:** read and execute `gsd-core/workflows/quick-batch/steps/plan-checker-loop.md`
    for this layer's items now, before persisting
    depends_on/files_modified — a revision changes what gets persisted.
 
 8. **Persist parsed frontmatter and recompute waves in ONE call** (row 15 —
    this is the single, additive `quick-batch update` verb, never a second
    writer): for each item that produced a PLAN.md this round, read its
-   `depends_on`/`files_modified` via
-   `gsd_run query frontmatter.get '{item_dir}/{quick_id}-PLAN.md' depends_on`
-   (the path single-quoted, `'` as `'\''`) and `... files_modified`, then write the array described below to a temp file
-   with the Write tool (never into shell code). Set `LAYER_UPDATES_FILE` to its path.
-
-   Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+   `depends_on` and `files_modified`:
 
    ```bash
-   : "${GSD_WS?}"
-   LAYER_UPDATES_JSON=$(cat "$LAYER_UPDATES_FILE"); rm -f -- "$LAYER_UPDATES_FILE"
-   QB_UPDATE_JSON=$(gsd_run quick-batch update --batch "$BATCH_ID" --updates "$LAYER_UPDATES_JSON" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+   gsd_run query frontmatter.get "@run:quick_dir/{quick_id}-{slug}/{quick_id}-PLAN.md" depends_on --run {run}
    ```
-   `$LAYER_UPDATES_JSON` is a JSON array of `{quickId, dependsOn, plannedFiles}`
-   objects, one per item planned this round. **If this call fails** (an
-   unknown dependency reference, or a cycle a planner's declared `depends_on`
-   introduced): the update did NOT persist — report the CLI's error, mark the
-   offending item(s) `failed` via a corrective `quick-batch update` with an
-   empty `dependsOn` for those items instead (never leave the batch
-   unrecoverable), and continue.
+   ```bash
+   gsd_run query frontmatter.get "@run:quick_dir/{quick_id}-{slug}/{quick_id}-PLAN.md" files_modified --run {run}
+   ```
 
-   Refresh `$BATCH_MANIFEST_JSON` from `$QB_UPDATE_JSON.manifest` before the
+   Then write the array described below to the file `{quick_batches_dir}/{batch_id}/layer-updates.json`
+   with the Write tool (never into shell code). Store the update, then remove the file:
+
+   ```bash
+   gsd_run quick-batch update --run {run} --updates-file "@run:quick_batches_dir/{batch_id}/layer-updates.json"
+   ```
+   ```bash
+   BATCHES_DIR=$(gsd_run run get quick_batches_dir --run {run} --raw) || exit
+   rm -f -- "$BATCHES_DIR/{batch_id}/layer-updates.json"
+   ```
+   The array holds `{quickId, dependsOn, plannedFiles}`
+   objects, one per item planned this round. **If the update call fails**, look for an
+   unknown dependency reference, or a cycle from a planner's `depends_on`.
+   The update did NOT persist. Report the CLI's error. Then mark the
+   offending item(s) `failed` with a corrective `quick-batch update` that has an
+   empty `dependsOn` for those items, and continue. Never leave the batch
+   unrecoverable.
+
+   Take the manifest from `manifest` of the update answer before the
    next loop iteration — wave numbers may have changed (row 22-23).
 
 Continue to Step 6 once the loop above finds no more unplanned pending items.

@@ -470,6 +470,26 @@ const ALWAYS_REAL_OS = new Map([
     'Runs the shipped Codex installer over user config.toml files with CRLF and multiline values; these ' +
       'install-driving blocks ran on the Windows lane as part of codex-config-agents-part-3.test.cjs.',
   ],
+  // #7888: their git and node spawns sit in tests/helpers, which leaves no spawn token in the files.
+  [
+    'tests/quick-run-verbs.process.test.cjs',
+    'Runs the quick verbs against real git repositories (fork base, pre-commit hook, submodule and checkout ' +
+      'relative paths), where Windows git and path semantics differ.',
+  ],
+  [
+    'tests/quick-branching.test.cjs',
+    'git.work-branch drives real fetch, switch and branch creation against a bare origin; the shell it ' +
+      'replaced ran on the Windows lane.',
+  ],
+  [
+    'tests/quick-review-scope-tip-bound.test.cjs',
+    'Reads the files of a quick task from real git history; its git paths ran on the Windows lane.',
+  ],
+  [
+    'tests/quick-isolation-record-run-key-6596.test.cjs',
+    'Writes and reads the keyed dispatch-isolation records below the project root; these cases ran on the ' +
+      'Windows lane.',
+  ],
   // #7878: its process start is in tests/helpers/code-review-run-cli.cjs, so the file carries no token.
   [
     'tests/code-review-iteration-backup-name.property.process.test.cjs',

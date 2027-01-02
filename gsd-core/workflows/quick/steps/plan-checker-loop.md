@@ -2,7 +2,7 @@
 
 Skip this step entirely if NOT `$VALIDATE_MODE`.
 
-From the caller: `QUICK_DIR`. Write its value into each block that reads it.
+From the caller: the values of Steps 1 and 2.
 
 Display banner:
 ```
@@ -17,14 +17,11 @@ the quick plan's `<automated>` commands and hand its JSON to the checker, exactl
 probe takes the directory directly. It never executes command text and never prescribes a
 replacement path.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
-
 ```bash
-: "${GSD_WS?}"
-VERIFY_PATHS=$(gsd_run check verify-command-paths --dir "${QUICK_DIR}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && VERIFY_PATHS_EXIT=0 || VERIFY_PATHS_EXIT=$?
+gsd_run check verify-command-paths --dir "@run:task_dir" --raw --run {run}
 ```
 
-Branch on `VERIFY_PATHS_EXIT` (#5170): `0` — the probe looked. `69` (`UNAVAILABLE`) — it could not look: the JSON is still printed with `status: 'unresolvable'`, so hand it to the checker unchanged. Any other non-zero is a command failure: stop and surface it rather than hand the checker an empty value.
+The answer is `VERIFY_PATHS`. Branch on the exit status (#5170): `0` — the probe looked. `69` (`UNAVAILABLE`) — it could not look: the JSON is still printed with `status: 'unresolvable'`, so hand it to the checker unchanged. Any other non-zero is a command failure: stop and surface it rather than hand the checker an empty value.
 
 Checker prompt:
 

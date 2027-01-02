@@ -842,13 +842,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
         ['the whole-line replacement instruction gone', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll('replace the whole line, its trailing `#` comment included, with `- tdd.md` when the verdict is `true` and with nothing otherwise'), 'executor-isolation-prompt-contract', /the instruction must replace the whole conditional line/],
         ['the substitution list gone from the dispatch fragment', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', eraseAll("Substitute this plan's"), 'executor-isolation-prompt-contract', /the fragment's substitution list must name at least the 7 known placeholders/],
         ['the wave manifest name gone from execute-phase', 'gsd-core/workflows/execute-phase.md', eraseAll('mktemp "${TMPDIR:-/tmp}/gsd-worktree-wave-XXXXXX"'), 'executor-isolation-prompt-contract', /the manifest must be named gsd-worktree-wave-XXXXXX/],
-        ['the orchestrator-worktree bullet gone from the quick-batch step', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', eraseAll('**`isolation == "orchestrator-worktree"`:**'), 'executor-isolation-prompt-contract', /marker .*orchestrator-worktree.* not found/],
-        ['a placeholder gone from the quick-batch bullet', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', within('**`isolation == "orchestrator-worktree"`:**', '**`isolation == "none"`:**', eraseAll('{phase_dir}')), 'executor-isolation-prompt-contract', /the quick-batch step must name every placeholder the reused fragment substitutes/],
-        ['a placeholder with neither a value nor a not-applicable in the quick-batch bullet', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', within('**`isolation == "orchestrator-worktree"`:**', '**`isolation == "none"`:**', (bullet) => bullet.replace(/`\{plan_file\}`\s{0,20}=\s{0,20}`[^`\n]{1,80}`/, '{plan_file}').replace(/`\{plan_file\}`[^\n]{0,500}\b(?:is|are) not applicable\b/, '{plan_file}')), 'executor-isolation-prompt-contract', /has neither a mapped value nor a stated "not applicable"/],
-        ['the quick item header gone from the quick-batch bullet', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', eraseAll('Execute quick item ${quick_id}'), 'executor-isolation-prompt-contract', /the prompt header for a quick item must be stated/],
-        ['the omitted dispatch marker gone from the quick-batch bullet', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', within('**`isolation == "orchestrator-worktree"`:**', '**`isolation == "none"`:**', erase(/omit[^\n]{0,500}\[gsd:dispatch/gi)), 'executor-isolation-prompt-contract', /the \[gsd:dispatch \.\.\.\] marker line must be stated as omitted for a quick item/],
-        ['the plan_padded mapping gone from the quick-batch bullet', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', erase(/`\{plan_padded\}`\s{0,20}=\s{0,20}`\$\{quick_id\}`/g), 'executor-isolation-prompt-contract', /\{plan_padded\} must map to the quick id/],
-        ['the worker-record summary path gone from the quick-batch bullet', 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', eraseAll('${ITEM_DIR}/${quick_id}-SUMMARY.md'), 'executor-isolation-prompt-contract', /the worker-record summary path must be spelled out/],
         ['the reconciliation heading gone from verify-work', "gsd-core/workflows/verify-work.md", eraseAll('Commit-claim reconciliation'), "summary-commit-verification", /no Commit-claim reconciliation block/],
         ['the #4670 marker gone from verify-work', "gsd-core/workflows/verify-work.md", eraseAll('#4670'), "summary-commit-verification", /no #4670 section/],
         ['the planner estimate block with only two fields', 'agents/gsd-planner.md', (text) => text.replace(/^(\s{1,20})confidence:[^\n]*\n/m, ''), 'planner-estimate-emission', /the estimate block must carry tokens, tasks and confidence/],
@@ -1702,7 +1695,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     findsOne('a resolver line inside the gated body of discuss-phase-assumptions', 'gsd-core/workflows/discuss-phase-assumptions.md', within(GATED_OPEN, GATED_CLOSE, (body) => `${body}gsd_run query config-set workflow._auto_chain_active\n`), 'section-marker-inversion-guard', /every resolver line \(--auto parse, config-set, AUTO_MODE read\) must lie OUTSIDE the gated marker/);
     // executor-isolation-prompt-contract: the placeholder floor, the substitution gap and the mapped-value length
     const DISPATCH_FRAGMENT = 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md';
-    const QUICK_FRAGMENT = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
     const PLACEHOLDER_NAMES = ['plan_number', 'phase_number', 'phase_name', 'phase_dir', 'plan_file', 'plan_id', 'plan_padded', 'project_rel'];
     const substitutionList = (count) => (text) => text.replace(/Substitute this plan's[\s\S]{0,400}?placeholders/, `Substitute this plan's ${PLACEHOLDER_NAMES.slice(0, count).map((name) => `{${name}}`).join(', ')} placeholders`);
     findsOne('a substitution list of one placeholder under the floor', DISPATCH_FRAGMENT, substitutionList(6), 'executor-isolation-prompt-contract', /the substitution list names 6 placeholders, expected at least 7/);
@@ -1711,11 +1703,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
       const names = PLACEHOLDER_NAMES.map((name) => `{${name}}`).join(', ');
       return text.replace(/Substitute this plan's[\s\S]{0,400}?placeholders/, `Substitute this plan's ${names}${' '.repeat(gap - names.length - 1)}placeholders`);
     }, 400, /the fragment's substitution list must name at least the 7 known placeholders/);
-    const mappedValue = (length) => swap('`{plan_file}` = `${quick_id}-PLAN.md`', `\`{plan_file}\` = \`${'v'.repeat(length)}\``);
-    gapCases('a mapped value of the given length for plan_file', QUICK_FRAGMENT, 'executor-isolation-prompt-contract', (text, gap) => mappedValue(gap)(text), 80, /every orchestrator-worktree placeholder must have a mapped value or a stated not-applicable for a quick item/);
-    passes('a mapped value of one character for plan_file', QUICK_FRAGMENT, mappedValue(1), 'executor-isolation-prompt-contract');
-    findsOne('an empty mapped value for plan_file', QUICK_FRAGMENT, swap('`{plan_file}` = `${quick_id}-PLAN.md`', '`{plan_file}` = ``'), 'executor-isolation-prompt-contract', /has neither a mapped value nor a stated "not applicable"/);
-    passes('a not-applicable statement standing for plan_file', QUICK_FRAGMENT, swap('`{plan_file}` = `${quick_id}-PLAN.md`', '`{plan_file}` is not applicable'), 'executor-isolation-prompt-contract');
     findsOne('a bash block holding the objective marker', DISPATCH_FRAGMENT, append('```bash\necho "<objective>"\n```'), 'executor-isolation-prompt-contract', /the template text must sit in no bash block/);
     findsOne('a fenced block that never closes', DISPATCH_FRAGMENT, append('```bash\necho hi'), 'executor-isolation-prompt-contract', /the substitution instruction must name every placeholder any fenced block of the fragment uses/);
     passes('the unconditional criterion followed by OR on its line', DISPATCH_FRAGMENT, (text) => text.replace('```text\n', '```text\n- SUMMARY.md created AND committed OR skipped_gitignored\n'), 'executor-isolation-prompt-contract');
@@ -1751,10 +1738,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     passes('## directly followed by Edge Coverage in the downstream_consumer block', 'gsd-core/workflows/plan-phase.md', (text) => within('<downstream_consumer>', '</downstream_consumer>', (block) => block.split('## Edge Coverage').join('##Edge Coverage'))(text), 'edge-probe-planner-contract');
     // executor-isolation-prompt-contract: the remaining bounded patterns
     gapCases('whitespace of the given width between steps and 0/0a/0b', DISPATCH_FRAGMENT, 'executor-isolation-prompt-contract', (text, gap) => text.replace(/steps\s{0,20}0\/0a\/0b/, `steps${' '.repeat(gap)}0/0a/0b`), 20, /the per-commit HEAD\/cwd-drift\/path-guard discipline must be pointed at/);
-    const QUICK_BULLET = (edit) => within('**`isolation == "orchestrator-worktree"`:**', '**`isolation == "none"`:**', edit);
-    gapCases('an omit marker the given distance before [gsd:dispatch', QUICK_FRAGMENT, 'executor-isolation-prompt-contract', (text, gap) => QUICK_BULLET((bullet) => bullet.replace(/Omit[^\n]{0,500}\[gsd:dispatch/, `Omit${'x'.repeat(gap)}[gsd:dispatch`))(text), 500, /the \[gsd:dispatch \.\.\.\] marker line must be stated as omitted for a quick item/);
-    gapCases('whitespace of the given width before = in the plan_padded mapping', QUICK_FRAGMENT, 'executor-isolation-prompt-contract', (text, gap) => text.replace(/`\{plan_padded\}`\s{0,20}=\s{0,20}`\$\{quick_id\}`/, `\`{plan_padded}\`${' '.repeat(gap)}= \`\${quick_id}\``), 20, /\{plan_padded\} must map to the quick id/);
-    gapCases('whitespace of the given width after = in the plan_padded mapping', QUICK_FRAGMENT, 'executor-isolation-prompt-contract', (text, gap) => text.replace(/`\{plan_padded\}`\s{0,20}=\s{0,20}`\$\{quick_id\}`/, `\`{plan_padded}\` =${' '.repeat(gap)}\`\${quick_id}\``), 20, /\{plan_padded\} must map to the quick id/);
     test('the executor isolation contract and tdd-walk agree on the dispatch step and the embed line', () => {
       const walk = require(path.join(REPO_ROOT, 'tests', 'qa', 'tdd-walk.cjs'));
       assert.equal(path.relative(REPO_ROOT, walk.DISPATCH_STEP_PATH).split(path.sep).join('/'), 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md');
@@ -2366,7 +2349,6 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/pause-work.md', 'anti-pattern-enforcement'],
     ['gsd-core/workflows/execute-phase.md', 'executor-isolation-prompt-contract'],
     ['gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', 'executor-isolation-prompt-contract'],
-    ['gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', 'executor-isolation-prompt-contract'],
     ['gsd-core/references/debugger-rca-branching.md', 'debugger-rca-branching'],
     ['agents/gsd-debugger.md', 'debugger-rca-branching'],
     ['gsd-core/templates/DEBUG.md', 'debugger-rca-branching'],

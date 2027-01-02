@@ -13,6 +13,8 @@ const path = require('node:path');
 const { createTempDir, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { makeProject, ok, startRun } = require('./helpers/quick-run-cli.cjs');
+const { quickHookCallLines, runFence } = require('./helpers/quick-render-calls.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // Workflows plus the shipped references they splice into their own fences.
@@ -29,7 +31,10 @@ const markdownFiles = () => SCAN_DIRS.flatMap(walk).filter((f) => f.endsWith('.m
 // Shell assignment lines only: reference prose also names `gsd_run loop render-hooks <point>`.
 // The assignment may follow `if !` (the step goes on after a failed call) or `[ -n "${NAME:-}" ] ||` (only when
 // the value is not set yet).
-const CALL_LINE = /^\s*(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
+// #7888: quick and quick-batch call the verb on its own line with `--run {run}`, and keep no shell value.
+const CALL_LINE = /^\s*(?:(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks|gsd_run loop render-hooks \S+(?: --context \S+)? --run \{run\})/;
+// Such a call passes no --ws: the run holds the workstream it was started with.
+const carriesRun = (argv) => argv.includes('[--run][{run}]');
 /** Every shell line that invokes `gsd_run loop render-hooks`, as { file, line }. */
 function renderHookCalls() {
   return markdownFiles().flatMap(({ file, lines }) => lines
@@ -133,6 +138,10 @@ function judge(blocks, { expected, ...run }) {
       const seen = got.get(site) || [];
       if (!seen.length) failures.push(`${site} did not invoke loop render-hooks`);
       for (const argv of seen) {
+        if (carriesRun(argv)) {
+          if (argv.includes('--ws')) failures.push(`${site} passes --ws beside --run: ${argv}`);
+          continue;
+        }
         if (expected === null && argv.includes('--ws')) failures.push(`${site} passes --ws with no workstream: ${argv}`);
         if (expected !== null && !argv.includes(`[--ws=${expected}]`)) failures.push(`${site} omits --ws=${expected}: ${argv}`);
       }
@@ -167,8 +176,8 @@ function missingSubstitutionNote(file, lines) {
 const raw = (point) => [point, '--raw'];
 const TDD = ['execute:post', '--active-cap', 'tdd'];
 const AFTER_FINGERPRINT = ['verify:post', '--after-fingerprint', 'PHASE DIR', '--raw'];
-// #6533: the annotated renders name the quick task; its id and modes are unset in these runs.
-const quick = (point) => [point, '--context', 'quick', '--quick', '', '--quick-modes', 'none', '--raw'];
+// #7888: the annotated renders take the quick task from the run, so they name no task.
+const quick = (point) => [point, '--context', 'quick', '--raw'];
 const legacy = (point, context) => [point, '--context', context, '--raw'];
 const CALL_ARGUMENTS = {
   'gsd-core/references/autonomous-ui-design-contract.md': [raw('plan:pre')],
@@ -206,6 +215,17 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
     assert.deepEqual(inBlocks.sort(), calls.map((c) => `${c.file}:${c.line}`).sort());
   });
 
+  test('#7888: a call with --run renders the hooks of the workstream the run was started with', (t) => {
+    const project = makeProject(t, { config: {}, workstreams: ['B'] });
+    fs.writeFileSync(path.join(project.planning, 'workstreams', 'B', 'config.json'), JSON.stringify({ workflow: { research: false } }));
+    const run = startRun(project, 'quick', '--ws B fix it');
+    const hooks = (...more) => ok(project, ['loop', 'render-hooks', 'plan:pre', ...more, '--raw'])
+      .activeHooks.map((hook) => `${hook.capId}:${hook.kind}`);
+    const named = hooks('--ws=B');
+    assert.notDeepEqual(named, hooks(), 'the two configs must give different hooks, or the case proves nothing');
+    assert.deepEqual(hooks('--run', run), named);
+  });
+
   test('#7292: every block of a Read file that parses $ARGUMENTS says what to write there (#4772)', () => {
     const read = markdownFiles().filter(({ file, lines }) => isReadFile(file) && renderHookFences(file, lines).length);
     assert.ok(read.some(({ file }) => file.endsWith('execute-phase/steps/verify-phase-goal.md')), 'the step files are checked');
@@ -234,8 +254,9 @@ describe('#7292 shipped blocks parse --ws before they render hooks', { skip: ski
         assert.ok(seen.length >= 1, `${site} did not invoke loop render-hooks`);
         const own = seen.map((argv) => {
           const all = [...argv.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]).slice(2);
-          assert.equal(all.filter((a) => a.startsWith('--ws=')).length, 1, `${site} must pass --ws= once: ${argv}`);
-          return JSON.stringify(all.filter((a) => !a.startsWith('--ws=')));
+          const run = carriesRun(argv);
+          assert.equal(all.filter((a) => a.startsWith('--ws=')).length, run ? 0 : 1, `${site} must pass the workstream once: ${argv}`);
+          return JSON.stringify(all.filter((a) => !a.startsWith('--ws=') && !(run && (a === '--run' || a === '{run}'))));
         });
         (passed[block.file] ||= []).push(...[...new Set(own)].map((a) => JSON.parse(a)));
       }
@@ -287,40 +308,23 @@ describe('#7292 shipped blocks parse --ws before they render hooks', { skip: ski
 });
 
 // #6533: `quick-tasks-task-json` looks the task up in the workstream's quick directory, so its block is held to the
-// same rule: it reads --ws itself.
-describe('#6533 the quick-tasks-task-json block reads --ws itself', { skip: skipUnless('bash') }, () => {
-  const CALL = /gsd_run quick-tasks-task-json/;
-
-  /** The `[--ws=…]` arguments the one shipped block passes when the workflow starts with `args`. */
-  function workstreamArguments(t, args) {
-    const lines = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'quick.md'), 'utf8').split(/\r?\n/);
-    const at = lines.flatMap((l, i) => (CALL.test(l) ? [i] : []));
-    assert.equal(at.length, 1, `one call site, saw ${at.length}`);
-    const from = lines.lastIndexOf('```bash', at[0]);
-    assert.ok(from !== -1, 'the call stands in a shell block');
-    const dir = createTempDir('gsd-6533-');
-    t.after(() => cleanup(dir));
-    const script = path.join(dir, 'block.sh');
-    fs.writeFileSync(script, [
-      `gsd_run() { printf '%s\\n' "$@" >&3; }`,
-      'exec 3>&1',
-      ...lines.slice(from + 1, at[0] + 1).map((l) => l.split('$ARGUMENTS').join(args)),
-      '',
-    ].join('\n'));
-    const env = { ...process.env, ...TEST_ENV_BASE, GSD_WS: '--ws stale' };
-    for (const k of ['QUICK_RESUMED', 'GSD_ARGS', 'GSD_WORKSTREAM']) delete env[k];
-    const r = runHook(posix(script), [], { interpreter: 'bash', cwd: dir, env });
-    assert.equal(r.exitCode, 0, r.stderr);
-    const argv = r.stdout.split(/\r?\n/);
-    assert.equal(argv[0], 'quick-tasks-task-json');
-    return argv.filter((a) => a.startsWith('--ws'));
+// same rule. #7888: it passes `--run`, and the run holds the workstream it was started with.
+describe('#6533 the quick-tasks-task-json block names the workstream by its run', { skip: skipUnless('bash') }, () => {
+  for (const [text, scope] of [['--ws B add a page', ['workstreams', 'B']], ['add a page', []]]) {
+    test(`started with "${text}" the call passes the run and no --ws, for the task under ${scope.join('/') || 'the root'}`, (t) => {
+      const project = makeProject(t, { workstreams: ['B'] });
+      const run = startRun(project, 'quick', text);
+      const init = ok(project, ['query', 'init.quick', '--run', run]);
+      const call = quickHookCallLines().find((c) => c.text.includes('quick-tasks-task-json'));
+      const r = runFence({ project, run }, call, { quickId: init.quick_id, gsdRun: `printf '%s\\n' "$@" > argv.txt` });
+      assert.equal(r.exitCode, 0, r.stderr);
+      const argv = fs.readFileSync(path.join(project.root, 'argv.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
+      assert.equal(argv[0], 'quick-tasks-task-json');
+      assert.deepEqual(argv.filter((a) => a.startsWith('--ws') || a.startsWith('--quick')), []);
+      assert.equal(argv[argv.indexOf('--run') + 1], run);
+      // The verb looks the task up in the quick directory of the run's workstream.
+      const taskDir = String(ok(project, ['run', 'get', 'task_dir', '--run', run, '--raw']));
+      assert.ok(taskDir.includes(['.planning', ...scope, 'quick', ''].join('/')), taskDir);
+    });
   }
-
-  test('started with --ws B it passes --ws=B once', (t) => {
-    assert.deepEqual(workstreamArguments(t, 'add a page --ws B'), ['--ws=B']);
-  });
-
-  test('started without --ws it passes none, whatever the environment holds', (t) => {
-    assert.deepEqual(workstreamArguments(t, 'add a page'), []);
-  });
 });

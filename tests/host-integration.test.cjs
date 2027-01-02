@@ -3552,18 +3552,18 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
     );
     assert.match(
       quick,
-      /If the executor ran isolated \(`ISOLATION = "harness-worktree"` at dispatch\), append its returned/,
-      'the QUICK_WORKTREE_MANIFEST append must be gated on ISOLATION',
+      /If the executor ran isolated \(`isolation` was `harness-worktree` at dispatch\), add its returned/,
+      'the manifest entry must be gated on isolation',
     );
     assert.match(
       quick,
-      /\*\*Worktree cleanup:\*\* If the executor ran isolated \(`ISOLATION = "harness-worktree"` at dispatch\)/,
-      'the worktree merge-back/cleanup must be gated on ISOLATION',
+      /\*\*Worktree cleanup:\*\* If the executor ran isolated,/,
+      'the worktree merge-back/cleanup must be gated on an isolated run',
     );
     assert.match(
       quick,
-      /If `ISOLATION` was not `"harness-worktree"` at dispatch[^\n]*skip this step/,
-      'the cleanup skip clause must mirror the same ISOLATION gate (USE_WORKTREES stays true on an isolated Cursor run)',
+      /If `isolation` was not `harness-worktree` at dispatch[^\n]*skip this step/,
+      'the cleanup skip clause must mirror the same isolation gate (use_worktrees stays true on an isolated Cursor run)',
     );
   });
 });
@@ -3676,12 +3676,9 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
     return m ? m[1] : null;
   }
 
+  // #7888: the degrade of quick.md is in `check dispatch-gate`, which records it: tests/quick-run-verbs.process.test.cjs,
+  // "row 27: a diverged fork base and the project opt-out run sequentially" reads the record.
   const DEGRADE_SITES = [
-    {
-      label: 'quick.md #1941 base-check degrade',
-      file: path.join(WORKFLOWS, 'quick.md'),
-      marker: '_QUICK_SHOULD_DEGRADE',
-    },
     {
       label: 'diagnose-issues.md #2649 base-check degrade',
       file: path.join(WORKFLOWS, 'diagnose-issues.md'),
@@ -3707,7 +3704,7 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
     // Strip the re-record from the shipped block. If the assertion above can
     // still pass against this, it is not testing what it claims to test.
     const block = bashBlockContaining(
-      path.join(WORKFLOWS, 'quick.md'), '_QUICK_SHOULD_DEGRADE',
+      path.join(WORKFLOWS, 'diagnose-issues.md'), '_DIAG_SHOULD_DEGRADE',
     );
     const preFix = block
       .split('\n')

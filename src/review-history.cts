@@ -26,6 +26,8 @@ import ioMod = require('./io.cjs');
 import phaseLocatorMod = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6699 phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: cli-exit.cts is an `export =` module
+import cliExit = require('./cli-exit.cjs');
 
 const { output, error: cliError } = ioMod;
 const { resolvePhase } = phaseLocatorMod;
@@ -780,7 +782,7 @@ export function writeCarriedFile(phaseDir: string, file: string, doc: string): {
     }
     if (doc === '') return { ok: true, written: false, path: target };
     fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0), 0o644);
-    fs.writeSync(fd, doc);
+    cliExit.writeAllSync(fd, doc);
     return { ok: true, written: true, path: target };
   } catch (e) {
     return fail(`cannot write ${name}: ${errText(e)}`);

@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { allow } = require('./lib/hook-exit.js');
+const { hasGitEntry } = require('./lib/git-head-tree.js');
 
 /**
  * The `bin/` directory of the install in `root` (`<root>/gsd-core/bin`). Returns the real path, or
@@ -52,10 +53,10 @@ function resolveBinDir(hookDir) {
   return installBinDir(path.join(hookDir, '..'));
 }
 
-/** The folder with the nearest `.git` at or above `dir`, or null. */
+/** The folder with the nearest `.git` at or above `dir` that git does not pass over, or null. */
 function nearestRepoFolder(dir) {
   for (let at = path.resolve(dir); ; at = path.dirname(at)) {
-    if (fs.existsSync(path.join(at, '.git'))) return at;
+    if (hasGitEntry(at)) return at;
     if (path.dirname(at) === at) return null;
   }
 }

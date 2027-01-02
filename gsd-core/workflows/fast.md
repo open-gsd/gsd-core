@@ -10,17 +10,41 @@ variable, commit uncommitted work, add a .gitignore entry, bump a version number
 Use /gsd:quick for anything that needs multi-step planning or research.
 </purpose>
 
+<required_reading>
+@~/.claude/gsd-core/references/run-context.md
+</required_reading>
+
 <process>
 
 <step name="parse_task">
-Parse `$ARGUMENTS` for the task description.
+Start the run as `run-context.md` says. The verb reads the typed arguments one time:
 
-If empty, ask:
+```bash
+gsd_run run start fast --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
+```
+
+`values.task` holds the task description. If it is `null`, ask:
 ```
 What's the quick fix? (one sentence)
 ```
 
-Store as `$TASK`.
+Then store the answer:
+
+```bash
+gsd_run run set --run {run} --key task_text --stdin <<'GSD_TASK_{random}'
+{task_answer}
+GSD_TASK_{random}
+```
+
+Read the response language:
+
+```bash
+gsd_run query config-get response_language --default "" --raw --run {run}
+```
+
+If it is set, write all output for the user in that language.
 </step>
 
 <step name="scope_check">
@@ -37,10 +61,10 @@ say:
 
 ```
 This looks like it needs planning. Use /gsd:quick instead:
-  /gsd:quick "{task description}"
+  /gsd:quick{workstream_args} "{task description}"
 ```
 
-And stop.
+Then run the last call of step `done` and stop.
 </step>
 
 <step name="execute_inline">
@@ -54,55 +78,34 @@ Do the work directly:
 </step>
 
 <step name="commit">
-Commit the change atomically.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Commit the change atomically. Write the message as a conventional commit: `fix:`, `feat:`, `docs:`, `chore:` or `refactor:`.
+Store the message with the run. Then name it in the commit call:
 
 ```bash
-# fast writes no planning artifacts (its own guardrails forbid PLAN.md/SUMMARY.md); .planning/
-# is excluded from staging ONLY when commit_docs is false — otherwise this path is
-# byte-identical to an unconditional `git add -A`, unchanged from before #3585.
-: "${GSD_WS?}"
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-if [ "$COMMIT_DOCS" = "false" ]; then
-  git add -A -- ':!.planning'
-else
-  git add -A
-fi
-git commit -m "fix: {concise description of what changed}"
+gsd_run run set --run {run} --key commit_message --stdin <<'GSD_MESSAGE_{random}'
+{commit_message}
+GSD_MESSAGE_{random}
 ```
 
-Use conventional commit format: `fix:`, `feat:`, `docs:`, `chore:`, `refactor:` as appropriate.
+```bash
+gsd_run query git.commit-changes "@run:commit_message" --run {run}
+```
+
+The verb stages all changes and commits them. It leaves `.planning/` out when `commit_docs` is false, because fast writes no planning artifacts.
+The answer holds `committed` and `commit`.
 </step>
 
 <step name="log_to_state">
-If `{planning_root}/STATE.md` exists (`{planning_root}`: the active scope's root, from `planning.inspect`) and has a "Quick Tasks Completed" table, append a row
-that matches the existing table's schema via the schema-backed `gsd_run
-quick-tasks-append` helper (`markdown-table.cjs`'s `appendQuickTaskRow`; #2133,
-ADR-2143 §3/§7). If no table exists, skip silently. If the table's schema is
-unrecognized, the helper fails loud (non-zero exit) instead of silently guessing
-a column count — this replaces the prior inline `awk NF-2` arithmetic that was
-the root cause of #2133.
+The verb adds one row to the "Quick Tasks Completed" table of STATE.md. It takes the task from the run and migrates an old table first (#3730).
 
-Pass a one-line title of at most 240 characters as `$TASK_TITLE` — `$TASK` itself when it is
-already one short line, otherwise a summary of it. STATE.md is a digest; the detail lives in the
-commit message (#5830). A longer `--task` is still written in full, but the command reports a
-`warnings` entry.
+STATE.md is a digest, and the detail is in the commit message (#5830). If the task is longer than 240 characters or one line, first store a one-line title. Use the `task_text` call of step `parse_task`.
 
 ```bash
-: "${GSD_WS?}"
-# Detect whether STATE.md has a Quick Tasks Completed table
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || exit
-: "${PLANNING_ROOT:?}"
-if grep -q "Quick Tasks Completed" "${PLANNING_ROOT}/STATE.md" 2>/dev/null; then
-  # #3730: bring a legacy pre-registry table onto the canonical schema BEFORE
-  # appending — silent no-op when already canonical, so this runs harmlessly
-  # on every fast task and migrates exactly once, on the first.
-  gsd_run quick-tasks-migrate ${GSD_WS:+--ws=${GSD_WS##* }} || echo "⚠ fast.md log_to_state: could not migrate the Quick Tasks table (see message above); continuing." >&2
-  TASK_TITLE="$TASK"  # always this task's text; swap in a one-line summary only if $TASK is long
-  gsd_run quick-tasks-append --task "$TASK_TITLE" ${GSD_WS:+--ws=${GSD_WS##* }} || echo "⚠ fast.md log_to_state: could not append Quick Tasks row (see message above); continuing." >&2
-fi
+gsd_run quick-tasks-log --run {run}
 ```
+
+If `logged` is false, continue. Show `reason` only when the table exists and the verb cannot use it.
+If the call fails, show the message and continue with step `done`.
 </step>
 
 <step name="done">
@@ -115,6 +118,10 @@ Report completion:
 ```
 
 No next-step suggestions. No workflow routing. Just done.
+
+```bash
+gsd_run run end --run {run}
+```
 </step>
 
 </process>

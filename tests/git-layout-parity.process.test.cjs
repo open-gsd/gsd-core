@@ -331,7 +331,7 @@ test('a CLI call starts no git process to find its project (#6355)', async (t) =
     assert.equal(result.exitCode, 0, result.stderr);
     assert.deepEqual(
       execGit.mock.calls.map((call) => call.arguments[0].join(' ')),
-      ['rev-parse --show-toplevel --git-dir --git-common-dir', 'worktree list --porcelain'],
+      ['rev-parse --show-toplevel --git-dir --git-common-dir --is-inside-work-tree', 'worktree list --porcelain -z'],
     );
   });
 });

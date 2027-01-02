@@ -334,4 +334,15 @@ describe('#6533 the legacy auxiliary host scans only --context quick-legacy call
     fs.writeFileSync(file, lines.filter((l) => !legacyText(l)).join('\n'));
     assert.throws(() => generator.buildContract(dir), /quick\.md/);
   });
+
+  test('a --context quick call whose answer sentence is reworded fails and names the sentence', (t) => {
+    const dir = workflowsCopy(t);
+    const file = path.join(dir, 'quick.md');
+    const lines = splitLines(fs.readFileSync(file, 'utf8'));
+    const sentence = lines.findIndex((l) => l.startsWith('The answer is `QUICK_PLAN_PRE_JSON`.'));
+    assert.ok(sentence !== -1, 'the answer sentence of the annotated plan:pre call');
+    lines[sentence] = lines[sentence].replace('The answer is `QUICK_PLAN_PRE_JSON`.', 'The call answers `QUICK_PLAN_PRE_JSON`.');
+    fs.writeFileSync(file, lines.join('\n'));
+    assert.throws(() => generator.buildContract(dir), /quick\.md: the `--context quick` call at point "plan:pre" names no answer.*"The answer is `NAME`"/);
+  });
 });

@@ -1,338 +1,270 @@
 /**
  * Quick task branching tests
  *
- * Validates that /gsd-quick exposes branch_name from init and that the Step 2.5
- * "Handle quick-task branching" block:
- *   1. Reuses an existing branch as-is (no rebase / no reset).
- *   2. When the branch does not exist, creates it from origin/HEAD's default
- *      branch — never off the previous task's HEAD (#2916).
- *
- * Assertions are behavioral (run the bash block in a fixture git repo and
- * inspect git state) and structural (parse the markdown for the step's bash
- * block). No `.includes()` / regex grepping of raw markdown content — see
- * CONTRIBUTING.md "no-source-grep" testing standard.
+ * `/gsd-quick` exposes branch_name from init, and Step 2.5 makes one `git.work-branch` call (#7888). The verb keeps
+ * the outcomes of the shell it replaced: it reuses an existing branch, else it forks off origin's default branch and
+ * never off the previous task's HEAD (#2916), follows no upstream (#2498) and warns when the local default branch is
+ * ahead (#2639). Matrix row 30.
  */
-
-// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
-process.env.GSD_WS = '';
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { cleanup, readFileNormalized, TOOLS_PATH } = require('./helpers.cjs');
-const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const childProcess = require('node:child_process');
+const { readFileNormalized, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const { markdownCommands } = require('./helpers/gsd-run-calls.cjs');
+const { makeProject, writeConfig, gitIn } = require('./helpers/quick-run-cli.cjs');
 
 const QUICK_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick.md');
 
-/**
- * Bound for every git plumbing subprocess in this file (small mkdtemp fixture
- * repos, including a bare clone and a working clone): 13 argv shapes through the
- * one `git(cwd, ...args)` helper. It is its own constant rather than a
- * tests/helpers/timeouts.cjs class because it bounds only this file's fixture
- * git plumbing. The Step 2.5 bash-script run in runStep() is not bounded by this
- * constant; HOOK_FANOUT_TIMEOUT_MS (./helpers/timeouts.cjs, 60000ms) bounds it. #3144.
- *
- * Evidence: worst observed 89.28ms on darwin (p50 9.72ms, p99 33.05ms), margin 224.01x;
- * harness, 13 call sites x 50 runs (1950 spawns) per platform on darwin (node v26.13.0)
- * and linux (node:24 in docker), 2026-11-08; win32 not measured.
- */
-const QUICK_BRANCHING_GIT_TIMEOUT_MS = 20000;
-
-const GIT_ENV = Object.freeze({
-  ...process.env,
-  GIT_AUTHOR_NAME: 'Test',
-  GIT_AUTHOR_EMAIL: 'test@test.com',
-  GIT_COMMITTER_NAME: 'Test',
-  GIT_COMMITTER_EMAIL: 'test@test.com',
-});
-
-function git(cwd, ...args) {
-  return gitOrThrow(args, { cwd, env: GIT_ENV, timeoutMs: QUICK_BRANCHING_GIT_TIMEOUT_MS }).trim();
+/** A clone whose origin has `defaultBranch`, checked out on an unmerged branch of a previous task. */
+function branchFixture(t, defaultBranch = 'trunk') {
+  const project = makeProject(t, { git: true });
+  gitIn(project, ['branch', '-M', defaultBranch]);
+  const origin = path.join(project.home, 'origin.git');
+  gitIn(project, ['clone', '-q', '--bare', project.root, origin]);
+  gitIn(project, ['remote', 'add', 'origin', origin]);
+  gitIn(project, ['fetch', '-q', 'origin']);
+  gitIn(project, ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${defaultBranch}`]);
+  gitIn(project, ['checkout', '-q', '-b', 'quick/01-prev-task']);
+  commitFile(project, 'prev.txt');
+  return project;
 }
 
-/**
- * Structurally extract the bash code under the "Step 2.5: Handle quick-task
- * branching" heading. We:
- *   1. Locate the Step 2.5 heading.
- *   2. Find the next horizontal rule (`---`) that ends the section.
- *   3. Concatenate every fenced ```bash block in between.
- *
- * No `.includes()` content checks — fenced code blocks are parsed the same way
- * a markdown parser would.
- */
-function extractStep25Bash() {
-  const content = readFileNormalized(QUICK_PATH);
-  const lines = content.split('\n');
-
-  let start = -1;
-  let end = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (start === -1 && /^\*\*Step 2\.5:\s*Handle quick-task branching\*\*\s*$/.test(lines[i])) {
-      start = i + 1;
-    } else if (start !== -1 && /^---\s*$/.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  if (start === -1) {
-    throw new Error('quick.md does not contain a "Step 2.5: Handle quick-task branching" section');
-  }
-  if (end === -1) end = lines.length;
-
-  const bashBlocks = [];
-  let inBash = false;
-  let buffer = [];
-  for (let i = start; i < end; i += 1) {
-    const line = lines[i];
-    if (!inBash && /^```bash\s*$/.test(line)) {
-      inBash = true;
-      buffer = [];
-      continue;
-    }
-    if (inBash && /^```\s*$/.test(line)) {
-      bashBlocks.push(buffer.join('\n'));
-      inBash = false;
-      continue;
-    }
-    if (inBash) buffer.push(line);
-  }
-  if (bashBlocks.length === 0) {
-    throw new Error('Step 2.5 contains no ```bash code blocks to execute');
-  }
-  return bashBlocks.join('\n');
+function commitFile(project, name) {
+  fs.writeFileSync(path.join(project.root, name), `${name}\n`);
+  gitIn(project, ['add', name]);
+  gitIn(project, ['commit', '-q', '-m', name]);
 }
 
-/**
- * Build a fixture: a bare "origin" repo with a non-`main` default branch
- * (`trunk`) so the test fails if the workflow silently falls back to "main"
- * instead of consulting `origin/HEAD`. The clone has `origin/HEAD` pointed at
- * `trunk` and a checked-out previous-task branch carrying its own unmerged
- * commit.
- *
- * Using `trunk` here locks in the symbolic-ref code path: if the
- * implementation skips `git symbolic-ref refs/remotes/origin/HEAD` and just
- * defaults to `main`, every assertion below collapses (#2921 CR nitpick).
- */
-function setupFixture(defaultBranch = 'trunk') {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-quick-branching-'));
-  const seedPath = path.join(root, 'seed');
-  const originPath = path.join(root, 'origin.git');
-  const clonePath = path.join(root, 'clone');
+const current = (project) => gitIn(project, ['rev-parse', '--abbrev-ref', 'HEAD']);
+const head = (project, ref = 'HEAD') => gitIn(project, ['rev-parse', ref]);
+/** `git.work-branch` in this process, as `runGsdTools` runs it. */
+const workBranch = (project, name) => runGsdTools(['query', 'git.work-branch', name, '--json-errors'], project.root,
+  homeSandboxEnv(project.home));
 
-  fs.mkdirSync(seedPath);
-  git(seedPath, 'init', '-b', defaultBranch);
-  git(seedPath, 'config', 'commit.gpgsign', 'false');
-  fs.writeFileSync(path.join(seedPath, 'README.md'), '# seed\n');
-  git(seedPath, 'add', 'README.md');
-  git(seedPath, 'commit', '-m', 'initial');
-
-  git(root, 'clone', '--bare', seedPath, originPath);
-  git(originPath, 'symbolic-ref', 'HEAD', `refs/heads/${defaultBranch}`);
-
-  git(root, 'clone', originPath, clonePath);
-  git(clonePath, 'config', 'commit.gpgsign', 'false');
-  git(clonePath, 'config', 'user.email', 'test@test.com');
-  git(clonePath, 'config', 'user.name', 'Test');
-
-  // Simulate finishing a previous quick task: branch off the default branch,
-  // add a commit, and stay on it (this is the failure scenario from #2916).
-  git(clonePath, 'checkout', '-b', 'quick/01-prev-task');
-  fs.writeFileSync(path.join(clonePath, 'prev.txt'), 'prev work\n');
-  git(clonePath, 'add', 'prev.txt');
-  git(clonePath, 'commit', '-m', 'prev quick task work');
-
-  return { root, clonePath, defaultBranch };
+function ok(project, name) {
+  const result = workBranch(project, name);
+  assert.ok(result.success, `${name}: ${result.error}`);
+  return JSON.parse(result.output);
 }
 
-/** `gsd_run` bound to the real CLI. Forward slashes: bash eats the backslashes of a Windows path. */
-const REAL_GSD_RUN = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
-
-/** Run the step's script with `gsdRun` as the launcher function and give the raw process result. */
-function spawnStep(bash, cwd, branchName, gsdRun = REAL_GSD_RUN) {
-  // Write the script to a sibling tempdir, not inside the repo — putting it in
-  // `cwd` would create an untracked file that trips `git status --porcelain`
-  // and steers the step into the dirty-tree path.
-  const scriptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-quick-step-'));
-  const scriptPath = path.join(scriptDir, 'step25.sh');
-  const script = `#!/usr/bin/env bash\nset -uo pipefail\n${gsdRun}\nGSD_WS=''\nbranch_name="${branchName}"\n${bash}\n`;
-  fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-  try {
-    // Step 2.5's script is a bash FAN-OUT (multiple git commands in sequence
-    // under one `bash` interpreter), not a single git plumbing call — the
-    // wrong class for a git-plumbing bound such as QUICK_BRANCHING_GIT_TIMEOUT_MS
-    // (20000ms here). CI hit exactly this at the shared PROBE_TIMEOUT_MS class norm
-    // (15000ms, ./helpers/timeouts.cjs) on PR
-    // #3787 run 32668773524 (`full test (windows-latest, 24, shard 3/3)`,
-    // `new quick-task branch branches off origin/main (#2916)`): SIGTERM,
-    // outcome=timed_out exitCode=null. See HOOK_FANOUT_TIMEOUT_MS in
-    // ./helpers/timeouts.cjs for the class rationale.
-    return runHook(scriptPath, [], { interpreter: 'bash', cwd, env: GIT_ENV, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
-  } finally {
-    cleanup(scriptDir);
-  }
+function refused(project, name, reason) {
+  const result = workBranch(project, name);
+  assert.equal(result.success, false, result.output);
+  assert.equal(JSON.parse(result.error.trim().split('\n').pop()).reason, reason, result.error);
 }
 
-function runStep(bash, cwd, branchName) {
-  const r = spawnStep(bash, cwd, branchName);
-  throwIfFailed(r, `runStep: bash step 2.5 for ${branchName}`);
-  return r.stdout;
-}
+const warning = (out, code) => out.warnings.find((entry) => entry.code === code);
 
 describe('quick workflow: branching support', () => {
-  test('workflow file exists', () => {
-    assert.ok(fs.existsSync(QUICK_PATH), 'workflows/quick.md should exist');
-  });
-
   test('init parse list includes branch_name', () => {
-    // Structural: the workflow's init step (Step 2) must declare branch_name as
-    // a parseable field of the init JSON. Restrict the scan to the init step's
-    // section only — a global walk over every bash fence could be fooled by an
-    // unrelated step that happens to mention branch_name (#2921 CR).
-    const content = fs.readFileSync(QUICK_PATH, 'utf-8');
-    const lines = content.split(/\r?\n/);
-
-    // Locate the "Step 2: Initialize" heading and the next "Step N" heading
-    // that ends the section. We match the markdown bold-step convention used
-    // throughout quick.md: `**Step N[.M]: Title**`.
-    let start = -1;
-    let end = -1;
-    for (let i = 0; i < lines.length; i += 1) {
-      if (start === -1 && /^\*\*Step 2:\s*Initialize\*\*\s*$/.test(lines[i])) {
-        start = i + 1;
-      } else if (start !== -1 && /^\*\*Step \d+(?:\.\d+)?:\s/.test(lines[i])) {
-        end = i;
-        break;
-      }
-    }
+    const lines = readFileNormalized(QUICK_PATH).split('\n');
+    const start = lines.findIndex((line) => /^\*\*Step 2:\s*Initialize\*\*\s*$/.test(line));
     assert.notEqual(start, -1, 'quick.md should contain a "Step 2: Initialize" section');
-    if (end === -1) end = lines.length;
-
-    // Within that section, look for the branch_name token inside fenced bash
-    // blocks AND in the surrounding markdown prose that documents the JSON
-    // fields. Both are part of the init contract.
-    let found = false;
-    for (let i = start; i < end; i += 1) {
-      if (/\bbranch_name\b/.test(lines[i])) { found = true; break; }
-    }
-    assert.ok(
-      found,
-      'Step 2 (Initialize) of quick workflow should expose branch_name as part of the init contract'
-    );
+    const next = lines.findIndex((line, i) => i > start && /^\*\*Step \d+(?:\.\d+)?:\s/.test(line));
+    assert.ok(lines.slice(start + 1, next === -1 ? lines.length : next).some((line) => /\bbranch_name\b/.test(line)));
   });
 
-  test('Step 2.5 section is present and contains executable bash', () => {
-    const bash = extractStep25Bash();
-    assert.ok(bash.length > 0, 'Step 2.5 should contain at least one bash block');
+  // init.quick makes the empty task folder before this step (#7888). Git does not track it, so the promise is about commits.
+  test('Step 2.5 makes the git.work-branch call, before each call that commits', () => {
+    const lines = readFileNormalized(QUICK_PATH).split('\n');
+    const at = (heading) => lines.findIndex((line) => heading.test(line));
+    const branching = at(/^\*\*Step 2\.5:\s*Handle quick-task branching\*\*\s*$/);
+    const next = at(/^\*\*Step 3:\s/);
+    assert.ok(branching !== -1 && next > branching, `${branching} ${next}`);
+    const calls = markdownCommands(lines.join('\n'));
+    const callsIn = (from, to) => calls.filter(({ no }) => no > from && no <= to);
+    const commits = ({ words }) => words.some((word) => word === 'commit' || word === '--commit-paths' || word.startsWith('git.commit'));
+    assert.ok(callsIn(branching, next).some(({ words }) => words.includes('git.work-branch')));
+    assert.deepEqual(callsIn(0, next).filter(commits), []);
+    assert.ok(callsIn(next, lines.length).some(commits), 'the check finds the commit calls of the later steps');
   });
 
-  test('Step 2.5 runs before Step 3 (task directory creation)', () => {
-    const content = fs.readFileSync(QUICK_PATH, 'utf-8');
-    const branchingIndex = content.indexOf('Step 2.5: Handle quick-task branching');
-    const createDirIndex = content.indexOf('Step 3: Create task directory');
-    assert.ok(
-      branchingIndex !== -1 && createDirIndex !== -1,
-      'workflow should contain both branching and directory steps'
-    );
-    assert.ok(
-      branchingIndex < createDirIndex,
-      'branching should happen before quick task directories and commits'
-    );
-  });
-
-  // Run against both `main` (the conventional default) and `trunk` (a non-
-  // main default that exercises the symbolic-ref code path). Keeping both
-  // restores main coverage that was removed when the fixture switched
-  // wholesale to trunk in 80f14cac.
   for (const defaultBranch of ['main', 'trunk']) {
-    test(`new quick-task branch branches off origin/${defaultBranch} (#2916)`, () => {
-      const bash = extractStep25Bash();
-      const { root, clonePath } = setupFixture(defaultBranch);
-
-      try {
-        const upstream = `origin/${defaultBranch}`;
-
-        assert.equal(
-          git(clonePath, 'rev-parse', '--abbrev-ref', 'HEAD'),
-          'quick/01-prev-task'
-        );
-        assert.equal(
-          git(clonePath, 'rev-list', '--count', `${upstream}..HEAD`),
-          '1',
-          `fixture should be 1 commit ahead of ${upstream}`
-        );
-
-        runStep(bash, clonePath, 'quick/02-new-task');
-
-        assert.equal(
-          git(clonePath, 'rev-parse', '--abbrev-ref', 'HEAD'),
-          'quick/02-new-task',
-          'Step 2.5 should switch to the new quick-task branch'
-        );
-
-        const inherited = git(clonePath, 'rev-list', '--count', `${upstream}..HEAD`);
-        assert.equal(
-          inherited,
-          '0',
-          `new quick-task branch must branch off ${upstream}, but inherited ${inherited} commit(s) from previous-task HEAD`
-        );
-        assert.equal(
-          git(clonePath, 'rev-parse', 'HEAD'),
-          git(clonePath, 'rev-parse', upstream),
-          `new quick-task branch tip must equal ${upstream} tip`
-        );
-      } finally {
-        cleanup(root);
-      }
+    test(`row 30: a new branch forks off origin/${defaultBranch} and follows no upstream (#2916, #2498)`, (t) => {
+      const project = branchFixture(t, defaultBranch);
+      ok(project, 'quick/02-new-task');
+      assert.equal(current(project), 'quick/02-new-task');
+      assert.equal(head(project), head(project, `origin/${defaultBranch}`));
+      assert.equal(gitIn(project, ['config', '--default', '', '--get', 'branch.quick/02-new-task.merge']), '');
     });
   }
 
-  test('Step 2.5 stops with the status of a failed base-branch query and does not fall back to main (#7876)', () => {
-    const bash = extractStep25Bash();
-    const { root, clonePath } = setupFixture('main');
-
-    try {
-      const r = spawnStep(bash, clonePath, 'quick/02-new-task', 'gsd_run() { echo "Error: cannot read the base branch" >&2; return 3; }');
-
-      assert.equal(r.exitCode, 3, r.stderr);
-      assert.match(r.stderr, /cannot read the base branch/);
-      assert.equal(git(clonePath, 'rev-parse', '--abbrev-ref', 'HEAD'), 'quick/01-prev-task');
-      assert.equal(git(clonePath, 'branch', '--list', 'quick/02-new-task'), '');
-    } finally {
-      cleanup(root);
-    }
+  test('row 30: a new branch forks off git.base_branch when it is set, not off origin/HEAD (#1146)', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['checkout', '-q', '-b', 'develop', 'origin/trunk']);
+    commitFile(project, 'develop.txt');
+    gitIn(project, ['push', '-q', 'origin', 'develop']);
+    gitIn(project, ['checkout', '-q', 'quick/01-prev-task']);
+    writeConfig(project, { git: { base_branch: 'develop' } });
+    ok(project, 'quick/from-develop');
+    assert.equal(head(project), head(project, 'origin/develop'));
+    assert.notEqual(head(project), head(project, 'origin/trunk'));
   });
 
-  test('Step 2.5 reuses an existing quick-task branch instead of forking again', () => {
-    const bash = extractStep25Bash();
-    const { root, clonePath } = setupFixture();
+  test('row 30: an existing branch is reused as it is', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['checkout', '-q', '-b', 'quick/kept', 'origin/trunk']);
+    commitFile(project, 'kept.txt');
+    const tip = head(project);
+    gitIn(project, ['checkout', '-q', 'quick/01-prev-task']);
+    ok(project, 'quick/kept');
+    assert.deepEqual([current(project), head(project)], ['quick/kept', tip]);
+  });
 
-    try {
-      // Pre-create the target branch off origin/trunk with its own commit, then
-      // walk away to a different branch — the step must switch back to it.
-      git(clonePath, 'checkout', '-B', 'quick/02-new-task', 'origin/trunk');
-      fs.writeFileSync(path.join(clonePath, 'task02.txt'), 'task 2 work\n');
-      git(clonePath, 'add', 'task02.txt');
-      git(clonePath, 'commit', '-m', 'task 02 wip');
-      const task02Sha = git(clonePath, 'rev-parse', 'HEAD');
-      git(clonePath, 'checkout', 'quick/01-prev-task');
+  test('row 30: a local default branch ahead of origin is left out, with a warning that counts (#2639)', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['checkout', '-q', 'trunk']);
+    commitFile(project, 'local1.txt');
+    commitFile(project, 'local2.txt');
+    const out = ok(project, 'quick/ahead');
+    assert.deepEqual(warning(out, 'default_ahead'), { code: 'default_ahead', branch: 'trunk', count: 2 });
+    assert.equal(head(project), head(project, 'origin/trunk'));
+  });
 
-      runStep(bash, clonePath, 'quick/02-new-task');
+  test('row 30: a dirty tree is carried onto the new branch with a warning', (t) => {
+    const project = branchFixture(t);
+    fs.writeFileSync(path.join(project.root, 'dirty.txt'), 'dirty\n');
+    const out = ok(project, 'quick/dirty');
+    assert.ok(warning(out, 'uncommitted_changes'), JSON.stringify(out));
+    assert.equal(current(project), 'quick/dirty');
+    assert.equal(fs.readFileSync(path.join(project.root, 'dirty.txt'), 'utf8'), 'dirty\n');
+    assert.equal(head(project), head(project, 'origin/trunk'));
+  });
 
-      assert.equal(
-        git(clonePath, 'rev-parse', '--abbrev-ref', 'HEAD'),
-        'quick/02-new-task'
-      );
-      assert.equal(
-        git(clonePath, 'rev-parse', 'HEAD'),
-        task02Sha,
-        'existing-branch tip must be preserved (no rebase/reset)'
-      );
-    } finally {
-      cleanup(root);
+  test('row 30: a failed fetch uses the local copy of origin/<default>, and stops without one', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['remote', 'set-url', 'origin', path.join(project.home, 'gone.git')]);
+    const out = ok(project, 'quick/offline');
+    assert.ok(warning(out, 'fetch_failed_local_copy'), JSON.stringify(out));
+    assert.equal(current(project), 'quick/offline');
+
+    gitIn(project, ['checkout', '-q', 'quick/01-prev-task']);
+    gitIn(project, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+    gitIn(project, ['update-ref', '-d', 'refs/remotes/origin/trunk']);
+    writeConfig(project, { git: { base_branch: 'trunk' } });
+    refused(project, 'quick/none', 'branch_base_unavailable');
+    assert.equal(current(project), 'quick/01-prev-task');
+    assert.equal(gitIn(project, ['branch', '--list', 'quick/none']), '');
+  });
+
+  // #7976, moved from the quick.md block: a failed lookup of the base branch stops before any fetch or switch. The
+  // lookup of the verb always names a branch when it succeeds, so there is no empty answer to stop on.
+  test('row 30: a base branch that git cannot report refuses the switch and does not use main (#7876)', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['branch', 'main', 'origin/trunk']);
+    // The three queries that resolve the base branch cannot be started; every other git call is real.
+    const real = childProcess.spawnSync;
+    const unanswered = (args) => args.includes('refs/remotes/origin/HEAD')
+      || args.join(' ').endsWith('remote show origin') || args.join(' ') === 'branch --list main master';
+    const moved = [];
+    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+      if (command === 'git' && args.some((word) => word === 'fetch' || word === 'checkout')) moved.push(args.join(' '));
+      return command === 'git' && unanswered(args)
+        ? { error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' }
+        : real(command, args, options);
+    });
+    refused(project, 'quick/unverified', 'base_branch_unverified');
+    spawn.mock.restore();
+    assert.deepEqual(moved, []);
+    assert.equal(current(project), 'quick/01-prev-task');
+    assert.equal(gitIn(project, ['branch', '--list', 'quick/unverified']), '');
+  });
+
+  test('row 30: the query of the remote for its default branch stops on a stalled transfer', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD']);
+    // An ssh command of the user's own is left as it is, so the row clears it.
+    for (const name of ['GIT_SSH_COMMAND', 'GIT_SSH']) {
+      const value = process.env[name];
+      delete process.env[name];
+      t.after(() => { if (value !== undefined) process.env[name] = value; });
     }
+    const real = childProcess.spawnSync;
+    const asked = [];
+    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+      if (command === 'git' && args.join(' ').endsWith('remote show origin')) asked.push({ args: args.join(' '), env: options.env });
+      return real(command, args, options);
+    });
+    ok(project, 'quick/limited');
+    spawn.mock.restore();
+    assert.equal(asked.length, 1);
+    assert.match(asked[0].args, /http\.lowSpeedLimit=\d+ -c http\.lowSpeedTime=\d+/);
+    assert.match(String(asked[0].env?.GIT_SSH_COMMAND), /BatchMode=yes/);
+  });
+
+  // #7888: git.base_branch is read as the name of a branch only.
+  for (const [kind, configured] of [
+    ['an option', (marker) => `--upload-pack=touch ${marker}`],
+    ['a refspec', () => 'trunk:refs/heads/other'],
+    // #7976: git permits the name, and GSD refuses it as `git.base-branch` does.
+    ['a name that shell text cannot carry', () => 'trunk$x'],
+  ]) {
+    test(`row 30: a base branch that is ${kind} is refused, and git changes nothing`, (t) => {
+      const project = branchFixture(t);
+      const marker = path.join(project.home, 'ran').split(path.sep).join('/');
+      writeConfig(project, { git: { base_branch: configured(marker) } });
+      const before = gitIn(project, ['for-each-ref', '--format=%(refname) %(objectname)']);
+      refused(project, 'quick/refused', 'base_branch_unverified');
+      assert.equal(fs.existsSync(marker), false);
+      assert.equal(gitIn(project, ['for-each-ref', '--format=%(refname) %(objectname)']), before);
+      assert.equal(current(project), 'quick/01-prev-task');
+    });
+  }
+
+  /** The refusal of `git.work-branch <name>`, after a check that git made no branch. */
+  function refusalText(project, name, reason) {
+    const result = workBranch(project, name);
+    assert.equal(result.success, false, result.output);
+    const payload = JSON.parse(result.error.trim().split('\n').pop());
+    assert.equal(payload.reason, reason, result.error);
+    assert.equal(current(project), 'quick/01-prev-task');
+    return payload.message;
+  }
+
+  // #7976: the shell text check comes before git's, so each such value gets the same words and remedy.
+  for (const base of ['trunk\\x', 'trunk\nx', 'trunk\rx', 'trunk\u0000x']) {
+    test(`row 30: the base branch ${JSON.stringify(base)} is refused as text that a shell call cannot hold`, (t) => {
+      const project = branchFixture(t);
+      writeConfig(project, { git: { base_branch: base } });
+      const message = refusalText(project, 'quick/refused', 'base_branch_unverified');
+      assert.match(message, /^The setting git\.base_branch .* must not contain .* Change the setting/);
+    });
+  }
+
+  for (const name of ['quick/a$b', 'quick/a`b', 'quick/a"b', "quick/a'b"]) {
+    test(`row 30: the typed branch name ${JSON.stringify(name)} is refused`, (t) => {
+      const project = branchFixture(t);
+      assert.match(refusalText(project, name, 'usage'), /^Branch name .* must not contain /);
+    });
+  }
+
+  // `@{-1}` stands for another branch, and `HEAD` for the current one.
+  for (const name of ['HEAD', '@{-1}']) {
+    test(`row 30: ${name} is not a branch name`, (t) => {
+      const project = branchFixture(t);
+      assert.match(refusalText(project, name, 'usage'), /not a branch name/);
+    });
+  }
+
+  // git reads `@` as HEAD, also where a branch of that name is there.
+  test('row 30: @ is not a branch name, also where a branch @ is there', (t) => {
+    const project = branchFixture(t);
+    gitIn(project, ['update-ref', 'refs/heads/@', 'HEAD']);
+    assert.match(refusalText(project, '@', 'usage'), /not a branch name/);
+  });
+
+  test('row 30: the fetch of a plain base branch updates origin/<base>, and the new branch starts there', (t) => {
+    const project = branchFixture(t);
+    const other = path.join(project.home, 'other');
+    gitIn(project, ['clone', '-q', path.join(project.home, 'origin.git'), other]);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'newer'], other);
+    gitIn(project, ['push', '-q', 'origin', 'trunk'], other);
+    const tip = gitIn(project, ['rev-parse', 'HEAD'], other);
+    ok(project, 'quick/newer');
+    assert.equal(head(project, 'origin/trunk'), tip);
+    assert.equal(head(project), tip);
   });
 });

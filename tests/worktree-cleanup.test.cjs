@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { makeProject, gitIn, cli } = require('./helpers/quick-run-cli.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const EXECUTE_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
@@ -332,47 +333,36 @@ describe('bug #2924: worktree HEAD attachment + destructive recovery', () => {
     });
   });
 
-  describe('quick.md pre-dispatch plan commit no longer hard-codes --no-verify', () => {
-    // #2994 fragmentization moved the pre-dispatch plan commit block out of
-    // quick.md into gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md
-    // behind a section marker. Read host + step file combined so the fenced
-    // code block search below still finds it.
-    const content = fs.readFileSync(QUICK_PATH, 'utf-8') +
-      '\n' + fs.readFileSync(
-        path.join(REPO_ROOT, 'gsd-core', 'workflows', 'quick', 'steps', 'worktree-pre-dispatch-commit.md'),
-        'utf-8'
-      );
-    const codeBlocks = extractFencedCodeBlocks(content);
-    // Find the bash block containing the pre-dispatch plan commit
-    const target = codeBlocks.find(({ body }) =>
-      body.includes('pre-dispatch plan') && body.includes('git commit')
-    );
-    test('pre-dispatch plan commit block exists', () => {
-      assert.ok(target, 'quick.md must contain the pre-dispatch plan commit block');
+  // #7888: the pre-dispatch plan commit is the verb git.commit-plan. That it runs the commit hooks unless
+  // workflow.worktree_skip_hooks is true (#2924) is held by tests/quick-run-verbs.process.test.cjs:
+  // "a pre-commit hook that fails stops the verb, unless workflow.worktree_skip_hooks is true (#2924)".
+
+  describe('quick.md worktree cleanup is one bounded call (#3174, #3384, #3521, #3797, #2838)', () => {
+    const blocks = extractFencedCodeBlocks(fs.readFileSync(QUICK_PATH, 'utf-8')).map(({ body }) => shellStatements(body));
+
+    // A block with one statement ends with the status of that statement: nothing after the call, and no
+    // `|| true`, can hide a refusal of the cleanup.
+    test('the call is alone in its block and names its manifest', () => {
+      const holders = blocks.filter((statements) => statements.some((cmd) => cmd.includes('worktree.cleanup-wave')));
+      assert.deepEqual(holders, [[
+        ['gsd_run', 'query', 'worktree.cleanup-wave', '--manifest', '"@run:task_dir/{quick_id}-worktrees.json"', '--run', '{run}'],
+      ]]);
     });
 
-    test('pre-dispatch plan commit gates --no-verify behind a config flag', () => {
-      // The block must contain BOTH a `git commit` without --no-verify AND
-      // gate any --no-verify variant inside an `if` block reading a config
-      // value (workflow.worktree_skip_hooks).
-      const statements = shellStatements(target.body);
-      const noVerifyCommits = statements.filter((cmd) =>
-        cmd[0] === 'git' && cmd[1] === 'commit' && cmd.includes('--no-verify')
-      );
-      const cleanCommits = statements.filter((cmd) =>
-        cmd[0] === 'git' && cmd[1] === 'commit' && !cmd.includes('--no-verify')
-      );
-      assert.ok(
-        cleanCommits.length >= 1,
-        'must include at least one `git commit` without --no-verify (default path)'
-      );
-      // If --no-verify still appears, the block must reference the opt-in flag.
-      if (noVerifyCommits.length > 0) {
-        assert.ok(
-          target.body.includes('worktree_skip_hooks'),
-          '--no-verify commits must be gated behind workflow.worktree_skip_hooks config flag'
-        );
-      }
+    test('no block discovers or removes worktrees itself', () => {
+      const own = blocks.flat().filter((cmd) => cmd[0] === 'git' && cmd[1] === 'worktree');
+      assert.deepEqual(own, []);
+    });
+
+    test('a manifest that is not there fails the call, and a linked worktree stays', (t) => {
+      const project = makeProject(t, { git: true });
+      const linked = path.join(project.home, 'agent-wt');
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'worktree-agent-1', linked]);
+      const before = gitIn(project, ['worktree', 'list', '--porcelain']);
+      const result = cli(project, ['query', 'worktree.cleanup-wave', '--manifest', 'absent.json']);
+      assert.notEqual(result.exitCode, 0, result.output);
+      assert.equal(result.json && result.json.reason, 'manifest_read_failed', result.output);
+      assert.equal(gitIn(project, ['worktree', 'list', '--porcelain']), before);
     });
   });
 
@@ -528,17 +518,6 @@ describe('worktree cleanup after executor completes (#1496)', () => {
     );
   });
 
-  test('quick.md cleanup-wave uses || exit 1 to enforce safety semantics', () => {
-    const content = fs.readFileSync(quickPath, 'utf8');
-    // The || exit 1 guards against SDK safety refusals (#3174/#3384).
-    // A soft || { warn } fallback would silently swallow blocked cleanups.
-    assert.match(
-      content,
-      /gsd_run query worktree\.cleanup-wave.*\|\| exit 1/,
-      'quick.md cleanup-wave must use || exit 1 — SDK safety refusals must surface (#3797)',
-    );
-  });
-
   test('cleanup uses git worktree list to discover orphans', () => {
     const content = fs.readFileSync(executePhasePath, 'utf8');
     assert.ok(content.includes('git worktree list'),
@@ -586,17 +565,6 @@ describe('worktree merge: orchestrator file protection (#1756)', () => {
     // manifest-scoped cleanup is enforced (#3384).
     assert.match(content, /WAVE_WORKTREE_MANIFEST/,
       'execute-phase must use WAVE_WORKTREE_MANIFEST to scope cleanup (#3384)');
-  });
-
-  test('quick.md delegates wave cleanup to SDK with fail-closed || exit 1', () => {
-    const content = fs.readFileSync(QUICK_PATH, 'utf-8');
-    // After #3797 architectural fix: quick.md no longer contains inline STATE.md/ROADMAP.md
-    // backup code — that is handled internally by worktree.cleanup-wave.
-    assert.match(
-      content,
-      /gsd_run query worktree\.cleanup-wave --manifest "\$QUICK_WORKTREE_MANIFEST" \|\| exit 1/,
-      'quick.md must delegate to gsd_run query worktree.cleanup-wave with || exit 1 (#3797)',
-    );
   });
 });
 
@@ -721,15 +689,10 @@ describe('bug #3384: worktree cleanup workflow contracts', () => {
 
   test('quick contract requires a cleanup manifest instead of global worktree discovery', () => {
     const content = fs.readFileSync(QUICK_PATH, 'utf8');
-    assert.match(content, /WAVE_WORKTREE_MANIFEST|QUICK_WORKTREE_MANIFEST/);
-    assert.match(content, /worktree\.cleanup-wave/);
-    assert.match(content, /mktemp "\$\{TMPDIR:-\/tmp\}\/gsd-quick-worktree-/);
-    assert.match(content, /append its returned `\{agent_id, worktree_path, branch, expected_base, allowed_bases\}`/);
-    // After #3797 architectural fix: quick.md delegates entirely to the SDK's cleanup-wave
-    // command (which handles manifest parsing internally). The shell fallback with manual
-    // QUICK_WORKTREE_MANIFEST node-e code is removed — the gsd_run call with || exit 1 is the
-    // only cleanup path, enforcing safety-refusal semantics (#3174/#3384).
-    assert.match(content, /gsd_run query worktree\.cleanup-wave --manifest "\$QUICK_WORKTREE_MANIFEST" \|\| exit 1/);
+    // #7888: the orchestrator writes the manifest with its file tool. The call that reads it is checked in
+    // "quick.md worktree cleanup is one bounded call".
+    assert.match(content, /write the file `\$\{QUICK_DIR\}\/\$\{quick_id\}-worktrees\.json` with your file tool/);
+    assert.match(content, /add its returned `\{agent_id, worktree_path, branch, expected_base, allowed_bases\}` metadata to the manifest before cleanup/);
     assert.doesNotMatch(content, /done < <\(node -e 'const fs=require\("fs"\);const p=process\.env\.QUICK_WORKTREE_MANIFEST/);
     assert.doesNotMatch(content, /done < <\(git worktree list --porcelain \| grep "\^worktree " \| grep "\\\.claude\/worktrees\/agent-"/);
   });
@@ -1126,33 +1089,6 @@ describe('bug #3521 — quick.md post-merge cleanup CWD safety (via SDK delegati
     );
   });
 
-  test('quick.md cleanup-wave call uses || exit 1 to enforce fail-closed safety (#3521 contract)', () => {
-    const content = readQuickMd();
-    // The || exit 1 enforces fail-closed: SDK safety refusals (e.g. branch
-    // drift detection from #3174) surface immediately rather than being swallowed.
-    // This is the equivalent of the pre-#3797 `gsd_run query ... || exit 1` in the
-    // `if command -v gsd-sdk` branch.
-    assert.match(
-      content,
-      /gsd_run query worktree\.cleanup-wave.*\|\| exit 1/,
-      'quick.md cleanup-wave must use || exit 1 — fail-closed for safety refusals (#3521/#3797)',
-    );
-  });
-
-  test('quick.md manifest guard still blocks broad cleanup when manifest is missing (#3384)', () => {
-    const content = readQuickMd();
-    // The manifest guard must still be present before the cleanup-wave call
-    // to prevent broad worktree cleanup when the manifest file is absent.
-    assert.ok(
-      content.includes('QUICK_WORKTREE_MANIFEST') || content.includes('WAVE_WORKTREE_MANIFEST'),
-      'quick.md must still guard cleanup behind QUICK_WORKTREE_MANIFEST (#3384)',
-    );
-    assert.ok(
-      content.includes('refusing broad worktree cleanup') || content.includes('missing QUICK_WORKTREE_MANIFEST'),
-      'quick.md must emit a blocked message when the manifest is missing (#3384)',
-    );
-  });
-
 });
   });
 }
@@ -1271,13 +1207,6 @@ describe('bug-2838: SUMMARY rescue delegates to SDK (worktree.cleanup-wave)', ()
     assert.ok(
       executePhaseContract.cleanupWaveFailClosed,
       'execute-phase.md cleanup-wave must use || exit 1 so SUMMARY rescue failures surface (#2838/#3797)',
-    );
-  });
-
-  test('quick.md cleanup-wave uses || exit 1 (fail-closed so rescue errors surface)', () => {
-    assert.ok(
-      quickContract.cleanupWaveFailClosed,
-      'quick.md cleanup-wave must use || exit 1 so SUMMARY rescue failures surface (#2838/#3797)',
     );
   });
 });

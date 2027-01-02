@@ -20,6 +20,7 @@ const {
   resolveEvaluationScope,
   evaluateEvaluationScope,
   commitIsAncestor,
+  driverOverrideEnv,
   createAncestryCheck,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -339,6 +340,24 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     assert.equal(scope.reason, 'workspace-root-unreadable:git-failed:rev-parse');
   });
 
+  test('[independence] an empty `.git` folder at the root is no repository (#8113)', () => {
+    const ws = makeWorkspace(['app']);
+    const sha = commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    fs.mkdirSync(path.join(ws.root, '.git'));
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
+  test('[negative] a `.git` entry at the root that cannot be read is unresolvable (#8113)', { skip: process.platform === 'win32' }, () => {
+    const ws = makeWorkspace(['app']);
+    commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    fs.symlinkSync('.git', path.join(ws.root, '.git'));
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'workspace-root-unreadable:ELOOP');
+  });
+
   // Each makes `rev-parse --verify --quiet HEAD^{commit}` exit 1, as an unborn branch does.
   const BROKEN_HEADS = {
     'a garbage ref file': ['.git/refs/heads/main', 'garbage\n'],
@@ -393,6 +412,194 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     assert.equal(scope.status, 'unresolvable');
     assert.equal(scope.reason, 'git-failed:rev-parse');
   });
+});
+
+// #7888: the listing of a merge makes the merge again. A sub-repo's own config can name a command for that.
+describe('a merge command from the own config of a sub-repo is not started, and the list stays', () => {
+  const lines = (first, last) => `${[first, 'b', 'c', 'd', 'e', 'f', last].join('\n')}\n`;
+
+  /** A sub-repo whose HEAD is a merge: a conflict resolved to one side (`ours`, `theirs`), or a clean merge. */
+  function merged(shape) {
+    const ws = makeWorkspace(['app']);
+    const app = ws.repos.app;
+    const save = (rel, content, message) => { write(app.dir, rel, content); app.git('add', rel); app.git('commit', '-m', message); };
+    save('f.txt', lines('a', 'g'), 'base');
+    app.git('checkout', '-b', 'side');
+    save('g.txt', 'only on side\n', 'side file');
+    save('f.txt', lines('side', 'g'), 'side');
+    app.git('checkout', 'main');
+    save('f.txt', shape === 'clean' ? lines('a', 'main') : lines('main', 'g'), 'main');
+    if (shape === 'clean') {
+      app.git('merge', '--no-ff', '-m', 'feat(01-01): merge side', 'side');
+    } else {
+      assert.throws(() => app.git('merge', 'side'));
+      app.git('checkout', `--${shape}`, 'f.txt');
+      app.git('add', 'f.txt');
+      app.git('commit', '-m', 'feat(01-01): merge side');
+    }
+    return { ws, app };
+  }
+
+  const listOf = (ws) => {
+    const scope = planScope(ws);
+    return { status: scope.status, reason: scope.reason, changedFiles: scope.changedFiles };
+  };
+
+  const run = (marker) => `printf x > '${marker}'`;
+  const settings = {
+    'a driver that no attribute names': [() => [['merge.ours.driver', 'true']], ''],
+    'a driver that an attribute names': [(marker) => [['merge.marker.driver', run(marker)]], '*.txt merge=marker\n'],
+    'a driver whose name holds "="': [(marker) => [['merge.a=b.driver', run(marker)]], '*.txt merge=a=b\n'],
+    'a driver with an empty name': [(marker) => [['merge..driver', run(marker)]], '*.txt merge=\n'],
+    'the driver of merge.default': [(marker) => [['merge.marker.driver', run(marker)], ['merge.default', 'marker']], ''],
+    'a content filter with renormalize': [(marker) => [
+      ['filter.marker.clean', `${run(marker)}; cat`], ['filter.marker.smudge', `${run(marker)}; cat`], ['merge.renormalize', 'true'],
+    ], '*.txt filter=marker\n'],
+    'a content filter with an empty name': [(marker) => [
+      ['filter..clean', `${run(marker)}; cat`], ['filter..smudge', `${run(marker)}; cat`], ['merge.renormalize', 'true'],
+    ], '*.txt filter=\n'],
+  };
+
+  for (const shape of ['ours', 'theirs', 'clean']) {
+    for (const [label, [entries, attributes]] of Object.entries(settings)) {
+      for (const place of ['the config file', 'an included file']) {
+        test(`${label} in ${place}, ${shape} merge`, () => {
+          const { ws, app } = merged(shape);
+          const before = listOf(ws);
+          assert.deepEqual(before.changedFiles, shape === 'clean' ? [] : ['app/f.txt']);
+          const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
+          const included = path.join(app.dir, '.git', 'extra.config');
+          for (const [key, value] of entries(marker)) {
+            app.git('config', ...(place === 'the config file' ? [] : ['--file', included]), key, value);
+          }
+          if (place === 'an included file') app.git('config', 'include.path', 'extra.config');
+          write(app.dir, '.git/info/attributes', attributes);
+          assert.deepEqual(listOf(ws), before);
+          assert.equal(fs.existsSync(marker), false);
+        });
+      }
+    }
+  }
+
+  test('the entries that the environment already gives git stay', () => {
+    const given = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'x.y', GIT_CONFIG_VALUE_0: 'z' };
+    const added = driverOverrideEnv(['a', 'union'], given);
+    assert.equal(added.GIT_CONFIG_COUNT, '3');
+    assert.equal(added.GIT_CONFIG_KEY_0, undefined);
+    assert.equal(added.GIT_CONFIG_KEY_1, 'merge.a.driver');
+    assert.equal(added.GIT_CONFIG_KEY_2, 'merge.union.driver');
+    assert.match(added.GIT_CONFIG_VALUE_2, /merge-file --union /);
+  });
+});
+
+// #7888: git's default limit for renames with edits is 1000 files. The listing keeps it.
+describe('the listing keeps the default rename limit of git', () => {
+  /** A sub-repo whose HEAD renames and edits `count` files. No name stays, so git must compare the contents. */
+  function renamed(count) {
+    const ws = makeWorkspace(['app']);
+    const stream = [1, 2].flatMap((n) => {
+      const message = n === 1 ? 'base\n' : 'feat(01-01): rename\n';
+      const files = Array.from({ length: count }, (_, i) => {
+        const body = `alpha ${i}\nbeta ${i}\ngamma ${i}\ndelta ${i}\nepsilon ${i}\n${n === 1 ? 'first' : 'edited'}\n`;
+        return `M 100644 inline ${n === 1 ? 'a' : 'b'}${i}\ndata ${body.length}\n${body}`;
+      }).join('');
+      return `commit refs/heads/main\ncommitter Test <test@test.io> ${1_700_000_000 + n} +0000\n`
+        + `data ${message.length}\n${message}${n === 2 ? 'deleteall\n' : ''}${files}`;
+    }).join('');
+    gitOrThrow(['fast-import', '--quiet'], { cwd: ws.repos.app.dir, input: stream });
+    return ws;
+  }
+
+  for (const [count, names] of [[999, 999], [1000, 1000], [1001, 2002]]) {
+    test(`${count} renames with edits list ${names} names`, () => {
+      const scope = planScope(renamed(count));
+      assert.equal(scope.status, 'resolved', scope.reason);
+      assert.equal(scope.changedFiles.length, names);
+    });
+  }
+});
+
+// #7888: `diff.ignoreSubmodules` of the user changes nothing, and the project's own `.gitmodules` still counts.
+describe('a changed submodule is listed as the project says', () => {
+  for (const committed of [false, true]) {
+    for (const user of [false, true]) {
+      test(`.gitmodules ${committed ? 'with' : 'without'} "ignore = all", the user's setting ${user ? 'set' : 'unset'}`, () => {
+        const ws = makeWorkspace(['app']);
+        const app = ws.repos.app;
+        const link = (digit) => app.git('update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},m`);
+        write(app.dir, '.gitmodules', `[submodule "lib"]\n\tpath = m\n\turl = ./m\n${committed ? '\tignore = all\n' : ''}`);
+        app.git('add', '.gitmodules');
+        link('1');
+        app.git('commit', '-m', 'base');
+        write(app.dir, 'x.txt', 'x\n');
+        app.git('add', 'x.txt');
+        link('2');
+        app.git('commit', '-m', 'feat(01-01): move the submodule');
+        if (user) app.git('config', 'diff.ignoreSubmodules', 'all');
+        assert.deepEqual(planScope(ws).changedFiles, committed ? ['app/x.txt'] : ['app/m', 'app/x.txt']);
+      });
+    }
+  }
+});
+
+// #7888: a setting of the user that changes which names git lists does not change the answer.
+describe('the phase scope is the same with and without the listing settings of the user', () => {
+  /** A phase branch with a catch-up merge of main and, after it, a merge of a branch forked before it. */
+  function history(repo, record) {
+    const at = { time: 1_700_000_000 };
+    const add = (rel, message) => commit(repo, rel, message, at.time += 10);
+    const join = (branch, message) => {
+      const stamp = `${at.time += 10} +0000`;
+      repo.gitAt({ GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp }, 'merge', '--no-ff', '-m', message, branch);
+      return repo.git('rev-parse', 'HEAD');
+    };
+    add('src/a.txt', 'base');
+    record?.(add);
+    repo.git('checkout', '-b', 'phase');
+    const first = add('src/t1.txt', 'feat(01-01): t1');
+    repo.git('checkout', '-b', 'sub');
+    add('src/e.txt', 'e');
+    repo.git('checkout', 'main');
+    add('src/b.txt', 'b');
+    repo.git('checkout', 'phase');
+    const catchUp = join('main', 'catch up');
+    join('sub', 'merge sub');
+    repo.git('mv', 'src/a.txt', 'src/renamed.txt');
+    const second = add('src/t2.txt', 'feat(01-01): t2');
+    return [first, catchUp, second];
+  }
+
+  const USER = [
+    ['log.diffMerges', 'remerge'], ['diff.renames', 'false'], ['log.showRoot', 'false'],
+    ['diff.orderFile', 'no-such-file'], ['diff.ignoreSubmodules', 'all'], ['merge.renames', 'false'],
+    ['merge.marker.driver', null],
+  ];
+
+  for (const layout of ['a single repository', 'a sub-repo']) {
+    test(`in ${layout}`, () => {
+      const single = layout === 'a single repository';
+      const ws = makeWorkspace(single ? [] : ['app'], { rootIsRepo: single, subRepos: single ? [] : ['app'] });
+      const repo = single ? ws.rootRepo : ws.repos.app;
+      const shas = history(repo, single ? (add) => add(`${PHASE_DIR}/01-01-PLAN.md`, 'plan') : undefined);
+      const rows = shas.map((sha, i) => `${i + 1}. **Task ${i + 1}: work** - \`${sha}\``).join('\n');
+      write(ws.root, `${PHASE_DIR}/01-01-SUMMARY.md`, `# Summary\n\n## Task Commits\n\n${rows}\n\n## Next\n`);
+      const answer = () => {
+        const scope = resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'phase', phase: '1' }, {});
+        return { status: scope.status, changedFiles: scope.changedFiles, outsideUnion: scope.outsideUnion };
+      };
+      const before = answer();
+      // The phase start is read in the repository that holds the phase folder, so only a single repository has one.
+      assert.ok((single ? before.outsideUnion : before.changedFiles).length > 0, JSON.stringify(before));
+      if (single) assert.ok(before.outsideUnion.includes('src/b.txt'), JSON.stringify(before));
+
+      const marker = path.join(ws.root, 'started').replace(/\\/g, '/');
+      for (const [key, value] of USER) repo.git('config', key, value ?? `printf x > '${marker}'`);
+      write(repo.dir, '.git/info/attributes', '*.txt merge=marker\n');
+      assert.deepEqual(answer(), before);
+      // No merge of this history needs a driver, so only a sub-repo, whose drivers are never started, is checked.
+      if (!single) assert.equal(fs.existsSync(marker), false);
+    });
+  }
 });
 
 describe('#5867 unreadable or hostile sub_repos', () => {
@@ -617,6 +824,72 @@ describe('#5867 phase unit across planning.sub_repos', () => {
     const scope = phaseScope(ws);
     assert.equal(scope.status, 'unresolvable');
     assert.match(scope.reason, /ghost/);
+  });
+});
+
+describe('#7888 a sub-repo that is a partial clone', () => {
+  /**
+   * A workspace whose sub-repo `api` is a clone without file contents (`--filter=blob:none`) of a local folder.
+   * `history` commits in that folder before the clone is made. A lookup in the clone never fetches.
+   */
+  function partialClone(history, filter = ['--filter=blob:none']) {
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-partial-'));
+    dirs.push(source);
+    const origin = initRepo(source);
+    origin.git('config', 'uploadpack.allowFilter', 'true');
+    const shas = history(origin);
+    const ws = makeWorkspace([], { subRepos: ['api'] });
+    gitOrThrow(['clone', '-q', ...filter, `file://${source.split(path.sep).join('/')}`, path.join(ws.root, 'api')],
+      { env: { ...process.env, ...IDENTITY } });
+    return { ws, shas };
+  }
+  const lines = (prefix) => Array.from({ length: 7 }, (_, i) => `${prefix}${i}`);
+  const stamp = (repo, message) => { repo.git('add', '-A'); repo.git('commit', '-q', '-m', message); return repo.git('rev-parse', 'HEAD'); };
+
+  const renameAndEdit = (origin) => {
+    write(origin.dir, 'a.txt', lines('a').join('\n'));
+    stamp(origin, 'chore: seed');
+    origin.git('mv', 'a.txt', 'b.txt');
+    write(origin.dir, 'b.txt', `${lines('a').join('\n')}\nmore\n`);
+    return [stamp(origin, 'feat(01-01): rename')];
+  };
+
+  test('in a clone with all file contents, a commit that renames and edits a file lists the new name', () => {
+    const { ws } = partialClone(renameAndEdit, []);
+    const scope = planScope(ws);
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.changedFiles, ['api/b.txt']);
+    assert.deepEqual(scope.missingOnDisk, []);
+  });
+
+  test('a commit that renames and edits a file is listed without file contents, with both names', () => {
+    const { ws, shas } = partialClone(renameAndEdit);
+    const scope = planScope(ws);
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), shas);
+    assert.deepEqual(scope.files, ['api/b.txt']);
+    assert.deepEqual(scope.missingOnDisk, ['api/a.txt']);
+  });
+
+  test('a listing that needs a missing object says that the object is not in this clone', () => {
+    const { ws } = partialClone((origin) => {
+      const body = lines('m');
+      write(origin.dir, 'm.txt', body.join('\n'));
+      stamp(origin, 'chore: seed');
+      origin.git('checkout', '-q', '-b', 'side');
+      write(origin.dir, 'm.txt', ['first', ...body.slice(1)].join('\n'));
+      stamp(origin, 'chore: side');
+      origin.git('checkout', '-q', 'main');
+      write(origin.dir, 'm.txt', [...body.slice(0, -1), 'last'].join('\n'));
+      stamp(origin, 'chore: main');
+      origin.git('merge', '-q', '--no-ff', '-m', 'feat(01-01): merge', 'side');
+      write(origin.dir, 'm.txt', 'after\n');
+      stamp(origin, 'chore: after');
+      return [];
+    });
+    const scope = planScope(ws);
+    assert.equal(scope.status, 'unresolvable');
+    assert.match(scope.reason, /a needed object is not in this clone/);
   });
 });
 

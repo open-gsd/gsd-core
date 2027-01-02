@@ -36,8 +36,8 @@ interface InitModule {
   cmdInitNewProject(ctx: unknown, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
   cmdInitNewMilestone(ctx: unknown, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
   cmdInitOnboard(ctx: unknown, raw: boolean, opts?: Record<string, string | boolean | null>): void;
-  cmdInitQuick(ctx: unknown, name: string, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
-  cmdInitQuickBatch(ctx: unknown, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
+  cmdInitQuick(ctx: unknown, name: string, raw: boolean, options?: Record<string, unknown>): void;
+  cmdInitQuickBatch(ctx: unknown, raw: boolean, options?: Record<string, unknown>): void;
   cmdInitIngestDocs(ctx: unknown, raw: boolean): void;
   cmdInitResume(ctx: unknown, raw: boolean): void;
   cmdInitVerifyWork(ctx: unknown, phase: string | undefined, raw: boolean): void;
@@ -69,6 +69,9 @@ interface RouteInitCommandOptions {
   error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908). Only `projectRoot` is typed here: lint forbids importing project-context in a router, and the verbs check the rest. */
   ctx: { readonly projectRoot: string };
+  /** The record of `--run <id>` for the quick and quick-batch verbs, and the dispatch capacity they print (#7888). */
+  run?: { values: Record<string, unknown>; steps: Record<string, string>; store(key: string, value: string): void };
+  dispatchCapacity?: (cwd: string) => unknown;
   /** The run that `--run` named, when there is one. */
   workstreamContext?: { run?: { record: { run: string } } | null } | null;
 }
@@ -78,7 +81,11 @@ interface RouteInitCommandOptions {
 /** A verb of this router takes no repeatable flag but `--phase`, which `phaseArg` reads. */
 type Flags = Record<string, string | boolean | null>;
 
-function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: RouteInitCommandOptions): void {
+function routeInitCommand({ init, args, raw, error, ctx, run, dispatchCapacity, workstreamContext }: RouteInitCommandOptions): void {
+  /** The first of these run values that is set: a stored step, else what the run was started with (#7888). */
+  const fromRun = (...keys: string[]): string | undefined => keys
+    .map((key) => run?.steps[key] ?? run?.values[key])
+    .find((value): value is string => typeof value === 'string' && value !== '');
   const read = (verb: string): { flags: Flags; words: string[] } => {
     const { flags, words } = readVerbArgs(args, verb, error);
     return { flags: flags as Flags, words };
@@ -169,12 +176,20 @@ function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: Ro
           .filter((token) => !quickFlagTokens.has(token))
           .join(' ');
         assertQuickResumeArgs(split.resumeCount, description);
-        init.cmdInitQuick(ctx, description, raw, {
-          resume: flags['resume'],
-          discuss: flags['discuss'],
-          research: flags['research'],
-          validate: flags['validate'],
-          full: flags['full'],
+        // #7888: with a run, the task, the flags and the slug to resume are the run's.
+        const flag = (name: string) => flags[name] === true || run?.values[name] === true;
+        const resume = flags['resume'] ?? fromRun('resume');
+        const text = description !== '' || resume ? description : fromRun('task_text', 'task') ?? '';
+        init.cmdInitQuick(ctx, text, raw, {
+          resume,
+          discuss: flag('discuss'),
+          research: flag('research'),
+          validate: flag('validate'),
+          full: flag('full'),
+          run,
+          // A call that names the task itself, in a run that was not started to resume one, only reads (`quick status`).
+          // An absent value flag is null, not undefined.
+          readOnly: typeof flags['resume'] === 'string' && !run?.values['resume'],
         });
       },
       // #3676 (Phase 4, epic #3344): `init.quick-batch` supplies model
@@ -187,8 +202,12 @@ function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: Ro
       'quick-batch': () => {
         const { flags } = read('init.quick-batch');
         init.cmdInitQuickBatch(ctx, raw, {
-          research: flags['research'],
-          validate: flags['validate'],
+          research: flags['research'] === true || run?.values['research'] === true,
+          validate: flags['validate'] === true || run?.values['validate'] === true,
+          // #7888: the batch the run made, else the one it or the call resumes.
+          resume: flags['resume'] ?? fromRun('batch_id', 'resume'),
+          run,
+          capacity: dispatchCapacity,
         });
       },
       // A verb that takes no flag is still read, so a flag or stray word is refused (ADR-3473 §8.4).
@@ -206,10 +225,10 @@ function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: Ro
         const { flags, phase } = readPhase('init.code-review');
         // #7878: with a run and no phase, the record holds the phase and the flags, and the fields carry the values
         // of the reviewer and fixer prompts.
-        const run = workstreamContext?.run?.record.run;
-        if (run && phase === undefined) {
+        const runId = workstreamContext?.run?.record.run;
+        if (runId && phase === undefined) {
           // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 loaded only for a run
-          (require('./review-run.cjs') as { cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void  }).cmdInitCodeReviewRun(ctx, run, raw);
+          (require('./review-run.cjs') as { cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void  }).cmdInitCodeReviewRun(ctx, runId, raw);
           return;
         }
         init.cmdInitCodeReview(ctx, phase, raw, { fix: flags['fix'] });

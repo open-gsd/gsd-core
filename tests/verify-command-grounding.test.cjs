@@ -1355,9 +1355,9 @@ describe('#4767 — quick mode runs the path probe as plan-phase does', () => {
   const REPO_ROOT = path.join(__dirname, '..');
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
-  test('quick/steps/plan-checker-loop.md runs check verify-command-paths --dir over ${QUICK_DIR} before spawning the checker', () => {
+  test('quick/steps/plan-checker-loop.md runs check verify-command-paths --dir over the task directory before spawning the checker', () => {
     const src = read('gsd-core/workflows/quick/steps/plan-checker-loop.md');
-    const probeIdx = src.indexOf('gsd_run check verify-command-paths --dir "${QUICK_DIR}" --raw');
+    const probeIdx = src.indexOf('gsd_run check verify-command-paths --dir "@run:task_dir" --raw --run {run}');
     const spawnIdx = src.indexOf('subagent_type="gsd-plan-checker"');
     assert.ok(probeIdx !== -1, 'quick plan-checker-loop does not run the verify-command-paths probe');
     assert.ok(spawnIdx !== -1, 'checker spawn not found');

@@ -58,7 +58,7 @@ const cleanupEntry = (files_modified) => ok({
 });
 
 suite('#6089 row 3: quick-batch verbs give their results', [
-  qb('create', ['create', '--file', 'tasks.md', '--base-revision', 'abc', '--options', '{"a":1}'],
+  qb('create', ['create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--options', '{"a":1}'],
     ok({ after: { clean: false } }), { files: BATCH_FILES }),
   qb('create --options that is an array', ['create', '--file', 'tasks.md', '--options', '[1]'],
     usageText('--options must be a JSON object, got an array'), { files: BATCH_FILES }),
@@ -160,16 +160,19 @@ describe('#6089 row 3: a batch goes through create, update, resume and complete'
         assert.equal(r.exitCode, 0, `${argv[0]}: ${r.stderr}`);
         return JSON.parse(r.stdout);
       };
-      const made = step(['create', '--file', 'tasks.md', '--base-revision', 'abc', '--options', '{"a":1}']);
-      assert.deepEqual(pick(made.manifest, ['options', 'base_revision']), { options: { a: 1 }, base_revision: 'abc' });
+      // The verbs store the commit id of a name.
+      const made = step(['create', '--file', 'tasks.md', '--base-revision', 'HEAD', '--options', '{"a":1}']);
+      const head = made.manifest.base_revision;
+      assert.match(head, /^[0-9a-f]{40}$/);
+      assert.deepEqual(made.manifest.options, { a: 1 });
       const batch = made.batchId;
       const [quickId] = made.manifest.items.map((i) => i.quick_id);
       const manifest = () => JSON.parse(read(root, `.planning/quick-batches/${batch}/BATCH.json`));
       step(['update', '--batch', batch, '--updates', JSON.stringify([{ quickId, dispatchedWorktree: 'w', dispatchedBranch: 'b', dispatchedBase: 'abc' }])]);
       assert.equal(manifest().items[0].dispatched_branch, 'b');
-      step(['update', '--batch', batch, '--head-revision', 'def']);
-      assert.equal(manifest().head_revision, 'def');
-      step(['resume', '--batch', batch, '--current-base-revision', 'def']);
+      step(['update', '--batch', batch, '--head-revision', 'HEAD']);
+      assert.equal(manifest().head_revision, head);
+      step(['resume', '--batch', batch, '--current-base-revision', head]);
       step(['complete', '--batch', batch, '--quick-id', quickId, '--description', 'did it', '--date', '2026-01-01', '--commit', 'abc1234', '--directory', 'dd']);
       assert.equal(manifest().items[0].commit, 'abc1234');
     } finally {
@@ -542,9 +545,9 @@ const SHIPPED_GATES_AND_FAMILIES = [
   [0, 'refactor accept --phase 3'],
   [0, ['refactor', 'decline', '--phase', '3', '--reason', 'flat dispatch table, not a real hotspot']],
   [0, 'quick-batch parse-args --stdin'],
-  [0, 'quick-batch create --file tasks.md --base-revision abc'],
+  [0, 'quick-batch create --file tasks.md --base-revision HEAD'],
   [1, 'quick-batch complete --batch x --quick-id q --description d --date 2026-01-01 --commit abc --directory dd', 'usage', 'no BATCH.json found for batch x'],
-  [1, 'quick-batch update --batch x --head-revision abc', 'usage', 'no BATCH.json found for batch x'],
+  [1, 'quick-batch update --batch x --head-revision HEAD', 'usage', 'no BATCH.json found for batch x'],
   [1, ['quick-batch', 'update', '--batch', 'x', '--updates', '[{"quickId":"x","dispatchedWorktree":null}]'], 'usage', 'no BATCH.json found for batch x'],
   [1, 'quick-batch resume --batch', 'usage', 'Usage: gsd-tools quick-batch resume'],
   [1, 'quick-batch resume --batch x', 'usage', 'no BATCH.json found for batch x'],
@@ -677,7 +680,8 @@ suite('#6089 row 15a: an optional quick-batch value flag without a value is refu
 suite('#6089 row 15a: an empty quick-batch value is read as before', [
   qb('create --base-revision empty', [...CREATE, '--base-revision', ''], ok({ after: { clean: false } }), { files: BATCH_FILES }),
   qb('create --options empty', [...CREATE, '--options', ''], usageText('--options is not valid JSON'), { files: BATCH_FILES }),
-  qb('resume --current-base-revision empty', [...RESUME, '--current-base-revision', ''], usageText('no BATCH.json found for batch zz')),
+  // #7888: an empty revision is refused; before, the check of the base was skipped without a word.
+  qb('resume --current-base-revision empty', [...RESUME, '--current-base-revision', ''], usageText('--current-base-revision needs a revision')),
   qb('complete --directory empty', [...COMPLETE, '--directory', ''], usageText('no BATCH.json found for batch zz')),
   qb('spawn-plan --refused empty', [...SPAWN, '--refused', ''], usageText('--refused is not valid JSON')),
   qb('cleanup-entry --allowed-bases empty', [...CLEANUP, '--plan-content', 'p', '--allowed-bases', ''], usageText('--allowed-bases is not valid JSON')),
@@ -824,7 +828,7 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
 /** The repeatable flags that are collected as a list: every value is used, so they carry neither key. */
 const COLLECTED_LISTS = [
   'capability.install shared-file', 'capability.set gate', 'capability.update shared-file',
-  'check.evaluation-scope pathspec', 'prompt-budget plan-file', 'verification.fingerprint files',
+  'check.evaluation-scope pathspec', 'git.commit-plan also', 'prompt-budget plan-file', 'verification.fingerprint files',
 ];
 
 const envIs = (test) => JSON.stringify({ kind: 'command-exit-zero', command: test });
@@ -949,33 +953,18 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
       open = null;
     } else if (open !== null) open.push(line);
   }
-  // One block calls `create`, for a list file the step wrote and for one named with --file; the next reads the result.
+  // #7888: one block calls `create`, for a list in the text and for one named with --file (`create --run` reads
+  // both). Nothing follows the call, so the status of the block is the status of create.
   const creates = fences.filter((fence) => fence.includes('quick-batch create '));
   assert.equal(creates.length, 1, 'one block creates the batch');
-  const readResult = fences[fences.indexOf(creates[0]) + 1];
 
-  for (const [name, create] of [['--file', creates[0].replace('\n$ARGUMENTS\n', '\n--file tasks.md\n')], ['inline', creates[0]]]) {
-    for (const code of [0, 1]) {
-      test(`the ${name} block leaves QB_CREATE_RC=${code} when create exits ${code}`, { skip: process.platform === 'win32' }, () => {
-        const root = makeLockProject();
-        try {
-          const script = [
-            `gsd_run() { echo '{}'; return ${code}; }`,
-            'quick_dir="$PWD/.planning/quick"',
-            "TASK_FILE=tasks.md",
-            "GSD_WS=''", // the assignment the blocks' guard asks for; no workstream here
-            "INLINE_TASK_LIST='- a'",
-            create,
-            readResult,
-            'echo "rc=$QB_CREATE_RC"',
-          ].join('\n');
-          const r = runHook('-c', [script], { interpreter: 'bash', cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
-          assert.equal(r.exitCode, 0, r.summary);
-          assert.equal(r.stdout.trim().split('\n').pop(), `rc=${code}`);
-        } finally {
-          cleanup(root);
-        }
-      });
-    }
+  for (const code of [0, 1]) {
+    test(`the create block ends with status ${code} when create exits ${code}`, { skip: process.platform === 'win32' }, (t) => {
+      const root = makeLockProject();
+      t.after(() => cleanup(root));
+      const script = [`gsd_run() { echo '{}'; return ${code}; }`, creates[0]].join('\n');
+      const r = runHook('-c', [script], { interpreter: 'bash', cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      assert.equal(r.exitCode, code, r.summary);
+    });
   }
 });

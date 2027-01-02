@@ -39,13 +39,23 @@ import path from 'node:path';
 import { requireSafePath, safeJsonParse, PathAcceptance } from './security.cjs';
 import {
   appendQuickTaskRow,
+  ensureQuickTasksSection,
   parseMarkdownTable,
   matchTableSchema,
+  shownQuickTasksSections,
 } from './markdown-table.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
+import coreUtils = require('./core-utils.cjs');
+const { generateSlugInternal } = coreUtils;
 import type { Result } from './write-set.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import {
+  checkoutRepository, commitRepositories, headCommit, isSafeRefArgument, isShallowCheckout,
+  otherCheckout, otherText, silentCheckout, silentText, subReposProblem, type SilentRepository,
+} from './gate-evaluation-scope.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
+import io = require('./io.cjs');
+const { printableArg, formatDiagnosticToken } = io;
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -56,6 +66,8 @@ import stateMod = require('./state.cjs');
 const { readModifyWriteStateMd } = stateMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: an export= CommonJS module
+import worktreeSafetyMod = require('./worktree-safety.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { partitionByFileOverlap } = fileOverlapPartitioner;
 // `verifier_status` holds the verifier's own vocabulary; src/verification.cts owns that set (#5118).
@@ -63,6 +75,60 @@ const { partitionByFileOverlap } = fileOverlapPartitioner;
 import verificationMod = require('./verification.cjs');
 const { VERIFIER_STATUSES } = verificationMod;
 type VerifierStatus = verificationMod.VerifierStatus;
+
+// ─── Batch modes (#7888; this module is their only owner) ─────────────────────
+
+/** The modes a batch stores, in the order they are stored. */
+const QUICK_BATCH_MODES: readonly string[] = Object.freeze(['research', 'validate']);
+const MODES_FIELD = 'options.modes';
+const WORKSTREAM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** A refusal with its typed reason (`code`) and the fields that go with it. */
+interface BatchFailure {
+  ok: false;
+  reason: string;
+  code?: 'invalid_batch_modes' | 'batch_corrupt' | 'batch_modes_conflict' | 'batch_scope_conflict' | 'batch_not_found' | 'batch_exists'
+    | 'lock_unavailable';
+  /** The id of the batch that is there already (`batch_exists`). */
+  batchId?: string;
+  field?: string;
+  modes?: string[];
+  places?: string[];
+}
+
+/** `options.modes`: a list of distinct known modes in the order of `QUICK_BATCH_MODES`. */
+function validateBatchModes(value: unknown): { ok: true; value: string[] } | BatchFailure {
+  const at = Array.isArray(value) ? value.map((mode) => QUICK_BATCH_MODES.indexOf(mode as string)) : null;
+  if (at === null || at.some((position, i) => position === -1 || (i > 0 && position <= at[i - 1]))) {
+    return {
+      ok: false,
+      code: 'invalid_batch_modes',
+      field: MODES_FIELD,
+      reason: `${MODES_FIELD} must be a list of distinct modes in the order ${QUICK_BATCH_MODES.join(', ')}`,
+    };
+  }
+  return { ok: true, value: [...(value as string[])] };
+}
+
+/**
+ * The modes one call of a batch runs with. A batch with stored modes keeps them: a call names none or the same set. A
+ * batch without them takes the modes of the call, and nothing stores them later.
+ */
+function resolveBatchModes(
+  batch: { options: Record<string, unknown> },
+  flagModes: readonly string[],
+): { ok: true; value: string[] } | BatchFailure {
+  const given = QUICK_BATCH_MODES.filter((mode) => flagModes.includes(mode));
+  if (batch.options['modes'] === undefined) return { ok: true, value: given };
+  const stored = validateBatchModes(batch.options['modes']);
+  if (!stored.ok || given.length === 0 || given.join() === stored.value.join()) return stored;
+  return {
+    ok: false,
+    code: 'batch_modes_conflict',
+    modes: stored.value,
+    reason: `the batch was created with the modes [${stored.value.join(', ')}]; resume it without a mode flag or with the same set`,
+  };
+}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -111,13 +177,10 @@ interface QuickBatchItem {
   /**
    * #3677: this item's dispatched worktree path, persisted durably (via
    * `updateBatchItems`) once `worktree.create` succeeds — the crash-window
-   * duplicate-dispatch guard's recovery path. The ephemeral, per-process
-   * `$QUICK_BATCH_WORKTREE_MANIFEST` (a `mktemp` file, same shape
-   * `/gsd:quick`'s own `QUICK_WORKTREE_MANIFEST` uses) does NOT survive a
-   * coordinator crash/restart; this field is the durable fallback a
-   * RESUMED coordinator process reads when its own fresh ephemeral
-   * manifest has no entry for an item that finished executing in a PRIOR
-   * process (see the #3677 design, PR #4240, §1).
+   * duplicate-dispatch guard's recovery path. It outlives the coordinator
+   * process: `quick-batch merge-manifest` builds each entry from these three
+   * fields, so a RESUMED coordinator merges an item that a PRIOR process
+   * dispatched (see the #3677 design, PR #4240, §1).
    *
    * Deliberately a SEPARATE field from the pre-existing `worktree` above,
    * not a reuse of it: `worktree`'s own `loadBatch` validation requires the
@@ -179,17 +242,17 @@ interface QuickBatchManifest {
   schema_version: QuickBatchSchemaVersion;
   batch_id: string;
   created_at: string;
-  /** Opaque, caller-supplied batch-level options — round-tripped verbatim, never interpreted here (Phase 4's job). */
+  /** Batch-level options of the caller, round-tripped verbatim. This module reads `modes` of them (#7888). */
   options: Record<string, unknown>;
   /** The git revision this batch was created against, when the caller supplies one (see `createBatch`'s `baseRevision` option). Null when not tracked. */
   base_revision: string | null;
   /**
    * #6203: the git HEAD the batch itself last recorded (`quick-batch update
    * --head-revision`) after one of its own HEAD-moving steps (an executor
-   * commit, a wave merge, the final docs commit). `resumeBatch` compares the
-   * live HEAD to this, falling back to `base_revision` when the batch never
-   * recorded one, so the batch's own commits are not read as divergence while
-   * a HEAD moved by anything else still is. Null (or absent in a manifest
+   * commit, a wave merge, the final docs commit). `resumeBatch` accepts a
+   * live HEAD that is this commit or descends from it, falling back to
+   * `base_revision` when the batch never recorded one, and refuses a HEAD that
+   * does not (ADR-1239, amendment of 2026-11-24). Null (or absent in a manifest
    * written before this field existed) means "the batch has not moved HEAD".
    */
   head_revision: string | null;
@@ -325,7 +388,7 @@ function allocateQuickIds(ctx: ProjectContext, count: number, options: { clock?:
     }, clock);
     return { ok: true, value: ids };
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -355,35 +418,45 @@ function parseTaskList(text: string): Result<QuickBatchTaskItem[]> {
 }
 
 /**
- * Parse a task list from a file, strictly confined to the planning workspace
- * root (`.planning/`) — traversal, symlink escape, and non-regular-file
- * targets (directory, socket, device, FIFO) are all rejected.
+ * The text of a file that a flag names, strictly confined to the planning
+ * workspace root (`.planning/`) — traversal, symlink escape, and
+ * non-regular-file targets (directory, socket, device, FIFO) are all rejected.
  */
-function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<QuickBatchTaskItem[]> {
-  requireProjectContext(ctx, 'parseTaskListFromFile');
+function readPlanningFile(ctx: ProjectContext, filePath: string, flag: string): Result<{ path: string; content: string }> {
+  requireProjectContext(ctx, 'readPlanningFile');
   const root = planningRoot(ctx);
+  // #7474: a relative path is read below .planning/ first, then below the project root; the check below confines both.
+  const fromProject = path.resolve(ctx.projectRoot, filePath);
+  const typed = !path.isAbsolute(filePath) && !fs.existsSync(path.resolve(root, filePath)) && fs.existsSync(fromProject)
+    ? fromProject
+    : filePath;
   let safePath: string;
   try {
-    safePath = requireSafePath(filePath, root, 'quick-batch --file', PathAcceptance.AbsoluteInsideRoot);
+    safePath = requireSafePath(typed, root, `quick-batch ${flag}`, PathAcceptance.AbsoluteInsideRoot);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(err);
   }
   let stat: fs.Stats;
   try {
     stat = fs.statSync(safePath);
   } catch (err) {
-    return { ok: false, reason: `unable to stat --file path: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `unable to stat ${flag} path: ${thrownText(err)}` };
   }
   if (!stat.isFile()) {
-    return { ok: false, reason: `--file path is not a regular file: ${filePath}` };
+    return { ok: false, reason: `${flag} path is not a regular file: ${printableArg(filePath)}` };
   }
-  let content: string;
   try {
-    content = fs.readFileSync(safePath, 'utf-8');
+    return { ok: true, value: { path: safePath, content: fs.readFileSync(safePath, 'utf-8') } };
   } catch (err) {
-    return { ok: false, reason: `unable to read --file path: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, reason: `unable to read ${flag} path: ${thrownText(err)}` };
   }
-  return parseTaskList(content);
+}
+
+/** Parse a task list from a file under the rule of `readPlanningFile`. */
+function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<QuickBatchTaskItem[]> {
+  requireProjectContext(ctx, 'parseTaskListFromFile');
+  const read = readPlanningFile(ctx, filePath, '--file');
+  return read.ok ? parseTaskList(read.value.content) : read;
 }
 
 // ─── Dependency-DAG validation ──────────────────────────────────────────────────
@@ -412,10 +485,10 @@ function validateDag(items: QuickBatchItemInput[]): Result<number[][]> {
     for (const ref of deps) {
       const idx = resolveDependencyIndex(ref, items);
       if (idx === null) {
-        return { ok: false, reason: `item ${i} (${items[i].description}) declares an unknown dependency reference: ${JSON.stringify(ref)}` };
+        return { ok: false, reason: `item ${i} (${shownValue(String(items[i].description))}) declares an unknown dependency reference: "${shownValue(String(ref))}"` };
       }
       if (idx === i) {
-        return { ok: false, reason: `item ${i} (${items[i].description}) declares a dependency on itself` };
+        return { ok: false, reason: `item ${i} (${shownValue(String(items[i].description))}) declares a dependency on itself` };
       }
       adj[i].push(idx);
     }
@@ -477,7 +550,7 @@ function computeWaves(items: WaveInputItem[]): Result<string[][]> {
   for (const it of items) {
     for (const dep of it.dependsOn) {
       if (!byId.has(dep)) {
-        return { ok: false, reason: `item ${it.quickId} depends on unknown item ${dep}` };
+        return { ok: false, reason: `item ${it.quickId} depends on unknown item ${shownValue(String(dep))}` };
       }
     }
   }
@@ -535,6 +608,24 @@ function batchManifestPath(ctx: ProjectContext, batchId: string): string {
 }
 
 /**
+ * The first folder below the planning folder of the project, on the way down to `folder`, that is a link, or null. The
+ * planning folder itself can be a link. The start is spelled as `batchManifestPath` spells `folder`:
+ * `ctx.planningRoot` is the real path, which differs from it under such a link.
+ */
+function linkBelowPlanning(ctx: ProjectContext, folder: string): string | null {
+  let at = planningRoot(ctx);
+  for (const part of path.relative(at, folder).split(path.sep)) {
+    at = path.join(at, part);
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return at;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Create a new quick-batch: validates the dependency DAG, allocates N+1
  * collision-free quick ids (one for the batch itself, one per item) and
  * durably writes `BATCH.json` — all inside ONE `withPlanningLock` transaction,
@@ -545,7 +636,18 @@ function batchManifestPath(ctx: ProjectContext, batchId: string): string {
 function createBatch(
   ctx: ProjectContext,
   itemsInput: QuickBatchItemInput[],
-  options: { clock?: Clock; batchOptions?: Record<string, unknown>; baseRevision?: string } = {},
+  options: {
+    clock?: Clock;
+    batchOptions?: Record<string, unknown>;
+    baseRevision?: string;
+    /**
+     * The id that the run of the call holds, read inside the planning lock: a batch that is there under it is never
+     * replaced, and a run that wrote none yet writes it under that id (#7888).
+     */
+    reserved?: () => string | undefined;
+    /** Called with the id before the batch is written; a failure it returns stops the write (#7888). */
+    beforeWrite?: (batchId: string) => BatchFailure | null;
+  } = {},
 ): Result<{ batchId: string; manifestPath: string; manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'createBatch');
   if (!Array.isArray(itemsInput) || itemsInput.length === 0) {
@@ -553,6 +655,13 @@ function createBatch(
   }
   const dagResult = validateDag(itemsInput);
   if (!dagResult.ok) return dagResult;
+  // #7888: refused before any id is allocated.
+  if (options.batchOptions !== undefined && options.batchOptions !== null && Object.hasOwn(options.batchOptions, 'modes')) {
+    const modes = validateBatchModes(options.batchOptions['modes']);
+    if (!modes.ok) return modes;
+  }
+  const refused = checkoutRefusal(ctx);
+  if (refused !== null) return refused;
 
   const clock = options.clock ?? realClock;
   try {
@@ -562,9 +671,20 @@ function createBatch(
       collectExistingBatchQuickIds(ctx, used);
 
       const { dateStr, startBlock } = dateAndStartBlock(new Date(clock.now()));
-      const allocated = allocateIdsGivenUsed(dateStr, startBlock, itemsInput.length + 1, used);
-      const batchId = allocated[0];
-      const quickIds = allocated.slice(1);
+      const reserved = options.reserved?.();
+      if (reserved !== undefined) {
+        // A run record is not trusted input, and the id names a folder.
+        if (!QUICK_ID_RE.test(reserved)) {
+          return { ok: false, reason: `the run holds a batch id that is not a quick id: ${shownValue(reserved)}` };
+        }
+        if (fs.existsSync(batchManifestPath(ctx, reserved))) {
+          return { ok: false, code: 'batch_exists', batchId: reserved, reason: `batch ${reserved} is there already` } as BatchFailure;
+        }
+        used.add(reserved);
+      }
+      const allocated = allocateIdsGivenUsed(dateStr, startBlock, itemsInput.length + (reserved === undefined ? 1 : 0), used);
+      const batchId = reserved ?? allocated[0];
+      const quickIds = allocated.slice(reserved === undefined ? 1 : 0);
 
       const items: QuickBatchItem[] = itemsInput.map((input, i) => ({
         quick_id: quickIds[i],
@@ -609,14 +729,18 @@ function createBatch(
       };
 
       const manifestPath = batchManifestPath(ctx, batchId);
+      const linked = linkBelowPlanning(ctx, path.dirname(manifestPath));
+      if (linked !== null) return { ok: false, reason: `${linked} is a link, so no batch is written through it` };
       const text = serializeManifest(manifest);
       if (!text.ok) return text;
+      const stopped = options.beforeWrite?.(batchId) ?? null;
+      if (stopped !== null) return stopped;
       platformWriteSync(manifestPath, text.value);
 
       return { ok: true, value: { batchId, manifestPath, manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -624,6 +748,44 @@ function createBatch(
 
 const VALID_STATUSES: ReadonlySet<string> = new Set(['pending', 'complete', 'failed', 'blocked']);
 const SAFE_BATCH_ID_RE = /^[0-9a-zA-Z-]+$/;
+
+const isTextList = (value: unknown): boolean => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+const isOptionalText = (value: unknown): boolean => value === null || value === undefined || typeof value === 'string';
+
+/** What each item field of BATCH.json can hold. The loader and `updateBatchItems` check against this one table. */
+const ITEM_FIELD_CHECKS = {
+  description: [(value: unknown) => typeof value === 'string', 'is missing description'],
+  status: [(value: unknown) => typeof value === 'string' && VALID_STATUSES.has(value), 'has an invalid or missing status'],
+  depends_on: [isTextList, 'has a malformed depends_on'],
+  planned_files: [isTextList, 'has a malformed planned_files'],
+  directory: [isOptionalText, 'has an invalid directory field'],
+  worktree: [isOptionalText, 'has an invalid worktree field'],
+  dispatched_worktree: [isOptionalText, 'has an invalid dispatched_worktree field'],
+  dispatched_branch: [isOptionalText, 'has an invalid dispatched_branch field'],
+  dispatched_base: [isOptionalText, 'has an invalid dispatched_base field'],
+  wave: [(value: unknown) => value === undefined || (Number.isInteger(value) && (value as number) >= 0), 'has an invalid wave field'],
+  commit: [isOptionalText, 'has an invalid commit field'],
+  failure_reason: [isOptionalText, 'has an invalid failure_reason field'],
+} as const;
+
+type ItemField = keyof typeof ITEM_FIELD_CHECKS;
+
+function itemFieldFault(quickId: string, field: ItemField, value: unknown): string | null {
+  const [fits, fault] = ITEM_FIELD_CHECKS[field];
+  return fits(value) ? null : `item ${quickId} ${fault}`;
+}
+
+/** The fields of an update and the item fields that they write. */
+const UPDATE_FIELDS = [
+  ['dependsOn', 'depends_on'],
+  ['plannedFiles', 'planned_files'],
+  ['dispatchedWorktree', 'dispatched_worktree'],
+  ['dispatchedBranch', 'dispatched_branch'],
+  ['dispatchedBase', 'dispatched_base'],
+] as const;
+
+/** Every field that an update entry can hold. */
+const UPDATE_KEYS: readonly string[] = ['quickId', ...UPDATE_FIELDS.map(([from]) => from)];
 
 function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatchManifest> {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -644,15 +806,22 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid options field` };
   }
   const optionsValue = (obj.options as Record<string, unknown> | undefined) ?? {};
+  if (optionsValue['modes'] !== undefined) {
+    const modes = validateBatchModes(optionsValue['modes']);
+    if (!modes.ok) {
+      return { ...modes, code: 'batch_corrupt', reason: `BATCH.json for batch ${batchId}: ${modes.reason}` } as BatchFailure;
+    }
+  }
   if (obj.base_revision !== null && obj.base_revision !== undefined && typeof obj.base_revision !== 'string') {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid base_revision field` };
   }
-  const baseRevisionValue = typeof obj.base_revision === 'string' ? obj.base_revision : null;
+  // #7888: an empty text is no revision. A release recorded `$(git rev-parse HEAD)`, which is empty outside a repository.
+  const baseRevisionValue = typeof obj.base_revision === 'string' && obj.base_revision !== '' ? obj.base_revision : null;
   // #6203: optional; a manifest written before the field existed has none.
   if (obj.head_revision !== null && obj.head_revision !== undefined && typeof obj.head_revision !== 'string') {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has an invalid head_revision field` };
   }
-  const headRevisionValue = typeof obj.head_revision === 'string' ? obj.head_revision : null;
+  const headRevisionValue = typeof obj.head_revision === 'string' && obj.head_revision !== '' ? obj.head_revision : null;
   if (!Array.isArray(obj.items) || obj.items.length === 0) {
     return { ok: false, reason: `BATCH.json for batch ${batchId} has no items` };
   }
@@ -671,47 +840,15 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
       return { ok: false, reason: `BATCH.json for batch ${batchId} has a duplicate quick_id: ${it.quick_id}` };
     }
     seenIds.add(it.quick_id);
-    if (typeof it.description !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} is missing description` };
-    }
-    if (typeof it.status !== 'string' || !VALID_STATUSES.has(it.status)) {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid or missing status` };
-    }
-    if (!Array.isArray(it.depends_on) || !it.depends_on.every((d) => typeof d === 'string')) {
-      return { ok: false, reason: `item ${it.quick_id} has a malformed depends_on` };
-    }
-    if (!Array.isArray(it.planned_files) || !it.planned_files.every((f) => typeof f === 'string')) {
-      return { ok: false, reason: `item ${it.quick_id} has a malformed planned_files` };
-    }
-    if (it.directory !== null && it.directory !== undefined && typeof it.directory !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid directory field` };
-    }
-    if (it.worktree !== null && it.worktree !== undefined && typeof it.worktree !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid worktree field` };
-    }
-    if (typeof it.worktree === 'string' && it.worktree !== '' && !fs.existsSync(it.worktree)) {
-      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${it.worktree}` };
+    for (const field of Object.keys(ITEM_FIELD_CHECKS) as ItemField[]) {
+      const fault = itemFieldFault(it.quick_id, field, it[field]);
+      if (fault !== null) return { ok: false, reason: fault };
     }
     // #3677: dispatched_worktree/branch/base deliberately carry NO
-    // existence check (unlike `worktree` above) — they must stay readable
+    // existence check (unlike `worktree`) — they must stay readable
     // after a legitimate post-merge worktree removal.
-    if (it.dispatched_worktree !== null && it.dispatched_worktree !== undefined && typeof it.dispatched_worktree !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid dispatched_worktree field` };
-    }
-    if (it.dispatched_branch !== null && it.dispatched_branch !== undefined && typeof it.dispatched_branch !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid dispatched_branch field` };
-    }
-    if (it.dispatched_base !== null && it.dispatched_base !== undefined && typeof it.dispatched_base !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid dispatched_base field` };
-    }
-    if (it.wave !== undefined && (typeof it.wave !== 'number' || !Number.isInteger(it.wave) || it.wave < 0)) {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid wave field` };
-    }
-    if (it.commit !== null && it.commit !== undefined && typeof it.commit !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid commit field` };
-    }
-    if (it.failure_reason !== null && it.failure_reason !== undefined && typeof it.failure_reason !== 'string') {
-      return { ok: false, reason: `item ${it.quick_id} has an invalid failure_reason field` };
+    if (typeof it.worktree === 'string' && it.worktree !== '' && !fs.existsSync(it.worktree)) {
+      return { ok: false, reason: `item ${it.quick_id} references a worktree that does not exist on disk: ${printableArg(it.worktree)}` };
     }
     // #6531: a schema-1 item keeps today's shape (unknown fields are dropped, as
     // a v1.21.0 loader drops them); a schema-2 item carries its recovery records.
@@ -723,10 +860,10 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
     items.push({
       quick_id: it.quick_id,
       client_id: typeof it.client_id === 'string' ? it.client_id : null,
-      description: it.description,
+      description: it.description as string,
       status: it.status as QuickBatchItemStatus,
-      depends_on: it.depends_on,
-      planned_files: it.planned_files,
+      depends_on: it.depends_on as string[],
+      planned_files: it.planned_files as string[],
       directory: typeof it.directory === 'string' ? it.directory : null,
       worktree: typeof it.worktree === 'string' ? it.worktree : null,
       dispatched_worktree: typeof it.dispatched_worktree === 'string' ? it.dispatched_worktree : null,
@@ -742,7 +879,7 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
   for (const it of items) {
     for (const dep of it.depends_on) {
       if (!seenIds.has(dep)) {
-        return { ok: false, reason: `item ${it.quick_id} depends on ${dep}, which is not present in this batch` };
+        return { ok: false, reason: `item ${it.quick_id} depends on ${shownValue(String(dep))}, which is not present in this batch` };
       }
     }
   }
@@ -874,10 +1011,11 @@ function serializeManifest(manifest: QuickBatchManifest): Result<string> {
  * a schema violation, an out-of-batch dependency reference, a dependency
  * cycle, or an item referencing a worktree path absent from disk.
  */
-function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> {
+/** `loadBatch` in the run's own scope. */
+function loadBatchHere(ctx: ProjectContext, batchId: string): { ok: true; value: QuickBatchManifest } | BatchFailure {
   requireProjectContext(ctx, 'loadBatch');
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
-    return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
+    return { ok: false, reason: `invalid batch id: ${shownValue(String(batchId))}` };
   }
   const manifestPath = batchManifestPath(ctx, batchId);
   let raw: string;
@@ -887,34 +1025,30 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
     const e = err as NodeJS.ErrnoException;
     return {
       ok: false,
+      ...(e.code === 'ENOENT' ? { code: 'batch_not_found' as const } : {}),
       reason: e.code === 'ENOENT'
         ? `no BATCH.json found for batch ${batchId}`
-        : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
+        : `unable to read BATCH.json for batch ${batchId}: ${thrownText(e)}`,
     };
   }
   const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH });
   if (!parsed.ok) {
-    return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${parsed.error ?? 'unknown parse error'}` };
+    return { ok: false, reason: `BATCH.json for batch ${batchId} is not valid JSON: ${printableArg(parsed.error ?? 'unknown parse error')}` };
   }
   return validateBatchSchema(parsed.value, batchId);
 }
 
 // ─── Exactly-once STATE.md completion ───────────────────────────────────────────
 
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * Idempotency check backing exactly-once STATE completion: does a "Quick
  * Tasks Completed" table row already carry this `quickId` in its `#` column?
- * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
- * -> parseMarkdownTable -> matchTableSchema) without modifying it, so the two
- * can never silently diverge on what counts as "the" Quick Tasks table.
+ * It reads the sections that the writers of the rows take.
  */
 function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
+  for (const section of shownQuickTasksSections(stateContent)) {
+    const parsed = parseMarkdownTable(section.shown);
     if (!parsed.ok) continue;
     const match = matchTableSchema(parsed.value.columns);
     if (!match || match.id !== 'QuickTasks') continue;
@@ -954,14 +1088,17 @@ function completeQuickItem(
   options: { clock?: Clock } = {},
 ): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> {
   requireProjectContext(ctx, 'completeQuickItem');
+  // #7888: refused before the first write, as `update` refuses it.
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> => {
-      const loaded = loadBatch(ctx, batchId);
+      const loaded = loadBatchHere(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       const item = manifest.items.find((it) => it.quick_id === quickId);
-      if (!item) return { ok: false, reason: `batch ${batchId} has no item ${quickId}` };
+      if (!item) return { ok: false, reason: `batch ${batchId} has no item ${shownValue(String(quickId))}` };
 
       // #6531: the manifest write is prepared (upgraded and size-checked) before
       // the STATE row is appended, so a refused write leaves both files as they were.
@@ -980,9 +1117,14 @@ function completeQuickItem(
       let appended = false;
       let warnings: string[] = [];
       let refused: { ok: false; reason: string } | null = null;
+      let keepCrlf = false;
       readModifyWriteStateMd(statePath, (stateContent: string): string => {
         if (hasQuickTaskRow(stateContent, quickId)) return stateContent;
-        const appendResult = appendQuickTaskRow(stateContent, {
+        // #7888: a STATE.md without the section gets it here; an absent STATE.md is refused as before.
+        const withSection = fs.existsSync(statePath) ? ensureQuickTasksSection(stateContent) : stateContent;
+        // The state writer ends Markdown lines with LF; a file that gets the section keeps its own line ends.
+        keepCrlf = withSection !== stateContent && stateContent.includes('\r\n');
+        const appendResult = appendQuickTaskRow(withSection, {
           description: fields.description,
           date: fields.date,
           commit: fields.commit,
@@ -996,10 +1138,19 @@ function completeQuickItem(
         appended = true;
         warnings = appendResult.value.warnings;
         return appendResult.value.content;
-      }, ctx, { resync: false });
+      }, ctx, {
+        resync: false,
+        // Still under the STATE.md lock.
+        onWritten: (written: Buffer | null): void => {
+          if (keepCrlf && written !== null) {
+            platformWriteSync(statePath, written.toString('utf-8').replace(/\r?\n/g, '\r\n'), { verbatim: true });
+          }
+        },
+      });
       // Assigned inside the transform, which TypeScript's narrowing does not follow.
       const refusal = refused as { ok: false; reason: string } | null;
-      if (refusal) return refusal;
+      // The reason of the table writer quotes the column names of STATE.md.
+      if (refusal) return { ok: false, reason: printableArg(refusal.reason) };
 
       if (manifestText !== null) {
         platformWriteSync(batchManifestPath(ctx, batchId), manifestText);
@@ -1008,7 +1159,7 @@ function completeQuickItem(
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -1057,26 +1208,46 @@ function updateBatchItems(
   options: { clock?: Clock; headRevision?: string } = {},
 ): Result<{ manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'updateBatchItems');
+  const refused = checkoutRefusal(ctx);
+  if (refused !== null) return refused;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ manifest: QuickBatchManifest }> => {
-      const loaded = loadBatch(ctx, batchId);
+      const loaded = loadBatchHere(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       upgradeToSchemaTwo(manifest);
       const byId = new Map(manifest.items.map((it) => [it.quick_id, it]));
       // #6203: the batch records the HEAD it left behind after each of its own
-      // HEAD-moving steps; `resumeBatch` compares the live HEAD to it. An opaque
+      // HEAD-moving steps; `resumeBatch` asks that the live HEAD is it or descends from it. An opaque
       // identifier this module never interprets (same as `commit`); `undefined`
       // leaves the recorded value untouched.
       if (options.headRevision !== undefined) {
         manifest.head_revision = options.headRevision;
       }
 
+      // #7888: the list and its entries come from a flag or a file.
+      if (!Array.isArray(updates)) return { ok: false, reason: 'the updates must be a list of entries' };
       for (const update of updates) {
+        if (update === null || typeof update !== 'object' || Array.isArray(update)) {
+          return { ok: false, reason: 'each entry of the updates must be an object with a quickId' };
+        }
         const item = byId.get(update.quickId);
         if (!item) {
-          return { ok: false, reason: `batch ${batchId} has no item ${update.quickId}` };
+          return { ok: false, reason: `batch ${batchId} has no item ${shownValue(String(update.quickId))}` };
+        }
+        // #7888: a field that the verb does not know is refused, never dropped.
+        const unknown = Object.keys(update).find((key) => !UPDATE_KEYS.includes(key));
+        if (unknown !== undefined) {
+          return {
+            ok: false,
+            reason: `update of item ${update.quickId} has an unknown field "${shownValue(unknown)}". Known fields: ${UPDATE_KEYS.join(', ')}.`,
+          };
+        }
+        // A value that the loader refuses is not written: the batch could not be loaded again.
+        for (const [from, field] of UPDATE_FIELDS) {
+          const fault = update[from] === undefined ? null : itemFieldFault(update.quickId, field, update[from]);
+          if (fault !== null) return { ok: false, reason: fault };
         }
         if (update.dependsOn !== undefined) {
           for (const dep of update.dependsOn) {
@@ -1084,7 +1255,7 @@ function updateBatchItems(
               return { ok: false, reason: `item ${update.quickId} declares a dependency on itself` };
             }
             if (!byId.has(dep)) {
-              return { ok: false, reason: `item ${update.quickId} declares an unknown dependency reference: ${JSON.stringify(dep)}` };
+              return { ok: false, reason: `item ${update.quickId} declares an unknown dependency reference: "${shownValue(String(dep))}"` };
             }
           }
           item.depends_on = [...update.dependsOn];
@@ -1099,7 +1270,7 @@ function updateBatchItems(
           item.planned = true;
         }
         // #3677: durable worktree-recovery fields — persisted verbatim, no
-        // existence/shape validation (opaque identifiers this module never
+        // existence check (opaque identifiers this module never
         // interprets, same as `commit`). Explicit `null` clears a field
         // (post-merge); `undefined` leaves it untouched, same convention
         // `dependsOn`/`plannedFiles` above already use.
@@ -1129,7 +1300,7 @@ function updateBatchItems(
       return { ok: true, value: { manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(err);
   }
 }
 
@@ -1139,6 +1310,211 @@ interface QuickBatchTransition {
   quickId: string;
   from: QuickBatchItemStatus;
   to: QuickBatchItemStatus;
+}
+
+/** A full commit id: the only recorded value that the base check compares. A name such as `HEAD` moves. */
+const COMMIT_ID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+const SHOWN_LIMIT = 80;
+
+/** A value from BATCH.json, an updates file or a flag, as a message shows it. */
+function shownValue(value: string): string {
+  return printableArg(value.length > SHOWN_LIMIT ? `${value.slice(0, SHOWN_LIMIT)}...` : value);
+}
+
+/** The text of a thrown error, which can quote a path or the content of a file. A path is not cut. */
+function thrownText(err: unknown): string {
+  return printableArg(err instanceof Error ? err.message : String(err));
+}
+
+/** A thrown error as a failure. A lock that could not be taken keeps its typed reason (#7888). */
+function thrownFailure(err: unknown): BatchFailure {
+  const failure: BatchFailure = { ok: false, reason: thrownText(err) };
+  return err instanceof planningWorkspace.LockUnavailableError ? { ...failure, code: 'lock_unavailable' } : failure;
+}
+
+/**
+ * The refusal of a `planning.sub_repos` list that cannot be read, or null. The checkout of a batch depends on the whole
+ * list, so each write of a batch asks here before it touches the store.
+ */
+function subReposRefusal(ctx: ProjectContext): { ok: false; reason: string } | null {
+  const problem = subReposProblem(ctx);
+  return problem === null ? null : { ok: false, reason: `planning.sub_repos cannot be read: ${printableArg(problem)}` };
+}
+
+/**
+ * The commit id that `revision` names in the project, or null when git gives none. A name is read in the project folder;
+ * a full commit id can also be a commit of a `planning.sub_repos` folder, as resume reads it (`commitIsAncestor`).
+ * With a list that cannot be read the name comes back as it is: the write that takes it is refused for the list.
+ */
+function commitId(ctx: ProjectContext, revision: string): string | null {
+  requireProjectContext(ctx, 'commitId');
+  if (!isSafeRefArgument(revision)) return null;
+  if (subReposProblem(ctx) !== null) return revision;
+  const checkout = checkoutRepository(ctx);
+  if (checkout === null) return null;
+  for (const repo of COMMIT_ID_RE.test(revision) ? [checkout, ...commitRepositories(ctx).repositories] : [checkout]) {
+    const found = repo.git(['rev-parse', '--verify', '--quiet', `${revision}^{commit}`]);
+    // `rev-parse --verify` also answers `^<id>` for `^<name>`, which is no commit id.
+    if (found.exitCode === 0 && COMMIT_ID_RE.test(found.stdout.trim())) return found.stdout.trim();
+  }
+  return null;
+}
+
+/**
+ * Why `commitId` cannot tell that no commit `revision` exists: the repositories that did not answer. The one in which
+ * the user works counts for a name and for an id, the others for an id only. Null when each one answered.
+ */
+function noAnswerCause(ctx: ProjectContext, revision: string): string | null {
+  requireProjectContext(ctx, 'noAnswerCause');
+  if (subReposProblem(ctx) !== null) return null;
+  const cause = shellCause(ctx);
+  if (cause !== null) return cause;
+  return COMMIT_ID_RE.test(revision) ? unansweredText(commitRepositories(ctx).unanswered) : null;
+}
+
+/** `git did not answer in "a" and "b"`, or null for none. */
+const unansweredText = (silent: readonly SilentRepository[]): string | null => silentText(silent, shownFolder);
+
+/**
+ * Why a batch command cannot read or record a commit in the checkout of the shell: its repository does not answer, or
+ * it is not one of the project (`otherCheckout`). Null when it can.
+ */
+function shellCause(ctx: ProjectContext): string | null {
+  const silent = silentCheckout(ctx);
+  if (silent !== null) return unansweredText([silent]);
+  const other = otherCheckout(ctx);
+  return other === null ? null : otherText(other, shownFolder);
+}
+
+/**
+ * The refusal of `create`, `update` and `resume` before they touch the store: a `planning.sub_repos` list that cannot
+ * be read, or a checkout of the shell that gives no commit of the batch (`shellCause`). Null when neither.
+ */
+function checkoutRefusal(ctx: ProjectContext): { ok: false; reason: string } | null {
+  const unreadable = subReposRefusal(ctx);
+  if (unreadable !== null) return unreadable;
+  const cause = shellCause(ctx);
+  return cause === null
+    ? null
+    : { ok: false, reason: `${cause}, so the checkout of the batch cannot be read; nothing was written` };
+}
+
+/**
+ * The checkouts of the repository that have `commit` as their HEAD. One whose folder is gone is left out; git calls it
+ * `prunable`, but not when it is locked.
+ */
+function checkoutsAt(repo: ReturnType<typeof commitRepositories>['repositories'][number], commit: string): string[] {
+  return worktreeSafetyMod.listWorktrees(repo.dir, (args) => repo.git(args))
+    .ownOrGone((entry) => entry.prunable === null && entry.commit === commit)
+    .filter((entry) => fs.existsSync(entry.path))
+    .map((entry) => path.resolve(entry.path));
+}
+
+/** A folder name in a message: in quotes, so that it reads as one name, and escaped, a quote in the name too. */
+const shownFolder = (dir: string): string => formatDiagnosticToken(dir);
+
+/**
+ * Why git cannot say whether `current` descends from `expected`; `lost` when a record of the present HEAD helps.
+ * `folders` when the two commits are in two repositories: where the recorded one is (each checkout at it, else each
+ * repository that holds it), then where the present one is.
+ */
+function ancestryCause(ctx: ProjectContext, expected: string, current: string): { text: string; lost: boolean; folders?: [string, string]; silent?: boolean } {
+  const { repositories: repos, unanswered } = commitRepositories(ctx);
+  const holders: Array<typeof repos> = [];
+  for (const revision of [expected, current]) {
+    if (!isSafeRefArgument(revision)) return { text: `"${shownValue(revision)}" is not a revision`, lost: false };
+    const holding: typeof repos = [];
+    for (const repo of repos) {
+      const found = repo.git(['cat-file', '-e', `${revision}^{commit}`]);
+      if (found.exitCode === 127) return { text: 'git is not available', lost: false };
+      if (found.error || found.signal) return { text: 'git did not answer', lost: false };
+      if (found.exitCode === 0) holding.push(repo);
+    }
+    if (holding.length === 0) {
+      // A folder that did not answer may hold it, so the commit is not reported as absent (#8113).
+      const silent = unansweredText(unanswered);
+      if (silent !== null) return { text: silent, lost: false };
+      return { text: `git has no commit ${shownValue(revision)} in this repository`, lost: revision === expected };
+    }
+    holders.push(holding);
+  }
+  if (holders[0].some((repo) => holders[1].includes(repo))) return { text: 'git did not answer', lost: false };
+  const at = holders[0].flatMap((repo) => checkoutsAt(repo, expected));
+  const recordedIn = at.length > 0 ? at : holders[0].map((repo) => repo.dir);
+  const shell = checkoutRepository(ctx);
+  const presentIn = shell?.git(['cat-file', '-e', `${current}^{commit}`]).exitCode === 0 ? shell.dir : holders[1][0].dir;
+  const folders: [string, string] = [recordedIn.map(shownFolder).join(' or '), shownFolder(presentIn)];
+  const text = `the recorded commit is in ${folders[0]} and the present commit is in ${folders[1]}`;
+  return { text, lost: false, folders, silent: unanswered.length > 0 };
+}
+
+/**
+ * Whether `present` descends from `expected`, asked of the repository that `headCommit` reads, which gave the recorded
+ * commit. Null when git gives neither yes nor no.
+ */
+function descends(ctx: ProjectContext, expected: string, present: string): boolean | null {
+  if (!isSafeRefArgument(present)) return null;
+  const answer = checkoutRepository(ctx)?.git(['merge-base', '--is-ancestor', expected, present]);
+  if (!answer || answer.error || answer.signal) return null;
+  return answer.exitCode === 0 ? true : answer.exitCode === 1 ? false : null;
+}
+
+/**
+ * Why resume refuses the present HEAD, or null when it accepts it: HEAD is `head_revision ?? base_revision` or
+ * descends from it (ADR-1239, amendment of 2026-11-24). An answer of git that is neither yes nor no refuses.
+ */
+function headRefusal(
+  ctx: ProjectContext,
+  batchId: string,
+  manifest: QuickBatchManifest,
+  current: string | undefined,
+): string | null {
+  const { base_revision: base, head_revision: recordedHead } = manifest;
+  const expected = recordedHead ?? base;
+  if (current === undefined || expected === null) return null;
+  // A name is read in the checkout of the batch, as create reads it.
+  const present = current === '' || COMMIT_ID_RE.test(current) ? current : commitId(ctx, current) ?? current;
+  const full = COMMIT_ID_RE.test(expected);
+  if (full && present === expected) return null;
+  const state = present === '' || present === 'HEAD' ? headCommit(ctx) : null;
+  // The release recorded the text `HEAD` in a repository without a commit; while there is none, nothing has changed.
+  if (expected === 'HEAD' && !(base !== null && COMMIT_ID_RE.test(base)) && state === 'no-commit') return null;
+  const ancestor = full && present !== '' ? descends(ctx, expected, present) : null;
+  if (ancestor === true) return null;
+  const workstream = process.env.GSD_WORKSTREAM?.trim();
+  const scope = workstream ? ` --ws ${printableArg(workstream)}` : '';
+  const recorded = base === null
+    ? `recorded with the head ${shownValue(expected)} and no base revision, `
+    : `created against ${shownValue(base)}, ${recordedHead === null ? '' : `last recorded batch head is ${shownValue(recordedHead)}, `}`;
+  const head = present === '' ? null : commitId(ctx, present);
+  // The command takes the commit id of the present HEAD, so it is printed only when git gives one.
+  const command = head === null ? null : `\`quick-batch update --batch ${batchId} --head-revision ${head}${scope}\``;
+  const wayOut = command === null ? null
+    : `If the present history holds the work of this batch (after a rebase), record the current head with ${command} `
+      + 'and resume again; otherwise start a fresh batch.';
+  if (ancestor === null) {
+    const cause = state === 'no-answer'
+      ? { text: 'git did not answer', lost: false }
+      : !full
+        ? { text: `the recorded value "${shownValue(expected)}" is not a full commit id`, lost: true }
+        : present === '' ? { text: 'git cannot report the present HEAD', lost: false } : ancestryCause(ctx, expected, present);
+    // A recorded name is no revision that HEAD can descend from, so it is not asked for.
+    const needed = full ? `HEAD must be ${shownValue(expected)} or a descendant of it. ` : '';
+    let next = cause.lost && wayOut !== null ? wayOut : `${needed}Correct the cause and resume again.`;
+    // A record of another repository's HEAD moves the batch there, so the message says that it does.
+    if ('folders' in cause && cause.folders !== undefined) {
+      const [recordedIn, presentIn] = cause.folders;
+      next = `Resume from ${recordedIn}.`
+        // A repository that does not answer can be the one of the batch, so no command moves the batch then.
+        + (command === null || ('silent' in cause && cause.silent) ? '' : ` To move the batch to the repository in ${presentIn} instead, record its commit with ${command} and resume again.`);
+    }
+    return `batch ${batchId} base revision cannot be checked: ${cause.text}. The batch was ${recorded}`
+      + `current is ${present === '' ? 'unknown' : shownValue(present)}. ${next}`;
+  }
+  const shallow = isShallowCheckout(ctx);
+  return `batch ${batchId} base revision diverged: ${recorded}current is ${shownValue(present)}, which does not descend from ${expected}`
+    + `${shallow ? ' in the history that this shallow clone holds (fetch the full history and resume again)' : ''}. `
+    + `Check out a commit that descends from ${expected}. ${wayOut ?? 'Otherwise start a fresh batch.'}`;
 }
 
 /**
@@ -1154,14 +1530,15 @@ interface QuickBatchTransition {
  * `BATCH.json` uses — so a resume racing a concurrent `completeQuickItem` (or
  * another resume) can never lose an update.
  *
- * When `options.currentBaseRevision` is supplied and the manifest carries a
- * non-null `base_revision`, resume refuses with a recoverable diagnostic when
- * the live HEAD differs from the HEAD the batch expects: the last revision it
- * recorded for itself (`head_revision`, #6203) or, when it recorded none, the
- * one it was created against. It does not guess past the divergence (ADR-1239
- * "Quick-batch binding" § Base divergence). Reconciling the divergence — a
- * rebase, a fresh batch — is a caller (Phase 4) decision; this primitive only
- * detects and reports it. Omit the option to skip the check entirely.
+ * When `options.currentBaseRevision` is supplied and the manifest records a
+ * head or a base revision, resume accepts a HEAD that is the revision the
+ * batch expects or descends from it, and refuses every other HEAD with a
+ * recoverable diagnostic (ADR-1239, amendment of 2026-11-24). The expected
+ * revision is the last one the batch recorded for itself (`head_revision`,
+ * #6203) or, when it recorded none, the one it was created against. An empty
+ * value means that git reported no HEAD, which is refused. Reconciling a
+ * divergence — a rebase, a fresh batch — is a caller decision; this primitive
+ * only detects and reports it. Omit the option to skip the check entirely.
  */
 function resumeBatch(
   ctx: ProjectContext,
@@ -1169,34 +1546,17 @@ function resumeBatch(
   options: { clock?: Clock; currentBaseRevision?: string } = {},
 ): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> {
   requireProjectContext(ctx, 'resumeBatch');
+  const refused = checkoutRefusal(ctx);
+  if (refused !== null) return refused;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(ctx, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
-    const loaded = loadBatch(ctx, batchId);
+    const loaded = loadBatchHere(ctx, batchId);
     if (!loaded.ok) return loaded;
     const manifest = loaded.value;
 
-    // #6203: the HEAD the batch expects is the last one it recorded for itself
-    // (after an executor commit, a wave merge or its final docs commit), else
-    // the one it was created against. The batch's own commits therefore do not
-    // read as divergence; a HEAD moved by anything the batch did not record
-    // still does.
-    const expectedRevision = manifest.head_revision ?? manifest.base_revision;
-    if (
-      options.currentBaseRevision !== undefined
-      && manifest.base_revision !== null
-      && expectedRevision !== options.currentBaseRevision
-    ) {
-      return {
-        ok: false,
-        reason: `batch ${batchId} base revision diverged: created against ${manifest.base_revision}, `
-          + (manifest.head_revision !== null ? `last recorded batch head is ${manifest.head_revision}, ` : '')
-          + `current is ${options.currentBaseRevision}. `
-          + `If the commits since then are this batch's own (a step was interrupted before it recorded its head), `
-          + `record the current head with \`quick-batch update --batch ${batchId} --head-revision ${options.currentBaseRevision}\` and resume again; `
-          + `otherwise start a fresh batch.`,
-      };
-    }
+    const refusal = headRefusal(ctx, batchId, manifest, options.currentBaseRevision);
+    if (refusal !== null) return { ok: false, reason: refusal };
 
     // #6531: a schema-1 batch is upgraded only by a resume that writes; its
     // planned marks are judged on the batch as loaded, before any transition,
@@ -1258,21 +1618,134 @@ function resumeBatch(
     return { ok: true, value: { eligible, transitions, manifest } };
     }, clock);
   } catch (err) {
-    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(err);
   }
 }
 
+// ─── The scope a batch lives in (#7888) ─────────────────────────────────────────
+
+const toPosix = (p: string): string => p.split(path.sep).join('/');
+
+/** The workstream names of the planning folder in which a batch of this run is looked for (`GSD_PROJECT`). */
+function projectWorkstreams(ctx: ProjectContext): string[] {
+  try {
+    return fs.readdirSync(path.join(planningDir(ctx, null), 'workstreams'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && WORKSTREAM_NAME_RE.test(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Where an existing batch is: the workstream of the run's own scope, or null for the planning root of the project. A
+ * batch that is not in its own scope is looked for in the other scopes of the same project (never outside
+ * `GSD_PROJECT`). A run of a workstream uses a batch without stored modes that is in exactly one other scope where it
+ * is, which is where an older version put it. Any other find is refused with the places, never guessed between.
+ */
+function findBatchScope(ctx: ProjectContext, batchId: string): { ok: true; value: string | null } | BatchFailure {
+  requireProjectContext(ctx, 'findBatchScope');
+  if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
+    return { ok: false, reason: `invalid batch id: ${shownValue(String(batchId))}` };
+  }
+  const folderIn = (ws: string | null): string => path.join(planningDir(ctx, ws), 'quick-batches', batchId);
+  const holds = (ws: string | null): boolean => fs.existsSync(path.join(folderIn(ws), 'BATCH.json'));
+  const own = process.env.GSD_WORKSTREAM?.trim() || null;
+  if (holds(own)) return { ok: true, value: own };
+
+  const others = [null, ...projectWorkstreams(ctx)].filter((ws) => ws !== own && holds(ws));
+  if (others.length === 0) return { ok: true, value: own }; // the load reports it as missing
+  if (own !== null && others.length === 1) {
+    const there = inWorkstream(others[0], () => loadBatchHere(ctx, batchId));
+    if (!there.ok) return there;
+    if (there.value.options['modes'] === undefined) return { ok: true, value: others[0] };
+  }
+  const places = others.map((ws) => toPosix(folderIn(ws)));
+  return {
+    ok: false,
+    code: 'batch_scope_conflict',
+    places,
+    reason: `batch ${batchId} is not in ${own === null ? 'the planning root' : `workstream ${shownValue(own)}`}; it is in ${places.map((place) => printableArg(place)).join(' and ')}. Run it in the scope that holds it.`,
+  };
+}
+
+/** Run `fn` with the planning paths of one workstream (null: the planning root). */
+function inWorkstream<T>(ws: string | null, fn: () => T): T {
+  const before = process.env.GSD_WORKSTREAM;
+  if (ws === null) delete process.env.GSD_WORKSTREAM;
+  else process.env.GSD_WORKSTREAM = ws;
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete process.env.GSD_WORKSTREAM;
+    else process.env.GSD_WORKSTREAM = before;
+  }
+}
+
+/** Run one operation on an existing batch where the batch is: its manifest, lock and STATE.md. */
+function inBatchScope<T>(ctx: ProjectContext, batchId: string, fn: () => T): T | BatchFailure {
+  const scope = findBatchScope(ctx, batchId);
+  return scope.ok ? inWorkstream(scope.value, fn) : scope;
+}
+
+/** The folder and fields of one item: the one place that derives an item's folder from its manifest entry. */
+function describeItem(
+  ctx: ProjectContext,
+  manifest: QuickBatchManifest,
+  quickId: string,
+): Result<{ quick_id: string; description: string; slug: string; item_dir: string }> {
+  requireProjectContext(ctx, 'describeItem');
+  const item = manifest.items.find((it) => it.quick_id === quickId);
+  if (!item) return { ok: false, reason: `batch ${manifest.batch_id} has no item ${shownValue(quickId)}` };
+  // The blank counts towards the length limit, as in the folder names that batches on disk already have (they were
+  // made with `generate-slug " <description>"`, so that a description starting with `-` was not read as a flag).
+  const slug = generateSlugInternal(` ${item.description}`) ?? '';
+  return {
+    ok: true,
+    value: {
+      quick_id: quickId,
+      description: item.description,
+      slug,
+      item_dir: toPosix(path.join(quickDirFrom(planningDir(ctx)), `${quickId}-${slug}`)),
+    },
+  };
+}
+
 export = {
+  QUICK_BATCH_MODES,
+  validateBatchModes,
+  resolveBatchModes,
+  findBatchScope,
+  inBatchScope,
+  describeItem,
   parseTaskList,
   parseTaskListFromFile,
   allocateQuickIds,
   allocateIdsGivenUsed,
   MAX_TIME_BLOCK,
   createBatch,
-  loadBatch,
+  readPlanningFile,
+  loadBatch: (ctx: ProjectContext, batchId: string) => {
+    requireProjectContext(ctx, 'loadBatch');
+    return inBatchScope(ctx, batchId, () => loadBatchHere(ctx, batchId));
+  },
   computeWaves,
-  resumeBatch,
-  completeQuickItem,
+  commitId,
+  noAnswerCause,
+  checkoutRefusal,
+  shownValue,
+  resumeBatch: (ctx: ProjectContext, batchId: string, options: { clock?: Clock; currentBaseRevision?: string } = {}) => {
+    requireProjectContext(ctx, 'resumeBatch');
+    return inBatchScope(ctx, batchId, () => resumeBatch(ctx, batchId, options));
+  },
+  completeQuickItem: (ctx: ProjectContext, batchId: string, quickId: string, fields: CompleteQuickItemFields, options: { clock?: Clock } = {}) => {
+    requireProjectContext(ctx, 'completeQuickItem');
+    return inBatchScope(ctx, batchId, () => completeQuickItem(ctx, batchId, quickId, fields, options));
+  },
   hasQuickTaskRow,
-  updateBatchItems,
+  updateBatchItems: (ctx: ProjectContext, batchId: string, updates: QuickBatchItemUpdate[], options: { clock?: Clock; headRevision?: string } = {}) => {
+    requireProjectContext(ctx, 'updateBatchItems');
+    return inBatchScope(ctx, batchId, () => updateBatchItems(ctx, batchId, updates, options));
+  },
 };

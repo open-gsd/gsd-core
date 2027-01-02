@@ -95,8 +95,11 @@ A site that reads them in a later call, including every re-record below, restore
 `HARNESS_FLAG` := the flag "Resolve the harness flag" set, and `_RENEW_HELD` := the value the
 held warning printed (empty when no hold was followed). Without `_RENEW_HELD` the re-record is a
 fresh decision and restarts the ten minutes that `--renew-held` keeps. A later step that switches
-to sequential (quick's pre-dispatch commit step, #6687) replaces the resolved `ISOLATION` and
-`USE_WORKTREES` with `none` and `false` from that point on; restore those instead.
+to sequential replaces the resolved `ISOLATION` and `USE_WORKTREES` with `none` and `false` from
+that point on. Restore those instead.
+
+`/gsd:quick` and quick-batch do not run these shell blocks. They call `check dispatch-gate`, which
+decides and records in one step. There a record that is not written blocks the dispatch.
 
 | `ISOLATION` | Meaning | What a dispatch site does |
 |---|---|---|
@@ -131,10 +134,12 @@ Code it resolves to literally `isolation="worktree"`.
 
 ## Single-agent dispatch sites
 
-`quick.md` and `diagnose-issues.md` spawn through the host's own subagent tool, which can only
-express the `harness-worktree` model. On an `orchestrator-worktree` host they must degrade to
-sequential rather than pass a harness flag the host will ignore — dispatching unisolated while
-reporting isolation is the one outcome worse than running sequentially:
+`quick.md`, quick-batch and `diagnose-issues.md` spawn through the host's own subagent tool, which
+can only express the `harness-worktree` model. On an `orchestrator-worktree` host they must degrade
+to sequential rather than pass a harness flag the host will ignore. Dispatching unisolated while
+reporting isolation is worse than running sequentially. `quick.md` and quick-batch use
+`check dispatch-gate --single-agent`, which degrades and records. There a record that is not written
+blocks the dispatch. `diagnose-issues.md` runs this block:
 
 ```bash
 : "${GSD_WS?}"
@@ -177,8 +182,9 @@ answer's `decidedAt`; the expansions then add `--renew-held <decidedAt>` as two 
 the decision time of the hold this site followed instead of restarting it.
 A failed write shows a warning and does not stop the dispatch. Without a record, the guards'
 fallback is safe. An older record that applies can stay in force until it lapses. A failed call
-stops the block where the forced record must replace an older one: the per-plan gate,
-diagnose-issues, `/gsd:quick` and quick-batch.
+stops the block where the forced record must replace an older one: the per-plan gate and
+diagnose-issues. `/gsd:quick` and quick-batch use `check dispatch-gate`, where a record that is
+not written blocks the dispatch.
 
 **A plain re-query reports the held decision (#4561, #4904).** Once a fresh `none` is recorded
 with `--force-isolation`, a later plain `query dispatch-isolation` — a subagent's own `gsd_run`
@@ -221,5 +227,6 @@ Wave fan-out sites (`execute-phase`) implement both models — see
 ## Base divergence
 
 Any site that ends up with `ISOLATION != none` must also run the `worktree.base-check`
-auto-degrade before dispatch (#683, #1369, #1941), or the agent's `worktree_branch_check` guard
-halts on a stale fork base. `quick.md` and `execute-phase` do this today.
+auto-degrade before dispatch (#683, #1369, #1941). If not, the agent's `worktree_branch_check` guard
+halts on a stale fork base. `check dispatch-gate` does this for `quick.md` and quick-batch, and
+`execute-phase` does it too.

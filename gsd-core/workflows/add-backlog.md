@@ -78,6 +78,8 @@ Keep `directory` from the answer.
 gsd_run query commit "docs: add backlog item {next} — @run:description" --files "@run:roadmap_path" "{directory}/.gitkeep" --run {run}
 ```
 
+With `reason` `skipped_no_git_in_project_folder`, tell the user that the records stay uncommitted.
+
 ## Step 6: Report
 
 ```

@@ -92,7 +92,10 @@ export function excludeFromGit(dir: string, filename: string): boolean {
       [...NO_PLANTED_REPOSITORY, 'rev-parse', '--is-bare-repository', '--git-dir', '--git-path', 'info/exclude', '--show-prefix'],
       { cwd: dir },
     );
-    const [bare, gitDir, excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
+    const lines = splitLines(String(revParse.stdout));
+    // More lines than paths: a git folder outside `dir` has a line break in its path, and what is left of it is another place.
+    if (lines.length > 4) return false;
+    const [bare, gitDir, excludeRel, prefix = ''] = lines;
     // Three checks on a planted repository: the option above refuses any bare one found from `dir`
     // (git 2.38 and later); the bare answer covers `core.bare=true` on an older git; a git folder
     // that is `dir` or a folder above it covers `core.bare=false` there.

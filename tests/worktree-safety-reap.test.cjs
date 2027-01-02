@@ -108,6 +108,18 @@ function calledWith(faultyGit, prefix) {
   return faultyGit.calls.some((c) => prefix.every((token, i) => c.args[i] === token));
 }
 
+/** `fn` with `GIT_LITERAL_PATHSPECS` set, as a user can have it: git then reads no pathspec magic. */
+function withLiteralPathspecs(fn) {
+  const before = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    return fn();
+  } finally {
+    if (before === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = before;
+  }
+}
+
 // ─── Fixture construction ────────────────────────────────────────────────────
 
 function initRepo(dir) {
@@ -205,7 +217,7 @@ describe('#3057 reapOrphanWorktrees: default-branch discovery verdicts', () => {
     assert.deepStrictEqual(result, []);
     assert.deepStrictEqual(probed, [], 'admin directory must not be read once --git-dir failed');
     // the residue pass locates its root first (#4941), then the admin pass asks for --git-dir
-    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel', 'rev-parse --git-dir --git-common-dir', 'rev-parse --git-dir']);
+    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel --is-inside-work-tree', 'rev-parse --git-dir --git-common-dir --is-inside-work-tree', 'rev-parse --git-dir --is-inside-work-tree']);
     assert.ok(fs.existsSync(f.wtDir), 'the worktree must survive a fail-closed bail-out');
   });
 
@@ -225,7 +237,7 @@ describe('#3057 reapOrphanWorktrees: default-branch discovery verdicts', () => {
     // Distinguishes this bail-out from the --git-dir one above: --git-dir DID
     // run and succeed, and nothing after the admin listing was attempted.
     // the residue pass locates its root first (#4941), then the admin pass asks for --git-dir
-    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel', 'rev-parse --git-dir --git-common-dir', 'rev-parse --git-dir']);
+    assert.deepStrictEqual(argvOf(faultyGit), ['rev-parse --show-toplevel --is-inside-work-tree', 'rev-parse --git-dir --git-common-dir --is-inside-work-tree', 'rev-parse --git-dir --is-inside-work-tree']);
   });
 
   test('returns no rows for a repo that has no linked worktrees at all', () => {
@@ -1201,6 +1213,15 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     });
   }
 
+  test('GIT_LITERAL_PATHSPECS: an ignored .env that the main checkout does not hold still keeps the folder', () => {
+    const f = ignoring('literal');
+    write(f.wtDir, '.env', 'only here\n');
+
+    const { rec, row } = withLiteralPathspecs(() => reapIn(f));
+
+    assertKept(f, rec, row, 'residue_has_user_data');
+  });
+
   test('an ignored SUMMARY that is a link keeps the folder', { skip: process.platform === 'win32' }, () => {
     const f = ignoring('summarylink');
     fs.mkdirSync(path.join(f.wtDir, '.planning'), { recursive: true });
@@ -1367,6 +1388,32 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
   });
 });
 
+// ─── Suite: a git folder whose name ends in white space ──────────────────────
+
+describe('#7888 reapOrphanWorktrees reads its git folder whole', () => {
+  test('with a git folder "g " beside another "g", only the own worktree is reaped',
+    { skip: process.platform === 'win32' && 'Windows drops a trailing space of a file name' }, (t) => {
+      const holder = fs.mkdtempSync(path.join(resolvedTmpDir(), 'gsd-7888-gitdir-'));
+      t.after(() => cleanup(holder));
+      const [own, theirs] = [['own', 'g '], ['theirs', 'g']].map(([name, store]) => {
+        const dir = path.join(holder, name);
+        const wtDir = path.join(holder, `wt-${name}`);
+        fs.mkdirSync(dir);
+        git(['init', '-q', `--separate-git-dir=${path.join(holder, store)}`], dir);
+        git(['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 's'], dir);
+        git(['worktree', 'add', '-q', wtDir, '-b', 'worktree-agent-x'], dir);
+        const locked = path.join(holder, store, 'worktrees', `wt-${name}`, 'locked');
+        fs.writeFileSync(locked, LOCK_OWNER_PID);
+        return { dir, wtDir, locked };
+      });
+
+      const row = onlyRow(reapOrphanWorktrees(own.dir, deadOwnerDeps()));
+
+      assert.deepStrictEqual([path.basename(row.path), row.status], ['wt-own', 'reaped']);
+      assert.deepStrictEqual([fs.existsSync(theirs.wtDir), fs.existsSync(theirs.locked)], [true, true]);
+    });
+});
+
 // ─── Suite: CLI wrappers ─────────────────────────────────────────────────────
 
 describe('#3057 cmdWorktreeReapOrphans / pruneOrphanedWorktrees output verdicts', () => {
@@ -1456,7 +1503,7 @@ describe('#3057 cmdWorktreeReapOrphans / pruneOrphanedWorktrees output verdicts'
 
   test('pruneOrphanedWorktrees hands the porcelain to a caller-supplied parseWorktreePorcelain', () => {
     const f = makeFixture(tmpBase, 'pruneparser');
-    const realPorcelain = git(['worktree', 'list', '--porcelain'], f.repoDir);
+    const realPorcelain = git(['worktree', 'list', '--porcelain', '-z'], f.repoDir);
     const seen = [];
     const faultyGit = makeFaultyGit({ passthrough: realExecGit });
 
@@ -1818,6 +1865,51 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
       assert.ok(fs.existsSync(wt));
     });
 
+    test('[security] GIT_LITERAL_PATHSPECS: a file git tracks under the name still keeps the directory as tracked', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      cleanup(wt);
+      fs.mkdirSync(wt, { recursive: true });
+      fs.writeFileSync(path.join(wt, 'tracked.txt'), 'committed content\n');
+      git(['add', '-f', path.join('.claude', 'worktrees', NAME, 'tracked.txt')], repo);
+      git(['commit', '-m', 'track a file under the harness name'], repo);
+
+      assert.deepStrictEqual(withLiteralPathspecs(() => rows(repo)), [[NAME, 'skipped', 'residue_tracked']]);
+    });
+
+    /** A repository without a `.gitignore`, which alone would count as work; `ignored` goes to `info/exclude`. */
+    function plainRepo(ignored) {
+      const repo = path.join(tmpBase, 'plain');
+      initRepo(repo);
+      fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), ignored);
+      return repo;
+    }
+
+    test('[security] GIT_LITERAL_PATHSPECS: a submodule path that holds a file is still work', () => {
+      const repo = plainRepo('node_modules/\n');
+      const sha = git(['rev-parse', 'HEAD'], repo).trim();
+      git(['update-index', '--add', '--cacheinfo', `160000,${sha},vendor`], repo);
+      git(['commit', '-m', 'a submodule entry'], repo);
+      const wt = residueDir(repo);
+      fs.writeFileSync(path.join(wt, 'vendor', 'only-here.txt'), 'only here\n');
+
+      const literal = withLiteralPathspecs(() => rows(repo));
+
+      assert.ok(fs.existsSync(path.join(wt, 'vendor', 'only-here.txt')), JSON.stringify(literal));
+      assert.strictEqual(literal[0][1], 'skipped');
+    });
+
+    test('[security] GIT_LITERAL_PATHSPECS: an ignored .env still keeps the directory', () => {
+      const repo = plainRepo('node_modules/\n.env\n');
+      const wt = residueDir(repo);
+      fs.writeFileSync(path.join(wt, '.env'), 'SECRET=1\n');
+
+      const literal = withLiteralPathspecs(() => rows(repo));
+
+      assert.ok(fs.existsSync(path.join(wt, '.env')), JSON.stringify(literal));
+      assert.strictEqual(literal[0][1], 'skipped');
+    });
+
     test('[security] a repository at any depth keeps the directory, a nested .git entry or a bare layout, even inside node_modules', () => {
       const repo = adrRepo();
       const wt = residueDir(repo);
@@ -1879,7 +1971,7 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
   });
 
   describe('D4 ignored secrets and user data', () => {
-    for (const rel of ['.env', '.env.local', '.env.example', path.join('app', '.env'), path.join('.secrets', 'token'), path.join('.planning', 'STATE.md')]) {
+    for (const rel of ['.env', '.env.local', '.env.example', path.join('app', '.env'), path.join('.secrets', 'token'), path.join('.planning', 'STATE.md'), path.join('sub', '.planning', 'STATE.md')]) {
       test(`[regression] an ignored ${rel.replace(/\\/g, '/')} the harness did not create keeps the directory as residue_has_user_data`, () => {
         const repo = adrRepo();
         const wt = residueDir(repo);
@@ -1898,6 +1990,16 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
       assert.deepStrictEqual(rows(repo), [[NAME, 'skipped', 'residue_has_user_data']]);
 
       fs.writeFileSync(path.join(repo, '.env'), 'SECRET=1\n');
+      assert.deepStrictEqual(rows(repo), [[NAME, 'reaped', 'unregistered_residue']]);
+    });
+
+    test('[independence] a sub/.planning file that the harness copied is not user data', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      for (const root of [wt, repo]) {
+        fs.mkdirSync(path.join(root, 'sub', '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'sub', '.planning', 'STATE.md'), 'state\n');
+      }
       assert.deepStrictEqual(rows(repo), [[NAME, 'reaped', 'unregistered_residue']]);
     });
 

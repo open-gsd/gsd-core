@@ -19,7 +19,7 @@ import privateTemp = require('./private-temp.cjs');
 import cliExitModule = require('./cli-exit.cjs');
 const {
   setJsonErrorMode, getJsonErrorMode, EXIT_ENVELOPE_REASON, ExitError,
-  setPendingOutcome, projectOutcome, getContractVersion,
+  setPendingOutcome, projectOutcome, getContractVersion, writeAllSync,
 } = cliExitModule;
 
 // ─── Temp-file helpers (needed by output()) ──────────────────────────────────
@@ -92,63 +92,6 @@ function reapStaleTempFiles(prefix = 'gsd-', { maxAgeMs = 5 * 60 * 1000, dirsOnl
 // ─── Output helpers ───────────────────────────────────────────────────────────
 
 /**
- * Transient write errnos. When stdout/stderr is a NON-BLOCKING pipe — as it is
- * under the parallel `node --test` runner on Linux CI — a full pipe buffer makes
- * `fs.writeSync` throw EAGAIN, and a signal can interrupt it with EINTR. Both
- * clear on retry once the reader drains. This is the same transient class the
- * STATE.md lock path already retries (ACQUIRE_LOCK_RETRY_ERRNOS, #3776); #1008.
- */
-const WRITE_RETRY_ERRNOS = new Set(['EAGAIN', 'EINTR']);
-
-// Bounded so a pathological never-draining fd cannot spin forever. Each retry
-// yields the thread for ~1ms via Atomics.wait (the project's sync-sleep idiom —
-// see clock.cts realClock.sleep), so the cap is ~1s of total back-pressure wait.
-const WRITE_MAX_RETRIES = 1000;
-const WRITE_RETRY_BACKOFF_MS = 1;
-
-// Sleep buffer is lazily allocated on the FIRST back-pressure retry (rare — only
-// when a non-blocking pipe is full) and then reused. Keeping it out of module
-// load costs nothing on the overwhelmingly common no-retry path and avoids
-// perturbing SharedArrayBuffer-allocation accounting in other modules (perf-316).
-let _writeSleepBuf: Int32Array | null = null;
-function backoffOnce(): void {
-  if (_writeSleepBuf === null) _writeSleepBuf = new Int32Array(new SharedArrayBuffer(4));
-  Atomics.wait(_writeSleepBuf, 0, 0, WRITE_RETRY_BACKOFF_MS);
-}
-
-/**
- * Write the entire payload to `fd`, tolerating non-blocking-pipe back-pressure.
- *
- * `fs.writeSync` does NOT block on a non-blocking pipe: a full buffer throws
- * EAGAIN, and a partially-drained buffer returns a SHORT count (fewer bytes than
- * requested). The previous bare `fs.writeSync(fd, string)` call assumed it always
- * blocked until the kernel accepted every byte — false under load, which both
- * threw spurious errors and risked silently truncating output (#1008).
- *
- * This loops on short counts (advancing the offset) and retries EAGAIN/EINTR with
- * a brief Atomics.wait backoff that yields the thread so the reader can drain.
- * Non-transient errors (e.g. EPIPE) propagate unchanged.
- */
-function writeAllSync(fd: number, data: string): void {
-  const buf = Buffer.from(data, 'utf8');
-  let offset = 0;
-  let retries = 0;
-  while (offset < buf.length) {
-    try {
-      offset += fs.writeSync(fd, buf, offset, buf.length - offset);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code ?? '';
-      if (WRITE_RETRY_ERRNOS.has(code) && retries < WRITE_MAX_RETRIES) {
-        retries += 1;
-        backoffOnce();
-        continue;
-      }
-      throw err;
-    }
-  }
-}
-
-/**
  * Temporarily patch `fs.writeSync` so everything written to fd 1 (stdout) is
  * captured into a string instead of reaching the real stdout, run `run`, then
  * restore the original `fs.writeSync` and resolve with what was captured.
@@ -200,8 +143,9 @@ function captureStdoutSyncWrites(run: () => unknown): Promise<string> {
       return captured;
     }, (err: unknown) => {
       restore();
+      // fs.writeSync is the original again here, so the flush goes through it.
       if (captured) {
-        try { (originalWriteSync as (...a: unknown[]) => number).call(fs, 1, captured); } catch { /* best-effort flush */ }
+        try { writeAllSync(1, captured); } catch { /* best-effort flush */ }
       }
       throw err;
     });
@@ -239,7 +183,7 @@ function captureStdoutMaybeSync(run: () => unknown): string | Promise<string> {
   const restoreAndFlush = (): void => {
     restore();
     if (captured) {
-      try { (originalWriteSync as (...a: unknown[]) => number).call(fs, 1, captured); } catch { /* best-effort flush */ }
+      try { writeAllSync(1, captured); } catch { /* best-effort flush */ }
     }
   };
 
@@ -525,6 +469,17 @@ const ERROR_REASON = Object.freeze({
   PHASE_MOVED: 'phase_moved',
   UNSAFE_PHASE_FOLDER: 'unsafe_phase_folder',
   UNKNOWN_RUN_KEY: 'unknown_run_key',
+  // quick-batch (#7888): the modes a batch stores, and where a batch is.
+  INVALID_BATCH_MODES: 'invalid_batch_modes',
+  BATCH_CORRUPT: 'batch_corrupt',
+  BATCH_MODES_CONFLICT: 'batch_modes_conflict',
+  BATCH_SCOPE_CONFLICT: 'batch_scope_conflict',
+  BATCH_NOT_FOUND: 'batch_not_found',
+  // the git verbs of a run (#7888)
+  BRANCH_BASE_UNAVAILABLE: 'branch_base_unavailable',
+  BASE_BRANCH_UNVERIFIED: 'base_branch_unverified',
+  PLAN_COMMIT_FAILED: 'plan_commit_failed',
+  WRONG_BRANCH: 'wrong_branch',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -798,6 +753,16 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.HOOKS_OPT_OUT]: 'FAIL',
   // #6399: STATE.md has nowhere to record the plan count — a state-shape refusal with no better fit than FAIL.
   [ERROR_REASON.STATE_PLANS_NO_LINE]: 'FAIL',
+  // #7888: the refusals of quick-batch and of the git and STATE.md verbs of a run.
+  [ERROR_REASON.INVALID_BATCH_MODES]: 'USAGE',
+  [ERROR_REASON.BATCH_MODES_CONFLICT]: 'USAGE',
+  [ERROR_REASON.BATCH_SCOPE_CONFLICT]: 'USAGE',
+  [ERROR_REASON.BATCH_NOT_FOUND]: 'NO_INPUT',
+  [ERROR_REASON.BATCH_CORRUPT]: 'UNAVAILABLE',
+  [ERROR_REASON.BRANCH_BASE_UNAVAILABLE]: 'UNAVAILABLE',
+  [ERROR_REASON.BASE_BRANCH_UNVERIFIED]: 'UNAVAILABLE',
+  [ERROR_REASON.WRONG_BRANCH]: 'UNAVAILABLE',
+  [ERROR_REASON.PLAN_COMMIT_FAILED]: 'FAIL',
   [ERROR_REASON.UNKNOWN_WORKFLOW]: 'USAGE',
   [ERROR_REASON.UNKNOWN_FLAG]: 'USAGE',
   [ERROR_REASON.FLAG_NEEDS_VALUE]: 'USAGE',

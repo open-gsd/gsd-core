@@ -28,129 +28,111 @@ Valid GSD subagent types (use exact names — do not fall back to 'general-purpo
 </available_agent_types>
 
 <process>
-**Step 1: Parse arguments, resolve mode**
+**How the calls work.** Each block holds one command. Write the value of each `{name}` into the command. A `{name}` is a field of a printed JSON answer. No block reads a shell variable that another block set. If an answer starts with `@file:`, it names a file that holds the JSON: read that file. If a call fails, print its message and stop. When the workflow stops for another reason, first run the `run end` call of `gsd-core/workflows/quick-batch/steps/completion.md`.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+**Step 1: Start the run**
+
+The `<arguments>` block of the command is raw task text that the user did not escape. Give it to the verb on standard input, through a quoted heredoc, so that the shell does not run or split it. Replace `{arguments}` with the exact contents of the block. Replace `{random}` in both places with 8 characters that you choose.
 
 ```bash
-: "${GSD_WS?}"
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run run start quick-batch --stdin <<'GSD_RUN_{random}'
+{arguments}
+GSD_RUN_{random}
+```
+
+This is the only parse of the arguments. A refused argument (`--discuss`, `--full`, `--jobs 0`, `--ws` without a name, `--resume` with `--file`, or a task list beside `--file` or `--resume`) stops here, before a record exists. Set `run` to the run id of the answer, for each call below. Keep `values` and `derived` from the answer. To continue a run that stopped, keep its run id and do not start a second run.
+
+```bash
+gsd_run query config-get response_language --default "" --raw --run {run}
 ```
 
 **If `response_language` is set:** all user-facing questions/prompts/explanations MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English.
 
-Validate the command's `<arguments>` block through the CLI's own grammar — never re-derive it inline (single source of truth: `parseQuickBatchArgs`, `src/quick-batch-dispatch.cts`). The block is raw, attacker-influenced task text — feed it on STDIN through a QUOTED heredoc (`--stdin`), never as a shell argument, so the shell never parses, expands or word-splits it; `quick-batch parse-args` does the whitespace split itself, in Node, after the shell is done. Paste the block's exact contents between the markers:
-
 ```bash
-QB_PARSE_FILE=$(mktemp)
-gsd_run quick-batch parse-args --raw --stdin > "$QB_PARSE_FILE" 2>&1 <<'GSD_QUICK_BATCH_ARGS_END'
-<the exact contents of the `<arguments>` block, verbatim>
-GSD_QUICK_BATCH_ARGS_END
-QB_PARSE_RC=$?
-QB_PARSE_JSON=$(cat "$QB_PARSE_FILE"); rm -f "$QB_PARSE_FILE"
-if [ $QB_PARSE_RC -ne 0 ]; then
-  echo "$QB_PARSE_JSON" >&2
-  exit 1
-fi
-if [[ "$QB_PARSE_JSON" == @file:* ]]; then QB_PARSE_JSON=$(cat "${QB_PARSE_JSON#@file:}"); fi
+gsd_run query init.quick-batch --run {run}
 ```
 
-Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Set `JOBS`, `VALIDATE_MODE`, `RESEARCH_MODE` and `RESUME_BATCH_ID` to those values in each block that reads them; write a resume id only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
-
-Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, or `--file <path>`'s own flag pair).
+The call refuses a mode flag that differs from the modes that a resumed batch stores (#7200).
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-VALIDATE_PARAM=""; if [ "$VALIDATE_MODE" = true ]; then VALIDATE_PARAM="--validate"; fi
-RESEARCH_PARAM=""; if [ "$RESEARCH_MODE" = true ]; then RESEARCH_PARAM="--research"; fi
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-INIT=$(gsd_run query init.quick-batch ${GSD_WS:+--ws=${GSD_WS##* }} $VALIDATE_PARAM $RESEARCH_PARAM) || exit
-if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-AGENT_SKILLS_PLANNER=$(gsd_run query agent-skills gsd-planner ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-AGENT_SKILLS_EXECUTOR=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-plan-checker ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-AGENT_SKILLS_VERIFIER=$(gsd_run query agent-skills gsd-verifier ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query agent-skills gsd-planner --run {run}
 ```
 
-Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `commit_docs`, `quick_dir`, `quick_batches_dir`, `roadmap_exists`, `planning_exists`.
+```bash
+gsd_run query agent-skills gsd-executor --run {run}
+```
+
+```bash
+gsd_run query agent-skills gsd-plan-checker --run {run}
+```
+
+```bash
+gsd_run query agent-skills gsd-verifier --run {run}
+```
+
+```bash
+gsd_run query agent-skills gsd-phase-researcher --run {run}
+```
+
+The five answers are `AGENT_SKILLS_PLANNER`, `AGENT_SKILLS_EXECUTOR`, `AGENT_SKILLS_CHECKER`, `AGENT_SKILLS_VERIFIER` and `AGENT_SKILLS_RESEARCHER`.
+
+Parse the `init.quick-batch` answer for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `quick_batches_dir`, `state_path`, `project_path`, `roadmap_exists`, `submodule_paths`, `modes`, `capacity`, `use_worktrees`, `runtime`.
+
+Set `RUNTIME` to `runtime`.
 
 <!-- #2517 model-omit-on-inherit -->
 
 > **Model omission (#2517).** Every `Agent()` dispatch below (planner, researcher, plan-checker, executor, verifier) MUST omit the `model` parameter entirely when the value it would carry (`planner_model`, `checker_model`, `executor_model`, `verifier_model`, `researcher_model`) is `"inherit"` or empty. An empty value 404s on runtimes without native tier aliases — the default on non-Claude runtimes, where the installer writes `resolve_model_ids:"omit"`. Omitting it inherits the orchestrator's model. See @~/.claude/gsd-core/references/model-profile-resolution.md.
 
-```bash
-: "${GSD_WS?}"
-STATE_PATH="${quick_dir%/quick}/STATE.md"
-PROJECT_PATH="${quick_dir%/quick}/PROJECT.md"
-USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-RUNTIME=$(gsd_run query config-get runtime --default claude --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-```
+| Name in the steps | Value |
+|---|---|
+| `STATE_PATH`, `PROJECT_PATH` | `state_path`, `project_path` |
+| `VALIDATE_MODE`, `RESEARCH_MODE` | true when `modes` holds `validate`, `research` |
+| `SUBMODULE_PATHS` | `submodule_paths` (the executor's commit-time guard) |
+| `JOBS` | `values.jobs`, or `auto` when it is null |
+| `GSD_WS` | `derived.workstream_args` without its first space (`--ws <name>`), or empty |
+| `capacity` in a call | the number `capacity.capacity` |
 
 **If `roadmap_exists` is false:** Error — quick-batch requires an active project with ROADMAP.md. Run `/gsd:new-project` first.
 
-If the project uses git submodules, parse `SUBMODULE_PATHS` from `.gitmodules` exactly as `/gsd:quick` does (a fail-loud commit-time guard, applied per item at commit time — see `gsd-core/workflows/quick.md` Step 2 for the identical block, reused verbatim below):
+`capacity.capacity` is the dispatch capacity of the runtime (#3676 design row 3-4). `--jobs auto`/omitted uses this value alone, and `--jobs N` is capped by it. The `quick-batch effective-concurrency` verb, called for each wave below, does the arithmetic.
+
+If `use_worktrees` is not false, sweep orphaned worktrees before dispatching anything (mirrors `/gsd:quick`'s own startup sweep):
 
 ```bash
-if [ -f .gitmodules ]; then
-  SUBMODULE_PATHS=$(git config --file .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null | awk '{print $2}')
-else
-  SUBMODULE_PATHS=""
-fi
-```
-
-**Resolve capacity now (#3676 design row 3-4).** `--jobs auto`/omitted uses this
-value alone; `--jobs N` is capped by it (`min(taskCount, N, capacity)` — the
-`quick-batch effective-concurrency` verb, called per-wave below, does the
-arithmetic; this is only the raw resolve):
-```bash
-: "${GSD_WS?}"
-CAPACITY=$(gsd_run query dispatch-capacity --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-```
-
-**Resolve isolation now (row 6, 20-22).** Read
-@~/.claude/gsd-core/references/dispatch-isolation-gate.md and run its `Resolve
-ISOLATION`, `Single-agent dispatch sites`, and `Resolve the harness flag`
-blocks in order; they set `ISOLATION`/`HARNESS_FLAG` via `query
-dispatch-isolation`. Set `ISOLATION` to that value in each block that reads it. `ISOLATION` gates every worktree decision below —
-substitute `{harnessFlag}` in Step 6's `Agent()` with `$HARNESS_FLAG`+comma
-when `ISOLATION = "harness-worktree"`, else empty.
-
-If `USE_WORKTREES` is not `"false"`, sweep orphaned worktrees before dispatching anything (mirrors `/gsd:quick`'s own startup sweep):
-```bash
-if [ "$USE_WORKTREES" != "false" ]; then
-  gsd_run query worktree.reap-orphans || exit
-fi
+gsd_run query worktree.reap-orphans --run {run}
 ```
 
 Display banner:
 ```
 ### GSD ► QUICK BATCH
-◆ jobs=${JOBS} validate=${VALIDATE_MODE} research=${RESEARCH_MODE}${RESUME_BATCH_ID:+ resume=${RESUME_BATCH_ID}}
+◆ jobs={JOBS} validate={VALIDATE_MODE} research={RESEARCH_MODE}
 ```
 
 ---
 
 **Step 2: Resume or create**
 
-If `$RESUME_BATCH_ID` is set: read and execute `gsd-core/workflows/quick-batch/steps/resume-mode.md`.
-It loads the batch via `quick-batch
-resume`, refuses closed on an unknown batch id or a diverged base revision,
-and sets `$BATCH_ID`/`$BATCH_MANIFEST_JSON` for the steps below. Task-list
+First, make sure that this host can dispatch at all, before an agent runs. This call writes no record, and Step 6 decides how the executors run.
+
+```bash
+gsd_run check dispatch-gate --host-only --single-agent --run {run}
+```
+
+**If `block` is true:** show each line of `messages` and `reason`, and stop.
+
+If `values.resume` is not null: read and execute `gsd-core/workflows/quick-batch/steps/resume-mode.md`.
+It loads the batch via `quick-batch resume` and refuses an unknown batch id or a diverged base revision.
+It gives `batch_id` and the manifest for the steps below. Task-list
 parsing and `quick-batch create` are skipped entirely.
 
 Otherwise: read and execute `gsd-core/workflows/quick-batch/steps/batch-init.md`.
-It parses the task list (inline or `--file`) and creates the
-batch via `quick-batch create`, setting the same `$BATCH_ID`/
-`$BATCH_MANIFEST_JSON` pair.
+It creates the batch via `quick-batch create`, which gives the same `batch_id` and manifest.
 
 Either path converges on the same post-condition — continue to Step 3.
 
-Set `BATCH_ID` and `ITEM_COUNT` to that batch's id and item count and write them into each block that reads them: shell variables do not survive between blocks.
+Set `batch_id` to the id of the batch.
+Set `item_count` to the number of entries in `manifest.items`.
 
 ---
 
@@ -165,7 +147,7 @@ If `section_manifest` is `null` or `"research-phase"` is in its `included` list:
 Read and execute `gsd-core/workflows/quick-batch/steps/planner-wave.md`. It
 dispatches a planner per eligible item (one `Agent()` per message, full task
 catalog in every prompt), persists parsed `depends_on`/`files_modified` via
-`quick-batch update` after each layer, and — when `$VALIDATE_MODE` — runs the
+`quick-batch update` after each layer. When `VALIDATE_MODE` is true, it runs the
 per-item plan-checker loop (`gsd-core/workflows/quick-batch/steps/plan-checker-loop.md`)
 before advancing to the next layer.
 
@@ -198,7 +180,7 @@ If `section_manifest` is `null` or `"verification-wave"` is in its `included` li
 
 Read and execute `gsd-core/workflows/quick-batch/steps/completion.md`. Calls
 `completeQuickItem` (via `quick-batch complete`) only for a genuinely
-complete item, updates STATE.md, and prints the final batch report.
+complete item, updates STATE.md, prints the final batch report and ends the run.
 
 </process>
 

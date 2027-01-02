@@ -7388,16 +7388,16 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
     assert.ok(fs.existsSync(tools), `cursor install emitted no gsd-tools.cjs at ${tools}`);
     assert.ok(fs.existsSync(gate), `cursor install emitted no dispatch-isolation-gate.md at ${gate}`);
 
-    // Precondition, stated as an assertion rather than assumed: the emitted
-    // quick.md must still carry the UNSTAMPED use_worktrees read. If #1521's
-    // `--default false` stamp came back for cursor, USE_WORKTREES resolves
-    // false and the gate below degrades to none before negotiating anything —
-    // the harness flag would then be empty for a reason unrelated to the flag.
+    // #7888: the emitted quick.md reads no config value of its own, so no install stamp can pre-empt its
+    // negotiation. It asks `check dispatch-gate`, which this test also runs from the install, below.
     const quick = readFileNormalized(path.join(dir, 'gsd-core', 'workflows', 'quick.md'));
     assert.ok(
-      quick.includes(UNSTAMPED_WORKTREES_READ),
-      'cursor-emitted quick.md lost the unstamped use_worktrees read — the isolation negotiation is pre-empted at install time (#2652)',
+      !quick.includes('config-get workflow.use_worktrees'),
+      'cursor-emitted quick.md reads use_worktrees itself, where an install stamp could pre-empt the negotiation (#2652)',
     );
+    // The install writes the call with the path of its own launcher.
+    const gateCall = /^("[^"\n]+\/gsd_run") check dispatch-gate /m.exec(quick);
+    assert.ok(gateCall, 'cursor-emitted quick.md no longer asks the dispatch gate');
 
     // Pull the gate's OWN blocks — the ones a dispatch site is told to run —
     // out of the emitted reference. readFileNormalized strips CRLF first
@@ -7448,9 +7448,13 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
         "GSD_WS=''",
         'USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw) || exit',
         'RUNTIME=$(gsd_run query config-get runtime --default cursor --raw) || exit',
+        // The dispatch gate of quick.md also reads the worktree fork base: origin/HEAD at HEAD.
+        'git init -q && git -c user.email=test@test.com -c user.name=test commit -q --allow-empty -m init || exit',
+        'git update-ref refs/remotes/origin/main HEAD && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main || exit',
         resolveBlock,
         flagBlock,
         'printf "ISOLATION=%s\\nHARNESS_FLAG=%s\\n" "$ISOLATION" "$HARNESS_FLAG"',
+        `${gateCall[1]} check dispatch-gate --single-agent`,
       ].join('\n');
 
       // Bounded (DEFECT.UNBOUNDED-SUBPROCESS): a handful of local gsd-tools
@@ -7496,6 +7500,12 @@ test('real install: cursor negotiates --worktree through its own emitted gate an
         harnessFlag,
         '--worktree',
         `cursor resolved "${harnessFlag}" instead of its declared --worktree. Claude Code's own isolation="worktree" literal reaching a Cursor dispatch is the #2652 defect inverted.`,
+      );
+      const gateAnswer = JSON.parse(run.stdout.slice(run.stdout.indexOf('{')));
+      assert.deepStrictEqual(
+        [gateAnswer.isolation, gateAnswer.harness_flag],
+        ['harness-worktree', '--worktree'],
+        `the dispatch gate that quick.md runs resolved otherwise:\n${run.stdout}\n${run.stderr}`,
       );
       // The reviewer framed this as argv-injection-shaped: the value is spliced
       // into an argument list. Pin that it stays a single bare token.

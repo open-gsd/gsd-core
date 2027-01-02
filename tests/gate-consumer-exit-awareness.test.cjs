@@ -332,7 +332,6 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
     ['plan-phase UI gate (ui-plan-gate)', 'gsd-core/workflows/plan-phase.md', 'GATE=$(gsd_run check ui-plan-gate', 'GATE', 'GATE_EXIT'],
     ['plan-phase verify-command-paths', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
     ['plan-phase verify-failure-directions', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md','FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions', 'FAILING_DIRECTIONS', 'FAILING_DIRECTIONS_EXIT'],
-    ['quick plan-checker-loop verify-command-paths', 'gsd-core/workflows/quick/steps/plan-checker-loop.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
     ['verify-work gate dispatch', 'gsd-core/workflows/verify-work.md', 'GATE_RESULT=$(gsd_run check "${hook_check_query}"', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase verify-phase-goal gate dispatch', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
@@ -364,6 +363,18 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
       assert.equal(r.stdout, '|2');
     });
   }
+});
+
+// #7888: the probe of quick is the only command of its block, so the orchestrator reads the status of the call.
+describe('quick plan-checker-loop verify-command-paths call', () => {
+  test('nothing in the block of the call can hide its status', () => {
+    const file = require('node:path').join(__dirname, '..', 'gsd-core', 'workflows', 'quick', 'steps', 'plan-checker-loop.md');
+    const fences = require('../scripts/lib/shipped-markdown.cjs').shellFences(require('node:fs').readFileSync(file, 'utf8'))
+      .filter((fence) => fence.body.includes('verify-command-paths'));
+    assert.deepEqual(fences.map((fence) => fence.body.trim()), [
+      'gsd_run check verify-command-paths --dir "@run:task_dir" --raw --run {run}',
+    ]);
+  });
 });
 
 describe('decision format check: a large payload is read and the workstream is passed on (decision-format-check.md)', { skip: SKIP }, () => {

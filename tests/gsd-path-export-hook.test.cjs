@@ -305,5 +305,46 @@ describe('#7875: an install below a project counts only when the current user ow
     assert.equal(chooseInstall({ projectDir: project, configDir: l.configDir, hookDir: l.hookDir }), l.user);
     assert.equal(chooseInstall({ projectDir: project, hookDir: l.hookDir }), null);
   });
+
+  test('a folder whose .git git passes over does not hide the install of the repository above it', posixOwners, (t) => {
+    const l = layout(t);
+    const bin = plant(path.join(l.main, '.claude'));
+    const api = path.join(l.main, 'api');
+    fs.mkdirSync(path.join(api, '.git'), { recursive: true });
+    assert.equal(chooseInstall({ projectDir: api, configDir: l.configDir, hookDir: l.hookDir }), bin);
+  });
+});
+
+// The hooks cannot load the library, so they hold a copy of the rule for what a `.git` entry is (#7888).
+describe('#7888: the hooks take a .git entry as the library does', () => {
+  const hooks = require('../hooks/lib/git-head-tree.js');
+  const library = require('../gsd-core/bin/lib/project-context.cjs');
+  const STATES = {
+    'no entry': () => {},
+    'an empty folder': (entry) => fs.mkdirSync(entry),
+    'a folder without HEAD': (entry) => fs.mkdirSync(path.join(entry, 'info'), { recursive: true }),
+    'a folder with HEAD': (entry) => {
+      fs.mkdirSync(entry);
+      fs.writeFileSync(path.join(entry, 'HEAD'), 'junk\n');
+    },
+    'a file': (entry) => fs.writeFileSync(entry, 'gitdir: ../nowhere\n'),
+    'a link to a folder without HEAD': (entry) => {
+      fs.mkdirSync(`${entry}-target`);
+      fs.symlinkSync(`${entry}-target`, entry, 'junction');
+    },
+    ...(process.platform === 'win32' ? {} : {
+      'a link that loops': (entry) => fs.symlinkSync('.git', entry),
+      'a link that leads nowhere': (entry) => fs.symlinkSync('nowhere', entry),
+    }),
+  };
+
+  for (const [state, make] of Object.entries(STATES)) {
+    test(`.git as ${state}`, (t) => {
+      const dir = createTempDir('gsd-7888-entry-');
+      t.after(() => cleanup(dir));
+      make(path.join(dir, '.git'));
+      assert.equal(hooks.hasGitEntry(dir), library.hasGitEntry(dir));
+    });
+  }
 });
 

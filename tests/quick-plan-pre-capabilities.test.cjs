@@ -6,6 +6,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { readFileNormalized } = require('./helpers.cjs');
+const { makeProject, ok, startRun } = require('./helpers/quick-run-cli.cjs');
 
 const WORKFLOW_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
 const QUICK_PATH = path.join(WORKFLOW_DIR, 'quick.md');
@@ -77,7 +78,7 @@ function assertPlannerContributionContract(prompt, label) {
 }
 
 describe('quick workflow: plan:pre planner contributions (#3778)', () => {
-  test('initial and revision Quick planners reuse one ordered plan:pre contribution snapshot', () => {
+  test('initial and revision Quick planners reuse one ordered plan:pre contribution snapshot', (t) => {
     const quick = readFileNormalized(QUICK_PATH);
     const revision = readFileNormalized(REVISION_PATH);
     const initialPrompt = initialPlannerPrompt(quick);
@@ -92,14 +93,18 @@ describe('quick workflow: plan:pre planner contributions (#3778)', () => {
       'both planner paths must apply the byte-identical filtering and injection contract',
     );
     // #6533: the legacy snapshot is the `--context quick-legacy` render (ADR-6178 D1); the revision planner renders nothing.
-    assert.equal((quick.match(/loop render-hooks plan:pre(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? --context quick-legacy --raw/g) || []).length, 1);
+    assert.equal((quick.match(/loop render-hooks plan:pre --context quick-legacy --run \{run\} --raw/g) || []).length, 1);
     assert.equal((revision.match(/loop render-hooks plan:pre\b/g) || []).length, 0);
     const initialStep = quick.indexOf('**Step 5: Spawn planner (quick mode)**');
     const revisionGate = quick.indexOf('<!-- gsd:section id="plan-checker-loop" when="flag:--validate" -->');
     assert.notEqual(initialStep, -1, 'standard initial planner step must exist');
     assert.ok(initialStep < revisionGate, 'initial planner must run before the optional revision gate');
-    assert.match(quick, /--full.*\$VALIDATE_MODE=true/, '--full must enable the validate path');
-    assert.match(quick, /--validate.*\$VALIDATE_MODE=true/, '--validate must enable the validate path');
+    // #7888: `run start` reads the flags; `init.quick` says which sections of the run are in.
+    for (const flag of ['--full', '--validate']) {
+      const project = makeProject(t);
+      const init = ok(project, ['query', 'init.quick', '--run', startRun(project, 'quick', `${flag} Fix it`)]);
+      assert.ok(init.section_manifest.included.includes('plan-checker-loop'), `${flag} must enable the validate path`);
+    }
     assert.match(revision, /Revision loop \(max 2 iterations\)/, 'validate path must contain revision loop');
     assert.equal((quick.match(/subagent_type="gsd-planner"/g) || []).length, 1);
     assert.equal((revision.match(/subagent_type="gsd-planner"/g) || []).length, 1);

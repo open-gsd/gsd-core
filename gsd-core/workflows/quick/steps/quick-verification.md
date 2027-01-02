@@ -2,7 +2,7 @@
 
 Skip this step entirely if NOT `$VALIDATE_MODE`.
 
-From the caller: `QUICK_DIR`. Write its value into each block that reads it.
+From the caller: the values of Steps 1 and 2.
 
 Display banner:
 ```
@@ -41,12 +41,11 @@ Check must_haves against actual codebase. Create VERIFICATION.md at ${QUICK_DIR}
 
 Read verification status via the canonical query (frontmatter-anchored, and total over its input space):
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
-
 ```bash
-: "${GSD_WS?}"
-STATUS=$(gsd_run query verification.status "${QUICK_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this task's report — see the error above." >&2; exit 1; }
+gsd_run query verification.status "@run:task_dir" --pick status --run {run}
 ```
+
+The answer is `STATUS`. If the call fails, `verification.status` refused the report of this task: show the message and stop.
 
 `--pick status` returns the bare value, so this path needs **no `jq`**. That is deliberate: #2589
 established that a `| jq -r '.field'` pipe yields an **empty** variable with no diagnostic on any
@@ -64,7 +63,7 @@ The query is **total** over the closed VerificationStatus set (#5118): beyond th
 | `gaps_found` | Display gap summary, offer: 1) Re-run executor to fix gaps, 2) Accept as-is. Store `$VERIFICATION_STATUS = "Gaps"` |
 | anything else — `missing`, `stale`, `unparseable`, `phase_dir_not_found` | Do **not** improvise a result. Report that verification produced no usable status, naming `$STATUS`, then offer: 1) Re-run the verifier, 2) Accept as-is without verification. Store `$VERIFICATION_STATUS = "Unverified (${STATUS})"` |
 
-**Re-run executor to fix gaps (`gaps_found`, ADR-6178 D2):** run Step 6 again under the same isolation. An isolated re-run spawns a new executor worktree and merges it back as Step 6 does. The re-run succeeds when the executor returned success and, when isolated, its merge-back succeeded. Then the annotated `execute:post` dispatch at the end of Step 6 runs again, then this verification runs again. Whether Step 6.25 runs again is unchanged.
+**Re-run executor to fix gaps (`gaps_found`, ADR-6178 D2):** run Step 5.55, Step 5.6 (when the gate gives `use_worktrees: true`) and Step 6 again. Thus the isolation, the base and the plan commit are those of now. An isolated re-run spawns a new executor worktree and merges it back as Step 6 does. The re-run succeeds when the executor returned success and, when isolated, its merge-back succeeded. Then the annotated `execute:post` dispatch at the end of Step 6 runs again, then this verification runs again. Whether Step 6.25 runs again is unchanged.
 
 > **Why the status only, and not `next_action` / `next_command`.** The query projects those two for
 > the phase pipeline — they name `execute-phase`, `plan-phase --gaps` and `verify-work`, and they

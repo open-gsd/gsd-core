@@ -563,6 +563,74 @@ describe('bug #1008: io.error() tolerates a full non-blocking stderr pipe', () =
   });
 });
 
+describe('#7888: the writes of io.cjs after a first write that is short or fails', () => {
+  /**
+   * Faults the first `fs.writeSync` to `target`: `short` accepts 7 bytes, another value is the errno it throws.
+   * The accepted bytes go to the real descriptor (#4306) and are recorded.
+   */
+  function faultFirstWrite(t, target, fault) {
+    const orig = fs.writeSync.bind(fs);
+    const written = [];
+    let calls = 0;
+    t.mock.method(fs, 'writeSync', (fd, data, ...rest) => {
+      if (fd !== target) return orig(fd, data, ...rest);
+      calls += 1;
+      if (calls === 1 && fault !== 'short') throw bug1008WriteError(fault, -1);
+      let bytes = Buffer.from(data);
+      if (typeof data !== 'string') {
+        const offset = rest[0] ?? 0;
+        bytes = bytes.subarray(offset, offset + (rest[1] ?? bytes.length - offset));
+      }
+      const n = orig(fd, bytes, 0, calls === 1 ? Math.min(7, bytes.length) : bytes.length);
+      written.push(bytes.subarray(0, n).toString('utf8'));
+      return n;
+    });
+    return () => written.join('');
+  }
+
+  const TEXT = '{"captured":"the whole answer of the command"}';
+  const flushes = [
+    {
+      name: 'captureStdoutMaybeSync, a throw',
+      run: (failure) => io.captureStdoutMaybeSync(() => { fs.writeSync(1, TEXT); throw failure; }),
+    },
+    {
+      name: 'captureStdoutMaybeSync, a rejection',
+      run: (failure) => io.captureStdoutMaybeSync(async () => { fs.writeSync(1, TEXT); throw failure; }),
+    },
+    {
+      name: 'captureStdoutSyncWrites',
+      run: (failure) => io.captureStdoutSyncWrites(() => { fs.writeSync(1, TEXT); throw failure; }),
+    },
+  ];
+
+  for (const { name, run } of flushes) {
+    for (const fault of ['short', 'EAGAIN']) {
+      test(`${name}: the flush writes the full text one time after ${fault}, and the error stays`, async (t) => {
+        const failure = new ExitError(3);
+        const written = faultFirstWrite(t, 1, fault);
+        await assert.rejects(async () => run(failure), (err) => err === failure && err.code === 3);
+        assert.equal(written(), TEXT);
+      });
+    }
+
+    test(`${name}: EPIPE on the flush leaves the error of the command`, async (t) => {
+      const failure = new ExitError(3);
+      const written = faultFirstWrite(t, 1, 'EPIPE');
+      await assert.rejects(async () => run(failure), (err) => err === failure);
+      assert.equal(written(), '');
+    });
+  }
+
+  test('error() writes the full JSON error envelope after a short first write', (t) => {
+    t.after(() => io.setJsonErrorMode(false));
+    io.setJsonErrorMode(true);
+    const written = faultFirstWrite(t, 2, 'short');
+    assert.throws(() => io.error('boom', io.ERROR_REASON.USAGE), (err) => err instanceof ExitError);
+    assert.deepEqual(JSON.parse(written()), { ok: false, reason: 'usage', message: 'boom' });
+  });
+});
+
 
 // ────────────────────────────────────────────────────────────────────────
 // Folded from tests/bug-1891-file-resolution.test.cjs — consolidation epic #1969 (B5 #1974)
@@ -737,6 +805,16 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   phase_moved: 'UNAVAILABLE',
   unsafe_phase_folder: 'UNAVAILABLE',
   unknown_run_key: 'USAGE',
+  // #7888 adds the nine refusals of quick-batch and of the git and STATE.md verbs of a run: 61 -> 70.
+  invalid_batch_modes: 'USAGE',
+  batch_corrupt: 'UNAVAILABLE',
+  batch_modes_conflict: 'USAGE',
+  batch_scope_conflict: 'USAGE',
+  batch_not_found: 'NO_INPUT',
+  branch_base_unavailable: 'UNAVAILABLE',
+  base_branch_unverified: 'UNAVAILABLE',
+  plan_commit_failed: 'FAIL',
+  wrong_branch: 'UNAVAILABLE',
   usage: 'USAGE',
   unknown: 'FAIL',
 };
@@ -749,7 +827,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 66-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 75-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });

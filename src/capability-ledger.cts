@@ -162,8 +162,8 @@ class LedgerIOError extends Error {
  * for every other condition (non-regular, oversized, IO error) so callers fail closed. Behavior for a
  * normal small regular file is identical to the prior readFileSync(path,'utf8').
  */
-function readSmallRegularFile(filePath: string, maxBytes: number): string | null {
-  const buf = readSmallRegularFileBuffer(filePath, maxBytes);
+function readSmallRegularFile(filePath: string, maxBytes: number, opts: { cut?: boolean } = {}): string | null {
+  const buf = readSmallRegularFileBuffer(filePath, maxBytes, opts);
   if (buf === null) return null;
   // Decode to UTF-8 for STRING consumers (JSON parsers, lock-body parsers). This decode is LOSSY for
   // binary content (invalid byte sequences → U+FFFD), so a content-hash binding must NOT use this —
@@ -180,8 +180,9 @@ function readSmallRegularFile(filePath: string, maxBytes: number): string | null
  * must be byte-exact and INJECTIVE, and a utf8 decode is lossy (collapses distinct invalid byte
  * sequences to U+FFFD) so two different binary artifacts could collide. Returns the bytes, or null
  * for ENOENT (genuinely missing); throws LedgerIOError for every other fail-closed condition.
+ * With `cut`, a larger file is not refused: its first `maxBytes` bytes are read (#7888).
  */
-function readSmallRegularFileBuffer(filePath: string, maxBytes: number): Buffer | null {
+function readSmallRegularFileBuffer(filePath: string, maxBytes: number, opts: { cut?: boolean } = {}): Buffer | null {
   // O_RDONLY | O_NONBLOCK: never block on opening a FIFO/device — return the fd so fstat can reject it.
   const openFlags = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOCTTY || 0);
   let fd: number;
@@ -204,19 +205,20 @@ function readSmallRegularFileBuffer(filePath: string, maxBytes: number): Buffer 
         code,
       );
     }
-    if (st.size > maxBytes) {
+    if (st.size > maxBytes && !opts.cut) {
       throw new LedgerIOError(
         `Cannot read ${filePath}: file size ${st.size} bytes exceeds the maximum of ${maxBytes} ` +
         `bytes (refusing to read an oversized file). Inspect or move it aside.`,
         'EFBIG',
       );
     }
-    if (st.size === 0) return Buffer.alloc(0);
-    const buf = Buffer.allocUnsafe(st.size);
+    const size = Math.min(st.size, maxBytes);
+    if (size === 0) return Buffer.alloc(0);
+    const buf = Buffer.allocUnsafe(size);
     let off = 0;
-    // Read EXACTLY st.size bytes from the fd (never a streaming/unbounded read).
-    while (off < st.size) {
-      const n = fs.readSync(fd, buf, off, st.size - off, off);
+    // Read EXACTLY `size` bytes from the fd (never a streaming/unbounded read).
+    while (off < size) {
+      const n = fs.readSync(fd, buf, off, size - off, off);
       if (n <= 0) break; // EOF earlier than fstat reported (truncated under us) — return what we got.
       off += n;
     }

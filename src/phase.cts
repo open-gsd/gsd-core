@@ -94,6 +94,8 @@ const {
   phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
   resolvePhaseDirectoryLookup, lookupPhaseInDir, refuseUnsafePhaseFolder,
 } = phaseLocatorMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: worktree-safety.cjs is an export= CommonJS module
+import worktreeSafetyMod = require('./worktree-safety.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- cli-exit.cjs is an export= CommonJS module (#7976)
 import cliExitMod = require('./cli-exit.cjs');
 const { ExitError } = cliExitMod;
@@ -161,7 +163,7 @@ import { transitionCore, isStatePastPhase } from './state-transition.cjs';
 import { countsToWrite } from './state-document.cjs';
 import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
-import { PathAcceptance, tryWithinRoot } from './security.cjs';
+import { PathAcceptance, tryWithinRoot, isSameOnDisk } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- roadmap.cjs is an export= CommonJS module
@@ -2092,21 +2094,29 @@ function collectSiblingWorktreePhaseNums(
   bracketContext?: BracketWriteContext,
 ): void {
   const cwd = ctx.projectRoot;
-  let porcelain: string;
-  try {
-    porcelain = execFileSync('git', ['worktree', 'list', '--porcelain'], {
-      cwd,
-      env: scrubGitLocationEnv(process.env),
-      encoding: 'utf-8',
-      // Same subprocess band as the other git call sites (smart-entry, check-command-router):
-      // inside the 5-30s git window, hidden console window on Windows, bounded buffer.
-      timeout: 10_000,
-      windowsHide: true,
-      maxBuffer: 4 * 1024 * 1024,
-    }); // allow-index-refresh: lists worktrees from .git metadata, never opens the index
-  } catch {
-    return; // not a git repo / git unavailable — unchanged behavior
-  }
+  // The context's common git folder is that of `cwd` only where `cwd` is a checkout the context resolved; else the
+  // list asks git for it.
+  const known = [ctx.worktreeRoot, ctx.repoRoot].includes(cwd) ? ctx.gitCommonDir : null;
+  const { result, ownOrGone } = worktreeSafetyMod.listWorktrees(cwd, (args) => {
+    try {
+      const stdout = execFileSync('git', args, {
+        cwd,
+        env: scrubGitLocationEnv(process.env),
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // Same subprocess band as the other git call sites (smart-entry, check-command-router):
+        // inside the 5-30s git window, hidden console window on Windows, bounded buffer.
+        timeout: 10_000,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+      }); // allow-index-refresh: lists worktrees from .git metadata, never opens the index
+      return { exitCode: 0, stdout, stderr: '', signal: null, error: null, timedOut: false };
+    } catch (error) {
+      const { status } = error as { status?: number };
+      return { exitCode: status ?? 1, stdout: '', stderr: '', signal: null, error: error as Error, timedOut: false };
+    }
+  }, { commonDir: known });
+  if (result.exitCode !== 0) return; // not a git repo / git unavailable — unchanged behavior
   // #4225: the env workstream, read once with planningDir's own discriminator
   // (`?? null` = deliberately no workstream — never re-derived per sibling).
   // A poisoned value would already have thrown at the local `planningDir(cwd)`
@@ -2114,17 +2124,23 @@ function collectSiblingWorktreePhaseNums(
   // try/catch below still keeps any resolution failure fail-open.
   const ws = process.env['GSD_WORKSTREAM'] ?? null;
   const siblingPlanningDir = (wt: string): string => planningWorkspace.planningDirFrom(wt, ws);
-  for (const line of porcelain.split('\n')) {
-    if (!line.startsWith('worktree ')) continue;
-    const wt = line.slice('worktree '.length).trim();
-    if (!wt || path.resolve(wt) === path.resolve(cwd)) continue;
+  for (const { path: wt } of ownOrGone()) {
+    // On disk names: git's `wt` and the project's `cwd` can spell the own folder apart (#7888).
+    if (isSameOnDisk(wt, cwd)) continue;
     try {
+      // A `.planning` behind a link counts too, unlike in the run lookup (#7888): a number too many leaves a gap, and a
+      // missed one is given twice.
       collectPhaseDirNums(path.join(siblingPlanningDir(wt), 'phases'), used, bracketContext);
     } catch {
       /* worktree has no .planning (or no copy of this scope) — normal, contributes nothing */
     }
     try {
-      const content = fs.readFileSync(path.join(siblingPlanningDir(wt), 'ROADMAP.md'), 'utf-8');
+      // Another worktree's files are not waited for (#7888): each one read below, ROADMAP.md and with bracket names
+      // STATE.md, must be a regular file where it is there. `config.json` is read with a bound of its own.
+      const scope = siblingPlanningDir(wt);
+      const read = bracketContext ? ['ROADMAP.md', 'STATE.md'] : ['ROADMAP.md'];
+      if (read.some((name) => fs.statSync(path.join(scope, name), { throwIfNoEntry: false })?.isFile() === false)) continue;
+      const content = fs.readFileSync(path.join(scope, 'ROADMAP.md'), 'utf-8');
       if (bracketContext) {
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no

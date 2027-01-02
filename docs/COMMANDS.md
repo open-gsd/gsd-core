@@ -1084,6 +1084,8 @@ Execute ad-hoc task with GSD guarantees.
 | `--validate` | Plan-checking (max 2 iterations) + post-execution verification only; no discussion or research |
 | `--discuss` | Lightweight pre-planning discussion |
 | `--research` | Spawn focused researcher before planning |
+| `--text` | Ask questions as numbered text lists, for runtimes without a selection menu |
+| `--ws <name>` | Store the task in this workstream |
 
 Granular flags are composable: `--discuss --research --validate` is equivalent to `--full`.
 
@@ -1092,6 +1094,8 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 | `list` | List all quick tasks with status |
 | `status <slug>` | Show status of a specific quick task |
 | `resume <slug>` | Resume a specific quick task by slug, keeping its quick id, directory and branch; a slug that names more than one task directory stops with the list |
+
+A flag counts at any place in the text. A wrong argument, such as `--ws` without a name, stops the command before it changes a file.
 
 ```bash
 /gsd-quick                          # Basic quick task
@@ -1120,10 +1124,15 @@ Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, disp
 | `--validate` | Per-item plan-checker loop (max 2 iterations) + post-merge verification |
 | `--research` | Per-item researcher dispatched before planning |
 | `--resume <batch-id>` | Skip task-list parsing and batch creation; dispatch only the batch's still-eligible items |
+| `--ws <name>` | Store a new batch in this workstream |
+
+A batch stores its `--validate` and `--research` choice when it is created. Each `--resume` uses the stored choice. A resume with a different choice is refused. A batch that an older version created has no stored choice, and it uses the flags of the resume.
+
+A mode flag counts only before the task list and at the end of the text. Inside a list item it is task text.
 
 **Not supported in v1:** `--discuss` and `--full` are rejected with a usage error before any dispatch — run `/gsd-quick --discuss`/`--full` per item instead.
 
-**How the arguments are validated.** The task text you type is untrusted input. The command feeds it to `gsd-tools quick-batch parse-args --stdin` on standard input through a quoted heredoc, so quotes, `$(...)`, backticks and newlines in it are never parsed by a shell ([ADR-4780](adr/4780-labeled-arguments-block.md)). `parse-args --text "<string>"` and `parse-args -- <tokens>` remain for callers that already hold real argv elements.
+**How the arguments are read.** The task text you type is untrusted input. The command feeds it to `gsd-tools run start quick-batch --stdin` on standard input through a quoted heredoc. Thus a shell never parses quotes, `$(...)`, backticks or newlines in it ([ADR-4780](adr/4780-labeled-arguments-block.md)). The workflow reads the text one time. `gsd-tools quick-batch parse-args` remains for a caller that has its own argument text.
 
 ```bash
 /gsd-quick-batch "- fix the login timeout\n- add the retry banner"   # inline list
@@ -1860,7 +1869,7 @@ gsd-tools query project-context --project-dir <dir>   # Resolve as if started fr
 
 `provenance.layout` says how the git facts were obtained: `filesystem` when they were read from `.git`, `gitdir` and `commondir` without starting a process, `git` when `git rev-parse` was asked. A plain checkout, a linked worktree of a non-bare repository and a directory outside any repository are read from the filesystem. Git is asked for anything the reader does not answer for: a start inside a git dir or a bare repository, a worktree of a bare repository, a submodule, a repository with `core.worktree` or `core.bare` set, a config include, an unknown repository format or extension, a config or `HEAD` git would reject, a repository another user owns (on Windows, any repository outside your home directory), and any call with `GIT_CEILING_DIRECTORIES`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS` set. The two paths give the same roots.
 
-`provenance.reason` names the git facts behind the context: `ok`, `bare_main_worktree` (the main repository is bare, so the checkout is its own repo root), `not_git_repo` (not inside a git repository), or one of the degraded reasons `git_timed_out`, `git_unavailable`, `git_error`, `worktree_list_failed`. A degraded context sets `degraded: true` and adds a message to `warnings`; roots fall back to what git had answered or the start directory, and a degraded context never refuses a commit.
+`provenance.reason` names the git facts behind the context: `ok`, `bare_main_worktree` (the main repository is bare, or its first worktree is gone or holds something else, so the checkout is its own repo root), `not_git_repo` (not inside a git repository), or one of the degraded reasons `git_timed_out`, `git_unavailable`, `git_error`, `worktree_list_failed`. A degraded context sets `degraded: true` and adds a message to `warnings`; roots fall back to what git had answered or the start directory, and a degraded context never refuses a commit.
 
 ```json
 {
@@ -2031,6 +2040,7 @@ Execute a trivial task inline — no subagents, no planning overhead. For typo f
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `task description` | No | What to do (prompted if omitted) |
+| `--ws <name>` | No | Log the task in the STATE.md of this workstream |
 
 **Not a replacement for `/gsd-quick`** — use `/gsd-quick` for anything needing research, multi-step planning, or verification.
 

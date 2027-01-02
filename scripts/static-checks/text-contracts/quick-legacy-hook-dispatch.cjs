@@ -40,7 +40,7 @@ const PLANNER_WAVE = 'gsd-core/workflows/quick-batch/steps/planner-wave.md';
 const STEP_5 = '**Step 5: Spawn planner (quick mode)**';
 const STEP_6 = '**Step 6: Spawn executor**';
 const STEP_625 = '**Step 6.25: Code review (auto)**';
-const FULL_SKIP = 'Skip this step entirely if `$FULL_MODE` is false.';
+const FULL_SKIP = 'Skip this step entirely if `FULL_MODE` is false.';
 
 module.exports = {
   id: 'quick-legacy-hook-dispatch',
@@ -70,7 +70,8 @@ module.exports = {
       if (spawn === -1) return 'no planner spawn after the call';
       const span = text.slice(call.index, spawn);
       const lineText = text.slice(text.lastIndexOf('\n', call.index) + 1, call.index + call.line.length);
-      if (!/^\s*PLAN_PRE_HOOKS_JSON=\$\(gsd_run loop render-hooks plan:pre/.test(lineText)) return 'the call does not set PLAN_PRE_HOOKS_JSON';
+      // #7888: the call prints its answer, and the text after its fence names that answer.
+      if (!/^\s*gsd_run loop render-hooks plan:pre/.test(lineText) || !span.includes('The answer is `PLAN_PRE_HOOKS_JSON`.')) return 'the call does not set PLAN_PRE_HOOKS_JSON';
       if (!/inject only active entries with `kind == "contribution"` and `into == "planner"`/.test(squash(span))) return 'no contribution-into-planner injection';
       return !/kind == "(?:step|gate)"/.test(span) || 'the plan:pre snapshot dispatches a step or gate';
     }, 'the legacy plan:pre snapshot must feed only contributions into planner, never steps or gates');
@@ -104,7 +105,7 @@ module.exports = {
     }, 'the quick-batch plan:pre snapshot must feed contributions into each planner prompt');
 
     ctx.docs([...quickFiles, ...batchFiles]).satisfies((text) => {
-      const guarded = legacyCalls(text).filter((c) => /RESUME/.test(text.slice(text.lastIndexOf('\n', c.index) + 1, c.index)));
+      const guarded = legacyCalls(text).filter((c) => /RESUME|resume_stage|QUICK_HOOKS/.test(text.slice(text.lastIndexOf('\n', c.index) + 1, c.index)));
       return guarded.length === 0 || `resume-guarded: ${pointsOf(guarded)}`;
     }, 'no legacy render call may be skipped on a resumed run');
   },

@@ -3283,7 +3283,7 @@ describe('#2868: verification status CLI drives the execute-phase stranded-phase
   );
   test('status is read through the canonical query, not a raw frontmatter grep', () => {
     const content = fs.readFileSync(QUICK_VERIFICATION, 'utf-8');
-    const queryIdx = content.indexOf('gsd_run query verification.status "${QUICK_DIR}"');
+    const queryIdx = content.indexOf('gsd_run query verification.status "@run:task_dir"');
 
     assert.ok(queryIdx !== -1, 'quick-verification.md must read status via the verification.status query');
     assert.ok(
@@ -5866,7 +5866,8 @@ describe('#5118 G: workflows surface verification-status errors instead of readi
   // refusal leaks into every later iteration's routing.
   test('V48b: every `|| VERIFY_ERROR=1` read is preceded in its own fence by a `VERIFY_ERROR=""` reset (review E)', () => {
     let seen = 0;
-    for (const rel of ['autonomous.md', path.join('autonomous', 'steps', 'gap-closure.md'), path.join('quick-batch', 'steps', 'verification-wave.md')]) {
+    // #7888: the wave read of quick-batch keeps no flag. Its call is one command, and V48 above checks it.
+    for (const rel of ['autonomous.md', path.join('autonomous', 'steps', 'gap-closure.md')]) {
       const lines = fs.readFileSync(path.join(WORKFLOWS, rel), 'utf-8').split(/\r?\n/);
       for (const block of scanFencedBlocks(lines)) {
         if (block.closeLineIdx === -1) continue;
@@ -5879,7 +5880,7 @@ describe('#5118 G: workflows surface verification-status errors instead of readi
         });
       }
     }
-    assert.ok(seen >= 3, `non-vacuous: expected the autonomous read, the gap-closure step read and the wave read, saw ${seen}`);
+    assert.ok(seen >= 2, `non-vacuous: expected the autonomous read and the gap-closure step read, saw ${seen}`);
   });
 
   // Review H: the CLI error already names the report (sanitized); a workflow

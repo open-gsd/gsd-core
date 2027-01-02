@@ -37,6 +37,9 @@ const {
 const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
 const { lintMarkdownContent } = require('../scripts/lint-ste.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { startsRun } = require('./helpers/gsd-run-calls.cjs');
 
 // #7875 removed the pasted launcher preamble, one line in every gsd_run-calling
 // workflow, quick.md included. Recognize that line structurally: the shim name
@@ -612,7 +615,26 @@ function evaluateRow48({ env = process.env, cwd = REPO_ROOT } = {}) {
   // fixing that contract in both independent copies is not the regression row 48 exists to
   // catch; same false-positive class already scoped away twice above (#3730, #2529 round 40).
   violations.push(...unexpectedQuickStepChanges(changed, isPhaseWork));
-  return { sha, changed, violations };
+  // #7888 moves ordinary quick itself onto the run context (design promise D), so the branch that makes that
+  // move edits each of these paths by design. Self-closing: once the base quick.md starts a run, the row applies.
+  return { sha, changed, violations: isRunContextMove(sha, cwd) ? [] : violations };
+}
+
+/** True when the branch is the one that makes quick.md start a run: HEAD starts one and `base` does not. */
+function isRunContextMove(base, cwd) {
+  const file = 'gsd-core/workflows/quick.md';
+  const startsOne = (content) => {
+    const lines = splitLines(content);
+    return startsRun(scanFencedBlocks(lines)
+      .filter((b) => b.closeLineIdx !== -1)
+      .map((b) => ({ lines: lines.slice(b.openLineIdx + 1, b.closeLineIdx).map((text, i) => ({ text, no: b.openLineIdx + 2 + i })) })));
+  };
+  try {
+    return !startsOne(git(['show', `${base}:${file}`], { cwd }))
+      && startsOne(fs.readFileSync(path.join(cwd, file), 'utf8'));
+  } catch {
+    return false;
+  }
 }
 
 describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48)', () => {
@@ -636,6 +658,16 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
   const BATCH = 'gsd-core/workflows/quick-batch.md';
   const seed = { [QUICK]: 'quick v0\n', [BATCH]: 'batch v0\n' };
   const phasePr = { [BATCH]: 'batch v1\n' };
+
+  test('#7888: the carve-out is for the move of quick.md onto the run context only', (t) => {
+    const started = '```bash\ngsd_run run start quick --stdin\n```\n';
+    const move = makeStalePinRepo(t, { seed, baseOnly: {}, pr: { ...phasePr, [QUICK]: started } });
+    assert.deepEqual(evaluateRow48({ env: move.env, cwd: move.root }).violations, []);
+    const later = makeStalePinRepo(t, {
+      seed: { ...seed, [QUICK]: started }, baseOnly: {}, pr: { ...phasePr, [QUICK]: `${started}more\n` },
+    });
+    assert.deepEqual(evaluateRow48({ env: later.env, cwd: later.root }).violations, [QUICK]);
+  });
 
   test('#6951: a stale pin does not blame the branch for a base-only quick.md edit', (t) => {
     const { root, b1, env } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });

@@ -771,20 +771,38 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
  * for which milestone is active, so document order is the pinned tie-break.
  */
 function selectQuickTasksSection(stateContent: string): Section | null {
-  const candidates = collectSections(stateContent, isQuickTasksHeading);
-  if (candidates.length === 0) return null;
+  const candidates = shownQuickTasksSections(stateContent);
+  const usable = candidates.find((section) => {
+    const parsed = parseMarkdownTable(section.shown);
+    return parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks';
+  });
+  return usable ?? candidates[0] ?? null;
+}
 
-  const boundedOf = (cand: Section): Section | null =>
-    collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset);
+/**
+ * The Quick Tasks sections of `stateContent`, as every reader and writer of their rows takes them (#7888): only one
+ * whose heading is outside a comment and a code fence, bounded at the next heading of its level, and with `shown`, its
+ * body without the hidden lines.
+ */
+export function shownQuickTasksSections(stateContent: string): Array<Section & { shown: string }> {
+  const hidden = hiddenLineStarts(stateContent);
+  return collectSections(stateContent, isQuickTasksHeading)
+    .filter((section) => !hidden.has(section.heading.offset))
+    .flatMap((section) => {
+      const bounded = collectSection(stateContent, (h: HeadingToken) => h.offset === section.heading.offset);
+      return bounded ? [{ ...bounded, shown: shownText(bounded.body) }] : [];
+    });
+}
 
-  const firstBounded = boundedOf(candidates[0]);
-  for (const cand of candidates) {
-    const bounded = boundedOf(cand);
-    if (!bounded) continue;
-    const parsed = parseMarkdownTable(bounded.body);
-    if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
-  }
-  return firstBounded;
+/** `body` with each line inside a comment or a code fence emptied, so line numbers stay those of `body`. */
+function shownText(body: string): string {
+  const hidden = hiddenLineStarts(body);
+  let offset = 0;
+  return body.split('\n').map((line) => {
+    const start = offset;
+    offset += line.length + 1;
+    return hidden.has(start) ? '' : line;
+  }).join('\n');
 }
 
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */
@@ -850,7 +868,8 @@ export function appendQuickTaskRow(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const shown = shownText(section.body);
+  const parsed = parseMarkdownTable(shown);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -886,8 +905,9 @@ export function appendQuickTaskRow(
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
   const lines = section.body.split(/\r?\n/);
   let lastTableLineIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim().startsWith('|')) lastTableLineIdx = i;
+  const shownLines = shown.split(/\r?\n/);
+  for (let i = 0; i < shownLines.length; i++) {
+    if (shownLines[i].trim().startsWith('|')) lastTableLineIdx = i;
   }
   // lastTableLineIdx is always >= 0 here — parseMarkdownTable already
   // confirmed a header + delimiter row exist in this same `section.body`.
@@ -911,6 +931,24 @@ export function appendQuickTaskRow(
   return { ok: true, value: { content, row, variant: match.label, warnings } };
 }
 
+/**
+ * `stateContent` with an empty Quick Tasks Completed section at its end, when it has none outside a comment or a code
+ * fence (#7888, `quick-batch complete`; after PR 6653 by abrauchli). A file that has the section is returned as it is,
+ * whatever its table looks like. The line endings of the file are kept.
+ */
+export function ensureQuickTasksSection(stateContent: string): string {
+  if (shownQuickTasksSections(stateContent).length > 0) return stateContent;
+  const eol = /\r\n/.test(stateContent) ? '\r\n' : '\n';
+  const { columns } = TABLE_SCHEMAS.QuickTasks[0];
+  const block = [
+    '## Quick Tasks Completed',
+    '',
+    `| ${columns.join(' | ')} |`,
+    `|${columns.map((column) => '-'.repeat(column.length + 2)).join('|')}|`,
+  ].join(eol);
+  const before = stateContent.trimEnd();
+  return `${before}${before === '' ? '' : eol + eol}${block}${eol}`;
+}
 
 // ─── migrateQuickTasksTable (#3730 option b) ───────────────────────────────
 
@@ -956,7 +994,8 @@ export function migrateQuickTasksTable(
     return { ok: true, value: { content: stateContent, migrated: false } };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const shown = shownText(section.body);
+  const parsed = parseMarkdownTable(shown);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1013,9 +1052,10 @@ export function migrateQuickTasksTable(
   // scanning for the last pipe line anywhere in the body would splice the
   // rewrite across it and silently destroy it. Only the first CONTIGUOUS run
   // of pipe lines — the table that was parsed — is replaced.
-  const firstTableLineIdx = lines.findIndex((l) => l.trim().startsWith('|'));
+  const shownLines = shown.split(/\r?\n/);
+  const firstTableLineIdx = shownLines.findIndex((l) => l.trim().startsWith('|'));
   let lastTableLineIdx = firstTableLineIdx;
-  while (lastTableLineIdx + 1 < lines.length && lines[lastTableLineIdx + 1].trim().startsWith('|')) {
+  while (lastTableLineIdx + 1 < shownLines.length && shownLines[lastTableLineIdx + 1].trim().startsWith('|')) {
     lastTableLineIdx++;
   }
   const header = `| ${canonical.join(' | ')} |`;
@@ -1080,7 +1120,8 @@ export function resetQuickTaskRows(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const shown = shownText(section.body);
+  const parsed = parseMarkdownTable(shown);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1102,16 +1143,17 @@ export function resetQuickTaskRows(
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
   const lines = section.body.split(/\r?\n/);
 
+  const shownLines = shown.split(/\r?\n/);
   let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim().startsWith('|')) { headerIdx = i; break; }
+  for (let i = 0; i < shownLines.length; i++) {
+    if (shownLines[i].trim().startsWith('|')) { headerIdx = i; break; }
   }
   // headerIdx is always found here — parseMarkdownTable already confirmed a
   // header + delimiter row exist in this same `section.body`.
 
   let lastTableLineIdx = headerIdx + 1; // delimiter row, when there are zero data rows
   for (let i = headerIdx + 2; i < lines.length; i++) {
-    if (!lines[i].trim().startsWith('|')) break;
+    if (!shownLines[i].trim().startsWith('|')) break;
     lastTableLineIdx = i;
   }
 

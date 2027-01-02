@@ -2162,7 +2162,7 @@ In a workflow with a description (`add-backlog`, `add-phase` and `insert-phase`)
 
 A phase folder name must not hold a quote, a backtick, `$`, a backslash or a control character. `scaffold phase-dir`, `phase.add` and `phase.insert` refuse such a phase id or `project_code` and make no folder. `init phase-op` and `init plan-phase` refuse it before they name a new folder in `expected_phase_dir`. A run refuses an existing folder with such a name.
 
-The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
+The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days. `run end` and `run start` also remove the file that `quick-batch merge-manifest` writes beside the record. When `run end` cannot remove that file, it removes the record, and `left` names the file.
 
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
 
@@ -2329,12 +2329,40 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | `init new-milestone [--reset-phase-numbers]` | `--reset-phase-numbers` selects the phase-number reset safety section. |
 | `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
 | `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
-| `init quick-batch [--research] [--validate]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. |
+| `init quick-batch [--research] [--validate] [--resume <id>]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. `--resume <id>` reads the batch where it is and uses the modes it stores. |
 | `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
 | `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
 | `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
 | `init list-workspaces` | Every directory under the workspace base that has a `WORKSPACE.md`, with its repository count and strategy. |
 | `init remove-workspace <name>` | That workspace's repositories and which of them have uncommitted changes. It removes nothing. |
+
+**Verbs of a quick, fast or quick-batch run** (#7888). With `--run <id>`, a verb takes what it needs from the run record.
+
+| Command | What it does |
+|---|---|
+| `init quick --run <id>`, `init quick-batch --run <id>` | Also print `modes`, `state_path`, `project_path`, `quick_dir_rel`, `use_worktrees`, `runtime`, `submodule_paths`, and `resume_stage` (quick: `unplanned`, `execute`, `unrunnable`, `record`, `done`) or `capacity` (quick-batch). A quick result has a `resume` key, and skips annotated hooks, only for `resume <slug>` or a continued run with a plan. |
+| `loop render-hooks <point> --context quick --run <id>` | Takes the quick id and the modes from the run. For a run that skips annotated hooks, `activeHooks` is empty and `skipped` is `resumed-run`. `--quick` and `--quick-modes` are refused. |
+| `quick-tasks-task-json --run <id>` | Takes the quick id, the modes and the description from the run. It reads no stdin. A resumed run or an existing file writes nothing. `--quick-id` and `--quick-modes` are refused. |
+| `quick-batch create --run <id>` | Creates the batch from the tasks and modes of the run, and stores `batch_id`. A second call gives the same batch. |
+| `quick-batch complete\|update\|resume\|effective-concurrency --run <id>` | Take the batch id and `--jobs` from the run. `complete` needs only `--quick-id` and `--commit`. |
+| `quick-batch item (--run <id> \| --batch <id>) --quick-id <id>` | Prints `quick_id`, `description`, `slug` and `item_dir`. |
+| `quick-batch merge-manifest (--run <id> \| --batch <id>) --eligible <json-ids>` | Writes the cleanup manifest of one merge wave. Prints `manifest_path` and `missing`. With `--run` the file lies beside the run record; without it, in a folder of its own that the caller removes with the file. |
+| `query commit <message> --run <id> --files <path>...` | From a shell in a configured `planning.sub_repos` folder, commits in the project folder. With no git there, prints `reason: skipped_no_git_in_project_folder` and exits 0. A `.git` folder without `HEAD` counts as no git. `--project-dir` wins. Commits nothing when git does not answer in the repository of your shell. `commit-changes`, `commit-plan` and `query commit` also commit nothing when their commit holds files of a listed sub-repo that does not answer. A folder in the list that is not there does not answer. In a checkout that does not hold the project folder (a linked worktree, or a repository of its own), a listed name counts at two places: the listed folder, when it lies inside that checkout; and the folder of that name in the checkout, at the place that the project folder has in its own checkout. The second does not answer only when it has a `.git` entry and git does not answer there. When `planning.sub_repos` cannot be read, `query commit` checks no listed sub-repo: it commits and prints a warning on stderr. |
+| `check dispatch-gate [--phase <key>] [--single-agent] [--host-only] [--commit-paths <path>...]` | With `--host-only` the verdict says only if the host can dispatch: no record and no base check. One verdict for a dispatch: `isolation`, `use_worktrees`, `harness_flag`, `block`, `reason`, `messages`. It writes the isolation record. A blocked verdict has the reason `no_isolation_primitive`, `isolation_unreadable` or `record_not_written`. |
+| `git work-branch <name>` | Switches to the branch, or creates it from `origin/<default>`. Prints `warnings` with the codes `uncommitted_changes`, `fetch_failed_local_copy` and `default_ahead`. A configured `git.base_branch` is the default branch. Else git detects it in the checkout in which the verb acts. Refuses with `branch_base_unavailable` or `base_branch_unverified`. |
+| `git commit-changes <message>` | Commits all changes. `work-branch`, `commit-changes` and `commit-plan` do nothing when git does not answer in the repository of your shell. In a repository that is neither the project folder's nor a listed one they act there, and print its `folder`. They also do nothing when `planning.sub_repos` cannot be read, or when git reports a top level for your shell that does not contain your shell or is not of its repository (`core.worktree`). `.planning/` stays out when `commit_docs` is false. `commit-changes`, `commit-plan` and `query commit` also commit nothing when their commit holds files of a listed sub-repo that does not answer. |
+| `git commit-plan <message> --plan <path> [--also <path>]...` | Commits a plan and its companion files. Leaves out an untracked ignored file, and each file behind a link. Another tracked file that changed is committed. Prints `committed`, `plan_commit`, `plan_parent`, `plan_in_commit`. A failed commit is refused with `plan_commit_failed`. |
+
+Limits of `planning.sub_repos` for the commit verbs:
+
+- GSD reads `\` in a name as `/`. Thus, you cannot list a folder with a name that has a `\`.
+- A listed folder can be in a repository that is not listed, for example `pk/app` in `pk`. From a shell in `pk`, GSD uses `pk` as the project folder and reads no list. Thus, GSD does not check the listed sub-repos there. Also list `pk`.
+- The project folder can be a sub-folder of its repository with an untracked `.planning/`. GSD then does not find the project folder from a linked worktree and reads no list there. Thus, GSD does not check the listed sub-repos there.
+- A listed name can be missing. In a linked worktree that does not hold the project folder, `git commit-changes` then commits the removal of the tracked files below that name. In a checkout that holds the project folder, GSD refuses that commit.
+- A linked worktree can have the project folder at another place than the main checkout, for example after a rename. If that worktree does not hold `.planning/`, GSD does not check the listed sub-repos there.
+
+A `quick-batch` refusal has one of the reasons `invalid_batch_modes`, `batch_corrupt`, `batch_modes_conflict`, `batch_scope_conflict`, `batch_not_found`, `lock_unavailable` or `usage`. Without `--run`, `resume`, `update` and `complete`
+report a missing batch as `usage`.
 
 **Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
 
@@ -2757,11 +2785,12 @@ Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass write
 gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
 gsd-tools loop render-hooks <point> --context <quick-legacy|quick-batch-legacy> [...]
 gsd-tools loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set> [...]
+gsd-tools loop render-hooks <point> --context quick --run <id> [...]
 ```
 
 Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
 
-`--context` filters by a hook's `executionContexts` (ADR-6178). Without it the render is the phase loop's: hooks with no field or one listing `phase`. `quick-legacy` returns hooks with no field (the legacy `/gsd-quick` call sites); `quick-batch-legacy` returns hooks with no field or one listing `quick`, never a `["phase"]` hook (the quick-batch planner site only). `quick` returns hooks listing `quick` and adds `quickContext`: `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }` for the one task directory `<planning_root>/quick/<quick_id>-*/`, or `null` when no such hook is active, in which case no file is read. `--quick` (`^\d{6}-[0-9a-z]{3}$`) and `--quick-modes` (`discuss`, `research`, `validate` in that order, comma-separated, or `none`) are required with `--context quick` and refused without it. Any other `--context` value, a malformed id or mode set, and, with an annotated hook active, no task directory or more than one, are errors.
+`--context` filters by a hook's `executionContexts` (ADR-6178). Without it the render is the phase loop's: hooks with no field or one listing `phase`. `quick-legacy` returns hooks with no field (the legacy `/gsd-quick` call sites); `quick-batch-legacy` returns hooks with no field or one listing `quick`, never a `["phase"]` hook (the quick-batch planner site only). `quick` returns hooks listing `quick` and adds `quickContext`: `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }` for the one task directory `<planning_root>/quick/<quick_id>-*/`, or `null` when no such hook is active, in which case no file is read. `--quick` (`^\d{6}-[0-9a-z]{3}$`) and `--quick-modes` (`discuss`, `research`, `validate` in that order, comma-separated, or `none`) are required with `--context quick` and refused without it. With `--run`, the run holds both, and the two flags are refused. Any other `--context` value, a malformed id or mode set, and, with an annotated hook active, no task directory or more than one, are errors.
 
 ### Package legitimacy
 
@@ -2847,7 +2876,14 @@ node gsd-tools.cjs list-seeds [status]
 # Check file/directory existence
 node gsd-tools.cjs verify-path-exists <path>
 
-# Append a row to STATE.md's "Quick Tasks Completed" table (schema-backed; #2133)
+# Log the task of a fast run in the "Quick Tasks Completed" table (#7888). It prints
+# {"logged":false,"reason":...} and writes nothing when there is no STATE.md or no table it can take.
+node gsd-tools.cjs quick-tasks-log --run <run-id>
+# Refuse with `wrong_branch`, and write nothing, when the checkout is on another branch:
+node gsd-tools.cjs quick-tasks-append --task "<description>" --require-branch <name>
+
+# Append a row to STATE.md's "Quick Tasks Completed" table (schema-backed; #2133). The answer's `commit` is the short
+# id of HEAD, or `—` when git gives none; a row that is there already gets the same field (#7888).
 node gsd-tools.cjs quick-tasks-append --task "<description>"
 # Optional (#3356) — supply a real quick id and task directory to write the canonical row the
 # `/gsd-quick` workflow itself renders, instead of a positional `#` and an em-dash `Directory`:
@@ -3101,9 +3137,10 @@ Puts a sub-repository's tracked changes on a new branch and pushes it, ready for
 
 ```bash
 printf '%s' "$DESCRIPTION" | node gsd-tools.cjs quick-tasks-task-json --quick-id <quick_id> --quick-modes <set> --raw
+node gsd-tools.cjs quick-tasks-task-json --run <id> --raw
 ```
 
-Decides whether a `/gsd-quick` task schedules an annotated hook (one whose `executionContexts` lists `quick`, ADR-6178 D3) and writes `<quick_id>-TASK.json` in its task directory only when it does. For every quick-host cell the mode set enables (the `always` cells, plus `discuss` and `validate` cells when those modes are set), the hooks the quick context resolves at the cell's point that match its kind and target count as scheduled. With at least one, it writes `{ schema_version: 1, quick_id, slug, batch_id: null, description, description_truncated }` atomically and prints `{ written: true, task_file, scheduled }`; with none it writes nothing, looks up no directory and prints `{ written: false, task_file: null, scheduled: 0 }`. The description is read from stdin, never from argv. Past 16 KiB of UTF-8 it is cut at a character boundary, `description_truncated` is `true`, and the full text is written first to `<quick_id>-DESCRIPTION.md`. A malformed id or mode set and a missing flag are errors; so are, when a hook is scheduled, a task directory that does not exist (or more than one), an empty or unreadable description, and a task file that already exists (it is written once).
+Decides whether a `/gsd-quick` task schedules an annotated hook (one whose `executionContexts` lists `quick`, ADR-6178 D3) and writes `<quick_id>-TASK.json` in its task directory only when it does. For every quick-host cell the mode set enables (the `always` cells, plus `discuss` and `validate` cells when those modes are set), the hooks the quick context resolves at the cell's point that match its kind and target count as scheduled. With at least one, it writes `{ schema_version: 1, quick_id, slug, batch_id: null, description, description_truncated }` atomically and prints `{ written: true, task_file, scheduled }`; with none it writes nothing, looks up no directory and prints `{ written: false, task_file: null, scheduled: 0 }`. The description is read from stdin, never from argv. Past 16 KiB of UTF-8 it is cut at a character boundary, `description_truncated` is `true`, and the full text is written first to `<quick_id>-DESCRIPTION.md`. A malformed id or mode set and a missing flag are errors; so are, when a hook is scheduled, a task directory that does not exist (or more than one), an empty or unreadable description, and a task file that already exists (it is written once). The second form takes the task from the run and reads no stdin. Under `--run`, an existing regular task file is no error: the answer is `written: false`. A link, folder or other kind at that path is refused, by this verb and by the annotated render. A run that skips annotated hooks writes nothing and answers `skipped: resumed-run`. It does not check the kind of the task file, because no hook gets the path. When that task has a task file, the answer also holds a `note` for the user.
 
 ### `quick-tasks-migrate`
 
@@ -3321,10 +3358,33 @@ User-facing entry point: `/gsd-graphify` (see [Command Reference](COMMANDS.md#gs
 # Create a batch from a task list
 node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--options <json>]
 
-# Apply item updates, record the head revision
-node gsd-tools.cjs quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]
+# Apply item updates, record the head revision. --updates-file names a file below .planning/
+# that holds the updates. --record-head takes HEAD from the checkout. An update entry holds quickId,
+# dependsOn, plannedFiles, dispatchedWorktree, dispatchedBranch and dispatchedBase. Other fields are refused.
+node gsd-tools.cjs quick-batch update --batch <id> [--updates <json> | --updates-file <path>] [--head-revision <sha> | --record-head]
 
-# Resume a batch
+# --base-revision and --head-revision store the commit id of the value, and refuse a value that git
+# does not know.
+# Resume a batch. The revision to check (--current-base-revision, or HEAD with --run) must be the
+# last recorded head of the batch (else its base revision) or a descendant of it. The recorded value
+# must be a full commit id. If it is not, the refusal prints the command that records the present HEAD.
+# A recorded empty value is no revision. A recorded head is checked also without a base revision.
+# A recorded `HEAD` is accepted while the folder has no commit.
+# HEAD and names are read in the checkout of your shell when its repository is that of the project
+# folder or of a configured planning.sub_repos folder, linked worktrees included. A folder of the
+# project folder with no .git entry up to it counts as the project folder. Create, record, merge and
+# resume a batch from the same checkout. If the recorded commit is in another repository, the refusal
+# names each folder in quotes. A full commit id of a sub-repo is also a known commit. A
+# planning.sub_repos list that cannot be read is refused with the reason. A listed folder answers
+# when it is a repository of its own, or when it has no .git entry.
+# create, update and resume write nothing from a shell in any other repository, and they name it: a
+# submodule, a repository below a listed folder that is not listed itself, or a worktree of a folder
+# that holds only a bare repository. Such a folder is not supported in planning.sub_repos for batches. They write nothing
+# also when git does not answer for your shell, or in the listed folder in which your shell stands,
+# or in the project folder. When another repository does not answer, and no repository has the
+# commit, the refusal says that git did not answer and names the folder.
+# A lookup never fetches a missing object. `check evaluation-scope` in a partial sub-repo clone can
+# report: a needed object is not in this clone.
 node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
 
 # Record one finished item

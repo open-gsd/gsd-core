@@ -11,13 +11,6 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
-const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
 
@@ -37,72 +30,10 @@ describe('quick workflow commit boundary (#1503)', () => {
     );
   });
 
-  test('Step 8 explicitly stages artifacts with git add before commit', () => {
-    assert.ok(
-      content.includes('git add "${file_list[@]}"'),
-      'Step 8 should explicitly git add the file list before gsd-tools commit'
-    );
-  });
-
-  // #7474: `file_list` is an array, so each path reaches git as one argument in zsh too.
-  const step8Fence = () => {
-    const lines = splitLines(fs.readFileSync(quickPath, 'utf-8'));
-    const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
-      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-      .filter((body) => body.includes('file_list[@]'));
-    assert.equal(hit.length, 1, 'one fence stages the file list');
-    return hit[0];
-  };
-  const zshSkip = posixBashSkip() || (process.platform !== 'darwin'
-    ? platformSkip('zsh behavior tests run on the macOS lane')
-    : createSkipUnless()('zsh'));
-  for (const [interpreter, skip] of [['bash', posixBashSkip()], ['zsh', zshSkip]]) {
-    for (const commitDocs of [true, false]) {
-      test(`Step 8 passes each file as one argument, commit_docs ${commitDocs} (${interpreter})`, { skip }, () => {
-        const dir = createTempDir('gsd-7474-');
-        try {
-          const planFile = '.planning/quick/260101-abc-x/260101-abc-PLAN.md';
-          const spaced = 'notes/a b.md';
-          for (const file of [planFile, spaced]) {
-            fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
-            fs.writeFileSync(path.join(dir, file), 'x\n');
-          }
-          fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ commit_docs: commitDocs }));
-          const source = [
-            'git init -q && git commit -q --allow-empty -m base || exit 9',
-            'gsd_run() { node "$TOOLS" "$@"; }',
-            'quick_id=260101-abc DESCRIPTION=x',
-            `file_list=("${planFile}" "${spaced}")`,
-            step8Fence(),
-            commitDocs
-              ? 'git -c core.quotepath=false show --name-only --format= HEAD > listed.txt'
-              : 'git -c core.quotepath=false diff --cached --name-only > listed.txt',
-          ].join('\n');
-          const res = runHook('-c', [source], {
-            interpreter,
-            cwd: dir,
-            env: isolatedEnv({ home: dir, override: {
-              TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
-              GSD_WS: '',
-              GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
-              GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
-            } }),
-          });
-          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
-          const listed = splitLines(fs.readFileSync(path.join(dir, 'listed.txt'), 'utf-8')).filter(Boolean).sort();
-          assert.deepEqual(listed, commitDocs ? [planFile, spaced] : [spaced], res.stdout);
-        } finally {
-          cleanup(dir);
-        }
-      });
-    }
-  }
-
+  // #7888: the file list reaches the commit verb as arguments (quick-run-verbs.process.test.cjs).
   test('Step 8 includes PLAN.md in file list', () => {
-    assert.ok(
-      content.includes('${QUICK_DIR}/${quick_id}-PLAN.md'),
-      'Step 8 file list must include PLAN.md'
-    );
+    const step8 = content.slice(content.indexOf('Step 8: Final commit'));
+    assert.match(step8, /gsd_run query commit [^\n]* --files [^\n]*"@run:task_dir\/\{quick_id\}-PLAN\.md"/, 'Step 8 file list must include PLAN.md');
   });
 
   test('Step 8 runs unconditionally', () => {
@@ -110,6 +41,31 @@ describe('quick workflow commit boundary (#1503)', () => {
       content.includes('MUST always run'),
       'Step 8 should state it must always run regardless of executor commits'
     );
+  });
+
+  test('a host without an isolation primitive is asked for in Step 2, before the run makes anything (#7888)', () => {
+    for (const [file, firstWrite] of [['quick.md', 'gsd_run query init.quick '], ['quick-batch.md', 'steps/batch-init.md']]) {
+      const text = fs.readFileSync(path.join(WORKFLOWS_DIR, file), 'utf-8');
+      const step2 = text.slice(text.indexOf('**Step 2: '));
+      const asked = step2.search(/gsd_run check dispatch-gate --host-only [^\n]*--run \{run\}/);
+      assert.ok(asked >= 0 && asked < step2.indexOf(firstWrite), `${file}: ${asked}`);
+    }
+  });
+
+  test('quick.md defines TASK_TITLE, which its completion texts name (#7888)', () => {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');
+    assert.match(text, /\$\{TASK_TITLE\}/);
+    assert.match(text, /^\| `TASK_TITLE` \|/m);
+  });
+
+  // A resumed task that runs no executor must not stop on such a host.
+  test('a quick run that goes on is asked only when an executor runs (#7888)', () => {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');
+    const step2 = text.slice(text.indexOf('**Step 2: '), text.indexOf('**Step 2.5: '));
+    assert.match(step2, /`resumed` is false and `values\.resume` is `null`/);
+    const route = (stage) => step2.split(/\r?\n/).find((line) => line.startsWith(`- \`${stage}\``)) ?? '';
+    assert.match(route('execute'), /--host-only/);
+    for (const stage of ['unplanned', 'unrunnable', 'record', 'done']) assert.doesNotMatch(route(stage), /--host-only/, stage);
   });
 });
 
@@ -184,48 +140,19 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
     assert.ok(step56 < step6,  'Step 5.6 must appear before Step 6');
   });
 
-  test('Step 5.6 is gated on USE_WORKTREES', () => {
+  test('Step 5.6 is gated on the use_worktrees answer', () => {
     const step56Start = content.indexOf('Step 5.6');
-    const step6Start  = content.indexOf('Step 6:', step56Start);
-    const step56Block = content.slice(step56Start, step6Start);
-    assert.ok(
-      step56Block.includes('USE_WORKTREES'),
-      'Step 5.6 must be gated on USE_WORKTREES — only commit pre-dispatch in worktree mode'
-    );
+    const step56Block = content.slice(step56Start, content.indexOf('Step 6:', step56Start));
+    assert.match(step56Block, /use_worktrees/i);
   });
 
-  test('Step 5.6 is gated on commit_docs', () => {
+  // #7888: commit_docs and workflow.worktree_skip_hooks are read by git.commit-plan
+  // (quick-run-verbs.process.test.cjs).
+  test('Step 5.6 commits PLAN.md with the git.commit-plan verb', () => {
     const step56Start = content.indexOf('Step 5.6');
-    const step6Start  = content.indexOf('Step 6:', step56Start);
-    const step56Block = content.slice(step56Start, step6Start);
-    assert.ok(
-      step56Block.includes('commit_docs'),
-      'Step 5.6 must respect commit_docs config — skip pre-dispatch commit when commit_docs is false'
-    );
-  });
-
-  test('Step 5.6 stages and commits PLAN.md', () => {
-    const step56Start = content.indexOf('Step 5.6');
-    const step6Start  = content.indexOf('Step 6:', step56Start);
-    const step56Block = content.slice(step56Start, step6Start);
-    assert.ok(
-      step56Block.includes('PLAN.md'),
-      'Step 5.6 must reference PLAN.md in the pre-dispatch commit'
-    );
-    assert.ok(
-      step56Block.includes('git add') || step56Block.includes('git commit'),
-      'Step 5.6 must include git add/commit to stage and commit PLAN.md'
-    );
-  });
-
-  test('Step 5.6 uses --no-verify to avoid hook interference', () => {
-    const step56Start = content.indexOf('Step 5.6');
-    const step6Start  = content.indexOf('Step 6:', step56Start);
-    const step56Block = content.slice(step56Start, step6Start);
-    assert.ok(
-      step56Block.includes('--no-verify'),
-      'Step 5.6 pre-dispatch commit must use --no-verify to avoid hook interference'
-    );
+    const step56Block = content.slice(step56Start, content.indexOf('Step 6:', step56Start));
+    assert.match(step56Block, /git\.commit-plan/);
+    assert.match(step56Block, /PLAN\.md/);
   });
 
   test('executor prompt references PLAN.md via relative (worktree-rooted) path', () => {
@@ -239,7 +166,7 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
     const filesBlockEnd = content.indexOf('</required_reading>', filesBlock);
     const filesContent = content.slice(filesBlock, filesBlockEnd);
     assert.ok(
-      filesContent.includes('QUICK_DIR') || filesContent.includes('.planning/quick'),
+      /quick_dir|task_dir|\.planning\/quick/i.test(filesContent),
       'executor files_to_read must reference PLAN.md via relative QUICK_DIR path'
     );
     assert.ok(
@@ -255,11 +182,11 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
     const step6Block = content.slice(step6Start, content.indexOf('After executor returns:', step6Start));
 
     assert.ok(
-      step56Block.includes('QUICK_PLAN_PARENT'),
+      /plan_parent/i.test(step56Block),
       'quick worktree mode must record the pre-dispatch parent SHA before committing PLAN.md (#1265)'
     );
     assert.ok(
-      step56Block.includes('QUICK_PLAN_COMMIT'),
+      /plan_commit/i.test(step56Block),
       'quick worktree mode must record the PLAN.md commit SHA after the pre-dispatch commit (#1265)'
     );
     assert.ok(
@@ -276,13 +203,30 @@ describe('quick.md pre-dispatch PLAN.md commit (#2432)', () => {
     const executorPrompt = content.slice(promptStart, promptEnd);
 
     assert.ok(
-      executorPrompt.includes('git show') && executorPrompt.includes('QUICK_PLAN_COMMIT'),
+      executorPrompt.includes('git show') && /plan_commit/i.test(executorPrompt),
       'executor prompt must materialize PLAN.md from git show <plan-commit>:<plan-path> when absent (#1265)'
     );
     assert.ok(
       executorPrompt.indexOf('git show') < executorPrompt.indexOf('<required_reading>'),
       'PLAN.md materialization must be a first action before files_to_read can prime paths (#1265)'
     );
+  });
+
+  // The merge of the first run moved HEAD, so the base and the plan commit of that run are of no use.
+  test('#7888: a gap-fix run of the executor asks the gate and the plan commit again', () => {
+    const paragraph = content.split('\n').find((line) => line.startsWith('**Re-run executor to fix gaps'));
+    assert.ok(paragraph, 'the gap-fix paragraph must exist');
+    for (const step of ['Step 5.55', 'Step 5.6', 'Step 6']) assert.ok(paragraph.includes(step), `${step} is not run again`);
+  });
+
+  // A plan that no commit holds cannot be materialized: the executor then reads it at its own path.
+  test('#7888: the materialize block is in the prompt only when a commit holds the plan', () => {
+    const step56Start = content.indexOf('Step 5.6');
+    assert.match(content.slice(step56Start, content.indexOf('Step 6:', step56Start)), /plan_in_commit/);
+    const executorTask = content.indexOf('subagent_type="gsd-executor"');
+    const prompt = content.slice(content.lastIndexOf('prompt="', executorTask), executorTask);
+    const condition = prompt.indexOf('${plan_in_commit ?');
+    assert.ok(condition !== -1 && condition < prompt.indexOf('git show'), 'git show must be under the plan_in_commit condition');
   });
 });
   });
@@ -340,15 +284,10 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
   });
 
   test('deferred-items.md entry is conditional on file existence', () => {
-    const deferredIdx = content.indexOf('deferred-items.md');
-    assert.notEqual(deferredIdx, -1, 'deferred-items.md must be mentioned in the workflow');
-
-    const surroundingContext = content.slice(Math.max(0, deferredIdx - 200), deferredIdx + 200);
-    const isConditional =
-      surroundingContext.toLowerCase().includes('exist') ||
-      surroundingContext.toLowerCase().includes('if ');
-    assert.ok(
-      isConditional,
+    // A bullet of the list whose heading sentence takes only the files that exist, and the bullet names no mode.
+    assert.match(
+      content,
+      /those of these files that exist, or with nothing\.[^\r\n]*:\r?\n(?:- [^\r\n]*\r?\n)*- `\$\{QUICK_DIR\}\/\$\{quick_id\}-deferred-items\.md`\r?\n/,
       'The deferred-items.md entry must be gated on file existence (not a mode flag). ' +
       'deferred-items.md can be created in any quick-task run, regardless of mode.'
     );
@@ -368,64 +307,14 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
 // uncommitted `*SUMMARY.md` from the worktree into the same relative path in
 // the primary checkout, so the orchestrator's later `${QUICK_DIR}` check holds.
 {
-  const { runHook } = require('./helpers/process-seam.cjs');
-  const { createTempGitProject, cleanup } = require('./helpers.cjs');
-  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
   const quickMd = fs.readFileSync(path.join(WORKFLOWS_DIR, 'quick.md'), 'utf-8');
 
+  // #7888: init.quick prints quick_dir_rel (quick-run-verbs.process.test.cjs covers it); the workflow uses the field.
   describe('#5085: quick executor SUMMARY path under worktree isolation', () => {
-    // The shell block that derives QUICK_DIR_REL: from its first `_QTOP=` line to its one-line fallback.
-    function derivationBlock() {
-      const lines = splitLines(quickMd);
-      const start = lines.findIndex((l) => /^_QTOP=/.test(l));
-      assert.notStrictEqual(start, -1, 'Step 4 must define the QUICK_DIR_REL derivation');
-      const end = lines.findIndex((l, n) => n > start && /^if \[ -z "\$QUICK_DIR_REL" \]/.test(l));
-      assert.notStrictEqual(end, -1, 'the derivation must end with its fallback line');
-      return lines.slice(start, end + 1).join('\n');
-    }
-
-    test('Step 4 derives a repo-relative QUICK_DIR_REL by asking git, not by string-stripping a path', () => {
-      const block = derivationBlock();
-      assert.match(block, /git -C "\$QUICK_DIR" rev-parse --show-prefix/);
-      assert.match(block, /^QUICK_DIR_REL=/m);
-    });
-
-    test('the derivation yields .planning-relative paths however the path is spelled, and leaves a path outside the checkout alone', (t) => {
-      const block = derivationBlock();
-      const dir = createTempGitProject('gsd-5085-');
-      t.after(() => cleanup(dir));
-      const root = fs.realpathSync(dir);
-      const taskDir = path.join(root, '.planning', 'quick', '261016-abc-x');
-      fs.mkdirSync(taskDir, { recursive: true });
-      // The block asks the CLI for both roots, so the shell binds gsd_run to this checkout's CLI.
-      const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs').replace(/\\/g, '/');
-      const gsdRun = `gsd_run() { "${process.execPath.replace(/\\/g, '/')}" "${tools}" "$@"; }`;
-      const run = (quickDir) => runHook('-c', [`${gsdRun}\nQUICK_DIR="$1"\n${block}\nprintf '%s' "$QUICK_DIR_REL"`, 'sh', quickDir], {
-        interpreter: 'bash', cwd: root,
-      });
-      assert.strictEqual(run(taskDir).stdout, '.planning/quick/261016-abc-x', 'plain spelling');
-      if (process.platform !== 'win32') {
-        // A symlinked spelling of the same directory (macOS /var -> /private/var): a string prefix strip misses it.
-        const link = path.join(path.dirname(root), `${path.basename(root)}-link`);
-        fs.symlinkSync(root, link);
-        t.after(() => cleanup(link));
-        assert.strictEqual(run(path.join(link, '.planning', 'quick', '261016-abc-x')).stdout, '.planning/quick/261016-abc-x', 'symlinked spelling');
-      }
-      const outside = fs.mkdtempSync(path.join(path.dirname(root), 'gsd-5085-outside-'));
-      t.after(() => cleanup(outside));
-      assert.strictEqual(run(outside).stdout, outside, 'not under the checkout -> unchanged');
-      // #7876: a root query that fails stops the block with its status, before any path is derived.
-      const failed = runHook('-c', [`gsd_run() { return 7; }\nQUICK_DIR="$1"\n${block}\necho PAST`, 'sh', taskDir], {
-        interpreter: 'bash', cwd: root,
-      });
-      assert.strictEqual(failed.exitCode, 7);
-      assert.strictEqual(failed.stdout, '');
-    });
-
     test('the executor SUMMARY target is the relative path when isolated, the absolute one otherwise', () => {
-      const m = quickMd.match(/- Create summary at: (.+?)\/\$\{quick_id\}-SUMMARY\.md/);
+      const m = quickMd.match(/- Create summary at: (.+?)\/\$?\{quick_id\}-SUMMARY\.md/);
       assert.ok(m, 'executor constraints must name the SUMMARY target');
-      assert.match(m[1], /ISOLATION === "harness-worktree" \? QUICK_DIR_REL : QUICK_DIR/);
+      assert.match(m[1], /harness-worktree[^?]*\?\s*\{?quick_dir_rel\}?\s*:\s*\{?quick_dir\b|harness-worktree[^?]*\?\s*QUICK_DIR_REL\s*:\s*QUICK_DIR/i);
     });
 
     test('a denied write is reported and stops the run — never copied around with Bash', () => {
@@ -435,397 +324,14 @@ describe('bug #2523: quick-task final commit includes deferred-items.md', () => 
   });
 }
 
-// #5209: the shipped step-5.6 shell must record the plan commit's immediate
-// parent as QUICK_PLAN_PARENT in BOTH orderings (planner already committed the
-// plan / step 5.6 creates the commit). It is the value the worktree branch
-// guard accepts as the alternate base and that quick.md lists in allowed_bases.
-{
-  const { describe, test } = require('node:test');
-  const assert = require('node:assert/strict');
-  const fs = require('fs');
-  const path = require('path');
-  const os = require('os');
-  const { runHook } = require('./helpers/process-seam.cjs');
-  const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-  const { createTempGitProject, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
+// The Glob tool returns files, so a pattern that ends with a folder finds no task.
+describe('#7888: quick list searches for the files of the tasks', () => {
+  const command = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'quick.md'), 'utf8');
+  const list = command.slice(command.indexOf('## LIST subcommand'), command.indexOf('## STATUS subcommand'));
 
-  const STEP_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick', 'steps', 'worktree-pre-dispatch-commit.md');
-  const OPEN = '```bash\n';
-
-  /** The step's runnable bash from the parent capture on; the caller stubs gsd_run. */
-  function stepScript() {
-    const md = fs.readFileSync(STEP_PATH, 'utf-8');
-    const start = md.indexOf(OPEN) + OPEN.length;
-    const body = md.slice(start, md.indexOf('\n```', start));
-    return body.slice(body.indexOf('QUICK_PLAN_PARENT=""'));
-  }
-
-  /** Run the step in `dir`; returns { parent, commit } as the script left them. */
-  function runStep(dir, { commitDocs = 'true' } = {}) {
-    const script = [
-      'set -u',
-      'gsd_run() { case "$*" in *config-get\\ commit_docs*) echo "$STUB_COMMIT_DOCS";; *config-get\\ workflow.worktree_skip_hooks*) echo "true";; esac; }',
-      stepScript(),
-      'printf "PARENT=%s\\nCOMMIT=%s\\n" "${QUICK_PLAN_PARENT}" "${QUICK_PLAN_COMMIT}"',
-    ].join('\n');
-    const file = path.join(os.tmpdir(), `gsd-5209-${process.pid}-${Date.now()}.sh`);
-    fs.writeFileSync(file, script);
-    try {
-      const r = runHook(file, [], {
-        interpreter: 'bash',
-        cwd: dir,
-        env: {
-          ...process.env,
-          ...TEST_ENV_BASE,
-          USE_WORKTREES: 'true',
-          QUICK_DIR: '.planning/quick',
-          quick_id: '261021-abc',
-          DISCUSS_MODE: 'false',
-          RESEARCH_MODE: 'false',
-          DESCRIPTION: 'fix thing',
-          STUB_COMMIT_DOCS: commitDocs,
-        },
-      });
-      assert.equal(r.exitCode, 0, `step 5.6 script failed: ${r.stderr}`);
-      // The step also prints git/info chatter; read only the two marker lines.
-      const lines = r.stdout.split(/\r?\n/);
-      const pick = (key) => (lines.find((l) => l.startsWith(`${key}=`)) || `${key}=`).slice(key.length + 1);
-      return { parent: pick('PARENT'), commit: pick('COMMIT') };
-    } finally {
-      cleanup(file);
-    }
-  }
-
-  const git = (dir, ...args) => gitOrThrow(args, { cwd: dir }).trim();
-  const writePlan = (dir) => {
-    fs.mkdirSync(path.join(dir, '.planning', 'quick'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.planning', 'quick', '261021-abc-PLAN.md'), '# Plan\n');
-  };
-
-  describe('quick step 5.6 records the plan commit\'s parent as QUICK_PLAN_PARENT (#5209)', () => {
-    test('planner-committed plan: the alternate is the plan commit\'s parent and differs from HEAD', (t) => {
-      const dir = createTempGitProject();
-      t.after(() => cleanup(dir));
-      const before = git(dir, 'rev-parse', 'HEAD');
-      writePlan(dir);
-      git(dir, 'add', '.planning/quick/261021-abc-PLAN.md');
-      git(dir, 'commit', '-m', 'docs(261021-abc): create phase plan');
-      const head = git(dir, 'rev-parse', 'HEAD');
-      const { parent, commit } = runStep(dir);
-      assert.equal(commit, head, 'the plan commit is HEAD');
-      assert.equal(parent, before, 'the alternate must be the plan commit\'s immediate parent');
-      assert.notEqual(parent, head);
-    });
-
-    test('pre-dispatch-created plan commit: the alternate is that commit\'s parent', (t) => {
-      const dir = createTempGitProject();
-      t.after(() => cleanup(dir));
-      const before = git(dir, 'rev-parse', 'HEAD');
-      writePlan(dir);
-      const { parent, commit } = runStep(dir);
-      assert.equal(git(dir, 'rev-parse', 'HEAD'), commit, 'step 5.6 created the plan commit');
-      assert.notEqual(commit, before);
-      assert.equal(parent, before);
-    });
-
-    test('docs commits disabled: the alternate stays empty', (t) => {
-      const dir = createTempGitProject();
-      t.after(() => cleanup(dir));
-      writePlan(dir);
-      const { parent } = runStep(dir, { commitDocs: 'false' });
-      assert.equal(parent, '');
-    });
-
-    test('a root plan commit yields an empty alternate without failing the step', (t) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5209-root-'));
-      t.after(() => cleanup(dir));
-      git(dir, 'init', '-q');
-      git(dir, 'config', 'user.email', 't@example.com');
-      git(dir, 'config', 'user.name', 'T');
-      writePlan(dir);
-      git(dir, 'add', '.planning/quick/261021-abc-PLAN.md');
-      git(dir, 'commit', '-q', '-m', 'docs(261021-abc): create phase plan');
-      const { parent, commit } = runStep(dir);
-      assert.equal(commit, git(dir, 'rev-parse', 'HEAD'));
-      assert.equal(parent, '');
-    });
-
-    test('the plan was committed earlier and a later commit sits on top: the alternate is still the plan commit\'s parent', (t) => {
-      const dir = createTempGitProject();
-      t.after(() => cleanup(dir));
-      const before = git(dir, 'rev-parse', 'HEAD');
-      writePlan(dir);
-      git(dir, 'add', '.planning/quick/261021-abc-PLAN.md');
-      git(dir, 'commit', '-m', 'docs(261021-abc): create phase plan');
-      fs.writeFileSync(path.join(dir, 'later.txt'), 'later\n');
-      git(dir, 'add', 'later.txt');
-      git(dir, 'commit', '-m', 'chore: unrelated later commit');
-      const { parent } = runStep(dir);
-      assert.equal(parent, before, 'the alternate must follow the commit that added PLAN.md, not HEAD^');
-    });
+  test('one search for the files, and the prefixed artifact names before the bare ones', () => {
+    assert.ok(list.includes('{planning_root}/quick/*/*`'), 'the pattern must match files');
+    assert.ok(!list.includes('{planning_root}/quick/*/`'), 'a folder pattern matches nothing');
+    for (const name of ['-PLAN.md', '-SUMMARY.md']) assert.ok(list.includes(name), `${name} is not looked for`);
   });
-}
-
-// #6687: step 5.6 committed the plan before step 6 asked worktree.base-check, so a run that step 6
-// degraded to sequential kept a plan-only commit. Runs step 5.6 and then step 6's degrade fence as
-// shipped, in one shell, against the real CLI.
-{
-  const { describe, test } = require('node:test');
-  const assert = require('node:assert/strict');
-  const fs = require('fs');
-  const path = require('path');
-  const { runHook } = require('./helpers/process-seam.cjs');
-  const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-  const { createTempGitProject, cleanup, homeSandboxEnv, readFileNormalized, TEST_ENV_BASE } = require('./helpers.cjs');
-
-  const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
-  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-  const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-  const fenceWith = (rel, needle) => {
-    const lines = splitLines(readFileNormalized(path.join(__dirname, '..', 'gsd-core', 'workflows', rel)));
-    return scanFencedBlocks(lines)
-      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-      .find((body) => body.includes(needle));
-  };
-
-  const git = (dir, ...args) => gitOrThrow(args, { cwd: dir }).trim();
-
-  /** A claude-runtime repo whose origin/HEAD is the current HEAD, with an untracked plan. */
-  function project(t, { commitDocs = true, baseRefHead = false, ahead = false } = {}) {
-    const dir = createTempGitProject('gsd-6687-');
-    t.after(() => cleanup(dir));
-    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude', commit_docs: commitDocs }));
-    if (baseRefHead) {
-      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
-      fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({ worktree: { baseRef: 'head' } }));
-    }
-    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
-    if (ahead) git(dir, 'commit', '--allow-empty', '-q', '-m', 'feat: unpushed work');
-    fs.mkdirSync(path.join(dir, '.planning', 'quick'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.planning', 'quick', '261021-abc-PLAN.md'), '# Plan\n');
-    return dir;
-  }
-
-  const GSD_RUN = 'gsd_run() { "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }';
-  const preDispatchFence = () => {
-    const step = fenceWith('quick/steps/worktree-pre-dispatch-commit.md', 'QUICK_PLAN_PARENT=""');
-    return step.slice(step.indexOf('QUICK_PLAN_PARENT=""'));
-  };
-  const step6Fence = () => fenceWith('quick.md', '_QUICK_SHOULD_DEGRADE=');
-
-  /** One tool call: a fresh bash in `dir` with the gate's values as its variables. */
-  function shell(dir, body, { useWorktrees = 'true', isolation = 'harness-worktree' } = {}) {
-    const r = runHook('-c', [body.join('\n')], {
-      interpreter: 'bash',
-      cwd: dir,
-      env: {
-        ...process.env,
-        ...TEST_ENV_BASE,
-        ...homeSandboxEnv(dir),
-        CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user'),
-        NODE_BIN: process.execPath,
-        GSD_TOOLS_BIN: GSD_TOOLS,
-        USE_WORKTREES: useWorktrees,
-        ISOLATION: isolation,
-        QUICK_DIR: '.planning/quick',
-        quick_id: '261021-abc',
-        DISCUSS_MODE: 'false',
-        RESEARCH_MODE: 'false',
-        DESCRIPTION: 'fix thing',
-      },
-    });
-    assert.equal(r.exitCode, 0, `script failed: ${r.stderr}`);
-    return r;
-  }
-
-  function run(dir, gate = {}) {
-    const before = git(dir, 'rev-parse', 'HEAD');
-    const r = shell(dir, [
-      GSD_RUN,
-      preDispatchFence(),
-      step6Fence(),
-      'printf "PARENT=%s\\nPLAN=%s\\nUSE=%s\\nISO=%s\\n" "$QUICK_PLAN_PARENT" "$QUICK_PLAN_COMMIT" "$USE_WORKTREES" "$ISOLATION"',
-    ], gate);
-    const lines = r.stdout.split(/\r?\n/);
-    const pick = (key) => (lines.find((l) => l.startsWith(`${key}=`)) || `${key}=<missing>`).slice(key.length + 1);
-    return {
-      commits: Number(git(dir, 'rev-list', '--count', `${before}..HEAD`)),
-      parent: pick('PARENT'),
-      plan: pick('PLAN'),
-      useWorktrees: pick('USE'),
-      isolation: pick('ISO'),
-    };
-  }
-
-  const SEQUENTIAL = { commits: 0, parent: '', plan: '', useWorktrees: 'false', isolation: 'none' };
-
-  describe('quick step 5.6 makes no plan commit for a run that degrades to sequential (#6687)', () => {
-    test('HEAD ahead of the fork base: no commit, empty plan values, sequential at dispatch', (t) => {
-      assert.deepEqual(run(project(t, { ahead: true })), SEQUENTIAL);
-    });
-
-    test('no degrade: exactly one plan commit and a non-empty alternate base', (t) => {
-      const dir = project(t, { baseRefHead: true });
-      const before = git(dir, 'rev-parse', 'HEAD');
-      const r = run(dir);
-      assert.deepEqual(r, {
-        commits: 1, parent: before, plan: git(dir, 'rev-parse', 'HEAD'), useWorktrees: 'true', isolation: 'harness-worktree',
-      });
-    });
-
-    test('commit_docs=false and use_worktrees=false still skip the commit', (t) => {
-      const off = run(project(t, { commitDocs: false, baseRefHead: true }));
-      assert.equal(off.commits, 0);
-      assert.equal(off.parent, '');
-      assert.deepEqual(run(project(t), { useWorktrees: 'false', isolation: 'none' }), SEQUENTIAL);
-    });
-
-    test('HEAD at the fork base without baseRef=head: the commit would force sequential, so none is made', (t) => {
-      const dir = project(t);
-      assert.deepEqual(run(dir), SEQUENTIAL);
-      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
-      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
-      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
-    });
-
-    test('fork from HEAD observed on a prior agent worktree: the commit would void it, so none is made', (t) => {
-      const dir = project(t, { ahead: true });
-      git(dir, 'worktree', 'add', '-q', '--detach', path.join(dir, '.claude', 'worktrees', 'agent-x'), 'HEAD');
-      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
-      const reason = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
-      assert.equal(reason.stdout.trim(), 'fork-from-head-observed', reason.stderr);
-      assert.deepEqual(run(dir), SEQUENTIAL);
-      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
-      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
-      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
-    });
-
-    const commitPlan = (dir) => {
-      git(dir, 'add', '.planning/quick/261021-abc-PLAN.md');
-      git(dir, 'commit', '-q', '-m', 'docs(261021-abc): create phase plan');
-    };
-    const baseReason = (dir) => {
-      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
-      const r = runHook(GSD_TOOLS, ['query', 'worktree.base-check', '--pick', 'reason'], { cwd: dir, env });
-      assert.equal(r.exitCode, 0, r.stderr);
-      return r.stdout.trim();
-    };
-    /** The plan is in HEAD already: no new commit, and the worktree dispatch stays. */
-    const assertKeepsWorktree = (dir, reason) => {
-      assert.equal(baseReason(dir), reason);
-      const head = git(dir, 'rev-parse', 'HEAD');
-      assert.deepEqual(run(dir), {
-        commits: 0, parent: git(dir, 'rev-parse', 'HEAD^'), plan: head, useWorktrees: 'true', isolation: 'harness-worktree',
-      });
-    };
-
-    test('plan already committed at the fork base (head-matches-fork): the worktree dispatch stays', (t) => {
-      const dir = project(t);
-      commitPlan(dir);
-      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-      assertKeepsWorktree(dir, 'head-matches-fork');
-    });
-
-    test('plan already committed with an observed fork from HEAD: the worktree dispatch stays', (t) => {
-      const dir = project(t, { ahead: true });
-      commitPlan(dir);
-      git(dir, 'worktree', 'add', '-q', '--detach', path.join(dir, '.claude', 'worktrees', 'agent-x'), 'HEAD');
-      assertKeepsWorktree(dir, 'fork-from-head-observed');
-    });
-
-    test('status.showUntrackedFiles=no does not hide the untracked plan: no commit, sequential', (t) => {
-      const dir = project(t);
-      git(dir, 'config', 'status.showUntrackedFiles', 'no');
-      assert.deepEqual(run(dir), SEQUENTIAL);
-    });
-
-    test('worktree.baseRef already "head" under a WorktreeCreate hook: the warning does not advise setting it', (t) => {
-      const dir = project(t, { baseRefHead: true });
-      fs.writeFileSync(path.join(dir, '.claude', 'settings.local.json'), JSON.stringify({
-        worktree: { baseRef: 'head' },
-        hooks: { WorktreeCreate: [{ hooks: [{ type: 'command', command: 'true' }] }] },
-      }));
-      const r = shell(dir, [GSD_RUN, preDispatchFence()]);
-      assert.match(r.stderr, /would move HEAD past the worktree fork base/);
-      assert.doesNotMatch(r.stderr, /worktree\.baseRef/);
-    });
-
-    test('step 6 in its own shell, restoring the values the step warned about, stays sequential', (t) => {
-      const dir = project(t);
-      const first = shell(dir, [GSD_RUN, preDispatchFence()]);
-      const named = /USE_WORKTREES=(\w+) and ISOLATION=([\w-]+) replace/.exec(first.stderr);
-      assert.ok(named, `the warning names no replacement values: ${first.stderr}`);
-      assert.match(first.stderr, /worktree\.baseRef: "head"/);
-      const second = shell(
-        dir,
-        [GSD_RUN, step6Fence(), 'printf "ISO=%s\\n" "$ISOLATION"'],
-        { useWorktrees: named[1], isolation: named[2] },
-      );
-      assert.match(second.stdout, /^ISO=none$/m);
-      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
-      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
-      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
-    });
-
-    test('the step records isolation none itself when it falls back to sequential', (t) => {
-      const dir = project(t);
-      shell(dir, [GSD_RUN, preDispatchFence()]);
-      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
-      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
-      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
-    });
-
-    test('HEAD at the fork base with commit_docs=false: nothing moves HEAD, the run stays in its worktree', (t) => {
-      const dir = project(t, { commitDocs: false });
-      const head = git(dir, 'rev-parse', 'HEAD');
-      assert.deepEqual(run(dir), {
-        commits: 0, parent: '', plan: head, useWorktrees: 'true', isolation: 'harness-worktree',
-      });
-    });
-
-    test('a failing base-check stops the step with its status before any commit (#7876)', (t) => {
-      const dir = project(t, { baseRefHead: true });
-      const before = git(dir, 'rev-parse', 'HEAD');
-      const r = runHook('-c', [[
-        'gsd_run() { case "$*" in *worktree.base-check*) return 7;; esac; "$NODE_BIN" "$GSD_TOOLS_BIN" "$@"; }',
-        preDispatchFence(),
-        'echo PAST',
-      ].join('\n')], {
-        interpreter: 'bash',
-        cwd: dir,
-        env: {
-          ...process.env,
-          ...TEST_ENV_BASE,
-          ...homeSandboxEnv(dir),
-          CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user'),
-          NODE_BIN: process.execPath,
-          GSD_TOOLS_BIN: GSD_TOOLS,
-          USE_WORKTREES: 'true',
-          ISOLATION: 'harness-worktree',
-          QUICK_DIR: '.planning/quick',
-          quick_id: '261021-abc',
-          DISCUSS_MODE: 'false',
-          RESEARCH_MODE: 'false',
-          DESCRIPTION: 'fix thing',
-        },
-      });
-      assert.equal(r.exitCode, 7, r.stderr);
-      assert.doesNotMatch(r.stdout, /PAST/);
-      assert.equal(git(dir, 'rev-parse', 'HEAD'), before, 'no commit');
-    });
-
-    test('the degraded run still re-records isolation none over an earlier harness-worktree record', (t) => {
-      const dir = project(t);
-      const env = { ...process.env, ...TEST_ENV_BASE, ...homeSandboxEnv(dir), CLAUDE_CONFIG_DIR: path.join(dir, '.claude-user') };
-      const seeded = runHook(GSD_TOOLS, ['query', 'dispatch-isolation', '--raw'], { cwd: dir, env });
-      assert.equal(seeded.exitCode, 0, seeded.stderr);
-      git(dir, 'commit', '--allow-empty', '-q', '-m', 'feat: unpushed work');
-      run(dir);
-      // quick keys its record to the run (#6596): that keyed slot is what the executor's guard reads.
-      const keyed = path.join(dir, '.gsd', 'dispatch-isolation');
-      const records = fs.readdirSync(keyed).map((f) => JSON.parse(fs.readFileSync(path.join(keyed, f), 'utf8')));
-      assert.deepEqual(records.map((rec) => rec.isolation), ['none']);
-    });
-  });
-}
+});

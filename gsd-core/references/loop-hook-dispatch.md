@@ -193,6 +193,7 @@ including why a `kind: "gate"` shape was rejected outright.
 | `--context quick-legacy` | unannotated hooks only (the v1.21.0 `/gsd:quick` call sites) |
 | `--context quick-batch-legacy` | hooks with the field absent or listing `"quick"`, never `["phase"]`; core-internal, for the one legacy site in `quick-batch/steps/planner-wave.md` |
 | `--context quick --quick "<quick_id>" --quick-modes "<set>"` | hooks listing `"quick"` (annotated) only, plus `quickContext` |
+| `--context quick --run <id>` | the same, for the task and modes of the run; a resumed run gets no hook and `skipped` |
 
 `<set>` is the resolved mode set: `discuss`, `research` and `validate` in that order,
 comma-separated, or `none`. A `["phase"]` hook never runs on a quick path.

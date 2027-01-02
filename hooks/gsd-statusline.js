@@ -20,6 +20,7 @@ const childProcess = require('child_process');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
 const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
 const { gitEnv } = require('./lib/git-probe.js');
+const { hasGitEntry } = require('./lib/git-head-tree.js');
 const { contextFileName, contextTempDir, writeContextFile } = require('./lib/private-temp.js');
 
 // This hook's build-seam outer catch (require.main guard just below) has
@@ -1276,7 +1277,7 @@ function parseRevListCounts(text) {
  *      HEAD (reset/rebase/force-push) -> unknown, never "fresh".
  */
 function deriveStateFreshness(root, stamp, deps = {}) {
-  const { existsSync = fs.existsSync, readConfig = readGsdConfig, readCounts = readStateHeadCommits } = deps;
+  const { readConfig = readGsdConfig, readCounts = readStateHeadCommits } = deps;
 
   const raw = typeof stamp === 'string' ? stamp.trim() : '';
   const valid = STATE_HEAD_HASH_RE.test(raw);
@@ -1284,11 +1285,7 @@ function deriveStateFreshness(root, stamp, deps = {}) {
   const nullResult = { state_head, commits_behind: null, commit_stale: null };
   if (!valid || !root) return nullResult;
 
-  try {
-    if (!existsSync(path.join(root, '.git'))) return nullResult;
-  } catch (e) {
-    return nullResult;
-  }
+  if (!hasGitEntry(root)) return nullResult;
 
   try {
     const cfg = readConfig(root);

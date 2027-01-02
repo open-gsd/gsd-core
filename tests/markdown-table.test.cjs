@@ -249,6 +249,30 @@ describe('parseMarkdownTable: property-based round-trip', () => {
   });
 });
 
+// ─── Hidden Quick Tasks tables (#7888) ─────────────────────────────────────────
+
+describe('#7888: the Quick Tasks row goes to the table that shows', () => {
+  const table = '| # | Description | Date | Commit | Directory |\n|---|---|---|---|---|\n';
+  const append = (state) => appendQuickTaskRow(state, { description: 'd', date: '2026-01-01', commit: 'abc' });
+  const row = '| 1 | d | 2026-01-01 | abc | — |\n';
+
+  test('a section with a heading inside a comment is not the section', () => {
+    const hidden = `<!--\n## Quick Tasks Completed\n\n${table}-->\n\n`;
+    const result = append(`# S\n\n${hidden}## Quick Tasks Completed\n\n${table}`);
+    assert.equal(result.value.content, `# S\n\n${hidden}## Quick Tasks Completed\n\n${table}${row}`);
+  });
+
+  test('a table inside a comment under the visible heading takes no row', () => {
+    const old = '<!--\n| old | row |\n| --- | --- |\n-->\n';
+    for (const [state, expected] of [
+      [`${table}\n${old}`, `${table}${row}\n${old}`],
+      [`${old}\n${table}`, `${old}\n${table}${row}`],
+    ]) {
+      assert.equal(append(`## Quick Tasks Completed\n\n${state}`).value.content, `## Quick Tasks Completed\n\n${expected}`);
+    }
+  });
+});
+
 // ─── appendQuickTaskRow (#2133) ────────────────────────────────────────────────
 
 describe('appendQuickTaskRow (#2133)', () => {
@@ -1678,6 +1702,24 @@ describe('resetQuickTaskRows (#2142)', () => {
     assert.ok(section.includes('\r\n'), 'expected \\r\\n to be preserved');
   });
 
+  test('a commented table before the real one keeps its rows, and the real table is reset (#7888)', () => {
+    const hidden = '<!--\n### Quick Tasks Completed\n\n| # | Description | Date | Commit | Directory |\n|---|---|---|---|---|\n| 9 | example | 2026-01-09 | 999 | — |\n-->';
+    const result = resetQuickTaskRows(`# STATE\n\n${hidden}\n\n${noStatusState}`);
+    assert.equal(result.ok, true);
+    assert.equal(result.value.cleared, 2);
+    assert.ok(result.value.content.includes(hidden), 'the commented table is as it was');
+    assert.ok(!result.value.content.includes('fix typo'));
+  });
+
+  test('a fenced legacy table before the real one is not migrated (#7888)', () => {
+    const hidden = '```md\n### Quick Tasks Completed\n\n| Task | Date |\n|---|---|\n| example | 2026-01-09 |\n```';
+    const state = `# STATE\n\n${hidden}\n\n${noStatusState}`;
+    const result = migrateQuickTasksTable(state);
+    assert.equal(result.ok, true);
+    assert.equal(result.value.migrated, false);
+    assert.equal(result.value.content, state);
+  });
+
   test('an unrelated preceding table (different schema) is untouched; only the quick table is cleared', () => {
     const doc = [
       '# STATE',
@@ -1965,15 +2007,10 @@ describe('quick-tasks-migrate CLI and workflow wiring (#3730)', () => {
     assert.equal(JSON.parse(root.output).migrated, false);
   });
 
-  test('quick and fast run the migration check first', () => {
-    const fast = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'fast.md'), 'utf8');
+  // #7888: fast.md migrates inside its `quick-tasks-log` call (tests/quick-run-verbs.process.test.cjs, "row 32: the
+  // section gets a row, and a legacy table is migrated first").
+  test('quick runs the migration check', () => {
     const quick = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick.md'), 'utf8');
-    // Compare the INVOCATIONS, not first prose mentions — fast.md's prose
-    // names the append helper (~line 77) before the bash block that runs both.
-    const fastMigrate = fast.indexOf('gsd_run quick-tasks-migrate');
-    const fastAppend = fast.indexOf('gsd_run quick-tasks-append');
-    assert.ok(fastMigrate !== -1, 'fast.md invokes quick-tasks-migrate');
-    assert.ok(fastAppend !== -1 && fastMigrate < fastAppend, 'the migration runs BEFORE the append');
     assert.ok(quick.includes('quick-tasks-migrate'),
       'quick.md documents and invokes the migration path (#3730)');
   });

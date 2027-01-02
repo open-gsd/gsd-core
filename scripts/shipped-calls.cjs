@@ -74,6 +74,24 @@ const IS_SET_RE = /^\$\{GSD_WS\+[^}]*\}$/;
 const SENTENCE_END_RE = /[.!?][*_)"'`]*$/;
 const BLOCK_MARKERS_RE = /^\s*(?:>\s*)*(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+)?/;
 
+/**
+ * The inputs that a verb takes from the record of `--run <id>` (#7888), so R3 does not ask the call for them. The
+ * router of `quick-batch` fills them; tests/quick-batch-modes.process.test.cjs runs those calls.
+ */
+const RUN_SUPPLIES = Object.freeze({
+  'quick-batch.create': ['file'],
+  'quick-batch.complete': ['batch', 'description', 'date'],
+  'quick-batch.effective-concurrency': ['jobs'],
+  'quick-batch.resume': ['batch'],
+  'quick-batch.update': ['batch'],
+  'quick-batch.item': ['batch'],
+  'quick-batch.merge-manifest': ['batch'],
+  // Its one input is the run itself.
+  'quick-tasks-log': ['run'],
+  // The run gives the quick id and the modes; `run` meets both of its groups.
+  'quick-tasks-task-json': ['run'],
+});
+
 let surface;
 function loadSurface() {
   if (surface) return surface;
@@ -681,7 +699,8 @@ function judgeCall(args, skip, raws, assigned, elidable = false, by = 'gsd_run')
   /** The flags a finding already names. */
   const named = new Set();
   const groups = [...entry.needs, ...(entry.callSiteFlags ?? []).map((flag) => [flag])];
-  const met = (member) => (countOf(member) ? positionals >= countOf(member) : passed.has(member));
+  const fromRun = args.some((word) => word === '--run' || word.startsWith('--run=')) ? RUN_SUPPLIES[entry.verb] ?? [] : [];
+  const met = (member) => (countOf(member) ? positionals >= countOf(member) : passed.has(member) || fromRun.includes(member));
   for (const group of bundle ? [] : groups) {
     // A flag variable may hold any flag, so a group of flags only is not judged.
     if (flagBundle && !group.some(countOf)) continue;

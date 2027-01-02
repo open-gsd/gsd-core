@@ -610,31 +610,6 @@
     "message": "Ranges can only match single chars (mentioned due to duplicates)."
   },
   {
-    "file": "gsd-core/workflows/quick-batch.md",
-    "code": "2046",
-    "message": "Quote this to prevent word splitting."
-  },
-  {
-    "file": "gsd-core/workflows/quick-batch.md",
-    "code": "2046",
-    "message": "Quote this to prevent word splitting."
-  },
-  {
-    "file": "gsd-core/workflows/quick.md",
-    "code": "2086",
-    "message": "Double quote to prevent globbing and word splitting."
-  },
-  {
-    "file": "gsd-core/workflows/quick.md",
-    "code": "2086",
-    "message": "Double quote to prevent globbing and word splitting."
-  },
-  {
-    "file": "gsd-core/workflows/quick.md",
-    "code": "2086",
-    "message": "Double quote to prevent globbing and word splitting."
-  },
-  {
     "file": "gsd-core/workflows/reapply-patches.md",
     "code": "2088",
     "message": "Tilde does not expand in quotes. Use $HOME."

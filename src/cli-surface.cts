@@ -330,16 +330,23 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     ...RUN,
     positionals: 1,
     freePositionals: true,
-    valueFlags: ['directory', 'quick-id', 'slug', 'status', 'task'],
+    valueFlags: ['directory', 'quick-id', 'require-branch', 'slug', 'status', 'task'],
   },
-  // #6533 (ADR-6178 D3): the description arrives on stdin, never on argv.
+  // #6533 (ADR-6178 D3): the description is never on argv. #7888: with --run the run holds the task; else the two
+  // flags are needed, which the handler checks, and the description arrives on stdin.
   'quick-tasks-task-json': {
     ...RUN,
     positionals: 1,
     valueFlags: ['quick-id', 'quick-modes'],
-    requiredFlags: ['quick-id', 'quick-modes'],
   },
   'quick-tasks-migrate': { ...RUN, positionals: 1 },
+  // #7888: the text comes from the run.
+  'quick-tasks-log': { ...RUN, positionals: 1 },
+  'check.dispatch-gate': noWord({ ...RUN, valueFlags: ['phase'], booleanFlags: ['single-agent', 'host-only'], listFlags: ['commit-paths'] }),
+  // #7888: a branch name, or a commit message, is the one word after the verb.
+  'git.work-branch': { ...RUN, positionals: 3, interleavedPositionals: true },
+  'git.commit-changes': { ...RUN, positionals: 3, interleavedPositionals: true },
+  'git.commit-plan': { ...RUN, positionals: 3, interleavedPositionals: true, valueFlags: ['plan', 'also'], repeatableFlags: ['also'] },
   'normalize-test-command': { ...RUN, positionals: 2 },
   'resolve-package-manager': { ...RUN, positionals: 2 },
 
@@ -673,7 +680,16 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     blankIsMissingFlags: ['resume'],
     booleanFlags: ['discuss', 'research', 'validate', 'full'],
   },
-  'init.quick-batch': { ...RUN, positionals: 2, booleanFlags: ['research', 'validate'] },
+  'init.quick-batch': {
+    ...RUN,
+    positionals: 2,
+    booleanFlags: ['research', 'validate'],
+    valueFlags: ['resume'],
+    eqFlags: ['resume'],
+    // An empty batch id reaches the handler, which refuses it.
+    nonEmptyFlags: ['resume'],
+    emptyValueFlags: ['resume'],
+  },
   'init.ingest-docs': { ...RUN, positionals: 2 },
   'init.resume': { ...RUN, positionals: 2 },
   'init.milestone-op': { ...RUN, positionals: 2 },
@@ -932,7 +948,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // a --updates without a value is refused in the handler's own words.
   'quick-batch.update': noWord({
     ...RUN,
-    valueFlags: ['batch', 'head-revision', 'updates'],
+    valueFlags: ['batch', 'head-revision', 'updates', 'updates-file'],
+    booleanFlags: ['record-head'],
     bareEmptyFlags: ['head-revision'],
     nonEmptyFlags: ['updates'],
     emptyValueFlags: ['updates'],
@@ -955,6 +972,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     booleanFlags: ['mutating'],
     ...valueIfGiven(['isolation']),
   }),
+  'quick-batch.item': noWord({ ...RUN, valueFlags: ['batch', 'quick-id'] }),
+  'quick-batch.merge-manifest': noWord({ ...RUN, valueFlags: ['batch', 'eligible'] }),
   'quick-batch.merge-eligible': noWord({ ...RUN, valueFlags: ['wave-order', 'ready'] }),
   'quick-batch.spawn-plan': noWord({
     ...RUN,
@@ -1397,7 +1416,17 @@ const NEEDS: Record<string, string[][]> = {
   'quick-batch.merge-routing': each('kind'),
   'quick-batch.resume': each('batch'),
   'quick-batch.spawn-plan': each('eligible', 'capacity', 'in-flight'),
-  'quick-batch.update': [['batch'], ['updates', 'head-revision']],
+  'quick-batch.update': [['batch'], ['updates', 'updates-file', 'head-revision', 'record-head']],
+  // #7888
+  'quick-batch.item': each('batch', 'quick-id'),
+  'quick-batch.merge-manifest': each('batch', 'eligible'),
+  'git.work-branch': [ONE],
+  'git.commit-changes': [ONE],
+  'git.commit-plan': [ONE, ['plan']],
+  // The run holds the task text, so the verb takes nothing else.
+  'quick-tasks-log': [['run']],
+  // #7888: the run, or both flags. The flag stands first in each group, so that each group is demanded on its own.
+  'quick-tasks-task-json': [['quick-id', 'run'], ['quick-modes', 'run']],
   'quick-batch.verification-routing': each('status'),
   'quick-tasks-append': [['task', '<1>']],
   'record-dispatch-isolation': each('isolation'),
@@ -1548,6 +1577,7 @@ const READ_PATHS: Record<string, string[]> = {
   'check.decision-coverage-plan': ['#2', '#3', 'context'],
   'check.decision-coverage-verify': ['#2', '#3'],
   'check.decision-format': ['#2', 'context'],
+  'check.dispatch-gate': ['commit-paths'],
   'check.evaluation-scope': ['pathspec', 'phase-dir'],
   'check.tdd-red-evidence': ['#2'],
   'check.verify-command-paths': ['#2', 'dir'],
@@ -1561,6 +1591,7 @@ const READ_PATHS: Record<string, string[]> = {
   'gap-analysis': ['phase-dir'],
   'generate-claude-profile': ['analysis'],
   'generate-dev-preferences': ['analysis'],
+  'git.commit-plan': ['also', 'plan'],
   'ingest-docs.cycle-check': ['dir'],
   'init.plan-phase': ['ingest', 'prd'],
   'inspect-dispatch-isolation': ['cwd-target', 'prompt-file'],
@@ -1576,6 +1607,7 @@ const READ_PATHS: Record<string, string[]> = {
   'quick-batch.cleanup-entry': ['worktree-path'],
   'quick-batch.complete': ['directory'],
   'quick-batch.create': ['file'],
+  'quick-batch.update': ['updates-file'],
   'quick-tasks-append': ['directory'],
   'research-plan': ['input'],
   'review-lane.availability': reviewLane(['run-dir']),
@@ -1634,14 +1666,15 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'check.decision-coverage-plan', 'check.decision-coverage-verify', 'check.decision-format',
   'check.evaluation-scope', 'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.tdd-review-checkpoint',
   'check.ui-plan-gate',
-  'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
+  'check.dispatch-gate', 'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
   'check.verify-failure-directions', 'check.verify-schema-drift', 'claude-orchestration.detect-backend',
   'claude-orchestration.emit-workflow', 'claude-orchestration.resolve-wave-dispatch', 'commit', 'commit-to-subrepo',
   'config-ensure-section', 'config-get', 'config-new-project', 'config-path', 'config-set',
   'config-set-model-profile', 'dispatch-capacity', 'dispatch-isolation', 'dispatch-should-flatten', 'docs-init',
   'drift-guard.authority', 'drift-guard.phase-status', 'drift-guard.severity', 'effort.sync', 'estimate-calibrate',
   'estimate-calibration', 'estimate-check', 'find-phase', 'gap-analysis', 'generate-claude-md',
-  'generate-claude-profile', 'generate-dev-preferences', 'git.base-branch', 'graphify.build', 'graphify.diff',
+  'generate-claude-profile', 'generate-dev-preferences', 'git.base-branch', 'git.commit-changes', 'git.commit-plan',
+  'git.work-branch', 'graphify.build', 'graphify.diff',
   'graphify.query', 'graphify.status', 'history-digest', 'init.autonomous', 'init.code-review',
   'init.complete-milestone', 'init.debug', 'init.discuss-phase-assumptions', 'init.docs-update',
   'init.execute-phase', 'init.ingest-docs', 'init.manager', 'init.map-codebase', 'init.milestone-op',
@@ -1653,8 +1686,9 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'milestone.release-tags', 'phase-plan-index', 'phase.add', 'phase.add-batch', 'phase.complete', 'phase.insert',
   'phase.list-plans', 'phase.mvp-mode', 'phase.next-decimal', 'phase.remove', 'phase.tdd-applicable',
   'phase.uat-passed', 'phases.clear', 'phases.list', 'planning.inspect', 'pr-subrepo', 'progress.bar',
-  'quick-batch.complete', 'quick-batch.create', 'quick-batch.resume', 'quick-batch.update', 'quick-tasks-append',
-  'quick-tasks-migrate', 'quick-tasks-task-json', 'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
+  'quick-batch.complete', 'quick-batch.create', 'quick-batch.item', 'quick-batch.merge-manifest', 'quick-batch.resume',
+  'quick-batch.update', 'quick-tasks-append', 'quick-tasks-log', 'quick-tasks-migrate', 'quick-tasks-task-json',
+  'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
   'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
   'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
@@ -1767,24 +1801,30 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * user (`src/config.cts`), and that migration takes no value from the caller. The `run` verbs serve the shell blocks
  * of a workflow: MCP takes no `--run`, and `run list` also reads the run records of other checkouts.
  * `quick-tasks-task-json` serves a shell block of the quick workflow: it reads the task description from standard
- * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
- * tell a workflow how to start agents, which an MCP client does not do through GSD. The `review` verbs of a code-review
- * run and `skills-sync` take their values from a run record (`--run`, #7878), which MCP does not take.
+ * input or from a run, neither of which an MCP call gives; `quick-tasks-log` takes a run only. `check.dispatch-gate`,
+ * the `git.` verbs, `quick-batch.item` and `quick-batch.merge-manifest` serve the shell blocks too: they record a
+ * dispatch, switch or commit in the checkout (its hooks run), or make a folder or a file (#7888).
+ * `dispatch-capacity` and `dispatch-should-flatten` only print a value: they tell a workflow how to start agents,
+ * which an MCP client does not do through GSD. The `review` verbs of a code-review run and `skills-sync` take their
+ * values from a run record (`--run`, #7878), which MCP does not take.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
   'capability.remove', 'capability.set', 'capability.state', 'capability.trust', 'capability.trust.list',
-  'capability.trust.revoke', 'capability.update', 'check.predicate', 'check.prohibition-enforcement',
+  'capability.trust.revoke', 'capability.update', 'check.dispatch-gate', 'check.predicate',
+  'check.prohibition-enforcement',
   'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
   'claude-orchestration.resolve-wave-dispatch', 'commit-docs-guard.disable', 'commit-docs-guard.enable',
   'commit-to-subrepo', 'config-save-defaults', 'detect-custom-files', 'dispatch-capacity', 'dispatch-isolation',
   'dispatch-should-flatten', 'effort.sync', 'extract-messages', 'generate-claude-md', 'generate-claude-profile',
-  'generate-dev-preferences', 'git.base-branch', 'graphify.build', 'graphify.diff', 'graphify.query',
-  'graphify.status', 'init.list-workspaces', 'init.new-workspace', 'init.remove-workspace', 'init.update',
+  'generate-dev-preferences', 'git.base-branch', 'git.commit-changes', 'git.commit-plan', 'git.work-branch',
+  'graphify.build', 'graphify.diff', 'graphify.query', 'graphify.status', 'init.list-workspaces',
+  'init.new-workspace', 'init.remove-workspace', 'init.update',
   'inspect-dispatch-isolation', 'lane-evidence-clear', 'lane-evidence-persist', 'lane-evidence-read',
   'learnings.copy', 'learnings.delete', 'learnings.list', 'learnings.prune', 'learnings.query',
   'normalize-test-command', 'package-legitimacy.check', 'pr-subrepo', 'profile-questionnaire', 'profile-sample',
-  'quick-batch.cleanup-entry', 'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
+  'quick-batch.cleanup-entry', 'quick-batch.item', 'quick-batch.merge-manifest', 'quick-tasks-log',
+  'quick-tasks-task-json', 'record-dispatch-isolation', 'research-store.get',
   'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
   'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'review.accept',
@@ -1817,7 +1857,7 @@ const MCP_TEXT: Record<string, string[]> = {
   'quick-batch.complete': ['description', 'directory'],
   'quick-batch.merge-routing': ['detail'],
   'quick-batch.parse-args': ['text', '<1+>'],
-  'quick-tasks-append': ['task', 'directory', 'status', '<1>'],
+  'quick-tasks-append': ['task', 'directory', 'status', 'require-branch', '<1>'],
   'refactor.decline': ['reason'],
   scaffold: ['name'],
   'state.add-blocker': ['text'],

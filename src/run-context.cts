@@ -26,21 +26,24 @@ import phaseId = require('./phase-id.cjs');
 import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: worktree-safety.cjs is an export= CommonJS module
 import worktreeSafety = require('./worktree-safety.cjs');
-import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync } from './shell-command-projection.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { execGit, platformEnsureDir, platformRemoveSync, platformWriteSync, saysNoRepository } from './shell-command-projection.cjs';
+import { requireProjectContext, staysInCheckout, type ProjectContext } from './project-context.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
+import { isSameOnDisk } from './security.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
 import { validateActiveWorkstreamName } from './workstream-name-policy.cjs';
 import { REVIEWER_LANES, LANE_SLUG_RE, mergeReviewerLanes } from './review-lane-descriptor.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878: the call reads loadRegistry from the module at each use
 import capabilityLoader = require('./capability-loader.cjs');
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: quick-batch.cjs is an export= CommonJS module
+import quickBatch = require('./quick-batch.cjs');
+
 const { ERROR_REASON, printableArg } = io;
 const { planningDir, planningRoot, planningPaths, withConfigFileLock } = planningWorkspace;
 const { resolvePhase, phaseDirectoryOptions } = phaseLocator;
 const { normalizePhaseName, samePhaseReference, stripConfiguredProjectCodePrefix, isCustomPhaseId, isUnsafeFolderName } = phaseId;
 const { readSmallRegularFile } = capabilityLedger;
-const { parseWorktreeEntries } = worktreeSafety;
 
 type Reason = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason; message: string };
@@ -91,6 +94,8 @@ interface Grammar {
   refused?: Readonly<Record<string, () => string>>;
   /** `edges`: flags count only before the text and at its end. */
   flagsAt?: 'edges';
+  /** Value flags that cannot stand beside a text in the positionals. */
+  textConflicts?: readonly string[];
   /** The flag of the command that leads to this workflow; dropped when it is the first token. */
   entryFlag?: string;
   /** Values that a step of the workflow stores with `run set`, each with the pattern it has, if any. */
@@ -219,7 +224,7 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--full': { ...SWITCH('full'), implies: ['--discuss', '--research', '--validate'] },
       '--text': SWITCH('text'),
     },
-    steps: { task_text: null, task_dir_name: PHASE_RE },
+    steps: { task_text: null, task_dir_name: PHASE_RE, branch_name: null, annotated_hooks: /^(true|false)$/ },
     project: 'required',
     command: 'quick',
   },
@@ -237,11 +242,13 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
       '--full': () => 'quick-batch does not support --full in v1',
     },
     flagsAt: 'edges',
-    steps: { batch_id: PHASE_RE },
+    steps: { batch_id: PHASE_RE, batch_written: /^yes$/ },
+    // #7888: a list in the text beside --file or --resume is a conflict, as two flags are.
+    textConflicts: ['--file', '--resume'],
     project: 'required',
     command: 'quick-batch',
   },
-  fast: { positionals: [TASK], flags: {}, steps: { task_text: null }, project: 'optional', command: 'fast' },
+  fast: { positionals: [TASK], flags: {}, steps: { task_text: null, commit_message: null }, project: 'optional', command: 'fast' },
   'code-review': {
     positionals: [PHASE],
     flags: {
@@ -304,8 +311,13 @@ interface Clock { now(): number }
 function good<T>(value: T): Result<T> {
   return { ok: true, value };
 }
+/**
+ * The one place where a failure of a run becomes a message, for the terminal and for `--json-errors`: a run id, an
+ * argument or a file name that it quotes is shown with its control and invisible characters escaped (#7888). Commands
+ * in the message stay as they are.
+ */
 function fail<T = never>(reason: Reason, message: string): Result<T> {
-  return { ok: false, reason, message };
+  return { ok: false, reason, message: io.printableMessage(message) };
 }
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const toPosix = (p: string): string => p.split(path.sep).join('/');
@@ -669,6 +681,10 @@ function parseArguments(workflow: string, text: string, cwd: string = process.cw
     if (extra.plain.startsWith('--')) return unknownFlag(extra.plain);
     return fail(ERROR_REASON.UNEXPECTED_ARGUMENT, `unexpected argument "${extra.plain}". ${usageOf(workflow, grammar)}`);
   }
+  const beside = grammar.textConflicts?.find((flag) => typeof values[grammar.flags[flag].key] === 'string');
+  if (beside !== undefined && grammar.positionals.some((p) => typeof values[p.key] === 'string')) {
+    return fail(ERROR_REASON.FLAG_CONFLICT, `${beside} cannot stand beside a task list. ${usageOf(workflow, grammar)}`);
+  }
   return good({ values, ws, run });
 }
 
@@ -695,13 +711,26 @@ const homeRunsFolder = (): RunsFolder => ({ dir: path.join(resolveGsdHome(), '.g
 function* lookupFolders(ctx: ProjectContext): Generator<RunsFolder> {
   const planning = planningDir(ctx, null);
   yield* workstreamFolders(planning);
-  if (ctx.gitCommonDir !== null) {
-    const listed = execGit(['worktree', 'list', '--porcelain'], { cwd: ctx.worktreeRoot });
-    if (listed.exitCode === 0) {
-      const relative = path.relative(ctx.worktreeRoot, planning);
-      for (const { path: checkout } of parseWorktreeEntries(listed.stdout)) {
+  const commonDir = ctx.gitCommonDir;
+  if (commonDir !== null) {
+    // Another checkout has its own copy only of a folder that lies in this one. A `.planning` above the checkout is
+    // one folder for all of them, and is read already. The checkout and the project folder are compared by their real
+    // paths; `.planning` and what lies below it stay as spelled.
+    const real = (dir: string): string => {
+      try { return fs.realpathSync.native(dir); } catch { return dir; }
+    };
+    const inProject = path.join(real(ctx.projectRoot), path.relative(ctx.projectRoot, planning));
+    const relative = path.relative(real(ctx.worktreeRoot), inProject);
+    if (relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative)) {
+      for (const { path: checkout } of worktreeSafety.listWorktrees(ctx.worktreeRoot, execGit, { commonDir }).ownOrGone()) {
         const other = path.resolve(checkout, relative);
-        if (other !== planning) yield* workstreamFolders(other);
+        // On disk names: git's `checkout` and the project's `planning` can spell this checkout's own folder apart.
+        if (isSameOnDisk(other, planning)) continue;
+        // A folder that leads out of that worktree, or lies in another repository, can be that of another project; each
+        // runs folder is asked (#7888).
+        for (const folder of workstreamFolders(other)) {
+          if (staysInCheckout(checkout, folder.dir, commonDir)) yield folder;
+        }
       }
     }
   }
@@ -731,7 +760,7 @@ function trackedNames(dir: string): Set<string> | null {
     env: { LC_ALL: 'C' },
   });
   if (result.exitCode === 0) return new Set(result.stdout.split('\n').filter(Boolean));
-  if (result.exitCode === 127 || /not a git repository/i.test(result.stderr)) return new Set();
+  if (result.exitCode === 127 || saysNoRepository(result.stderr)) return new Set();
   return null;
 }
 
@@ -1035,11 +1064,32 @@ function resumeLine(ctx: ProjectContext, record: RunRecord): string {
   return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record, ctx.projectRoot)].join(' ');
 }
 
-const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string>> = Object.freeze({
+/** The workstream whose planning paths the run uses: that of its batch, which can be in another scope (#7888). */
+function scopeOf(ctx: ProjectContext, record: RunRecord): string | null {
+  const id = record.workflow === 'quick-batch' ? record.steps['batch_id'] ?? record.values['resume'] : null;
+  if (typeof id !== 'string') return record.workstream;
+  const found = quickBatch.findBatchScope(ctx, id);
+  return found.ok ? found.value : record.workstream;
+}
+
+const quickDirOf = (ctx: ProjectContext, record: RunRecord): string =>
+  toPosix(path.join(planningDir(ctx, scopeOf(ctx, record)), 'quick'));
+
+/** `null`: the run has no such value, and `@run:` of it is refused. */
+const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string | null>> = Object.freeze({
   planning_root: (ctx, record) => toPosix(planningDir(ctx, record.workstream)),
   roadmap_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).roadmap),
-  state_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).state),
+  state_path: (ctx, record) => toPosix(planningPaths(ctx, scopeOf(ctx, record)).state),
+  quick_dir: quickDirOf,
+  quick_batches_dir: (ctx, record) => toPosix(path.join(planningDir(ctx, scopeOf(ctx, record)), 'quick-batches')),
+  task_dir: (ctx, record) => {
+    const name = record.workflow === 'quick' ? record.steps['task_dir_name'] : undefined;
+    return name === undefined ? null : `${quickDirOf(ctx, record)}/${name}`;
+  },
   phase_padded: paddedPhase,
+  // ADR-6178 D3: the resolved mode set of a quick run, in the form of `--quick-modes`.
+  quick_modes: (_ctx, record) => (record.workflow !== 'quick' ? null
+    : ['discuss', 'research', 'validate'].filter((mode) => record.values[mode] === true).join(',') || 'none'),
   phase_file_prefix: phaseFilePrefix,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
   resume_command: resumeLine,
@@ -1057,7 +1107,10 @@ function valueOf(ctx: ProjectContext, loaded: LoadedRun, key: string): Result<st
     return value === null ? fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} was given no "${key}"`) : good(value);
   }
   if (Object.hasOwn(record.steps, key)) return good(record.steps[key]);
-  if (Object.hasOwn(DERIVED, key)) return good((DERIVED[key])(ctx, record));
+  if (Object.hasOwn(DERIVED, key)) {
+    const value = DERIVED[key](ctx, record);
+    return value === null ? fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} has no value "${key}"`) : good(value);
+  }
   if (key !== 'phase_dir') return fail(ERROR_REASON.UNKNOWN_RUN_KEY, `the run ${record.run} has no value "${key}"`);
   const checked = checkedPhaseDir(ctx, record);
   if (!checked.ok) return checked;
@@ -1071,11 +1124,14 @@ function valueOf(ctx: ProjectContext, loaded: LoadedRun, key: string): Result<st
 
 function allValues(ctx: ProjectContext, loaded: LoadedRun): Result<{ values: Values; derived: Record<string, string> }> {
   const derived: Record<string, string> = {};
-  for (const key of [...Object.keys(DERIVED), 'phase_dir']) {
-    const value = valueOf(ctx, loaded, key);
-    if (!value.ok) return value;
-    derived[key] = String(value.value);
+  for (const [key, compute] of Object.entries(DERIVED)) {
+    const value = compute(ctx, loaded.record);
+    // A value that this run does not have is left out.
+    if (value !== null) derived[key] = value;
   }
+  const phaseDir = valueOf(ctx, loaded, 'phase_dir');
+  if (!phaseDir.ok) return phaseDir;
+  derived['phase_dir'] = String(phaseDir.value);
   return good({ values: { ...loaded.record.values, ...loaded.record.steps }, derived });
 }
 
@@ -1200,9 +1256,23 @@ function newRunFolder(ctx: ProjectContext, grammar: Grammar, ws: string | null, 
   return good({ dir: path.join(planning, 'runs'), ws });
 }
 
+/** The file that `quick-batch merge-manifest` writes beside the record of a run. It goes when the record goes. */
+const mergeFileOf = (record: string): string => record.replace(/\.json$/, '-merge.json');
+
+/** Remove the merge file of a record. The path of one that cannot be removed, such as a folder, else null. */
+function removeMergeFile(record: string): string | null {
+  try {
+    platformRemoveSync(mergeFileOf(record), { force: true });
+    return null;
+  } catch {
+    return mergeFileOf(record);
+  }
+}
+
 function removeOldRuns(folder: RunsFolder, now: number): void {
   for (const { record, file } of usableRuns([folder])) {
     if (now - Date.parse(record.changed) <= RETENTION_MS) continue;
+    removeMergeFile(file);
     try {
       platformRemoveSync(file, {});
     } catch { /* another process removed it */ }
@@ -1386,18 +1456,19 @@ function listRuns(ctx: ProjectContext): Result<Record<string, unknown>[]> {
   })));
 }
 
-function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: true }> {
+function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: true; left?: string }> {
   const loaded = readRun(ctx, id);
   if (!loaded.ok) return loaded;
   const { dir, file } = loaded.value;
   // Under the lock: a writer that has read the record would else write it again after the removal.
-  return locked<{ run: string; ended: true }>(dir, () => {
+  return locked<{ run: string; ended: true; left?: string }>(dir, () => {
+    const left = removeMergeFile(file);
     try {
       platformRemoveSync(file, {});
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === 'ENOENT' ? notFound(id) : unusable(file, messageOf(error));
     }
-    return good({ run: id, ended: true });
+    return good({ run: id, ended: true, ...(left === null ? {} : { left }) });
   });
 }
 

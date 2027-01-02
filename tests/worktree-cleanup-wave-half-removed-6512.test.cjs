@@ -381,4 +381,96 @@ describe('#6512 wave cleanup of a half-removed worktree', () => {
     assert.equal(others.includes(code), false);
     assert.equal(new Set(Object.values(WAVE_CLEANUP_WARNING)).size, Object.keys(WAVE_CLEANUP_WARNING).length);
   });
+
+  // #7888: a git before 2.36 has no `-z` for `worktree list`.
+  const beforeZ = (args, opts) => (args[0] === 'worktree' && args[1] === 'list' && args.includes('-z')
+    ? { exitCode: 129, stdout: '', stderr: '', signal: null, error: null, timedOut: false }
+    : realExecGit(args, opts));
+  const GITS = [['git with -z', realExecGit], ['git before 2.36', beforeZ]];
+
+  /** A folder that holds another repository in place of the worktree, made in the way `kind` names. */
+  const FOREIGN = {
+    'another repository on the same branch': (w) => {
+      fs.mkdirSync(w.wt);
+      git(w.wt, ['init', '-q', '-b', w.branch]);
+      git(w.wt, ['-c', 'user.name=o', '-c', 'user.email=o@o.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'o']);
+    },
+    'another repository on another branch': (w) => {
+      fs.mkdirSync(w.wt);
+      git(w.wt, ['init', '-q', '-b', 'theirs']);
+      git(w.wt, ['-c', 'user.name=o', '-c', 'user.email=o@o.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'o']);
+    },
+    'a linked worktree of another repository': (w) => {
+      const other = makeRepo();
+      git(other, ['worktree', 'add', '-q', '-b', w.branch, w.wt]);
+    },
+  };
+
+  for (const [name, execGit] of GITS) {
+    const wave = (repo, w) => runWave(repo, [w], { deps: { execGit } });
+
+    test(`[security] a half-removed and a gone worktree are merged and removed, ${name}`, () => {
+      for (const [hex, make, code] of [
+        ['f134567', halfRemove, WAVE_CLEANUP_WARNING.ACCEPTED_HALF_REMOVED_WORKTREE],
+        ['f234567', (w) => cleanup(w.wt), WAVE_CLEANUP_WARNING.ACCEPTED_ABSENT_WORKTREE],
+      ]) {
+        const repo = makeRepo();
+        const w = addWorktree(repo, hex);
+        make(w);
+        assertRemovedAndMerged(repo, w, wave(repo, w), [code]);
+      }
+    });
+
+    test(`[security] a folder whose .git leads elsewhere is not removed, ${name}`, () => {
+      for (const [kind, make] of Object.entries(FOREIGN)) {
+        const repo = makeRepo();
+        const w = addWorktree(repo, 'f334567');
+        cleanup(w.wt);
+        make(w);
+        fs.writeFileSync(path.join(w.wt, 'theirs.txt'), 'theirs\n');
+
+        const result = wave(repo, w);
+
+        assert.equal(result.entries[0].status, 'blocked', kind);
+        assert.deepEqual([fs.existsSync(path.join(w.wt, '.git')), fs.readFileSync(path.join(w.wt, 'theirs.txt'), 'utf8')], [true, 'theirs\n'], kind);
+        assert.deepEqual({ ...state(repo, w) }, { folder: true, branch: true, listed: true, merged: false }, kind);
+      }
+    });
+
+    test(`[security] a plain folder with .planning in place of the worktree is kept, ${name}`, () => {
+      const repo = makeRepo();
+      const w = addWorktree(repo, 'f434567');
+      cleanup(w.wt);
+      fs.mkdirSync(path.join(w.wt, '.planning'), { recursive: true });
+      fs.writeFileSync(path.join(w.wt, '.planning', 'STATE.md'), 'theirs\n');
+
+      assertKept(repo, w, wave(repo, w), 'worktree_has_work', { merged: true });
+    });
+  }
+
+  // ADR-5812 decision 4: every file under a `.planning/` folder is user data, at any depth.
+  test('[security] an ignored sub/.planning file keeps the folder, and a harness copy of it does not', () => {
+    const rel = path.join('sub', '.planning', 'STATE.md');
+    const put = (root) => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), 'state\n');
+    };
+    for (const copied of [false, true]) {
+      const repo = makeRepo();
+      fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.planning/\n');
+      const w = addWorktree(repo, 'f534567');
+      halfRemove(w);
+      put(w.wt);
+      if (copied) put(repo);
+
+      const result = runWave(repo, [w]);
+
+      if (copied) {
+        assertRemovedAndMerged(repo, w, result, [WAVE_CLEANUP_WARNING.ACCEPTED_HALF_REMOVED_WORKTREE]);
+      } else {
+        assertKept(repo, w, result, 'worktree_has_work', { merged: true });
+        assert.ok(result.entries[0].stderr.includes('sub/.planning/STATE.md'), result.entries[0].stderr);
+      }
+    }
+  });
 });

@@ -33,7 +33,7 @@ Or point at a file containing the list:
 /gsd-quick-batch --file .planning/my-tasks.md
 ```
 
-The file has to lie in `.planning/`; a file anywhere else is refused.
+The file has to lie in `.planning/`. A file in a different folder is refused. GSD reads a relative path from `.planning/`, and then from the project root.
 
 Each item gets its own quick id, its own directory under
 `.planning/quick/`, and (when isolation is available) its own worktree — the
@@ -50,6 +50,11 @@ dispatched together.
 | `--validate` | Enables the per-item plan-checker loop (max 2 iterations, same cap as `/gsd-quick --validate`) and post-merge verification. |
 | `--research` | Dispatches a focused researcher per item before planning. |
 | `--resume <batch-id>` | Skips task-list parsing and batch creation entirely — loads the existing batch and dispatches only its still-eligible items. |
+| `--ws <name>` | Stores a new batch in this workstream. |
+
+A batch stores its `--validate` and `--research` choice when you create it. A resume uses the stored choice, so you do not give the flags again. A resume with a different choice is refused, and the message names the stored choice.
+
+Put a mode flag before the task list or at the end of the text. Inside a list item it is task text.
 
 **Not supported in v1:** `--discuss` and `--full` are rejected with a usage
 error before any dispatch. If a task genuinely needs a discussion phase, run
@@ -72,8 +77,8 @@ the isolation mode:
 
 | Isolation | Effect on the mutating (executor/worktree) stage |
 |---|---|
-| `harness-worktree` / `orchestrator-worktree` | Runs up to the effective concurrency computed above. |
-| `none` (no worktree isolation available, or `workflow.use_worktrees=false`) | Forced to concurrency **1**, regardless of `--jobs` or capacity — everything executes sequentially on the primary checkout. |
+| `harness-worktree` | Runs up to the effective concurrency computed above. |
+| `none` (no worktree isolation available, an `orchestrator-worktree` host, or `workflow.use_worktrees=false`) | Forced to concurrency **1**, regardless of `--jobs` or capacity — everything executes sequentially on the primary checkout. |
 
 This cap applies **only** to the mutating stage. Planning and research are
 never worktree-isolated, so they run at full effective concurrency even when
@@ -104,9 +109,14 @@ a dependent item's wave always comes strictly after its dependency's.
 ## Resuming and failure recovery
 
 A batch's `BATCH.json` (`.planning/quick-batches/<batch-id>/`) tracks every
-item's status. Re-run with `--resume <batch-id>` at any point — including
+item's status. A batch of a `--ws` run is in `.planning/workstreams/<name>/quick-batches/`. Give the same `--ws` when you resume it. Re-run with `--resume <batch-id>` at any point — including
 after a crash — and the coordinator re-derives which items are still
 runnable:
+
+A resume accepts new commits on top of the last head that the batch recorded. It
+refuses a HEAD that does not descend from that head, for example after a reset, a
+rebase or a change of branch. It also refuses when git cannot tell. The message
+gives the cause and the command to recover.
 
 | Outcome | What happens | Recoverable via `--resume`? |
 |---|---|---|

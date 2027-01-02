@@ -127,7 +127,6 @@ describe('executor-state-sections (#6388)', () => {
       swap('Prompt: `' + WS_LINE + '`, task range,', 'Prompt: task range,'), /segment executors' prompt must carry the workstream line/],
     ['the workstream line gone from the quick executor prompt', QUICK, swap(`${WS_LINE}\n`, ''), /quick executor prompt must carry the workstream line/],
     ['the workstream line with a hard-coded name in quick-batch', QUICK_BATCH, swap(WS_LINE, '<workstream>GSD_WS="--ws main"</workstream>'), /quick-batch harness executor prompt must carry the workstream line/],
-    ['the {GSD_WS} mapping gone from quick-batch', QUICK_BATCH, swap("   - `{GSD_WS}` = this run's `GSD_WS` (`--ws <name>`, or empty).\n", ''), /quick-batch must map \{GSD_WS\}/],
     // No STATE.md in the four executor required-reading blocks.
     ['STATE.md back in the execute-phase harness prompt', EXECUTE_PHASE,
       insertAfter('       - ${PROJECT_ROOT}/{phase_dir}/{plan_file} (Plan)', '       - ${PROJECT_ROOT}/{state_rel} (State)'), /harness executor prompt must not list STATE\.md/],
@@ -142,7 +141,7 @@ describe('executor-state-sections (#6388)', () => {
       swap('- ${STATE_PATH} (Project State)', '- ${STATE_PATH} (Project State, sections only)'), /quick planner's required reading keeps STATE\.md/],
     ['STATE.md back in the quick-batch harness prompt', QUICK_BATCH,
       insertAfter('   - ${ITEM_DIR}/${quick_id}-PLAN.md (Plan)', '   - .planning/STATE.md (State)'), /quick-batch harness executor prompt must not list STATE\.md/],
-    ['a {state_rel} mapping back in quick-batch', QUICK_BATCH, appendLine('`{state_rel}` = `.planning/STATE.md`'), /no \{state_rel\} mapping may be left/],
+    ['a {state_rel} mapping back in quick-batch', QUICK_BATCH, appendLine('`{state_rel}` = `.planning/STATE.md`'), /no \{state_rel\} placeholder may be left in the quick-batch step/],
     // The required-reading block itself: found exactly once, and closed.
     ['the quick-batch required-reading block left open', QUICK_BATCH, swapFirst('   </required_reading>', '   (end)'), /does not close/],
     ['a second executor block in quick.md', QUICK, appendLine('<required_reading>\n- ${QUICK_DIR}/${quick_id}-PLAN.md (Plan)\n</required_reading>'), /2 <required_reading> blocks list/],

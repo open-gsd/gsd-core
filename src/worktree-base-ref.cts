@@ -28,6 +28,10 @@ const { resolveConfigValue } = valueResolver;
 import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: io.cts is CommonJS
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: cli-exit.cts is an `export =` module
+import cliExit = require('./cli-exit.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7888: worktree-safety.cjs is an export= CommonJS module
+import worktreeSafety = require('./worktree-safety.cjs');
 
 /** A call of `base-check` or `set-baseref` that is refused: the CLI answers it as a usage error (exit 2). */
 export class BaseRefUsageError extends Error {}
@@ -380,16 +384,8 @@ export function cmdWorktreeBaseCheck(
   // the CLI's --pick capture intercepts writeSync, and command substitution
   // is a pipe — via process.stdout.write a `$(gsd-tools … --pick x)` capture
   // received the full JSON instead of the picked field, so the workflow
-  // auto-degrade guards never matched (#3659 review). Short-count loop per
-  // io.cjs writeAllSync's rationale (a non-blocking pipe can accept partial
-  // writes).
-  const write = deps?.write ?? ((s: string) => {
-    const buf = Buffer.from(s, 'utf8');
-    let offset = 0;
-    while (offset < buf.length) {
-      offset += fs.writeSync(1, buf, offset, buf.length - offset);
-    }
-  });
+  // auto-degrade guards never matched (#3659 review).
+  const write = deps?.write ?? ((s: string) => { cliExit.writeAllSync(1, s); });
   write(JSON.stringify(result, null, 2) + '\n');
   return result;
 }
@@ -460,16 +456,8 @@ export function cmdWorktreeSetBaseRef(
   // the CLI's --pick capture intercepts writeSync, and command substitution
   // is a pipe — via process.stdout.write a `$(gsd-tools … --pick x)` capture
   // received the full JSON instead of the picked field, so the workflow
-  // auto-degrade guards never matched (#3659 review). Short-count loop per
-  // io.cjs writeAllSync's rationale (a non-blocking pipe can accept partial
-  // writes).
-  const write = deps?.write ?? ((s: string) => {
-    const buf = Buffer.from(s, 'utf8');
-    let offset = 0;
-    while (offset < buf.length) {
-      offset += fs.writeSync(1, buf, offset, buf.length - offset);
-    }
-  });
+  // auto-degrade guards never matched (#3659 review).
+  const write = deps?.write ?? ((s: string) => { cliExit.writeAllSync(1, s); });
   write(JSON.stringify(output, null, 2) + '\n');
   return output;
 }
@@ -642,14 +630,12 @@ export function observeHarnessForkFromHead(deps: {
   //    non-zero exit, or a throwing execGit — is an inconclusive observation,
   //    never a crash: the caller falls through to its existing flow (#4588).
   try {
-    const list = execGit(['worktree', 'list', '--porcelain'], { cwd });
+    const { result: list, ownOrGone } = worktreeSafety.listWorktrees(cwd, execGit);
     if (isExecGitTimeout(list) || list.exitCode !== 0) {
       return { confirmed: false, source: 'none', worktreePath: null, worktreeHead: null };
     }
-    const candidates = String(list.stdout || '')
-      .split('\n\n')
-      .map((block) => block.split('\n').find((l) => l.startsWith('worktree '))?.slice('worktree '.length).trim())
-      .filter((p): p is string => !!p && p.includes('/.claude/worktrees/agent-'));
+    // git runs in each of these folders, so a folder that now holds something else is left out.
+    const candidates = ownOrGone((entry) => entry.path.includes('/.claude/worktrees/agent-')).map((entry) => entry.path);
     for (const wtPath of candidates) {
       const status = execGit(['-C', wtPath, 'status', '--porcelain'], { cwd });
       if (isExecGitTimeout(status) || status.exitCode !== 0) continue;

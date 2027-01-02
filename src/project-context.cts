@@ -25,12 +25,12 @@ import os from 'node:os';
 import configFileReadMod = require('./config-file-read.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- worktree-safety.cjs is an export= CommonJS module
 import worktreeSafetyMod = require('./worktree-safety.cjs');
-import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, saysNoRepository, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
 import { onlyBareRepositoryConfig } from './read-only-git-env.cjs';
 import { NO_PLANTED_REPOSITORY } from './git-info-exclude.cjs';
 const { readConfigFileBounded } = configFileReadMod;
-const { DEFAULT_GIT_TIMEOUT_MS, parseWorktreeEntries } = worktreeSafetyMod;
+const { DEFAULT_GIT_TIMEOUT_MS } = worktreeSafetyMod;
 
 const FIND_PROJECT_ROOT_MAX_DEPTH = 10;
 
@@ -60,6 +60,8 @@ export interface ProjectContext {
   readonly gitCommonDir: string | null;
   /** Invariant: isLinkedWorktree ⇔ worktreeRoot !== repoRoot. */
   readonly isLinkedWorktree: boolean;
+  /** The directory that the context was resolved from (the shell's, or `--project-dir`). Absent in a built stand-in. */
+  readonly startDir?: string;
   readonly provenance: ProjectContextProvenance;
 }
 
@@ -139,7 +141,7 @@ export function walkUpForPlanning(startDir: string): PlanningWalk {
   // A `.planning` that is itself a symlink is a deliberate hop into a separate
   // tree (the documented "keep planning content out of the tracked repo"
   // convention: `.planning -> ~/.gsd-external-planning/<project>/`, its own git
-  // repo). `fs.existsSync(d + '/.git')` DEREFERENCES `d`, so at `d ===
+  // repo). A look for `d + '/.git'` DEREFERENCES `d`, so at `d ===
   // <the .planning symlink path>` it finds the EXTERNAL store's `.git`, and
   // both isInsideGitRepo/nearestGitRoot misread it as a crossed nested-child-
   // repo boundary (#2843's guard). `fs.lstatSync` does not dereference its
@@ -158,15 +160,12 @@ export function walkUpForPlanning(startDir: string): PlanningWalk {
     }
   }
 
-  // Walk upward, mirroring isInsideGitRepo from the CJS reference.
+  // Walk upward, mirroring isInsideGitRepo from the CJS reference. A border is an entry that detection and git take
+  // (`hasGitEntry`): a folder without HEAD is none, and one that cannot be read is one.
   function isInsideGitRepo(candidateParent: string): boolean {
     let d = resolvedStart;
     while (d !== fsRoot) {
-      try {
-        if (!isSymlinkedPlanningDir(d) && fs.existsSync(d + path.sep + '.git')) return true;
-      } catch {
-        // ignore
-      }
+      if (!isSymlinkedPlanningDir(d) && hasGitEntry(d)) return true;
       if (d === candidateParent) break;
       const next = path.dirname(d);
       if (next === d) break;
@@ -187,11 +186,7 @@ export function walkUpForPlanning(startDir: string): PlanningWalk {
     let d = from;
     while (d !== fsRoot) {
       if (d === upTo) break;
-      try {
-        if (!isSymlinkedPlanningDir(d) && fs.existsSync(d + path.sep + '.git')) return d;
-      } catch {
-        // ignore
-      }
+      if (!isSymlinkedPlanningDir(d) && hasGitEntry(d)) return d;
       const next = path.dirname(d);
       if (next === d) break;
       d = next;
@@ -745,11 +740,10 @@ export function gitCanMoveProjectFolder(start: string): boolean {
 function layoutAt(start: string, realStart: string, dir: string, dotGit: string, entry: fs.Stats): GitFacts | null {
   if (entry.isDirectory()) {
     // A main checkout. git prints the common dir relative to the working
-    // directory here, and the caller resolves it against `start`, so the
-    // spelling of `start` is kept: `<start>/.git`, or `<start>/../../.git`.
+    // directory here: `.git`, or `../../.git` from below the top.
     if (!isGitDir(dotGit) || lstatOrNull(path.join(dotGit, 'commondir')) !== null) return null;
     if (!configKeepsLayout(dotGit) || !ownedByThisUser(dir, dotGit)) return null;
-    return okFacts(dir, dir, path.resolve(start, path.relative(realStart, dir), '.git'));
+    return okFacts(dir, dir, gitAnswerPath(start, path.join(path.relative(realStart, dir), '.git'), fs.realpathSync.native));
   }
   if (!entry.isFile()) return null; // a symlink, or something that is not a git entry
 
@@ -869,15 +863,30 @@ export interface GitProbeOptions {
    * with the top level keeps its single-spawn budget this way.
    */
   readonly queries?: readonly string[];
+  /**
+   * stdout holds the paths as git printed them, less the last line end: a fixed line is asked for after them, so that
+   * the trim of the seam takes nothing off a path (#7888). The call stays one.
+   */
+  readonly whole?: boolean;
 }
 
 function probeOpts(dir: string, opts: GitProbeOptions | undefined): { cwd: string; timeout?: number } {
   return opts?.timeout === undefined ? { cwd: dir } : { cwd: dir, timeout: opts.timeout };
 }
 
+/** The line that `--is-inside-work-tree` adds. A carriage return before it belongs to a path, except on Windows. */
+const LAST_LINE = process.platform === 'win32' ? /\r?\n(?:true|false)(?:\r?\n)?$/ : /\n(?:true|false)\n?$/;
+
+function probe(dir: string, runner: GitProbeRunner, queries: readonly string[], opts: GitProbeOptions | undefined): SpawnResultOutput {
+  const args = [...(opts?.leading ?? []), 'rev-parse', ...queries];
+  if (!opts?.whole) return runner(args, probeOpts(dir, opts));
+  const answer = runner([...args, '--is-inside-work-tree'], probeOpts(dir, opts));
+  return answer.exitCode === 0 ? { ...answer, stdout: String(answer.stdout).replace(LAST_LINE, '') } : answer;
+}
+
 /** `git rev-parse --show-toplevel` in `dir`: the top level of the work tree that owns `dir`. */
 export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
-  return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
+  return probe(dir, runner, [...(opts?.queries ?? []), '--show-toplevel'], opts);
 }
 
 /** The answer of `probeOwnRepository`. */
@@ -918,6 +927,27 @@ export function readOwnGitEntry(dir: string): OwnGitEntry {
 }
 
 /**
+ * `readOwnGitEntry` for a project root, where a `.git` link that leads nowhere is an entry that git cannot use, not
+ * an absent one (#7317). A link to a folder without `HEAD` is `none`, as that folder is.
+ */
+export function readRootGitEntry(dir: string): OwnGitEntry {
+  const entry = readOwnGitEntry(dir);
+  if (entry.kind !== 'none') return entry;
+  const dotGit = path.join(dir, '.git');
+  try {
+    if (!fs.lstatSync(dotGit).isSymbolicLink()) return entry;
+  } catch {
+    return entry;
+  }
+  try {
+    fs.statSync(dotGit);
+    return entry;
+  } catch {
+    return { kind: 'found' };
+  }
+}
+
+/**
  * #8113: the rule of a folder list: is a `.git` entry there? It is when `readOwnGitEntry` finds one,
  * or cannot read one that is there. A folder that cannot be entered shows none.
  * configuration.cts holds a copy of this rule.
@@ -944,81 +974,243 @@ export function probeOwnRepository(dir: string, runner: GitProbeRunner, opts?: O
   if (entry.kind === 'unreadable') return entry;
   const result = probeGitTopLevel(dir, runner, { ...opts, leading: [...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? [])] });
   if (result.exitCode !== 0) return { kind: 'no-answer', result };
+  // The seam trims what git prints, so the top of a folder whose name ends in white space is asked for again.
+  const whole = /\s$/.test(dir)
+    ? wholeGitPath((args) => runner([...NO_PLANTED_REPOSITORY, ...(opts?.leading ?? []), ...args], probeOpts(dir, opts)), '--show-toplevel')
+    : null;
+  const topLevel = whole ?? result.stdout;
   // `.native` (in `sameRealPath`) expands Windows 8.3 short names the way git's long-form path does.
-  return { kind: sameRealPath(result.stdout, dir) ? 'own' : 'other-top-level', topLevel: result.stdout };
+  return { kind: sameRealPath(topLevel, dir) ? 'own' : 'other-top-level', topLevel };
+}
+
+/**
+ * The path that `rev-parse <query>` prints, read whole, or null. A second query prints a fixed line after it, so that
+ * the trim of the seam leaves the end of the path, and one line end is removed with that line.
+ */
+export function wholeGitPath(run: (args: string[]) => SpawnResultOutput, ...query: string[]): string | null {
+  const answer = run(['rev-parse', ...query, '--is-inside-work-tree']);
+  // A carriage return at the end belongs to the path, except on Windows. The seam trims the last line end; a caller's
+  // own runner may leave it.
+  const pattern = process.platform === 'win32' ? /^([\s\S]+?)\r?\n(?:true|false)(?:\r?\n)?$/ : /^([\s\S]+?)\n(?:true|false)\n?$/;
+  return answer.exitCode === 0 ? pattern.exec(String(answer.stdout))?.[1] ?? null : null;
+}
+
+/**
+ * Whether the way from the work tree `checkout` down to `target`, a folder in it, stays with that work tree and the
+ * repository `commonDir`. A link (a junction counts as one) must lead to a place in the work tree, whose way is asked in
+ * the same way. A folder below the top with a `.git` entry must be of that repository: one of its work trees, whose
+ * common folder it is, or a submodule, whose git folder lies below `modules` of the common folder or of one of its
+ * worktrees. A step that is not there ends the way; a loop of
+ * links, or a step that cannot be read, does not stay. For the folders of ANOTHER work tree: what lies behind another
+ * step can be that of another project (#7888).
+ */
+export function staysInCheckout(checkout: string, target: string, commonDir: string): boolean {
+  const real = (at: string): string | null => {
+    try {
+      return fs.realpathSync.native(at);
+    } catch {
+      return null;
+    }
+  };
+  /** null: nothing is there. undefined: it cannot be read. */
+  const entry = (at: string): fs.Stats | null | undefined => {
+    try {
+      return fs.lstatSync(at);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? null : undefined;
+    }
+  };
+  const root = real(checkout);
+  const common = real(commonDir);
+  if (root === null || common === null) return false;
+  /** The steps from `base` down to `at`, or null where `at` does not lie in it. */
+  const below = (base: string, at: string): string[] | null => {
+    const relative = path.relative(base, at);
+    const steps = relative.split(path.sep).filter(Boolean);
+    return path.isAbsolute(relative) || steps[0] === '..' ? null : steps;
+  };
+  /** Whether the `.git` entry of `folder` is of this repository: one of its work trees, or a submodule of it. */
+  const ofThisRepository = (folder: string): boolean => {
+    const led = commonDirAt(folder);
+    const shared = led === null ? null : real(led);
+    if (shared !== null && below(common, shared)?.length === 0) return true;
+    const gitDir = gitDirAt(folder);
+    const own = gitDir === null ? null : real(gitDir);
+    const steps = own === null ? null : below(common, own);
+    if (steps === null) return false;
+    return (steps[0] === 'modules' && steps.length > 1)
+      || (steps[0] === 'worktrees' && steps[2] === 'modules' && steps.length > 3);
+  };
+  const walk = (steps: readonly string[]): boolean => {
+    let at = root;
+    for (const step of steps) {
+      at = path.join(at, step);
+      const found = entry(at);
+      if (found === null) return true;
+      if (found === undefined) return false;
+      if (found.isSymbolicLink()) {
+        // A real path holds no link, so the walk of it ends.
+        const led = real(at);
+        const inside = led === null ? null : below(root, led);
+        if (led === null || inside === null || !walk(inside)) return false;
+        at = led;
+        continue;
+      }
+      const dotGit = entry(path.join(at, '.git'));
+      if (dotGit === undefined || (dotGit !== null && !ofThisRepository(at))) return false;
+    }
+    return true;
+  };
+  return walk(path.relative(checkout, target).split(path.sep).filter(Boolean));
+}
+
+/**
+ * The repository whose common git folder is `commonDir`, read without git; null asks git for that folder from `start`,
+ * when it is first needed.
+ * `holds`: a folder is proven to be of it, being the common folder (the main entry of a submodule or of a separate git
+ * dir) or having a `.git` entry that leads there.
+ * `folders`: the paths it names, without a look into any of them: its main entry, and what each `gitdir` file of
+ * `worktrees` names.
+ */
+export function repositoryAt(commonDir: string | null, start: string, run: (args: string[]) => SpawnResultOutput) {
+  let known: string | null | undefined;
+  const common = (): string | null => {
+    if (known !== undefined) return known;
+    const asked = commonDir === null ? wholeGitPath(run, '--git-common-dir') : null;
+    known = commonDir ?? (asked === null ? null : gitAnswerPath(start, asked, fs.realpathSync.native));
+    return known;
+  };
+  return {
+    holds(folder: string): boolean {
+      const own = common();
+      if (own === null) return false;
+      const led = commonDirAt(folder);
+      return sameRealPath(folder, own) || (led !== null && sameRealPath(led, own));
+    },
+    folders(): ReadonlySet<string> {
+      const named = new Set<string>();
+      const own = common();
+      if (own === null) return named;
+      let real = path.resolve(own);
+      try { real = fs.realpathSync.native(own); } catch { /* the spelled folder stands */ }
+      for (const dir of [path.resolve(own), real]) {
+        named.add(dir);
+        if (path.basename(dir) === '.git') named.add(path.dirname(dir));
+      }
+      let entries: string[] = [];
+      try { entries = fs.readdirSync(path.join(real, 'worktrees')); } catch { /* no linked worktree */ }
+      for (const entry of entries) {
+        const admin = path.join(real, 'worktrees', entry);
+        const text = readSmallFile(path.join(admin, 'gitdir'), GIT_POINTER_MAX_BYTES);
+        if (text === null) continue;
+        const file = path.resolve(admin, text.replace(/\r?\n$/, ''));
+        named.add(path.basename(file) === '.git' ? path.dirname(file) : file);
+      }
+      return named;
+    },
+  };
+}
+
+/** The git folder that the `.git` entry of `folder` names, or null where there is none to read. */
+function gitDirAt(folder: string): string | null {
+  const dotGit = path.join(folder, '.git');
+  const entry = lstatOrNull(dotGit);
+  if (entry?.isDirectory()) return dotGit;
+  // Read whole: the path may hold a line break, and git takes off only the line ends at the end.
+  const pointer = entry?.isFile() ? readSmallFile(dotGit, GIT_POINTER_MAX_BYTES) : null;
+  const named = pointer === null ? null : (/^gitdir: ([\s\S]+?)[\r\n]*$/.exec(pointer)?.[1] ?? null);
+  return named === null ? null : path.resolve(folder, named);
+}
+
+/** The common git folder that the `.git` entry of `folder` leads to, or null where there is none to read. */
+function commonDirAt(folder: string): string | null {
+  const gitDir = gitDirAt(folder);
+  if (gitDir === null || gitDir === path.join(folder, '.git')) return gitDir;
+  const common = readSmallFile(path.join(gitDir, 'commondir'), GIT_POINTER_MAX_BYTES);
+  return common === null ? gitDir : path.resolve(gitDir, common.replace(/\r?\n$/, ''));
 }
 
 /** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
 export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
-  return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
+  return probe(dir, runner, ['--git-dir', '--git-common-dir'], opts);
 }
 
 /**
- * #6919: git runs in the physical directory, so a relative path it prints is relative to that, not to
- * a start that is itself a symlink to a nested directory. Same question as the check on `start`,
- * asked again from the real start. Returns the common dir resolved from the real start when the two
- * dirs are one there; null when they are not, or the start has no other spelling or cannot be resolved.
+ * A path that git printed, as the caller in `start` names it. git runs in the real folder, so what it prints
+ * relative is relative to that folder, and `..` through a link leaves another one (#6919, #7888). The
+ * spelling of `start` is kept where it names the same place.
  */
-function commonDirFromPhysicalStart(start: string, gitDirText: string, commonText: string, realpath: (p: string) => string): string | null {
+export function gitAnswerPath(start: string, text: string, realpath: (p: string) => string): string {
+  const spelled = path.resolve(start, text);
   let physical: string;
   try {
-    physical = realpath(start);
+    physical = path.resolve(realpath(start), text);
   } catch {
-    return null;
+    return spelled;
   }
-  if (physical === start) return null;
-  const commonDir = path.resolve(physical, commonText);
-  return sameCheckout(path.resolve(physical, gitDirText), commonDir, realpath) ? commonDir : null;
+  return sameCheckout(spelled, physical, realpath) ? spelled : physical;
 }
 
 function readGitFacts(start: string, execGit: ExecGitFn, realpath: (p: string) => string): GitFacts {
-  const run = (args: string[]): SpawnResultOutput => {
+  const run = (args: string[], env?: Record<string, string>): SpawnResultOutput => {
     try {
-      return execGit(args, { cwd: start, timeout: DEFAULT_GIT_TIMEOUT_MS });
+      return execGit(args, { cwd: start, timeout: DEFAULT_GIT_TIMEOUT_MS, ...(env && { env }) });
     } catch (err) {
       // The seam never throws; an injected stand-in might. Same degradation as a spawn failure.
       return { exitCode: 1, stdout: '', stderr: '', signal: null, error: err instanceof Error ? err : new Error(String(err)), timedOut: false };
     }
   };
 
-  const rev = run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir']);
+  // English: `saysNoRepository` below reads the message.
+  // The last query prints `true` after the paths, so that the trim of the seam takes nothing off a path.
+  const rev = run(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir', '--is-inside-work-tree'], { LC_ALL: 'C' });
   if (rev.timedOut) return lexicalFacts(start, 'git_timed_out', true, [GIT_TIMED_OUT_WARNING]);
   if (rev.error) return lexicalFacts(start, 'git_unavailable', true, [GIT_UNAVAILABLE_WARNING]);
   if (rev.exitCode !== 0) {
     // Only git's own "not a git repository" is a claim about the directory; any other
     // failure (dubious ownership, corrupt repo) says nothing, so it degrades.
-    if (/not a git repository/i.test(String(rev.stderr || ''))) return lexicalFacts(start, 'not_git_repo', false, []);
+    if (saysNoRepository(rev.stderr)) return lexicalFacts(start, 'not_git_repo', false, []);
     return lexicalFacts(start, 'git_error', true, [GIT_ERROR_WARNING]);
   }
-  const [topText = '', gitDirText = '', commonText = ''] = String(rev.stdout || '')
-    .split(/\r?\n/)
-    .map((line) => line.trim());
+  // git prints one path on a line and escapes none, so a line break in a path adds a line. Three lines are three whole
+  // paths, and nothing is taken off them, since a folder name can end in a space. With more lines the paths are cut,
+  // and each is asked for on its own.
+  let lines = String(rev.stdout || '').split(process.platform === 'win32' ? /\r?\n/ : '\n');
+  if (lines[lines.length - 1] === 'true' || lines[lines.length - 1] === 'false') lines.pop();
+  if (lines.length > 3) {
+    const whole = ['--show-toplevel', '--git-dir', '--git-common-dir'].map((query) => wholeGitPath(run, query));
+    if (whole.includes(null)) return lexicalFacts(start, 'git_error', true, [GIT_ERROR_WARNING]);
+    lines = whole as string[];
+  }
+  const [topText = '', gitDirText = '', commonText = ''] = lines;
   if (topText === '') return lexicalFacts(start, 'not_git_repo', false, []);
   const worktreeRoot = path.resolve(start, topText);
-  const gitCommonDir = commonText !== '' ? path.resolve(start, commonText) : null;
+  const gitCommonDir = commonText !== '' ? gitAnswerPath(start, commonText, realpath) : null;
   // #6919: git prints --git-dir and --git-common-dir in different spellings for one `.git`.
-  // After path.resolve the strings still differ when the start directory is not in git's own
-  // spelling (an 8.3 short name or a symlinked alias), so linked is decided by directory
-  // identity through the resolver's realpath seam, not by comparing the strings.
-  const linkedFromStart = gitDirText !== '' && gitCommonDir !== null
-    && !sameCheckout(path.resolve(start, gitDirText), gitCommonDir, realpath);
-  const physicalCommonDir = linkedFromStart ? commonDirFromPhysicalStart(start, gitDirText, commonText, realpath) : null;
-  const linked = linkedFromStart && physicalCommonDir === null;
+  // The strings can still differ when the start directory is not in git's own spelling
+  // (an 8.3 short name or a symlinked alias), so linked is decided by directory identity
+  // through the resolver's realpath seam, not by comparing the strings.
+  const linked = gitDirText !== '' && gitCommonDir !== null
+    && !sameCheckout(gitAnswerPath(start, gitDirText, realpath), gitCommonDir, realpath);
 
   // A main checkout is its own repo root: no second git process.
   if (!linked) {
-    return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir: physicalCommonDir ?? gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
+    return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
 
-  const listed = run(['worktree', 'list', '--porcelain']);
+  const worktrees = worktreeSafetyMod.listWorktrees(start, (args) => run(args), { commonDir: gitCommonDir });
+  const listed = worktrees.result;
   if (listed.timedOut) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_timed_out', degraded: true, warnings: [GIT_TIMED_OUT_WARNING] };
   if (listed.error) return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'git_unavailable', degraded: true, warnings: [GIT_UNAVAILABLE_WARNING] };
-  if (listed.exitCode !== 0) {
+  // A null main checkout is a path that git names and that is not whole. A first worktree that is gone, or holds
+  // something else, is no failed answer of git: the checkout is then its own repo root, as without a main one.
+  const main = listed.exitCode === 0 ? worktrees.main() : undefined;
+  if (listed.exitCode !== 0 || main === null) {
     return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'worktree_list_failed', degraded: true, warnings: [GIT_WORKTREE_LIST_WARNING] };
   }
-  const firstNonBare = parseWorktreeEntries(listed.stdout).find((entry) => !entry.bare);
-  if (firstNonBare) {
-    return { worktreeRoot, repoRoot: path.resolve(start, firstNonBare.path), gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
+  if (main) {
+    return { worktreeRoot, repoRoot: path.resolve(start, main.path), gitCommonDir, reason: 'ok', degraded: false, warnings: [] };
   }
   return { worktreeRoot, repoRoot: worktreeRoot, gitCommonDir, reason: 'bare_main_worktree', degraded: false, warnings: [] };
 }
@@ -1089,6 +1281,7 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
     repoRoot: facts.repoRoot,
     gitCommonDir: facts.gitCommonDir,
     isLinkedWorktree,
+    startDir: start,
     provenance,
   });
 }

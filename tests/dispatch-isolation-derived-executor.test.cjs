@@ -17,6 +17,7 @@ const path = require('node:path');
 
 const { runGsdTools, createTempProject, createTempGitProject, homeSandboxEnv, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { runNode, runGit, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
 const { SENTINEL_RELATIVE_PATH, SENTINEL_MAX_BYTES, readSentinel } = require('../hooks/lib/isolation-sentinel.js');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
@@ -381,8 +382,7 @@ describe('#6213 an executor_types list that cannot fit the record is truncated v
     // This branch re-derives the #683 base-check degrade on a query with no --plan (#4222): a git fixture
     // with no fork base reads `fork-ref-unknown` and records `none`. Give it a fork base at HEAD, so the
     // phase-level records stay on the natural capability these tests are about.
-    const forkBase = runGit(['update-ref', 'refs/remotes/origin/HEAD', 'HEAD'], { cwd: root, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-    assert.equal(forkBase.exitCode, 0, forkBase.stderr);
+    gitOrThrow(['update-ref', 'refs/remotes/origin/HEAD', 'HEAD'], { cwd: root });
     agentsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-phase-level-trunc-agents-'));
     fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude' }));
     const phaseDir = path.join(root, '.planning', 'phases', '02-api');

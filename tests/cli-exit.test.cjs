@@ -674,7 +674,8 @@ describe('regressions', () => {
       // #7517 adds LOCK_UNAVAILABLE for a `.planning` lock that cannot be taken: 51 -> 52.
       // #7875 adds WRONG_LAUNCHER for a verb asked of the other launcher: 52 -> 53.
       // #7877 adds the thirteen refusals of the run context: 53 -> 66.
-      assert.strictEqual(seen.reasonCount, 66);
+      // #7888 adds the refusals of a batch manifest and of the git verbs of quick and fast: 66 -> 75.
+      assert.strictEqual(seen.reasonCount, 75);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
         'SDK_FAIL_FAST', 'SDK_UNKNOWN_COMMAND', 'SDK_MISSING_ARG', 'PHASE_NOT_FOUND',
@@ -695,6 +696,8 @@ describe('regressions', () => {
         'UNKNOWN_WORKFLOW', 'UNKNOWN_FLAG', 'FLAG_NEEDS_VALUE', 'FLAG_CONFLICT', 'MISSING_ARGUMENT',
         'UNEXPECTED_ARGUMENT', 'INVALID_ARGUMENT', 'RUN_NOT_FOUND', 'RUN_UNUSABLE',
         'RESUME_CONFLICT', 'PHASE_MOVED', 'UNSAFE_PHASE_FOLDER', 'UNKNOWN_RUN_KEY',
+        'INVALID_BATCH_MODES', 'BATCH_CORRUPT', 'BATCH_MODES_CONFLICT', 'BATCH_SCOPE_CONFLICT', 'BATCH_NOT_FOUND',
+        'BRANCH_BASE_UNAVAILABLE', 'BASE_BRANCH_UNVERIFIED', 'PLAN_COMMIT_FAILED', 'WRONG_BRANCH',
       ].sort());
       assert.deepEqual(seen.phaseReasons, ['phase_id_collision', 'ambiguous_phase_owner', 'phase_naming_not_custom']);
       assert.ok(
@@ -2224,5 +2227,110 @@ describe('#3912: pending-outcome cell (runMain precedence + parity)', () => {
         );
       }
     }
+  });
+});
+
+// #7888: standard error can be a pipe that does not block, so one write can accept only part of a text.
+describe('#7888: the direct writes of cli-exit after a first write that is short or fails', () => {
+  const WRITE_FAULT = path.join(__dirname, 'helpers', 'write-fault.cjs');
+  const writes = [
+    {
+      name: 'the JSON envelope of a throw',
+      script: `c.setJsonErrorMode(true); c.runMain(() => { throw new Error('boom ' + 'x'.repeat(64)); });`,
+    },
+    {
+      name: 'the diagnostic of terminateNow',
+      script: `c.terminateNow('NOT_AN_OUTCOME', {});`,
+    },
+  ];
+
+  for (const modulePath of [BUILT_CLI_EXIT_PATH, SCRIPTS_CLI_EXIT_PATH, HOOKS_CLI_EXIT_PATH]) {
+    for (const { name, script } of writes) {
+      for (const fault of ['short', 'EAGAIN']) {
+        const copy = path.relative(path.resolve(__dirname, '..'), modulePath).split(path.sep).join('/');
+        test(`${copy}: ${name} is written in full one time after ${fault}`, () => {
+          const run = (env) => toLegacyResult(runNode(
+            ['-r', WRITE_FAULT, '-e', `const c = require(${JSON.stringify(modulePath)}); ${script}`],
+            { env: { ...process.env, TEST_WRITE_FAULT_FD: '2', ...env } },
+          ));
+          const expected = run({ TEST_WRITE_FAULT: '' });
+          assert.notStrictEqual(expected.status, 0, expected.stderr);
+          assert.ok(expected.stderr.endsWith('\n'), expected.stderr);
+          const faulted = run({ TEST_WRITE_FAULT: fault });
+          assert.deepStrictEqual([faulted.status, faulted.stderr], [expected.status, expected.stderr]);
+        });
+      }
+    }
+  }
+});
+
+// #7888: the retry cap of writeAllSync counts one stall, not the whole answer.
+describe('#7888: writeAllSync and a slow or absent reader', () => {
+  const { writeAllSync } = require(BUILT_CLI_EXIT_PATH);
+  const CAP = 1000;
+  const FD = 987;
+
+  /** Faults the writes to FD: `accept(call)` is a byte count, or null for EAGAIN. No wait takes time. */
+  function slowReader(t, accept) {
+    const real = fs.writeSync.bind(fs);
+    const got = [];
+    const calls = { total: 0 };
+    t.mock.method(Atomics, 'wait', () => 'timed-out');
+    t.mock.method(fs, 'writeSync', (fd, data, offset, length) => {
+      if (fd !== FD) return real(fd, data, offset, length);
+      calls.total += 1;
+      const n = accept(calls.total);
+      if (n === null) throw Object.assign(new Error('injected EAGAIN'), { code: 'EAGAIN' });
+      got.push(Buffer.from(data.subarray(offset, offset + Math.min(n, length))));
+      return Math.min(n, length);
+    });
+    return { calls, text: () => Buffer.concat(got).toString('utf8') };
+  }
+
+  test('a reader that takes one byte after each EAGAIN gets all of an answer longer than the cap', (t) => {
+    const answer = 'x'.repeat(CAP + 200);
+    const reader = slowReader(t, (call) => (call % 2 === 1 ? null : 1));
+    writeAllSync(FD, answer);
+    assert.equal(reader.text(), answer);
+  });
+
+  for (const stall of [CAP - 1, CAP]) {
+    test(`a second stall of ${stall} EAGAIN after progress is waited out`, (t) => {
+      const reader = slowReader(t, (call) => {
+        // A first stall of the same length, one byte, then the second stall.
+        if (call <= stall) return null;
+        if (call === stall + 1) return 1;
+        return call <= 2 * stall + 1 ? null : 100;
+      });
+      writeAllSync(FD, 'answer');
+      assert.equal(reader.text(), 'answer');
+    });
+  }
+
+  for (const stall of [CAP - 1, CAP]) {
+    test(`${stall} writes that take 0 bytes are waited out`, (t) => {
+      const reader = slowReader(t, (call) => (call <= stall ? 0 : 100));
+      writeAllSync(FD, 'answer');
+      assert.equal(reader.text(), 'answer');
+    });
+  }
+
+  test(`writes that always take 0 bytes end with an error after ${CAP} retries`, (t) => {
+    const spin = new Error('the writer did not stop');
+    const reader = slowReader(t, (call) => {
+      // Ends a writer without a cap, which would otherwise never return.
+      if (call > CAP + 10) throw spin;
+      return 0;
+    });
+    assert.throws(() => writeAllSync(FD, 'answer'), (err) => err !== spin && err.code === 'EAGAIN');
+    assert.equal(reader.calls.total, CAP + 1);
+    assert.equal(reader.text(), '');
+  });
+
+  test(`a reader that takes nothing gives the error after ${CAP} retries`, (t) => {
+    const reader = slowReader(t, () => null);
+    assert.throws(() => writeAllSync(FD, 'answer'), (err) => err.code === 'EAGAIN');
+    assert.equal(reader.calls.total, CAP + 1);
+    assert.equal(reader.text(), '');
   });
 });

@@ -1207,24 +1207,14 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
     ['the Gap Closure Mode heading gone', 'gsd-core/references/thinking-models-planning.md', swap('## Gap Closure Mode', '## Gap Mode'), 'thinking-model-guidance', /marker "## Gap Closure Mode" not found/],
     ['the gaps_found trigger gone', 'gsd-core/references/thinking-models-planning.md', (text) => text.split('gaps_found').join('x').split('gap closure mode').join('y'), 'thinking-model-guidance', /the Gap Closure Mode section must name its trigger condition/],
         // quick-commit-boundary-context-research
-        ['DISCUSS_MODE gone from the pre-dispatch commit step (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          eraseAll('DISCUSS_MODE'), 'quick-commit-boundary-context-research', /must reference DISCUSS_MODE so it stages CONTEXT\.md/],
+        ['the git.commit-plan call gone from the pre-dispatch commit step (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
+          swap('git.commit-plan', 'git.commit-changes'), 'quick-commit-boundary-context-research', /the pre-dispatch commit step must call git\.commit-plan/],
         ['CONTEXT.md gone from the pre-dispatch commit step (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          eraseAll('CONTEXT.md'), 'quick-commit-boundary-context-research', /must reference CONTEXT\.md so it stages it/],
-        ['RESEARCH_MODE gone from the pre-dispatch commit step (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          eraseAll('RESEARCH_MODE'), 'quick-commit-boundary-context-research', /must reference RESEARCH_MODE so it stages RESEARCH\.md/],
+          eraseAll('--also "@run:task_dir/{quick_id}-CONTEXT.md"'), 'quick-commit-boundary-context-research', /must hand CONTEXT\.md to the commit/],
         ['RESEARCH.md gone from the pre-dispatch commit step (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          eraseAll('RESEARCH.md'), 'quick-commit-boundary-context-research', /must reference RESEARCH\.md so it stages it/],
-        ['the CONTEXT.md file-existence test gone (mode flag alone) (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          swap('[ -f "${QUICK_DIR}/${quick_id}-CONTEXT.md" ]', '[ -e "${QUICK_DIR}/${quick_id}-CONTEXT.md" ]'), 'quick-commit-boundary-context-research', /CONTEXT\.md staging must be guarded by a file-existence test, not mode alone/],
-        ['the RESEARCH.md file-existence test gone (mode flag alone) (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          swap('[ -f "${QUICK_DIR}/${quick_id}-RESEARCH.md" ]', '[ -e "${QUICK_DIR}/${quick_id}-RESEARCH.md" ]'), 'quick-commit-boundary-context-research', /RESEARCH\.md staging must be guarded by a file-existence test, not mode alone/],
-        ['a CONTEXT.md test on the next line after a line terminator is not on the same line (U+2028)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          swap('[ -f "${QUICK_DIR}/${quick_id}-CONTEXT.md" ]', '[ -f ${QUICK_DIR}/${quick_id}-\u2028CONTEXT.md ]'), 'quick-commit-boundary-context-research', /CONTEXT\.md staging must be guarded by a file-existence test/],
-        ['a RESEARCH.md test on the next line after a CR is not on the same line', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          swap('[ -f "${QUICK_DIR}/${quick_id}-RESEARCH.md" ]', '[ -f ${QUICK_DIR}/${quick_id}-\rRESEARCH.md ]'), 'quick-commit-boundary-context-research', /RESEARCH\.md staging must be guarded by a file-existence test/],
+          eraseAll('--also "@run:task_dir/{quick_id}-RESEARCH.md"'), 'quick-commit-boundary-context-research', /must hand RESEARCH\.md to the commit/],
         ['PLAN.md gone from the pre-dispatch commit step (#4996)', 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md',
-          eraseAll('PLAN.md'), 'quick-commit-boundary-context-research', /must still reference PLAN\.md unconditionally/],
+          eraseAll('PLAN.md'), 'quick-commit-boundary-context-research', /must still commit PLAN\.md unconditionally/],
         ['the executor spawn marker gone from quick.md (#4996)', 'gsd-core/workflows/quick.md',
           swap('subagent_type="gsd-executor"', 'subagent_type="gsd-runner"'), 'quick-commit-boundary-context-research', /the executor Agent\(\)\/Task\(\) spawn is missing/],
         ['every required_reading closing tag gone from quick.md (#4996)', 'gsd-core/workflows/quick.md',
@@ -3983,20 +3973,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       assert.ok(findings.some((f) => f.message.includes(expected)), JSON.stringify(findings.map((f) => f.message)));
     });
 
-    // quick-commit-boundary-context-research: either form of the file-existence test guards a file, with no bound on the
-    // blanks after -f or on the quote-free run before the name (the old `\s+` and `[^"]*` were unbounded).
-    const QUICK_STEP = 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md';
-    for (const name of ['CONTEXT', 'RESEARCH']) {
-      const guard = `[ -f "\${QUICK_DIR}/\${quick_id}-${name}.md" ]`;
-      passes(`the quoted -f form alone guards ${name}.md`, QUICK_STEP, swap(guard, `test -f "\${QUICK_DIR}/\${quick_id}-${name}.md"`), 'quick-commit-boundary-context-research');
-      passes(`the bracket form alone guards ${name}.md`, QUICK_STEP, swap(guard, `[ -f \${QUICK_DIR}/\${quick_id}-${name}.md ]`), 'quick-commit-boundary-context-research');
-      passes(`a newline between -f and the quoted ${name}.md path still guards it`, QUICK_STEP, swap(guard, `test -f\n  "\${QUICK_DIR}/\${quick_id}-${name}.md" ]`), 'quick-commit-boundary-context-research');
-      passes(`a hundred blanks between -f and the quoted ${name}.md path still guard it`, QUICK_STEP, swap(guard, `test -f${' '.repeat(100)}"\${QUICK_DIR}/\${quick_id}-${name}.md" ]`), 'quick-commit-boundary-context-research');
-      passes(`a 600-character quote-free run before ${name}.md still guards it`, QUICK_STEP, swap(guard, `test -f "${'x'.repeat(600)}-${name}.md" ]`), 'quick-commit-boundary-context-research');
-      passes(`a 600-character run between [ -f and ${name}.md on one line still guards it`, QUICK_STEP, swap(guard, `[ -f ${'x'.repeat(600)} ${name}.md ]`), 'quick-commit-boundary-context-research');
-      findsOne(`a quote inside the run before ${name}.md ends the quoted form`, QUICK_STEP, swap(guard, `test -f "x" "\${QUICK_DIR}/\${quick_id}-${name}.md" ]`), 'quick-commit-boundary-context-research', `${name}.md staging must be guarded by a file-existence test`);
-    }
-
     // spec-phase-probe-reachability: the transition verbs, the heading shapes and the step-id order.
     const SPEC_PHASE = 'gsd-core/workflows/spec-phase.md';
     for (const verb of ['Proceed', 'Continue', 'Go', 'Return', 'Skip', 'JUMP', 'jump']) {
@@ -4287,17 +4263,9 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           w.queryCall, (line) => { const start = line.indexOf(QUERY); let call = line.slice(start); if (call.endsWith(')')) call = call.slice(0, -1); return call; }, { onlyAccepted: true });
       }
 
-      // quick-commit-boundary-context-research: the guard tests and the executor blocks.
+      // quick-commit-boundary-context-research: the executor blocks.
       {
         const w = walkersOf('quick-commit-boundary-context-research');
-        const GUARDS = new Map([
-          ['CONTEXT.md', [/-f\s+"[^"]*CONTEXT\.md"/, /\[ -f .*CONTEXT\.md/]],
-          ['RESEARCH.md', [/-f\s+"[^"]*RESEARCH\.md"/, /\[ -f .*RESEARCH\.md/]],
-        ]);
-        for (const [name, [quoted, bracket]] of GUARDS) {
-          agree(`the ${name} quoted guard walker agrees with the old patterns`, joined(['-f "', `${name}"`, '-f ', '"', name, ' ', '\t', '\n', 'x', '\r'], 8), (text) => w.guarded(text, name), (text) => quoted.test(text) || bracket.test(text));
-          agree(`the ${name} bracket guard walker agrees with the old patterns`, joined(['[ -f ', name, ' ', '\n', 'x', '\r', '\u2028', '"'], 8), (text) => w.guarded(text, name), (text) => quoted.test(text) || bracket.test(text));
-        }
         const FILLER = ['x', '\n', ' '];
         const SPAWN = 'subagent_type="gsd-executor"';
         agree('the executor required_reading walker agrees with the old slice', fc.tuple(shaped(['<required_reading>', SPAWN, '</required_reading>'], FILLER), joined(['<required_reading>', 'x'], 2)).map(([a, b]) => a + b), w.executorReading, (c) => {

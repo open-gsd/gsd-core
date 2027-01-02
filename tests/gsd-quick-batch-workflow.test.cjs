@@ -36,8 +36,9 @@ const { NEW_FILE_CAP } = require('./helpers/emitted-diff.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { makeProject, gitIn, ok, refused, startRun } = require('./helpers/quick-run-cli.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
@@ -88,11 +89,11 @@ describe('quick-batch command: frontmatter and objective', () => {
     assert.match(objectiveBody, /rejected/i);
   });
 
-  test('process routes argument validation through the quick-batch CLI verb, not inline re-derivation', () => {
+  test('process has no second argument parse: the workflow reads the text one time (#7888)', () => {
     const content = fs.readFileSync(COMMAND_PATH, 'utf-8');
     const processBody = extractTagBody(content, '<process>', '</process>');
     assert.ok(processBody, 'should have <process> section');
-    assert.match(processBody, /quick-batch parse-args/);
+    assert.doesNotMatch(processBody, /quick-batch parse-args/);
   });
 
   // #3676 review pass 3 (Security finding 1): commands/gsd/quick.md carries a
@@ -102,6 +103,7 @@ describe('quick-batch command: frontmatter and objective', () => {
   test('security_notes documents the $ARGUMENTS quoting fix and the DATA_START/DATA_END prompt boundary', () => {
     const content = fs.readFileSync(COMMAND_PATH, 'utf-8');
     const securityBody = extractTagBody(content, '<security_notes>', '</security_notes>');
+    // #7888: the command keeps the section; the parse it described moved to `run start` of the workflow.
     assert.ok(securityBody, 'should have <security_notes> section');
     assert.match(securityBody, /--stdin/);
     assert.match(securityBody, /heredoc/);
@@ -109,13 +111,11 @@ describe('quick-batch command: frontmatter and objective', () => {
     assert.match(securityBody, /DATA_END/);
   });
 
-  test('the typed text is passed to quick-batch parse-args on stdin via a quoted heredoc, never as a shell argument (#4780)', () => {
+  test('the typed text never sits inside a double-quoted shell argument (#4780)', () => {
     const content = fs.readFileSync(COMMAND_PATH, 'utf-8');
     const processBody = extractTagBody(content, '<process>', '</process>');
     assert.ok(processBody, 'should have <process> section');
-    assert.match(processBody, /parse-args --raw --stdin/);
-    assert.match(processBody, /<<'GSD_QUICK_BATCH_ARGS_END'/);
-    assert.doesNotMatch(processBody, /--text\s+"/, 'the typed text must never sit inside a double-quoted shell argument');
+    assert.doesNotMatch(processBody, /--text\s+"/);
   });
 });
 
@@ -139,16 +139,12 @@ describe('quick-batch workflow: byte-size boundary (row 49)', () => {
     assert.ok(files.length >= 5, `expected >= 5 step fragments, found ${files.length}: ${files.join(', ')}`);
   });
 
-  // #3676 review pass 3 (Security finding 2): the workflow's own runtime
-  // invocation must use quoted --text "$ARGUMENTS", not unquoted -- $ARGUMENTS
-  // (shell word-splitting/pathname expansion before the parser sees raw,
-  // attacker-influenced task text).
-  test('main workflow passes the typed text to quick-batch parse-args on stdin via a quoted heredoc (#4780)', () => {
+  // #3676 review pass 3 and #4780: the typed text never reaches a shell argument. #7888: `run start` reads it once,
+  // from a quoted heredoc.
+  test('main workflow passes the typed text to run start on stdin via a quoted heredoc (#4780)', () => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.match(content, /quick-batch parse-args --raw --stdin/);
-    assert.match(content, /<<'GSD_QUICK_BATCH_ARGS_END'/);
-    assert.doesNotMatch(content, /quick-batch parse-args --raw --text\s+"/, 'the typed text must never sit inside a double-quoted shell argument');
-    assert.doesNotMatch(content, /quick-batch parse-args --raw -- \$ARGUMENTS(?!")/, 'must never pass raw, unquoted $ARGUMENTS to the parser');
+    assert.match(content, /run start quick-batch --stdin <<'GSD_RUN_\{random\}'/);
+    assert.doesNotMatch(content, /\$ARGUMENTS\b.*quick-batch parse-args|quick-batch parse-args.*\$ARGUMENTS\b/);
   });
 });
 
@@ -165,23 +161,23 @@ describe('quick-batch leaf prompts: DATA_START/DATA_END boundary on every raw ta
       const content = readStep(file);
       assert.match(content, /<security_context>/, `${file} must declare a <security_context> block`);
       assert.match(content, /SECURITY:.*DATA_START.*DATA_END/s, `${file}'s security_context must name the DATA_START/DATA_END boundary`);
-      assert.match(content, /DATA_START\s*\n\s*\$\{description\}\s*\n\s*DATA_END/, `${file} must wrap \${description} itself between DATA_START/DATA_END, not just mention the convention`);
+      assert.match(content, /DATA_START\s*\n\s*\$?\{description\}\s*\n\s*DATA_END/, `${file} must wrap the description itself between DATA_START/DATA_END, not just mention the convention`);
     });
   }
 
   test('planner-wave.md ALSO wraps the shared ${TASK_CATALOG_TABLE} (every item\'s raw description) in its own DATA_START/DATA_END boundary', () => {
     const content = readStep('planner-wave.md');
-    assert.match(content, /DATA_START\s*\n\s*\$\{TASK_CATALOG_TABLE\}\s*\n\s*DATA_END/);
+    assert.match(content, /DATA_START\s*\n\s*\$?\{task_catalog_table\}\s*\n\s*DATA_END/i);
   });
 });
 
 // ─── Isolation model coverage (rows 20-22) ──────────────────────────────────
 
 describe('quick-batch workflow: isolation model coverage (rows 20-22)', () => {
-  test('worktree-dispatch.md covers harness-worktree, orchestrator-worktree, and none', () => {
+  // #7888: the gate call passes --single-agent, so an orchestrator-worktree host gets `none`.
+  test('worktree-dispatch.md covers harness-worktree and none', () => {
     const content = readStep('worktree-dispatch.md');
     assert.match(content, /isolation == "harness-worktree"/);
-    assert.match(content, /isolation == "orchestrator-worktree"/);
     assert.match(content, /isolation == "none"/);
   });
 
@@ -191,10 +187,8 @@ describe('quick-batch workflow: isolation model coverage (rows 20-22)', () => {
     assert.match(content, /run_in_background: true/);
   });
 
-  test('row 38: auto-degrades to sequential on stale worktree fork base', () => {
-    const content = readStep('worktree-dispatch.md');
-    assert.match(content, /worktree\.base-check/);
-    assert.match(content, /shouldDegrade/);
+  test('row 38: asks the dispatch gate, which degrades on a stale worktree fork base', () => {
+    assert.match(readStep('worktree-dispatch.md'), /check dispatch-gate/);
   });
 });
 
@@ -270,10 +264,10 @@ describe('quick-batch workflow: a plan/check failure blocks that item\'s executi
 // ─── Submodule guard (rows 36,44) ────────────────────────────────────────────
 
 describe('quick-batch workflow: submodule fail-loud commit-time guard (rows 36,44)', () => {
-  test('main workflow parses SUBMODULE_PATHS from .gitmodules', () => {
+  // #7888: init reads .gitmodules and prints submodule_paths (quick-run-verbs.process.test.cjs).
+  test('main workflow takes the submodule paths from init', () => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.match(content, /SUBMODULE_PATHS/);
-    assert.match(content, /\.gitmodules/);
+    assert.match(content, /submodule_paths/i);
   });
 
   test('worktree-dispatch.md embeds the submodule_commit_guard per executor prompt', () => {
@@ -289,7 +283,7 @@ describe('quick-batch workflow: worktree-dispatch.md never re-dispatches an item
     const content = readStep('worktree-dispatch.md');
     assert.match(content, /Crash-window guard/i, 'worktree-dispatch.md must document the crash-window duplicate-dispatch guard');
     assert.match(content, /NEVER re-dispatch it into a second worktree/, 'the guard must explicitly forbid re-dispatch');
-    assert.match(content, /\$\{item_dir\}\/\$\{quick_id\}-SUMMARY\.md/, 'the guard must check the same on-disk SUMMARY.md path merge-wave.md already uses');
+    assert.match(content, /\{item_dir\}\/\$?\{quick_id\}-SUMMARY\.md/, 'the guard must check the same on-disk SUMMARY.md path merge-wave.md already uses');
   });
 
   test('the guard is positioned before spawn-plan is computed, not after (a post-hoc check cannot prevent the duplicate dispatch)', () => {
@@ -324,15 +318,13 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
     assert.match(content, /dispatchedWorktree/);
     assert.match(content, /dispatchedBranch/);
     assert.match(content, /dispatchedBase/);
-    assert.match(content, /quick-batch update --batch/);
+    assert.match(content, /quick-batch update (?:--run|--batch)\b/);
   });
 
-  test('merge-wave.md falls back to the durable triple when the ephemeral manifest has no entry for a crash-recovered item', () => {
-    const content = readStep('merge-wave.md');
-    assert.match(content, /Durable fallback/i);
-    assert.match(content, /dispatched_worktree/);
-    assert.match(content, /dispatched_branch/);
-    assert.match(content, /dispatched_base/);
+  // The fallback to the durable triple and the refusal to guess a missing one are the merge-manifest verb
+  // (the #7474 cases below run it).
+  test('merge-wave.md builds the manifest of a wave with the quick-batch merge-manifest verb', () => {
+    assert.match(readStep('merge-wave.md'), /quick-batch merge-manifest/);
   });
 
   test('merge-wave.md clears the durable triple back to null after a successful merge_removed (the worktree no longer exists on disk)', () => {
@@ -341,34 +333,21 @@ describe('quick-batch workflow: durable worktree-recovery persistence (#3677)', 
     assert.match(content, /"dispatchedWorktree":null,"dispatchedBranch":null,"dispatchedBase":null/);
   });
 
-  test('merge-wave.md fails closed (never guesses) when an item has no worktree record anywhere', () => {
+  test('merge-wave.md fails an item that the manifest names as missing, and never guesses its worktree', () => {
     const content = readStep('merge-wave.md');
-    assert.match(content, /NO_WORKTREE_RECORD/);
-    assert.match(content, /fail closed, never guess/);
-    assert.match(content, /missing durable worktree/);
+    assert.match(content, /\bmissing\b/);
+    assert.match(content, /never guess/i);
   });
 });
 
 // ─── #7474: merge-wave.md's blocks run ──────────────────────────────────────
 //
-// The manifest append was a comment, so cleanup-wave got an empty list and no item was merged. Steps 3 and 4 run
-// here as shipped, with the built CLI, on two items that each have their own worktree, branch and base.
+// The manifest append was a comment, so cleanup-wave got an empty list and no item was merged. The manifest verb of
+// Step 3 and the cleanup of Step 4 run here with the built CLI, on two items that each have their own worktree, branch
+// and base. The commands are those of this test (`--batch`, without a run), not the blocks of merge-wave.md.
 
-const posixSh = (interpreter) => posixBashSkip() || (interpreter === 'zsh'
-  ? (process.platform !== 'darwin' ? platformSkip('zsh behavior tests run on the macOS lane') : createSkipUnless()('zsh'))
-  : false);
-
-function mergeWaveFence(marker) {
-  const lines = splitLines(readStep('merge-wave.md'));
-  const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
-    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-    .filter((body) => body.includes(marker));
-  assert.equal(hit.length, 1, `one merge-wave fence holds ${marker}`);
-  return hit[0];
-}
-
-/** Build a two-item batch, let `drop` blank durable fields, and run the build and cleanup fences. */
-function runMergeWave(interpreter, drop = () => ({})) {
+/** Build a two-item batch, let `drop` blank durable fields, and run the manifest verb and the cleanup. */
+function runMergeWave(drop = () => ({})) {
   const dir = fs.realpathSync(createTempDir('gsd-7474-qb-'));
   try {
     const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -380,7 +359,7 @@ function runMergeWave(interpreter, drop = () => ({})) {
     const repo = path.join(dir, 'repo');
     fs.mkdirSync(path.join(repo, '.planning'), { recursive: true });
     const sh = (source) => {
-      const res = runHook('-c', [source], { interpreter, cwd: repo, env });
+      const res = runHook('-c', [source], { interpreter: 'bash', cwd: repo, env });
       assert.equal(res.exitCode, 0, `${source.slice(0, 200)}\n${res.stdout}\n${res.stderr}`);
       return res.stdout.trim();
     };
@@ -420,18 +399,13 @@ function runMergeWave(interpreter, drop = () => ({})) {
     }));
     fs.writeFileSync(path.join(dir, 'updates.json'), JSON.stringify(updates));
     cli(`quick-batch update --batch ${batchId} --updates "$(cat "${path.join(dir, 'updates.json')}")"`);
-    const out = sh([
-      'gsd_run() { node "$TOOLS" "$@"; }',
-      `quick_dir=.planning/quick quick_batches_dir=.planning/quick-batches BATCH_ID=${batchId}`,
-      `mergeable=(${items.map((item) => item.quick_id).join(' ')})`,
-      mergeWaveFence('quick-batch cleanup-entry'),
-      'cp "$MERGE_MANIFEST_PATH" ../manifest.json',
-      mergeWaveFence('worktree.cleanup-wave --manifest'),
-      '[ ! -e "$MERGE_MANIFEST_PATH" ] && echo MANIFEST_REMOVED',
-    ].join('\n'));
+    const eligible = JSON.stringify(items.map((item) => item.quick_id));
+    const made = JSON.parse(cli(`quick-batch merge-manifest --batch ${batchId} --eligible '${eligible}' --raw`));
+    const entries = JSON.parse(fs.readFileSync(path.resolve(repo, made.manifest_path), 'utf-8')).worktrees;
+    const cleaned = runHook('-c', [`node "$TOOLS" query worktree.cleanup-wave --manifest "${made.manifest_path}"`],
+      { interpreter: 'bash', cwd: repo, env });
     return {
-      out, items,
-      entries: JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf-8')).worktrees,
+      out: `${cleaned.stdout}\n${cleaned.stderr}`, status: cleaned.exitCode, missing: made.missing, items, entries,
       merged: items.filter((item) => fs.existsSync(path.join(repo, item.file))).map((item) => item.file),
       pwned: fs.existsSync(path.join(repo, 'pwned')),
     };
@@ -440,170 +414,70 @@ function runMergeWave(interpreter, drop = () => ({})) {
   }
 }
 
-describe('quick-batch workflow: merge-wave.md builds the manifest and merges (#7474)', () => {
-  for (const interpreter of ['bash', 'zsh']) {
-    const skip = posixSh(interpreter);
-    test(`two items are merged, each with its own path, branch and base (${interpreter})`, { skip }, () => {
-      const { out, items, entries, merged, pwned } = runMergeWave(interpreter);
+describe('quick-batch workflow: merge-manifest builds the manifest of a wave, and it merges (#7474)', () => {
+  {
+    const skip = posixBashSkip();
+    test('two items are merged, each with its own path, branch and base', { skip }, () => {
+      const { out, status, items, entries, merged, pwned } = runMergeWave();
       assert.deepEqual(entries.map((e) => [e.worktree_path, e.branch, e.expected_base]),
         items.map((item) => [item.worktree, item.branch, item.base]), out);
       assert.notEqual(items[0].base, items[1].base);
-      assert.match(out, /^QB_CLEANUP_RC=0$/m);
-      assert.match(out, /^MANIFEST_REMOVED$/m);
+      assert.equal(status, 0, out);
       assert.deepEqual(merged, ['file-0.txt', 'file-1.txt'], out);
       assert.equal(pwned, false, 'the description is data');
     });
 
     for (const field of ['dispatchedWorktree', 'dispatchedBranch', 'dispatchedBase']) {
-      test(`an item with no ${field} is refused and the other still merges (${interpreter})`, { skip }, () => {
-        const { out, items, entries, merged } = runMergeWave(interpreter, (i) => (i === 1 ? { [field]: null } : {}));
-        assert.match(out, new RegExp(`^NO_WORKTREE_RECORD quick_id=${items[1].quick_id}$`, 'm'));
+      test(`an item with no ${field} is named as missing and the other still merges`, { skip }, () => {
+        const { out, items, entries, merged, missing } = runMergeWave((i) => (i === 1 ? { [field]: null } : {}));
+        assert.deepEqual(missing, [items[1].quick_id], out);
         assert.deepEqual(entries.map((e) => e.branch), [items[0].branch], out);
         assert.deepEqual(merged, ['file-0.txt'], out);
       });
     }
 
-    test(`an empty manifest is reported, not hidden (${interpreter})`, { skip }, () => {
-      const { out, entries, merged } = runMergeWave(interpreter, () => ({ dispatchedBase: null }));
+    test('an empty manifest is reported, not hidden', { skip }, () => {
+      const { out, status, entries, merged, missing, items } = runMergeWave(() => ({ dispatchedBase: null }));
       assert.deepEqual(entries, []);
+      assert.deepEqual(missing, items.map((item) => item.quick_id));
       assert.match(out, /empty_manifest/);
-      assert.match(out, /^QB_CLEANUP_RC=[1-9]\d*$/m);
+      assert.notEqual(status, 0, out);
       assert.deepEqual(merged, []);
     });
   }
 });
 
-// #7474: the CLI reads a relative --file from .planning/, and the documented form is the path from the project root.
-/** The batch-init.md fence that holds `marker`. */
-function batchInitFence(marker) {
-  const lines = splitLines(readStep('batch-init.md'));
-  const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
-    .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx))
-    .filter((body) => body.some((line) => line.includes(marker)));
-  assert.equal(hit.length, 1, `one batch-init fence holds ${marker}`);
-  return hit[0].join('\n');
-}
+// ─── #7888: the merge-file blocks hold no project path ──────────────────────
 
-/**
- * Run one batch-init fence in a throwaway project. `file` is what was typed after --file, or null for the inline list;
- * `workstream` scopes quick_dir, and `relative` gives it as a path from the project root.
- * `text` is the whole argument text instead; `preset` is a TASK_FILE already set, relative to .planning/.
- */
-function runBatchInit(interpreter, { file = null, workstream = '', relative = false, text = null, preset = null }) {
-  const dir = fs.realpathSync(createTempDir('gsd-7474-qbi-'));
-  try {
-    const repo = path.join(dir, 'repo');
-    const planning = path.join(repo, '.planning');
-    const scoped = workstream ? path.join(planning, 'workstreams', workstream) : planning;
-    fs.mkdirSync(path.join(planning, 'my lists'), { recursive: true });
-    fs.mkdirSync(scoped, { recursive: true });
-    const list = '- add the first file\n- add the second file\n';
-    for (const file_ of [path.join(planning, 'my-tasks.md'), path.join(planning, 'my lists', 'two words.md'),
-      path.join(scoped, 'scoped.md'), path.join(repo, 'README.md'), path.join(planning, 'same.md'),
-      // The same name in the project root: the one in .planning/ is the one read.
-      path.join(repo, 'same.md')]) fs.writeFileSync(file_, list);
-    fs.symlinkSync(path.join(repo, 'README.md'), path.join(planning, 'link.md'));
-    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
-    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n');
-    const quickDir = path.join(scoped, 'quick');
-    const typed = text ?? (file === null ? '' : `--file ${file.replace('<planning>', planning)}`);
-    fs.writeFileSync(path.join(dir, 'list'), list);
-    const presetPath = preset === null ? null : path.join(planning, preset);
-    if (presetPath) fs.writeFileSync(presetPath, list);
-    const source = [
-      'gsd_run() { node "$TOOLS" "$@"; }',
-      // The inline list: the mktemp block makes the file, the copy stands for the Write tool.
-      ...(file === null && text === null && preset === null ? [batchInitFence('$(mktemp'), 'cat "$LIST" > "$TASK_FILE"'] : []),
-      batchInitFence('quick-batch create --file').replace('$ARGUMENTS', () => typed),
-      `printf 'QB_CREATE_RC=%s\\n' "$QB_CREATE_RC"`,
-    ].join('\n');
-    const env = isolatedEnv({ home: dir, override: {
-      TOOLS: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'),
-      quick_dir: relative ? path.relative(repo, quickDir) : quickDir,
-      LIST: path.join(dir, 'list'), GSD_WS: workstream ? `--ws ${workstream}` : '',
-      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test',
-      GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test',
-      ...(presetPath ? { TASK_FILE: presetPath } : {}),
-    } });
-    const init = runHook('-c', ['git init -q && git commit -q --allow-empty -m base'],
-      { interpreter: 'bash', cwd: repo, env });
-    assert.equal(init.exitCode, 0, init.stderr);
-    const res = runHook('-c', [source], { interpreter, cwd: repo, env });
-    return {
-      res,
-      tmpLeft: fs.readdirSync(scoped).some((name) => name.startsWith('.quick-batch-task-list')),
-      presetKept: presetPath !== null && fs.existsSync(presetPath),
+describe('quick-batch workflow: the merge file in a project whose path has shell characters (#7888)', () => {
+  const skip = posixBashSkip();
+  test('merge-wave.md reads and removes the file', { skip }, (t) => {
+    const outer = makeProject(t, { planning: false });
+    const root = path.join(outer.root, 'a $HOME `b` c');
+    const project = { root, home: outer.home, planning: path.join(root, '.planning') };
+    fs.mkdirSync(project.planning, { recursive: true });
+    fs.writeFileSync(path.join(project.planning, 'ROADMAP.md'), '# Roadmap\n');
+    fs.writeFileSync(path.join(project.planning, 'STATE.md'), '# State\n');
+    const run = startRun(project, 'quick-batch', '- first task\n- second task\n');
+    ok(project, ['quick-batch', 'create', '--run', run]);
+    ok(project, ['quick-batch', 'merge-manifest', '--run', run, '--eligible', '[]']);
+    const file = path.join(project.planning, 'runs', `${run}-merge.json`);
+    assert.ok(fs.existsSync(file));
+
+    const lines = splitLines(readStep('merge-wave.md'));
+    const blocks = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)
+      .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'));
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const env = isolatedEnv({ home: outer.home, override: { TOOLS: tools, GSD_WS: '' } });
+    const runBlock = (wanted) => {
+      const source = blocks.find((block) => block.includes(wanted)).replaceAll('{run}', run);
+      const res = runHook('-c', [`gsd_run() { node "$TOOLS" "$@"; }\n${source}`], { interpreter: 'bash', cwd: root, env });
+      return `${res.stdout}\n${res.stderr}`;
     };
-  } finally {
-    cleanup(dir);
-  }
-}
-
-describe('quick-batch workflow: batch-init.md takes a task file from the project root or from .planning/ (#7474)', () => {
-  for (const interpreter of ['bash', 'zsh']) {
-    const skip = posixSh(interpreter);
-    const created = (options) => {
-      const { res, tmpLeft } = runBatchInit(interpreter, options);
-      assert.match(res.stdout, /^QB_CREATE_RC=0$/m, `${JSON.stringify(options)}\n${res.stdout}\n${res.stderr}`);
-      return tmpLeft;
-    };
-
-    test(`a task file in .planning/ is read, however it is spelled (${interpreter})`, { skip }, () => {
-      for (const file of ['.planning/my-tasks.md', 'my-tasks.md', '".planning/my lists/two words.md"',
-        "'my lists/two words.md'", '"<planning>/my-tasks.md"']) created({ file });
-      created({ file: '.planning/workstreams/foo/scoped.md', workstream: 'foo' });
-      created({ file: '.planning/my-tasks.md', workstream: 'foo' });
-      created({ file: '.planning/my-tasks.md', relative: true });
-      created({ file: 'same.md' });
-    });
-
-    test(`--file is read with a space, with = and quoted (${interpreter})`, { skip }, () => {
-      for (const text of ['--file my-tasks.md', '--file=my-tasks.md', '--file="my-tasks.md"']) created({ text });
-    });
-
-    test(`a TASK_FILE that is set wins over --file, and a file of the user's stays (${interpreter})`, { skip }, () => {
-      for (const preset of ['my-tasks.md', 'my lists/.quick-batch-task-list-abcdef']) {
-        const { res, presetKept } = runBatchInit(interpreter, { preset, text: '--file no-such-list.md' });
-        assert.match(res.stdout, /^QB_CREATE_RC=0$/m, `${preset}\n${res.stdout}\n${res.stderr}`);
-        assert.equal(presetKept, true, preset);
-      }
-    });
-
-    test(`a file outside .planning/ is refused by the CLI (${interpreter})`, { skip }, () => {
-      for (const file of ['README.md', '.planning/link.md', 'link.md']) {
-        const { res } = runBatchInit(interpreter, { file });
-        assert.match(res.stdout, /^QB_CREATE_RC=[1-9]\d*$/m, file);
-        assert.match(res.stderr + res.stdout, /Path escapes allowed directory/, file);
-      }
-    });
-
-    // A fixed name lets two runs in one folder read or remove each other's list.
-    test(`the inline list gets a file of its own on every run (${interpreter})`, { skip }, () => {
-      const dir = createTempDir('gsd-7474-qbl-');
-      try {
-        const source = batchInitFence('$(mktemp');
-        const made = [1, 2].map(() => {
-          const res = runHook('-c', [source], {
-            interpreter, cwd: dir, env: isolatedEnv({ home: dir, override: { quick_dir: path.join(dir, 'quick'), GSD_WS: '' } }),
-          });
-          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
-          const printed = /^\w+=(.+)$/m.exec(res.stdout);
-          assert.ok(printed, `the block prints the path: ${res.stdout}`);
-          assert.equal(fs.existsSync(printed[1]), true, printed[1]);
-          return printed[1];
-        });
-        assert.notEqual(made[0], made[1]);
-      } finally {
-        cleanup(dir);
-      }
-    });
-
-    test(`the inline list file is read and removed (${interpreter})`, { skip }, () => {
-      for (const workstream of ['', 'foo']) {
-        for (const relative of [false, true]) assert.equal(created({ workstream, relative }), false);
-      }
-    });
-  }
+    assert.match(runBlock('worktree.cleanup-wave'), /empty_manifest/);
+    runBlock('rm -f');
+    assert.equal(fs.existsSync(file), false);
+  });
 });
 
 // ─── planner-quick-batch mode (rows 13-15) ──────────────────────────────────
@@ -641,7 +515,13 @@ describe('quick-batch planner mode: agents/gsd-planner.md extension (rows 13-15)
 // ─── #6203: every step that moves HEAD records it, so --resume does not read the
 // batch's own commits as base divergence ─────────────────────────────────────
 describe('quick-batch workflow: the batch records the HEAD it leaves behind (#6203)', () => {
-  const RECORD = /quick-batch update --batch "\$BATCH_ID" --head-revision "\$\(git rev-parse HEAD\)"/;
+  const callsOf = (file) => {
+    const lines = splitLines(readStep(file));
+    return scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1).flatMap((b) => commandsOf({
+      lines: lines.slice(b.openLineIdx + 1, b.closeLineIdx).map((text, i) => ({ text, no: b.openLineIdx + 2 + i })),
+    })).map((call) => call.words);
+  };
+  const has = (words, ...wanted) => wanted.every((word) => words.some((w) => w === word));
 
   for (const [file, moves] of [
     ['worktree-dispatch.md', 'an inline executor (isolation none) commits on the primary checkout'],
@@ -649,30 +529,21 @@ describe('quick-batch workflow: the batch records the HEAD it leaves behind (#62
     ['completion.md', 'the final docs commit'],
   ]) {
     test(`${file} records the head after ${moves}`, () => {
-      assert.match(readStep(file), RECORD);
+      assert.ok(callsOf(file).some((words) => has(words, 'quick-batch', 'update', '--record-head')), file);
     });
   }
 
-  test('resume-mode.md still passes the live HEAD as --current-base-revision', () => {
-    assert.match(readStep('resume-mode.md'), /quick-batch resume --batch "\$RESUME_BATCH_ID" --current-base-revision "\$CURRENT_BASE"/);
-  });
-});
-
-describe('quick-batch workflow: a failed isolation record stops the wave (#7876)', () => {
-  test('the block ends with the status of the record call, and nothing after it runs', { skip: require('./helpers/bash-probe.cjs').skipUnless('bash') }, () => {
-    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
-    const lines = span('gsd-core/workflows/quick-batch/steps/worktree-dispatch.md', 'if [ "$ISOLATION" = "harness-worktree" ]', 'gsd_run query dispatch-isolation');
-    // No `set -e`: the shipped line alone has to end the block.
-    const r = runBash(lines, { stdout: '', rc: 0 }, {
-      setE: false,
-      preamble: [
-        'ISOLATION=harness-worktree; GSD_WS=""',
-        'gsd_run() { case "$*" in *--force-isolation*) echo RECORD >&2; return 7 ;; *shouldDegrade*) echo false ;; *) echo "LATER $*" >&2 ;; esac; }',
-      ],
-      probe: 'echo AFTER >&2',
-    });
-    assert.equal(r.status, 7, r.stderr);
-    assert.match(r.stderr, /^RECORD$/m, 'the forced record call ran');
-    assert.doesNotMatch(r.stderr, /^(LATER|AFTER)/m, 'nothing after the failed call runs');
+  // #7888: the call names no base revision, so the verb takes the HEAD of the checkout and refuses a diverged one.
+  test('the resume call of resume-mode.md refuses a batch whose base is not in HEAD', (t) => {
+    const call = callsOf('resume-mode.md').find((words) => has(words, 'quick-batch', 'resume', '--run', '{run}'));
+    assert.ok(call, 'resume-mode.md resumes the batch of the run');
+    const project = makeProject(t, { git: true });
+    const run = startRun(project, 'quick-batch', '- first task\n- second task\n');
+    ok(project, ['quick-batch', 'create', '--run', run]);
+    gitIn(project, ['checkout', '-q', '--orphan', 'other']);
+    gitIn(project, ['commit', '-q', '--allow-empty', '-m', 'other']);
+    const args = call.slice(call.indexOf('quick-batch')).map((word) => (word === '{run}' ? run : word));
+    const { error } = refused(project, args, 'usage');
+    assert.ok(error.message.includes(gitIn(project, ['rev-parse', 'HEAD'])), error.message);
   });
 });

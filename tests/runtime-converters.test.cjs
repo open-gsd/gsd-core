@@ -1539,14 +1539,16 @@ test('execute-phase.md, quick.md, and diagnose-issues.md guards are generalized 
   }
 
   // The two migrated sites must actually negotiate, not merely drop the guard.
-  for (const wf of ['quick.md', 'diagnose-issues.md']) {
+  // #7888: quick.md negotiates through `check dispatch-gate`, which reads the dispatch isolation itself
+  // (tests/quick-run-verbs.process.test.cjs, row 27).
+  for (const [wf, call] of [['quick.md', 'check dispatch-gate'], ['diagnose-issues.md', 'query dispatch-isolation']]) {
     const src = fs.readFileSync(
       path.join(__dirname, '..', 'gsd-core', 'workflows', wf),
       'utf8',
     );
     assert.ok(
-      src.includes('query dispatch-isolation'),
-      `${wf}: must resolve ISOLATION via \`gsd_run query dispatch-isolation\` (#2652)`,
+      src.includes(`gsd_run ${call}`),
+      `${wf}: must negotiate isolation via \`gsd_run ${call}\` (#2652)`,
     );
   }
 

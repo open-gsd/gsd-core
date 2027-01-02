@@ -15,9 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isFlagToken } from './command-arg-projection.cjs';
 import { specFor } from './cli-surface.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, matchTableSchema } from './markdown-table.cjs';
+import { parseMarkdownTable, matchTableSchema, shownQuickTasksSections } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -116,13 +114,6 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
   return null;
 }
 
-// A copy of src/quick-batch.cts's heading rule: that module is frozen for a
-// branch that also edits the quick command and workflow (row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs), so the lookup cannot move
-// there in this change. A parity property in tests/quick-resume.test.cjs fails
-// if this copy and hasQuickTaskRow disagree on any generated STATE.md.
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * `hasQuickTaskRow` (src/quick-batch.cts) for one task directory: the same
  * section and table resolution, and the row must also name `dirName` in its
@@ -134,9 +125,8 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  */
 function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseMarkdownTable(section.body);
+  for (const section of shownQuickTasksSections(stateContent)) {
+    const parsed = parseMarkdownTable(section.shown);
     if (!parsed.ok) continue;
     const schema = matchTableSchema(parsed.value.columns);
     if (!schema || schema.id !== 'QuickTasks') continue;
@@ -223,8 +213,6 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
   const taskDir = path.join(quickDir, match.name);
   const legacy = match.form !== 'quick_id';
   const quickId = legacy ? null : match.prefix;
-  const planFile = resolveQuickTaskPlanFile(taskDir, match.name);
-  const summaryFile = resolveQuickTaskSummaryFile(taskDir, match.name);
   return {
     ok: true,
     quick_id: quickId,
@@ -233,19 +221,34 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
     dir_name: match.name,
     task_dir: toPosixPath(taskDir),
     legacy,
-    resume: {
-      has_plan: planFile !== null,
-      has_summary: summaryFile !== null,
-      plan_file: planFile === null ? null : toPosixPath(planFile),
-      summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
-      plan_runnable: isPlanRunnable(taskDir, match.prefix),
-      // The STATE.md row is keyed by the id prefix: the quick id, a legacy
-      // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
-      // Step 2), and it must also name this directory: same-day legacy tasks
-      // share a date, and two quick ids minted in one two-second block are equal.
-      state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
-      has_task_file: !legacy && isRegularFile(path.join(taskDir, `${match.prefix}-TASK.json`)),
-    },
+    resume: taskResumeFacts(ctx, taskDir, match.name, match.prefix, slug),
+  };
+}
+
+/** What the task in `taskDir` already has: also read by `init.quick` of a run that goes on (#7888). */
+function taskResumeFacts(
+  ctx: ProjectContext,
+  taskDir: string,
+  dirName: string,
+  idPrefix: string,
+  slug: string,
+): QuickResumeMatch['resume'] {
+  requireProjectContext(ctx, 'taskResumeFacts');
+  const planFile = resolveQuickTaskPlanFile(taskDir, dirName);
+  const summaryFile = resolveQuickTaskSummaryFile(taskDir, dirName);
+  return {
+    has_plan: planFile !== null,
+    has_summary: summaryFile !== null,
+    plan_file: planFile === null ? null : toPosixPath(planFile),
+    summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
+    plan_runnable: isPlanRunnable(taskDir, idPrefix),
+    // The STATE.md row is keyed by the id prefix: the quick id, a legacy
+    // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
+    // Step 2), and it must also name this directory: same-day legacy tasks
+    // share a date, and two quick ids minted in one two-second block are equal.
+    state_row: quickTaskRowExists(readStateContent(ctx), idPrefix, slug),
+    // #6533: only a task with a quick id has a task file; a legacy directory has none.
+    has_task_file: QUICK_ID_RE.test(idPrefix) && isRegularFile(path.join(taskDir, `${idPrefix}-TASK.json`)),
   };
 }
 
@@ -261,7 +264,7 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
   switch (result.reason) {
     case RESUME_FAILURE.INVALID_SLUG:
       return error(
-        `init.quick --resume: invalid slug ${JSON.stringify(slug)}; a slug is 1-60 characters of a-z, 0-9 and "-", not starting with "-"`,
+        `init.quick --resume: invalid slug "${io.printableArg(slug)}"; a slug is 1-60 characters of a-z, 0-9 and "-", not starting with "-"`,
         ERROR_REASON.USAGE,
       );
     case RESUME_FAILURE.NOT_FOUND:
@@ -269,7 +272,7 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
     case RESUME_FAILURE.AMBIGUOUS: {
       const matches = result.matches ?? [];
       return error(
-        `Quick task slug "${slug}" matches ${matches.length} task directories: ${matches.join(', ')}. ` +
+        `Quick task slug "${slug}" matches ${matches.length} task directories: ${matches.map((match) => io.printableArg(match)).join(', ')}. ` +
           'Rename or archive all but one, then resume again.',
         ERROR_REASON.QUICK_RESUME_AMBIGUOUS,
         { slug, matches },
@@ -325,7 +328,16 @@ function assertQuickResumeArgs(resumeCount: number, description: string): void {
   }
 }
 
+/** The branch of a task from `git.quick_branch_template`: `init.quick` and `@run:branch_name` share it (#7888). */
+function quickBranchName(template: string, id: string, slug: string): string {
+  return template
+    .replace('{num}', id)
+    .replace('{quick}', id)
+    .replace('{slug}', slug || 'quick');
+}
+
 export = {
+  quickBranchName,
   assertQuickResumeArgs,
   // Exported for its direct rows and its parity property against hasQuickTaskRow (tests/quick-resume.test.cjs).
   hasLegacyQuickTaskRow,
@@ -335,4 +347,5 @@ export = {
   resolveQuickResume,
   resolveQuickResumeOrExit,
   splitQuickResumeArgs,
+  taskResumeFacts,
 };

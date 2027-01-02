@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execGit as execGitSeam, posixNormalize, platformCopyFileSync, platformEnsureDir, platformWriteInPlaceSync, type SpawnResultOutput } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, posixNormalize, platformCopyFileSync, platformEnsureDir, platformWriteInPlaceSync, saysNoRepository, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
 import { runWatchedGit, REMOVE_STALL_MS, type WatchOptions } from './watched-git.cjs';
 import type { ProjectContext } from './project-context.cjs';
@@ -31,10 +31,10 @@ function requireProjectContext(ctx: ProjectContext, verb: string): void {
 }
 
 /** The seam's git probes (ADR-4908 §6, #6047), resolved at call time for the same cycle reason as above. */
-function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTopLevel' | 'probeGitDirs'> {
+function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTopLevel' | 'probeGitDirs' | 'wholeGitPath'> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above
-  const { probeGitTopLevel, probeGitDirs } = require('./project-context.cjs') as typeof import('./project-context.cjs');
-  return { probeGitTopLevel, probeGitDirs };
+  const { probeGitTopLevel, probeGitDirs, wholeGitPath } = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  return { probeGitTopLevel, probeGitDirs, wholeGitPath };
 }
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 io.cts is an `export =` module, which only `import x = require` can name
 import ioMod = require('./io.cjs');
@@ -152,6 +152,9 @@ interface WorktreeEntry {
   prunable: string | null;
   /** #6043: the porcelain marks a bare repository entry with a bare `bare` line. */
   bare: boolean;
+  commit: string | null;
+  /** The reason of a locked entry, '' for a lock without one, null without a lock. */
+  locked: string | null;
 }
 
 function parseWorktreePorcelain(porcelain: string): WorktreeBranchEntry[] {
@@ -163,13 +166,19 @@ function parseWorktreePorcelain(porcelain: string): WorktreeBranchEntry[] {
 
 function parseWorktreeEntries(porcelain: string): WorktreeEntry[] {
   const entries: WorktreeEntry[] = [];
-  const blocks = String(porcelain || '').split('\n\n').filter(Boolean);
+  const text = String(porcelain || '');
+  // `-z` ends each line with NUL; without the option, a line end does.
+  const end = text.includes('\0') ? '\0' : '\n';
+  const blocks = text.split(end + end).filter(Boolean);
   for (const block of blocks) {
-    const lines = block.split('\n');
-    const worktreeLine = lines.find((l) => l.startsWith('worktree '));
-    if (!worktreeLine) continue;
-    const worktreePath = worktreeLine.slice('worktree '.length).trim();
+    const lines = block.split(end);
+    const line = lines.find((l) => l.startsWith('worktree '));
+    if (!line) continue;
+    // Nothing is taken off a path, since a folder name can end in a space.
+    const named = line.slice('worktree '.length);
+    const worktreePath = end === '\n' && process.platform === 'win32' ? named.replace(/\r$/, '') : named;
     if (!worktreePath) continue;
+    const commit = lines.find((l) => l.startsWith('HEAD '))?.slice('HEAD '.length).trim() ?? null;
     const branchLine = lines.find((l) => l.startsWith('branch refs/heads/'));
     const branch = branchLine ? branchLine.slice('branch refs/heads/'.length).trim() : null;
     // #4415: `prunable` appears either bare or with a reason. Keep the reason
@@ -180,9 +189,56 @@ function parseWorktreeEntries(porcelain: string): WorktreeEntry[] {
       ? (prunableLine.slice('prunable'.length).trim() || 'prunable')
       : null;
     const bare = lines.some((l) => l === 'bare');
-    entries.push({ path: worktreePath, branch, prunable, bare });
+    const lockedLine = lines.find((l) => l === 'locked' || l.startsWith('locked '));
+    const locked = lockedLine === undefined ? null : lockedLine.slice('locked '.length);
+    entries.push({ path: worktreePath, branch, prunable, bare, commit, locked });
   }
   return entries;
+}
+
+/**
+ * The worktrees of the repository of `cwd`: the one reader of `git worktree list`. Two facts are kept apart.
+ * `registered` holds git's entries whose path is whole, and asks nothing of a worktree folder: with `-z` all of them;
+ * an older git gives lines, where a line break cuts a path, so only those that a `gitdir` file of the common folder
+ * names. A registration is no proof of what the folder holds now: `ownOrGone` and `main` ask that. A caller that reads
+ * or writes in a folder takes one of these two. `head` is git's first entry.
+ */
+function listWorktrees(
+  cwd: string,
+  execGit: ExecGitFn,
+  { commonDir = null, ...options }: { commonDir?: string | null; env?: Record<string, string> } = {},
+) {
+  const run = (args: string[]) => execGit(args, { cwd, ...options });
+  let result = run(['worktree', 'list', '--porcelain', '-z']);
+  // 129: git does not know the option (before 2.36).
+  const exact = result.exitCode !== 129;
+  if (!exact) result = run(['worktree', 'list', '--porcelain']);
+  const all = result.exitCode === 0 ? parseWorktreeEntries(result.stdout) : [];
+  let known: ReturnType<typeof import('./project-context.cjs').repositoryAt> | undefined;
+  const repository = () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above
+    known ??= (require('./project-context.cjs') as typeof import('./project-context.cjs')).repositoryAt(commonDir, cwd, run);
+    return known;
+  };
+  let registered = all;
+  if (!exact && all.length > 0) {
+    const named = repository().folders();
+    registered = all.filter((entry) => named.has(path.resolve(entry.path)));
+  }
+  /** The registered entries that `wanted` takes, less those whose folder now holds something else. */
+  const ownOrGone = (wanted: (entry: WorktreeEntry) => boolean = () => true): WorktreeEntry[] =>
+    registered.filter((entry) => wanted(entry) && (!fs.existsSync(entry.path) || repository().holds(entry.path)));
+  /**
+   * The first entry that is not bare, when its folder is there and is the own one. Undefined without such an entry;
+   * false when its folder is gone or holds something else; null when its path is not whole.
+   */
+  const main = (): WorktreeEntry | false | null | undefined => {
+    const first = all.find((entry) => !entry.bare);
+    if (first === undefined) return undefined;
+    if (!registered.includes(first)) return null;
+    return fs.existsSync(first.path) && repository().holds(first.path) ? first : false;
+  };
+  return { result, exact, registered, head: all[0], ownOrGone, main };
 }
 
 function parseWorktreeListPaths(porcelain: string): string[] {
@@ -192,8 +248,10 @@ function parseWorktreeListPaths(porcelain: string): string[] {
 interface WorktreeListResult {
   ok: boolean;
   reason: string;
+  /** Read only by `parseWorktreePorcelain`, which knows both forms; every other caller takes `entries`. */
   porcelain: string;
   entries: WorktreeEntry[];
+  head?: WorktreeEntry;
 }
 
 interface WorktreeDeps {
@@ -234,7 +292,8 @@ interface WorktreeDeps {
 
 function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeListResult {
   const execGit = deps.execGit || execGitDefault;
-  const listResult = execGit(['worktree', 'list', '--porcelain'], { cwd: repoRoot });
+  // English: `saysNoRepository` below reads the message.
+  const { result: listResult, registered: entries, head } = listWorktrees(repoRoot, execGit, { env: { LC_ALL: 'C' } });
   if (listResult.timedOut) {
     // AC2 / AC4: surface timeout as a distinct reason so callers can emit a
     // structured warning rather than silently treating the failure as a generic
@@ -250,7 +309,7 @@ function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeLi
     const stderr = String(listResult.stderr || '');
     return {
       ok: false,
-      reason: /not a git repository|not a git repo/i.test(stderr)
+      reason: saysNoRepository(stderr)
         ? 'not_a_git_repo'
         : 'git_list_failed',
       porcelain: '',
@@ -262,7 +321,8 @@ function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeLi
     ok: true,
     reason: 'ok',
     porcelain: listResult.stdout,
-    entries: parseWorktreeEntries(listResult.stdout),
+    entries,
+    head,
   };
 }
 
@@ -376,12 +436,12 @@ function listLinkedWorktreePaths(repoRoot: string, deps: WorktreeDeps = {}): Lin
     };
   }
 
-  const allPaths = listed.entries.map((entry) => entry.path);
-  // git worktree list always includes the current/main worktree first.
+  // git lists the main worktree first. It is dropped as that entry, not by its place in `entries`, which leaves out
+  // a path that is not whole.
   return {
     ok: true,
     reason: 'ok',
-    paths: allPaths.slice(1),
+    paths: listed.entries.filter((entry) => entry !== listed.head).map((entry) => entry.path),
   };
 }
 
@@ -1789,9 +1849,8 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   const carriesAbandonLock = (branch: string): boolean | null => {
     const listed = readWorktreeList(plan.repoRoot, { execGit });
     if (!listed.ok) return null;
-    const block = listed.porcelain.split('\n\n').map((b) => b.split('\n'))
-      .find((lines) => lines.includes(`branch refs/heads/${branch}`));
-    return block ? block.includes(`locked ${abandonLockReason}`) : null;
+    const registered = listed.entries.find((entry) => entry.branch === branch);
+    return registered ? registered.locked === abandonLockReason : null;
   };
   const pruneWave = (): GitResult => {
     const locks = abandoned.map((left) => {
@@ -3090,9 +3149,10 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   const results: ReapResult[] = [];
 
   // 1. Discover the .git/worktrees/ admin directory.
-  const gitDir = execGit(['rev-parse', '--git-dir'], { cwd: repoRoot });
-  if (!gitResultOk(gitDir)) return { results: null, scan: 'git_dir_unresolved' };
-  const gitDirPath = path.resolve(repoRoot, gitDir.stdout.trim());
+  // Read whole: trimmed, a git folder whose name ends in white space is that of another repository (#7888).
+  const gitDir = seamProbes().wholeGitPath((args) => execGit(args, { cwd: repoRoot }), '--git-dir');
+  if (gitDir === null) return { results: null, scan: 'git_dir_unresolved' };
+  const gitDirPath = path.resolve(repoRoot, gitDir);
 
   const worktreesAdminDir = path.join(gitDirPath, 'worktrees');
   const entries = readDirSafe(worktreesAdminDir);
@@ -3145,20 +3205,13 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   }
 
   // 3. Build a canonical-path → listed-path index from git worktree list.
-  const listedResult = execGit(['worktree', 'list', '--porcelain'], { cwd: repoRoot });
   const canonicalToListed = new Map<string, string>();
-  if (gitResultOk(listedResult)) {
-    const normalizedListed = listedResult.stdout.replace(/\r\n/g, '\n');
-    for (const block of normalizedListed.split('\n\n').filter(Boolean)) {
-      const wtLine = block.split('\n').find((l) => l.startsWith('worktree '));
-      if (!wtLine) continue;
-      const listed = wtLine.slice('worktree '.length).trim();
-      try {
-        const canonical = fs.realpathSync.native(listed);
-        canonicalToListed.set(canonical, listed);
-      } catch {
-        // If the path doesn't exist (already removed), skip silently.
-      }
+  for (const { path: listed } of listWorktrees(repoRoot, execGit).registered) {
+    try {
+      const canonical = fs.realpathSync.native(listed);
+      canonicalToListed.set(canonical, listed);
+    } catch {
+      // If the path doesn't exist (already removed), skip silently.
     }
   }
 
@@ -3346,7 +3399,7 @@ const RESIDUE_COPY_MAX_BYTES = 1024 * 1024;
 const RESIDUE_CONTENTS_LIMIT = 50;
 /**
  * D4: ignored paths that are secrets or user data, matched case-insensitively at any depth: `.env*` and `.secrets`
- * (and anything inside a directory so named), and everything under the root's `.planning/`. The list is a set of
+ * (and anything inside a directory so named), and everything under a `.planning/` folder. The list is a set of
  * patterns, not a classifier; extending it is adding a pathspec here with a test row.
  */
 const RESIDUE_USER_DATA_PATHSPECS = [
@@ -3354,7 +3407,7 @@ const RESIDUE_USER_DATA_PATHSPECS = [
   ':(icase,glob)**/.env*/**',
   ':(icase,glob)**/.secrets',
   ':(icase,glob)**/.secrets/**',
-  ':(icase,glob).planning/**',
+  ':(icase,glob)**/.planning/**',
 ];
 
 /** D6: what the admin-directory pass saw. */
@@ -3398,14 +3451,15 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const readDirSafe = deps.readDirSafe || defaultReadDirSafe;
 
   const probes = seamProbes();
-  const top = probes.probeGitTopLevel(repoRoot, execGit);
-  const dirs = probes.probeGitDirs(repoRoot, execGit);
+  // Read whole: a folder name can end in white space (#7888).
+  const top = probes.probeGitTopLevel(repoRoot, execGit, { whole: true });
+  const dirs = probes.probeGitDirs(repoRoot, execGit, { whole: true });
   if (!gitResultOk(top) || !gitResultOk(dirs)) return { scan: 'top_unresolved', sweep: null };
-  const [gitDirRaw, commonDirRaw] = dirs.stdout.replace(/\r\n/g, '\n').split('\n');
-  if (!gitDirRaw || !commonDirRaw || !top.stdout.trim()) return { scan: 'top_unresolved', sweep: null };
-  const topLevel = canonicalPath(top.stdout.trim());
-  const gitDir = canonicalPath(path.resolve(repoRoot, gitDirRaw.trim()));
-  const commonDir = canonicalPath(path.resolve(repoRoot, commonDirRaw.trim()));
+  const [gitDirRaw, commonDirRaw] = dirs.stdout.split(process.platform === 'win32' ? /\r?\n/ : '\n');
+  if (!gitDirRaw || !commonDirRaw || !top.stdout) return { scan: 'top_unresolved', sweep: null };
+  const topLevel = canonicalPath(top.stdout);
+  const gitDir = canonicalPath(path.resolve(repoRoot, gitDirRaw));
+  const commonDir = canonicalPath(path.resolve(repoRoot, commonDirRaw));
   if (gitDir !== commonDir) return { scan: 'not_main_checkout', sweep: null };
   if (commonDir !== path.join(topLevel, '.git')) return { scan: 'git_mismatch', sweep: null };
 
@@ -3423,13 +3477,12 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const names = readDirSafe(root);
   if (names === null) return { scan: 'unreadable', sweep: null };
 
-  const listed = execGit(['worktree', 'list', '--porcelain', '-z'], { cwd: topLevel });
+  // A registration protects a folder, so only a list that cannot cut a path counts.
+  const { result: listed, exact, registered: entries } = listWorktrees(topLevel, execGit);
   let registered: Set<string> | null = null;
-  if (gitResultOk(listed)) {
+  if (exact && gitResultOk(listed)) {
     registered = new Set<string>();
-    for (const field of listed.stdout.split('\0')) {
-      if (!field.startsWith('worktree ')) continue;
-      const listedPath = field.slice('worktree '.length);
+    for (const { path: listedPath } of entries) {
       registered.add(canonicalPath(listedPath));
       registered.add(path.resolve(listedPath));
     }
@@ -3586,7 +3639,9 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
       const tracked = new Set<string>();
       const gitlinks: string[] = [];
       for (let from = 0; from < topNames.length; from += 100) {
-        const staged = run(['ls-files', '-s', '-z', '--', ...topNames.slice(from, from + 100).map((n) => `:(literal)${n}`)]);
+        // With `GIT_LITERAL_PATHSPECS` of the user the magic would be part of each name: nothing would be listed, and a
+        // submodule path with files would pass for empty. No hook of the user inherits the option (see `run`).
+        const staged = run(['--no-literal-pathspecs', 'ls-files', '-s', '-z', '--', ...topNames.slice(from, from + 100).map((n) => `:(literal)${n}`)]);
         if (!gitResultOk(staged)) return unverified();
         for (const record of staged.stdout.split('\0')) {
           const tab = record.indexOf('\t');
@@ -3646,7 +3701,8 @@ function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: stri
  * is a copy, so that planning files a project does not commit do not keep every folder.
  */
 function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>, rescued?: Set<string>): 'none' | 'present' | 'unverified' {
-  const list = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS];
+  // The patterns are magic: read as plain names (`GIT_LITERAL_PATHSPECS`) they find no secret.
+  const list = ['--no-literal-pathspecs', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS];
   const listed = rescued !== undefined
     ? execGit(['-c', 'core.fsmonitor=false', '-C', dir, ...list], { cwd: topLevel })
     : withThrowawayIndex<GitResult | null>((index) => execGit(
@@ -3817,7 +3873,7 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
     }
 
     // D3 disqualifiers.
-    const tracked = execGit(['ls-files', '-z', '--', `:(icase,literal).claude/worktrees/${name}`], { cwd: sweep.topLevel });
+    const tracked = execGit(['--no-literal-pathspecs', 'ls-files', '-z', '--', `:(icase,literal).claude/worktrees/${name}`], { cwd: sweep.topLevel });
     if (!gitResultOk(tracked)) { skip(dir, 'residue_unverified'); continue; }
     if (tracked.stdout !== '') { skip(dir, 'residue_tracked'); continue; }
     const realDir = canonicalPath(dir);
@@ -3895,7 +3951,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   // D3 disqualifiers, except the age guard.
   const rel = path.relative(top, dir);
   if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-    const tracked = execGit(['ls-files', '-z', '--', `:(icase,literal)${rel.split(path.sep).join('/')}`], { cwd: top });
+    const tracked = execGit(['--no-literal-pathspecs', 'ls-files', '-z', '--', `:(icase,literal)${rel.split(path.sep).join('/')}`], { cwd: top });
     if (!gitResultOk(tracked)) return unverified('whether the main checkout tracks it');
     if (tracked.stdout !== '') return holds('the main checkout tracks files at its path', []);
   }
@@ -4469,6 +4525,7 @@ export = {
   DEFAULT_GIT_TIMEOUT_MS,
   parseWorktreeEntries,
   parseWorktreePorcelain,
+  listWorktrees,
   planWorktreePrune,
   executeWorktreePrunePlan,
   listLinkedWorktreePaths,

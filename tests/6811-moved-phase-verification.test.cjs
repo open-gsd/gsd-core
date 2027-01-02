@@ -362,8 +362,10 @@ describe('#6811: a moved phase directory keeps its passed verification', () => {
     const root = path.join(base, 'proj');
     const store = path.join(base, 'store');
     const realPhase = path.join(store, 'workstreams', 'ws', 'milestones', 'v1.0-phases', PHASE);
-    fs.mkdirSync(path.join(root, '.git'), { recursive: true });
-    fs.mkdirSync(path.join(store, '.git'), { recursive: true });
+    for (const repo of [root, store]) {
+      fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    }
     fs.mkdirSync(realPhase, { recursive: true });
     fs.writeFileSync(path.join(store, 'config.json'), '{}\n');
     fs.writeFileSync(path.join(store, 'workstreams', 'ws', 'ROADMAP.md'), ROADMAP);
@@ -800,8 +802,10 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
     const store = path.join(base, 'store');
     const phaseRel = path.join('workstreams', 'ws', 'milestones', 'v1.0-phases', PHASE);
     const realPhase = path.join(store, phaseRel);
-    fs.mkdirSync(path.join(root, '.git'), { recursive: true });
-    fs.mkdirSync(path.join(store, '.git'), { recursive: true });
+    for (const repo of [root, store]) {
+      fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    }
     fs.mkdirSync(realPhase, { recursive: true });
     fs.writeFileSync(path.join(store, 'config.json'), '{}\n');
     fs.writeFileSync(path.join(store, 'workstreams', 'ws', 'ROADMAP.md'), ROADMAP);

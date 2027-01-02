@@ -480,6 +480,21 @@
       ]
     },
     {
+      "verb": "check.dispatch-gate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "commit-paths": "list",
+        "host-only": "boolean",
+        "phase": "value",
+        "single-agent": "boolean"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.evaluation-scope",
       "aliases": [],
       "positionals": 2,
@@ -1603,6 +1618,54 @@
       ]
     },
     {
+      "verb": "git.commit-changes",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "git.commit-plan",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "also": "repeatable",
+        "plan": "value"
+      },
+      "required": [],
+      "needs": [
+        [
+          "<1>"
+        ],
+        [
+          "plan"
+        ]
+      ],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "git.work-branch",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "<1>"
+        ]
+      ],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "graphify.build",
       "aliases": [],
       "positionals": 3,
@@ -2081,11 +2144,21 @@
       "positionals": 2,
       "flags": {
         "research": "boolean",
+        "resume": "value",
         "validate": "boolean"
       },
       "required": [],
       "needs": [],
-      "workstreamScoped": true
+      "workstreamScoped": true,
+      "eq": [
+        "resume"
+      ],
+      "nonEmpty": [
+        "resume"
+      ],
+      "emptyValue": [
+        "resume"
+      ]
     },
     {
       "verb": "init.remove-workspace",
@@ -3307,6 +3380,26 @@
       ]
     },
     {
+      "verb": "quick-batch.item",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "quick-id": "value"
+      },
+      "required": [],
+      "needs": [
+        [
+          "batch"
+        ],
+        [
+          "quick-id"
+        ]
+      ],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "quick-batch.merge-eligible",
       "aliases": [],
       "positionals": 2,
@@ -3328,6 +3421,26 @@
       "ignored": [
         "json"
       ]
+    },
+    {
+      "verb": "quick-batch.merge-manifest",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "eligible": "value"
+      },
+      "required": [],
+      "needs": [
+        [
+          "batch"
+        ],
+        [
+          "eligible"
+        ]
+      ],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
     },
     {
       "verb": "quick-batch.merge-routing",
@@ -3451,7 +3564,9 @@
       "flags": {
         "batch": "value",
         "head-revision": "value-or-bare",
-        "updates": "value"
+        "record-head": "boolean",
+        "updates": "value",
+        "updates-file": "value"
       },
       "required": [],
       "needs": [
@@ -3460,7 +3575,9 @@
         ],
         [
           "updates",
-          "head-revision"
+          "updates-file",
+          "head-revision",
+          "record-head"
         ]
       ],
       "workstreamScoped": true,
@@ -3504,6 +3621,7 @@
       "flags": {
         "directory": "value",
         "quick-id": "value",
+        "require-branch": "value",
         "slug": "value",
         "status": "value",
         "task": "value"
@@ -3517,6 +3635,19 @@
       ],
       "workstreamScoped": true,
       "freePositionals": true
+    },
+    {
+      "verb": "quick-tasks-log",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": true
     },
     {
       "verb": "quick-tasks-migrate",
@@ -3535,16 +3666,15 @@
         "quick-id": "value",
         "quick-modes": "value"
       },
-      "required": [
-        "quick-id",
-        "quick-modes"
-      ],
+      "required": [],
       "needs": [
         [
-          "quick-id"
+          "quick-id",
+          "run"
         ],
         [
-          "quick-modes"
+          "quick-modes",
+          "run"
         ]
       ],
       "workstreamScoped": true

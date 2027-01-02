@@ -24,7 +24,7 @@ const error: typeof io.error = io.error;
 import { isGateUsageFailure, gateVerdict } from './gate-verdict.cjs';
 import type { GateResult, GateUsageFailure } from './gate-verdict.cjs';
 import { declareGateExit } from './gate-exit.cjs';
-import { readGateArgs } from './gate-args.cjs';
+import { readGateArgs, quickFlagRefusal } from './gate-args.cjs';
 import { evaluateDecisionCoveragePlan } from './gate-decision-coverage-plan.cjs';
 import { evaluateDecisionCoverageVerify } from './gate-decision-coverage-verify.cjs';
 import { evaluateDecisionFormat } from './gate-decision-format.cjs';
@@ -165,16 +165,6 @@ interface RouteCheckCommandOptions {
   ctx: ProjectContext;
 }
 
-/** A quick task's flag, in either form. */
-const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
-/**
- * The verb that may be given one (#6533, ADR-6178 D3: a quick id is never passed as a phase number):
- * `evaluation-scope` resolves `--quick <id>` itself (and refuses `--quick-modes`). Every other verb answers for a
- * phase or the whole checkout, so the router refuses the flag: no verdict is delivered, and the gate follows its
- * `onError`. A quick task's `predicate` gate is run without the flags.
- */
-const QUICK_FLAG_VERB = 'evaluation-scope';
-
 function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
@@ -184,9 +174,8 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: Rou
   // so the declared query must be dispatchable exactly as declared.
   const rawSubcommand = args[1];
   const subcommand = typeof rawSubcommand === 'string' ? rawSubcommand.replace(/\./g, '-') : rawSubcommand;
-  if (subcommand !== QUICK_FLAG_VERB && args.slice(2).some((a) => QUICK_FLAG_RE.test(a))) {
-    error(`check ${JSON.stringify(subcommand)} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
-  }
+  const quickRefusal = quickFlagRefusal(subcommand, args);
+  if (quickRefusal !== null) error(quickRefusal, ERROR_REASON.USAGE);
   switch (subcommand) {
     case 'phase-not-started':
       cmdPhaseNotStarted(ctx, args, raw, runValues);
@@ -276,7 +265,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues }: Rou
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, dispatch-gate, evaluation-scope, gap-analysis-plan-post, phase-not-started, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

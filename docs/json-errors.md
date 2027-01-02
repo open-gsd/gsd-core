@@ -333,8 +333,8 @@ Every remaining command is declared since #6090 and refuses an undeclared flag, 
 | `quick_resume_ambiguous` | `init.quick --resume <slug>` found more than one task directory for the slug; `matches` lists them, sorted, and nothing is picked |
 | `quick_task_dir_not_found` | `loop render-hooks --context quick` or `quick-tasks-task-json` found no task directory for the quick id |
 | `quick_task_dir_ambiguous` | the same commands found more than one task directory for the quick id |
-| `quick_task_unreadable` | the same commands could not read the quick directory, the task's `TASK.json` or the description on stdin; `code` is the filesystem error code |
-| `quick_task_file_exists` | `quick-tasks-task-json` found a `<quick_id>-TASK.json` already written; it is written once |
+| `quick_task_unreadable` | the same commands could not read the quick directory, the task's `TASK.json` or the description on stdin, or found something that is no regular file at the `TASK.json` path; `code` is the filesystem error code, when there is one |
+| `quick_task_file_exists` | `quick-tasks-task-json` without `--run` found a `<quick_id>-TASK.json` already written; it is written once |
 | `quick_task_write_failed` | `quick-tasks-task-json` could not write the task's files; `code` is the filesystem error code |
 | `review_scope_plan_not_found` | `review-scope select` was given a `--plans` id that no live plan of the phase has; `missing` lists every such id and `available` the phase's plan ids |
 | `review_scope_plan_ambiguous` | `review-scope select` was given a short plan id that matches more than one plan; `token` is the id and `matches` the plans it names |

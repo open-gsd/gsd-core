@@ -1914,7 +1914,8 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
     // checkout the process runs in, not to the root that holds `.planning`.
     // Only while git answered: outside git, or when git degrades, the context's worktreeRoot is the start
     // directory (possibly a subdirectory), so the project root keeps the replay where it ran before.
-    const projectDir = path.resolve(ctx.provenance.reason === 'ok' ? ctx.worktreeRoot : ctx.projectRoot);
+    const answered = !ctx.provenance.degraded && ctx.provenance.reason !== 'not_git_repo';
+    const projectDir = path.resolve(answered ? ctx.worktreeRoot : ctx.projectRoot);
     const head = execGit(['rev-parse', 'HEAD'], { cwd: projectDir, timeout: 5000 });
     const headSha = head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout) ? head.stdout : null;
     const replayEnv = { ...process.env, ...readOnlyGitEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_PAGER: 'cat', PAGER: 'cat' };

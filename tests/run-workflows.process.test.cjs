@@ -16,6 +16,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { parseArguments } = require('../gsd-core/bin/lib/run-context.cjs');
+const { commandsOf } = require('./helpers/gsd-run-calls.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -596,5 +597,136 @@ describe('#6914: mvp-phase refuses to convert a phase that has plans, without --
     assert.equal(json(block('mvp-phase', 'user-story.validate', fill), p.dir, options).valid, true);
     ok(block('mvp-phase', 'run end', fill), p.dir, options);
     assert.ok(!fs.existsSync(path.join(p.dir, 'pwned')));
+  });
+});
+
+// ─── quick, quick-batch and fast (#7888, matrix row 39) ──────────────────────
+
+const stepFiles = (dir) => fs.readdirSync(path.join(ROOT, 'gsd-core', 'workflows', dir))
+  .filter((name) => name.endsWith('.md'))
+  .map((name) => `gsd-core/workflows/${dir}/${name}`);
+const QUICK_FILES = [
+  'commands/gsd/quick.md', 'commands/gsd/quick-batch.md',
+  'gsd-core/workflows/quick.md', 'gsd-core/workflows/fast.md', 'gsd-core/workflows/quick-batch.md',
+  ...stepFiles('quick/steps'), ...stepFiles('quick-batch/steps'),
+];
+
+/** Every bash block of a shipped file as a fence of the shared call reader. */
+function fencesOf(file) {
+  const lines = splitLines(fs.readFileSync(path.join(ROOT, file), 'utf-8'));
+  return scanFencedBlocks(lines)
+    .filter((b) => b.closeLineIdx !== -1 && lines[b.openLineIdx].trim() === '```bash')
+    .map((b) => ({
+      lines: lines.slice(b.openLineIdx + 1, b.closeLineIdx).map((text, i) => ({ text, no: b.openLineIdx + 2 + i })),
+    }));
+}
+const sourceOf = (fence) => fence.lines.map((line) => line.text).join('\n');
+/** Puts a value in each `{name}`; a `${name}` of the shell is left, so that `set -u` sees it. */
+const filled = (source, valueOf) => source.replace(/(?<!\$)\{([A-Za-z][A-Za-z0-9_-]*)\}/g, (_all, name) => valueOf(name));
+// `manifest_path` names a file that a block removes, so it must not be the folder itself.
+const stubValue = (name) => (/commit|hash|sha|base|head/i.test(name) ? 'HEAD' : name === 'manifest_path' ? 'no-such-file' : /dir|path|root/i.test(name) ? '.' : 'x1');
+
+/** The one fence of `file` whose GSD call starts with `words`, with `fill` put in. */
+function callFence(file, words, fill) {
+  const found = fencesOf(file).find((fence) => commandsOf(fence)
+    .some((call) => words.every((word, i) => call.words[i + 1] === word)));
+  assert.ok(found, `${file} has no block with gsd_run ${words.join(' ')}`);
+  return filled(sourceOf(found), (name) => {
+    assert.ok(Object.hasOwn(fill, name), `${file}: no printed value for {${name}}`);
+    return String(fill[name]);
+  });
+}
+
+describe('#7888 row 39: each shipped block of quick, quick-batch and fast runs in a new shell', () => {
+  for (const [interpreter, skip] of SHELLS) {
+    test(`at most one GSD call for each block, and no unset variable (${interpreter})`, { skip }, (t) => {
+      const dir = createTempDir('gsd-7888-blocks-');
+      t.after(() => cleanup(dir));
+      ok('git init -q && git commit -q --allow-empty -m base', dir);
+      const log = path.join(dir, 'calls.log');
+      const stub = 'set -eu\ngsd_run() { printf "call\\n" >> "$CALLS"; }\n';
+      let ran = 0;
+      for (const file of QUICK_FILES) {
+        for (const fence of fencesOf(file)) {
+          const at = `${file}:${fence.lines[0].no}`;
+          assert.ok(commandsOf(fence).length <= 1, `${at}: more than one GSD call`);
+          fs.writeFileSync(log, '');
+          const res = shell(`${stub}${filled(sourceOf(fence), stubValue)}`, dir, { interpreter, env: { CALLS: log } });
+          assert.equal(res.exitCode, 0, `${at}\n${sourceOf(fence)}\n${res.stderr}`);
+          assert.ok(splitLines(fs.readFileSync(log, 'utf-8')).filter(Boolean).length <= 1, `${at}: more than one GSD call`);
+          ran += 1;
+        }
+      }
+      assert.ok(ran > 0, 'no block ran');
+    });
+
+    test(`the shipped start, init, create and log blocks succeed with the built CLI (${interpreter})`, { skip }, (t) => {
+      const p = project(t);
+      ok('git init -q && git add -A && git commit -qm base', p.dir);
+      const options = { interpreter };
+      const startOf = (file, workflow, typed) => json(callFence(file, ['run', 'start', workflow], { random: 'q7x2', arguments: typed }), p.dir, options).run;
+
+      const quick = 'gsd-core/workflows/quick.md';
+      const quickRun = startOf(quick, 'quick', 'Fix the login page');
+      const init = json(callFence(quick, ['query', 'init.quick'], { run: quickRun }), p.dir, options);
+      assert.equal(init.description, 'Fix the login page');
+      ok(callFence(quick, ['run', 'end'], { run: quickRun }), p.dir, options);
+
+      const batch = 'gsd-core/workflows/quick-batch.md';
+      const batchRun = startOf(batch, 'quick-batch', '- first task\n- second task');
+      json(callFence(batch, ['query', 'init.quick-batch'], { run: batchRun }), p.dir, options);
+      const create = 'gsd-core/workflows/quick-batch/steps/batch-init.md';
+      assert.ok(json(callFence(create, ['quick-batch', 'create'], { run: batchRun }), p.dir, options).batch_id);
+
+      const fast = 'gsd-core/workflows/fast.md';
+      const fastRun = startOf(fast, 'fast', 'Fix a typo');
+      json(callFence(fast, ['quick-tasks-log'], { run: fastRun }), p.dir, options);
+      ok(callFence(fast, ['run', 'end'], { run: fastRun }), p.dir, options);
+    });
+
+    test(`row 26: on an orchestrator host the batch dispatch block runs sequentially (${interpreter})`, { skip }, (t) => {
+      const p = project(t);
+      ok('git init -q && git add -A && git commit -qm base && git update-ref refs/remotes/origin/main HEAD '
+        + '&& git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main', p.dir);
+      const options = { interpreter, env: { GSD_RUNTIME: 'codex' } };
+      const typed = { random: 'q7x2', arguments: '- first task\n- second task' };
+      const { run } = json(callFence('gsd-core/workflows/quick-batch.md', ['run', 'start', 'quick-batch'], typed), p.dir, options);
+      const dispatch = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
+      const verdict = json(callFence(dispatch, ['check', 'dispatch-gate'], { run }), p.dir, options);
+      assert.deepEqual([verdict.isolation, verdict.use_worktrees, verdict.block], ['none', false, false], JSON.stringify(verdict));
+    });
+  }
+
+  // Values that a verb made: ids, slugs, counts, hashes, fixed codes, a key name of the run, and the manifest that
+  // `quick-batch merge-manifest` puts in the temporary folder. Every other value reaches a call as `@run:<key>`.
+  const MADE_BY_A_VERB = new Set([
+    'quick_id', 'batch_id', 'slug', 'item_count', 'commit_hash', 'task_key', 'reason', 'status', 'isolation', 'manifest_path',
+  ]);
+
+  test('no shell block of the three workflows puts another value between double quotes', () => {
+    const found = [];
+    for (const file of QUICK_FILES.filter((name) => name.startsWith('gsd-core/workflows/'))) {
+      for (const fence of fencesOf(file)) {
+        for (const { text, no } of fence.lines) {
+          for (const [quoted] of text.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
+            for (const [, name] of quoted.matchAll(/(?<!\$)\{([A-Za-z][A-Za-z0-9_-]*)\}/g)) {
+              if (!MADE_BY_A_VERB.has(name)) found.push(`${file}:${no} {${name}}`);
+            }
+          }
+        }
+      }
+    }
+    assert.deepEqual(found, []);
+  });
+
+  // commands/gsd/quick.md is the contract that the model follows: each way that stops also ends the run.
+  test('quick status: each paragraph that stops says that the run ends', () => {
+    const text = splitLines(fs.readFileSync(path.join(ROOT, 'commands', 'gsd', 'quick.md'), 'utf-8')).join('\n');
+    const from = text.indexOf('When SUBCMD=status and SLUG is set');
+    const to = text.indexOf('When SUBCMD=resume:');
+    assert.ok(from !== -1 && to > from, 'the status section is there');
+    const stops = text.slice(from, to).split('\n\n').filter((paragraph) => /\bstop\b/i.test(paragraph));
+    assert.ok(stops.length >= 2, `a failed lookup and a printed status both stop, found ${stops.length}`);
+    assert.deepEqual(stops.filter((paragraph) => !/end the run/i.test(paragraph)), []);
   });
 });

@@ -1,11 +1,17 @@
-**Step 8: Verification (only when `$VALIDATE_MODE`)**
+**Step 8: Verification (only when `VALIDATE_MODE`)**
 
-Skip this step entirely if NOT `$VALIDATE_MODE`.
+Skip this step entirely if NOT `VALIDATE_MODE`.
 
-From the caller: `quick_dir`.
+From the caller: `run`. The manifest also comes from the caller.
 
 For every item merged in Step 7 (status still `pending`, a real `commit` was
-recorded by the merge) that has not yet been verified:
+recorded by the merge) that has not yet been verified, get its folder and description:
+
+```bash
+gsd_run quick-batch item --run {run} --quick-id {quick_id}
+```
+
+`item_dir` of the answer is `ITEM_DIR`.
 
 Display banner:
 ```
@@ -54,19 +60,15 @@ Check must_haves against the actual codebase. Create VERIFICATION.md at ${ITEM_D
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: after calling Agent() above, wait for it to return before continuing.
 
 Read status via the SAME canonical, total query `/gsd:quick` uses (never
-re-derive the status vocabulary inline). Set `ITEM_DIR` to this item's directory
-(`{quick_dir}/{quick_id}-{slug}`) in the block:
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+re-derive the status vocabulary inline):
 
 ```bash
-VERIFY_ERROR=""  # reset per item — a prior item's refusal must not leak into this one
-: "${GSD_WS?}"
-STATUS=$(gsd_run query verification.status "${ITEM_DIR}" --pick status ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused this item's report — see the error above." >&2; VERIFY_ERROR=1; }
+gsd_run query verification.status "@run:quick_dir/{quick_id}-{slug}" --pick status --run {run}
 ```
 
-If `$VERIFY_ERROR` is set, the owner refused the item's report (#5118). The report `status` was
+The answer is `STATUS`. If the call fails, the owner refused the item's report (#5118). The report `status` was
 outside `passed | gaps_found | human_needed`, or the call failed. The reason is on stderr above.
+Judge each item on its own call: one item's refusal never applies to the next item.
 Mark the item `failed` with that error as its `failureReason`, and skip the routing call below for it.
 Never read the refusal as a verdict, and never drop the item silently.
 
@@ -74,7 +76,7 @@ Never read the refusal as a verdict, and never drop the item silently.
 `routeVerificationOutcome`, `src/quick-batch-dispatch.cts` — the single
 source of truth for this routing, never re-derived inline):
 ```bash
-QB_VERIFY_ROUTE_JSON=$(gsd_run quick-batch verification-routing --status "$STATUS" --raw) || exit
+gsd_run quick-batch verification-routing --status "{status}" --run {run}
 ```
 
 | `action` | Meaning | What this step does |

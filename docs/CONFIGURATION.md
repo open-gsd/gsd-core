@@ -227,7 +227,7 @@ Under `GSD_PROJECT`, `validate health` checks and repairs the project's `.planni
 | `serply_search` | boolean | `true`/`false` | auto-detected | Override auto-detection of Serply search availability. When unset, GSD checks for `SERPLY_API_KEY` env var or `$GSD_HOME/.gsd/serply_api_key` file. Off unless a key is present or you set it to `true`, so nothing is sent to Serply by default. Research calls go through the Serply MCP server registered as `serply` (`mcp__serply__google_search`; [setup](https://github.com/serply-inc/mcp)) |
 | `keenable_search` | boolean | `true`/`false` | auto-detected | Override auto-detection of Keenable search availability. When unset, GSD checks for `KEENABLE_API_KEY` env var or `$GSD_HOME/.gsd/keenable_api_key` file. Off by default otherwise, so nothing is sent to Keenable unless a key is present or you set it to `true`. Research calls go through the Keenable MCP server registered as `keenable` ([setup](https://docs.keenable.ai/mcp-server.md)). Keyed and keyless requests are both logged under Keenable's default policy; only Enterprise zero data retention differs ([data privacy](https://docs.keenable.ai/data-privacy)) |
 | `webrouter_search` | boolean | `true`/`false` | `false` | Turn on WebRouter as a web-discovery provider. WebRouter needs no API key, so there is nothing to auto-detect: it stays off, and nothing is sent to it, until you set it to `true`. Research calls go through the WebRouter MCP server registered as `webrouter` (`mcp__webrouter__search`; [setup](https://docs.webrouter.net/mcp-server)). Once on, research query text goes to the server and on to a search backend: with no keys, its keyless backends (Nimble's keyless tier, or the keyless You.com, Exa and Parallel MCP endpoints); with provider keys in the server's own environment, those providers, which bill the calls |
-| `commit_docs` | boolean | `true`/`false` | `true` | Whether `.planning/` files are committed to git. The flat form of `planning.commit_docs`: an explicit flat `commit_docs` in the effective config applies even when `planning` is `null`. Treated as `false` when `.planning/` is in `.gitignore`. |
+| `commit_docs` | boolean | `true`/`false` | `true` | Whether `.planning/` files are committed to git. The flat form of `planning.commit_docs`: an explicit flat `commit_docs` in the effective config applies even when `planning` is `null`. Treated as `false` when `.planning/` is in `.gitignore` and no explicit value is set. |
 | `resolve_model_ids` | string | `omit` | (unset) | `omit` keeps GSD from resolving Claude-tier model IDs, so a Claude session sharing a machine with a defaults file written for another runtime does not pick up that runtime's models. The installer sets it to `omit` in `~/.gsd/defaults.json` when GSD is installed for a non-Claude runtime; see [Non-Claude runtimes](#non-claude-runtimes-codex-opencode-antigravity-cli-kilo). |
 | `search_gitignored` | boolean | `true`/`false` | `false` | Legacy top-level alias for `planning.search_gitignored`. Prefer the namespaced form; this alias is accepted for backward compatibility |
 
@@ -620,7 +620,7 @@ The following combinations of `mode`, `granularity`, `model_profile`, and workfl
 | `planning.commit_docs` | boolean | `true` | Whether `.planning/` files are committed to git |
 | `planning.pr_strict` | boolean | `false` | Filter mode for [`/gsd-pr-branch`](COMMANDS.md#gsd-pr-branch). `false` — the generated PR branch keeps structural planning state (`STATE.md`, `ROADMAP.md`, `MILESTONES.md`, `PROJECT.md`, `REQUIREMENTS.md`, `milestones/**`) and drops the transient subdirectories. `true` — every `.planning/` path is dropped, structural files included, and a commit is carried over only when it touches at least one file outside `.planning/`. Applies to the root repository's PR branch only; `planning.sub_repos` companion branches are unaffected |
 | `planning.search_gitignored` | boolean | `false` | Add `--no-ignore` to broad searches to include `.planning/` |
-| `planning.sub_repos` | array of strings | `[]` | Paths of nested sub-repos relative to the project root. When set, GSD-aware tooling scopes phase-lookup, path-resolution, and commit operations per sub-repo instead of treating the outer repo as a monorepo. Each listed folder must be a git repository of its own, with its own `.git` folder or file (a child repository, a submodule or a linked worktree). GSD does not run git in a folder that is not |
+| `planning.sub_repos` | array of strings | `[]` | Paths of nested sub-repos relative to the project root. When set, GSD-aware tooling scopes phase-lookup, path-resolution, and commit operations per sub-repo instead of treating the outer repo as a monorepo. Each listed folder must be a git repository of its own, with its own `.git` folder or file (a child repository, a submodule or a linked worktree). GSD does not run git in a folder that is not. A folder that holds only a bare repository is not supported here for `quick-batch`; `git work-branch`, `git commit-changes` and `git commit-plan` work in its worktrees |
 | `planning.chunked_parallel` | boolean | `false` | Opt-in concurrent per-plan planners in chunked mode. See [Concurrent per-plan planners in chunked mode](#concurrent-per-plan-planners-in-chunked-mode-3777) below. |
 
 ### Concurrent per-plan planners in chunked mode (#3777)
@@ -633,7 +633,7 @@ When `sub_repos` is set and a CLI is invoked from inside a listed child repo, bo
 
 ### Auto-Detection
 
-If `.planning/` is in `.gitignore`, `commit_docs` is automatically `false` regardless of config.json. This prevents git errors.
+If `.planning/` is in `.gitignore` and `config.json` sets no explicit value, `commit_docs` is automatically `false`. An explicit value wins. `gsd-tools commit` does not commit ignored planning files with either value. A [per-phase override](#per-phase-override-phase_commit_docs) comes before both.
 
 #### Caveat: `.gitignore` does not affect files git already tracks
 
@@ -1125,8 +1125,10 @@ These commands check the values:
 
 - `init execute-phase` checks `project_code`, the phase and milestone branch templates and the
   branch name.
-- `init quick` checks `project_code` and the quick branch template. `init quick-batch` checks
-  `project_code`.
+- `init quick` checks `project_code`. It checks the quick branch template only when it makes a
+  branch name from it: not for a run that continues its task, and not for a read-only status.
+  `init quick-batch` checks `project_code`.
+- `git work-branch` checks the name of the branch. It checks the base branch for a new branch.
 - `init plan-phase` and `init phase-op` check `project_code` only when they give the name of a
   folder that does not exist. With an existing folder, `init plan-phase` prints the value without
   a change.

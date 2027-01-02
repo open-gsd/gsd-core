@@ -12,10 +12,30 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
 
 const {
   runWatchedGit, monitorGit, spawnLooker, REMOVE_STALL_MS, REMOVE_LOOK_MS,
 } = require('../gsd-core/bin/lib/watched-git.cjs');
+
+describe('#7888: a line of the looker after a first write that is short or fails', () => {
+  const WATCHED_GIT = path.join(__dirname, '../gsd-core/bin/lib/watched-git.cjs');
+  const WRITE_FAULT = path.join(__dirname, 'helpers', 'write-fault.cjs');
+
+  for (const fault of ['short', 'EAGAIN']) {
+    test(`${fault}: the total is written in full one time`, (t) => {
+      const root = createTempDir('gsd-7888-look-');
+      t.after(() => cleanup(root));
+      fs.writeFileSync(path.join(root, 'file'), '');
+      // One look only, and an interval that no walk of one file reaches, so the output is the one line.
+      const result = runNode(['-r', WRITE_FAULT, WATCHED_GIT, '--look', root, '3600000'], {
+        env: { ...process.env, TEST_WRITE_FAULT: fault, TEST_WRITE_FAULT_ONE_LOOK: '1' },
+      });
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.stdout, '{"total":1}\n');
+    });
+  }
+});
 
 describe('#7318 runWatchedGit in real processes: the monitor, the looker and their pipes are the subject', () => {
   function makeRoot(t) {

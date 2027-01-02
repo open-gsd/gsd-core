@@ -22,6 +22,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { makeProject, ok, startRun } = require('./helpers/quick-run-cli.cjs');
 const runCli = require('./helpers/code-review-run-cli.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
@@ -727,6 +728,22 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
       const initLineRe = new RegExp(`^.*gsd_run query init\\.${workflow}\\b.*$`, 'mg');
       const initLineMatches = [...content.matchAll(initLineRe)];
       assert.ok(initLineMatches.length > 0, `${workflow}.md must contain a "gsd_run query init.${workflow}" invocation line`);
+
+      // #7888: a quick call that names the run takes its flags from the run record. Start a run with each flag and ask.
+      const quickRun = workflow === 'quick' || workflow === 'quick-batch';
+      if (quickRun && initLineMatches.some((match) => match[0].includes('--run {run}'))) {
+        const gated = sections.filter((s) => s.when.startsWith('flag:--')).map((s) => s.id);
+        const sectionsOf = (text) => {
+          const project = makeProject(t);
+          const run = startRun(project, workflow, text);
+          return ok(project, ['query', `init.${workflow}`, '--run', run]).section_manifest;
+        };
+        const withFlags = sectionsOf(`${flagAtoms.join(' ')} Fix it`);
+        assert.deepEqual(gated.filter((id) => !withFlags.included.includes(id)), [], 'left out although its flag was typed');
+        const without = sectionsOf('Fix it');
+        assert.deepEqual(gated.filter((id) => !without.excluded.includes(id)), [], 'included although no flag was typed');
+        return;
+      }
 
       // #7878: with `--run` the verb reads the flags from the run record, so no line can carry them. The forwarding
       // is then what the verb answers for a run that was started with the flag and for one that was not.

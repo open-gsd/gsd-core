@@ -312,7 +312,7 @@ describe('project-context: git degradation', () => {
       },
     });
     assert.equal(ctx.worktreeRoot, root);
-    assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir']);
+    assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir', '--is-inside-work-tree']);
     for (const c of calls) {
       assert.equal(c.opts.cwd, start);
       assert.equal(c.opts.timeout, 10000);
@@ -360,7 +360,7 @@ describe('project-context: git degradation', () => {
         readGitLayout: () => null,
         execGit: (args) => {
           const out = (exitCode, stdout, stderr = '') => ({ exitCode, stdout, stderr, signal: null, error: null, timedOut: false });
-          if (args[0] === 'rev-parse') return out(0, `${start}\n${start}/.git/worktrees/w\n${start}/.git\n`);
+          if (args[0] === 'rev-parse') return out(0, `${start}\n${start}/.git/worktrees/w\n${start}/.git\ntrue`);
           return out(128, '', 'fatal: unable to read worktrees');
         },
       },
@@ -430,7 +430,7 @@ describe('project-context: repository shapes', () => {
         readGitLayout: () => null,
         execGit: (args) => {
           const out = (stdout) => ({ exitCode: 0, stdout, stderr: '', signal: null, error: null, timedOut: false });
-          if (args[0] === 'rev-parse') return out(`${start}\n${start}/.git/worktrees/w\n${start}/.git\n`);
+          if (args[0] === 'rev-parse') return out(`${start}\n${start}/.git/worktrees/w\n${start}/.git\ntrue`);
           if (args[0] === 'worktree') return out(bareOnly);
           return TIMED_OUT;
         },
@@ -497,6 +497,46 @@ describe('project-context: invariants property', () => {
       { seed: 6043, numRuns: 25 },
     );
   });
+});
+
+// git names the common folder relative to the real folder, so `..` through a link would leave another folder.
+describe('#7888: the common git folder from a start that is a link', { skip: process.platform === 'win32' && 'needs symlink privilege' }, () => {
+  const WAYS = { filesystem: {}, git: { deps: { readGitLayout: () => null } } };
+
+  function link(root, target) {
+    const at = path.join(root, 'main', 'link');
+    fs.symlinkSync(target, at, 'dir');
+    return at;
+  }
+
+  for (const [way, options] of Object.entries(WAYS)) {
+    test(`by the ${way} way: a link to a folder below the top of another repository names that repository`, (t) => {
+      const root = mkHome(t);
+      mkRepo(path.join(root, 'main'));
+      const other = mkRepo(path.join(root, 'other'));
+      fs.mkdirSync(path.join(other, 'src'));
+      const ctx = resolveProjectContext(link(root, path.join(other, 'src')), options);
+      assert.equal(ctx.provenance.layout, way);
+      assert.equal(ctx.worktreeRoot, other);
+      assert.equal(ctx.gitCommonDir, path.join(other, '.git'));
+    });
+
+    test(`by the ${way} way: a link to a deeper folder of the same repository names its .git`, (t) => {
+      const root = mkHome(t);
+      const main = mkRepo(path.join(root, 'main'));
+      const ctx = resolveProjectContext(link(root, subdir(main, 3)), options);
+      assert.equal(ctx.gitCommonDir, path.join(main, '.git'));
+      assert.equal(ctx.isLinkedWorktree, false);
+    });
+
+    test(`by the ${way} way: a link to the top of a repository keeps its spelling`, (t) => {
+      const root = mkHome(t);
+      mkRepo(path.join(root, 'main'));
+      const other = mkRepo(path.join(root, 'other'));
+      const at = link(root, other);
+      assert.equal(resolveProjectContext(at, options).gitCommonDir, path.join(at, '.git'));
+    });
+  }
 });
 
 // ─── #6355: the git layout read from the filesystem ─────────────────────────
@@ -842,6 +882,21 @@ describe('#6355: readGitLayout', () => {
     assert.equal(declined.provenance.layout, 'git');
     assert.equal(calls.length, 1);
   });
+
+  // #7888: the answer of this call is read by its message, so the call asks git for English.
+  test('a folder without a repository is read as one although git is translated', (t) => {
+    const calls = [];
+    const translated = (args, opts = {}) => {
+      calls.push(opts);
+      const stderr = opts.env?.LC_ALL === 'C'
+        ? 'fatal: not a git repository (or any of the parent directories): .git'
+        : 'Schwerwiegend: Kein Git-Repository (oder eines der übergeordneten Verzeichnisse): .git';
+      return { exitCode: 128, stdout: '', stderr, signal: null, error: null, timedOut: false };
+    };
+    const ctx = resolveProjectContext(mkTmp(t), { deps: { execGit: translated, readGitLayout: () => null } });
+    assert.deepEqual(calls.map((opts) => opts.env), [{ LC_ALL: 'C' }]);
+    assert.equal(ctx.provenance.reason, 'not_git_repo');
+  });
 });
 
 // ─── #6047 (Phase 5 of #4908, ADR-4908 §6): the seam-owned git probes relocate argv byte-for-byte ───
@@ -1066,19 +1121,27 @@ describe('#6919 readGitFacts decides linked by directory identity, not path spel
     assertOneRevParse(result);
   });
 
-  test('4: a genuinely linked worktree still runs worktree list and takes repoRoot from the first non-bare entry', () => {
+  /** A main checkout that exists: the resolver takes no main entry whose folder does not (#7888). */
+  function realMain(t) {
+    const main = path.join(real(mkTmp(t)), 'main');
+    fs.mkdirSync(path.join(main, '.git'), { recursive: true });
+    return { main, mainGit: path.join(main, '.git') };
+  }
+
+  test('4: a genuinely linked worktree still runs worktree list and takes repoRoot from the first non-bare entry', (t) => {
+    const { main, mainGit } = realMain(t);
     const wt = path.join(ROOT, 'wt');
     const result = resolveWith({
       start: wt,
       top: wt,
-      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
-      common: MAIN_GIT,
-      list: porcelain(MAIN, wt),
+      gitDir: path.join(mainGit, 'worktrees', 'wt'),
+      common: mainGit,
+      list: porcelain(main, wt),
       realpathOf: (p) => p,
     });
     assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
     assert.equal(result.ctx.isLinkedWorktree, true);
-    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.repoRoot, main);
     assert.equal(result.ctx.worktreeRoot, wt);
   });
 
@@ -1138,20 +1201,21 @@ describe('#6919 readGitFacts decides linked by directory identity, not path spel
     assert.equal(result.ctx.gitCommonDir, MAIN_GIT);
   });
 
-  test('10: a linked worktree reached through a symlink still runs worktree list', () => {
+  test('10: a linked worktree reached through a symlink still runs worktree list', (t) => {
+    const { main, mainGit } = realMain(t);
     const alias = path.join(ROOT, 'wt-link');
     const wt = path.join(ROOT, 'wt');
     const result = resolveWith({
       start: alias,
       top: wt,
-      gitDir: path.join(MAIN_GIT, 'worktrees', 'wt'),
-      common: MAIN_GIT,
-      list: porcelain(MAIN, wt),
+      gitDir: path.join(mainGit, 'worktrees', 'wt'),
+      common: mainGit,
+      list: porcelain(main, wt),
       realpathOf: (p) => (p === alias ? wt : p),
     });
     assert.deepEqual(result.calls.map((c) => c[0]), ['rev-parse', 'worktree']);
     assert.equal(result.ctx.isLinkedWorktree, true);
-    assert.equal(result.ctx.repoRoot, MAIN);
+    assert.equal(result.ctx.repoRoot, main);
   });
 
   test('8: property: two spellings the seam maps to one directory cost one git call, to two directories cost two', () => {

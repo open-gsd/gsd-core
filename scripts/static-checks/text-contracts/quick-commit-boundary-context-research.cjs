@@ -1,12 +1,15 @@
 'use strict';
 
-// Quick tasks in worktree mode (#4996): the pre-dispatch commit step stages CONTEXT.md and RESEARCH.md next to PLAN.md,
-// each gated on its mode flag AND a file-existence test; the executor's required_reading lists both conditionally, its
-// materialization fallback restores both from the pre-dispatch commit, and the planner and executor carry the same two
-// literal conditional lines (anti-drift). The file-existence guards are read by linear walks (the test's `\s+` and
-// `[^"]*` were unbounded). The order assertion needs both `git show` and `<required_reading>` in the executor prompt
-// (the test also passed when `git show` was absent; the PLAN.md assertion requires it separately). Was
+// Quick tasks in worktree mode (#4996): the pre-dispatch commit step hands CONTEXT.md and RESEARCH.md to
+// `git.commit-plan` next to PLAN.md; the executor's required_reading lists both conditionally, its materialization
+// fallback restores both from the pre-dispatch commit, and the planner and executor carry the same two literal
+// conditional lines (anti-drift). The order assertion needs both `git show` and `<required_reading>` in the executor
+// prompt (the test also passed when `git show` was absent; the PLAN.md assertion requires it separately). Was
 // tests/quick-commit-boundary-context-research.test.cjs.
+//
+// #7888 moved the file-existence guard of the step into the verb. That a missing `--also` file is left out, and a
+// present one is committed, is held by tests/quick-run-verbs.process.test.cjs: "the pending artifacts are committed,
+// a missing one is left out, and the parent of the plan commit is printed (#4996, #5209)".
 
 const STEP = 'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md';
 const QUICK = 'gsd-core/workflows/quick.md';
@@ -17,35 +20,6 @@ const PLANNER_BLOCK = '<required_reading>\n- ${STATE_PATH} (Project State)';
 const EXECUTOR_BLOCK = '<required_reading>\n- ${QUICK_DIR}/${quick_id}-PLAN.md (Plan)';
 const CONTEXT_LINE = "${DISCUSS_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-CONTEXT.md (User decisions — locked, do not revisit)' : ''}";
 const RESEARCH_LINE = "${RESEARCH_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-RESEARCH.md (Research findings — use to inform implementation choices)' : ''}";
-
-// The old patterns' `.` stops at any line terminator.
-const LINE_TERMINATORS = /[\r\n\u2028\u2029]/;
-const isBlank = (char) => char !== undefined && /\s/.test(char);
-
-// `-f`, blanks, a quoted path whose first quote-free run ends in the file name: `-f "${DIR}/${id}-CONTEXT.md"`.
-function quotedTestOf(text, name) {
-  let at = text.indexOf('-f');
-  while (at !== -1) {
-    let open = at + 2;
-    while (isBlank(text[open])) open += 1;
-    if (open > at + 2 && text[open] === '"') {
-      const close = text.indexOf('"', open + 1);
-      if (close !== -1 && text.slice(open + 1, close).endsWith(name)) return true;
-    }
-    at = text.indexOf('-f', at + 1);
-  }
-  return false;
-}
-
-// `[ -f ` and, later on the same line, the file name.
-function bracketTestOf(text, name) {
-  return text.split(LINE_TERMINATORS).some((line) => {
-    const at = line.indexOf('[ -f ');
-    return at !== -1 && line.indexOf(name, at + '[ -f '.length) !== -1;
-  });
-}
-
-const guarded = (text, name) => quotedTestOf(text, name) || bracketTestOf(text, name);
 
 // The text between the last `<required_reading>` before the executor spawn and the next closing tag, or the reason it is missing.
 function executorReading(text) {
@@ -74,7 +48,7 @@ function blockAt(text, startMarker, label) {
 }
 
 module.exports = {
-  walkers: { guarded, executorReading, executorPrompt, blockAt },
+  walkers: { executorReading, executorPrompt, blockAt },
   id: 'quick-commit-boundary-context-research',
   issue: '#4996',
   check(ctx) {
@@ -86,13 +60,10 @@ module.exports = {
       return message;
     };
     ctx.doc(STEP)
-      .has('DISCUSS_MODE', 'the pre-dispatch commit step must reference DISCUSS_MODE so it stages CONTEXT.md when the discussion phase ran')
-      .has('CONTEXT.md', 'the pre-dispatch commit step must reference CONTEXT.md so it stages it when the discussion phase ran')
-      .has('RESEARCH_MODE', 'the pre-dispatch commit step must reference RESEARCH_MODE so it stages RESEARCH.md when the research phase ran')
-      .has('RESEARCH.md', 'the pre-dispatch commit step must reference RESEARCH.md so it stages it when the research phase ran')
-      .satisfies((text) => guarded(text, 'CONTEXT.md'), 'CONTEXT.md staging must be guarded by a file-existence test, not mode alone')
-      .satisfies((text) => guarded(text, 'RESEARCH.md'), 'RESEARCH.md staging must be guarded by a file-existence test, not mode alone')
-      .has('PLAN.md', 'the pre-dispatch commit step must still reference PLAN.md unconditionally');
+      .has('git.commit-plan', 'the pre-dispatch commit step must call git.commit-plan, which leaves a missing companion file out')
+      .has('--plan "@run:task_dir/{quick_id}-PLAN.md"', 'the pre-dispatch commit step must still commit PLAN.md unconditionally')
+      .has('--also "@run:task_dir/{quick_id}-CONTEXT.md"', 'the pre-dispatch commit step must hand CONTEXT.md to the commit, so it is staged when the discussion phase ran')
+      .has('--also "@run:task_dir/{quick_id}-RESEARCH.md"', 'the pre-dispatch commit step must hand RESEARCH.md to the commit, so it is staged when the research phase ran');
 
     ctx.doc(QUICK)
       .satisfies((text) => {

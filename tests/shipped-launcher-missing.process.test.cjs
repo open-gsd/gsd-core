@@ -41,9 +41,11 @@ const GATE_STEPS = [
 
 // [text, words that only the block holds]: each of these blocks calls gsd_run.
 const BLOCKS = [
-  [workflow('fast.md'), 'git add -A'],
-  [workflow('quick/steps/worktree-pre-dispatch-commit.md'), 'QUICK_PLAN_PARENT=""'],
-  [workflow('quick-batch/steps/worktree-dispatch.md'), '_QB_SHOULD_DEGRADE'],
+  // #7888: each block of quick, quick-batch and fast is one call; the words name its verb.
+  [workflow('fast.md'), 'git.commit-changes'],
+  [workflow('fast.md'), 'quick-tasks-log'],
+  [workflow('quick/steps/worktree-pre-dispatch-commit.md'), 'git.commit-plan'],
+  [workflow('quick-batch/steps/worktree-dispatch.md'), 'check dispatch-gate'],
   [workflow('sketch-wrap-up.md'), 'COMMIT_DOCS=$(gsd_run'],
   [workflow('spike-wrap-up.md'), 'COMMIT_DOCS=$(gsd_run'],
   [workflow('sketch.md'), 'COMMIT_DOCS=$(gsd_run'],
@@ -103,11 +105,11 @@ const BLOCKS = [
   [workflow('plan-review-convergence.md'), 'CONVERGENCE_ENABLED=$(gsd_run'],
   [workflow('plan-review-convergence.md'), 'DEFAULT_REVIEWERS_JSON=$(gsd_run'],
   [workflow('progress.md'), 'DISCUSS_MODE=$(gsd_run'],
-  [workflow('quick-batch.md'), 'USE_WORKTREES=$(gsd_run'],
-  [workflow('quick-batch/steps/completion.md'), 'COMMIT_DOCS=$(gsd_run'],
-  [workflow('quick.md'), 'USE_WORKTREES=$(gsd_run'],
-  [workflow('quick.md'), 'COMMIT_DOCS=$(gsd_run'],
-  [workflow('quick.md'), '_QUICK_SHOULD_DEGRADE=$(gsd_run'],
+  [workflow('quick-batch.md'), 'init.quick-batch'],
+  [workflow('quick-batch/steps/completion.md'), 'query commit '],
+  [workflow('quick.md'), 'init.quick '],
+  [workflow('quick.md'), 'query commit '],
+  [workflow('quick.md'), 'check dispatch-gate'],
   [workflow('review.md'), 'REVIEW_HOOKS_JSON=$(gsd_run'],
   [workflow('review.md'), 'PARALLEL_LANES=$(gsd_run'],
   [workflow('secure-phase.md'), 'SECURITY_ASVS=$(gsd_run'],
@@ -299,7 +301,6 @@ const SETUP = new Map([
   ['_BETWEEN_DEGRADE=$(gsd_run', 'ISOLATION=harness-worktree\nUSE_WORKTREES=true\n'],
   ['_WAVE_DEGRADE=$(gsd_run', 'ISOLATION=harness-worktree\nUSE_WORKTREES=true\n'],
   ['CONVERGENCE_ENABLED=$(gsd_run', 'PLAN_STRATEGY=converge\n'],
-  ['_QUICK_SHOULD_DEGRADE=$(gsd_run', 'ISOLATION=harness-worktree\nUSE_WORKTREES=true\n'],
 ]);
 
 /** Blocks whose first call is advice: a failure warns and the block goes on. Their tests are below. */
@@ -357,17 +358,6 @@ describe('#7876 a failed call stops its block with the status of the call', () =
     });
   }
 
-  test('quick.md isolation record: a failed record call stops its block with status 7', (t) => {
-    const box = sandbox(t);
-    addLaunchers(box, `case "$*" in *dispatch-isolation*) ${FAIL} ;; esac`);
-    const words = '_QUICK_SHOULD_DEGRADE=$(gsd_run';
-    const result = run(box, oneBlock(workflow('quick.md'), words, SETUP.get(words)) + END);
-    assert.ok(callsOf(box).some((call) => call.includes('dispatch-isolation')), result.stderr);
-    assert.equal(result.exitCode, 7, result.stderr);
-    assert.match(result.stderr, /Error: no answer/);
-    assert.equal(wentOn(result), false);
-  });
-
   for (const text of GATE_STEPS) {
     const words = text.endsWith('verify-work.md') ? 'hook_check_query}"' : NAMED_GATE;
     test(`${text}: a failed gate check keeps its status in CHECK_EXIT and its message visible`, (t) => {
@@ -409,10 +399,29 @@ const UNKNOWN_VERB = "echo 'Error: Unknown worktree subcommand' >&2; exit 1";
 const ISOLATED = "echo '{\"isolation\":\"harness-worktree\"}'";
 
 describe('#7876 clean-up calls', () => {
+  // #7888: the reap of quick and quick-batch is one call of its own, so its block ends with its status.
+  for (const [text, words] of [[workflow('quick-batch.md'), 'worktree.reap-orphans'], [workflow('quick.md'), 'worktree.reap-orphans']]) {
+    test(`${text}: a missing reap-orphans verb shows its message and stops the block`, (t) => {
+      const box = sandbox(t);
+      addLaunchers(box, UNKNOWN_VERB);
+      const result = run(box, oneBlock(text, words));
+      assert.match(callsOf(box).at(-1) || '', /reap-orphans/, result.stderr);
+      assert.equal(result.exitCode, 1, result.stderr);
+      assert.match(result.stderr, /Unknown worktree subcommand/);
+    });
+
+    test(`${text}: a reap-orphans warning at status 0 stays visible`, (t) => {
+      const box = sandbox(t);
+      addLaunchers(box, "echo 'warning: one worktree was not removed' >&2");
+      const result = run(box, oneBlock(text, words));
+      assert.ok(callsOf(box).some((call) => call.includes('reap-orphans')), result.stderr);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(result.stderr, /warning: one worktree was not removed/);
+    });
+  }
+
   for (const [text, words, setup] of [
     [step('executor-isolation-dispatch.md'), 'worktree.reap-orphans', 'USE_WORKTREES=true\n'],
-    [workflow('quick-batch.md'), 'worktree.reap-orphans', 'USE_WORKTREES=true\n'],
-    [workflow('quick.md'), 'worktree.reap-orphans', 'USE_WORKTREES=true\n'],
   ]) {
     const answer = (reap) => `case "$*" in *reap-orphans*) ${reap} ;; *dispatch-isolation*--json*) ${ISOLATED} ;; esac`;
 
@@ -576,16 +585,7 @@ describe('#7876 a best-effort call shows its error and the block goes on', () =>
     // A line that the healthy run does not print says that the work goes on.
     assert.notDeepEqual(lines.filter((line) => !healthy.lines.includes(line)), [], 'no line says that the work goes on');
   };
-  const quickTasks = {
-    text: workflow('fast.md'),
-    words: 'quick-tasks-append',
-    setup: 'TASK=x\n',
-    rest: '*planning_root*) echo .planning ;;',
-    prepare: (box) => fs.writeFileSync(path.join(box.project, '.planning', 'STATE.md'), '## Quick Tasks Completed\n'),
-  };
   for (const [name, options] of [
-    ['fast.md quick-tasks-migrate', { ...quickTasks, verb: 'quick-tasks-migrate' }],
-    ['fast.md quick-tasks-append', { ...quickTasks, verb: 'quick-tasks-append' }],
     ['execute-phase.md learnings copy', { text: workflow('execute-phase.md'), words: 'learnings.copy', verb: 'learnings.copy' }],
     ['code review disposition commit', {
       text: step('code-review-disposition.md'),

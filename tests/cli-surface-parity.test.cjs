@@ -439,6 +439,7 @@ const ORCH_VERBS = {
   'check.decision-coverage-plan': gate('decision-coverage-plan'),
   'check.decision-coverage-verify': gate('decision-coverage-verify'),
   'check.decision-format': gate('decision-format'),
+  'check.dispatch-gate': [['check', 'dispatch-gate'], ['check', 'dispatch-gate', 'zzword']],
   'check.evaluation-scope': [['check', 'evaluation-scope', '--phase', '3'], ['check', 'evaluation-scope', '--phase', '3', 'zzword']],
   'check.gap-analysis-plan-post': gate('gap-analysis-plan-post'),
   'check.phase-not-started': gate('phase-not-started'),
@@ -468,6 +469,8 @@ for (const [verb, call] of Object.entries({
   'merge-routing': ['--kind', 'merged'],
   'cleanup-entry': ['--worktree-path', 'w', '--branch', 'b', '--expected-base', 'e', '--plan-content', ''],
   'parse-args': [],
+  item: ['--batch', 'b', '--quick-id', 'q'],
+  'merge-manifest': ['--batch', 'b', '--eligible', '[]'],
 })) ORCH_VERBS[`quick-batch.${verb}`] = plain('quick-batch', verb, ...call);
 for (const [verb, call] of Object.entries({
   'detect-backend': [],

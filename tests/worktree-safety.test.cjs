@@ -281,6 +281,24 @@ describe('parseWorktreePorcelain', () => {
   });
 });
 
+// #7888: the answer of this call is read by its message, so the call asks git for English.
+describe('the worktree list of a translated git', () => {
+  test('a folder without a repository is read as one', () => {
+    const { listLinkedWorktreePaths } = require(WORKTREE_SAFETY_PATH);
+    const calls = [];
+    const translated = (args, opts = {}) => {
+      calls.push(opts);
+      const stderr = opts.env?.LC_ALL === 'C'
+        ? 'fatal: not a git repository (or any of the parent directories): .git'
+        : 'Schwerwiegend: Kein Git-Repository (oder eines der übergeordneten Verzeichnisse): .git';
+      return { exitCode: 128, stdout: '', stderr, timedOut: false };
+    };
+    const listed = listLinkedWorktreePaths('/repo/main', { execGit: translated });
+    assert.deepEqual(calls.map((opts) => opts.env), [{ LC_ALL: 'C' }]);
+    assert.equal(listed.reason, 'not_a_git_repo');
+  });
+});
+
 // ─── planWorktreePrune ────────────────────────────────────────────────────────
 
 describe('planWorktreePrune', () => {
@@ -2024,7 +2042,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       return answerPrecheck((args) => {
         const key = args.join(' ');
         if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return { exitCode: 0, stdout: porcelainFor(state), stderr: '' };
         }
         if (key.startsWith(`-C ${WT} `)) return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
@@ -2159,7 +2177,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         statSync: statPresent,
         execGit: (args) => {
           const key = args.join(' ');
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor({ prunable: false }), stderr: '' };
           }
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2186,7 +2204,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           }
           // Registered and not prunable; the errno below is what actually proves
           // the checkout is there.
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor({ prunable: false }), stderr: '' };
           }
           throw new Error(`no further git call may run after a branch mismatch: ${key}`);
@@ -2269,7 +2287,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key.startsWith(`-C ${WT} status`)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
           }
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor(), stderr: '' };
           }
           if (key === `merge-base HEAD ${BR}`) return { exitCode: 0, stdout: 'abc123', stderr: '' };
@@ -2308,7 +2326,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           }
           // Registered and NOT prunable — the directory is still there, so the
           // status failure is a real failure and must keep blocking.
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor({ prunable: false }), stderr: '' };
           }
           if (key === `merge-base HEAD ${BR}`) return { exitCode: 0, stdout: 'abc123', stderr: '' };
@@ -2339,7 +2357,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           }
           if (key.startsWith(`-C ${WT} status`)) return { exitCode: 0, stdout: '', stderr: '' };
           // Removed only after the clean status read: by teardown git calls it prunable.
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: porcelainFor(), stderr: '' };
           }
           if (key === `merge-base HEAD ${BR}`) return { exitCode: 0, stdout: 'abc123', stderr: '' };
@@ -2374,7 +2392,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key.startsWith(`-C ${WT} `) || key.startsWith(`-C ${e2.worktree_path} `)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
           }
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             // entry 1's path is absent from the list entirely (blocks); entry 2 is
             // registered to its own branch and prunable (the absent case).
             return {
@@ -2433,7 +2451,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         + 'prunable gitdir file points to non-existent location\n';
       const git = (listOutput) => answerPrecheck((args) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return { exitCode: 0, stdout: listOutput, stderr: '' };
         }
         if (key.startsWith(`-C ${relEntry.worktree_path} `)) {
@@ -2621,7 +2639,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         statSync: statGone,
         execGit: answerPrecheck((args) => {
           const key = args.join(' ');
-          if (key === 'worktree list --porcelain') {
+          if (key === 'worktree list --porcelain -z') {
             return { exitCode: 0, stdout: pruned ? listAfterPrune : listBoth, stderr: '' };
           }
           if (key === 'worktree prune') {
@@ -2696,7 +2714,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         + `\nworktree ${WT}\nHEAD deadbeef\nbranch refs/heads/${BR}\nprunable\n`;
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: absentWorktreeGit({ 'worktree list --porcelain': { exitCode: 0, stdout: bare, stderr: '' } }),
+        execGit: absentWorktreeGit({ 'worktree list --porcelain -z': { exitCode: 0, stdout: bare, stderr: '' } }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed');
@@ -2716,7 +2734,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // must block. Noted as untested in Codex review round 4.
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: absentWorktreeGit({ 'worktree list --porcelain': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' } }),
+        execGit: absentWorktreeGit({ 'worktree list --porcelain -z': { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' } }),
       });
 
       assert.equal(result.entries[0].status, 'blocked');
@@ -2845,7 +2863,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       execGit: (args, opts) => {
         calls.push({ cwd: opts && opts.cwd, args });
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return {
             exitCode: 0,
             stdout: 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
@@ -4114,10 +4132,10 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         // git checks a branch out once, so a second folder on the entry's own branch is added to the list it prints.
         const renamed = path.join(fs.realpathSync.native(fx.root), 'other-place', 'renamed');
         fs.mkdirSync(renamed, { recursive: true });
-        const block = `worktree ${renamed}\nHEAD ${fx.entries[0].expected_base}\nbranch refs/heads/${fx.entries[0].branch}`;
+        const block = `worktree ${renamed}\0HEAD ${fx.entries[0].expected_base}\0branch refs/heads/${fx.entries[0].branch}`;
         const execGit = (args, opts) => {
           const real = execGitSeam(args, opts);
-          return args[1] === 'list' ? { ...real, stdout: `${block}\n\n${real.stdout}` } : real;
+          return args[1] === 'list' ? { ...real, stdout: `${block}\0\0${real.stdout}` } : real;
         };
         cleanup(fx.entries[0].worktree_path);
         const asked = recordRealpath(t);
@@ -5321,7 +5339,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       statSync: () => ({ isDirectory: () => true }),
       execGit: answerPrecheck((args) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return {
             exitCode: 0,
             stdout: 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
@@ -5405,7 +5423,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       statSync: () => ({ isDirectory: () => true }),
       execGit: answerPrecheck((args) => {
         const key = args.join(' ');
-        if (key === 'worktree list --porcelain') {
+        if (key === 'worktree list --porcelain -z') {
           return {
             exitCode: 0,
             stdout: 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
@@ -6044,15 +6062,11 @@ describe('bug-3707: startup orphan sweep is wired into workflow entry points', (
 
   test('quick.md calls worktree.reap-orphans at startup when USE_WORKTREES is not false', () => {
     const content = fs.readFileSync(QUICK_PATH, 'utf8');
-    assert.ok(
-      content.includes('worktree.reap-orphans'),
-      'quick.md must call gsd-sdk query worktree.reap-orphans at startup'
-    );
-    // Must be guarded by USE_WORKTREES check
-    assert.ok(
-      /USE_WORKTREES.*!=.*false[\s\S]{0,200}worktree\.reap-orphans/m.test(content) ||
-      /worktree\.reap-orphans[\s\S]{0,200}USE_WORKTREES.*!=.*false/m.test(content),
-      'quick.md startup sweep must be guarded by USE_WORKTREES != false'
+    // #7888: the guard is the condition of the paragraph that holds the call; no shell value carries it.
+    assert.match(
+      content,
+      /^If `use_worktrees` is true, sweep orphaned worktrees[^\r\n]*\r?\n\r?\n```bash\r?\ngsd_run query worktree\.reap-orphans --run \{run\}\r?\n```/m,
+      'quick.md must sweep at startup, only when use_worktrees is true',
     );
   });
 
@@ -8323,18 +8337,9 @@ const fs = require('fs');
 const path = require('path');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 const { runHook: seamRunHookGate } = require('./helpers/process-seam.cjs');
-const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-// Bash guard snippets in this block are exercised via `bash -c`, matching
-// the pre-migration execFileSync('bash', ...) throw-on-non-zero idiom the
-// tests below are written against (some catch and read err.status/
-// err.stderr explicitly). Uses the shared tests/helpers/git-fixture.cjs
-// throw mechanism, for a non-git (`bash`) target.
-function runBashOrThrow(script, opts) {
-  const r = seamRunHookGate('-c', [script], { interpreter: 'bash', ...opts });
-  throwIfFailed(r, 'bash -c <script>');
-  return r.stdout;
-}
 
 // Bash snippet extracted from execute-phase.md (the SUBMODULE_PATHS parse +
 // per-plan intersection logic with normalization + bidirectional matching).
@@ -8791,7 +8796,7 @@ describe('quick.md executor pre-commit submodule guard (#2772)', () => {
     assert.match(md, /<submodule_commit_guard>/, 'guard block must exist');
     assert.match(
       md,
-      /git diff --cached --name-only/,
+      /diff --cached --name-only/,
       'guard must inspect staged paths before commit'
     );
     assert.match(
@@ -8806,101 +8811,79 @@ describe('quick.md executor pre-commit submodule guard (#2772)', () => {
     );
   });
 
-  // Behavioral: extract the guard logic and run it against a fixture repo.
-  // We simulate the executor's commit-time guard and assert it aborts when a
-  // staged path falls inside a SUBMODULE_PATHS entry, and passes otherwise.
-  const QUICK_GUARD_SNIPPET = [
-    'set +e',
-    'STAGED=$(git diff --cached --name-only)',
-    'if [ -n "$SUBMODULE_PATHS" ]; then',
-    '  for sm_raw in $SUBMODULE_PATHS; do',
-    '    sm="${sm_raw#./}"',
-    '    sm="${sm%/}"',
-    '    [ -z "$sm" ] && continue',
-    '    for f_raw in $STAGED; do',
-    '      f="${f_raw#./}"',
-    '      f="${f%/}"',
-    '      case "$f" in',
-    '        "$sm"|"$sm"/*)',
-    '          echo "ABORT: staged path $f_raw falls inside submodule $sm — re-run with workflow.use_worktrees=false" >&2',
-    '          exit 1 ;;',
-    '      esac',
-    '    done',
-    '  done',
-    'fi',
-    'echo "OK"',
-  ].join('\n');
-
-  test('guard ABORTs when a staged path falls inside a submodule', () => {
-    const repo = createTempGitProject('gsd-test-2772-quick-abort-');
-    try {
-      // Create a file inside the submodule path and stage it.
-      fs.mkdirSync(path.join(repo, 'vendor', 'foo'), { recursive: true });
-      fs.writeFileSync(path.join(repo, 'vendor', 'foo', 'bar.ts'), 'export {};\n');
-      gitOrThrow(['add', 'vendor/foo/bar.ts'], { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS });
-
-      let err;
-      try {
-        runBashOrThrow(QUICK_GUARD_SNIPPET, {
-          cwd: repo,
-          timeoutMs: SUBPROCESS_TIMEOUT_MS,
-          env: { ...process.env, SUBMODULE_PATHS: 'vendor/foo' },
+  // Behavioral: the block is taken from quick.md, its prompt escapes are removed, and it runs in a fixture repository,
+  // in bash and in zsh (which does not split an unquoted variable).
+  const guardBlock = () => {
+    const lines = splitLines(fs.readFileSync(quickPath, 'utf-8'));
+    const tag = lines.indexOf('<submodule_commit_guard>');
+    const open = lines.indexOf('\\`\\`\\`bash', tag);
+    const close = lines.indexOf('\\`\\`\\`', open + 1);
+    assert.ok(tag >= 0 && open > tag && close > open, 'quick.md holds a bash block in <submodule_commit_guard>');
+    return lines.slice(open + 1, close).join('\n').replace(/\\([$"`])/g, '$1');
+  };
+  const stageFile = (rel) => (repo, git) => {
+    fs.mkdirSync(path.join(repo, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), 'x\n');
+    git('add', '--', rel);
+  };
+  const CASES = [
+    { name: 'no staged path is in a submodule', modules: 'vendor/foo\nmy sub', stage: stageFile('vendor/foobar.ts') },
+    { name: 'a staged file is in a submodule', modules: './vendor/foo/', stage: stageFile('vendor/foo/bar.ts'), hit: 'vendor/foo/bar.ts' },
+    {
+      name: 'the submodule entry itself is staged',
+      modules: 'vendor/foo',
+      stage: (repo, git) => git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD').trim()},vendor/foo`),
+      hit: 'vendor/foo',
+    },
+    { name: 'the second of two submodules is hit', modules: 'vendor/foo\nlib/two', stage: stageFile('lib/two/a.js'), hit: 'lib/two/a.js' },
+    { name: 'the submodule name holds a space', modules: 'my sub', stage: stageFile('my sub/a.js'), hit: 'my sub/a.js' },
+    { name: 'the submodule name is outside ASCII', modules: 'm\u00f3dulo', stage: stageFile('m\u00f3dulo/a.js'), hit: 'dulo' },
+    { name: 'the call is made in a subfolder', modules: 'vendor/foo', stage: stageFile('vendor/foo/bar.ts'), at: 'vendor', hit: 'bar.ts' },
+    { name: 'git cannot list the staged files', modules: 'vendor/foo', stage: () => {}, brokenIndex: true, fails: true },
+    { name: 'the list of submodules is empty', modules: '', stage: stageFile('vendor/foo/bar.ts') },
+    { name: 'the list of submodules ends with an empty line', modules: 'lib/two\n', stage: stageFile('src/a.js') },
+    {
+      name: 'diff.relative=true and a call in a subfolder',
+      modules: 'vendor/foo',
+      stage: (repo, git) => {
+        stageFile('vendor/foo/bar.ts')(repo, git);
+        git('config', 'diff.relative', 'true');
+        fs.mkdirSync(path.join(repo, 'src'));
+      },
+      at: 'src',
+      hit: 'vendor/foo/bar.ts',
+    },
+    { name: 'an ordinary commit with a git that refuses --no-relative', modules: 'vendor/foo', stage: stageFile('src/a.js'), oldGit: true },
+    { name: 'GIT_LITERAL_PATHSPECS is set', modules: 'vendor/foo', stage: stageFile('vendor/foo/bar.ts'), literal: true, hit: 'vendor/foo/bar.ts' },
+  ];
+  /** git before 2.28, which rejects the option, as a function of the shell in front of the block. */
+  const OLD_GIT = 'git() { for a; do case $a in --no-relative) echo "error: invalid option: $a" >&2; return 129;; esac; done; command git "$@"; }\n';
+  const hasShell = (shell) => seamRunHookGate('-c', ['exit 0'], { interpreter: shell }).exitCode === 0;
+  for (const shell of ['bash', 'zsh']) {
+    for (const { name, modules, stage, at = '.', hit, brokenIndex, fails, oldGit, literal } of CASES) {
+      test(`guard in ${shell}: ${name}`, (t) => {
+        if (!hasShell(shell)) return t.skip(`${shell} is not installed`);
+        const repo = createTempGitProject('gsd-test-2772-quick-guard-');
+        t.after(() => cleanup(repo));
+        stage(repo, (...args) => gitOrThrow(args, { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS }));
+        const env = { ...process.env, SUBMODULE_PATHS: modules };
+        if (brokenIndex) {
+          env.GIT_INDEX_FILE = path.join(repo, 'broken-index');
+          fs.writeFileSync(env.GIT_INDEX_FILE, 'not an index\n');
+        }
+        if (literal) env.GIT_LITERAL_PATHSPECS = '1';
+        const result = seamRunHookGate('-c', [(oldGit ? OLD_GIT : '') + guardBlock()], {
+          interpreter: shell, cwd: path.join(repo, at), timeoutMs: SUBPROCESS_TIMEOUT_MS, env,
         });
-      } catch (e) {
-        err = e;
-      }
-      assert.ok(err, 'guard must exit non-zero when staged path is inside submodule');
-      assert.equal(err.status, 1, 'guard must exit with status 1');
-      const stderr = err.stderr ? err.stderr.toString() : '';
-      assert.match(stderr, /ABORT: staged path vendor\/foo\/bar\.ts/);
-      assert.match(stderr, /vendor\/foo/);
-    } finally {
-      cleanup(repo);
-    }
-  });
-
-  test('guard passes when no staged path falls inside a submodule', () => {
-    const repo = createTempGitProject('gsd-test-2772-quick-pass-');
-    try {
-      fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
-      fs.writeFileSync(path.join(repo, 'src', 'index.ts'), 'export {};\n');
-      gitOrThrow(['add', 'src/index.ts'], { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS });
-
-      const out = runBashOrThrow(QUICK_GUARD_SNIPPET, {
-        cwd: repo,
-        timeoutMs: SUBPROCESS_TIMEOUT_MS,
-        env: { ...process.env, SUBMODULE_PATHS: 'vendor/foo' },
+        assert.equal(result.exitCode, hit || fails ? 1 : 0, result.stderr);
+        if (hit) {
+          assert.match(result.stderr, /ABORT: staged path .*falls inside submodule .*workflow\.use_worktrees=false/);
+          assert.equal(result.stderr.includes(hit), true, result.stderr);
+        }
+        if (fails) assert.match(result.stderr, /ABORT: git could not list the staged files\./);
       });
-      assert.match(out, /OK/);
-    } finally {
-      cleanup(repo);
     }
-  });
-
-  test('guard normalizes leading "./" on staged paths and still ABORTs', () => {
-    const repo = createTempGitProject('gsd-test-2772-quick-norm-');
-    try {
-      fs.mkdirSync(path.join(repo, 'vendor', 'foo'), { recursive: true });
-      fs.writeFileSync(path.join(repo, 'vendor', 'foo', 'bar.ts'), 'export {};\n');
-      gitOrThrow(['add', 'vendor/foo/bar.ts'], { cwd: repo, timeoutMs: SUBPROCESS_TIMEOUT_MS });
-
-      let err;
-      try {
-        // Submodule path declared with ./ prefix — must still match.
-        runBashOrThrow(QUICK_GUARD_SNIPPET, {
-          cwd: repo,
-          timeoutMs: SUBPROCESS_TIMEOUT_MS,
-          env: { ...process.env, SUBMODULE_PATHS: './vendor/foo' },
-        });
-      } catch (e) {
-        err = e;
-      }
-      assert.ok(err, 'guard must abort even when SUBMODULE_PATHS uses ./ prefix');
-      assert.equal(err.status, 1);
-    } finally {
-      cleanup(repo);
-    }
-  });
+  }
 });
   });
 }

@@ -37,9 +37,10 @@ const {
   updateBatchItems,
 } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
+const { gitIn } = require('./helpers/quick-run-cli.cjs');
 const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function mkTmpProject() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-prop-'));
@@ -122,7 +123,7 @@ describe('quick-batch: property — collision-freedom under lock contention (row
           const allIds = [];
           for (let c = 0; c < numCalls; c++) {
             const items = Array.from({ length: itemsPerCall }, (_, i) => ({ description: `call${c}-item${i}` }));
-            const result = createBatch(stubProjectContext(dir), items, { clock });
+            const result = createBatch(resolveProjectContext(dir), items, { clock });
             assert.equal(result.ok, true);
             allIds.push(result.value.batchId, ...result.value.manifest.items.map((it) => it.quick_id));
           }
@@ -148,12 +149,12 @@ describe('quick-batch: property — resume idempotency (row 26)', () => {
             dependsOn: it.dependsOnPrevious.map((j) => `c${j}`),
             plannedFiles: it.files,
           }));
-          const created = createBatch(stubProjectContext(dir), items);
+          const created = createBatch(resolveProjectContext(dir), items);
           assert.equal(created.ok, true);
 
-          const first = resumeBatch(stubProjectContext(dir), created.value.batchId);
+          const first = resumeBatch(resolveProjectContext(dir), created.value.batchId);
           assert.equal(first.ok, true);
-          const second = resumeBatch(stubProjectContext(dir), created.value.batchId);
+          const second = resumeBatch(resolveProjectContext(dir), created.value.batchId);
           assert.equal(second.ok, true);
 
           assert.deepEqual(second.value.eligible.slice().sort(), first.value.eligible.slice().sort());
@@ -174,14 +175,14 @@ describe('quick-batch: property — exactly-once STATE completion (row 30)', () 
         const dir = mkTmpProject();
         fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), stateWithQuickTasksSection());
         try {
-          const created = createBatch(stubProjectContext(dir), [{ description: 'solo' }, { description: 'other' }]);
+          const created = createBatch(resolveProjectContext(dir), [{ description: 'solo' }, { description: 'other' }]);
           assert.equal(created.ok, true);
           const item = created.value.manifest.items[0];
           const fields = { description: item.description, date: '2026-01-01', commit: 'shaX' };
 
           let appendedCount = 0;
           for (let i = 0; i < repeatCount; i++) {
-            const result = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
+            const result = completeQuickItem(resolveProjectContext(dir), created.value.batchId, item.quick_id, fields);
             assert.equal(result.ok, true);
             if (result.value.appended) appendedCount++;
           }
@@ -263,17 +264,17 @@ describe('quick-batch: property — updateBatchItems does not lose a concurrent 
         const dir = mkTmpProject();
         fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), stateWithQuickTasksSection());
         try {
-          const created = createBatch(stubProjectContext(dir), [
+          const created = createBatch(resolveProjectContext(dir), [
             { description: 'item A (gets the post-planning update)', clientId: 'a' },
             { description: 'item B (gets completed concurrently)', clientId: 'b' },
           ]);
           assert.equal(created.ok, true);
           const [itemA, itemB] = created.value.manifest.items;
 
-          const doUpdate = () => updateBatchItems(stubProjectContext(dir), created.value.batchId, [
+          const doUpdate = () => updateBatchItems(resolveProjectContext(dir), created.value.batchId, [
             { quickId: itemA.quick_id, plannedFiles },
           ]);
-          const doComplete = () => completeQuickItem(stubProjectContext(dir), created.value.batchId, itemB.quick_id, {
+          const doComplete = () => completeQuickItem(resolveProjectContext(dir), created.value.batchId, itemB.quick_id, {
             description: itemB.description,
             date: '2026-01-01',
             commit: 'deadbeef',
@@ -342,6 +343,9 @@ describe('quick-batch: property — schema-2 recovery records survive every writ
           const tasksFile = path.join(dir, '.planning', 'tasks.md');
           fs.writeFileSync(tasksFile, records.map((_, i) => `- task ${i}`).join('\n') + '\n');
           const { batchId } = qb(['create', '--file', tasksFile]);
+          // `--head-revision` stores a commit id, so the project needs one commit to name.
+          gitIn({ root: dir, home: dir }, ['init', '-q']);
+          gitIn({ root: dir, home: dir }, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'seed']);
           const manifestPath = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
           const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
           doc.items.forEach((it, i) => Object.assign(it, records[i]));
@@ -356,7 +360,7 @@ describe('quick-batch: property — schema-2 recovery records survive every writ
 
           qb(['update', '--batch', batchId, '--updates', '[]']);
           check();
-          qb(['update', '--batch', batchId, '--head-revision', 'bbbb222']);
+          qb(['update', '--batch', batchId, '--head-revision', 'HEAD']);
           check();
 
           const last = doc.items[doc.items.length - 1];

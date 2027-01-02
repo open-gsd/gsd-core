@@ -693,6 +693,19 @@ export function gitProcessEnv(base: Record<string, string>, extra?: Record<strin
   };
 }
 
+/**
+ * True when git's stderr says there is no repository to use. For a `.git` file that points nowhere, git up to 2.54
+ * says "not a git repository" and git 2.56 says "gitfile does not point to a valid repository": one state, one answer.
+ * There must be a `fatal:` line, and every one must start with one of these messages: a path in another message can
+ * hold a line break, so a line can start with any words. Git's own fatal line is always among them.
+ * The caller asks git for English.
+ */
+export function saysNoRepository(stderr: string | undefined): boolean {
+  const fatal = (stderr ?? '').split('\n').filter((line) => line.startsWith('fatal:'));
+  return fatal.length > 0
+    && fatal.every((line) => /^fatal: (?:not a git repository|gitfile does not point to a valid repository)/i.test(line));
+}
+
 export function execGit(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): SpawnResultOutput {
   const env = gitProcessEnv(readOnlyGitEnv(), opts.env);
   const result = childProcess.spawnSync('git', args, {

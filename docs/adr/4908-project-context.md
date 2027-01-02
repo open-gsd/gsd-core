@@ -96,7 +96,7 @@ Every git subprocess is bounded by the Worktree Safety Policy Module's `DEFAULT_
    Planning *writes* still land in the main checkout. Code operations and git operations do not.
 5. **`--project-dir`** (#4894). The explicit directory **replaces the start directory for every rule above**. So `worktreeRoot`, `repoRoot` and the planning roots are all resolved from it, and `source` is `explicit`. The value lives in the context, not in a global. A path that cannot honor it refuses with a typed reason rather than ignoring it.
 6. **Not a git repository.** `worktreeRoot` and `repoRoot` are the lexical start directory, `gitCommonDir` is `null`, `isLinkedWorktree` is false, and `reason` is `not_git_repo`. The planning walk-up still runs. A committing verb refuses.
-7. **`repoRoot`** is the first entry of `git worktree list --porcelain` that is not marked `bare`. If every entry is bare, `repoRoot` equals `worktreeRoot` and `reason` is `bare_main_worktree`, and the §2.4 retry is skipped. Inside a submodule, `worktree list` reports the submodule's own checkouts, so `repoRoot` is never the superproject.
+7. **`repoRoot`** is the first entry of `git worktree list --porcelain` that is not marked `bare`. If every entry is bare, `repoRoot` equals `worktreeRoot` and `reason` is `bare_main_worktree`, and the §2.4 retry is skipped. The same applies when the first entry that is not bare is gone, or its folder now holds something else, as the first worktree of a bare repository can. That is no failed answer of git, so the context is not degraded. Inside a submodule, `worktree list` reports the submodule's own checkouts, so `repoRoot` is never the superproject.
 
 ### 3. Callers name the root they mean
 
@@ -118,6 +118,10 @@ Under §2.4 this is a **visible behavior change**. Today, a planning commit made
 - a census of every workflow that commits planning files from a worktree
 - the matching workflow updates
 - a `Changed` changeset
+
+#### Amendment (#7888): the start directory
+
+The context also holds `startDir`, the resolved start directory, which says in which repository the shell works. It is not one of the fields of §3 that `query project-context` prints: the verb writes those by name.
 
 #### Amendment (#6898): library functions take the context too
 

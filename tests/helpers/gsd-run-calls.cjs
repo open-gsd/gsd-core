@@ -4,6 +4,7 @@
 // (gsd-core/references/workstream-flag.md § Routing Propagation).
 
 const { tokenize } = require('../../scripts/lib/shipped-command-scan.cjs');
+const { shellFences } = require('../../scripts/lib/shipped-markdown.cjs');
 
 /** The single-token call-site expansion: `--ws=<name>` or nothing. */
 const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
@@ -34,6 +35,14 @@ function commandsOf(fence) {
   read(tokenize(source, { shell: true }));
   return out;
 }
+
+/**
+ * The `gsd_run` commands of the shell fences of a markdown text, with file line numbers. Prose is never read as shell:
+ * one apostrophe in it would hide every later command.
+ */
+const markdownCommands = (markdown) => shellFences(markdown).flatMap((fence) => commandsOf({
+  lines: fence.body.split('\n').map((text, i) => ({ text, no: fence.startLine + 1 + i })),
+}));
 
 /** True when a fence of `fences` starts a run. */
 const startsRun = (fences) => fences.some((fence) => commandsOf(fence).some(({ words }) => words[1] === 'run' && words[2] === 'start'));
@@ -96,4 +105,4 @@ function unforwardedCalls(fences, callRe) {
   return bad;
 }
 
-module.exports = { FLAG_EXPANSION, gsdRunCalls, startsRun, unforwardedCalls };
+module.exports = { FLAG_EXPANSION, commandsOf, markdownCommands, gsdRunCalls, startsRun, unforwardedCalls };

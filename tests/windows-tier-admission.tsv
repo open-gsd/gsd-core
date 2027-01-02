@@ -54,6 +54,7 @@ tests/claude-loader-env.test.cjs	baseline (#6551)
 tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
+tests/cli-shared-pipe.process.test.cjs	#7888: joins the tier: runs the built CLI as child processes with faulted writes; its shared-pipe cases are POSIX and skip on win32
 tests/cli-surface-host-router-locks.test.cjs	baseline (#6551)
 tests/cli-surface-last-verbs.test.cjs	#6090: joins the tier: runs the CLI against git projects with worktrees under the resolved temp directory to check that a refused call changes nothing
 tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs the CLI against git projects whose printed paths differ on Windows, and branches on process.platform for rows that cannot run on win32
@@ -335,13 +336,14 @@ tests/project-root.test.cjs	baseline (#6551)
 tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a skill directory that is a symlink or junction, a behavior only a real Windows lane can prove
 tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: its bash fixture cases skip on win32, so the file is admitted for its structural cases and skip path only
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
+tests/quick-batch-modes.process.test.cjs	#7888: joins the tier: batch scopes, --file paths and a link that points outside, through the built CLI
 tests/quick-batch.test.cjs	baseline (#6551)
-tests/quick-branching.test.cjs	baseline (#6551)
-tests/quick-commit-boundary.test.cjs	baseline (#6551)
+tests/quick-branching.test.cjs	#7888: joins the tier by ALWAYS_REAL_OS: git.work-branch against a real bare origin
 tests/quick-execution-contexts.test.cjs	#6533: joins the tier: it runs the shipped quick.md fences and compares the task directory and file paths that the real render and quick-tasks-task-json return, whose separators and drive letters only a real Windows lane proves
-tests/quick-isolation-record-run-key-6596.test.cjs	#6596: joins the tier: lifts quick.md's force call through the process seam's bash and writes the isolation record through the real gsd-tools writer
+tests/quick-isolation-record-run-key-6596.test.cjs	#6596: joins the tier: lifts quick.md's dispatch-gate call and writes the isolation record through the real gsd-tools writer against a real git repository
 tests/quick-resume.test.cjs	#6530: joins the tier: its symlink-named-like-a-task case is real Windows signal for the resume lookup's real-directory filter (symlink creation needs privilege there and the case skips itself when it fails)
 tests/quick-review-scope-tip-bound.test.cjs	baseline (#6551)
+tests/quick-run-verbs.process.test.cjs	#7888: joins the tier by ALWAYS_REAL_OS: the quick verbs against real git repositories
 tests/raw-state-write-guard.process.test.cjs	#5120: joins the tier: runs the runner and the preload in real child processes, with mkfifo, symlinked paths and STATE.md lock files
 tests/read-guard.test.cjs	baseline (#6551)
 tests/reapply-patches.test.cjs	#7474: joins the tier: it runs the shipped Step 1 block that finds gsd-tools.cjs and the verifier beside it, with PATH and home-directory lookups under real bash, path behavior only a real Windows lane proves

@@ -17,10 +17,12 @@ import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
-import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
+import { requireSafePath, sanitizeForDisplay, tryWithinRoot, tryWithinRootLexical, assertWithinRoot, isContainedIn, resolveThroughAncestor, PathAcceptance } from './security.cjs';
 import { namesGitEntry } from './write-target.cjs';
 import { maskIfSecret } from './secrets.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, probeOwnRepository, readRootGitEntry, wholeGitPath, type ProjectContext } from './project-context.cjs';
+import { isSubRepoShell, silentCheckout, silentListedRepositories, silentText, subReposProblem } from './gate-evaluation-scope.cjs';
+import { addWithExclusions, heldSilentFolder, literalPathspec, silentEntryExclusions } from './git-base-branch.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -1826,7 +1828,7 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
   // exits 0, and the entry silently survives a removal this call then claims.
   // `:(literal)` disables every other magic, including globbing, so the operand
   // means the file it names.
-  const lit = (p: string): string => `:(literal)${p}`;
+  const lit = literalPathspec;
   const notARemoval = (e: IndexEntry): string | null => {
     if (e.mode === '160000') return 'a submodule gitlink, not a file';
     if (e.tag === 'S') return 'skip-worktree (sparse-checkout): absent by checkout, not removed';
@@ -1930,7 +1932,9 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
     const namesItself = (p: string): boolean => p === entryRel || path.resolve(cwd, p) === entryAbs || canon(p) === canon(entry);
     const inHeadPaths = new Set<string>();
     if (headExists) {
-      const inHead = execGit(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', lit(entry)], { cwd });
+      // `ls-tree` is plumbing and runs no hook of the user, and it does not take the `icase` magic that
+      // `GIT_ICASE_PATHSPECS=1` puts on every pathspec, so take the variable away for this one call (#7888, XX7).
+      const inHead = execGit(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', lit(entry)], { cwd, env: { GIT_ICASE_PATHSPECS: '0' } });
       if (inHead.exitCode !== 0) {
         failures.push({
           file: entry,
@@ -2162,8 +2166,47 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   );
 }
 
-function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[]): void {
+/**
+ * Refuse a `commit` that holds a file of a silent listed repository (`heldSilentFolder`). git gets the declared files
+ * that exist and the declared removals, or `.planning/` without them; without `--files`, on `--amend` and during a
+ * merge it takes the whole index too. No git runs here where no listed repository is silent. Otherwise returns the
+ * exclude entries that each `git add` of this call gets (`silentEntryExclusions`).
+ */
+function refuseSilentFiles(
+  ctx: ProjectContext,
+  repos: ReturnType<typeof silentListedRepositories>,
+  files: string[] | undefined,
+  filesRemoved: string[] | undefined,
+  amend: boolean,
+): string[] {
+  const silent = repos.map((repo) => ({
+    realPath: repo.realPath,
+    message: `${silentText([repo], (dir) => ioMod.formatDiagnosticToken(dir))}, and this commit holds files of it, so nothing is committed`,
+  }));
+  if (silent.length === 0) return [];
+  const cwd = ctx.worktreeRoot;
+  const removed = filesRemoved ?? [];
+  const explicit = (files && files.length > 0) || removed.length > 0;
+  const named = (files ?? []).filter((file) => fs.existsSync(path.resolve(cwd, file)));
+  const entries = explicit
+    // A removal is a path and a `--files` entry is what `git add` makes of it: see the staging below.
+    ? [...named, ...removed.map(literalPathspec)]
+    : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
+  const own = explicit ? [...named, ...removed] : [];
+  const index = !explicit || amend || execGit(['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd }).exitCode === 0;
+  const held = heldSilentFolder(ctx, silent, { entries, index, own });
+  if (held !== null) error(held.message, ERROR_REASON.USAGE, { committed: false, hash: null });
+  return silentEntryExclusions(ctx, silent);
+}
+
+function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], ofRun = false): void {
   requireProjectContext(ctx, 'cmdCommit');
+  // #7888: the records of a run are in the project folder, so a run commits them there from a shell in a configured
+  // sub-repo. `--project-dir` wins over this. A repository of the shell that does not answer commits nothing; one that is
+  // not of the project is refused by `commitRefusal`, as outside the worktree.
+  const silent = ofRun ? silentCheckout(ctx) : null;
+  const toProject = ofRun && ctx.provenance.source !== 'explicit' && isSubRepoShell(ctx);
+  if (toProject) ctx = resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot });
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config
   // resolve against projectRoot.
   const cwd = ctx.worktreeRoot;
@@ -2180,6 +2223,16 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     sanitizedMessage = sanitizeForPrompt(sanitizedMessage);
   }
 
+  // Read before `loadConfig`, which can rewrite `planning.sub_repos` (#7888).
+  const silentRepos = silentListedRepositories(ctx);
+  // A list that cannot be read stops the git verbs; this one also commits the records of GSD, so it says so and goes on.
+  const listProblem = subReposProblem(ctx);
+  if (listProblem !== null) {
+    // Cut by code points, so that no character is cut in half.
+    const points = [...listProblem];
+    const shown = points.length > 100 ? `${points.slice(0, 100).join('')}…` : listProblem;
+    process.stderr.write(`warning: planning.sub_repos cannot be read (${ioMod.formatDiagnosticToken(shown)}), so no listed sub-repo is checked\n`);
+  }
   const config = loadConfig(ctx);
 
   // Check commit_docs config — #3587: resolved through the tier 1
@@ -2202,6 +2255,16 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     return;
   }
 
+  // After the skips that need no git.
+  if (silent !== null) error(`${silentText([silent], (dir) => ioMod.formatDiagnosticToken(dir))}, so nothing is committed`, ERROR_REASON.USAGE);
+
+  // With no git in the project folder the records stay uncommitted, which the shell of the user cannot change. A
+  // `.git` that git cannot use is not that case: it is refused below, as from the project folder.
+  if (toProject && ctx.provenance.reason === 'not_git_repo' && readRootGitEntry(ctx.projectRoot).kind === 'none') {
+    output({ committed: false, skipped: true, hash: null, reason: 'skipped_no_git_in_project_folder' }, raw, 'skipped');
+    return;
+  }
+
   // #6043: refuse before branching or staging, and only AFTER the commit_docs
   // skip above, so a benign skip is never turned into an error.
   const refusal = commitRefusal(ctx, files, filesRemoved);
@@ -2215,6 +2278,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // Past the refusal, git sees the declared paths relative to the worktree it runs in.
   files = rebaseToWorktree(ctx, files);
   filesRemoved = rebaseToWorktree(ctx, filesRemoved);
+
+  // #7888: no file of a listed sub-repo that does not answer is committed into the repository of the checkout. Before
+  // any branch or index change.
+  const excluded = refuseSilentFiles(ctx, silentRepos, files, filesRemoved, amend);
 
   // Ensure branching strategy branch exists before first commit (#1278).
   // Pre-execution workflows (discuss, plan, research) commit artifacts but the branch
@@ -2451,11 +2518,45 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         });
       }
     } else {
-      const addResult = execGit(['add', '--', file], { cwd }); // #6256: `--` so a dash-leading path is never an option
+      // #7888 (XX6): git 2.54.0 `add <folder>/<new file> :(exclude...)` stages nothing and exits 0, with any
+      // exclusion (proved with git alone). Pass an exclusion only where the named path is, or can hold, the
+      // silent folder it names; a named file outside it needs none.
+      const relevant = excluded.filter((entry) => {
+        const name = entry.slice(entry.indexOf(')') + 1).replace(/\\/g, '/');
+        const named = file.replace(/\\/g, '/').replace(/\/+$/, '');
+        if (named === '.' || named === '' || named === name) return true;
+        const namedAbs = path.resolve(cwd, named);
+        const nameAbs = path.resolve(cwd, name);
+        return tryWithinRootLexical(namedAbs, nameAbs) !== null || tryWithinRootLexical(nameAbs, namedAbs) !== null;
+      });
+      const addResult = execGit(addWithExclusions([], [file], relevant), { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
       // out-of-repo edge) must not enter the commit pathspec (#2523). Mirrors
-      // cmdCommitToSubrepo's exitCode-gated push.
-      if (addResult.exitCode === 0) {
+      // cmdCommitToSubrepo's exitCode-gated push. An exit 0 can still stage nothing (XX6): where an
+      // exclusion was passed, a named file that still shows in `status` was not staged, and that is a
+      // failure, not `nothing_to_commit`. Ignored files show nothing in `status`, so they keep their
+      // present answer.
+      const unstaged = ((): boolean => {
+        // Only a single named file: a `status` of `.` or of a folder reads the whole tree below it,
+        // including a silent submodule entry whose clean filter must not start (#7888, XX6).
+        if (relevant.length === 0 || !fs.statSync(fullPath).isFile()) return false;
+        const records = execGit(['status', '--porcelain', '-z', '--untracked-files=all', '--', literalPathspec(file)], { cwd }).stdout.split('\0');
+        for (let i = 0; i < records.length; i += 1) {
+          const record = records[i] ?? '';
+          if (record.length < 3 || record[2] !== ' ') continue;
+          // Only the worktree side (Y) matters: a staged-only entry (`A `, `M `) is staged.
+          if (record[1] !== ' ') return true;
+          if (record[0] === 'R' || record[0] === 'C') i += 1;
+        }
+        return false;
+      })();
+      if (addResult.exitCode === 0 && unstaged) {
+        stagingFailures.push({
+          file,
+          error: 'git add exited 0 but did not stage the file',
+          timed_out: false,
+        });
+      } else if (addResult.exitCode === 0) {
         stagedPaths.push(file);
       } else {
         stagingFailures.push({
@@ -2484,7 +2585,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // entries keep whatever pathspec behaviour they have today, which is not this
   // change's to alter.
   const removalPathspecs = new Set(declaredRemovals.removedPathspec);
-  const asPathspec = (p: string): string => (removalPathspecs.has(p) ? `:(literal)${p}` : p);
+  const asPathspec = (p: string): string => (removalPathspecs.has(p) ? literalPathspec(p) : p);
 
   // Put every entry this call removed back, exactly — mode and blob. Called
   // from EVERY exit that mutated the index and then records nothing, not just
@@ -2518,7 +2619,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     // non-ASCII name as `"caf\303\251.md"`, which never equals the raw path, so
     // an exactly-restored `café.md` (and any name carrying a tab or a newline)
     // read as NOT restored. Driven on all three shapes.
-    const back = execGit(['ls-files', '-s', '-z', '--', ...removedEntries.map(e => `:(literal)${e.path}`)], { cwd });
+    const back = execGit(['ls-files', '-s', '-z', '--', ...removedEntries.map(e => literalPathspec(e.path))], { cwd });
     if (back.exitCode !== 0) return 'unverified';   // no observation — never an assertion of failure
     // COMPARE THE WHOLE ENTRY, not just the path. `--cacheinfo` restores mode,
     // blob and stage; a path present at a DIFFERENT mode or blob is not the
@@ -2817,7 +2918,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       && !listed.stdout.split('\n').some((line) => /^[a-z] /.test(line))) return false;
     const dryRun = execGit(
       ['commit', '--dry-run', '--porcelain', '--no-verify', '-m', sanitizedMessage as string, '--', ...stagedPaths.map(asPathspec)],
-      { cwd },
+      // Its status must not enter a silent folder, as the commit below does not (#7888).
+      { cwd, ...(excluded.length > 0 ? { env: withGitConfig(process.env, 'diff.ignoreSubmodules', 'dirty') } : {}) },
     );
     // Only a CONFIRMED "nothing to record" closes the path: rc 1 from a git
     // that actually answered. This is the one probe in the guard whose rc 0
@@ -4505,11 +4607,11 @@ function resolveCommitDocsGuardHooksDir(cwd: string): HooksDirResolution {
   if (gitDirResult.exitCode !== 0) {
     return { ok: false, reason: 'not_a_git_repo' };
   }
-  const hooksPathResult = execGit(['rev-parse', '--git-path', 'hooks'], { cwd });
-  if (hooksPathResult.exitCode !== 0) {
+  // Read whole: a `core.hooksPath` may end in white space (#7888).
+  const hooksDirRaw = wholeGitPath((args) => execGit(args, { cwd }), '--git-path', 'hooks');
+  if (hooksDirRaw === null) {
     return { ok: false, reason: 'not_a_git_repo' };
   }
-  const hooksDirRaw = hooksPathResult.stdout.trim();
   const hooksDir = path.isAbsolute(hooksDirRaw) ? hooksDirRaw : path.join(cwd, hooksDirRaw);
   return { ok: true, dir: hooksDir };
 }

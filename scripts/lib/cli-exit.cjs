@@ -47,6 +47,67 @@ const exitCodeFor = (name) => exitCodeRegistryModule.exitCodeFor(name);
  */
 const EXIT_ENVELOPE_REASON = 'sdk_fail_fast';
 /**
+ * Transient write errnos. A NON-BLOCKING pipe that is full makes `fs.writeSync`
+ * throw EAGAIN, and a signal can interrupt it with EINTR. Both clear on retry
+ * once the reader drains (#1008).
+ */
+const WRITE_RETRY_ERRNOS = new Set(['EAGAIN', 'EINTR']);
+// Bounded so a pathological never-draining fd cannot spin forever. Each retry
+// yields the thread for ~1ms via Atomics.wait (the project's sync-sleep idiom —
+// see clock.cts realClock.sleep), so the cap is ~1s of total back-pressure wait.
+const WRITE_MAX_RETRIES = 1000;
+const WRITE_RETRY_BACKOFF_MS = 1;
+// Sleep buffer is lazily allocated on the FIRST back-pressure retry (rare — only
+// when a non-blocking pipe is full) and then reused. Keeping it out of module
+// load costs nothing on the overwhelmingly common no-retry path and avoids
+// perturbing SharedArrayBuffer-allocation accounting in other modules (perf-316).
+let _writeSleepBuf = null;
+function backoffOnce() {
+    if (_writeSleepBuf === null)
+        _writeSleepBuf = new Int32Array(new SharedArrayBuffer(4));
+    Atomics.wait(_writeSleepBuf, 0, 0, WRITE_RETRY_BACKOFF_MS);
+}
+/**
+ * Write the entire payload to `fd`. The one write loop for a standard stream:
+ * declared HERE, because each emitted copy of this module must carry it.
+ *
+ * On a non-blocking pipe (stdout and stderr on one pipe is enough) `fs.writeSync`
+ * returns a SHORT count or throws EAGAIN. A call that ignores the count cuts the
+ * output and still ends with code 0 (#1008, #7888).
+ *
+ * Loops on short counts (advancing the offset) and retries EAGAIN/EINTR with a
+ * brief backoff. A write of 0 bytes counts as the same stall, so that the loop
+ * cannot spin. Non-transient errors (e.g. EPIPE) propagate unchanged.
+ */
+function writeAllSync(fd, data) {
+    const buf = Buffer.from(data, 'utf8');
+    let offset = 0;
+    let retries = 0;
+    while (offset < buf.length) {
+        let written = 0;
+        let stall;
+        try {
+            written = node_fs_1.default.writeSync(fd, buf, offset, buf.length - offset);
+        }
+        catch (err) {
+            if (!WRITE_RETRY_ERRNOS.has(err.code ?? ''))
+                throw err;
+            stall = err;
+        }
+        offset += written;
+        // The cap counts one stall: a write that made progress starts it again.
+        if (written > 0) {
+            retries = 0;
+            continue;
+        }
+        if (retries >= WRITE_MAX_RETRIES) {
+            throw stall ?? Object.assign(new Error(`EAGAIN: no byte was written to fd ${fd}`), { code: 'EAGAIN' });
+        }
+        retries += 1;
+        backoffOnce();
+    }
+}
+/**
  * Process-level flag: when true, error paths emit structured JSON to stderr
  * instead of plain text. Set by gsd-tools.cjs when the CLI is invoked with
  * `--json-errors`; re-exported by io.cts, which is where most callers reach it.
@@ -433,7 +494,7 @@ function settleMainError(err) {
             reason: EXIT_ENVELOPE_REASON,
             message: (e && e.message) ? e.message : String(err),
         }) + '\n';
-        node_fs_1.default.writeSync(2, payload);
+        writeAllSync(2, payload);
     }
     else {
         const e = err;
@@ -538,17 +599,10 @@ function terminateNow(outcome, payload, stderrPayload) {
             // fs.writeSync, never process.stdout.write: pipe writes via
             // process.stdout/stderr are async on Windows, and process.exit() below
             // does not wait for them to flush — a truncated payload is a silent
-            // half-emission. Looped over a Buffer (not a bare string call) so a
-            // payload larger than the destination pipe's buffer — where a single
-            // write() syscall can legitimately return fewer bytes written than
-            // requested — still arrives whole rather than truncated.
-            if (payload !== undefined) {
-                const buf = Buffer.from(JSON.stringify(payload), 'utf8');
-                let offset = 0;
-                while (offset < buf.length) {
-                    offset += node_fs_1.default.writeSync(1, buf, offset, buf.length - offset);
-                }
-            }
+            // half-emission. writeAllSync writes until each byte is accepted, so a
+            // payload larger than the destination pipe's buffer arrives whole.
+            if (payload !== undefined)
+                writeAllSync(1, JSON.stringify(payload));
         }
         catch {
             // fd 1 emission failed; the exit code decision still stands (see
@@ -561,11 +615,7 @@ function terminateNow(outcome, payload, stderrPayload) {
                 // undefined-skips-the-write and string-vs-JSON rules below).
                 const resolvedStderr = stderrPayload === undefined ? payload : stderrPayload;
                 if (resolvedStderr !== undefined) {
-                    const stderrBuf = Buffer.from(typeof resolvedStderr === 'string' ? resolvedStderr : JSON.stringify(resolvedStderr), 'utf8');
-                    let stderrOffset = 0;
-                    while (stderrOffset < stderrBuf.length) {
-                        stderrOffset += node_fs_1.default.writeSync(2, stderrBuf, stderrOffset, stderrBuf.length - stderrOffset);
-                    }
+                    writeAllSync(2, typeof resolvedStderr === 'string' ? resolvedStderr : JSON.stringify(resolvedStderr));
                 }
             }
             catch {
@@ -595,7 +645,7 @@ function terminateNow(outcome, payload, stderrPayload) {
                 + `guard), not a declared outcome. Terminating with INTERNAL rather than propagating: an `
                 + `enforcement-hook caller's own outer catch may fail open (process.exit(0)), and unwinding `
                 + `into it here would silently convert a deny into an allow.\n`;
-            node_fs_1.default.writeSync(2, message);
+            writeAllSync(2, message);
         }
         catch {
             // Diagnostic emission itself failed; the exit below is unconditional
@@ -612,6 +662,7 @@ module.exports = {
     setJsonErrorMode,
     getJsonErrorMode,
     EXIT_ENVELOPE_REASON,
+    writeAllSync,
     projectOutcome,
     resolveContractVersion,
     getContractVersion,

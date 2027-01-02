@@ -3667,11 +3667,25 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
     assert.equal(JSON.parse(r.output).decidedAt, null);
   });
 
+  // #7888: quick and quick-batch forward no decidedAt in a shell. `check dispatch-gate` records for them.
+  test('check dispatch-gate that follows a held none of its phase keeps the decision time', (t) => {
+    const dir = createTempGitProject('gsd-4904-gate-verb-');
+    t.after(() => cleanup(dir));
+    query(dir, T0, ['--raw', '--force-isolation', 'none', '--phase', '7']);
+    const r = runGsdTools(['check', 'dispatch-gate', '--phase', '7', '--single-agent'], dir, env(dir, T0 + 60000));
+    assert.equal(r.success, true, r.error);
+    const answer = JSON.parse(r.output);
+    assert.deepEqual([answer.isolation, answer.reason], ['none', 'held']);
+    const rec = readSentinelRaw(dir);
+    assert.equal(rec.written_at, T0 + 60000, 'the gate recorded again');
+    assert.equal(rec.decided_at, T0, 'and kept the time of the held decision');
+  });
+
   // Every shipped site that forces a value after a resolve block can be
   // following a held none, and one that restarts the hold keeps the chain
   // alive on its own. The scan covers every forced re-record, not only the
   // `$ISOLATION` ones: the per-plan gate forces a literal `none` when it
-  // inherits a held USE_WORKTREES=false. Four
+  // inherits a held USE_WORKTREES=false. Three
   // sites are new decisions by construction, each named with why.
   const FRESH_DECISION_SITES = {
     // only on an orchestrator-worktree host, which a held answer never is
@@ -3680,8 +3694,6 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
     'gsd-core/workflows/execute-plan.md': /--force-isolation none >\/dev\/null/,
     // the `true` branch forces a worktree mode, never a `none`, so it follows no hold
     'gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md': /--force-isolation "\$_PLAN_CAPABILITY"/,
-    // only under ISOLATION=harness-worktree, which a held answer never is
-    'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md': /--force-isolation "\$ISOLATION" >\/dev\/null/,
   };
   test('every shipped forced re-record that can follow a held answer passes back its decidedAt', () => {
     const roots = [path.join(__dirname, '..', 'gsd-core', 'workflows'), path.join(__dirname, '..', 'gsd-core', 'references')];
@@ -3714,8 +3726,6 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
       'gsd-core/workflows/diagnose-issues.md',
       'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
       'gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md',
-      'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md',
-      'gsd-core/workflows/quick.md',
     ], 'the re-records that can follow a held answer: a new one is added here with its own check');
     const missing = following.filter((s) => !s.line.includes('${_RENEW_HELD:+--renew-held} ${_RENEW_HELD:+"$_RENEW_HELD"}'));
     assert.deepEqual(missing.map((s) => s.at), [], 'a re-record that restarts a held degrade');
@@ -3799,8 +3809,6 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
     'gsd-core/workflows/diagnose-issues.md': ['gate reference'],
     'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md': ['same block'],
     'gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md': ['restore list'],
-    'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md': ['gate reference'],
-    'gsd-core/workflows/quick.md': ['gate reference'],
   };
   test('every shipped site that reads _RENEW_HELD sets it in the same bash block or restores it', () => {
     const root = path.join(__dirname, '..');

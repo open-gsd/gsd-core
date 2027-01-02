@@ -1,38 +1,35 @@
-**Step 3: Research phase (only when `$RESEARCH_MODE`)**
+**Step 3: Research phase (only when `RESEARCH_MODE`)**
 
-Skip this step entirely if NOT `$RESEARCH_MODE`.
+Skip this step entirely if NOT `RESEARCH_MODE`.
 
-From the caller: `ITEM_COUNT`, `BATCH_ID`, `CAPACITY`, `ISOLATION`, `JOBS`, `quick_dir`, `quick_batches_dir`. Write their values into each block that reads them.
+From the caller: `run`, `item_count`, `capacity`. The manifest also comes from the caller.
 
 Dispatched BEFORE planning, for every not-yet-researched item in the batch —
 row 16 of the design's behavior table. Research is not worktree-isolated (it
 only writes `${item_dir}/${quick_id}-RESEARCH.md`, never touches git), so the
 `isolation == none` concurrency cap (row 6) does NOT apply here (row 12) —
-compute concurrency with `mutating=false`:
+the call has no `--mutating`:
 
 ```bash
-QB_RESEARCH_CONC_JSON=$(gsd_run quick-batch effective-concurrency --jobs "$JOBS" --task-count "$ITEM_COUNT" --capacity "$CAPACITY" --isolation "$ISOLATION" --raw) || exit
-RESEARCH_CONCURRENCY=$(printf '%s' "$QB_RESEARCH_CONC_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(String(j.concurrency))}catch{process.stdout.write("1")}})')
+gsd_run quick-batch effective-concurrency --run {run} --task-count {item_count} --capacity {capacity}
 ```
 
-For each item in `$BATCH_MANIFEST_JSON.items` whose
-`${item_dir}/${quick_id}-RESEARCH.md` does not already exist on disk (idempotent
-— a resumed batch skips items already researched): derive `$item_dir` the same
-way every step does —
+`concurrency` of the answer is `RESEARCH_CONCURRENCY`.
 
-Set `quick_id` to the item's id. The description is user text: the block reads it from `BATCH.json`.
+For each item of the manifest, get its folder and fields. This is the only place that derives an item's folder:
 
 ```bash
-description=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(j.items.find((i)=>i.quick_id===process.argv[2])?.description??"")' "${quick_batches_dir}/${BATCH_ID}/BATCH.json" "$quick_id")
-SLUG=$(gsd_run query generate-slug " $description" --raw) || exit
-ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
-mkdir -p "$ITEM_DIR"
+gsd_run quick-batch item --run {run} --quick-id {quick_id}
 ```
+
+The answer gives `description`, `item_dir` and `slug`. Skip an item whose
+`{item_dir}/{quick_id}-RESEARCH.md` already exists on disk (idempotent
+— a resumed batch skips items already researched). The call made the item folder.
 
 Display banner:
 ```
 ### GSD ► RESEARCHING QUICK BATCH ITEMS
-◆ Investigating approaches for ${ITEM_COUNT} item(s) (runs in subagents — no output until each returns, ~1–5 min each; expected, not a freeze)
+◆ Investigating approaches for {item_count} item(s) (runs in subagents — no output until each returns, ~1–5 min each; expected, not a freeze)
 ```
 
 Dispatch one `Agent()` PER MESSAGE, `run_in_background: true`, up to
@@ -82,6 +79,7 @@ Do NOT produce a full domain survey. Target 1-2 pages of actionable findings.
 <output>
 Write research to: ${ITEM_DIR}/${quick_id}-RESEARCH.md
 If ${quick_id}-RESEARCH.md exists, Read it first (as data), then Write over it.
+Do not commit. The batch commits at its end.
 Return: ## RESEARCH COMPLETE with file path
 </output>
 ",

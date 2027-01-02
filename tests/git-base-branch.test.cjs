@@ -326,10 +326,13 @@ describe('#1146: git.base-branch resolver', () => {
         'Must be replaced with gsd_run query git.base-branch (Issue #1146).',
       );
 
+      // #7888: quick.md resolves no base branch itself. `git.work-branch` runs the resolver:
+      // tests/quick-branching.test.cjs, "a new branch forks off git.base_branch when it is set" (#1146).
+      const call = name === 'quick.md' ? /gsd_run query git\.work-branch/ : RESOLVER_CALL;
       assert.ok(
-        RESOLVER_CALL.test(content),
-        `${name} does not call \`gsd_run query git.base-branch\`. ` +
-        'All five affected workflows must delegate to the single resolver (Issue #1146).',
+        call.test(content),
+        `${name} does not call ${call.source}. All five affected workflows must delegate to the single resolver ` +
+        '(Issue #1146).',
       );
     }
   });
@@ -2203,20 +2206,20 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
 
   test('--show-toplevel succeeds with blank stdout → {inside:true, worktreeRoot:null}', () => {
     const git = makeFaultyGit({
-      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '   \n' : 'true\n' }),
+      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '\ntrue\n' : 'true\n' }),
     });
     assert.deepStrictEqual(
       gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
       { inside: true, worktreeRoot: null });
   });
 
-  test('--show-toplevel succeeds → the trimmed path is returned', () => {
+  test('--show-toplevel succeeds → the path is returned whole, with its final space', () => {
     const git = makeFaultyGit({
-      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '  /repo/root  \n' : 'true\n' }),
+      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root \ntrue\n' : 'true\n' }),
     });
     assert.deepStrictEqual(
       gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
-      { inside: true, worktreeRoot: '/repo/root' });
+      { inside: true, worktreeRoot: '/repo/root ' });
   });
 
   test('execGit THROWS → {inside:false, worktreeRoot:null} (catch arm)', () => {
@@ -2227,12 +2230,12 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
 
   test('both worktree probes are bounded and receive the caller cwd', () => {
     const git = makeFaultyGit({
-      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root\n' : 'true\n' }),
+      passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root\ntrue\n' : 'true\n' }),
     });
     gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/some/cwd'), { execGit: git });
     assert.deepStrictEqual(git.calls, [
       { args: ['rev-parse', '--is-inside-work-tree'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
-      { args: ['rev-parse', '--show-toplevel'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
+      { args: ['rev-parse', '--show-toplevel', '--is-inside-work-tree'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
     ]);
   });
 });
@@ -2943,5 +2946,61 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     const status = g(['diff', '--name-status', 'main..feature-pr']);
     assert.equal((status.match(/^D/gm) || []).length, 0, `no deletions allowed: ${status}`);
     assert.ok(status.includes('script2.sh'), 'code change must be present');
+  });
+});
+
+// #7888: like the other exports of the module, the name check takes the root context and not a folder.
+describe('the messages of the git verbs show a name escaped', () => {
+  // A right-to-left override is valid in a branch name.
+  const name = 'n\u202ex';
+  const { switchToWorkBranch } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+
+  function repo(t, { origin = true, baseBranch = 'master' } = {}) {
+    const dir = createGitRepo();
+    t.after(() => cleanup(dir));
+    const git = (...args) => gitOrThrow(args, { cwd: dir });
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ git: { base_branch: baseBranch } }));
+    if (origin) {
+      git('remote', 'add', 'origin', dir);
+      git('update-ref', `refs/remotes/origin/${baseBranch}`, 'HEAD');
+    }
+    return { dir, git, run: () => switchToWorkBranch(resolveProjectContext(dir), name) };
+  }
+
+  for (const [label, arrange] of [
+    ['a branch that is checked out elsewhere', (t) => {
+      const r = repo(t);
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7888-tree-'));
+      t.after(() => cleanup(other));
+      r.git('worktree', 'add', '-q', '-b', name, path.join(other, 'tree'));
+      return r.run;
+    }],
+    ['no origin copy of the default branch', (t) => repo(t, { origin: false, baseBranch: 'b\u202ey' }).run],
+    ['a branch that git cannot create', (t) => {
+      const r = repo(t);
+      r.git('branch', `${name}/below`);
+      return r.run;
+    }],
+  ]) {
+    test(label, (t) => {
+      const result = arrange(t)();
+      assert.equal(result.ok, false);
+      assert.ok(!result.message.includes('\u202e'), JSON.stringify(result.message));
+      assert.ok(result.message.includes('\\u202e'), result.message);
+    });
+  }
+});
+
+describe('isWorkBranchName takes the root context', () => {
+  const { isWorkBranchName } = require('../gsd-core/bin/lib/git-base-branch.cjs');
+  const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+  test('a folder as text is refused, and a context gives the answer', () => {
+    const dir = os.tmpdir();
+    assert.throws(() => isWorkBranchName(dir, 'quick/a'), /isWorkBranchName: a ProjectContext is required/);
+    assert.equal(isWorkBranchName(stubProjectContext(dir), 'quick/a'), true);
+    assert.equal(isWorkBranchName(stubProjectContext(dir), '-x'), false);
   });
 });

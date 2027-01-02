@@ -1,34 +1,22 @@
 **Step 9: Completion**
 
-From the caller: `ITEM_COUNT`, `BATCH_ID`, `quick_dir`, `quick_batches_dir`. Write their values into each block that reads them.
+From the caller: `run`, `batch_id`, `item_count`, `quick_batches_dir`, `state_path`.
 
-For every item that merged successfully in Step 7 AND (NOT `$VALIDATE_MODE`,
-OR Step 8 routed it to `complete`): call `completeQuickItem` via its CLI verb
-— this is the ONLY writer of a "Quick Tasks Completed" STATE.md row and the
-item's `complete` status; both happen inside ONE lock transaction, exactly
+Take every item that merged successfully in Step 7.
+With `VALIDATE_MODE`, Step 8 must also route it to `complete`.
+Call `completeQuickItem` for each such item with its CLI verb.
+This is the ONLY writer of a "Quick Tasks Completed" STATE.md row and the
+item's `complete` status. Both happen inside ONE lock transaction, exactly
 once per item (idempotent — re-running this step for an already-complete
-item is a no-op, same guarantee `/gsd:quick` relies on):
+item is a no-op, same guarantee `/gsd:quick` relies on). The verb takes the
+description and the item folder from the batch, and the date from the present
+day. It creates the STATE.md section when STATE.md has none:
 
-Set `quick_id` and `commit_hash` to the item's id and to the commit that
-brought it into this checkout (Step 7's merge commit; the executor's last
-commit when `ISOLATION` is `none`).
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+`commit_hash` is the commit that brought the item into this checkout (Step 7's
+merge commit. It is the executor's last commit when `ISOLATION` is `none`).
 
 ```bash
-description=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(j.items.find((i)=>i.quick_id===process.argv[2])?.description??"")' "${quick_batches_dir}/${BATCH_ID}/BATCH.json" "$quick_id")
-SLUG=$(gsd_run query generate-slug " $description" --raw) || exit
-ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
-date=$(date +%Y-%m-%d)
-: "${GSD_WS?}"
-gsd_run quick-batch complete \
-  --batch "$BATCH_ID" \
-  --quick-id "$quick_id" \
-  --description "$description" \
-  --date "$date" \
-  --commit "$commit_hash" \
-  --directory "$ITEM_DIR" \
-  --raw ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run quick-batch complete --run {run} --quick-id {quick_id} --commit "{commit_hash}"
 ```
 
 The result's `warnings` is non-empty when the description was over 240 characters: the row is
@@ -40,49 +28,56 @@ failed, row 32) — are left exactly as their respective routing step set
 them. No STATE row, no `complete` status, worktree preserved where
 applicable.
 
-**Final commit.** Stage every artifact produced this run (PLAN.md, SUMMARY.md,
+**Final commit.** Commit every artifact produced this run (PLAN.md, SUMMARY.md,
 `--research` RESEARCH.md, `--validate` VERIFICATION.md, per item, plus
-`{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`)) and commit:
-`$BATCH_ARTIFACT_FILES` is a bash ARRAY (not a plain string — a plain
-space-joined string re-splits unpredictably under `set -f`/globbing and
-diverges between bash and zsh, the #4109 word-splitting bug class).
-Set `BATCH_ARTIFACT_FILES` to those paths in the block:
+STATE.md at `state_path`). `{artifact_files}` is one word for each file, each in double quotes:
+`@run:quick_dir/{quick_id}-{slug}/<file name>` for a file of an item, and `@run:state_path` for STATE.md.
+`quick-batch item` gives the `slug`. The verb stages them, and it commits nothing when `commit_docs` is false:
+
 ```bash
-: "${GSD_WS?}"
-COMMIT_DOCS=$(gsd_run query config-get commit_docs --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-if [ "$COMMIT_DOCS" != "false" ]; then
-  git add "${BATCH_ARTIFACT_FILES[@]}" 2>/dev/null
-  gsd_run query commit "docs(quick-batch-${BATCH_ID}): ${ITEM_COUNT} item(s)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${BATCH_ARTIFACT_FILES[@]}"
-fi
-```
-**Record the HEAD the final commit left behind (#6203).** That commit is the
-batch's own, so a later `/gsd:quick-batch --resume` must expect it:
-```bash
-: "${GSD_WS?}"
-gsd_run quick-batch update --batch "$BATCH_ID" --head-revision "$(git rev-parse HEAD)" ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query commit "docs(quick-batch-{batch_id}): {item_count} item(s)" --run {run} --files {artifact_files}
 ```
 
-**Final report.** Re-load the batch (`: "${GSD_WS?}"; gsd_run quick-batch resume --batch
-"$BATCH_ID" --raw ${GSD_WS:+--ws=${GSD_WS##* }}` — read-only in effect when nothing changed) and summarize
-by status:
+With `reason` `skipped_no_git_in_project_folder`, tell the user that the records of this batch stay uncommitted.
+
+**Record the HEAD the final commit left behind (#6203).** That commit is the
+batch's own, so a later `/gsd:quick-batch --resume` must expect it:
+
+```bash
+gsd_run quick-batch update --run {run} --record-head
+```
+
+**Final report.** Re-load the batch and summarize by status. The call changes nothing when nothing changed:
+
+```bash
+gsd_run quick-batch resume --run {run}
+```
 
 ```
 ---
 GSD > QUICK BATCH COMPLETE
 
-Batch ${BATCH_ID}: ${ITEM_COUNT} item(s)
-  Complete: ${complete_count}
-  Failed: ${failed_count}${failed_count > 0 ? ' (' + failed_reasons + ')' : ''}
-  Needs review: ${human_needed_count}
-  Blocked: ${blocked_count}
+Batch {batch_id}: {item_count} item(s)
+  Complete: {complete_count}
+  Failed: {failed_count} ({failed_reasons}, when the count is over 0)
+  Needs review: {human_needed_count}
+  Blocked: {blocked_count}
 
-${failed_count + human_needed_count > 0 ? 'Resume after resolving: /gsd:quick-batch --resume ' + BATCH_ID : ''}
+Resume after resolving: /gsd:quick-batch --resume {batch_id}{workstream_args}
 ---
 ```
 
+Print the "Resume after resolving" line only when an item is `failed` or `human_needed`. `{workstream_args}` is `derived.workstream_args`, so the command of a batch in a workstream holds its `--ws`.
+
 If EVERY item is `complete`, this is a clean finish — no further action
 needed. If any item is `failed`/`human_needed`/`blocked`, the batch stays
-resumable: fix the underlying issue (or accept the failure), then re-run
-`/gsd:quick-batch --resume ${BATCH_ID}` — `resumeBatch`'s own propagation
+resumable. Fix the underlying issue (or accept the failure). Then re-run
+`/gsd:quick-batch --resume {batch_id}{workstream_args}` — `resumeBatch`'s own propagation
 (unmodified from Phase 3) re-evaluates eligibility from the current state, no
 special quick-batch-side recovery logic needed.
+
+**End the run.** This is the last call of the workflow, also when the workflow stops for a reason that is not a failed call:
+
+```bash
+gsd_run run end --run {run}
+```
