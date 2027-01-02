@@ -18,7 +18,7 @@ gsd_exec check regression-gate --run {run}
 
 **If the block prints `is not defined here`:** no test ran. HALT and report the error, also with `onError: skip`.
 
-**On an answer with `exit_code` 124 (`REGRESSION GATE ABORTED`):** HALT — do not proceed to verification. The runner did not exit within the budget (watch/dev mode is the likely cause). Surface the watch-mode cause and the recovery options; never silently continue.
+**On an answer with `exit_code` 124 (`REGRESSION GATE ABORTED`):** HALT — do not proceed to verification. The runner did not exit within the budget (watch/dev mode is the likely cause). Surface the watch-mode cause and the recovery options. Never silently continue.
 
 **On an answer with `block` true and `exit_code` other than 124:** tests failed. Apply the "If any tests fail" part of `execute-phase/steps/regression-gate.md`.
 

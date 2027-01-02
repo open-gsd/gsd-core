@@ -18,6 +18,10 @@ const SAMPLES = {
   '--file': fc.constantFrom('tasks.md', 'a b.md'),
   '--resume': fc.constantFrom('260101-abc'),
   '--force-mvp-gate': fc.stringMatching(/^[a-z][a-z .,:-]{0,30}[a-z]$/).map((v) => v.replace(/ {2,}/g, ' ')),
+  '--depth': fc.constantFrom('quick', 'standard', 'deep'),
+  '--files': fc.constantFrom('src/a.js'),
+  '--from': fc.constantFrom('claude', 'codex'),
+  '--to': fc.constantFrom('claude', 'codex'),
 };
 
 /** An argument text of one grammar: its positionals, then a choice of its flags that do not conflict. */

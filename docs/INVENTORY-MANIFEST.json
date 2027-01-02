@@ -607,6 +607,7 @@
       "read-only-git-env.cjs",
       "real-home-guard.cjs",
       "refactor-trigger-command-router.cjs",
+      "regression-gate.cjs",
       "report-parser.cjs",
       "research-provider.cjs",
       "research-store.cjs",

@@ -8,7 +8,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: run-context.cjs is an export= CommonJS module
@@ -41,6 +40,7 @@ import roadmap = require('./roadmap.cjs');
 import verification = require('./verification.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: normalize-test-command.cjs is an export= CommonJS module
 import normalizeTestCommand = require('./normalize-test-command.cjs');
+import { runRegressionGate } from './regression-gate.cjs';
 import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
@@ -808,27 +808,13 @@ function regressionGate(ctx: ProjectContext, id: string): Result<Judgement> {
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   const command = normalizeTestCommand.normalizeTestCommand(regressionCommand(ctx, run.value), ctx);
-  const timeoutSeconds = numberSetting(ctx, 'workflow.test_gate_timeout', 600);
-  const timeoutMs = timeoutSeconds * 1000;
-  const result = spawnSync(command, [], {
-    shell: true,
+  const gated = runRegressionGate({
     cwd: ctx.projectRoot,
-    timeout: timeoutMs,
-    killSignal: 'SIGTERM',
-    stdio: 'ignore',
-    windowsHide: true,
+    planningDir: path.join(ctx.projectRoot, '.planning'),
+    command,
+    timeoutSeconds: numberSetting(ctx, 'workflow.test_gate_timeout', 600),
   });
-  const timedOut = (result.error as { code?: string } | undefined)?.code === 'ETIMEDOUT' || (result.status === null && result.signal !== null);
-  const exitCode = timedOut ? 124 : result.status ?? 1;
-  if (exitCode === 124) {
-    return answer(true, 'timeout',
-      `REGRESSION GATE ABORTED — test runner did not exit within ${timeoutSeconds}s, likely stuck in watch/dev mode (e.g. vitest without 'run'). Run tests one-shot (e.g. 'vitest run'), set workflow.test_command, or raise workflow.test_gate_timeout.`,
-      { command, exit_code: exitCode });
-  }
-  if (exitCode !== 0) {
-    return answer(true, 'test-failed', `Regression gate failed with exit code ${exitCode}: ${command}`, { command, exit_code: exitCode });
-  }
-  return answer(false, null, '', { command, exit_code: exitCode });
+  return answer(gated.block, gated.reason, gated.message, { command: gated.command, exit_code: gated.exit_code });
 }
 
 // ─── Prior verifications ─────────────────────────────────────────────────────

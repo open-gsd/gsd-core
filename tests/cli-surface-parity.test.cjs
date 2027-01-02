@@ -444,6 +444,7 @@ const ORCH_VERBS = {
   'check.phase-not-started': gate('phase-not-started'),
   'check.predicate': [['check', 'predicate', '--predicate', HOLDS], ['check', 'predicate', '--predicate', HOLDS, 'zzword']],
   'check.prohibition-enforcement': gate('prohibition-enforcement'),
+  'check.regression-gate': [['check', 'regression-gate', '--run', 'r'], ['check', 'regression-gate', '--run', 'r', 'zzword']],
   'check.tdd-red-evidence': gate('tdd-red-evidence'),
   'check.tdd-review-checkpoint': gate('tdd-review-checkpoint'),
   'check.ui-plan-gate': gate('ui-plan-gate'),

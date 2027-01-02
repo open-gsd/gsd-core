@@ -22,7 +22,7 @@ describe('#7875 the launcher field of the CLI surface registry', () => {
     const exec = Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].launcher === 'gsd_exec').sort();
     assert.deepEqual(exec, [
       'capability.install', 'capability.update', 'check.hook-gate', 'check.predicate', 'check.prohibition-enforcement',
-      'review.structural-findings', 'run-with-timeout',
+      'check.regression-gate', 'review.structural-findings', 'run-with-timeout',
     ]);
     const other = Object.keys(CLI_SURFACE).filter((verb) => !['gsd_run', 'gsd_exec'].includes(CLI_SURFACE[verb].launcher));
     assert.deepEqual(other, []);
