@@ -451,12 +451,14 @@ describe('#7879: the regression gate', () => {
     assert.equal(run(p).command, 'true');
   });
 
-  test('prior-verifications does not vacate the collected files: the Python gate still runs pytest on them', (t) => {
+  test('prior-verifications clears an earlier collection: only a fresh collection after it runs pytest', (t) => {
     const p = started(t);
     write(path.join(p.dir, 'pyproject.toml'), '');
-    collect(p, ['tests/test_a.py']);
+    collect(p, ['tests/old.py']);
     gate(p, ['prior-verifications', '--run', p.run]);
-    assert.deepEqual(record(p.planning, p.run).state.test_files, ['tests/test_a.py']);
+    assert.deepEqual(record(p.planning, p.run).state?.test_files ?? [], []);
+    assert.equal(run(p).command, 'true');
+    collect(p, ['tests/test_a.py']);
     assert.equal(run(p).command, 'python -m pytest -q --tb=short -- tests/test_a.py');
   });
 
@@ -468,7 +470,7 @@ describe('#7879: the regression gate', () => {
       assert.notEqual(result.exitCode, 0, bad);
       assert.match(result.stderr, /not a test file name/, bad);
     }
-    assert.deepEqual(record(p.planning, p.run).state.test_files ?? [], []);
+    assert.deepEqual(record(p.planning, p.run).state?.test_files ?? [], []);
     assert.equal(run(p).command, 'true');
   });
 

@@ -860,10 +860,14 @@ function regressionCommand(ctx: ProjectContext, run: RunOfPlan, priorFiles: stri
 function regressionGate(ctx: ProjectContext, id: string): Result<Judgement> {
   const run = runOf(ctx, id);
   if (!run.ok) return run;
-  // The collected files are passed explicitly: an empty collection means no
-  // prior-phase tests to re-run, and the gate's short-circuit answers without
-  // running anything. `workflow.test_gate_timeout` is owned by the gate, read
-  // from the run's planning root (workstream-aware), not re-resolved here.
+  // The prior files are collected here, from the run record as read at gate
+  // time (a `prior-verifications` call since the last `run test-files` has
+  // cleared the list, and only a fresh collection re-populates it), and are
+  // passed explicitly to `regressionCommand` and to the gate. An empty
+  // collection means no prior-phase tests to re-run, and the gate's
+  // short-circuit answers without running anything.
+  // `workflow.test_gate_timeout` is owned by the gate, read from the run's
+  // planning root (workstream-aware), not re-resolved here.
   const priorFiles = collectedTestFiles(run.value);
   const unsafe = priorFiles?.find(isUnsafeTestFile);
   if (unsafe !== undefined) return unsafeTestFileRefusal(unsafe);
@@ -892,11 +896,14 @@ function namesIn(dir: string): string[] {
 
 /**
  * #6813: the verification reports of every phase but the current one. The current phase is excluded by its resolved
- * folder, never by a pattern on its number. The collected test files are left as `run test-files` set them: the
- * regression gate reads them explicitly, and clearing them here would vacate the Python gate (#4915's stale-list
- * risk is met by `run test-files` replacing the list wholesale, not by clearing it).
+ * folder, never by a pattern on its number. The collected test files are cleared first, so a list of an earlier
+ * phase never reaches the regression gate, also when the lookup then fails (#4915). The regression gate collects
+ * its prior files itself, from the run record at gate time, and passes them explicitly to `regressionCommand`;
+ * a fresh `run test-files` after this verb is what re-populates the list.
  */
 function priorVerifications(ctx: ProjectContext, id: string): Result<{ verifications: string[] }> {
+  const cleared = runContext.updateRunState(ctx, id, (state) => good({ ...state, test_files: [] }));
+  if (!cleared.ok) return cleared;
   const run = runOf(ctx, id);
   if (!run.ok) return run;
   if (run.value.phaseDir === '') {

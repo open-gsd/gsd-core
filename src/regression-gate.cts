@@ -136,7 +136,7 @@ const done = (exitCode) => {
   clearTimeout(timer);
   try { fs.writeFileSync(resultFile, JSON.stringify({ exitCode })); } catch { /* the poller falls back to 1 */ }
 };
-child.on('exit', (code) => done(timedOut ? 124 : (code ?? 1)));
+child.on('exit', (code, signal) => done(timedOut ? 124 : signal !== null ? 1 : (code ?? 1)));
 child.on('error', () => done(1));
 `;
 
@@ -170,7 +170,11 @@ function defaultRun(call: RegressionGateCall): RegressionGateRunResult {
   }
 }
 
-function answerFor(call: RegressionGateCall, exitCode: number): RegressionGateAnswer {
+function answerFor(call: RegressionGateCall, rawExitCode: number): RegressionGateAnswer {
+  // A shell reports a signal death as 128 + signal number (e.g. 137 for
+  // SIGKILL); that is a test failure with exit 1, never a timeout. Only the
+  // deadline kill (124) is a timeout.
+  const exitCode = rawExitCode > 128 ? 1 : rawExitCode;
   if (exitCode === 124) {
     return {
       block: true, reason: 'timeout',

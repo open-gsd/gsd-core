@@ -347,6 +347,7 @@ tests/raw-state-write-guard.process.test.cjs	#5120: joins the tier: runs the run
 tests/read-guard.test.cjs	baseline (#6551)
 tests/reapply-patches.test.cjs	#7474: joins the tier: it runs the shipped Step 1 block that finds gsd-tools.cjs and the verifier beside it, with PATH and home-directory lookups under real bash, path behavior only a real Windows lane proves
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
+tests/regression-gate.test.cjs	#7879: spawns real child processes with shell:true, kills the process group at the deadline, and maps signal deaths; only a real Windows lane proves the spawn and kill behaviour
 tests/release-ancestry.test.cjs	baseline (#6551)
 tests/release-backmerge-invariants.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
