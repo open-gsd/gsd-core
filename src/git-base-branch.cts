@@ -923,6 +923,9 @@ export function commitAllChanges(
   // An older git applies `diff.ignoreSubmodules` to its own question whether there is something to commit, so the
   // plain question can say 0 where the one above says 1. Only then does the commit need the override (#7888, XX8);
   // every other commit keeps its present call, so the hooks of the user see the same configuration.
+  // Residual, disclosed: a per-submodule `submodule.<name>.ignore=all` from `.gitmodules` or config takes precedence
+  // over `diff.ignoreSubmodules`, so the override does not reveal a change hidden that way; the commit then fails
+  // and the caller reports the failure, as before.
   const plain = stepGit(cwd, ['diff', '--cached', '--quiet']).exitCode;
   if (plain !== 0 && plain !== 1) return failed('unknown', 'could not read the staged changes');
   if (staged === 1) {
