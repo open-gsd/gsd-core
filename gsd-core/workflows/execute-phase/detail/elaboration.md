@@ -64,7 +64,8 @@ that should be delegated to an external AI command and executes them via stdin-b
 delivery. Plans handled here are removed from the execute_waves plan list so the normal
 executor skips them.
 
-**Activation logic:**
+**Activation logic:** only a plan that step 1's skips left in its selection can be marked. Never mark one with an
+external job or one the user chose to `mark-and-skip` (`gsd-core/workflows/execute-phase/steps/ready-wave-gate.md`, #5966).
 
 1. If `CROSS_AI_DISABLED` is true (`--no-cross-ai` flag): skip this step entirely.
 2. If `CROSS_AI_FORCE` is true (`--cross-ai` flag): mark ALL incomplete plans that are `ready` (#4628 — every dependency has completion evidence) for cross-AI execution. A not-ready plan is never delegated: it would dispatch over an incomplete predecessor, the exact failure #4628 reports.
@@ -86,7 +87,7 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
 **If plans are marked but `cross_ai_command` is empty:** Error — tell user to set
 `workflow.cross_ai_command` via `: "${GSD_WS?}"; gsd_run query config-set workflow.cross_ai_command "<command>" ${GSD_WS:+--ws=${GSD_WS##* }}`.
 
-**For each cross-AI plan (sequentially):**
+**For each cross-AI plan (sequentially, in wave order):**
 
 1. **Construct the task prompt** from the plan file:
    - Extract `<objective>` and `<tasks>` sections from the PLAN.md
@@ -96,10 +97,11 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
 
 2. **Check for dirty working tree before execution:**
    ```bash
-   if ! git diff --quiet HEAD 2>/dev/null; then
-     echo "WARNING: dirty working tree detected — the external AI command may produce uncommitted changes that conflict with existing modifications"
-   fi
+   git status --porcelain -uall --ignore-submodules=none -- ':!.planning'
    ```
+   If it lists anything before the plan's first attempt, ask as the **Cross-AI delegation** rule of
+   `gsd-core/workflows/execute-phase/steps/ready-wave-gate.md` says (#5966). What the external command changes cannot
+   be told from uncommitted changes that are already there. Then note and record what the rule says.
 
 3. **Run the external command** from the project root, writing the prompt to stdin.
    Never shell-interpolate the prompt — always pipe via stdin to prevent injection:
@@ -120,19 +122,30 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    **Success (exit 0 + valid summary):**
    - Read `$CANDIDATE_SUMMARY` and validate it contains meaningful content
      (not empty, has at least a heading and description — a valid SUMMARY.md structure)
+   - See that the command's work is on the run's branch and commit it, by the same rule. If that cannot be done, the delegation failed, as that rule says:
+     write no SUMMARY.md and offer the three choices below
    - Write it as the plan's SUMMARY.md file
    - Update STATE.md plan status to complete
    - Update ROADMAP.md progress
+   - Commit SUMMARY.md, STATE.md and ROADMAP.md with `gsd_run query commit`, and check the result as the rule says
    - Mark plan as handled — skip it in execute_waves
 
    **Failure (non-zero exit or invalid summary):**
    - Display the error output and exit code
    - Warn: "The external command may have left uncommitted changes or partial edits
      in the working tree. Review `git status` and `git diff -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*'` before proceeding."
+   - Unstage what the attempt added, by the same rule
    - Offer three choices:
      - **retry** — run the same plan through cross-AI again
-     - **skip** — fall back to normal executor for this plan (re-add to execute_waves list)
-     - **abort** — stop execution entirely, preserve state for resume. In an inline run, read `execute-phase/steps/inline-run-end.md` at once.
+     - **skip** — fall back to normal executor for this plan (re-add to execute_waves list),
+       in whichever wave it runs: a wave-boundary refresh does not delegate it again
+       (`gsd-core/workflows/execute-phase/steps/wave-refresh.md`, #5966). If the failed attempt left a
+       `SUMMARY.md` for the plan, tell the user and delete it: the index would count the plan complete
+     - **abort** — stop execution entirely, preserve state for resume. Remove the files as below first. A run without `--wave`,
+       `--interactive` or `COPILOT_SEQUENTIAL` ends at § When the run stops in
+       `gsd-core/workflows/execute-phase/steps/wave-refresh.md`, which prints its report (#5966).
+       In an inline run, read `execute-phase/steps/inline-run-end.md` at once. Count the plan as failed there, also when
+       its `SUMMARY.md` is written.
 
    Then, once the summary and the errors have been read, remove this try's two files. On **retry** keep
    `TASK_PROMPT_FILE` (step 3 reads it again):
@@ -145,6 +158,11 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    rm -f -- "$TASK_PROMPT_FILE"
    ```
 
-5. **After all cross-AI plans processed:** Remove successfully handled plans from the
+5. **When every selected plan of a wave has been handled here** (none left for the normal executor): run step 5.6
+   (post-merge build & test gate), then step 5.8, of `execute_waves` for that wave. Do this before the next cross-AI plan,
+   the wave-boundary refresh or `execute_waves` starts (#5966). No executor runs in such a wave, so nothing else would
+   notice a build it broke. A wave with a plan left for the normal executor is gated by its own `execute_waves` pass.
+
+6. **After all cross-AI plans processed:** Remove successfully handled plans from the
    incomplete plan list so execute_waves skips them. Any skipped-to-fallback plans remain
    in the list for normal executor processing.

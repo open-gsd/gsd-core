@@ -1,7 +1,8 @@
 # Step: post_merge_gate
 
 Post-merge build & test gate. Runs after all worktrees in a wave are merged
-(parallel mode), or after the last plan completes (serial mode). Catches
+(parallel mode), or after the last plan completes (serial mode, or a wave
+cross-AI delegation handled whole, #5966). Catches
 cross-plan integration failures that individual worktree self-checks cannot
 detect.
 
@@ -34,7 +35,7 @@ if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "fals
   echo "○ Post-merge build gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
 else
 # #6511: the build and tests must see the merged dependencies, not the checkout's pre-merge install. When a lockfile
-# changed between the pre-merge HEAD recorded by step 5.5 and HEAD, install from it first; a failed install is its own
+# changed between the pre-merge HEAD recorded by step 5.5 (by ready-wave-gate.md when the wave has a delegated plan) and HEAD, install from it first; a failed install is its own
 # failure and the build and test gates are skipped, since their results would describe the environment, not the merge.
 # gsd-handoff:begin dependency-reconcile
 _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
@@ -42,7 +43,12 @@ rm -f "$_GSD_HANDOFF/install-failed"
 PRE_MERGE_HEAD=$(cat "$_GSD_HANDOFF/pre-merge-head" 2>/dev/null || true)
 case "$PRE_MERGE_HEAD" in -*) PRE_MERGE_HEAD="";; esac
 if [ -n "$PRE_MERGE_HEAD" ] && [ -f package.json ] && git rev-parse --verify --quiet "${PRE_MERGE_HEAD}^{commit}" >/dev/null 2>&1; then
-  LOCK_CHANGED=$(git diff --name-only "$PRE_MERGE_HEAD" HEAD -- package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock bun.lockb 2>/dev/null | tr '\n' ' ' || true)
+  # Both ends, and each step between them: a lockfile that changed and changed back can still need an install.
+  LOCK_CHANGED=$(set -- package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock bun.lockb
+    {
+      git diff --name-only "$PRE_MERGE_HEAD" HEAD -- "$@"
+      git log --format= --name-only "$PRE_MERGE_HEAD..HEAD" -- "$@"
+    } 2>/dev/null | sort -u | tr '\n' ' ' || true)
   if [ -n "$LOCK_CHANGED" ]; then
     INSTALL_CMD=$(gsd_run query resolve-package-manager install --cwd .) || exit
     if [ -n "$INSTALL_CMD" ]; then

@@ -79,7 +79,7 @@ Parse `$ARGUMENTS` before loading any context:
 - Optional `--no-cross-ai` → `CROSS_AI_DISABLED=true` (disable cross-AI for this run, overrides config and frontmatter)
 - Optional `--force-mvp-gate "<reason>"` → `FORCE_MVP_GATE_REASON` (required value; see `execute-phase/steps/verify-phase-goal.md`)
 
-If `--wave` is absent, preserve the current behavior of executing all incomplete waves in the phase.
+If `--wave` is absent, execute the phase's incomplete waves (step 9).
 </step>
 
 <step name="initialize" priority="first">
@@ -345,11 +345,14 @@ Load plan inventory with wave grouping in one call:
 ```bash
 : "${GSD_WS?}"
 PLAN_INDEX=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+if [[ "$PLAN_INDEX" == @file:* ]]; then cat "${PLAN_INDEX#@file:}"; else printf '%s\n' "$PLAN_INDEX"; fi
 ```
 
 Parse JSON for: `phase`, `plans[]`, `waves`, `incomplete`, `runnable`, `ready_plans`, `has_checkpoints` — full per-plan fields and the #4628 readiness rules: read and follow `execute-phase/steps/ready-wave-gate.md`.
 
 **Filtering:** Skip plans where `has_summary: true`. Additionally skip any plan whose `blocked_by` array is non-empty (#2830) — it depends, directly or transitively, on a plan that halted at a designed stop rather than completing — and report it by name: "Skipping {plan.id}: blocked by halted {blocked_by.join(', ')}". Never silently drop a blocked plan from the report; it must appear by name with its reason, not merely vanish from the executable list. Additionally skip any incomplete plan with `ready: false` (#4628 — see `execute-phase/steps/ready-wave-gate.md`; never dispatch a not-ready plan). If `--gaps-only`: also skip plans whose `gap_closure` is not `true` — but first confirm every plan object carries a `gap_closure` key. If any lacks it, the index cannot answer the filter (an older gsd-tools): STOP and report "--gaps-only cannot read gap_closure from phase-plan-index — refusing to report an empty selection" rather than filtering. A key the index never emitted must not surface as "No matching incomplete plans" (#4924). If `WAVE_FILTER` is set: also skip plans whose `wave` does not equal `WAVE_FILTER`.
+
+**Run scope:** a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` records `RUN_SCOPE` here (`execute-phase/steps/wave-refresh.md`).
 
 **Wave safety check:** If `WAVE_FILTER` is set and there are still incomplete plans in any lower wave that match the current execution mode, STOP and tell the user to finish earlier waves first. Do not let Wave 2+ execute while prerequisite earlier-wave plans remain incomplete.
 
@@ -443,13 +446,13 @@ This records the active phase and plan counts in STATE.md.
 <step name="cross_ai_delegation">
 **Optional step 2.5 — Delegate plans to an external AI runtime.** Activates when `--cross-ai` forces all incomplete plans, `--no-cross-ai` disables it entirely, or (default) a plan's `cross_ai: true` frontmatter agrees with the `workflow.cross_ai_execution` config. **Only `ready` plans are eligible (#4628) — a not-ready plan is never delegated over incomplete predecessors.** If no plan is marked, skip to execute_waves; if marked but `workflow.cross_ai_command` is unset, error and tell the user to set it.
 
-For each marked plan: build a self-contained prompt from its `<objective>`/`<tasks>` and PROJECT.md. Warn on a dirty working tree. Run the command **in `gsd_exec run-with-timeout <cross_ai_timeout> -- <cmd>` (`workflow.cross_ai_timeout`, default 300s), never unbounded**. Pipe the prompt to **stdin, never shell-interpolated, to prevent injection**. On success (exit 0): validate the captured SUMMARY output is non-empty and structurally valid before writing it as the plan's SUMMARY.md, update STATE/ROADMAP, mark handled. On failure (non-zero exit or invalid summary): show the error. Warn about partial edits. Offer **retry** / **skip** (falls back to the normal executor) / **abort** (inline run: then read `execute-phase/steps/inline-run-end.md`). Successfully handled plans are removed from execute_waves' list. Skipped-to-fallback plans remain in it.
+For each marked plan: build a self-contained prompt from its `<objective>`/`<tasks>` and PROJECT.md. Ask on a dirty tree outside `.planning/`. Run the command **in `gsd_exec run-with-timeout <cross_ai_timeout> -- <cmd>` (`workflow.cross_ai_timeout`, default 300s), never unbounded**. Pipe the prompt to **stdin, never shell-interpolated, to prevent injection**. On success (exit 0): validate the captured SUMMARY output is non-empty and structurally valid before writing it as the plan's SUMMARY.md, update STATE/ROADMAP, mark handled. On failure (non-zero exit or invalid summary): show the error. Warn about partial edits. Offer **retry** / **skip** (falls back to the normal executor) / **abort** (inline run: then read `execute-phase/steps/inline-run-end.md`). Delegate in wave order: a wave handled whole runs steps 5.6 and 5.8 before anything later starts (#5966). Handled plans leave execute_waves' list. Skipped-to-fallback plans stay. If that empties the list, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` goes on to the wave-boundary refresh (`wave-refresh.md`) instead of `execute_waves`.
 
 Exact bash and per-branch wording: `gsd-core/workflows/execute-phase/detail/elaboration.md` § 2.
 </step>
 
 <step name="execute_waves">
-Execute each selected wave in sequence. Within a wave: parallel if `PARALLELIZATION=true`, sequential if `false`.
+Execute the earliest selected wave. Step 9 picks any next one (#5966). Within a wave: parallel if `PARALLELIZATION=true`, sequential if `false`.
 
 **Orchestrator cwd-drift guard (FIRST ACTION at execute_waves entry — #48):**
 
@@ -548,7 +551,7 @@ increases monotonically across waves. `{status}` is `complete` (success),
 [checkpoint] phase {PHASE_NUMBER} wave {N}/{M} complete, {P}/{Q} plans done ({wave_success}/{wave_plan_count} ok)
 ```
 
-**For each wave:**
+**For the wave:**
 
 @~/.claude/gsd-core/references/execute-phase-wave-guard.md
 
@@ -646,7 +649,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 
    Pass paths only — executors read files themselves.
 
-   **Substitute `{plan_id}` in the prompt below with this plan's `id` field** from the `phase-plan-index` JSON loaded in step 1 (the same field referred to elsewhere in this workflow as `plan.id`) — unmodified and un-truncated, never a paraphrase. The guard hooks compare this value verbatim against the sentinel the per-plan gate wrote (`per-plan-worktree-gate.md`'s `plan_id`).
+   **Substitute `{plan_id}` in the prompt below with this plan's `id` field**, unmodified and un-truncated, never a paraphrase. Take it from the `phase-plan-index` JSON the run last read (the same field referred to elsewhere in this workflow as `plan.id`). The guard hooks compare this value verbatim against the sentinel the per-plan gate wrote (`per-plan-worktree-gate.md`'s `plan_id`).
 
    **Record this plan's isolation immediately before its dispatch (#5516).** Restore the dispatched plan's **stored decision** from step 2.5 (every value **Part 2** of `gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md` lists, `_RENEW_HELD` included) and run that Part 2, so the single-slot sentinel names the plan being dispatched. Do not run it for any other plan, and do not batch it ahead of the dispatches.
 
@@ -916,7 +919,8 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD)
    [ -z "${EXPECTED_BRANCH:-}" ] || [ "$ORCH_BRANCH" = "$EXPECTED_BRANCH" ] || { echo "FATAL: orchestrator on '$ORCH_BRANCH' but expected '$EXPECTED_BRANCH' before worktree cleanup — refusing to merge (#3174-class drift)" >&2; exit 1; }
 
-   git rev-parse HEAD > "$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head" 2>/dev/null
+   # Keep a delegated plan's record (#5966).
+   F="$(git rev-parse --absolute-git-dir)/gsd-handoff/pre-merge-head"; [ -s "$F" ] || git rev-parse HEAD > "$F" 2>/dev/null
 
    # Fail closed: SDK refusal (safety guard #3174/#3384) must surface — do not swallow exit 1.
    gsd_run query worktree.cleanup-wave --manifest "$WAVE_WORKTREE_MANIFEST" || exit 1
@@ -1095,9 +1099,9 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    - Check `: "${GSD_WS?}"; gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw ${GSD_WS:+--ws=${GSD_WS##* }}` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which fails the spot-check, never "no commits yet")
    - Check for `## Self-Check: FAILED` marker
 
-   If ANY spot-check fails: report which plan failed, route to failure handler — ask "Retry plan?" or "Continue with remaining waves?"
+   If ANY spot-check fails: report which plan failed, route to failure handler. Ask "Retry plan?", "Continue with remaining waves?" (not if the whole wave failed) or "Stop"
 
-   If pass:
+   If pass (when `ready-wave-gate.md` skipped a plan of this wave for an external job or `mark-and-skip`, the heading is `## Wave {N}: {skipped plan ids} not done`):
    ```
    ---
    ## Wave {N} Complete
@@ -1127,14 +1131,14 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    **Step 7.2 — `class == "classify-handoff-bug"`:**
    If error contains `classifyHandoffIfNeeded is not defined`, treat as Claude runtime bug. Run the same step-5 spot-checks; PASS => treat as success, FAIL => fall through.
    **Step 7.3 — `class == "unknown-failure"`:**
-   Report failed plan and ask Continue/Stop; continuing may cascade into dependent plan failures.
+   Report failed plan and ask Continue/Stop (no Continue if the whole wave failed). Continuing never dispatches its dependents in this run (#4628).
 
 @~/.claude/gsd-core/references/execute-phase-quota-recovery.md
 
 @~/.claude/gsd-core/references/execute-phase-between-wave-reset.md
 
-8. **Execute checkpoint plans between waves** — see `<checkpoint_handling>`.
-9. **Proceed to next wave.**
+8. **Execute checkpoint plans between waves** — see `<checkpoint_handling>`. Skip if a failure is unresolved (no successful retry, no Continue).
+9. **Proceed to next wave.** Without `WAVE_FILTER`, or if a failure is unresolved, read and follow `execute-phase/steps/wave-refresh.md`.
 </step>
 <step name="checkpoint_handling">
 Plans with `autonomous: false` require user interaction.
@@ -1214,6 +1218,8 @@ re-verification route runs them too (#5118).
 <!-- gsd:section id="partial-wave" when="flag:--wave" -->
 If `section_manifest` is `null` or `"partial-wave"` is in its `included` list: read and execute `gsd-core/workflows/execute-phase/steps/partial-wave.md`. Otherwise skip — do not read the file.
 <!-- /gsd:section -->
+
+A run stopped by `wave-refresh.md` or `ready-wave-gate.md` stops here: never run `verify_phase_goal`.
 
 <step name="verify_phase_goal">
 Verify phase achieved its GOAL, not just completed tasks: read and execute
@@ -1336,38 +1342,7 @@ Copy failure must NOT block phase completion.
 </step>
 
 <step name="close_phase_todos">
-**Auto-close todos whose `resolves_phase` matches this phase (#2433)**, after `update_roadmap`.
-
-```bash
-: "${GSD_WS?}"
-shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
-PENDING_DIR=".planning/todos/pending"
-COMPLETED_DIR=".planning/todos/completed"
-mkdir -p "$COMPLETED_DIR"
-PHASE_NUM="${PHASE_NUMBER}"
-#2576
-normalize_phase_num() {
-  printf '%s' "${1//\"/}" | sed 's/^0*\([0-9]\)/\1/'
-}
-PHASE_NUM_NORM=$(normalize_phase_num "$PHASE_NUM")
-CLOSED=()
-for TODO_FILE in "$PENDING_DIR"/*.md; do
-  [ -f "$TODO_FILE" ] || continue
-  RP=$(awk '/^---/{c++;next} c==1 && /^resolves_phase:/{print $2;exit} c==2{exit}' "$TODO_FILE" 2>/dev/null || true)
-  RP_NORM=$(normalize_phase_num "$RP")
-  [ -n "$RP_NORM" ] && [ "$RP_NORM" = "$PHASE_NUM_NORM" ] || continue
-  mv "$TODO_FILE" "$COMPLETED_DIR/"
-  CLOSED+=("$(basename "$TODO_FILE")")
-done
-if [ ${#CLOSED[@]} -gt 0 ]; then
-  ADDED=(); REMOVED=()
-  for f in "${CLOSED[@]}"; do ADDED+=("$COMPLETED_DIR/$f"); REMOVED+=("$PENDING_DIR/$f"); done
-  echo "◆ Closed ${#CLOSED[@]} todo(s) for Phase ${PHASE_NUMBER}:"; printf '  ✓ %s\n' "${CLOSED[@]}"
-  gsd_run query commit "docs(phase-${PHASE_NUMBER}): close ${#CLOSED[@]} resolved todo(s)" ${GSD_WS:+--ws=${GSD_WS##* }} --files "${ADDED[@]}" "{state_path}" --files-removed "${REMOVED[@]}"
-fi
-```
-
-No matches: skip silently, never blocks.
+**Auto-close todos whose `resolves_phase` matches this phase (#2433):** read and execute `execute-phase/steps/close-phase-todos.md` (never blocks).
 </step>
 
 <step name="delegate_post_completion_to_transition">
@@ -1394,8 +1369,8 @@ With 1M+ models consider: code and dependency outputs for executors; small phase
 - **Quota / rate-limit (any runtime — #3095):** Agent return body contains a sentinel like `usage limit`, `rate limit`, `429`, `too many requests`, `RESOURCE_EXHAUSTED`, `usage_limit_reached`. Route via `gsd_run query agent.classify-failure` → `class: "quota-exceeded"`. Do not offer retry-now; the right action is wait-for-reset and resume.
 - **classifyHandoffIfNeeded false failure:** Agent reports "failed" but error is `classifyHandoffIfNeeded is not defined` → Claude Code bug, not GSD. Spot-check (SUMMARY not `blocked`, commits present) → if pass, treat as success
 - **Agent fails mid-plan:** Missing SUMMARY.md → report, ask user how to proceed
-- **Dependency chain breaks:** Wave 1 fails → Wave 2 dependents likely fail → user chooses attempt or skip
-- **All agents in wave fail:** Systemic issue → stop, report for investigation
+- **Dependency chain breaks:** Wave 1 fails, so its dependents are never dispatched in this run (#4628). Unless a retry completes it, a plain run's refresh stops on them
+- **All agents in wave fail, retries too:** Systemic issue: stop, report for investigation
 - **Checkpoint unresolvable:** "Skip this plan?" or "Abort phase execution?" → record partial progress in STATE.md
 </failure_handling>
 

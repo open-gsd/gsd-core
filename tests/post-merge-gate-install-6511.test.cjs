@@ -217,14 +217,85 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     assert.deepEqual(installs(), ['npm ci'], 'the second run found no recorded head');
   });
 
-  test('[happy] step 5.5 records HEAD before the merge, in the place the gate reads it', () => {
-    const line = fs.readFileSync(EXECUTE_PHASE, 'utf-8').split(/\r?\n/).find((l) => l.includes('/gsd-handoff/pre-merge-head" 2>/dev/null'));
-    assert.ok(line, 'step 5.5 must record the pre-merge HEAD');
+  // The two places that record the commit a wave started from: the delegation rule and step 5.5.
+  const recordCommand = {
+    delegation: () => {
+      const rule = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'ready-wave-gate.md'), 'utf-8');
+      const command = /wave's first attempt, also run\s{1,8}`([^`]{1,200})`/.exec(rule);
+      assert.ok(command, 'the delegation rule must carry the command');
+      return command[1];
+    },
+    step55: () => {
+      const line = fs.readFileSync(EXECUTE_PHASE, 'utf-8').split(/\r?\n/).find((l) => l.includes('/gsd-handoff/pre-merge-head"') && l.includes('git rev-parse HEAD'));
+      assert.ok(line, 'step 5.5 must record the pre-merge HEAD');
+      return line.trim();
+    },
+  };
+  const record = (place) => {
     fs.mkdirSync(handoff(), { recursive: true });
-    const head = git(dir, 'rev-parse', 'HEAD');
-    const result = runHook('-c', [line.trim()], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
+    const result = runHook('-c', [recordCommand[place]()], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(fs.readFileSync(path.join(handoff(), 'pre-merge-head'), 'utf-8').trim(), head);
+  };
+  const recorded = () => fs.readFileSync(path.join(handoff(), 'pre-merge-head'), 'utf-8').trim();
+
+  test('[happy] a delegated wave records the commit it started from, in the place the gate reads it (#5966)', () => {
+    recordPreMergeHead('');
+    fs.writeFileSync(path.join(handoff(), 'pre-merge-head'), '');
+    record('delegation');
+    commitChange('package-lock.json');
+    run();
+    assert.deepEqual(installs(), ['npm ci'], 'step 5.5 does not run for such a wave, so without the record nothing is installed');
+  });
+
+  test('[happy] step 5.5 records HEAD before the merge, in the place the gate reads it', () => {
+    record('step55');
+    assert.equal(recorded(), git(dir, 'rev-parse', 'HEAD'));
+  });
+
+  test('[happy] a wave with a delegated plan and worktree executors installs from the lockfile the delegation changed (#5966)', () => {
+    const start = git(dir, 'rev-parse', 'HEAD');
+    record('delegation');
+    commitChange('package-lock.json');
+    record('step55');
+    assert.equal(recorded(), start, 'step 5.5 keeps the commit from before the delegated plan');
+    commitChange('executor.txt');
+    run();
+    assert.deepEqual(installs(), ['npm ci']);
+    record('step55');
+    assert.equal(recorded(), git(dir, 'rev-parse', 'HEAD'), 'the gate emptied the record, so the next wave starts its own');
+  });
+
+  test('[happy] a later wave delegated before the first wave\'s gate keeps the first wave\'s record (#5966)', () => {
+    const start = git(dir, 'rev-parse', 'HEAD');
+    record('delegation');
+    commitChange('package-lock.json');
+    record('delegation');
+    assert.equal(recorded(), start);
+  });
+
+  test('[happy] a lockfile change that came with a rewritten commit is installed from (#5966)', () => {
+    const lock = path.join(dir, 'package-lock.json');
+    commitChange('package-lock.json');
+    const parent = fs.readFileSync(lock, 'utf-8');
+    commitChange('package-lock.json');
+    record('delegation');
+    fs.writeFileSync(lock, parent);
+    fs.writeFileSync(path.join(dir, 'added.js'), '1');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '--amend', '--no-edit');
+    run();
+    assert.deepEqual(installs(), ['npm ci']);
+  });
+
+  test('[happy] a lockfile that changed and changed back since the record is installed from (#5966)', () => {
+    commitChange('package-lock.json');
+    const lock = fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf-8');
+    record('delegation');
+    commitChange('package-lock.json');
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), lock);
+    git(dir, 'commit', '-q', '-am', 'back');
+    run();
+    assert.deepEqual(installs(), ['npm ci'], 'the first change can have been installed when its own gate was skipped');
   });
 
   // The test gate's run-and-report region, with the runner's exit code supplied: a failed install skips the run
