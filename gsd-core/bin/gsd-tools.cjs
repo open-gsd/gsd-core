@@ -2355,7 +2355,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       return;
     }
 
-    const plans = chosen.map((slug) => {
+    // #7646: planning a lane can print a notice about it, so `invoke` plans only the lane it runs.
+    const toPlan = sub === 'invoke' ? chosen.filter((slug) => slug === parsedFlags.slug) : chosen;
+    const plans = toPlan.map((slug) => {
       const lane = laneBySlug.get(slug);
       if (!lane) return { slug, ok: false, reason: 'malformed_lane', detail: 'no such declared lane' };
       // Per-lane isolation. resolveLanePlan is documented total, but this map is the seam where a

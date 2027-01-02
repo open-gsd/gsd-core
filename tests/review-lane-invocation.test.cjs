@@ -902,6 +902,48 @@ describe('#4255 — lane effort comes from REVIEW config, never from another age
   });
 });
 
+describe('#7646 review-lane invoke — OpenCode effort notice', () => {
+  const notice = "gsd: reasoning effort 'high' not applied to the OpenCode reviewer: OpenCode 2.x has no --variant " +
+    'flag and no model is configured to carry a #variant. Set a model to apply it.\n';
+
+  function invoke(t, ...args) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7646-'));
+    t.after(() => cleanup(dir));
+    // PATH is an empty folder, so no real reviewer can start.
+    return require(TOOLS).runCli({
+      argv: ['query', 'review-lane', 'invoke', ...args, '--run-dir', dir, '--repo-root', dir, '--explicit', '--json'],
+      cwd: dir,
+      env: isolatedEnv({ home: dir, path: dir, override: { GSD_OPENCODE_GENERATION: '2' } }),
+    });
+  }
+
+  for (const slug of ['coderabbit', 'opencode']) {
+    test(`--slug ${slug} prints only its own diagnostics`, async (t) => {
+      const r = await invoke(t, '--slug', slug);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout).reason, 'missing_binary');
+      assert.equal(r.stderr, (slug === 'opencode' ? notice : '') +
+        `explicitly requested reviewer '${slug}': '${slug}' not found on PATH\n`);
+    });
+  }
+
+  for (const slug of ['not-a-lane', 'bad!slug']) {
+    test(`--slug ${slug} reports an unknown lane and nothing else`, async (t) => {
+      const r = await invoke(t, '--slug', slug);
+      assert.equal(r.exitCode, 0);
+      assert.deepEqual(JSON.parse(r.stdout), { slug, ok: false, reason: 'malformed_lane', detail: 'unknown lane' });
+      assert.equal(r.stderr, '');
+    });
+  }
+
+  test('missing --slug fails before planning', async (t) => {
+    const r = await invoke(t);
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr, 'Error: missing required flag --slug <value>\n');
+  });
+});
+
 // #5049 — `review-lane invoke --prompt-file` swaps in a budget-trimmed prompt. It reached the two
 // lanes that read the prompt through `stdin` or `plan.promptPath`, but an `argv-file-ref` lane
 // (cursor, antigravity, kimi-code) has the prompt path baked into its argv before the override
