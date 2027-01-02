@@ -22,26 +22,25 @@
  * Two parity surfaces:
  *   1. production vs. example, parsed against the real repo-root CONTEXT.md:
  *      predicate count, class map, duplicate-id set, the full set of
- *      (id, value) pairs, and a representative accept/reject id-shape table
- *      (including the embedded-CR-in-value case production already rejected
- *      and the example silently accepted before this fix).
+ *      (id, value) pairs, the exact `buildIndex` output, and a representative
+ *      accept/reject id-shape table (including the embedded-CR-in-value case
+ *      production already rejected and the example silently accepted before
+ *      this fix).
  *   2. the example's OWN committed CONTEXT-INDEX.json vs. a fresh parse by
- *      the example's own parser of the real CONTEXT.md — LINE-NUMBER-
- *      INDEPENDENT (see below). This guards the same #2944 merge-race
- *      staleness class this PR fixed for docs/CONTEXT-INDEX.json, but for the
- *      example's own copy, which nothing previously guarded at all.
+ *      the example's own parser of the real CONTEXT.md. The two must be
+ *      identical. This guards the same #2944 merge-race staleness class this
+ *      PR fixed for docs/CONTEXT-INDEX.json, but for the example's own copy,
+ *      which nothing previously guarded at all.
  *
- * Why `line` is excluded from surface 2 (ADR-1671 open question 4): the
- * example's CONTEXT-INDEX.json bakes source line numbers into every
- * predicate entry. Any unrelated CONTEXT.md line-shift (e.g. inserting a
- * sentence above the predicates) re-drifts that artifact even though every
- * predicate id/value/class is byte-identical. Wiring the example's own
- * `gen-context-index.cjs --check` into lint:ci — which DOES compare line
- * numbers — would make CI routinely red for reasons unrelated to predicate
- * integrity. This lint instead derives the LINE-INDEPENDENT facts from the
- * committed index (count, class map, duplicate-id set, (id,value) pairs) and
- * compares those to a fresh parse: genuine content drift (the #2944
- * merge-race defect class) is still caught; a pure line-shift is not.
+ * Why both surfaces also compare the whole index (ADR-1671 open question 4):
+ * the example's CONTEXT-INDEX.json, like docs/CONTEXT-INDEX.json, carries no
+ * source line numbers (#7356). While it did, any unrelated CONTEXT.md
+ * line-shift (e.g. inserting a sentence above the predicates) re-drifted that
+ * artifact even though every predicate id/value/class was byte-identical.
+ * The per-field checks name the predicate that differs, but they cannot see an
+ * added field. The exact comparison does, so a `line` or `lines` field cannot
+ * return to the index. A pure line-shift is still not drift, because `line`
+ * exists only on the live parse result.
  *
  * `--context-path` / `--example-index-path` override the two hardcoded paths
  * (mirrors scripts/gen-context-index.cjs) so this script's non-vacuousness
@@ -104,9 +103,9 @@ function readContextMarkdown(contextPath) {
 // ─── Diffing helpers ────────────────────────────────────────────────────────
 
 /**
- * Diff two predicate-shaped arrays by id, comparing ONLY `klass`/`value`
- * (never `line`/`section` — see the module doc comment's "Why `line` is
- * excluded"). Returns human-readable divergence strings naming the exact
+ * Diff two predicate-shaped arrays by id, comparing ONLY `klass`/`value`.
+ * Any other difference is left to the exact comparison (see the module doc
+ * comment). Returns human-readable divergence strings naming the exact
  * predicate id(s), so a failure reads as an actionable list, never "objects
  * differ".
  *
@@ -141,7 +140,7 @@ function diffPredicatesById(leftPredicates, rightPredicates, leftLabel, rightLab
   return diffs;
 }
 
-/** Sorted, deduplicated id list from a `duplicates` array (either `{id,count}` or `{id,lines}` shape). */
+/** Sorted, deduplicated id list from a `duplicates` array (`{id,count}` shape). */
 function duplicateIds(duplicates) {
   return duplicates.map((d) => d.id).sort();
 }
@@ -220,6 +219,13 @@ function checkProdExampleParity(prodPredicates, examplePredicates, markdown) {
 
   diagnostics.push(...diffPredicatesById(exampleIndex.predicates, prodIndex.predicates, 'example', 'production'));
 
+  if (JSON.stringify(exampleIndex) !== JSON.stringify(prodIndex)) {
+    diagnostics.push(
+      'buildIndex output diverged: the example index is not identical to the production index ' +
+        '(look for an added field, such as `line`, or a different order)',
+    );
+  }
+
   for (const { idEqualsValue, expectAccept } of ID_SHAPE_CASES) {
     const line = backtickLine(idEqualsValue);
     const exampleCount = examplePredicates.parsePredicates(line).predicates.length;
@@ -258,17 +264,12 @@ function checkProdExampleParity(prodPredicates, examplePredicates, markdown) {
 
 // ─── Parity check (surface 2: example's committed index vs. fresh parse) ──────
 
-/** Strip a predicate down to the line-number-independent fields used for comparison. */
-function toLineIndependent(p) {
-  return { id: p.id, klass: p.klass, value: p.value };
-}
-
 /**
  * @param {object} examplePredicates
  * @param {string} markdown
  * @param {string} exampleIndexPath
- * @returns {string[]} diagnostics; empty when the committed index and a fresh
- *   parse agree on every LINE-NUMBER-INDEPENDENT fact
+ * @returns {string[]} diagnostics; empty when the committed index is identical
+ *   to the index built from a fresh parse
  */
 function checkExampleIndexParity(examplePredicates, markdown, exampleIndexPath) {
   const diagnostics = [];
@@ -307,10 +308,15 @@ function checkExampleIndexParity(examplePredicates, markdown, exampleIndexPath) 
     );
   }
 
-  const committedIndependent = committed.predicates.map(toLineIndependent);
-  const freshIndependent = fresh.predicates.map(toLineIndependent);
-  const diffs = diffPredicatesById(committedIndependent, freshIndependent, 'committed example index', 'fresh parse');
+  const diffs = diffPredicatesById(committed.predicates, fresh.predicates, 'committed example index', 'fresh parse');
   diagnostics.push(...diffs.map((d) => `example index: ${d}`));
+
+  if (JSON.stringify(committed) !== JSON.stringify(fresh)) {
+    diagnostics.push(
+      'example index is not identical to a fresh parse ' +
+        '(look for an added field, such as `line`, or a different order)',
+    );
+  }
 
   return diagnostics;
 }
@@ -362,8 +368,8 @@ function main() {
     process.stderr.write(
       '\nexamples/dynamic-context-management/context-predicates.cjs and ' +
         'src/context-predicates.cts (gsd-core/bin/lib/context-predicates.cjs) must agree; ' +
-        'the committed examples/dynamic-context-management/CONTEXT-INDEX.json must match a ' +
-        'fresh parse of CONTEXT.md on every line-number-independent fact (run:\n' +
+        'the committed examples/dynamic-context-management/CONTEXT-INDEX.json must be identical to a ' +
+        'fresh parse of CONTEXT.md (run:\n' +
         '  node examples/dynamic-context-management/gen-context-index.cjs --write\n' +
         ').\n',
     );
@@ -372,9 +378,8 @@ function main() {
 
   process.stdout.write(
     'ok lint-example-parser-parity: production and example parsers agree on the real CONTEXT.md ' +
-      `(count/classes/duplicates/(id,value) pairs), on ${ID_SHAPE_CASES.length + 1} representative ` +
-      'accept/reject id-shape cases, and the committed example index matches a fresh parse ' +
-      '(line-number-independent)\n',
+      `(identical index), on ${ID_SHAPE_CASES.length + 1} representative accept/reject id-shape cases, ` +
+      'and the committed example index is identical to a fresh parse\n',
   );
 }
 

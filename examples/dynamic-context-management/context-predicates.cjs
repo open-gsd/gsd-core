@@ -313,15 +313,17 @@ function selectPredicates(predicates, opts = {}) {
 }
 
 /**
- * Build a deterministic index object from a parsed predicates array.
+ * Build a deterministic index object from a parsed predicates array. The index
+ * carries no line numbers, so a line shift in CONTEXT.md does not change it
+ * (ADR-1671 open question 4); use `parsePredicates` to cite a location.
  *
  * @param {Array<{ id: string, klass: string, value: string, line: number }>} predicates
  * @returns {{
  *   schemaVersion: 1,
  *   count: number,
  *   classes: Record<string, number>,
- *   predicates: Array<{ id: string, klass: string, value: string, line: number }>,
- *   duplicates: Array<{ id: string, lines: number[] }>
+ *   predicates: Array<{ id: string, klass: string, value: string }>,
+ *   duplicates: Array<{ id: string, count: number }>
  * }}
  */
 function buildIndex(predicates) {
@@ -337,25 +339,24 @@ function buildIndex(predicates) {
     classes[k] = classCounts[k];
   }
 
-  // Sort predicates by id then by line number.
+  // Sort predicates by id then by line number (used for ordering only).
   const sortedPredicates = predicates
-    .map(({ id, klass, value, line }) => ({ id, klass, value, line }))
+    .slice()
     .sort((a, b) => {
       if (a.id < b.id) return -1;
       if (a.id > b.id) return 1;
       return a.line - b.line;
-    });
+    })
+    .map(({ id, klass, value }) => ({ id, klass, value }));
 
   // Rebuild duplicates from sorted predicates for determinism.
-  const idToLines = new Map();
+  const idCounts = new Map();
   for (const p of sortedPredicates) {
-    const arr = idToLines.get(p.id);
-    if (arr) arr.push(p.line);
-    else idToLines.set(p.id, [p.line]);
+    idCounts.set(p.id, (idCounts.get(p.id) || 0) + 1);
   }
   const duplicates = [];
-  for (const [id, lines] of idToLines) {
-    if (lines.length > 1) duplicates.push({ id, lines });
+  for (const [id, count] of idCounts) {
+    if (count > 1) duplicates.push({ id, count });
   }
   duplicates.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
