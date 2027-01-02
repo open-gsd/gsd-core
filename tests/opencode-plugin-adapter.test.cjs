@@ -1204,3 +1204,95 @@ test('#7966 OpenCode: a shell that is not a full path does not start and is repo
   const reports = lines.filter((l) => l.includes('gsd-validate-commit.sh') && l.includes('no full program path was found'));
   assert.equal(reports.length, 1, lines.join('\n'));
 });
+
+// #8032: In package mode, commands and agents invoke `gsd_run` / `gsd_exec` by
+// plain name; both OpenCode (1.x + 2.x) and Kilo shell hooks must put
+// `gsd-core/bin` first on PATH while preserving existing PATH entries.
+for (const [name, src] of [['OpenCode', ADAPTER_SRC], ['Kilo', KILO_SRC]]) {
+  test(`#8032 ${name}: shell.env puts gsd-core/bin first on PATH in package mode so shell resolves gsd_run and gsd_exec`, async (t) => {
+    const { spawnSync } = require('node:child_process');
+    const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
+    const mod = require(src);
+    assert.equal(mod.server._internals.IS_PACKAGE_TREE, true);
+    const repoRoot = mod.server._internals.REPO_ROOT;
+    const expectedCore = path.join(repoRoot, 'gsd-core');
+    const expectedBin = path.join(expectedCore, 'bin');
+
+    const handlers = await mod.server({ directory: repoRoot });
+    const { path: basePath, nodeBinDir } = isolatedPath({ without: ['gsd_run', 'gsd_exec'] });
+    t.after(() => cleanup(nodeBinDir));
+    const baseParts = basePath.split(path.delimiter);
+
+    const out = { env: {} };
+    await handlers['shell.env']({ env: { PATH: basePath } }, out);
+    assert.equal(out.env.GSD_DIR, expectedCore);
+    assert.deepEqual(out.env.PATH.split(path.delimiter), [expectedBin, ...baseParts]);
+
+    // Calling shell.env again must be idempotent (no duplicate gsd-core/bin).
+    await handlers['shell.env']({ env: { PATH: basePath } }, out);
+    assert.deepEqual(out.env.PATH.split(path.delimiter), [expectedBin, ...baseParts]);
+
+    // When gsd-core/bin already appears later in PATH (after a global install), move it to index 0.
+    const trailingOut = { env: { PATH: ['/global/bin', expectedBin, '/usr/bin', expectedBin].join(path.delimiter) } };
+    await handlers['shell.env']({}, trailingOut);
+    assert.deepEqual(trailingOut.env.PATH.split(path.delimiter), [expectedBin, '/global/bin', '/usr/bin']);
+
+    // Pre-existing PATH on output.env and Windows-cased Path key are preserved.
+    const customOut = { env: { PATH: ['/a', '/b'].join(path.delimiter) } };
+    await handlers['shell.env']({}, customOut);
+    assert.deepEqual(customOut.env.PATH.split(path.delimiter), [expectedBin, '/a', '/b']);
+
+    const winCaseOut = { env: { Path: ['/win-a', '/win-b'].join(path.delimiter) } };
+    await handlers['shell.env']({}, winCaseOut);
+    assert.equal(Object.prototype.hasOwnProperty.call(winCaseOut.env, 'PATH'), false);
+    assert.deepEqual(winCaseOut.env.Path.split(path.delimiter), [expectedBin, '/win-a', '/win-b']);
+
+    // Empty output.env + no input.env preserves process.env PATH instead of wiping it.
+    const fallbackOut = { env: {} };
+    await handlers['shell.env']({}, fallbackOut);
+    assert.equal(fallbackOut.env.PATH.split(path.delimiter)[0], expectedBin);
+    if (baseParts.length > 1) {
+      assert.ok(fallbackOut.env.PATH.includes(baseParts[1]));
+    }
+
+    // Real shell check on POSIX: gsd_run and gsd_exec resolve from the hook's env.
+    if (process.platform !== 'win32') {
+      const emptyHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-8032-home-')));
+      t.after(() => cleanup(emptyHome));
+      const run = spawnSync(
+        'sh',
+        ['-c', 'command -v gsd_run && command -v gsd_exec && gsd_run --help'],
+        {
+          env: isolatedEnv({
+            home: emptyHome,
+            path: out.env.PATH,
+            override: { GSD_DIR: out.env.GSD_DIR },
+          }),
+          encoding: 'utf8',
+          timeout: INSTALL_TIMEOUT_MS,
+        },
+      );
+      assert.equal(run.status, 0, `expected exit 0, got ${run.status}: ${run.stderr}`);
+      assert.ok(run.stdout.includes(path.join(expectedBin, 'gsd_run')), run.stdout);
+      assert.ok(run.stdout.includes(path.join(expectedBin, 'gsd_exec')), run.stdout);
+    }
+  });
+}
+
+test('#8032 OpenCode 2.x: shell.create.before puts gsd-core/bin first on PATH without clobbering existing entries', async () => {
+  const mod = require(ADAPTER_SRC);
+  const repoRoot = mod.server._internals.REPO_ROOT;
+  const expectedCore = path.join(repoRoot, 'gsd-core');
+  const expectedBin = path.join(expectedCore, 'bin');
+  const { ctx, hooks } = fakeV2Ctx();
+  await mod.setup(ctx);
+  const existing = ['/usr/local/bin', '/usr/bin'].join(path.delimiter);
+  const e = { command: 'gsd_run --help', env: { PATH: existing } };
+  await hooks['shell.create.before'](e);
+  assert.equal(e.env.GSD_DIR, expectedCore);
+  assert.deepEqual(e.env.PATH.split(path.delimiter), [expectedBin, '/usr/local/bin', '/usr/bin']);
+
+  // Idempotent on repeat invocation.
+  await hooks['shell.create.before'](e);
+  assert.deepEqual(e.env.PATH.split(path.delimiter), [expectedBin, '/usr/local/bin', '/usr/bin']);
+});
