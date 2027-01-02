@@ -540,14 +540,14 @@
 
 ### 10. Quick Mode
 
-**Command:** `/gsd-quick [--full] [--discuss] [--research]`
+**Command:** `/gsd-quick [--full] [--validate] [--skip-validate] [--discuss] [--research]`
 
 **Purpose:** Ad-hoc task execution with GSD guarantees but a faster path.
 
 **Requirements:**
 - REQ-QUICK-01: System MUST accept freeform task description
 - REQ-QUICK-02: System MUST use same planner + executor agents as full workflow
-- REQ-QUICK-03: System MUST skip research, plan checker, and verifier by default
+- REQ-QUICK-03: System MUST skip research, plan checker, and verifier by default, except as REQ-QUICK-11 requires
 - REQ-QUICK-04: `--full` flag MUST enable plan checking (max 2 iterations) and post-execution verification
 - REQ-QUICK-05: `--discuss` flag MUST run lightweight pre-planning discussion
 - REQ-QUICK-06: `--research` flag MUST spawn focused research agent before planning
@@ -555,6 +555,7 @@
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution
 - REQ-QUICK-10: System MUST run capability hooks that list `"quick"` in `executionContexts`, whatever flags are passed. They run at `plan:pre` (steps, gates and planner contributions) and `execute:post` (steps and gates). A failing blocking gate MUST stop the task
+- REQ-QUICK-11: With `workflow.quick_validate: true`, System MUST run every new quick task as if `--validate` had been given, unless `--skip-validate` comes before the task text. An explicit `--validate` or `--full` wins over it
 
 ---
 
@@ -695,7 +696,7 @@ not migrated or flagged.
 
 ### 4015. Quick Batch Mode
 
-**Command:** `/gsd-quick-batch [--file <path>] [--jobs auto|N] [--validate] [--research] [--resume <batch-id>]`
+**Command:** `/gsd-quick-batch [--file <path>] [--jobs auto|N] [--validate] [--skip-validate] [--research] [--resume <batch-id>]`
 
 **Purpose:** Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, dispatches, and merges them as a single run, with per-item leaves and deterministic merge ordering (ADR-1239 "Quick-batch binding").
 
@@ -712,6 +713,7 @@ not migrated or flagged.
 - REQ-QB-10: System MUST NOT call the STATE.md completion primitive for an item routed to `human_needed`
 - REQ-QB-11: System MUST fail an item routed to `gaps_found`/`merge_failed`/`scope_violation` without rollback, without an automatic retry, and with its worktree preserved
 - REQ-QB-12: System MUST support `--resume <batch-id>` to re-derive eligibility and dispatch only still-runnable items, refusing closed on an unknown batch id or a diverged base revision
+- REQ-QB-13: With `workflow.quick_validate: true`, System MUST run every new batch as if `--validate` had been given. `--skip-validate` before the task text MUST turn that off, unless `--validate` is given too
 
 
 ---

@@ -106,6 +106,8 @@ function runBlocks(blocks, { args, preset, dedent = false }) {
     for (const k of ['GSD_WS', 'GSD_WORKSTREAM', 'GSD_ARGS', 'TDD_MODE', 'PLAN_PRE_HOOKS_JSON', 'EXECUTE_POST_HOOKS_JSON']) delete env[k];
     // For the calls that pass the phase directory: the space splits the value if a call drops its quotes.
     env.PHASE_DIR = 'PHASE DIR';
+    // quick.md sets it from init's `modes` in each block that reads it (#7297).
+    env.VALIDATE_MODE = 'false';
     if (preset !== undefined) env.GSD_WS = preset;
     // bash, not sh: the blocks use `read -d`, `[[ ]]` and `$'\n'`, which dash does not have.
     const r = runHook(posix(scriptFile), [], { interpreter: 'bash', cwd: dir, env });
@@ -307,7 +309,7 @@ describe('#6533 the quick-tasks-task-json block reads --ws itself', { skip: skip
       ...lines.slice(from + 1, at[0] + 1).map((l) => l.split('$ARGUMENTS').join(args)),
       '',
     ].join('\n'));
-    const env = { ...process.env, ...TEST_ENV_BASE, GSD_WS: '--ws stale' };
+    const env = { ...process.env, ...TEST_ENV_BASE, GSD_WS: '--ws stale', VALIDATE_MODE: 'false' };
     for (const k of ['QUICK_RESUMED', 'GSD_ARGS', 'GSD_WORKSTREAM']) delete env[k];
     const r = runHook(posix(script), [], { interpreter: 'bash', cwd: dir, env });
     assert.equal(r.exitCode, 0, r.stderr);

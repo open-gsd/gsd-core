@@ -818,6 +818,13 @@ suite('init quick', [
   lock('--resume= without a value', ['init', 'quick', '--resume='], fail('Missing value for --resume', { reason: 'usage' })),
 ]);
 
+suite('init quick-batch --resume', [
+  lock('without a value', ['init', 'quick-batch', '--resume'], fail('Missing value for --resume', { reason: 'usage' })),
+  lock('with an empty value', ['init', 'quick-batch', '--resume', ''], fail('Missing value for --resume', { reason: 'usage' })),
+  lock('before another flag', ['init', 'quick-batch', '--resume', '--validate'], fail('Missing value for --resume', { reason: 'usage' })),
+  lock('twice', ['init', 'quick-batch', '--resume', 'a', '--resume', 'b'], fail('--resume given more than once', { reason: 'usage' })),
+]);
+
 // ─── row 18: verification ──────────────────────────────────────────────────
 
 const PLAN_INDEX = JSON.stringify({ plans: [{ id: '03-01', has_summary: true }], incomplete: [], runnable: [], waves: {} });

@@ -537,3 +537,84 @@ describe('complete-milestone supplies the workstream fact; the PROJECT.md review
     );
   });
 });
+
+// ─── #7297: workflow.quick_validate and --skip-validate ─────────────────────
+
+describe('#7297: workflow.quick_validate starts new quick tasks and quick batches validated', () => {
+  const ON = { workflow: { quick_validate: true } };
+  const MODE_SECTIONS = {
+    quick: { discuss: ['discussion-phase'], research: ['research-phase'], validate: ['plan-checker-loop', 'quick-verification'] },
+    'quick-batch': { research: ['research-phase'], validate: ['verification-wave'] },
+  };
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject('section-manifest-7297-');
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  /** `init <verb> <args>` with `config` reports exactly the `expected` modes and gates exactly their sections. */
+  function assertModes(verb, args, config, expected) {
+    writeConfig(tmpDir, config);
+    const output = runInitJson(['init', verb, ...args], tmpDir);
+    assert.deepEqual(output.modes, expected, verb);
+    for (const [mode, ids] of Object.entries(MODE_SECTIONS[verb])) {
+      for (const id of ids) assert.equal(output.section_manifest.included.includes(id), expected.includes(mode), `${verb}: ${id}`);
+    }
+  }
+
+  const rows = [
+    ['key alone', ['quick', 'quick-batch'], [], ON, ['validate']],
+    ['key and --research', ['quick', 'quick-batch'], ['--research'], ON, ['research', 'validate']],
+    ['key and --discuss --research', ['quick'], ['--discuss', '--research'], ON, ['discuss', 'research', 'validate']],
+    ['key and --skip-validate', ['quick', 'quick-batch'], ['--skip-validate'], ON, []],
+    ['key and --skip-validate --research', ['quick', 'quick-batch'], ['--skip-validate', '--research'], ON, ['research']],
+    ['key and --skip-validate --validate', ['quick', 'quick-batch'], ['--skip-validate', '--validate'], ON, ['validate']],
+    ['key and --skip-validate --full', ['quick'], ['--skip-validate', '--full'], ON, ['discuss', 'research', 'validate']],
+    ['no key and --skip-validate', ['quick', 'quick-batch'], ['--skip-validate'], {}, []],
+    // A project that does not set the key to `true` runs with the modes of its flags alone.
+    ['no key', ['quick', 'quick-batch'], [], {}, []],
+    ['no key and --validate', ['quick', 'quick-batch'], ['--validate'], {}, ['validate']],
+    ['no key and --full', ['quick'], ['--full'], {}, ['discuss', 'research', 'validate']],
+    ['key false', ['quick', 'quick-batch'], [], { workflow: { quick_validate: false } }, []],
+    ['key "true", a string', ['quick', 'quick-batch'], [], { workflow: { quick_validate: 'true' } }, []],
+  ];
+  for (const [name, verbs, args, config, expected] of rows) {
+    for (const verb of verbs) {
+      const text = verb === 'quick' ? ['fix', 'the', 'login'] : [];
+      test(`init ${verb}, ${name}: ${JSON.stringify(expected)}`, () => {
+        assertModes(verb, [...text, ...args], config, expected);
+      });
+    }
+  }
+
+  test('--skip-validate is no part of the description', () => {
+    const output = runInitJson(['init', 'quick', 'fix', '--skip-validate', 'the', 'login'], tmpDir);
+    assert.equal(output.description, 'fix the login');
+  });
+
+  test('a resume takes its own flags only, for both commands', () => {
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'quick', '260101-abc-fix-login'), { recursive: true });
+    for (const [verb, name] of [['quick', 'fix-login'], ['quick-batch', '260101-abc']]) {
+      assertModes(verb, ['--resume', name], ON, []);
+      assertModes(verb, ['--resume', name, '--validate'], ON, ['validate']);
+    }
+  });
+
+  test('a workstream inherits the key of the project and can turn it off', () => {
+    const seed = (ws, config) => {
+      const dir = path.join(tmpDir, '.planning', 'workstreams', ws);
+      fs.mkdirSync(dir, { recursive: true });
+      if (config) fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
+    };
+    seed('inherits', null);
+    seed('off', { workflow: { quick_validate: false } });
+    for (const verb of ['quick', 'quick-batch']) {
+      assertModes(verb, ['--ws=inherits'], ON, ['validate']);
+      assertModes(verb, ['--ws=off'], ON, []);
+    }
+  });
+});

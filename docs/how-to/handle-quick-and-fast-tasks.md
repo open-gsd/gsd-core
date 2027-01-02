@@ -62,6 +62,20 @@ Flags compose freely:
 - Add `--discuss` when the task has design choices you want to lock in before the planner runs — for example, when the right error-handling behaviour is not obvious.
 - Use `--full` when a task is genuinely significant and you would normally plan it as a phase but it does not belong in the ROADMAP.
 
+### Validate every quick task by default
+
+```bash
+gsd-tools config-set workflow.quick_validate true
+```
+
+Every new `/gsd-quick` task and every new `/gsd-quick-batch` run then behaves as if you had typed `--validate`. Other flags add to it. For a change that needs no checks, opt out for one run:
+
+```bash
+/gsd-quick --skip-validate "fix a typo in the footer"
+```
+
+Put the flag before the task text. Later it counts as a part of the text, and the task runs with the checks.
+
 ### Listing and resuming quick tasks
 
 ```bash
@@ -83,6 +97,7 @@ row only gets its row, on the task's branch; a task with both is reported comple
 not resumed: start it again.
 `--discuss` and `--research` do nothing on resume, since their stages come before the plan; `--validate` and
 `--full` verify and review the task the resumed run executes: `/gsd-quick resume my-task-slug --validate`.
+`workflow.quick_validate` does not act on a resume, so pass the flag there.
 
 ### Capability hooks in quick tasks
 
@@ -130,8 +145,8 @@ After making the change, `/gsd-fast` commits atomically and, if a `Quick Tasks C
 | Subagent planner | No | Yes |
 | Subagent executor | No | Yes |
 | Research agent | No | Optional (`--research`) |
-| Plan-checking | No | Optional (`--validate`) |
-| Post-execution verification | No | Optional (`--validate`) |
+| Plan-checking | No | Optional (`--validate` or `workflow.quick_validate`) |
+| Post-execution verification | No | Optional (`--validate` or `workflow.quick_validate`) |
 | Discussion phase | No | Optional (`--discuss`) |
 | Worktree isolation | No | Yes (default) |
 | Atomic commits per task | Single commit | One per plan task |

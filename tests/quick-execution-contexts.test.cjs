@@ -1045,7 +1045,7 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
   });
 
   const annotatedCalls = calls.filter((c) => /quick-tasks-task-json|--context quick(?=\s)/.test(c.text));
-  const annotatedArgv = (args) => [...recordInvocations(annotatedCalls, { quickId: QUICK_ID, args }).values()].flat();
+  const annotatedArgv = (args, vars = {}) => [...recordInvocations(annotatedCalls, { quickId: QUICK_ID, args, ...vars }).values()].flat();
 
   test('each annotated call gets the mode set its own fence reads from the typed arguments', () => {
     assert.equal(annotatedCalls.length, 3, 'the task file, plan:pre and execute:post');
@@ -1062,6 +1062,18 @@ describe('#6533 the /gsd-quick call sites, run from the shipped fences (ADR-6178
       assert.deepEqual(argv.map((a) => a[a.indexOf('--quick-modes') + 1]), [modes, modes, modes], JSON.stringify(args));
       // The real CLI takes what the fence passed: an empty mode set is a usage error.
       for (const a of argv.filter((v) => v[0] === 'loop')) assert.notEqual(json(cli(a), args).quickContext, undefined, args);
+    }
+  });
+
+  test('each annotated call also gets the validation that workflow.quick_validate adds (#7297)', () => {
+    for (const [args, modes] of [
+      ['demo task', 'validate'],
+      ['--research demo task', 'research,validate'],
+      ['--discuss --research demo task', 'discuss,research,validate'],
+      ['--validate demo task', 'validate'],
+    ]) {
+      const argv = annotatedArgv(args, { validateMode: true });
+      assert.deepEqual(argv.map((a) => a[a.indexOf('--quick-modes') + 1]), [modes, modes, modes], JSON.stringify(args));
     }
   });
 

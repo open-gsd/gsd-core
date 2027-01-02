@@ -427,11 +427,13 @@ extracted) and `auto-mode-config` (`## 2a. Auto Mode Config`).
 `quick-verification` (both `flag:--validate` — two consumers sharing one
 atom, mirroring `plan-phase.md`'s `research-only-*` pair), and
 `worktree-pre-dispatch-commit` (`state:worktrees-enabled`). `quick.md`'s
-`--full` flag IMPLIES `--discuss`/`--research`/`--validate` — folded into the
-facts inside `cmdInitQuick` (mirroring `state:chunked-mode`'s disjunction
-fold) before `buildSectionManifestField` builds its flags Set, so a bare
-`--full` invocation still includes the three flag-gated sections without the
-grammar ever seeing an OR.
+`--full` flag IMPLIES `--discuss`/`--research`/`--validate`.
+`workflow.quick_validate: true` adds `--validate` to a new task that does not
+pass `--skip-validate` (#7297). `quickRunModes` in `src/init.cts` folds both
+into the facts before `buildSectionManifestField` builds its flags Set, as
+`state:chunked-mode` folds its disjunction. So a bare `--full` invocation still
+includes the three flag-gated sections, and the grammar never sees an OR.
+`quick-batch.md` takes its modes from the same function.
 
 `new-milestone.md` marks two sections: `reset-phase-safety`
 (`flag:--reset-phase-numbers`) and, from the final #2994 slice,

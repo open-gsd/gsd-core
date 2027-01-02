@@ -41,6 +41,7 @@
     "workflow.plan_bounce_script",
     "workflow.plan_bounce_passes",
     "workflow.plan_chunked",
+    "workflow.quick_validate",
     "workflow.specless_probe_fallback",
     "workflow.plan_review_convergence",
     "workflow.agent_hint_routing",

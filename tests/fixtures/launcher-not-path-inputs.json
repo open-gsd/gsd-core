@@ -67,6 +67,7 @@
   "init.phase-op": "phase #2",
   "init.plan-phase": "phase granularity research-phase #2",
   "init.quick": "resume *",
+  "init.quick-batch": "resume",
   "init.remove-workspace": "#2",
   "init.review": "phase #2",
   "init.todos": "phase #2",
