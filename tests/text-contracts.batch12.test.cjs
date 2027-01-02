@@ -75,8 +75,6 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
     'gsd-core/references/specless-probe-fallback.md',
     'gsd-core/references/tdd.md',
     'gsd-core/workflows/audit-fix.md',
-    'gsd-core/workflows/code-review-fix.md',
-    'gsd-core/workflows/code-review.md',
     'gsd-core/workflows/edit-phase.md',
     'gsd-core/workflows/execute-phase.md',
     'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
@@ -209,11 +207,6 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
     ['OWNER gone from the carve-out', '.github/workflows/pr-target-validator.yml', eraseAll('OWNER'), 'adr-230-pr-target-policy', /the maintainer association carve-out \(OWNER, MEMBER, COLLABORATOR\) must still be present/],
     ['MEMBER gone from the carve-out', '.github/workflows/pr-target-validator.yml', eraseAll('MEMBER'), 'adr-230-pr-target-policy', /the maintainer association carve-out \(OWNER, MEMBER, COLLABORATOR\) must still be present/],
     ['COLLABORATOR gone from the carve-out', '.github/workflows/pr-target-validator.yml', eraseAll('COLLABORATOR'), 'adr-230-pr-target-policy', /the maintainer association carve-out \(OWNER, MEMBER, COLLABORATOR\) must still be present/],
-    // code-review-summary-parser
-    ['code-review: the first boundary site matches the raw content', 'gsd-core/workflows/code-review.md', (text) => { const at = text.indexOf('content.replace(/\\r\\n/g, \'\\n\').match('); return text.slice(0, at) + 'content.match(' + text.slice(at + 37); }, 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/],
-    ['code-review: only two boundary sites remain', 'gsd-core/workflows/code-review.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 2 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }, 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/],
-    ['code-review-fix: the first boundary site matches the raw content', 'gsd-core/workflows/code-review-fix.md', (text) => { const at = text.indexOf('content.replace(/\\r\\n/g, \'\\n\').match('); return text.slice(0, at) + 'content.match(' + text.slice(at + 37); }, 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/],
-    ['code-review-fix: only two boundary sites remain', 'gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 2 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }, 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/],
     // audit-fix-command
     ['the command renamed', 'commands/gsd/audit-fix.md', swap('name: gsd:audit-fix', 'name: gsd:fix'), 'audit-fix-command', /the command name must be gsd:audit-fix/],
     ['the description key gone', 'commands/gsd/audit-fix.md', eraseAll('description:'), 'audit-fix-command', /the command must have a description in its frontmatter/],
@@ -761,112 +754,6 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
         const orders = [['OWNER', 'MEMBER', 'COLLABORATOR'], ['COLLABORATOR', 'MEMBER', 'OWNER'], ['MEMBER', 'OWNER', 'COLLABORATOR'], ['OWNER', 'COLLABORATOR', 'MEMBER'], ['MEMBER', 'COLLABORATOR', 'OWNER']];
         const inputs = fc.oneof(strings(['OWNER', 'MEMBER', 'COLLABORATOR', 'x', '\n'], 8), fc.oneof(...orders.map((order) => chainOf(order, ['x', '\n', ' ']))), chainOf(['OWNER', 'MEMBER', 'COLLABORATOR', 'MEMBER', 'OWNER'], ['x', '\n']));
         agrees('carve-out', inputs, (s) => [adr.hasMaintainerAssociations(s), oracle(s)]);
-      });
-    }
-    // ---- code-review-summary-parser
-    goneOne1('gsd-core/workflows/code-review.md', 'code-review-summary-parser', 'removed');
-    goneOne1('gsd-core/workflows/code-review.md', 'code-review-summary-parser', 'emptied');
-    goneOne1('gsd-core/workflows/code-review-fix.md', 'code-review-summary-parser', 'removed');
-    goneOne1('gsd-core/workflows/code-review-fix.md', 'code-review-summary-parser', 'emptied');
-    exactly1('code-review: one raw site is one finding', [['gsd-core/workflows/code-review.md', (text) => { const at = text.indexOf('content.replace(/\\r\\n/g, \'\\n\').match('); return text.slice(0, at) + 'content.match(' + text.slice(at + 37); }]], 'code-review-summary-parser', 1, /every frontmatter-boundary site must normalize CRLF before matching/);
-    exactly1('code-review-fix: one raw site is one finding', [['gsd-core/workflows/code-review-fix.md', (text) => { const at = text.indexOf('content.replace(/\\r\\n/g, \'\\n\').match('); return text.slice(0, at) + 'content.match(' + text.slice(at + 37); }]], 'code-review-summary-parser', 1, /every frontmatter-boundary site must normalize CRLF before matching/);
-    exactly1('code-review: two sites are one finding', [['gsd-core/workflows/code-review.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 2 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', 1, /expected at least 3 frontmatter-boundary sites/);
-    exactly1('code-review-fix: two sites are one finding', [['gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 2 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', 1, /expected at least 3 frontmatter-boundary sites/);
-    editFiles1('code-review: two sites (limit - 1) are too few', [['gsd-core/workflows/code-review.md', compose1(append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/);'), (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 2 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); })]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    quiet1('code-review: three sites (the limit) are enough', [['gsd-core/workflows/code-review.md', compose1(append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/);'), (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 3 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); })]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    quiet1('code-review: four sites (limit + 1) are enough', [['gsd-core/workflows/code-review.md', compose1(append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/);'), (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 4 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); })]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    exactly1('two raw sites in code-review are one finding that names both lines', [['gsd-core/workflows/code-review.md', compose1(append('const a = content.match(/^---\\n([\\s\\S]*?)\\n---/);'), append('const a = content.match(/^---\\n([\\s\\S]*?)\\n---/);'))]], 'code-review-summary-parser', 1, /\(lines \d+, \d+\)/);
-    exactly1('one raw site in code-review is one finding that names the line', [['gsd-core/workflows/code-review.md', append('const a = content.match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', 1, /\(line \d+\)/);
-    quiet1('code-review-fix: three sites (the limit) are enough', [['gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 3 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    editFiles1('code-review-fix: two sites (limit - 1) are too few', [['gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 2 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    editFiles1('code-review-fix: one site is too few', [['gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 1 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    editFiles1('code-review-fix: no site is too few', [['gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 0 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    quiet1('code-review-fix: four sites (limit + 1) are enough', [['gsd-core/workflows/code-review-fix.md', (text) => { const parts = text.split('/^---\\n([\\s\\S]*?)\\n---/)'); return parts.map((part, i) => (i === 0 ? part : (i <= 4 ? '/^---\\n([\\s\\S]*?)\\n---/)' : '/^x/)') + part)).join(''); }]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    quiet1('code-review: a fourth, normalized site added is enough', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /expected at least 3 frontmatter-boundary sites/);
-    quiet1('sites: blanks between the normalize tokens are any whitespace', [['gsd-core/workflows/code-review.md', append('const m = content.replace( /\\r\\n/g , \'\\n\' ).match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    quiet1('sites: tabs and a no-break space between the normalize tokens are enough', [['gsd-core/workflows/code-review.md', append('const m = content.replace(\t/\\r\\n/g\u00a0,\t\'\\n\'\u00a0).match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    quiet1('sites: no blank at all between the normalize tokens is enough', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g,\'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    quiet1('sites: a content.match preceded by a dot on a normalized line is not raw', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/); const n = x.content.match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    quiet1('sites: a content.match preceded by a word character on a normalized line is not raw', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/); const n = _content.match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: a raw content.match on a normalized line is a finding', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/); const n = content.match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: a raw content.match after an opening parenthesis is a finding', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/); const n = (content.match(/^---\\n([\\s\\S]*?)\\n---/));')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: a raw content.match with a tab before the regex is a finding', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/); const n = content.match(\t/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: the line feed written in double quotes is not the normalize', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, "\\n").match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: an extra flag on the normalize regex is not the normalize', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/gi, \'\\n\').match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: the normalize and the match on separate lines is a finding on the match line', [['gsd-core/workflows/code-review.md', append('const m = content.replace(/\\r\\n/g, \'\\n\')\n  .match(/^---\\n([\\s\\S]*?)\\n---/);')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    editFiles1('sites: the normalize after the match is a finding', [['gsd-core/workflows/code-review.md', append('const m = content.match(/^---\\n([\\s\\S]*?)\\n---/) || content.replace(/\\r\\n/g, \'\\n\');')]], 'code-review-summary-parser', /every frontmatter-boundary site must normalize CRLF before matching/);
-    {
-      const fc = require('./helpers/fast-check-setup.cjs');
-      const parser = require('../scripts/static-checks/text-contracts/code-review-summary-parser.cjs').walkers;
-      const strings = (tokens, maxLength = 10) => fc.array(fc.constantFrom(...tokens), { maxLength }).map((parts) => parts.join(''));
-      const agrees = (name, arbitrary, pair, isAccepted = (expected) => Boolean(expected)) => {
-        let accepted = 0;
-        let rejected = 0;
-        fc.assert(fc.property(arbitrary, (s) => {
-          const [actual, expected] = pair(s);
-          assert.deepEqual(actual, expected, JSON.stringify(s));
-          if (isAccepted(expected)) accepted += 1;
-          else rejected += 1;
-        }));
-        assert.ok(accepted > 0 && rejected > 0, `${name}: the property saw ${accepted} accepted and ${rejected} rejected strings`);
-      };
-      // The parts in order (the last ones cut short at random), each followed by 0..3 filler characters.
-      const chainOf = (parts, fillers, minKeep = 0) => fc.tuple(fc.integer({ min: minKeep, max: parts.length }), ...parts.map(() => fc.array(fc.constantFrom(...fillers), { maxLength: 3 }))).map(([keep, ...pads]) => parts.slice(0, keep).map((part, i) => part + pads[i].join('')).join(''));
-      const BLANKS = [' ', '\t', '\u00a0', '\n', 'x'];
-      const BOUNDARY = String.raw`/^---\n([\s\S]*?)\n---/)`;
-      const CRLF = String.raw`/\r\n/g`;
-      const LF = String.raw`'\n'`;
-      const RAW = String.raw`/^---\n`;
-      const oldBoundary = (line) => /\/\^---\\n\(\[\\s\\S\]\*\?\)\\n---\/\)/.test(line);
-      const oldNormalized = (line) => /content\.replace\(\s*\/\\r\\n\/g\s*,\s*'\\n'\s*\)\.match\(/.test(line);
-      const oldRaw = (line) => /(^|[^.])\bcontent\.match\(\s*\/\^---\\n/.test(line);
-      const lineInputs = fc.oneof(
-        strings(['content.replace(', CRLF, ',', LF, ').match(', 'content.match(', RAW, BOUNDARY, ' ', '\t', '\u00a0', 'x', '.', '_', '('], 10),
-        chainOf(['content.replace(', CRLF, ',', LF, ').match('], BLANKS),
-        chainOf(['content.replace(', CRLF, ',', LF, ').match('], [' ', '\t', '\u00a0', '\n'], 5),
-        chainOf(['x', 'content.match(', RAW], [' ', '\t', '\u00a0', '\n', 'x', '.', '_', '(']),
-        chainOf(['content.replace(', CRLF, ',', LF, ').match(', BOUNDARY, ' ', 'content.match(', RAW], [' ', '\t', '.', '_', 'x', '(']),
-      );
-      test('property: the boundary site agrees with /\\/\\^---\\\\n\\(\\[\\\\s\\\\S\\]\\*\\?\\)\\\\n---\\/\\)/', () => {
-        const inputs = fc.oneof(strings([BOUNDARY, RAW, '([\\s\\S]*?)', '\\n---/)', 'x', ' '], 6), chainOf([RAW, String.raw`([\s\S]*?)`, String.raw`\n---/)`], ['x', ' ']));
-        agrees('boundary', inputs, (s) => [parser.isBoundarySite(s), oldBoundary(s)]);
-      });
-      test('property: the normalize walk agrees with /content\\.replace\\(\\s*\\/\\\\r\\\\n\\/g\\s*,\\s*\'\\\\n\'\\s*\\)\\.match\\(/', () => {
-        agrees('normalize', lineInputs, (s) => [parser.isNormalizedMatch(s), oldNormalized(s)]);
-      });
-      test('property: the raw match walk agrees with /(^|[^.])\\bcontent\\.match\\(\\s*\\/\\^---\\\\n/', () => {
-        agrees('raw match', lineInputs, (s) => [parser.isRawContentMatch(s), oldRaw(s)]);
-      });
-      test('property: the site scan agrees with the loop over the lines it replaced', () => {
-        const oldScan = (src) => {
-          const sites = [];
-          const unsafe = [];
-          src.split(/\r?\n/).forEach((line, i) => {
-            if (!oldBoundary(line)) return;
-            sites.push(i + 1);
-            if (!oldNormalized(line) || oldRaw(line)) unsafe.push(i + 1);
-          });
-          return { sites, unsafe };
-        };
-        const site = fc.constantFrom(
-          `const m = content.replace(/\\r\\n/g, '\\n').match(${BOUNDARY.slice(0, -1)});`,
-          `const m = content.match(${BOUNDARY.slice(0, -1)});`,
-          `const m = x.content.match(${BOUNDARY.slice(0, -1)}); const n = content.replace(/\\r\\n/g, '\\n').match(${BOUNDARY.slice(0, -1)});`,
-          'const other = 1;',
-          '',
-        );
-        const lineBreaks = fc.constantFrom('\n', '\r\n', '\r', '\u2028', '\u2029');
-        const sources = fc.array(fc.tuple(site, lineBreaks), { maxLength: 6 }).map((parts) => parts.map(([line, br]) => line + br).join(''));
-        let both = 0;
-        let clean = 0;
-        fc.assert(fc.property(sources, (src) => {
-          const got = parser.scanSites(src.split('\r\n').join('\n'));
-          const want = oldScan(src);
-          assert.deepEqual(got, want, JSON.stringify(src));
-          if (want.unsafe.length > 0) both += 1;
-          else if (want.sites.length > 0) clean += 1;
-        }));
-        assert.ok(both > 0 && clean > 0, `the property saw ${both} sources with an unsafe site and ${clean} with only safe ones`);
       });
     }
     // ---- audit-fix-command
@@ -3121,8 +3008,6 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
   // A file a batch 12 contract reads that is gone from the tree is one finding for that file.
   for (const [rel, contract] of [
     ['.github/workflows/pr-target-validator.yml', 'adr-230-pr-target-policy'],
-    ['gsd-core/workflows/code-review.md', 'code-review-summary-parser'],
-    ['gsd-core/workflows/code-review-fix.md', 'code-review-summary-parser'],
     ['commands/gsd/audit-fix.md', 'audit-fix-command'],
     ['gsd-core/workflows/audit-fix.md', 'audit-fix-command'],
     ['commands/gsd/progress.md', 'progress-forensic'],

@@ -106,3 +106,38 @@ describe('plan-phase-coverage-gate (#6814)', () => {
     }
   });
 });
+
+describe('complete-milestone-acknowledge-read (#7976)', () => {
+  const ID = 'complete-milestone-acknowledge-read';
+  const SPINE = path.join('gsd-core', 'workflows', 'complete-milestone.md');
+  const DETAIL = path.join('gsd-core', 'workflows', 'complete-milestone', 'detail', 'elaboration.md');
+
+  test('theShippedTreePasses: answer [A] reads the acknowledge block in each mode', () => {
+    assert.deepEqual(textContracts.run({ root: ROOT, only: [ID], minContracts: 1 }), []);
+  });
+
+  for (const [name, from, to, expected] of [
+    ['droppingTheRead', 'and run the block of its § 1.', 'if necessary.', /answer \[A\] must read the detail file/],
+    ['aReadOnlyOutsideCompactMode', 'This Read is necessary in each mode, also when `COMPACT_CONTENT` is `"true"`. Never', 'This Read is necessary, also when `COMPACT_CONTENT` is `"true"`. Never', /compact content gate/],
+    ['droppingTheMergeRead', 'and run the blocks of its § 2.', 'if necessary.', /merge or delete answer must read/],
+    ['droppingTheFailedMergeReadRule', 'If the Read fails, merge nothing, delete nothing and report the failure.', '', /merge and delete nothing/],
+    ['droppingTheTypingRule', 'Never type a value from the audit output into a command.', '', /no audit value may be typed/],
+    ['droppingTheFailedReadRule', 'If the Read fails, acknowledge nothing and report the failure.', '', /failed Read must acknowledge nothing/],
+  ]) {
+    test(`${name} is exactly one finding`, (t) => {
+      const root = createTempDir('gsd-acknowledge-read-contract-');
+      t.after(() => cleanup(root));
+      const dir = path.join(root, 'contracts');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.join(ROOT, 'scripts', 'static-checks', 'text-contracts', `${ID}.cjs`), path.join(dir, `${ID}.cjs`));
+      fs.mkdirSync(path.dirname(path.join(root, DETAIL)), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, DETAIL), path.join(root, DETAIL));
+      const shipped = fs.readFileSync(path.join(ROOT, SPINE), 'utf8');
+      assert.equal(shipped.split(from).length, 2, `complete-milestone.md must carry ${JSON.stringify(from)} once`);
+      fs.writeFileSync(path.join(root, SPINE), shipped.replace(from, () => to));
+      const found = messages({ root, dir });
+      assert.equal(found.length, 1, found.join('\n'));
+      assert.match(found[0], expected);
+    });
+  }
+});

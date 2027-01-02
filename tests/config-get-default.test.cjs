@@ -85,6 +85,11 @@ function captureFdWrite(fd, fn) {
  * --raw) into cmdConfigGet's positional params. Keeps the test bodies below
  * expressed in the same CLI-args vocabulary they always were.
  */
+// #5933 note: this test-local mirror predates the shipped parser's refusal of a
+// missing or `--`-led --default value, and maps a missing value to ''. It feeds
+// cmdConfigGet directly and bypasses main()'s validation, so it must not be used
+// to assert CLI-refused behavior; tests/default-flag.test.cjs is the authority
+// for that contract.
 function parseConfigGetArgs(args) {
   const rest = args.slice(1); // drop the leading 'config-get'
   let raw = false;

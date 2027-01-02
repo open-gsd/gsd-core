@@ -70,7 +70,7 @@ interface RouteInitCommandOptions {
   /** The resolved ProjectContext (ADR-4908). Only `projectRoot` is typed here: lint forbids importing project-context in a router, and the verbs check the rest. */
   ctx: { readonly projectRoot: string };
   /** `run` is set when the command took `--run` (#7877). */
-  workstreamContext?: { run?: { record: { workflow: string; values: Record<string, string | boolean | null> } } } | null;
+  workstreamContext?: { run?: { record: { run: string; workflow: string; values: Record<string, string | boolean | null> } } | null } | null;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -210,6 +210,14 @@ function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: Ro
       'phase-op': () => init.cmdInitPhaseOp(ctx, readPhase('init.phase-op').phase, raw),
       'code-review': () => {
         const { flags, phase } = readPhase('init.code-review');
+        // #7878: with a run and no phase, the record holds the phase and the flags, and the fields carry the values
+        // of the reviewer and fixer prompts.
+        const run = workstreamContext?.run?.record.run;
+        if (run && phase === undefined) {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 loaded only for a run
+          (require('./review-run.cjs') as { cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void  }).cmdInitCodeReviewRun(ctx, run, raw);
+          return;
+        }
         init.cmdInitCodeReview(ctx, phase, raw, { fix: flags['fix'] });
       },
       review: () => init.cmdInitReview(ctx, readPhase('init.review').phase, raw, {}),

@@ -80,6 +80,8 @@ export interface ResolveCodeReviewDepthInput {
   overrides?: unknown;
   /** The review's changed-file set (plain strings, any of the normalizable shapes). */
   files: string[];
+  /** Other names of those files. A rule can match one of them, and it is not counted as a file. */
+  aliases?: string[];
   /** Repo root, for relativizing absolute file paths. */
   repoRoot: string;
 }
@@ -349,7 +351,7 @@ export function resolveCodeReviewDepth(input: ResolveCodeReviewDepthInput): Reso
     });
   }
 
-  const normalizedFiles = files.map((f) => normalizeRelPath(f, repoRoot));
+  const normalizedFiles = [...files, ...(input.aliases ?? [])].map((f) => normalizeRelPath(f, repoRoot));
   let best: MatchedRule | null = null;
   let bestTierIndex = -1;
   for (const rule of rules) {

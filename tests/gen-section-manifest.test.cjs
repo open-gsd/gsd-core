@@ -22,6 +22,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const runCli = require('./helpers/code-review-run-cli.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   buildFreshManifest,
@@ -728,7 +729,7 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
       assert.ok(initLineMatches.length > 0, `${workflow}.md must contain a "gsd_run query init.${workflow}" invocation line`);
 
       // #7879: a call with `--run {run}` takes the flags from the run record, so the answer itself is asked.
-      if (initLineMatches.some((match) => match[0].includes('--run {run}'))) {
+      if (workflow === 'execute-phase' && initLineMatches.some((match) => match[0].includes('--run {run}'))) {
         const { project, start, ok } = require('./helpers/execute-run.cjs');
         const { dir } = project(t, { git: false });
         for (const atomFlag of flagAtoms) {
@@ -736,6 +737,25 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
           const { section_manifest: answer } = ok(dir, ['query', `init.${workflow}`, '@run:phase', '--run', run]);
           for (const section of sections.filter((s) => s.when === `flag:${atomFlag}`)) {
             assert.ok(answer.included.includes(section.id), `${atomFlag} must reach init.${workflow}: ${section.id} is excluded`);
+          }
+        }
+        return;
+      }
+      // #7878: with `--run` the verb reads the flags from the run record, so no line can carry them. The forwarding
+      // is then what the verb answers for a run that was started with the flag and for one that was not.
+      if (initLineMatches.every((match) => match[0].includes(' --run '))) {
+        const sectionsFor = (t2, args) => {
+          const { root } = runCli.project(t2);
+          const { run } = runCli.start(root, args, workflow);
+          return runCli.verb(root, `init.${workflow}`, run).section_manifest.included;
+        };
+        for (const atomFlag of flagAtoms) {
+          const gated = sections.filter((s) => s.when === `flag:${atomFlag}`).map((s) => s.id);
+          const without = sectionsFor(t, '2');
+          const withFlag = sectionsFor(t, `2 ${atomFlag}`);
+          for (const id of gated) {
+            assert.ok(withFlag.includes(id), `${workflow}: a run started with ${atomFlag} must include ${id}: ${withFlag}`);
+            assert.ok(!without.includes(id), `${workflow}: a run without ${atomFlag} must not include ${id}: ${without}`);
           }
         }
         return;

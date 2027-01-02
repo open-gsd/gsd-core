@@ -33,6 +33,13 @@ gsd_run query phase.next-decimal 999 --raw --run {run}
 The answer is `{next}`. If no 999.x phases exist yet, `phase.next-decimal` returns `999.1`. Sparse numbering
 is fine (e.g. 999.1, 999.3) — always use `phase.next-decimal`, never guess.
 
+Before you write a file, check the settings. This call refuses a `project_code` that is not permitted, and
+writes no file. If it gives an error, stop and write nothing.
+
+```bash
+gsd_run query init.quick-batch --run {run} >/dev/null
+```
+
 ## Step 3: Write ROADMAP entry
 
 **Write the ROADMAP entry BEFORE creating the directory.** Directory existence is a

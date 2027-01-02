@@ -246,7 +246,7 @@ const STAGED_HOOK_SCRIPT_TIMEOUT_MS = 20000;
  * Evidence (TIMEOUT_EVIDENCE.LOOP_HOOK_POINT_CLI_TIMEOUT_MS): worst observed 39655ms on win32 (p50 2555ms, p99 20684ms of recorded spawns),
  * margin 2.01x; CI seam spawn-stall records, 188 runs since 2026-10-25.
  * No record matched sites of this constant and another, so none is left uncredited for that reason.
- * 14 call sites spawn outside the seam and are not covered; tracked in #6063.
+ * 15 call sites spawn outside the seam and are not covered; tracked in #6063.
  */
 const LOOP_HOOK_POINT_CLI_TIMEOUT_MS = 80000;
 
@@ -437,9 +437,9 @@ const TIMEOUT_EVIDENCE = Object.freeze({
   GIT_FIXTURE_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 10114, worstPlatform: 'win32', p50Ms: 2558, p99Ms: 7180, samples: { win32: 116, darwin: 4, linux: 148 }, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 6, unseenSitesTrackedBy: '#6060', source: CI_SOURCE, window: CI_WINDOW },
   INSTALL_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 49839, worstPlatform: 'win32', p50Ms: 2864, p99Ms: 7842, samples: { win32: 56561, darwin: 6476, linux: 734 }, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 21, unseenSitesTrackedBy: '#6062', source: CI_SOURCE, window: CI_WINDOW },
   STAGED_HOOK_SCRIPT_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 5232, worstPlatform: 'darwin', p50Ms: 4889, p99Ms: 5217, samples: { win32: 3, darwin: 180 }, lanes: { win32: 562, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 3, unseenSitesTrackedBy: '#6061', source: CI_SOURCE, window: CI_WINDOW },
-  LOOP_HOOK_POINT_CLI_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 39655, worstPlatform: 'win32', p50Ms: 2555, p99Ms: 20684, samples: { win32: 2176, darwin: 1117, linux: 714 }, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 14, unseenSitesTrackedBy: '#6063', source: CI_SOURCE, window: CI_WINDOW },
+  LOOP_HOOK_POINT_CLI_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 39655, worstPlatform: 'win32', p50Ms: 2555, p99Ms: 20684, samples: { win32: 2176, darwin: 1117, linux: 714 }, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 15, unseenSitesTrackedBy: '#6063', source: CI_SOURCE, window: CI_WINDOW },
   BUILD_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { win32: 564, darwin: 188, linux: 429 }, unmeasuredPlatforms: [], unseenSites: 0, source: CI_SOURCE, window: CI_WINDOW },
-  QUICK_SPAWN_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { win32: 389, darwin: 188, linux: 286 }, unmeasuredPlatforms: [], unseenSites: 27, unseenSitesTrackedBy: '#6061', source: CI_SOURCE, window: CI_WINDOW },
+  QUICK_SPAWN_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { win32: 389, darwin: 188, linux: 286 }, unmeasuredPlatforms: [], unseenSites: 26, unseenSitesTrackedBy: '#6061', source: CI_SOURCE, window: CI_WINDOW },
   GENERATOR_SCRIPT_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 2000, censoredBelowMs: 2000, worstPlatform: null, lanes: { darwin: 188, linux: 171 }, unmeasuredPlatforms: ['win32'], unseenSites: 6, unseenSitesTrackedBy: '#6063', source: CI_SOURCE, window: CI_WINDOW },
   GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 15020, worstPlatform: 'win32', p50Ms: 2270, p99Ms: 15020, samples: { win32: 4 }, lanes: { win32: 188, darwin: 8, linux: 221 }, unmeasuredPlatforms: [], unseenSites: 3, unseenSitesTrackedBy: '#6063', source: MODERATE_SOURCE, window: MODERATE_WINDOW },
   SCAN_USAGE_ERROR_TIMEOUT_MS: { kind: 'measured', observedMaxMs: 108, worstPlatform: 'darwin', p50Ms: 7, p99Ms: 46, samples: { darwin: 400, linux: 400 }, unmeasuredPlatforms: ['win32'], unseenSites: 0, source: HARNESS_SOURCE, window: HARNESS_WINDOW },

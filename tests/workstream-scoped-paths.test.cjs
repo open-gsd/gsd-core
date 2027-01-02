@@ -844,10 +844,10 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
         const rel = `${WORKFLOWS}/${skill.replace(/^gsd-/, '')}.md`;
         if (!fs.existsSync(path.join(ROOT, rel))) return true;
         const text = read(rel);
-        // #7879: a workflow with a run gives the typed text to `run start`, which reads --ws itself.
-        const started = text.split(/\r?\n/).join('\n')
-          .includes(`gsd_run run start ${skill.replace(/^gsd-/, '')} --stdin <<'GSD_RUN_{random}'\n{arguments}\n`);
-        return !started && (!/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo -E " $GSD_ARGS "'));
+        // #7878, #7879: a workflow with a run hands its arguments to `run start`, which reads --ws and records the
+        // workstream for each later call with `--run`. code-review-run.process.test.cjs asks that of the verb.
+        if (/gsd_run run start [a-z-]+ --stdin <<'GSD_RUN_\{random\}'\r?\n\{arguments\}/.test(text)) return false;
+        return !/\$ARGUMENTS\r?\nGSD_ARGS_END/.test(text) || !text.includes('GSD_WS=$(echo -E " $GSD_ARGS "');
       });
     assert.deepEqual(unbound, [], 'set GSD_WS from $ARGUMENTS in the workflow, or add the skill to NOT_WORKSTREAM_SCOPED with a reason');
   });
@@ -860,7 +860,8 @@ describe('workflows forward the workstream to the skills they call (#7110)', () 
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cleanup-ws-'));
     try {
       for (const ws of ['alpha', 'beta']) {
-        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases'), { recursive: true });
+        // A phase folder: the listing fence prints only folders that exist (#7976).
+        fs.mkdirSync(path.join(repo, '.planning', 'workstreams', ws, 'phases', '01-x'), { recursive: true });
       }
       const env = { ...process.env, GSD_SESSION_KEY: 'cleanup-ws' };
       // Only planning.inspect runs for real; every command that reads or moves files is echoed.

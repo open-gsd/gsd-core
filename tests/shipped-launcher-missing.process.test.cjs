@@ -86,9 +86,9 @@ const BLOCKS = [
   [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
   [workflow('autonomous.md'), 'SKIP_DISCUSS=$(gsd_run'],
   [workflow('autonomous.md'), 'FLATTEN=$(gsd_run'],
-  [workflow('code-review-fix.md'), 'CODE_REVIEW_ENABLED=$(gsd_run'],
-  [workflow('code-review.md'), 'CODE_REVIEW_ENABLED=$(gsd_run'],
-  [workflow('code-review/steps/reviewer-rules.md'), 'REVIEWER_POINT=$(gsd_run'],
+  // #7878: the gate is one call that ends with `|| exit`; the block keeps no value in a shell variable.
+  [workflow('code-review-fix.md'), 'config-get workflow.code_review --default true'],
+  [workflow('code-review.md'), 'config-get workflow.code_review --default true'],
   [workflow('manager.md'), 'FLATTEN=$(gsd_run'],
   [workflow('new-milestone.md'), 'OUTGOING_MILESTONE=$(gsd_run'],
   [workflow('new-milestone.md'), 'COMMIT_DOCS=$(gsd_run'],
@@ -136,7 +136,6 @@ const EXEC_BLOCKS = [
   [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
   [step('regression-gate-run.md'), 'check regression-gate'],
   [workflow('execute-phase/detail/elaboration.md'), '"$TASK_PROMPT" | gsd_exec'],
-  [workflow('code-review/steps/structural-pre-pass.md'), 'FALLOW_SCOPE_ARGS=()'],
   [workflow('ship.md'), 'REVIEW_OUTPUT='],
   [reference('checkpoints.md'), 'run-with-timeout 30'],
   ['agents/gsd-verifier.md', 'bash "$probe"'],
@@ -301,7 +300,6 @@ const SETUP = new Map([
 
 /** Blocks whose first call is advice: a failure warns and the block goes on. Their tests are below. */
 const GOES_ON = new Set([
-  'REVIEWER_POINT=$(gsd_run',
   'REVIEW_HOOKS_JSON=$(gsd_run',
   'WINDOWS_STATUS_JSON=$(gsd_run',
   'CHUNKED_PARALLEL_CFG=$(gsd_run',
@@ -434,61 +432,9 @@ describe('#7876 clean-up calls', () => {
       assert.equal(wentOn(result), true);
     });
   }
-
-  test('lane-evidence-clear fails on a path that ends in exit 1: both messages show and the status is 1', (t) => {
-    const box = sandbox(t);
-    addLaunchers(box, FAIL);
-    fs.symlinkSync('nowhere', path.join(box.project, '.planning', '01-REVIEW.md'));
-    const result = run(box, oneBlock(workflow('code-review-fix.md'), '[ ! -L "$_f" ]', 'PHASE_DIR=.planning\nPADDED_PHASE=01\n'));
-    assert.ok(callsOf(box).some((call) => call.includes('lane-evidence-clear')), result.stderr);
-    assert.equal(result.exitCode, 1, result.stderr);
-    assert.match(result.stdout, /is a link/);
-    assert.match(result.stderr, /Error: no answer/);
-  });
-
-  test('lane-evidence-clear fails on the normal path: the message shows and the block stops', (t) => {
-    const blocks = blocksOf(workflow('code-review-fix.md'), 'gsd_run', 'lane-evidence-clear')
-      .filter((body) => /^gsd_run lane-evidence-clear [^\n]*\n?$/.test(body));
-    assert.ok(blocks.length > 0, 'code-review-fix.md has no block that only clears the lane evidence');
-    for (const body of blocks) {
-      const box = sandbox(t);
-      addLaunchers(box, FAIL);
-      // The call is the last command of its block or has `|| exit`: each form gives the status of the call.
-      const result = run(box, `REVIEW_PATH=.planning/01-REVIEW.md\n${body}`);
-      assert.equal(callsOf(box).length, 1, result.stderr);
-      assert.equal(result.exitCode, 7, result.stderr);
-      assert.match(result.stderr, /Error: no answer/);
-    }
-  });
 });
 
 describe('#7876 a status that is an answer, and an answer that is empty', () => {
-  const evaluation = (t, status) => {
-    const box = sandbox(t);
-    const json = '{"status":"unresolvable","reason":"why","source":"s","rangeBase":"","files":[]}';
-    addLaunchers(box, `echo '${json}'; echo 'note from the verb' >&2; exit ${status}`);
-    const setup = 'PADDED_PHASE=01\nFILES_OVERRIDE=""\nREVIEW_FILES=()\n';
-    const block = oneBlock(workflow('code-review.md'), 'SCOPE_JSON=$(gsd_run', setup);
-    const result = run(box, `${block}\nprintf 'REASON=%s\\n' "$SCOPE_REASON"`);
-    assert.ok(callsOf(box).some((call) => call.includes('check evaluation-scope')), result.stderr);
-    return result;
-  };
-  for (const status of [0, 69]) {
-    test(`check evaluation-scope at status ${status}: the block reads the JSON and goes on`, (t) => {
-      const result = evaluation(t, status);
-      assert.equal(result.exitCode, 0, result.stderr);
-      assert.match(result.stdout, /^REASON=why$/m);
-    });
-  }
-  for (const status of [1, 127]) {
-    test(`check evaluation-scope at status ${status}: the block stops with that status`, (t) => {
-      const result = evaluation(t, status);
-      assert.equal(result.exitCode, status, result.stderr);
-      assert.match(result.stderr, /note from the verb/);
-      assert.doesNotMatch(result.stdout, /REASON=/);
-    });
-  }
-
   const teams = (t, value, launcher) => {
     const box = sandbox(t);
     launcher(box);
@@ -640,8 +586,6 @@ describe('#7876 a best-effort call shows its error and the block goes on', () =>
     ['codebase drift gate', { text: step('codebase-drift-gate.md'), words: 'verify codebase-drift', verb: 'codebase-drift' }],
     ['plan-phase context drift', { text: workflow('plan-phase.md'), words: 'verify context-drift', setup: 'PHASE=1\n', verb: 'context-drift' }],
     ['plan-phase codebase drift', { text: workflow('plan-phase.md'), words: 'verify codebase-drift', verb: 'codebase-drift' }],
-    ['reviewer rules, review point', { text: workflow('code-review/steps/reviewer-rules.md'), words: 'REVIEWER_POINT=$(gsd_run', verb: 'code_review_point' }],
-    ['reviewer rules, render', { text: workflow('code-review/steps/reviewer-rules.md'), words: 'REVIEWER_POINT=$(gsd_run', verb: 'render-hooks' }],
     ['review.md capability rules', { text: workflow('review.md'), words: 'REVIEW_HOOKS_JSON=$(gsd_run', verb: 'render-hooks' }],
     ['chunked planning config', { text: workflow('plan-phase/steps/chunked-planning-mode.md'), words: 'CHUNKED_PARALLEL_CFG=$(gsd_run', verb: 'planning.chunked_parallel' }],
     ['chunked planning capacity', { text: workflow('plan-phase/steps/chunked-planning-mode.md'), words: 'CHUNKED_PARALLEL_CFG=$(gsd_run', verb: 'dispatch-capacity' }],
@@ -666,16 +610,4 @@ describe('#7876 a handler that names the failure', () => {
       assert.equal(result.stdout.split('\n').includes(`VALUE=${expected}`), true, result.stdout);
     });
   }
-
-  test('code-review-fix.md backup commit: a failed commit is reported as failed', (t) => {
-    const box = sandbox(t);
-    addLaunchers(box, FAIL);
-    fs.writeFileSync(path.join(box.project, '.planning', '01-REVIEW.md'), '---\nstatus: issues_found\n---\n');
-    fs.writeFileSync(path.join(box.project, '.planning', '01-REVIEW.iter2.md'), 'backup\n');
-    const setup = 'AUTO_MODE=true\nCOMMIT_DOCS=true\nPADDED_PHASE=01\n'
-      + 'REVIEW_PATH=.planning/01-REVIEW.md\nFIX_REPORT_PATH=.planning/01-REVIEW-FIX.md\n';
-    const result = run(box, oneBlock(workflow('code-review-fix.md'), 'BACKUP_COMMIT=failed', setup));
-    assert.ok(callsOf(box).some((call) => call.includes('query commit')), result.stderr);
-    assert.match(result.stdout, /iteration backup commit failed \(failed\)/);
-  });
 });

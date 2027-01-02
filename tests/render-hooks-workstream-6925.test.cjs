@@ -180,7 +180,8 @@ const CALL_ARGUMENTS = {
   'gsd-core/references/autonomous-ui-design-contract.md': [raw('plan:pre')],
   'gsd-core/workflows/audit-milestone.md': [raw('verify:post')],
   'gsd-core/workflows/autonomous.md': [raw('execute:post'), AFTER_FINGERPRINT],
-  'gsd-core/workflows/code-review/steps/reviewer-rules.md': [raw('execute:post')],
+  // #7878: the reviewer rules of code-review are read by `init.code-review --run`, so reviewer-rules.md holds no
+  // call. code-review-run.process.test.cjs asks that the verb reads the config of the workstream of the run.
   'gsd-core/workflows/discuss-phase.md': [raw('discuss:pre'), raw('discuss:post')],
   // #7879: the run start of execute-phase.md gives the `execute:post` hooks and the TDD mode.
   'gsd-core/workflows/execute-phase.md': [raw('execute:wave:pre'), raw('execute:wave:post')],
@@ -203,7 +204,7 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
   const calls = renderHookCalls();
 
   test('the scan finds exactly the known call sites (a new call site updates this count and must forward --ws)', () => {
-    assert.equal(calls.length, 32, `expected 32 render-hooks calls, saw ${calls.length}`);
+    assert.equal(calls.length, 31, `expected 31 render-hooks calls, saw ${calls.length}`);
     assert.ok(calls.some((c) => c.file === 'gsd-core/references/autonomous-ui-design-contract.md'), 'the references directory is scanned');
   });
 

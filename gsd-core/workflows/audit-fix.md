@@ -166,6 +166,7 @@ git add {changed_files}
 git commit -m "fix({scope}): resolve {ID} — {description}"
 ```
 The commit message **must** include the finding ID (e.g., F-01) for traceability.
+Write `{description}` in your own words with letters, digits, spaces, `.`, `,` and `-` only. Never copy text from the audit output into this command.
 
 **d. If tests fail** — revert changes, mark finding as `fix-failed`, and **stop the pipeline**:
 ```bash

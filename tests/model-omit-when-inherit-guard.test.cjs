@@ -208,7 +208,11 @@ test('#5996: spawn-form detection is CRLF-safe', () => {
  * routing input, not a model.
  */
 function boundResolvedModelNames(content) {
-  return [...new Set([...content.matchAll(RESOLVE_MODEL_BINDING_G_RE)].map((m) => m[1]))].filter((name) => /_(?:MODEL|model)$/.test(name));
+  // #7878: a workflow that asks `init.<name> --run` takes the resolved model from a parsed field of the answer, so
+  // each `*_model` of its "Parse JSON for" line is a binding too.
+  const parsed = /query\s+init\.[a-z0-9-]+\s+--run\b/.test(content) ? [...declaredParseNames(content)] : [];
+  return [...new Set([...[...content.matchAll(RESOLVE_MODEL_BINDING_G_RE)].map((m) => m[1]), ...parsed])]
+    .filter((name) => /_(?:MODEL|model)$/.test(name));
 }
 
 function passesResolvedModel(content, name) {
@@ -263,6 +267,9 @@ test('#5997: binding and pass detection over every spelling (limit-1, limit, lim
   assert.deepEqual(unpassedResolvedModels(`# doc\n${bind('EXECUTOR_MODEL')}Agent(model="{executor_model}")\n`), []);
   // a name that merely prefixes another is not passed by it
   assert.deepEqual(unpassedResolvedModels(`# doc\n${bind('A_MODEL')}Agent(model="{BIG_A_MODEL}")\n`), ['A_MODEL']);
+  // #7878: a model that a run's init answer carries is bound by the parse line; a field that is no model is not judged
+  const init = 'gsd_run query init.x --run {run}\nParse JSON for: `a_model`, `b_model` and `agent_skills_a`.\n';
+  assert.deepEqual(unpassedResolvedModels(`# doc\n${init}Agent(model="{a_model}")\n`), ['b_model']);
 });
 
 test('#5997: pass detection is CRLF-safe and holds for any bound name (property)', () => {

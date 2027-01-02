@@ -162,7 +162,7 @@
 | `/gsd-config` | 配置 GSD 设置 — 工作流开关（默认）、高级旋钮（`--advanced`）、集成（`--integrations`）或模型档案（`--profile`）。 | [commands/gsd/config.md](../../commands/gsd/config.md) |
 | `/gsd-pr-branch` | 通过过滤掉 `.planning/` 提交来创建干净的 PR 分支。 | [commands/gsd/pr-branch.md](../../commands/gsd/pr-branch.md) |
 | `/gsd-surface` | 切换哪些技能被呈现 — 应用配置文件、列出或禁用集群而无需重新安装。 | [commands/gsd/surface.md](../../commands/gsd/surface.md) |
-| `/gsd-update` | 将 GSD 更新到最新版本；使用 `--sync` 跨运行时同步技能或使用 `--reapply` 重新应用本地补丁。 | [commands/gsd/update.md](../../commands/gsd/update.md) |
+| `/gsd-update` | 将 GSD 更新到最新版本；使用 `--sync` 检查一个运行时的技能或使用 `--reapply` 重新应用本地补丁。 | [commands/gsd/update.md](../../commands/gsd/update.md) |
 | `/gsd-help` | 显示可用的 GSD 命令和使用指南。 | [commands/gsd/help.md](../../commands/gsd/help.md) |
 
 ---
@@ -249,7 +249,7 @@
 | `spike.md` | 通过聚焦的一次性实验进行快速可行性验证。 | `/gsd-spike` |
 | `spike-wrap-up.md` | 整理尖峰发现并将其打包为持久的 `spike-findings-[project]` 技能。 | `/gsd-spike --wrap-up` |
 | `stats.md` | 项目统计信息渲染 — 阶段、计划、需求、git 指标。 | `/gsd-stats` |
-| `sync-skills.md` | 跨运行时 GSD 技能同步 — 跨运行时根目录差异并应用 `gsd-*` 技能目录。 | `/gsd-update --sync` |
+| `sync-skills.md` | 检查一个运行时的 GSD 技能。运行时之间的同步会被拒绝。 | `/gsd-update --sync` |
 | `transition.md` | 阶段边界过渡工作流 — 工作流检查、状态推进。 | `execute-phase.md`、`/gsd-progress --next` |
 | `ui-phase.md` | 通过 gsd-ui-researcher 生成 UI-SPEC.md 设计契约。 | `/gsd-ui-phase` |
 | `ui-review.md` | 通过 gsd-ui-auditor 进行六柱回溯视觉审计。 | `/gsd-ui-review` |
@@ -381,7 +381,6 @@
 | `cjs-command-router-adapter.cjs` | 清单支持的 CJS 命令族路由器的共享兼容性适配器 |
 | `clock.cjs` | 用于确定性锁测试的可注入时钟接缝（now/sleep） |
 | `clusters.cjs` | 运行时 surface 模块的技能集群定义（ADR-0011 阶段 2） |
-| `code-review-flags.cjs` | `/gsd-code-review` 的类型化标志解析器；导出 `parseCodeReviewFlags(argv)`（→ `{ fix, all, auto, depth, files }`）和 `resolveCodeReviewWorkflow(flags)`（→ `'code-review.md' \| 'code-review-fix.md'`）；`--fix`/`--all`/`--auto` 路由的规范分发接缝 |
 | `command-aliases.cjs` | 清单支持的族路由器的别名/子命令元数据 |
 | `command-arg-projection.cjs` | 跨命令族路由器共享的类型化标志和位置参数投影帮助器 |
 | `command-routing-hub.cjs` | 纯结果分发中心，集中了所有命令族路由器的模式决策（SDK vs CJS）、错误分类和无抛出契约（#3788） |

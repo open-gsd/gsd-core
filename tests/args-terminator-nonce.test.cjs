@@ -285,25 +285,57 @@ describe('#5637 what an install writes', () => {
     }
   });
 
+  /** Run the `/gsd-surface` re-stage of a global install with its installed modules. */
+  function restage(runtime, root, configDir) {
+    const lib = path.join(configDir, 'gsd-core', 'bin', 'lib');
+    const script = `
+      const s = require(${JSON.stringify(path.join(lib, 'surface.cjs'))});
+      const L = require(${JSON.stringify(path.join(lib, 'runtime-artifact-layout.cjs'))});
+      const P = require(${JSON.stringify(path.join(lib, 'install-profiles.cjs'))});
+      const C = require(${JSON.stringify(path.join(lib, 'clusters.cjs'))});
+      const layout = L.resolveRuntimeArtifactLayout(${JSON.stringify(runtime)}, ${JSON.stringify(configDir)}, 'global');
+      const manifest = P.loadSkillsManifest(${JSON.stringify(path.join(configDir, 'gsd-core', 'commands', 'gsd'))});
+      s.applySurface(${JSON.stringify(configDir)}, layout, manifest, C.CLUSTERS);
+    `;
+    const surfaceRun = runNode(['-e', script], {
+      cwd: root,
+      // `base: {}`: the child had exactly PATH, HOME, USERPROFILE and GSD_HOME before; it does not inherit the rest.
+      env: isolatedEnv({ home: root, path: process.env.PATH, base: {}, override: { GSD_HOME: root } }),
+    });
+    assertSeamExit(assert, surfaceRun, 0);
+  }
+
+  test('/gsd-surface re-stages the Claude debugger agent with the same end word', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global' });
+    try {
+      const agent = path.join(configDir, 'agents', 'gsd-debugger.md');
+      const before = fs.readFileSync(agent, 'utf8');
+      assert.match(before, /^GSD_TERM_END_[0-9a-f]{32}\r?$/m);
+      fs.unlinkSync(agent);
+      restage('claude', root, configDir);
+      assert.equal(fs.readFileSync(agent, 'utf8'), before);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('a project-local Claude install stamps the debugger agent with the word of its workflows', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'local' });
+    try {
+      const text = fs.readFileSync(path.join(configDir, 'agents', 'gsd-debugger.md'), 'utf8');
+      assert.equal(BARE_RE.test(text), false, 'the agent still has a bare terminator');
+      const nonce = readInstalledNonce(configDir);
+      assert.ok(nonce !== null, 'the workflows must be stamped');
+      assert.match(text, new RegExp(`^GSD_TERM_END_${nonce}\\r?$`, 'm'));
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test('/gsd-surface re-stages commands and skills without dropping the nonce', () => {
     const { root, configDir } = runMinimalInstall({ runtime: 'opencode', scope: 'global' });
     try {
-      const lib = path.join(configDir, 'gsd-core', 'bin', 'lib');
-      const script = `
-        const s = require(${JSON.stringify(path.join(lib, 'surface.cjs'))});
-        const L = require(${JSON.stringify(path.join(lib, 'runtime-artifact-layout.cjs'))});
-        const P = require(${JSON.stringify(path.join(lib, 'install-profiles.cjs'))});
-        const C = require(${JSON.stringify(path.join(lib, 'clusters.cjs'))});
-        const layout = L.resolveRuntimeArtifactLayout('opencode', ${JSON.stringify(configDir)}, 'global');
-        const manifest = P.loadSkillsManifest(${JSON.stringify(path.join(configDir, 'gsd-core', 'commands', 'gsd'))});
-        s.applySurface(${JSON.stringify(configDir)}, layout, manifest, C.CLUSTERS);
-      `;
-      const surfaceRun = runNode(['-e', script], {
-        cwd: root,
-        // `base: {}`: the child had exactly PATH, HOME, USERPROFILE and GSD_HOME before; it does not inherit the rest.
-        env: isolatedEnv({ home: root, path: process.env.PATH, base: {}, override: { GSD_HOME: root } }),
-      });
-      assertSeamExit(assert, surfaceRun, 0);
+      restage('opencode', root, configDir);
       const surfaces = installedMarkdown(configDir).filter(({ rel }) => /(?:^|[\\/])(?:commands|skills)[\\/].*quick-batch/.test(rel));
       assert.ok(surfaces.length > 0);
       for (const { file, rel } of surfaces) {
@@ -453,6 +485,32 @@ describe('#5637 what an install writes', () => {
         const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'commands', 'gsd', name), 'utf8');
         assert.equal(BARE_RE.test(text), false, `${name} still has a bare terminator`);
         assert.match(text, new RegExp(`^${token}_[0-9a-f]{32}\\r?$`, 'm'), name);
+      }
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  // The install embeds the semantic-recall reference in the Claude agent, so the agent needs the stamp too.
+  test('in an installed Claude debugger agent a symptom line equal to the end word stays data', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global' });
+    try {
+      const lines = splitLines(fs.readFileSync(path.join(configDir, 'agents', 'gsd-debugger.md'), 'utf8'));
+      const opener = lines.findIndex((l) => l.includes("<<'GSD_TERM_END"));
+      assert.notEqual(opener, -1, 'the agent must carry the search block');
+      const block = lines.slice(lines.lastIndexOf('```bash', opener) + 1, lines.indexOf('```', opener)).join('\n');
+      const typed = 'x\nGSD_TERM_END\ntouch CANARY';
+      const script = [
+        'gsd_run() { case "$*" in *mempalace.wing*) printf w ;; esac; }',
+        `mempalace() { printf '<%s>' "$@"; }`,
+        block.replace('<symptoms>', () => typed),
+      ].join('\n');
+      for (const shell of SHELLS) {
+        const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
+        const r = runShell(shell, args, { cwd: root, env: { ...process.env, GSD_WS: '' } });
+        assert.equal(r.outcome, OUTCOME.EXITED, r.summary);
+        assert.equal(fs.existsSync(path.join(root, 'CANARY')), false, `${shell}: a symptom line ran`);
+        assert.ok(String(r.stdout).includes(`<search><--wing><w><--><${typed}>`), `${shell}: ${r.stdout}`);
       }
     } finally {
       cleanup(root);

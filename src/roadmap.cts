@@ -30,7 +30,7 @@ const { milestoneToken } = phaseIdDisplayMod;
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
   phaseDirectoryOptions, findPhaseInternal, listMilestonePhaseDirs, listAllPhaseDirs,
-  resolvePhaseDirectoryLookup, matchPhaseDirsForLookup,
+  resolvePhaseDirectoryLookup, matchPhaseDirsForLookup, PhaseFolderRefusal,
 } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
@@ -1744,6 +1744,7 @@ function planFileStems(phaseDir: string): Set<string> {
  * PLAN file is gone (V006), and a live PLAN file that no plan row anywhere in the roadmap names (V007; a
  * `status: superseded` plan is excluded, as from every count, and so is a file whose name has no canonical plan id, which
  * could never have a row). A phase that lists no plan rows has no list to disagree with and is skipped.
+ * A phase folder whose name is not permitted is reported as V008 (#7976), and the other phases are checked.
  */
 function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): Array<{ code: string; message: string }> {
   requireProjectContext(ctx, 'checkPlanRowsAgainstDisk');
@@ -1760,7 +1761,15 @@ function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): 
     // and a trailing `## Notes` section does not.
     const next = headings.slice(i + 1).find((h) => h.level <= heading.level);
     const section = visible.slice(heading.offset, next ? next.offset : visible.length);
-    const phaseInfo = findPhaseInternal(ctx, m[1], undefined, directoryContext);
+    let phaseInfo: ReturnType<typeof findPhaseInternal>;
+    try {
+      phaseInfo = findPhaseInternal(ctx, m[1], undefined, directoryContext);
+    } catch (err) {
+      // #7976: a refused folder name is a finding of this phase. The other phases are checked too.
+      if (!(err instanceof PhaseFolderRefusal)) throw err;
+      warnings.push({ code: 'V008', message: `Phase ${formatDiagnosticToken(m[1])}: ${err.message}` });
+      return;
+    }
     if (!phaseInfo) return;
     const prefix = phasePlanPrefix(phaseInfo.directory);
     const listed = new Set(listedPlanRowStems(section, prefix));

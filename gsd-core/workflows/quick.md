@@ -221,6 +221,7 @@ already exists locally, reuse it as-is so resumed work is not rebased.
 ```bash
 : "${GSD_WS?}"
 DEFAULT_BRANCH=$(gsd_run query git.base-branch ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+[ -n "$DEFAULT_BRANCH" ] || { echo "ERROR: git.base-branch gave no base branch." >&2; exit 1; }
 
 if git show-ref --verify --quiet "refs/heads/$branch_name"; then
   git switch "$branch_name" \

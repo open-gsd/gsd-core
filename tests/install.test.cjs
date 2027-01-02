@@ -6688,7 +6688,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const os = require('node:os');
-const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { TEST_HOME_SANDBOX_MARKER, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
 
@@ -7033,13 +7032,8 @@ describe('sync-skills.md — required behavioral specs', () => {
     );
   });
 
-  test('only gsd-* directories are touched (non-GSD preservation)', () => {
-    content = content || readWorkflow();
-    assert.ok(
-      content.includes('gsd-*') && (content.includes('non-GSD') || content.includes('Non-GSD') || content.includes('not starting with')),
-      'workflow must document that only gsd-* dirs are modified'
-    );
-  });
+  // The sync itself, its refusals and its up-to-date answer are cases of skills-sync
+  // (tests/skills-sync-run.process.test.cjs, #7878).
 
   // #3024 review BLOCKER (finding 1 — REGRESSION): this branch's first fix
   // pass hand-derived the "expected" set from the registry alone and dropped
@@ -7115,85 +7109,12 @@ describe('sync-skills.md — required behavioral specs', () => {
       `backtick-wrapped runtime ids (e.g. \`claude\`) in the line's id list, got ${JSON.stringify(docIds)}`
     );
 
-    // Anchored to the `--to all` branch specifically: the file defines
-    // TO_RUNTIMES=() three times (an empty initializer, this branch's full
-    // expansion, and the explicit `--to <runtime>` branch's command
-    // substitution), and an unanchored match on the FIRST occurrence anywhere
-    // in the file silently captures the empty initializer instead (#3024
-    // remote-runner regression: toAllIds resolved to [] with no assertion
-    // failure until the final deepStrictEqual). Locate the `--to all` marker
-    // first, then take the first TO_RUNTIMES=(...) assignment after it —
-    // which is this branch's expansion, not the empty initializer that
-    // precedes the marker or the `$(...)` substitution branch that follows it.
-    const toAllMarkerIndex = content.indexOf('"--to all"');
-    assert.ok(toAllMarkerIndex > -1, 'workflow must contain a `--to all` branch marker (`"--to all"`)');
-    const toAllMatch = content.slice(toAllMarkerIndex).match(/TO_RUNTIMES=\(([^)]*)\)/);
-    assert.ok(toAllMatch, 'workflow must define TO_RUNTIMES=(...) for `--to all` after the `--to all` marker');
-    const toAllIds = toAllMatch[1].trim().split(/\s+/).filter(Boolean).sort();
-    assert.ok(
-      toAllIds.length > 0 && toAllIds.every((id) => /^[a-z0-9-]+$/.test(id)),
-      '`--to all` TO_RUNTIMES extractor matched nothing plausible: expected one or more ' +
-      `space-separated runtime ids inside TO_RUNTIMES=(...) after the \`--to all\` marker, got ${JSON.stringify(toAllIds)}`
-    );
-
     assert.deepStrictEqual(
       docIds, expectedIds,
       '"Supported runtime names" list must match (capability registry ∪ named legacy inclusions ' +
       `[${NAMED_LEGACY_INCLUSIONS.join(', ')}]) minus deliberate exclusions (${NAMED_DELIBERATE_EXCLUSIONS.join(', ')}).\n` +
       `  in doc but not expected: ${JSON.stringify(docIds.filter((id) => !expectedIds.includes(id)))}\n` +
       `  expected but missing from doc: ${JSON.stringify(expectedIds.filter((id) => !docIds.includes(id)))}`
-    );
-    assert.deepStrictEqual(
-      toAllIds, expectedIds,
-      '`--to all` TO_RUNTIMES expansion must match (capability registry ∪ named legacy inclusions ' +
-      `[${NAMED_LEGACY_INCLUSIONS.join(', ')}]) minus deliberate exclusions (${NAMED_DELIBERATE_EXCLUSIONS.join(', ')}).\n` +
-      `  in --to-all but not expected: ${JSON.stringify(toAllIds.filter((id) => !expectedIds.includes(id)))}\n` +
-      `  expected but missing from --to-all: ${JSON.stringify(expectedIds.filter((id) => !toAllIds.includes(id)))}`
-    );
-  });
-
-  test('idempotency documented (second apply = zero changes)', () => {
-    content = content || readWorkflow();
-    assert.ok(
-      content.includes('dempoten') || content.includes('Idempoten') || content.includes('zero changes') || content.includes('second run'),
-      'workflow must document idempotency'
-    );
-  });
-
-  test('gsd_run query skills-root is used for path resolution (#3024)', () => {
-    // #3024: sync-skills.md moved off the unshipped `install.js --skills-root`
-    // entry point onto `gsd_run query skills-root`, which IS shipped (routes
-    // through gsd-tools.cjs — see routeSkillsRoot). This asserts the new
-    // contract; the old install.js reference is covered as an explicit
-    // regression by "defect C: workflow contains zero references to install.js".
-    content = content || readWorkflow();
-    assert.ok(
-      content.includes('gsd_run query skills-root'),
-      'workflow must reference gsd_run query skills-root for path resolution'
-    );
-  });
-
-  test('diff report format: CREATE / UPDATE / REMOVE documented', () => {
-    content = content || readWorkflow();
-    assert.ok(content.includes('CREATE'), 'workflow must document CREATE in diff report');
-    assert.ok(content.includes('UPDATE'), 'workflow must document UPDATE in diff report');
-    assert.ok(content.includes('REMOVE'), 'workflow must document REMOVE in diff report');
-  });
-
-  test('source-not-found error guidance documented', () => {
-    content = content || readWorkflow();
-    assert.ok(
-      content.includes('source skills root not found') || content.includes('source root') || content.includes('not found'),
-      'workflow must document error when source skills root is missing'
-    );
-  });
-
-  test('safety rule: dry-run performs no writes', () => {
-    content = content || readWorkflow();
-    const safetySection = content.includes('Safety Rules') || content.includes('safety');
-    assert.ok(
-      safetySection || content.includes('no writes') || content.includes('--dry-run performs no writes'),
-      'workflow must have a safety rule that dry-run performs no writes'
     );
   });
 
@@ -7205,86 +7126,6 @@ describe('sync-skills.md — required behavioral specs', () => {
     assert.strictEqual(
       occurrences, 0,
       `sync-skills.md must not reference install.js (unshipped in installed trees); found ${occurrences} occurrence(s)`
-    );
-  });
-
-  test('Step 2 resolves skills roots via gsd_run query skills-root', () => {
-    content = content || readWorkflow();
-    assert.ok(
-      content.includes('gsd_run query skills-root'),
-      'workflow Step 2 must resolve skills roots via `gsd_run query skills-root`'
-    );
-  });
-
-  // #3024 follow-up hardening: neither `gsd_run query skills-root` call in
-  // Step 2 checked its exit status or for an empty result, so an unregistered
-  // runtime id silently produced an empty root that Step 5 fed straight into
-  // `rm -rf`/`cp -r`. These assert the guard is present in the shipped text.
-  test('Step 2 guards the SOURCE skills-root resolution (exit status + non-empty)', () => {
-    content = content || readWorkflow();
-    const step2 = content.slice(content.indexOf('## Step 2:'), content.indexOf('## Step 3:'));
-    assert.ok(
-      /SRC_SKILLS_ROOT\s*=\s*\$\(gsd_run query skills-root[^)]*\)\s*\n\s*RC=\$\?\s*\n\s*if\s*\[\s*"\$RC"\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$SRC_SKILLS_ROOT"\s*\]/.test(step2),
-      'Step 2 must check exit status (RC=$?) and non-empty (-z) immediately after resolving SRC_SKILLS_ROOT'
-    );
-    assert.match(
-      step2,
-      /exit 1/,
-      'Step 2 must exit non-zero when SRC_SKILLS_ROOT resolution fails'
-    );
-  });
-
-  test('Step 2 guards each DESTINATION skills-root resolution (exit status + non-empty)', () => {
-    content = content || readWorkflow();
-    const step2 = content.slice(content.indexOf('## Step 2:'), content.indexOf('## Step 3:'));
-    assert.ok(
-      /for DEST_RUNTIME in "\$\{TO_RUNTIMES\[@\]\}"; do[\s\S]*?gsd_run query skills-root "\$DEST_RUNTIME"[^)]*\)\s*\n\s*RC=\$\?\s*\n\s*if\s*\[\s*"\$RC"\s*-ne\s*0\s*\]\s*\|\|\s*\[\s*-z\s*"\$RESOLVED_DEST_ROOT"\s*\][\s\S]*?exit 1[\s\S]*?done/.test(step2),
-      'Step 2 must check exit status and non-empty for each resolved destination root inside the TO_RUNTIMES loop, and exit 1 on failure'
-    );
-  });
-
-  test('prose guard documents destination skills-root resolution failure (mirrors source guard)', () => {
-    content = content || readWorkflow();
-    assert.ok(
-      /resolving the skills root for the source OR any destination runtime fails/i.test(content),
-      'workflow must document a guard for destination skills-root resolution failure alongside the source-not-found guard'
-    );
-  });
-
-  test('Step 5 requires non-empty/absolute roots before any rm -rf or cp -r', () => {
-    content = content || readWorkflow();
-    const step5 = content.slice(content.indexOf('## Step 5:'));
-    const rmIndex = step5.indexOf('rm -rf "$DEST_ROOT/$SKILL"');
-    const cpIndex = step5.indexOf('cp -r "$SRC_SKILLS_ROOT/$SKILL"');
-    assert.ok(rmIndex > -1, 'Step 5 must contain rm -rf "$DEST_ROOT/$SKILL"');
-    assert.ok(cpIndex > -1, 'Step 5 must contain cp -r "$SRC_SKILLS_ROOT/$SKILL"');
-
-    const srcGuardIndex = step5.indexOf('[[ "$SRC_SKILLS_ROOT" == /* ]]');
-    const destGuardIndex = step5.indexOf('[[ "$DEST_ROOT" == /* ]]');
-    assert.ok(srcGuardIndex > -1, 'Step 5 must guard SRC_SKILLS_ROOT as a non-empty absolute path before use');
-    assert.ok(destGuardIndex > -1, 'Step 5 must guard DEST_ROOT as a non-empty absolute path before use');
-    assert.ok(
-      srcGuardIndex < rmIndex && destGuardIndex < rmIndex,
-      'the absolute-path guards for SRC_SKILLS_ROOT and DEST_ROOT must precede the first rm -rf in Step 5'
-    );
-    assert.ok(
-      srcGuardIndex < cpIndex && destGuardIndex < cpIndex,
-      'the absolute-path guards for SRC_SKILLS_ROOT and DEST_ROOT must precede cp -r in Step 5'
-    );
-  });
-
-  // #3024 follow-up (this fix): `DEST_SKILLS_ROOTS` was assigned in Step 2 as a
-  // keyed map but never `declare -A`'d and never read back anywhere — on bash 3.2
-  // (macOS system /bin/bash) that assignment silently collapses every destination's
-  // resolved root into index [0], and since nothing ever reads it, Steps 3/5's
-  // `$DEST_ROOT` was always unbound. The fix drops the array entirely; this pins
-  // the regression so it cannot silently come back.
-  test('defect: DEST_SKILLS_ROOTS array is gone (bash-3.2 hazard, was never read)', () => {
-    content = content || readWorkflow();
-    assert.ok(
-      !content.includes('DEST_SKILLS_ROOTS'),
-      'workflow must not reference DEST_SKILLS_ROOTS anywhere; it was an unread, ' +
-      'bash-3.2-hostile associative-array assignment'
     );
   });
 
@@ -7300,54 +7141,6 @@ describe('sync-skills.md — required behavioral specs', () => {
     );
   });
 
-  // #3024 follow-up (this fix): every fenced bash block that reads `$DEST_ROOT`
-  // must itself assign `DEST_ROOT` before that read — Steps 3 and 5 are separate
-  // bash constructs (not one continuously-executing script), so each one has to
-  // bind DEST_ROOT for the destination it is currently processing rather than
-  // relying on a value threaded in from elsewhere. This is the actual fix for the
-  // dangling-variable defect; assert it holds for every ```bash block in the file,
-  // not just Steps 3/5, so a future edit that introduces a new $DEST_ROOT read
-  // elsewhere is held to the same rule.
-  test('every $DEST_ROOT read is preceded by a DEST_ROOT= assignment in the same bash block', () => {
-    content = content || readWorkflow();
-    const __destRootLines = content.split(/\r?\n/);
-    const bashBlocks = scanFencedBlocks(__destRootLines)
-      .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
-      .map((b) => __destRootLines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'));
-    assert.ok(
-      bashBlocks.length > 0,
-      'extractor matched no fenced ```bash blocks at all — the workflow must contain some'
-    );
-
-    const blocksUsingDestRoot = bashBlocks.filter((block) => /\$DEST_ROOT\b/.test(block));
-    assert.ok(
-      blocksUsingDestRoot.length > 0,
-      'extractor found no fenced bash block referencing $DEST_ROOT — expected Step 3 and Step 5 to reference it'
-    );
-    // This is the exact bug: Steps 3 and 5 both use $DEST_ROOT, so there must be at
-    // least two such blocks (one per step). A single match would mean one of the two
-    // steps lost its reference to $DEST_ROOT entirely rather than being fixed.
-    assert.ok(
-      blocksUsingDestRoot.length >= 2,
-      'expected at least 2 fenced bash blocks referencing $DEST_ROOT (Step 3 and Step 5), got '
-      + String(blocksUsingDestRoot.length)
-    );
-
-    for (const block of blocksUsingDestRoot) {
-      const assignMatch = block.match(/^\s*DEST_ROOT=/m);
-      assert.ok(
-        assignMatch,
-        'a fenced bash block reads $DEST_ROOT but never assigns it: ' + JSON.stringify(block.slice(0, 200))
-      );
-      const assignIndex = block.indexOf(assignMatch[0]);
-      const firstReadIndex = block.search(/\$DEST_ROOT\b/);
-      assert.ok(
-        firstReadIndex > -1 && assignIndex <= firstReadIndex,
-        'DEST_ROOT= assignment (index ' + assignIndex + ') must precede the first $DEST_ROOT read '
-        + '(index ' + firstReadIndex + ') in the same bash block: ' + JSON.stringify(block.slice(0, 200))
-      );
-    }
-  });
 });
 
 // ── commands/gsd/sync-skills.md ───────────────────────────────────────────────

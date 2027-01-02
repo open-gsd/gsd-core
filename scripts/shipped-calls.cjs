@@ -666,8 +666,8 @@ function judgeCall(args, skip, raws, assigned, elidable = false, by = 'gsd_run')
   const { passed, values, positionals, bundle, flagBundle } = readInputs(entry, tail, (i) => skip(i + offset), raws.slice(offset));
   // Global flags before the verb count as passed.
   for (const name of flags) if (Object.hasOwn(global, name)) passed.add(name);
-  // `--run` passes the workstream, so `skip` leaves it out; it is also the input a verb of one run needs (#7879).
-  if (tail.includes('--run')) passed.add('run');
+  // `--run` passes the workstream, so `skip` leaves it out; it is also the input a verb of one run needs (#7878, #7879).
+  if (tail.some((word) => word === '--run' || word.startsWith('--run='))) passed.add('run');
   const found = [...stray];
   const declared = CLI_SURFACE[entry.verb.replace(/ /g, '.')];
   // A shipped text does not write through `gsd_run` what a verb may never write.

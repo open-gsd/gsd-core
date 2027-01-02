@@ -33,7 +33,9 @@ import path from 'node:path';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { error, ERROR_REASON } = ioMod;
+const { error, ERROR_REASON, refuseShellUnsafeText, shellUnsafeMessage } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#7976)
+import cliExit = require('./cli-exit.cjs');
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { scanInlineCodeSpans } from './markdown-sectionizer.cjs';
@@ -871,6 +873,11 @@ interface PhaseResolutionOptions {
   context?: PhaseDirectoryContext;
   /** ADR-7241 rule 6: a milestone version (`1.0` or `v1.0`) that scopes the lookup exactly. */
   milestone?: string | null;
+  /**
+   * #7976: the caller refuses an unsafe folder name itself, because it answers with a reason of its own. It must
+   * check each name below the planning folder, as `refuseUnsafePhaseFolder` does.
+   */
+  callerChecksFolder?: boolean;
 }
 
 /**
@@ -911,6 +918,33 @@ function notYetCreatedPhase(entry: RoadmapPhaseEntry): NotYetCreatedPhase {
     runnable_plans: [],
     ready_plans: [],
   };
+}
+
+/**
+ * The refusal of a phase folder. It ends a command as each other `ExitError` does, and its `message` is the text
+ * of the refusal, for a caller that catches it and reports why.
+ */
+class PhaseFolderRefusal extends cliExit.ExitError {
+  constructor(code: number, text: string) {
+    super(code);
+    // Set after `super`: `error()` wrote the text already, so the entry point must not write it again.
+    this.message = text;
+  }
+}
+
+/**
+ * #7976 (ADR-7874 D3 point 8): refuse a phase folder, or a folder that contains it, whose name cannot go
+ * into shell text. Only the names below the planning folder are checked, never the path of the project.
+ */
+function refuseUnsafePhaseFolder(ctx: ProjectContext, folderPath: string): void {
+  for (const name of path.relative(planningRoot(ctx), folderPath).split(path.sep)) {
+    try {
+      refuseShellUnsafeText('Folder of a phase', name, 'Rename the folder.');
+    } catch (cause) {
+      if (!(cause instanceof cliExit.ExitError)) throw cause;
+      throw new PhaseFolderRefusal(cause.code, shellUnsafeMessage('Folder of a phase', name, 'Rename the folder.'));
+    }
+  }
 }
 
 function resolvePhaseRecord(
@@ -1007,6 +1041,11 @@ function resolvePhaseRecord(
     record = notYetCreatedPhase(roadmap);
   } else {
     status = foreignRejected ? 'foreign_prefix' : 'absent';
+  }
+
+  // #7976: the selected folder goes into shell text in workflows. Candidates and other phases are not checked.
+  if (status === 'directory' && selected && !opts.callerChecksFolder) {
+    refuseUnsafePhaseFolder(ctx, path.join(cwd, selected.directory));
   }
 
   const diskName = status === 'directory' && selected ? selected.phase_name : null;
@@ -1778,6 +1817,8 @@ export = {
   removalRecordBytes: (record: RemovalRecord): Buffer => Buffer.from(JSON.stringify(record)),
   unfinishedRemovalAdvice,
   createPhaseDirectories,
+  PhaseFolderRefusal,
+  refuseUnsafePhaseFolder,
   phaseDirectoryOptions,
   phaseDirectoryContextForRoot,
   customPhaseNamingUsage,

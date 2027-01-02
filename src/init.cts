@@ -18,13 +18,16 @@ import { isDelimiterRow } from './markdown-table.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- cli-exit.cjs is an export= CommonJS module (#7976)
+import cliExitMod = require('./cli-exit.cjs');
+const { ExitError } = cliExitMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6030 config-value-resolver.cjs is an export= CommonJS module
 import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeOwnRepository, hasGitEntry, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver.cjs is an export= CommonJS module
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -111,11 +114,11 @@ import verifyCommandGrounding = require('./verify-command-grounding.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: task-content-resolution.cjs is an export= CommonJS module
 import taskContentResolution = require('./task-content-resolution.cjs');
 
-const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
+const { output, error, ERROR_REASON, formatDiagnosticToken, refuseShellUnsafeText } = io;
 const { loadConfig, loadConfigResolved } = configLoader;
 const { resolveModelInternal, resolveGranularityInternal, assertValidGranularityOverride } = modelResolver;
 const {
-  phaseDirectoryOptions, findPhaseInternal, resolvePhase, listMilestonePhaseDirs, listAllPhaseDirs,
+  phaseDirectoryOptions, findPhaseInternal, resolvePhase, listMilestonePhaseDirs, listAllPhaseDirs, refuseUnsafePhaseFolder,
 } = phaseLocator;
 const {
   getMilestoneInfo,
@@ -127,6 +130,7 @@ const {
   comparePhaseNum,
   phaseDirectoryName,
   isUnsafeFolderName,
+  projectCodeRefusal,
   customPhaseQuery,
   customDirectoryOwner,
   phaseScanTokenSource,
@@ -243,6 +247,9 @@ function expectedPhaseFolder(
   // A title with no slug gives `NN-`, as phase.add and scaffold phase-dir do.
   const slug = (generateSlugInternal(name) || '').substring(0, 60);
   const id = customPhaseQuery(phaseNumber, phaseDirectoryContext(config)) ? phaseNumber : normalizePhaseName(phaseNumber);
+  // #7976: these name the setting or the ROADMAP.md entry to correct.
+  refuseUnsafeSetting('project_code', config.project_code);
+  refuseShellUnsafeText('Phase id', phaseNumber, 'Change the phase id in ROADMAP.md.');
   let dirName = '';
   try {
     dirName = phaseDirectoryName(id, slug, (config.project_code as string) || '');
@@ -367,6 +374,36 @@ function getLatestCompletedMilestone(ctx: ProjectContext): { version: string; na
     version: match[1],
     name: match[2].trim(),
   };
+}
+
+/**
+ * #7976: a command that gives project_code, a branch template or a branch name to a workflow refuses text
+ * that cannot go into shell text, and names the setting.
+ */
+function refuseUnsafeSetting(key: string, value: unknown, what = 'The setting'): void {
+  if (typeof value !== 'string') return;
+  const remedy = `Change the setting ${key} in .planning/config.json.`;
+  if (key !== 'project_code') {
+    refuseShellUnsafeText(`${what} ${key}`, value, remedy);
+    return;
+  }
+  const refusal = projectCodeRefusal(value, remedy);
+  if (refusal !== null) error(refusal, ERROR_REASON.USAGE);
+}
+
+/**
+ * #7976: the name of the folder of the project, the last part of the order that gives a MemPalace wing. A linked
+ * worktree gets the name of the same folder in the main checkout, so that all checkouts give one name. Null when
+ * no project was found, and when git could not name the main checkout: a guessed name is not a wing.
+ */
+function projectFolderName(ctx: ProjectContext): string | null {
+  if (ctx.provenance.source === 'none' || ctx.provenance.degraded) return null;
+  let root = ctx.projectRoot;
+  if (ctx.isLinkedWorktree && ctx.worktreeRoot && ctx.repoRoot) {
+    const below = path.relative(fs.realpathSync.native(ctx.worktreeRoot), fs.realpathSync.native(root));
+    if (below.split(path.sep)[0] !== '..' && !path.isAbsolute(below)) root = path.join(ctx.repoRoot, below);
+  }
+  return path.basename(root) || null;
 }
 
 function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): Record<string, unknown> {
@@ -1078,6 +1115,10 @@ function cmdInitExecutePhase(
   // #4683: computed once — see the threat_id_duplicates fields in the payload.
   const threatIdDuplicates = findDuplicateThreatIds(ctx, phaseInfo?.['directory'] as string | undefined);
 
+  refuseUnsafeSetting('project_code', config.project_code);
+  refuseUnsafeSetting('git.phase_branch_template', config.phase_branch_template);
+  refuseUnsafeSetting('git.milestone_branch_template', config.milestone_branch_template);
+
   const result: Record<string, unknown> = {
     executor_model: resolveModelInternal(ctx, 'gsd-executor'),
     verifier_model: resolveModelInternal(ctx, 'gsd-verifier'),
@@ -1186,6 +1227,13 @@ function cmdInitExecutePhase(
     // hardcoding '.planning/REQUIREMENTS.md' into the gsd-verifier spawn prompt.
     requirements_path: fs.existsSync(requirementsPath) ? toPosixPath(requirementsPath) : null,
   };
+
+  // #7976: the template is checked above; the milestone version of ROADMAP.md goes into the name too.
+  refuseUnsafeSetting(
+    config.branching_strategy === 'phase' ? 'git.phase_branch_template' : 'git.milestone_branch_template',
+    result['branch_name'],
+    'The branch name from the setting',
+  );
 
   if (options['validate']) {
     try {
@@ -1787,6 +1835,9 @@ function cmdInitQuick(
         .replace('{quick}', branchId)
         .replace('{slug}', branchSlug)
     : null;
+  refuseUnsafeSetting('project_code', config.project_code);
+  refuseUnsafeSetting('git.quick_branch_template', config.quick_branch_template);
+  refuseUnsafeSetting('git.quick_branch_template', quickBranchName, 'The branch name from the setting');
 
   const result: Record<string, unknown> = {
     planner_model: resolveModelInternal(ctx, 'gsd-planner'),
@@ -1871,6 +1922,7 @@ function cmdInitQuickBatch(
 ): void {
   requireProjectContext(ctx, 'cmdInitQuickBatch');
   const config = loadConfig(ctx);
+  refuseUnsafeSetting('project_code', config.project_code);
 
   const result: Record<string, unknown> = {
     planner_model: resolveModelInternal(ctx, 'gsd-planner'),
@@ -1986,6 +2038,8 @@ function cmdInitResume(ctx: ProjectContext, raw: boolean): void {
     interrupted_agent_id: interruptedAgentId,
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
+    // #7976: only the MemPalace wing blocks read this, and they call this verb.
+    project_folder_name: projectFolderName(ctx),
   };
 
   output(withProjectRoot(ctx, result), raw);
@@ -2350,7 +2404,8 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
     phase_dir: phaseDir ? toPosixPath(path.join(cwd, phaseDir)) : null,
-    // #7877: present only for an existing folder whose name a command cannot use.
+    // #7877: present only for an existing folder whose name holds a control character such as a tab. resolvePhase
+    // refuses the other unsafe names first (#7976).
     ...(phaseDir && isUnsafeFolderName(path.basename(phaseDir)) && { unsafe_phase_dir_name: path.basename(phaseDir) }),
     expected_phase_dir: expectedPhaseDir,
     phase_number: phaseNumber,
@@ -3002,6 +3057,8 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
       phaseIdConvention,
     );
 
+    // #7976: the lookup is outside the block below, which drops a failure. A refused folder name ends the command.
+    let located: Record<string, unknown> | null = null;
     try {
       // #4801: resolve through the canonical locator instead of a private
       // current-milestone-only scan. findPhaseInternal searches the live
@@ -3013,7 +3070,12 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
       // of reporting no_directory/phase_complete:false. Five other init
       // commands already route through this same primitive; this was the
       // holdout private copy (#4793-family declared-owner drift).
-      const located = findPhaseInternal(ctx, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
+      located = findPhaseInternal(ctx, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
+    } catch (err) {
+      if (err instanceof ExitError) throw err;
+    }
+
+    try {
       const dirMatch = located && located['found']
         ? path.posix.basename(String(located['directory']))
         : null;
@@ -3921,6 +3983,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   }
 
   const seenPhaseNums = new Set<string>();
+  const listedFolders: string[] = [];
 
   try {
     // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
@@ -3940,6 +4003,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
       seenPhaseNums.add((phaseKeyFromToken(phaseNumber, directoryContext) ?? phaseNumber).toLowerCase());
 
       const phasePath = path.join(phasesDir, dir);
+      listedFolders.push(phasePath);
       const phaseFiles = fs.readdirSync(phasePath);
 
       // #5060: Phase Status Module — the single owner of "what state is
@@ -3997,6 +4061,8 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
     if (err instanceof VerificationStatusError) throw err;
     /* otherwise intentionally empty */
   }
+  // #7976: outside the block above, which would drop the refusal.
+  for (const folder of listedFolders) refuseUnsafePhaseFolder(ctx, folder);
 
   for (const [num, name] of roadmapPhaseNames) {
     const stripped = (phaseKeyFromToken(num, directoryContext) ?? num).toLowerCase();
@@ -4161,17 +4227,22 @@ function detectChildRepos(ctx: ProjectContext): { name: string; path: string; ha
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith('.')) continue;
     const fullPath = path.join(dir, entry.name);
-    const gitDir = path.join(fullPath, '.git');
-    if (fs.existsSync(gitDir)) {
+    // #8113: a folder with no `.git` entry, or one for which git uses a different top level, is not listed.
+    // One whose entry is there and cannot be read, or that git cannot read, stays listed, unchecked.
+    if (!hasGitEntry(fullPath)) continue;
+    const own = probeOwnRepository(fullPath, execGit, { timeout: 5000 });
+    if (own.kind === 'other-top-level') continue;
+    let hasUncommitted = false;
+    if (own.kind === 'own') {
       const statusResult = execGit(['status', '--porcelain'], {
         cwd: fullPath,
         timeout: 5000,
       }) as unknown as Record<string, unknown>;
-      const hasUncommitted =
+      hasUncommitted =
         statusResult['exitCode'] === 0 &&
         (statusResult['stdout'] as string).length > 0;
-      repos.push({ name: entry.name, path: fullPath, has_uncommitted: hasUncommitted });
     }
+    repos.push({ name: entry.name, path: fullPath, has_uncommitted: hasUncommitted });
   }
   return repos;
 }
@@ -5041,4 +5112,5 @@ export = {
   buildSkillManifest,
   cmdSkillManifest,
   renderPendingTodosMarkdown,
+  detectFallowConfig,
 };

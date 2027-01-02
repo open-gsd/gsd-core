@@ -208,7 +208,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/settings-advanced.md',
     'gsd-core/workflows/settings-integrations.md',
     'gsd-core/workflows/ship.md',
-    'gsd-core/workflows/sync-skills.md',
     'gsd-core/workflows/thread.md',
     'gsd-core/workflows/transition.md',
     'gsd-core/workflows/ui-review.md',
@@ -961,7 +960,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           (text) => { const pkg = JSON.parse(text); delete pkg.files; return JSON.stringify(pkg, null, 2); }, 'package-manifest', /package\.json has no "files" array/],
         ['package.json no longer valid JSON (#1852)', 'package.json', (text) => `${text}}`, 'package-manifest', /package\.json is not valid JSON/],
         // ---- ship-note
-        ['the ship-note push gone from track_shipping (#2138)', 'gsd-core/workflows/ship.md', within('<step name="track_shipping">', '</step>', erase(/git push origin \$\{CURRENT_BRANCH\}/g)), 'ship-note', /must push the ship-note commit onto the PR branch/],
+        ['the ship-note push gone from track_shipping (#2138)', 'gsd-core/workflows/ship.md', within('<step name="track_shipping">', '</step>', erase(/^git push origin "refs\/heads\/\$\{CURRENT_BRANCH\}"/gm)), 'ship-note', /must push the ship-note commit onto the PR branch/],
         // One row per alternative of the contract's token pattern, in both cases; the tokens are assembled so this file
         // carries no literal one.
         // The trailer rows cover the bare pattern's spacings: none, one, two spaces and a tab.
@@ -1206,21 +1205,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     ['a ruleset with an unknown target', '.github/rulesets/main-protection.json', swap('"target": "branch"', '"target": "repo"'), 'next-queue-ruleset', /main-protection\.json must have a name, a target and a rules array/],
     ['a ruleset with an empty name', '.github/rulesets/release-branches.json', swap('"name": "release-branches"', '"name": ""'), 'next-queue-ruleset', /release-branches\.json must have a name, a target and a rules array/],
     ['a ruleset without a rules array', '.github/rulesets/tag-immutability.json', swap('"rules": [', '"rules_x": ['), 'next-queue-ruleset', /tag-immutability\.json must have a name, a target and a rules array/],
-    // sync-skills-cross-runtime-refuse
-    ['the destination comparison gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('!= "$FROM_RUNTIME"'), 'sync-skills-cross-runtime-refuse', /the guard must precede the cp -r copy/],
-    ['the refusal wording gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('cross-runtime skill sync is not supported'), 'sync-skills-cross-runtime-refuse', /refusal must name the unsupported operation/],
-    ['the installer command gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('npx -y @opengsd/gsd-core@latest --global --<runtime>'), 'sync-skills-cross-runtime-refuse', /refusal must print the installer command/],
-    ['the destination name gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', erase(/\$DEST/g), 'sync-skills-cross-runtime-refuse', /refusal must name the refused destination runtime/],
-    ['the grok note gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('grok has no dedicated installer flag'), 'sync-skills-cross-runtime-refuse', /refusal must note grok aliasing/],
-    ['the copy ahead of the guard in sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', (text) => `cp -r "$SRC_SKILLS_ROOT/$SKILL"\n${text}`, 'sync-skills-cross-runtime-refuse', /the guard must precede the cp -r copy/],
-    ['the guard loop gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('for DEST in "${TO_RUNTIMES[@]}"'), 'sync-skills-cross-runtime-refuse', /the guard must iterate the destination set/],
-    ['--to all gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('--to all'), 'sync-skills-cross-runtime-refuse', /the all expansion must stay part of the interface/],
-    ['the identity no-op message gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('[no-op: source and destination are the same runtime]'), 'sync-skills-cross-runtime-refuse', /the identity no-op message must remain/],
-    ['the identity handling gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', erase(/If .--from. == .--to./g), 'sync-skills-cross-runtime-refuse', /identity handling must be retained in validation/],
-    ['the runtime-id predicate gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', eraseAll('is_runtime_id()'), 'sync-skills-cross-runtime-refuse', /a runtime-id shape predicate must exist/],
-    ['the runtime-id shape gone from sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', erase(/\^\[a-z0-9\]\[a-z0-9-\]\*\$/g), 'sync-skills-cross-runtime-refuse', /predicate must require a lowercase-alphanumeric shape/],
-    ['the cross-runtime guard marker ahead of the shape predicate in sync-skills (#3025)', 'gsd-core/workflows/sync-skills.md', (text) => `#3025: refuse cross-runtime skill sync\n${text}`, 'sync-skills-cross-runtime-refuse', /shape validation must precede the cross-runtime guard/],
-    ['exit 1 gone from the sync-skills guard loop (#3025)', 'gsd-core/workflows/sync-skills.md', within('for DEST in "${TO_RUNTIMES[@]}"', 'done', eraseAll('exit 1')), 'sync-skills-cross-runtime-refuse', /the guard loop itself must exit non-zero/],
     // template-phase-prompt-dependson-3427
     ['a short-form depends_on example in the phase-prompt template (#3427)', 'gsd-core/templates/phase-prompt.md', (text) => text.replace(/depends_on: \["(\d{2})-\d{2}"\]/, 'depends_on: ["$1"]'), 'template-phase-prompt-dependson-3427', /every non-empty depends_on example must list full-form plan ids/],
     ['a two-token short-form depends_on example added (#3427)', 'gsd-core/templates/phase-prompt.md', append('depends_on: ["01", "02"]'), 'template-phase-prompt-dependson-3427', /line \d+: token "01"/],
@@ -2075,8 +2059,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         const findings = runShipped(root, ['next-queue-ruleset']);
         assert.equal(findings.filter((f) => f.message.includes('merge_queue has no parameters')).length, 5, JSON.stringify(findings));
       });
-      // sync-skills-cross-runtime-refuse needs no bound case: its regexes are literal.
-
       // template-phase-prompt-dependson-3427: the example floor of eight (seven fails, eight and nine pass) and the line bounds
       const g4KeepExamples = (keep) => (text) => {
         let seen = 0;
@@ -2198,7 +2180,6 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/transition.md', 'auto-chain-transition-delegation'],
     ['gsd-core/workflows/execute-phase.md', 'auto-chain-transition-delegation'],
     ['.github/rulesets/next-queue.json', 'next-queue-ruleset'],
-    ['gsd-core/workflows/sync-skills.md', 'sync-skills-cross-runtime-refuse'],
     ['gsd-core/templates/phase-prompt.md', 'template-phase-prompt-dependson-3427'],
     ['.github/workflows/release.yml', 'release-finalize-syncs-next-version'],
   ]) {

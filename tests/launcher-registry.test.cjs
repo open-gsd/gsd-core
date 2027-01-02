@@ -22,7 +22,7 @@ describe('#7875 the launcher field of the CLI surface registry', () => {
     const exec = Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].launcher === 'gsd_exec').sort();
     assert.deepEqual(exec, [
       'capability.install', 'capability.update', 'check.hook-gate', 'check.predicate', 'check.prohibition-enforcement',
-      'run-with-timeout',
+      'review.structural-findings', 'run-with-timeout',
     ]);
     const other = Object.keys(CLI_SURFACE).filter((verb) => !['gsd_run', 'gsd_exec'].includes(CLI_SURFACE[verb].launcher));
     assert.deepEqual(other, []);
@@ -142,6 +142,7 @@ const PROCESS_STARTERS = {
   'src/prohibition-enforcement.cts': ['caller'], // check prohibition-enforcement (gsd_exec)
   'src/project-context.cts': ['git'],
   'src/review-lane-runner.cts': ['git'],
+  'src/review-run.cts': ['git', 'caller'], // caller: the fallow of the project, review.structural-findings (gsd_exec)
   'src/roadmap-upgrade.cts': ['git'],
   'src/run-context.cts': ['git'],
   'src/shell-command-projection.cts': ['fixed', 'git', 'caller'], // the seam: its caller decides

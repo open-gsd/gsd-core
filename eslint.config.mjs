@@ -253,7 +253,6 @@ export default tseslint.config(
       // #4145: tsc-generated runtime artifact — lint the src/pristine-baseline.cts source.
       'gsd-core/bin/lib/pristine-baseline.cjs',
       'gsd-core/bin/lib/ui-consideration-probe.cjs',
-      'gsd-core/bin/lib/code-review-flags.cjs',
       'gsd-core/bin/lib/code-review-depth.cjs',
       'gsd-core/bin/lib/code-unit-cap.cjs',
       'gsd-core/bin/lib/context-utilization.cjs',
@@ -450,6 +449,9 @@ export default tseslint.config(
       'gsd-core/bin/lib/review-scope.cjs',
       // #6699: tsc-generated runtime artifact — lint the src/review-history.cts source, not this.
       'gsd-core/bin/lib/review-history.cjs',
+      // #7878: tsc-generated runtime artifacts — lint src/review-run.cts and src/skills-sync.cts, not these.
+      'gsd-core/bin/lib/review-run.cjs',
+      'gsd-core/bin/lib/skills-sync.cjs',
       'gsd-core/bin/lib/roadmap-parser.cjs',
       'gsd-core/bin/lib/roadmap-progress.cjs',
       'gsd-core/bin/lib/drift.cjs',
