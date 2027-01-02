@@ -29,8 +29,6 @@ const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // `23.1.2 extracts 23.1.2`, took 5007 ms) and failed the base-health gate for every queued PR.
 const TIMEOUT = HOOK_FANOUT_TIMEOUT_MS;
 
-const CODE_REVIEW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
-const CODE_REVIEW_FIX = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review-fix.md');
 const CODE_FIXER = path.join(__dirname, '..', 'agents', 'gsd-code-fixer.md');
 const CODE_FIXER_COMPACT = path.join(__dirname, '..', 'agents', 'gsd-code-fixer.compact.md');
 const EXECUTE_PLAN = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-plan.md');
@@ -84,10 +82,27 @@ function matchesValidatingRegex(pattern, value) {
   return out === 'MATCH';
 }
 
+// #7878: the two review workflows take the phase through `run start`, not through a shell pattern.
+describe('#4568/#4660 — the arguments of the review workflows accept every phase shape and refuse injection', () => {
+  const { parseArguments } = require('../gsd-core/bin/lib/run-context.cjs');
+
+  for (const v of ['6', '36.14', '23.1.2', '12A', '3A', '03A', '23A.1.2']) {
+    test(`phase ${v} is kept as it is`, () => {
+      const parsed = parseArguments('code-review', `${v} --fix`);
+      assert.equal(parsed.ok, true, parsed.message);
+      assert.equal(parsed.value.values.phase, v);
+    });
+  }
+
+  for (const v of ['../1', '1; rm -rf /', '$(id)', 'a/b']) {
+    test(`${v} is refused`, () => {
+      assert.equal(parseArguments('code-review', v).ok, false);
+    });
+  }
+});
+
 describe('#4568 — validating sites accept N-segment phase ids and still reject injection', () => {
   const sites = [
-    { name: 'code-review.md', file: CODE_REVIEW, anchor: 'if ! [[ "$PADDED_PHASE" =~ ' },
-    { name: 'code-review-fix.md', file: CODE_REVIEW_FIX, anchor: 'if ! [[ "$PADDED_PHASE" =~ ' },
     { name: 'gsd-code-fixer.md', file: CODE_FIXER, anchor: 'if ! [[ "$padded_phase" =~ ' },
     { name: 'gsd-code-fixer.compact.md', file: CODE_FIXER_COMPACT, anchor: 'if ! [[ "$padded_phase" =~ ' },
   ];
@@ -225,8 +240,6 @@ describe('#4660 — canonical grammar fixture agrees with the inputs this file u
 
 describe('#4660 — validating sites agree with the canonical grammar on the letter axis', () => {
   const sites = [
-    { name: 'code-review.md', file: CODE_REVIEW, anchor: 'if ! [[ "$PADDED_PHASE" =~ ' },
-    { name: 'code-review-fix.md', file: CODE_REVIEW_FIX, anchor: 'if ! [[ "$PADDED_PHASE" =~ ' },
     { name: 'gsd-code-fixer.md', file: CODE_FIXER, anchor: 'if ! [[ "$padded_phase" =~ ' },
     { name: 'gsd-code-fixer.compact.md', file: CODE_FIXER_COMPACT, anchor: 'if ! [[ "$padded_phase" =~ ' },
   ];

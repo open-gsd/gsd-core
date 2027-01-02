@@ -2372,7 +2372,8 @@
       "required": [],
       "needs": [
         [
-          "<1>"
+          "<1>",
+          "run"
         ]
       ],
       "workstreamScoped": false
@@ -2500,6 +2501,9 @@
         "active-cap": "value",
         "after-fingerprint": "value",
         "config-dir": "value",
+        "context": "value",
+        "quick": "value",
+        "quick-modes": "value",
         "runtime": "value"
       },
       "required": [],
@@ -2513,12 +2517,18 @@
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "context",
+        "quick",
+        "quick-modes",
         "runtime"
       ],
       "nonEmpty": [
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "context",
+        "quick",
+        "quick-modes",
         "runtime"
       ]
     },
@@ -3518,6 +3528,28 @@
       "workstreamScoped": true
     },
     {
+      "verb": "quick-tasks-task-json",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "quick-id": "value",
+        "quick-modes": "value"
+      },
+      "required": [
+        "quick-id",
+        "quick-modes"
+      ],
+      "needs": [
+        [
+          "quick-id"
+        ],
+        [
+          "quick-modes"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
       "verb": "record-dispatch-isolation",
       "aliases": [],
       "positionals": 1,
@@ -3959,6 +3991,7 @@
       "flags": {
         "base-sha": "value",
         "cap-id": "value",
+        "context": "value",
         "depth": "value",
         "explicit": "value",
         "point": "value",
@@ -3968,7 +4001,13 @@
       },
       "required": [],
       "needs": [],
-      "workstreamScoped": true
+      "workstreamScoped": true,
+      "eq": [
+        "context"
+      ],
+      "nonEmpty": [
+        "context"
+      ]
     },
     {
       "verb": "review-lane.explicit-from-argv",
@@ -4129,6 +4168,19 @@
       "passthroughAfter": "--"
     },
     {
+      "verb": "review.accept",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
       "verb": "review.archive-pass",
       "aliases": [],
       "positionals": 2,
@@ -4158,6 +4210,49 @@
         [
           "phase",
           "phase-dir"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.fix-finish",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "agent-failed": "boolean"
+      },
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.fix-loop",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "after": "value"
+      },
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.fix-start",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
         ]
       ],
       "workstreamScoped": true
@@ -4196,6 +4291,45 @@
         [
           "phase",
           "phase-dir"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.scope",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.start",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": true
+    },
+    {
+      "verb": "review.structural-findings",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
         ]
       ],
       "workstreamScoped": true
@@ -4337,7 +4471,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4347,7 +4485,11 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4367,7 +4509,11 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true
     },
@@ -4381,7 +4527,18 @@
         "value": "value"
       },
       "required": [],
-      "needs": [],
+      "needs": [
+        [
+          "run"
+        ],
+        [
+          "key"
+        ],
+        [
+          "value",
+          "stdin"
+        ]
+      ],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
@@ -4502,6 +4659,19 @@
       "needs": [
         [
           "<1>"
+        ]
+      ],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "skills-sync",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
         ]
       ],
       "workstreamScoped": false

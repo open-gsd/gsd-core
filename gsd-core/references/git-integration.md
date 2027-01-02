@@ -280,6 +280,8 @@ For workspaces with separate git repos (e.g., `backend/`, `frontend/`, `shared/`
 }
 ```
 
+Each listed folder must be a git repository of its own, with its own `.git` folder or file (a child repository, a submodule or a linked worktree). `commit-to-subrepo`, `pr-subrepo`, `/gsd:pr-branch`, release tagging and the gates do not use a folder that is not. To correct the folder, run `git init` in it or remove it from the list.
+
 Set `commit_docs: false` so planning docs stay local and are not committed to any sub-repo.
 
 ### How It Works

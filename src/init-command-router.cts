@@ -69,6 +69,8 @@ interface RouteInitCommandOptions {
   error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908). Only `projectRoot` is typed here: lint forbids importing project-context in a router, and the verbs check the rest. */
   ctx: { readonly projectRoot: string };
+  /** The run that `--run` named, when there is one. */
+  workstreamContext?: { run?: { record: { run: string } } | null } | null;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -76,7 +78,7 @@ interface RouteInitCommandOptions {
 /** A verb of this router takes no repeatable flag but `--phase`, which `phaseArg` reads. */
 type Flags = Record<string, string | boolean | null>;
 
-function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptions): void {
+function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: RouteInitCommandOptions): void {
   const read = (verb: string): { flags: Flags; words: string[] } => {
     const { flags, words } = readVerbArgs(args, verb, error);
     return { flags: flags as Flags, words };
@@ -202,6 +204,14 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
       'phase-op': () => init.cmdInitPhaseOp(ctx, readPhase('init.phase-op').phase, raw),
       'code-review': () => {
         const { flags, phase } = readPhase('init.code-review');
+        // #7878: with a run and no phase, the record holds the phase and the flags, and the fields carry the values
+        // of the reviewer and fixer prompts.
+        const run = workstreamContext?.run?.record.run;
+        if (run && phase === undefined) {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7878 loaded only for a run
+          (require('./review-run.cjs') as { cmdInitCodeReviewRun: (c: unknown, id: string, r: boolean) => void  }).cmdInitCodeReviewRun(ctx, run, raw);
+          return;
+        }
         init.cmdInitCodeReview(ctx, phase, raw, { fix: flags['fix'] });
       },
       review: () => init.cmdInitReview(ctx, readPhase('init.review').phase, raw, {}),

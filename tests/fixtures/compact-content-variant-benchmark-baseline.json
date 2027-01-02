@@ -98,9 +98,9 @@
       "reductionPct": 7.03
     },
     "agents/gsd-mempalace-curator.md": {
-      "offTokens": 1404,
-      "onTokens": 1231,
-      "reductionPct": 12.32
+      "offTokens": 1635,
+      "onTokens": 1462,
+      "reductionPct": 10.58
     },
     "agents/gsd-nyquist-auditor.md": {
       "offTokens": 1700,
@@ -163,9 +163,9 @@
       "reductionPct": 33.87
     },
     "gsd-core/workflows/help/modes/full.md": {
-      "offTokens": 10382,
-      "onTokens": 6998,
-      "reductionPct": 32.59
+      "offTokens": 10424,
+      "onTokens": 7025,
+      "reductionPct": 32.61
     }
   }
 }

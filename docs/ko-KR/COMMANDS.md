@@ -1148,12 +1148,12 @@ AI 시스템 구축을 포함하는 단계에 대한 AI-SPEC.md 디자인 계약
 
 | 플래그 | 설명 |
 |------|-------------|
-| `--sync` | 업데이트 후 GSD 레지스트리에서 스킬 동기화 |
+| `--sync --from <runtime> --to <runtime>` | 한 런타임의 GSD 스킬을 확인한다. `--to`는 `--from`과 같은 런타임이어야 한다 |
 | `--reapply` | 업데이트 후 로컬 수정사항(패치) 복원 |
 
 ```bash
 /gsd-update                         # 업데이트 확인 및 설치
-/gsd-update --sync                  # 업데이트 및 스킬 동기화
+/gsd-update --sync --from claude --to claude   # 한 런타임의 스킬 확인
 /gsd-update --reapply               # 업데이트 및 로컬 패치 재적용
 ```
 

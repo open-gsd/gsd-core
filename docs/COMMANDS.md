@@ -1103,6 +1103,8 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 /gsd-quick resume my-task-slug      # Resume a quick task
 ```
 
+The executor names every commit of the task `<type>(quick-<quick_id>): <description>`. An installed capability can run hooks inside the task, and a blocking gate that fails stops it with a report. For a task that scheduled such hooks, `status` notes that `resume` does not evaluate them again. See [Capability hooks in quick tasks](how-to/handle-quick-and-fast-tasks.md#capability-hooks-in-quick-tasks).
+
 ### `/gsd-quick-batch`
 
 Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, dispatches, and merges them as one run (#3676, epic #3344, ADR-1239 "Quick-batch binding"). See [Batch quick tasks](how-to/batch-quick-tasks.md) for a walkthrough.
@@ -1921,18 +1923,18 @@ Audit an executed AI phase's evaluation coverage and produce an EVAL-REVIEW.md r
 
 ### `/gsd-update`
 
-Update GSD with changelog preview, and optionally sync skills or reapply local patches.
+Update GSD with changelog preview, and optionally check skills or reapply local patches.
 
 | Flag | Description |
 |------|-------------|
-| `--sync` | Sync skills from the GSD registry after updating |
+| `--sync --from <runtime> --to <runtime>` | Check the managed skills of one runtime. `--to` must name the same runtime as `--from`. A sync between runtimes is refused, so use the installer for a different runtime. `--dry-run` (default) and `--apply` cannot be used together. An unknown flag is refused. |
 | `--reapply` | Restore local modifications (patches) after updating |
 | `--interactive[=exceptions\|all]` | With `--reapply`: show each of your edits next to the stock text with a recommendation, and keep, retire, or rewrite it on your answer. `all` shows every edit. `exceptions` (the default for bare `--interactive`) shows only edits upstream adopted, partly adopted, reworded around, or orphaned, and keeps the rest. Any other value is rejected. See [Review reapplied patches hunk by hunk](how-to/review-reapplied-patches.md) |
 | `--next` / `--rc` | Target the `@next` RC dist-tag instead of `@latest` (installs or refreshes a release candidate, e.g. `1.4.0-rc.1`; see ADR #660) |
 
 ```bash
 /gsd-update                         # Check for updates and install
-/gsd-update --sync                  # Update and sync skills
+/gsd-update --sync --from claude --to claude   # Check the skills of one runtime
 /gsd-update --reapply               # Update and reapply local patches
 /gsd-update --reapply --interactive=all  # Decide each reapplied edit yourself
 /gsd-update --next                  # Install from the @next RC dist-tag
@@ -1972,6 +1974,8 @@ Review source files changed during a phase for bugs, security vulnerabilities, a
 | `--fix --all` | No | Include Info and necessity findings in fix scope (default: Critical + Warning, excluding necessity findings). Necessity findings are fixed last, by removing code, and are marked for human verification |
 | `--fix --auto` | No | Fix + re-review iteration loop, capped at 3 iterations. Stops early when the fixer reports no findings left in its scope, leaving out-of-scope findings in `REVIEW.md` |
 | *(reviewer-lane flag)* | No | Any flag `gsd_run review-lane flags` reports for the installed roster (e.g. `--codex`, `--agy`) — see below |
+
+An unknown flag, a flag without a value and a second phase number are refused before any work starts. The message holds the usage line.
 
 **Prerequisites:** Phase has been executed and has SUMMARY.md or git history
 **Produces:** `{phase}-REVIEW.md` with severity-classified findings; `{phase}-REVIEW-FIX.md` when `--fix` is used
@@ -2640,17 +2644,13 @@ node gsd-tools.cjs state complete-phase --phase 3
 Persist, re-read and remove the external-reviewer lane evidence that `/gsd-code-review` carries into
 `code-review-fix --auto` re-reviews (#5019). The state is a file under `$TMPDIR` (`/tmp` when unset, `os.tmpdir()` on Windows) keyed to the
 review file, `<suffix>\n<auto|once>\n<block>`; nothing is written into the project or its git metadata.
-A `--fix --auto` `code-review` run persists at dispatch (an empty block persists nothing and removes the lane directory), and clears at
-`check_empty_scope` (any `--fix` run), in `commit_review` (`--keep-auto` keeps an `--auto` state for the fixer loop only when REVIEW.md is valid; otherwise `commit_review` clears it) and when the
-reviewer agent fails. The first two clears run only when their shell holds `FIX_FLAG=true` or `FIX_AUTO=true` respectively. A run without `--fix --auto` persists nothing and keeps the single lane-directory removal in `commit_review` it had before; `code-review-fix` reads before each re-review and clears at every exit after `REVIEW_PATH`
-is computed (its phase-validation exits precede that, and a nonexistent phase has no evidence to remove).
+The verbs of a run do this work (#7878). `review-lane dispatch-step --run` keeps the evidence, for an `--auto` run until the fix ends. `review.scope` with `--fix`, a failed `review.start`, `review.accept`, a stopped fix pass and `review.fix-finish` remove it. After a failed reviewer, `code-review.md` calls `lane-evidence-clear --run`. An `--auto` run with a valid REVIEW.md keeps the evidence through `review.accept`.
 
-The key is `sha256(path.resolve(reviewPath))`, resolved against the verb's working directory. A failed state write keeps the lane directory, because the initial reviewer still cites it. `commit_review` and a `--fix --auto` reviewer failure remove it only while their shell still holds `LANE_RUN_DIR`; otherwise it stays in `$TMPDIR`. The same holds when a `--fix --auto` run with a valid REVIEW.md finds no readable state. The reviewer-failure clear is skipped only when its shell holds `FIX_AUTO=false`.
-`lane-evidence-clear` removes a malformed state. It leaves the lane directory that state may name, because the suffix of a malformed state cannot be trusted.
-The state is bound to the review path, not to one REVIEW.md; the stored block carries its own UNVERIFIED framing, written at dispatch.
+The key is `sha256(path.resolve(reviewPath))`, resolved against the working directory of the verb. A failed state write keeps the lane directory, because the reviewer still cites it.
+`lane-evidence-clear` removes a malformed state. It leaves the lane directory that such a state names, because its suffix cannot be trusted.
 
 **Prerequisites:** none — they read no project state and need no resolvable project root
-**Produces:** `lane-evidence-read` prints the block exactly as stored, or nothing; the others print nothing. All exit 0 whether or not there was anything to do; non-zero only for a usage error (an empty `<review-path>`, an invalid `<suffix>` or mode, an unknown flag or an extra argument) and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `commit_review` then clears)
+**Produces:** `lane-evidence-read` prints the block exactly as stored, or nothing; the others print nothing. All exit 0 whether or not there was anything to do; non-zero only for a usage error (an empty `<review-path>`, an invalid `<suffix>` or mode, an unknown flag or an extra argument) and, for `lane-evidence-persist`, an unreadable stdin block (the lane directory is kept under a `once` state that `review.accept` then clears)
 
 ```bash
 printf '%s' "$EXTERNAL_EVIDENCE_BLOCK" | gsd_run lane-evidence-persist "$REVIEW_PATH" "$SUFFIX" auto
