@@ -100,20 +100,19 @@ describe('pause-work improvements', () => {
     );
   });
 
-  test('bug #4943: execute-phase.md recovery commit uses conventional commit prefix chore(recover):', () => {
+  test('bug #4943: execute-phase.md recovery commit uses conventional commit prefix chore(recover):', (t) => {
+    // #7879: the recovery steps are the message of `check orchestrator-root`, which execute-phase calls.
     const execPhaseContent = fs.readFileSync(
       path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf-8'
     );
-    assert.doesNotMatch(
-      execPhaseContent,
-      /commit -m 'wip:/,
-      'execute-phase.md must not use non-conventional "wip:" commit prefix (#4943)'
-    );
-    assert.match(
-      execPhaseContent,
-      /commit -m 'chore\(recover\):/,
-      'execute-phase.md must use conventional "chore(recover):" commit prefix (#4943)'
-    );
+    assert.match(execPhaseContent, /^gsd_run check orchestrator-root --run \{run\}$/m);
+    const { project, start, ok, git } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t);
+    git(dir, ['checkout', '-q', '-b', 'worktree-agent-a1']);
+    fs.writeFileSync(path.join(dir, 'loose.txt'), 'x\n');
+    const { message } = ok(dir, ['check', 'orchestrator-root', '--run', start(dir, '01').run]);
+    assert.doesNotMatch(message, /commit -m 'wip:/, 'no non-conventional "wip:" commit prefix (#4943)');
+    assert.match(message, /commit -m 'chore\(recover\):/, 'the conventional "chore(recover):" commit prefix (#4943)');
   });
 
   test('bug #4943: zh-CN git-integration.md mirror uses conventional commit prefix docs(pause):', () => {
@@ -884,32 +883,30 @@ describe('#7392: workflow completion reads', () => {
     assert.match(run(done, scan(9)), /STOP: phase 9/);
   });
 
-  // The completion probe reads DISPATCH_TS in sequential mode too.
-  test('execute-phase records DISPATCH_TS and EXPECTED_BRANCH before the worktree and sequential modes split', (t) => {
-    const { createTempGitProject } = require('./helpers.cjs');
+  // The completion probe reads the dispatch in sequential mode too. Since #7879 the run record holds it.
+  test('execute-phase records the dispatch time and branch before the worktree and sequential modes split', (t) => {
+    const executeRun = require('./helpers/execute-run.cjs');
     const section = span('gsd-core/workflows/execute-phase.md', 'Before each dispatch, in either mode', '**Worktree mode**');
-    const open = section.findIndex((l) => l.trim() === '```bash');
-    const close = section.findIndex((l, i) => i > open && l.trim() === '```');
-    assert.ok(open !== -1 && close > open, 'a bash fence precedes the mode split');
-    const dir = createTempGitProject('gsd-7392-dispatch-');
-    t.after(() => cleanup(dir));
-    const out = run(dir, [...section.slice(open + 1, close), 'echo "$DISPATCH_TS $EXPECTED_BRANCH"']);
-    assert.match(out, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \S+$/);
+    assert.ok(section.some((l) => l.trim() === 'gsd_run run dispatch --plan {plan_id} --run {run}'), 'the call precedes the mode split');
+    const p = executeRun.project(t);
+    const started = executeRun.start(p.dir, '01').run;
+    const stored = executeRun.ok(p.dir, ['run', 'dispatch', '--plan', '01-01', '--run', started]);
+    assert.match(stored.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+    assert.match(stored.branch, /^\S+$/);
   });
 
   // A blocked SUMMARY left by an earlier run is not the result of the run in flight.
-  test('completion-reconciliation: only a SUMMARY written after DISPATCH_TS is new', (t) => {
-    const dir = createTempDir('gsd-7392-probe-');
-    t.after(() => cleanup(dir));
-    const file = path.join(dir, '1-01-SUMMARY.md');
-    const line = span('gsd-core/workflows/execute-phase/steps/completion-reconciliation.md', 'SUMMARY_IS_NEW=', 'SUMMARY_IS_NEW=')
-      .map((l) => l.replaceAll('{phase_dir}', dir).replaceAll('{plan_number}', '1').replaceAll('{plan_padded}', '01'));
-    const dispatch = Date.parse('2026-01-01T00:00:00Z') / 1000;
-    const isNew = () => run(dir, ['DISPATCH_TS=2026-01-01T00:00:00Z', ...line, 'echo "$SUMMARY_IS_NEW"']);
-    assert.equal(isNew(), 'false', 'no SUMMARY');
-    fs.writeFileSync(file, '---\nstatus: blocked\n---\n');
-    for (const [offset, expected] of [[-1, 'false'], [0, 'true'], [1, 'true']]) {
-      fs.utimesSync(file, dispatch + offset, dispatch + offset);
+  test('check plan-completion: only a SUMMARY written after the dispatch is new', (t) => {
+    const executeRun = require('./helpers/execute-run.cjs');
+    const p = executeRun.project(t);
+    const started = executeRun.start(p.dir, '01').run;
+    executeRun.ok(p.dir, ['run', 'dispatch', '--plan', '01-01', '--run', started]);
+    const dispatch = Date.parse('2026-01-01T00:00:00Z');
+    executeRun.setDispatchTime(p.planning, started, '01-01', new Date(dispatch).toISOString());
+    const isNew = () => executeRun.ok(p.dir, ['check', 'plan-completion', '--plan', '01-01', '--run', started]).summary_is_new;
+    assert.equal(isNew(), false, 'no SUMMARY');
+    for (const [offset, expected] of [[-1, false], [0, true], [1, true]]) {
+      executeRun.summary(p.phaseDir, '01-01', { status: 'blocked', at: new Date(dispatch + offset * 1000).toISOString() });
       assert.equal(isNew(), expected, `mtime ${offset} s from dispatch`);
     }
   });

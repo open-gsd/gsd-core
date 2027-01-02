@@ -12,7 +12,8 @@ const { cleanup, readFileNormalized, createTempGitProject, createTempDir, create
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { DISPATCH_STEP_PATH, readBlock, extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
+const { DISPATCH_STEP_PATH, extractFencedBashBlockContaining } = require('./qa/tdd-walk.cjs');
 const { resolveOrchestratorExec } = require('../gsd-core/bin/lib/host-integration.cjs');
 const { validateCapability } = require('../gsd-core/bin/lib/capability-validator.cjs');
 const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
@@ -21,6 +22,9 @@ const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 // The largest single argument: MAX_ARG_STRLEN (131072) less the end byte.
 const LIMIT = 131071;
 const SIZES = [LIMIT - 1, LIMIT, LIMIT + 1, LIMIT + 2, 400000];
+// The prompt the spawn block of the step finds in its shell. The file is read in the script, not passed in the
+// environment, because one environment string has the same limit as one argument.
+const SET_PROMPT = 'EXECUTOR_PROMPT=$(cat -- "$PROMPT_IN"; printf x); EXECUTOR_PROMPT=${EXECUTOR_PROMPT%x}';
 const ARGV_HOSTS = ['kimi', 'kimi-code', 'opencode'];
 const HOSTILE = '\'single\' "double" $(touch ran) `touch ran` $HOME \\ \u00e9 \u{1F600}\r\nCRLF\r\n\n\n';
 
@@ -225,7 +229,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const content = readFileNormalized(DISPATCH_STEP_PATH);
     const fill = (text) => text
       .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
-      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '');
+      .replaceAll('{phase_dir}', '.planning/phases/07-x').replaceAll('{plan_padded}', '03').replaceAll('{worker_note}', '').replaceAll('{unit}', '07-03')
+      .replaceAll('{run}', runIn(project, '07'));
     const completeBlock = fill(extractFencedBashBlockContaining(content, 'gsd_run query worktree.worker-complete'));
     const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
     const recordBlock = fill(extractFencedBashBlockContaining(content, '--pid "$WORKER_PID"'));
@@ -235,14 +240,14 @@ describe('#7147 an executor prompt above the argument limit', () => {
     // The record the step makes once per wave, before its first worktree (#7474).
     fs.writeFileSync(`${manifest}.07-03.deletions`, '[]');
     fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
-    promptFile(prompt, path.join('.claude', 'gsd-executor-prompt-gsd-worktree-wave-aBc123-7-3-aaaaaa'));
+    const promptIn = promptFile(prompt, 'step-prompt');
     const copy = path.join(project, 'step-stdin-copy');
     const script = path.join(project, 'step.sh');
     fs.writeFileSync(script, [
       'set -euo pipefail',
       'umask 022',
       `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
-      fill(readBlock(content)),
+      SET_PROMPT,
       spawnBlock,
       // The spawn the step describes in prose: cwd and stdin from EXEC_JSON.
       'field() { printf \'%s\' "$EXEC_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e=JSON.parse(s).exec;process.stdout.write(String([e.command,...e.args,e.cwd,e.stdinFile][process.argv[1]]))})\' "$1"; }',
@@ -261,7 +266,7 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const r = runHook(script, [], {
       interpreter: 'bash', cwd: project, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       env: envFor('codex', {
-        ORCH_ROOT: project, EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest,
+        ORCH_ROOT: project, EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest, PROMPT_IN: promptIn,
         PLAN_FILES: '', PLAN_DELETIONS: '', PHASE_NUMBER: '7', STDIN_COPY: copy, RESULT: result,
       }),
     });
@@ -285,7 +290,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const cases = [['11', 'kimi', real, 0], ['12', 'claude', real, 1], ['13', 'codex', failing, 1]];
     for (const [plan, runtime, gsdRun, exitCode] of cases) {
       const block = extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation')
-        .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`);
+        .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', plan).replaceAll('{plan_id}', `07-${plan}`)
+        .replaceAll('{run}', runIn(project, '07'));
       const script = path.join(project, `step-${plan}.sh`);
       const result = path.join(project, `step-result-${plan}`);
       const manifest = path.join(project, `manifest-${plan}.json`);
@@ -478,27 +484,27 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
     fs.writeFileSync(path.join(phase, '07-03-PLAN.md'), '---\nphase: 07-x\nplan: 03\n---\n');
   }
 
-  /** Run the step's read and spawn blocks from `cwd`, with ORCH_ROOT from `project-context --raw`. */
-  function runStep(cwd, orchRoot) {
+  /** Run the step's spawn block from `cwd`, with ORCH_ROOT from `project-context --raw`. */
+  function runStep(cwd, orchRoot, planningAt) {
     const content = readFileNormalized(DISPATCH_STEP_PATH);
     const fill = (text) => text
-      .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03');
+      .replaceAll('{phase_number}', '7').replaceAll('{plan_number}', '3').replaceAll('{plan_id}', '07-03')
+      .replaceAll('{run}', runIn(planningAt, '07'));
     const spawnBlock = fill(extractFencedBashBlockContaining(content, 'EXEC_JSON=$(gsd_run query dispatch-isolation'));
     const prompt = `<required_reading>\nskipped_gitignored\n${HOSTILE}`;
     const stem = 'gsd-worktree-wave-aBc123';
     const manifest = path.join(outside, `${path.basename(orchRoot)}-${stem}.json`);
-    const promptStem = `gsd-executor-prompt-${path.basename(manifest, '.json')}-7-3-aaaaaa`;
     fs.writeFileSync(manifest, '{"worktrees":[]}');
     fs.writeFileSync(`${manifest}.07-03.deletions`, '[]');
     fs.mkdirSync(path.join(orchRoot, '.claude'), { recursive: true });
-    fileIn(path.join(orchRoot, '.claude'), promptStem, prompt);
+    const promptIn = fileIn(outside, `${path.basename(orchRoot)}-step-prompt`, prompt);
     const script = path.join(outside, `${path.basename(orchRoot)}-step.sh`);
     const result = `${script}.result`;
     fs.writeFileSync(script, [
       'set -euo pipefail',
       `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }`,
       'ORCH_ROOT=$(gsd_run query project-context --raw)',
-      fill(readBlock(content)),
+      SET_PROMPT,
       spawnBlock,
       'printf \'%s\' "$EXEC_JSON" > "$RESULT"',
       'printf \'%s\\n\' "$ORCH_ROOT" "$WT_PATH.worker.prompt" > "$RESULT.paths"',
@@ -507,7 +513,7 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
     const r = runHook(script, [], {
       interpreter: 'bash', cwd, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       env: envFor('codex', {
-        EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest, PHASE_NUMBER: '7', RESULT: result,
+        EXPECTED_BASE: base, WAVE_WORKTREE_MANIFEST: manifest, PHASE_NUMBER: '7', RESULT: result, PROMPT_IN: promptIn,
       }),
     });
     assert.equal(r.exitCode, 0, r.stderr);
@@ -524,7 +530,7 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
     fs.mkdirSync(app);
     fs.renameSync(path.join(repo, '.planning'), path.join(app, '.planning'));
     writePlan(app);
-    runStep(app, repo);
+    runStep(app, repo, app);
   });
 
   test('the step is accepted from a subfolder of a linked worktree whose .planning is in the main checkout', (t) => {
@@ -538,7 +544,7 @@ describe('#7973 --prompt-file is read only from the project folder or the git wo
     writePlan(repo);
     const inner = path.join(linked, 'sub');
     fs.mkdirSync(inner);
-    runStep(inner, linked);
+    runStep(inner, linked, repo);
   });
 
   test('a linked .claude/worktrees folder that leads outside is refused', (t) => {

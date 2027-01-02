@@ -944,7 +944,7 @@ describe('conformance tier narrowing (#4641)', () => {
   });
 
   test('a real interpreter: bash spawn (the adversarial-review finding) still classifies IN (#4641)', () => {
-    // tests/execute-phase-worktree-guard.test.cjs calls tests/helpers/
+    // tests/execute-phase-run-blocks.process.test.cjs calls tests/helpers/
     // process-seam.cjs's runHook(..., { interpreter: 'bash', ... }), which
     // spawns a REAL bash binary via spawnSync. That is a genuine
     // platform-dependent signal (bash availability, quoting, git output
@@ -954,10 +954,10 @@ describe('conformance tier narrowing (#4641)', () => {
     // — an adversarial review caught this as a real false negative (#4641).
     // Assert directly against the real file's content so nobody can
     // "fix" a regression here by re-editing a hand-written fixture string.
-    const absPath = path.join(ROOT, 'tests/execute-phase-worktree-guard.test.cjs');
+    const absPath = path.join(ROOT, 'tests/execute-phase-run-blocks.process.test.cjs');
     const content = fs.readFileSync(absPath, 'utf8');
     const { needsRealOs, signals } = classifyContent(content);
-    assert.equal(needsRealOs, true, 'tests/execute-phase-worktree-guard.test.cjs');
+    assert.equal(needsRealOs, true, 'tests/execute-phase-run-blocks.process.test.cjs');
     assert.ok(
       signals.includes('shell-interpreter-spawn'),
       `expected shell-interpreter-spawn among signals, got: ${JSON.stringify(signals)}`,

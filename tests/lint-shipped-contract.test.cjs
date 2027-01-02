@@ -795,12 +795,16 @@ describe('#7474 a fixed block passes its value on (matrix T19)', () => {
   });
 
   test('elaboration: the external command writes its summary and error files', skipUnless('bash'), () => {
-    const lines = span(wf('execute-phase/detail/elaboration.md'), 'CANDIDATE_SUMMARY=', '[ "$EXIT_CODE" -eq 0 ]');
+    // The orchestrator writes the three printed paths into the block.
+    const lines = span(wf('execute-phase/detail/elaboration.md'), 'CANDIDATE_SUMMARY=', '[ "$EXIT_CODE" -eq 0 ]')
+      .map((line) => line.replace('{prompt_file}', '$TASK_PROMPT_FILE').replace('{command_file}', '$COMMAND_FILE')
+        .replace('{timeout_file}', '$TIMEOUT_FILE'));
     const out = run(
       lines,
       // The stub ignores its arguments: it copies the piped prompt to stdout and warns on stderr.
-      ['gsd_exec() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"'],
-      'cat "$CANDIDATE_SUMMARY" "$ERROR_LOG"; rm -f "$CANDIDATE_SUMMARY" "$ERROR_LOG" "$TASK_PROMPT_FILE"',
+      ['gsd_exec() { cat; echo warned >&2; }', 'TASK_PROMPT_FILE=$(mktemp)', 'printf prompt > "$TASK_PROMPT_FILE"',
+        'COMMAND_FILE=$(mktemp)', 'printf cmd > "$COMMAND_FILE"', 'TIMEOUT_FILE=$(mktemp)', 'printf 300 > "$TIMEOUT_FILE"'],
+      'cat "$CANDIDATE_SUMMARY" "$ERROR_LOG"; rm -f "$CANDIDATE_SUMMARY" "$ERROR_LOG" "$TASK_PROMPT_FILE" "$COMMAND_FILE" "$TIMEOUT_FILE"',
     );
     assert.match(out, /prompt\nwarned$/);
   });

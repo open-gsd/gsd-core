@@ -30,6 +30,7 @@ const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.c
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const { withLaunchers } = require('./helpers/launcher-path.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const {
   SENTINEL_RELATIVE_PATH,
@@ -209,7 +210,7 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
     home: root, override: { GSD_WS: '', GSD_HOME: root, RUNTIME_DIR: REPO.replace(/\\/g, '/'), CLAUDE_ENV_FILE: '', ...extra },
   }));
 
-  // The harness sources the gate's bash fences, and Part 1 extracts plan fields with jq. Skip (never pass
+  // The harness sources the gate's bash fences, and the record-agent block extracts plan fields with jq. Skip (never pass
   // vacuously) where either is missing, and on Windows, where the fences' POSIX path handling is not what
   // this harness measures; the prose-contract tests below still run there.
   const probe = (cmd) => { const r = runHook('--version', [], { interpreter: cmd }); return r.outcome === OUTCOME.EXITED && r.exitCode === 0; };
@@ -237,24 +238,33 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
     fs.writeFileSync(path.join(phase, `${id}-PLAN.md`), `---\nphase: 03-x\n${list('files_modified', files)}${list('files_deleted', deletions)}---\n`);
   }
 
-  /** What the orchestrator sets before the Part 1 blocks of one plan. */
-  const planOf = (id) => `plan_id='${id}'\nPHASE_NUMBER=03`;
+  /** A run of phase 3, as execute-phase starts it. */
+  function startRun() {
+    fs.writeFileSync(path.join(project, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 3: x\n**Goal:** g\n');
+    return runIn(project, '03');
+  }
 
-  /** Part 1, for ONE plan: the decision. Prints `<plan_id>=<USE_WORKTREES_FOR_PLAN>`. */
-  function decide(id, files, extra) {
-    writePlan(id, files);
-    const script = [planOf(id), ...partFences(/Part 1/), 'printf "%s=%s\\n" "$plan_id" "$USE_WORKTREES_FOR_PLAN"'].join('\n');
-    const line = runBash('decide', script, extra).split('\n').find((l) => /^[^=\s]+=(true|false)$/.test(l));
-    assert.ok(line, 'the decision part must leave USE_WORKTREES_FOR_PLAN set for the plan');
-    const [planId, value] = line.split('=');
-    return { planId, value };
+  /** Part 1, for ONE plan: the decision, asked of its shipped block. `.gitmodules` names `submodule`. */
+  function decide(planId, files, { useWorktrees = true, submodule } = {}) {
+    writePlan(planId, files);
+    // When the project setting is off, the orchestrator passes that value to the gate.
+    assert.match(gateLines.join('\n'), /`\{use_worktrees\}` is `false` when `USE_WORKTREES` is `false`, else `true`/);
+    if (submodule) {
+      fs.writeFileSync(path.join(project, '.gitmodules'), `[submodule "${submodule}"]\n\tpath = ${submodule}\n\turl = ./${submodule}\n`);
+    }
+    const fences = partFences(/Part 1/);
+    assert.equal(fences.length, 1, 'the decision part is exactly one fence');
+    const block = fences[0].replaceAll('{run}', startRun()).replaceAll('{plan_id}', planId)
+      .replaceAll('{use_worktrees}', String(useWorktrees));
+    const answer = JSON.parse(runBash('decide', [gsdRunPrelude(), block].join('\n'), {}));
+    return { planId, value: String(answer.use_worktrees) };
   }
 
   /** Part 2: the plan-scoped record, from the plan id and the stored decision. */
   function record({ planId, value }) {
     const fences = partFences(/Part 2/);
     assert.equal(fences.length, 1, 'the record part is exactly one fence');
-    runBash('record', [gsdRunPrelude(), `plan_id='${planId}'`, `USE_WORKTREES_FOR_PLAN='${value}'`, 'PHASE_NUMBER=03', fences[0]].join('\n'), {});
+    runBash('record', [gsdRunPrelude(), `plan_id='${planId}'`, `USE_WORKTREES_FOR_PLAN='${value}'`, 'PHASE_NUMBER=03', fences[0].replaceAll('{run}', startRun())].join('\n'), {});
   }
 
   // #7474: without gsd_run the record block used to write nothing and report success.
@@ -282,7 +292,7 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   test('#683 base-check degrade: a two-plan wave decided up front is dispatched sequentially, each against its own record', (t) => {
     const skip = harnessSkipReason();
     if (skip) { t.skip(skip); return; }
-    const wave = ['03-01-api', '03-02-docs'].map((id) => decide(id, ['src/a.js'], { USE_WORKTREES: 'false', SUBMODULE_PATHS: '' }));
+    const wave = ['03-01-api', '03-02-docs'].map((id) => decide(id, ['src/a.js'], { useWorktrees: false }));
     assert.deepEqual(wave.map((d) => d.value), ['false', 'false']);
     for (const d of wave) {
       record(d);
@@ -295,13 +305,14 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
     const skip = harnessSkipReason();
     if (skip) { t.skip(skip); return; }
     // The project is shared and a fresh caller `none` for a plan is held, so this test
-    // needs a plan id the #683 test above did not record `none` for.
-    const extra = { USE_WORKTREES: 'true', SUBMODULE_PATHS: 'vendor/lib' };
-    const wave = [decide('03-01-vendor', ['vendor/lib/x.c'], extra), decide('03-03-docs', ['lib/y.js'], extra)];
+    // needs a plan id the #683 test above did not record `none` for. Its number is its own: a run refuses two open
+    // plans with one commit unit (#7879), and the plan files of the earlier cases are still in the phase.
+    const extra = { submodule: 'vendor/lib' };
+    const wave = [decide('03-04-vendor', ['vendor/lib/x.c'], extra), decide('03-03-docs', ['lib/y.js'], extra)];
     assert.deepEqual(wave.map((d) => d.value), ['false', 'true'], 'the submodule plan is sequential, the other keeps worktree isolation');
     record(wave[0]);
-    assert.equal(recordedPlan(), '03-01-vendor');
-    assert.equal(dispatch('03-01-vendor', false), 'allow');
+    assert.equal(recordedPlan(), '03-04-vendor');
+    assert.equal(dispatch('03-04-vendor', false), 'allow');
     record(wave[1]);
     assert.equal(recordedPlan(), '03-03-docs');
     assert.equal(dispatch('03-03-docs', true), 'allow', 'the isolated plan carries isolation="worktree"');
@@ -314,19 +325,36 @@ describe('the per-plan worktree gate records the isolation sentinel per dispatch
   test('#5682 per-dispatch records: recording every plan first leaves the legacy slot on the last plan, and the earlier plan allowed by its own record', (t) => {
     const skip = harnessSkipReason();
     if (skip) { t.skip(skip); return; }
-    const wave = ['03-01-api', '03-02-docs'].map((id) => decide(id, ['src/a.js'], { USE_WORKTREES: 'false', SUBMODULE_PATHS: '' }));
+    const wave = ['03-01-api', '03-02-docs'].map((id) => decide(id, ['src/a.js'], { useWorktrees: false }));
     for (const d of wave) record(d);
     assert.equal(recordedPlan(), '03-02-docs', 'the single slot holds the last plan');
     assert.equal(dispatch('03-01-api', false), 'allow', 'the first plan is governed by its own keyed record, not the last plan\'s');
   });
 
-  test('re-running the extraction restores a plan\'s own PLAN_FILES and PLAN_DELETIONS after later plans overwrote them', (t) => {
+  test('the record-agent block passes a plan\'s own files and deletions after later plans were recorded', (t) => {
     const skip = harnessSkipReason();
     if (skip) { t.skip(skip); return; }
+    const manifest = path.join(root, 'wave-manifest.json').replace(/\\/g, '/');
     writePlan('03-01-api', ['src/a.js'], ['src/old.js']);
     writePlan('03-02-docs', ['lib/y.js']);
-    const extraction = [partFences(/Part 1/)[0], 'printf "%s|%s|%s\\n" "$plan_id" "$PLAN_FILES" "$PLAN_DELETIONS"'].join('\n');
-    const script = ['03-01-api', '03-02-docs', '03-01-api'].flatMap((id) => [planOf(id), extraction]).join('\n');
+    fs.writeFileSync(`${manifest}.03-01-api.deletions`, '["src/old.js"]');
+    fs.writeFileSync(`${manifest}.03-02-docs.deletions`, '[]');
+    const hostLines = readFileNormalized(EXECUTE_PHASE).split('\n');
+    const blocks = scanFencedBlocks(hostLines)
+      .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
+      .map((b) => hostLines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
+      .filter((body) => body.includes('worktree.record-agent'));
+    assert.equal(blocks.length, 1, 'one record-agent block');
+    const run = startRun();
+    // The record call itself prints what it is given.
+    const stub = [
+      gsdRunPrelude(),
+      'eval "real_$(declare -f gsd_run)"',
+      'gsd_run() { if [ "$2" = worktree.record-agent ]; then printf "%s|%s|%s\\n" "$plan_id" "$PLAN_FILES" "$PLAN_DELETIONS"; else real_gsd_run "$@"; fi; }',
+      `WAVE_WORKTREE_MANIFEST='${manifest}'`,
+    ];
+    const script = [...stub, ...['03-01-api', '03-02-docs', '03-01-api']
+      .map((id) => blocks[0].replaceAll('{run}', run).replace("plan_id='{plan_id}'", `plan_id='${id}'`))].join('\n');
     assert.deepEqual(
       runBash('reextract', script, {}).trim().split('\n').filter((l) => l.startsWith('03-')),
       ['03-01-api|src/a.js|src/old.js', '03-02-docs|lib/y.js|', '03-01-api|src/a.js|src/old.js'],

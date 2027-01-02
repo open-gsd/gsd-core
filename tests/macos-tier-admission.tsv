@@ -120,6 +120,7 @@ tests/emitted-attribution.test.cjs	baseline (#6551)
 tests/eslint-no-verification-status-literal.test.cjs	baseline (#6551)
 tests/execute-mvp-tdd-gate.test.cjs	baseline (#6551)
 tests/execute-phase-cross-block-state.test.cjs	#6813: joins the tier: its symlinked phases directory and symlinked phase directory cases are real macOS signal for the gate's find -H walk and its -ef exclusion
+tests/execute-phase-run-blocks.process.test.cjs	#7879: joins the tier: it runs the shipped blocks in bash against the built CLI and git
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
@@ -139,6 +140,7 @@ tests/gate-decision-coverage-plan.unit.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify-stderr.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify.unit.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
+tests/gate-execute-run.process.test.cjs	#7879: starts the built CLI, git or a shell, one process for each call
 tests/gate-gap-analysis-plan-post.unit.test.cjs	baseline (#6551)
 tests/gate-phase-not-started.test.cjs	#7877: makes real folder links, one of which leads nowhere, and asserts how the gate lists and refuses them on macOS
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
@@ -281,6 +283,7 @@ tests/pi-package.test.cjs	baseline (#6551)
 tests/plan-authoring-verification-gaps.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)
 tests/plan-document.test.cjs	baseline (#6551)
+tests/plan-names.process.test.cjs	#7879: joins the tier: its case of a linked `.planning` makes a real folder link and reads the planning folder by its real path
 tests/plan-phase-stall-detection.test.cjs	baseline (#6551)
 tests/plan-phase-workstream.test.cjs	#7290: runs the shipped plan-phase shell fences under bash and zsh against real workstream paths
 tests/plan-review-convergence.test.cjs	baseline (#6551)
@@ -301,7 +304,7 @@ tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
 tests/project-root.test.cjs	baseline (#6551)
 tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a symlinked skill directory on the macOS lane
-tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: spawns bash and git through the process seam against fixture repos
+tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: starts git and the built CLI through the process seam against fixture repos (#7879)
 tests/prune-orphaned-worktrees.test.cjs	baseline (#6551)
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
@@ -321,6 +324,7 @@ tests/require-issue-link-policy.test.cjs	baseline (#6551)
 tests/response-language-coverage.test.cjs	baseline (#6551)
 tests/retired-artifact-cleanup.test.cjs	baseline (#6551)
 tests/review-build-prompt-optional-sections.test.cjs	baseline (#6551)
+tests/review-disposition-verb.process.test.cjs	#7879: joins the tier: it runs the old shell and the built CLI over the same folders and compares ledger bytes
 tests/review-lane-dispatch-effort.test.cjs	#6989: joins the tier: it spawns a claude-shaped shim through the real review-lane routes and reads back the spawned argv, behavior only a real OS lane proves
 tests/review-lane-invocation.test.cjs	baseline (#6551)
 tests/review-lane-prompt-cap.test.cjs	baseline (#6551)

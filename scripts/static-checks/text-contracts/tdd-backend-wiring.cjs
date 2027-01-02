@@ -87,8 +87,8 @@ module.exports = {
         .satisfies((text) => {
           const call = lineOf(text, isQueryLine);
           if (call === undefined) return once(`no-call:${assignmentFile}`, 'it has no gsd_run query phase.tdd-applicable call');
-          return (call.includes('{phase_dir}') && call.includes('{plan_file}')) || `the call is ${call.trim()}`;
-        }, `${name}: the phase.tdd-applicable call must be plan-scoped ({phase_dir}/{plan_file}), not phase-scoped`);
+          return call.includes('"@run:phase_dir/{plan_file}"') || `the call is ${call.trim()}`;
+        }, `${name}: the phase.tdd-applicable call must be plan-scoped (@run:phase_dir/{plan_file}), not phase-scoped`);
     }
 
     docOf(WORKTREE).satisfies((text) => {
@@ -144,15 +144,10 @@ module.exports = {
         }, `${name}: the tdd.md entry must stay conditional on TDD_APPLICABLE (#3990)`);
     }
 
-    docOf(WORKTREE).satisfies((text) => {
-      const lines = text.split('\n');
-      if (!lines.some((line) => line.includes("grep -q '\\${AGENT_SKILLS}'"))) return 'it no longer carries the ${AGENT_SKILLS} fail-closed check';
-      const check = lines.findIndex((line) => line.includes("grep -q '\\${TDD_APPLICABLE"));
-      if (check === -1) return 'it carries no fail-closed grep check for an unresolved ${TDD_APPLICABLE marker';
-      const block = lines.slice(check, check + 4).join('\n');
-      if (!block.includes('FATAL:')) return 'the check emits no FATAL message';
-      return block.includes('exit 1') || 'the check does not exit 1';
-    }, 'the worktree backend must fail-close on an un-substituted ${TDD_APPLICABLE marker, like the ${AGENT_SKILLS} check');
+    // Since #7879 `check executor-prompt` refuses a prompt that holds either marker. The tests are in
+    // tests/execute-run-gates.process.test.cjs ("a file with the skills marker left ...", "... the TDD marker left ...").
+    docOf(WORKTREE).has(/EXECUTOR_PROMPT=\$\(gsd_run check executor-prompt [^\n]{0,200}\) \|\| exit\n/,
+      'the worktree backend must read the prompt through check executor-prompt, which fail-closes on an un-substituted ${AGENT_SKILLS} or ${TDD_APPLICABLE marker, and stop on its failure');
 
     const callOf = (text) => lineOf(text, (line) => line.includes('=$(gsd_run query phase.tdd-applicable'));
     let harnessCall = null;

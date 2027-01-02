@@ -580,7 +580,7 @@ function cmdPhaseMvpMode(ctx: ProjectContext, phaseNum: string | undefined, cliF
  * the project-wide `workflow.tdd_mode` config default. Mirrors
  * `cmdPhaseMvpMode`'s precedence-cascade shape immediately above.
  */
-function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined, cliFlagPresent: boolean, raw: boolean): void {
+function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined, cliFlagPresent: boolean, raw: boolean, runTdd = false): void {
   requireProjectContext(ctx, 'cmdPhaseTddApplicable');
   const cwd = ctx.projectRoot;
   if (!planPath) {
@@ -598,7 +598,8 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined
   const planType = doc.type;
   const taskTddAttribute = doc.tasks.some((t) => t.tdd === 'true');
   const config = loadConfig(ctx);
-  const configTddMode = Boolean(config.tdd_mode);
+  // #7879: `--tdd` of the run counts as the configured mode.
+  const configTddMode = runTdd || Boolean(config.tdd_mode);
 
   let applicable = false;
   let source = 'none';
@@ -855,10 +856,13 @@ function resolveDependencyId(
 // this REAL implementation rather than a hand-rolled copy that could
 // silently disagree with it after a future change here (CLAUDE.md's
 // generative-fix-divergence rule).
-function buildShortFormToId(rawPlans: ReadonlyArray<{ id: string }>): Map<string, string> {
+function buildShortFormToId(
+  rawPlans: ReadonlyArray<{ id: string }>,
+  phase: ReturnType<typeof import('./phase-locator.cjs').planPhaseAt> | null,
+): Map<string, string> {
   const shortFormToId = new Map<string, string>();
   for (const p of rawPlans) {
-    const canonical = extractCanonicalPlanId(p.id);
+    const canonical = extractCanonicalPlanId(p.id, phase);
     const lastDash = canonical.lastIndexOf('-');
     if (lastDash > 0 && lastDash < canonical.length - 1) {
       const shortForm = normalizeDependencyToken(canonical.slice(lastDash + 1));
@@ -1115,33 +1119,46 @@ function resolvePlanExecutorRuntime(ctx: ProjectContext, phase: string | null, p
   }
 }
 
-function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): void {
+/** The keys of one row of `--incomplete`; a key that the index does not have stays absent. */
+const INCOMPLETE_PLAN_KEYS = ['id', 'wave', 'ready', 'blocked_by', 'unresolved_dependencies', 'gap_closure'];
+
+function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean, incomplete = false, dispatch = false): void {
   requireProjectContext(ctx, 'cmdPhasePlanIndex');
   if (!phase) {
     error('phase required for phase-plan-index');
   }
+  const index = readPlanIndex(ctx, phase, { dispatch });
+  if (!incomplete) {
+    output(index, raw);
+    return;
+  }
+  // #7879: an inline run reads one line for each plan without a SUMMARY, then the end mark. A failed read prints
+  // no end mark, so it is never taken for a finished phase (#7387).
+  if (typeof index['error'] === 'string') error(index['error'], ERROR_REASON.PHASE_NOT_FOUND);
+  const rows = (index['plans'] as Array<Record<string, unknown>>)
+    .filter((plan) => plan['has_summary'] !== true)
+    .map((plan) => JSON.stringify(Object.fromEntries(
+      INCOMPLETE_PLAN_KEYS.filter((key) => plan[key] !== undefined).map((key) => [key, plan[key]]),
+    )));
+  output(null, true, [...rows, 'END OF INCOMPLETE PLANS'].map((line) => `${line}\n`).join(''));
+}
 
+/** The plan index of one phase as data: what `phase-plan-index` prints, and what the probes of a run read (#7879). */
+function readPlanIndex(ctx: ProjectContext, phase: string, { dispatch = false } = {}): Record<string, unknown> {
+  requireProjectContext(ctx, 'readPlanIndex');
   const { phaseDir, normalized, ambiguousMatches } = locatePlanIndexPhaseDir(ctx, phase);
 
   if (ambiguousMatches) {
-    output(
-      {
-        phase: normalized,
-        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
-        ambiguous_matches: ambiguousMatches,
-        plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
-      },
-      raw,
-    );
-    return;
+    return {
+      phase: normalized,
+      error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
+      ambiguous_matches: ambiguousMatches,
+      plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
+    };
   }
 
   if (!phaseDir) {
-    output(
-      { phase: normalized, error: 'Phase not found', plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false },
-      raw,
-    );
-    return;
+    return { phase: normalized, error: 'Phase not found', plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false };
   }
 
   // phaseFiles stays root-only readdirSync — it feeds only
@@ -1163,7 +1180,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // here and defeated this command's #2893 naming-convention diagnostic (no
   // warning). Restores the pre-#3183, tested behavior: only canonical
   // root/nested filenames are ever counted or scheduled by this command.
-  const phaseScan = scanPhasePlans(phaseDir);
+  const phaseOfPlans = planScanMod.pairingPhase(phaseDir);
+  const phaseScan = scanPhasePlans(phaseDir, phaseOfPlans);
   const planFiles = scheduledPlanFiles(phaseScan);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
@@ -1193,8 +1211,11 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   //
   // Paired over every live plan, the set `phase complete` gates on, so `completion` also sees a loosely
   // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
-  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
+  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles, phaseOfPlans);
   const unsummarizedPlanFiles = new Set(incompletePlans);
+  // #7879: a run hands each open plan out for dispatch, so their names are checked. Each other reader takes them as given.
+  const refusedName = dispatch ? planScanMod.planNameRefusal(phaseLocatorMod.planPhaseAt(ctx, phaseDir, phase)) : null;
+  if (refusedName !== null) error(refusedName, ERROR_REASON.INVALID_ARGUMENT);
   // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
   const completion = phaseScan.scope !== SCOPE.COMPLETE
     ? undefined
@@ -1206,7 +1227,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // belongs to which plan. This is a FILE resolution for reading halted
   // status, not a completion-count pairing rule, so it is unaffected by the
   // #3183 pairing migration above.
-  const summaryFileByPlanId = buildSummaryFileIndex(summaryFiles, extractCanonicalPlanId);
+  const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
+  const summaryFileByPlanId = buildSummaryFileIndex(summaryFiles, canonicalIdOf);
 
   // ── Pass 1: parse each plan file ─────────────────────────────────────────
 
@@ -1229,7 +1251,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     // says "halted" rather than "complete". Only look up the summary file
     // when one exists; there is nothing to read otherwise.
     const summaryFile =
-      summaryFileByPlanId.get(planId) ?? summaryFileByPlanId.get(extractCanonicalPlanId(planFile));
+      summaryFileByPlanId.get(planId) ?? summaryFileByPlanId.get(canonicalIdOf(planFile));
     const halted = hasSummary && summaryFile !== undefined
       ? isSummaryFileHalted(path.join(phaseDir, summaryFile))
       : false;
@@ -1261,14 +1283,13 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
       error(
         `depends_on index collision in phase ${normalized}: plan IDs '${planScanMod.printableName(existing)}' and '${planScanMod.printableName(p.id)}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
       );
-      return;
     }
     seenLower.set(lower, p.id);
   }
 
   const planMap = new Map(rawPlans.map((p) => [normalizeDependencyToken(p.id), p]));
   const canonicalToId = new Map(
-    rawPlans.map((p) => [normalizeDependencyToken(extractCanonicalPlanId(p.id)), p.id]),
+    rawPlans.map((p) => [normalizeDependencyToken(canonicalIdOf(p.id)), p.id]),
   );
   // #3897 rung 4 (ADR-3473 §8.9) — the third depends_on resolution tier.
   // Resolves a bare in-phase plan-number short form (e.g. "01") to its owning
@@ -1277,7 +1298,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // phase's plan can never be a candidate. See {@link buildShortFormToId}'s
   // own comment for the numeric-only narrowing this rung applies on top of
   // the recovered SDK-lineage algorithm.
-  const shortFormToId = buildShortFormToId(rawPlans);
+  const shortFormToId = buildShortFormToId(rawPlans, phaseOfPlans);
 
   const { level, visited, order, unresolved } = computeDependencyLevels(rawPlans, planMap, canonicalToId, shortFormToId);
 
@@ -1289,7 +1310,6 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.map(planScanMod.printableName).join(', ')}`;
     if (completion !== 'complete') {
       error(cycle);
-      return;
     }
     cycleWarning = cycle;
   }
@@ -1322,7 +1342,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   const resolvedDepsByPlan = new Map(haltNodes.map((n) => [n.id, n.resolvedDependsOn]));
   const readyPlans: string[] = [];
   let hasCheckpoints = false;
-  const warnings: string[] = [];
+  // #7879: a run reports a SUMMARY that counts for a plan which may not have run.
+  const warnings: string[] = dispatch ? planScanMod.sharedSummaryWarnings(phaseDir) : [];
 
   // #3427 / ADR-3473 §8.5: name every dropped depends_on edge (plan AND
   // token) rather than letting it silently collapse the plan to a DAG root.
@@ -1460,7 +1481,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   if (warning) result['warning'] = warning;
   if (warnings.length > 0) result['warnings'] = warnings;
 
-  output(result, raw);
+  return result;
 }
 
 // #2390 — phase.add title-shape heuristic. A description at or under this many
@@ -8665,7 +8686,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
               if (!planId) continue;
               // #5542: only a summary paired with a live (non-superseded) plan
               // flips a row — the same pairing rule the counts use.
-              if (!coreUtilsMod.summaryPairsWithAnyPlan((phaseInfo['plans'] as string[] | undefined) ?? [], summaryFile)) continue;
+              if (!coreUtilsMod.summaryPairsWithAnyPlan((phaseInfo['plans'] as string[] | undefined) ?? [], summaryFile, planScanMod.pairingPhase(phaseFullDir))) continue;
               // ADR-5057 §6 (Phase 13, #5217): the per-plan flip is a bullet
               // mutation (`updateBullet` inside the helper) like the phase
               // checkbox flip above — first matching bullet only, never a
@@ -9773,6 +9794,7 @@ export = {
   cmdPhaseNextDecimal,
   cmdFindPhase,
   cmdPhasePlanIndex,
+  readPlanIndex,
   resolvePlanAgentHint,
   listPhaseAgentHints,
   listAllPhaseAgentHints,

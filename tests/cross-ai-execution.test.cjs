@@ -21,15 +21,6 @@ const crossAiSection = CROSS_AI_STEP_START >= 0
   ? executePhaseContent.substring(CROSS_AI_STEP_START, CROSS_AI_STEP_END)
   : '';
 
-// Extract the parse_args step body once.
-const PARSE_ARGS_STEP_OPEN = '<step name="parse_args"';
-const PARSE_ARGS_STEP_START = executePhaseContent.indexOf(PARSE_ARGS_STEP_OPEN);
-const PARSE_ARGS_STEP_END =
-  executePhaseContent.indexOf('</step>', PARSE_ARGS_STEP_START) + '</step>'.length;
-const parseArgsSection = PARSE_ARGS_STEP_START >= 0
-  ? executePhaseContent.substring(PARSE_ARGS_STEP_START, PARSE_ARGS_STEP_END)
-  : '';
-
 describe('workflow.cross_ai_execution feature', () => {
 
   describe('config keys', () => {
@@ -142,11 +133,14 @@ describe('workflow.cross_ai_execution feature', () => {
       );
     });
 
-    test('parse_args step includes --cross-ai and --no-cross-ai', () => {
-      assert.ok(parseArgsSection.includes('--cross-ai'),
-        'parse_args step must parse --cross-ai flag');
-      assert.ok(parseArgsSection.includes('--no-cross-ai'),
-        'parse_args step must parse --no-cross-ai flag');
+    test('parse_args step includes --cross-ai and --no-cross-ai', (t) => {
+      // #7879: `run start` reads the flags; the step says what each value of its answer means.
+      const { project, start } = require('./helpers/execute-run.cjs');
+      const { dir } = project(t, { git: false });
+      const flags = (text) => { const { values } = start(dir, text); return [values.cross_ai, values.no_cross_ai]; };
+      assert.deepEqual(flags('01'), [false, false]);
+      assert.deepEqual(flags('01 --cross-ai'), [true, false], 'parse_args step must parse --cross-ai flag');
+      assert.deepEqual(flags('01 --no-cross-ai'), [false, true], 'parse_args step must parse --no-cross-ai flag');
     });
   });
 });

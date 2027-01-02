@@ -27,40 +27,31 @@ and decide with the block of the supervised-worker sweep in `execute-phase/steps
 
 ## Probes (per plan in the wave)
 
-From the caller: `DISPATCH_TS`, `EXPECTED_BRANCH`. Write their values into the block below.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+The run record holds the dispatch time and the expected branch of each plan. In the block below, write the run id for `{run}` and the plan id for `{plan_id}`.
 
 ```bash
-: "${GSD_WS?}"
-# For each plan in this wave, check if the executor finished:
-SUMMARY_EXISTS=$(test -f "{phase_dir}/{plan_number}-{plan_padded}-SUMMARY.md" && echo "true" || echo "false")
-# A blocked SUMMARY left by an earlier run of the plan is not this run's result: only one written after DISPATCH_TS is.
-SUMMARY_IS_NEW=$(node -e 'const [f,t]=process.argv.slice(1);process.stdout.write(String(require("fs").statSync(f).mtimeMs>=Date.parse(t)))' "{phase_dir}/{plan_number}-{plan_padded}-SUMMARY.md" "${DISPATCH_TS}" 2>/dev/null) || SUMMARY_IS_NEW=false
-# A SUMMARY with `status: blocked` is no completion record; the CLI owns that rule. Read this plan's entry in `plans`
-# (an `@file:` answer names the file that holds the JSON).
-gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} || exit
-# #5164: the plan's commits come from the evaluation-scope resolver — anchored on the SUBJECT,
-# zero-pad tolerant (#4003, #4619, #4748), reachable from THIS branch only (the former
-# any-branch lookup let a commit on another branch satisfy the probe); the 1-hour window stays.
-# Exit 69 (UNAVAILABLE) is the resolver saying "could not look": an empty COMMITS_FOUND is then NOT "no commits".
-COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "${EXPECTED_BRANCH}" --commits-only --committed-since "1 hour ago" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
-COMMITS_FOUND=""
-if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMITS_FOUND=$(printf '%s' "$COMMITS_SCOPE" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const c=JSON.parse(s).commits;process.stdout.write(c.length?c[0].sha:'')}catch{}})"); fi
-COMMITS_SINCE_DISPATCH=$(git log "${EXPECTED_BRANCH}" --since="${DISPATCH_TS}" --oneline | head -1)
+gsd_run check plan-completion --run {run} --plan {plan_id}
 ```
+
+The verb owns the probe rules:
+
+- A SUMMARY counts as new only when it was written after the dispatch. A blocked SUMMARY of an earlier run of the plan is not the result of this run.
+- A SUMMARY with `status: blocked` is no completion record. The plan index owns that rule.
+- The commits come from the evaluation-scope resolver. It matches the commit subject, accepts a plan number with or without a zero, and reads only the expected branch (#4003, #4619, #4748, #5164). The window is 1 hour.
+
+The answer has `state`, `reason`, `message`, `summary_exists`, `summary_is_new` and `commits_found`.
 
 ## Verdicts
 
-**If `COMMITS_SCOPE_RC` is non-zero** (`69` `UNAVAILABLE`: the commit scope could not be resolved, #5170): the commit probe has no answer. Do not read the empty `COMMITS_FOUND` as "no matching commits", do not route to the failure handler on it, and do not re-dispatch an executor: surface `⚠ Commit probe unavailable for {Plan ID} (evaluation-scope exit {COMMITS_SCOPE_RC})` and stop for the user.
+**`state` is `unavailable`:** the commit scope could not be resolved (#5170). The commit probe has no answer. Do not read it as "no matching commits", do not route to the failure handler on it, and do not re-dispatch an executor. Show `⚠ Commit probe unavailable for {Plan ID}: {reason}` and stop for the user.
 
-**The plan's state** is its entry in `plans` (the one whose `id` is this plan's): `has_summary: true` is
-recorded, `false` is open. No entry, an `error` or a failed call is unknown: show the output and stop for the user.
+**`state` is `unknown`, or the call fails:** the plan cannot be judged. Show the output and stop for the user.
 
-**If SUMMARY.md exists and the plan is open** (it says `status: blocked`): the plan is not complete, whatever
-was committed. With `SUMMARY_IS_NEW` `true` this run stopped: report the plan with the SUMMARY's blocker and
-route to the failure handler in step 6, without waiting. Otherwise an earlier run wrote it: treat it as a
-SUMMARY that does not exist yet.
+**`state` is `blocked`** (SUMMARY.md exists and the plan is open): the plan is not complete, whatever was
+committed. This run stopped. Report the plan with the blocker of the SUMMARY and route to the failure handler in step 6, without waiting.
+
+**`state` is `open` and `summary_exists` is true:** an earlier run wrote the blocked SUMMARY, or one of the two
+evidences is missing. Treat a blocked SUMMARY of an earlier run as a SUMMARY that does not exist yet.
 
 **If SUMMARY.md exists, the plan is recorded, AND matching commits are found:** the agent completed
 successfully — treat the plan as complete WITHOUT requiring another terminal child

@@ -870,7 +870,9 @@ function buildPlanRows(
   if (!isPathContained(phaseDir, planningRoot)) {
     return { rows: [], scope: SCOPE.UNREADABLE, counts: null };
   }
-  const scan = planScan(phaseDir);
+  // #7879: the phase of the folder is resolved once and handed to each reader of its plan files.
+  const phaseOfPlans = planScan.pairingPhase(phaseDir);
+  const scan = planScan(phaseDir, phaseOfPlans);
   const supersededSet = new Set(
     scan.allPlanFiles.filter((f: string) => !scan.planFiles.includes(f)),
   );
@@ -886,10 +888,11 @@ function buildPlanRows(
   // `01-06-SUMMARY.md`), and `halted` must agree with `phase-plan-index`
   // while `hasSummary` keeps its meaning (#2830's back-compat rule).
   const { completionSummaries: countableSummaryFiles, incompletePlans } = planScan.planCompletion(
-    phaseDir, scan.allPlanFiles, scan.summaryFiles,
+    phaseDir, scan.allPlanFiles, scan.summaryFiles, phaseOfPlans,
   );
   const unsummarizedPlanFiles = new Set(incompletePlans);
-  const summaryFileByPlanId = buildSummaryFileIndex(scan.summaryFiles, extractCanonicalPlanId);
+  const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
+  const summaryFileByPlanId = buildSummaryFileIndex(scan.summaryFiles, canonicalIdOf);
 
   // #5823: what each SUMMARY read established, keyed by SUMMARY file: true
   // when `readDocument` accepted it (a regular file contained in the planning
@@ -910,7 +913,7 @@ function buildPlanRows(
   function readHalted(planFile: string): boolean {
     if (unsummarizedPlanFiles.has(planFile)) return false;
     const summaryFile =
-      summaryFileByPlanId.get(planIdFromFile(planFile)) ?? summaryFileByPlanId.get(extractCanonicalPlanId(planFile));
+      summaryFileByPlanId.get(planIdFromFile(planFile)) ?? summaryFileByPlanId.get(canonicalIdOf(planFile));
     if (summaryFile === undefined) return false;
     const summaryPath = path.join(phaseDir, summaryFile);
     let readable = summaryReadable.get(summaryFile);
@@ -1002,6 +1005,7 @@ function buildPlanRows(
     rows
       .map((row, i) => ({ row, planFile: scan.allPlanFiles[i] }))
       .filter(({ row, planFile }) => !row.superseded && planScan.isCanonicalPlanFile(planFile)),
+    phaseOfPlans,
   );
   return {
     rows,
@@ -1009,7 +1013,7 @@ function buildPlanRows(
     // `scanPhasePlans`'s own formula, over this function's countable set.
     counts: {
       planCount: scan.planFiles.length,
-      summaryCount: countMatchedSummaries(scan.planFiles, countableSummaryFiles),
+      summaryCount: countMatchedSummaries(scan.planFiles, countableSummaryFiles, phaseOfPlans),
     },
   };
 }
@@ -1070,7 +1074,10 @@ function buildIncompletePlans(
  * empty (a bare `PLAN.md`), so a halt upstream of that plan reaches the plans
  * whose token resolves to it here, and can miss them there.
  */
-function assignHaltPropagation(entries: Array<{ row: PlanRow; planFile: string }>): void {
+function assignHaltPropagation(
+  entries: Array<{ row: PlanRow; planFile: string }>,
+  phase: ReturnType<typeof import('./phase-locator.cjs').planPhaseAt> | null,
+): void {
   // `cmdPhasePlanIndex` builds its id maps from `planFiles.sort()`, and both
   // the canonical-id map (last write wins) and the short-form map (first write
   // wins) depend on that order when two plans collide, so sort the same way.
@@ -1085,9 +1092,9 @@ function assignHaltPropagation(entries: Array<{ row: PlanRow; planFile: string }
     .map(({ row }) => row);
   const planMap = new Map(live.map((row) => [normalizeDependencyToken(row.id), row]));
   const canonicalToId = new Map(
-    live.map((row) => [normalizeDependencyToken(extractCanonicalPlanId(row.id)), row.id]),
+    live.map((row) => [normalizeDependencyToken(extractCanonicalPlanId(row.id, phase)), row.id]),
   );
-  const shortFormToId = buildShortFormToId(live);
+  const shortFormToId = buildShortFormToId(live, phase);
   const { blockedBy } = computeHaltPropagation(
     live.map((row) => ({
       id: row.id,

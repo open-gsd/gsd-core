@@ -24,6 +24,7 @@ const { createTempGitProject, cleanup, runGsdTools, homeSandboxEnv } = require('
 const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
 const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
 const { withLaunchers } = require('./helpers/launcher-path.cjs');
+const { waveRun } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const POST_MERGE_GATE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'post-merge-gate.md');
@@ -78,16 +79,14 @@ function mergeABranch(dir) {
   git(dir, ['merge', '-q', '--no-ff', '-m', 'merge executor-branch', 'executor-branch']);
 }
 
-// Commits a lockfile change after recording the pre-merge HEAD where #6511's dependency install reads it. Step 5.5
-// writes that record on its worktree merge path, which a serial run does not take, so the rows write it themselves.
+// Commits a lockfile change after recording the pre-merge HEAD in the run record, where #6511's dependency install
+// reads it (#7879). Step 5.5 records it on its worktree merge path, which a serial run does not take.
 function changeLockfileAcrossWave(dir) {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));
   fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3}\n');
   git(dir, ['add', 'package.json', 'package-lock.json']);
   git(dir, ['commit', '-q', '-m', 'manifest']);
-  const handoff = path.join(git(dir, ['rev-parse', '--absolute-git-dir']).trim(), 'gsd-handoff');
-  fs.mkdirSync(handoff, { recursive: true });
-  fs.writeFileSync(path.join(handoff, 'pre-merge-head'), git(dir, ['rev-parse', 'HEAD']));
+  waveRun(dir).wave('--mark-merge');
   fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3,"wave":1}\n');
   git(dir, ['add', 'package-lock.json']);
   git(dir, ['commit', '-q', '-m', 'lockfile']);
@@ -112,7 +111,9 @@ function gateEnv(dir, extraEnv) {
 // Runs one fenced block in its own bash process, as the orchestrator does, and reports its exit variable.
 function runBlock(dir, name, body, exitVar, extraEnv) {
   const scriptPath = path.join(dir, `.${name}.sh`);
-  fs.writeFileSync(scriptPath, `${body}\nprintf '\\nGATE-RESULT ${exitVar}=%s\\n' "$${exitVar}"\n`);
+  // As the orchestrator does: a block that names the run gets the run and the wave number filled in.
+  const text = body.includes('{run}') ? waveRun(dir).fill(body) : body;
+  fs.writeFileSync(scriptPath, `${text}\nprintf '\\nGATE-RESULT ${exitVar}=%s\\n' "$${exitVar}"\n`);
   const r = requireExited(runHook(scriptPath, [], { interpreter: 'bash', cwd: dir, env: gateEnv(dir, extraEnv) }), name);
   assert.equal(r.exitCode, 0, `${name} exited ${r.exitCode}\n${r.summary}`);
   return r.stdout;
@@ -148,7 +149,7 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     assert.ok(r.test.includes(TEST_SKIP), `Step B must print its skip line:\n${r.test}`);
     assert.ok(r.build.includes('GATE-RESULT BUILD_EXIT=0'), r.build);
     assert.ok(r.test.includes('GATE-RESULT TEST_EXIT=0'), r.test);
-    assert.equal(fs.existsSync(path.join(tmpDir, '.git', 'gsd-handoff', 'wave-failures')), false, 'a skip records no wave failure');
+    assert.equal(waveRun(tmpDir).wave().failure_count, 0, 'a skip records no wave failure');
   });
 
   test('a shell without the launchers stops each step and prints no gate line', (t) => {
@@ -243,7 +244,7 @@ describe('#7190: a skipped test gate is reported as skipped, never as passed', (
   const PASS = '✓ Post-merge test gate passed';
   // The lines Step B printed, without the exit-variable probe runBlock appends.
   const lines = (out) => out.split(/\r?\n/).filter((l) => l && !l.startsWith('GATE-RESULT'));
-  const tallied = () => fs.existsSync(path.join(tmpDir, '.git', 'gsd-handoff', 'wave-failures'));
+  const tallied = () => waveRun(tmpDir).wave().failure_count > 0;
 
   // Shell functions replacing the Xcode tools, loaded through BASH_ENV as stubNpm's is.
   function stubNoSimulator(dir) {

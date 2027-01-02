@@ -49,10 +49,8 @@ const BLOCKS = [
   [workflow('sketch.md'), 'COMMIT_DOCS=$(gsd_run'],
   [workflow('diagnose-issues.md'), 'USE_WORKTREES=$(gsd_run'],
   [workflow('diagnose-issues.md'), '_DIAG_SHOULD_DEGRADE=$(gsd_run'],
-  [step('regression-gate-run.md'), 'workflow.test_command'],
   [step('tdd-gate-split-dispatch.md'), 'TDD_PLAN_TYPE=$(gsd_run'],
   [workflow('execute-phase/detail/elaboration.md'), 'CROSS_AI_ENABLED=$(gsd_run'],
-  [workflow('execute-phase.md'), 'EXECUTOR_STALL_INTERVAL_MINUTES=$(gsd_run'],
   [workflow('execute-phase.md'), 'SKIP_HOOKS=$(gsd_run'],
   [workflow('execute-phase.md'), 'GL_ENABLED=$(gsd_run'],
   [workflow('execute-plan.md'), 'INLINE_THRESHOLD=$(gsd_run'],
@@ -119,7 +117,8 @@ const BLOCKS = [
   [workflow('ui-phase.md'), 'UI_ENABLED=$(gsd_run'],
   [workflow('undo.md'), 'COMMITS=$(gsd_run query select-revert-commits'],
   [workflow('verify-work/steps/automated-ui-verification.md'), 'LIVE_DOM_UAT=$(gsd_run'],
-  [step('verify-phase-goal.md'), 'VERIFIER_HOOKS_JSON=$(gsd_run'],
+  // #7879: the capability-rules block stands alone and is advisory (#5984); the read before it stops the step.
+  [step('verify-phase-goal.md'), 'TDD_MODE=$(gsd_run'],
   [reference('checkpoints.md'), 'HUMAN_VERIFY_MODE=$(gsd_run'],
   [reference('compact-content-gate.md'), 'COMPACT_CONTENT=$(gsd_run'],
   [reference('execute-phase-between-wave-reset.md'), '_BETWEEN_DEGRADE=$(gsd_run'],
@@ -132,9 +131,10 @@ const BLOCKS = [
 
 // [text, words that only the block holds]: each of these blocks calls gsd_exec.
 const EXEC_BLOCKS = [
-  ...GATE_STEPS.map((text) => [text, PREDICATE_GATE]),
+  // #7879: the gate steps of execute-phase name the point and the capability, and the verb reads the predicate.
+  ...GATE_STEPS.map((text) => [text, text.startsWith(step('')) ? 'gsd_exec check hook-gate' : PREDICATE_GATE]),
   [workflow('audit-fix.md'), 'AUDIT_TEST_CMD=$(gsd_run'],
-  [step('regression-gate-run.md'), 'workflow.test_command'],
+  [step('regression-gate-run.md'), 'check regression-gate'],
   [workflow('execute-phase/detail/elaboration.md'), '"$TASK_PROMPT" | gsd_exec'],
   [workflow('ship.md'), 'REVIEW_OUTPUT='],
   [reference('checkpoints.md'), 'run-with-timeout 30'],
@@ -239,19 +239,15 @@ describe('#7875 a block stops before it reads the result of a missing launcher',
     });
   }
 
-  test('the advisory disposition step reports a missing gsd_run, commits nothing and does not fail', (t) => {
-    const bodies = blocksOf(step('code-review-disposition.md'), 'gsd_run', 'COMMIT_DOCS=$(gsd_run');
+  test('the advisory disposition step reports a missing gsd_run, writes nothing and does not fail', (t) => {
+    const bodies = blocksOf(step('code-review-disposition.md'), 'gsd_run', 'review disposition');
     for (const body of bodies) {
       const box = sandbox(t);
-      const review = ['---', 'status: issues_found', 'findings:', '  critical: 1', '  total: 1', '---', '', '### CR-01: One finding', ''];
-      fs.writeFileSync(path.join(box.project, '.planning', '01-REVIEW.md'), review.join('\n'));
-      const repository = path.join(box.project, '.git');
-      const before = snapshot(repository);
-      const result = run(box, `PHASE_DIR=.planning\nPHASE_NUMBER=1\n${body}`);
+      const before = snapshot(box.project);
+      const result = run(box, body);
       assert.equal(result.exitCode, 0, result.stderr);
-      assert.match(result.stderr, /ERROR: gsd_run is not defined here: the record was not committed/);
-      assert.equal(fs.existsSync(path.join(box.project, '.planning', '01-REVIEW-DISPOSITION.md')), true, 'the record is written');
-      assert.deepEqual(snapshot(repository), before);
+      assert.match(result.stderr, /gsd_run/);
+      assert.deepEqual(snapshot(box.project), before);
     }
   });
 
@@ -587,15 +583,6 @@ describe('#7876 a best-effort call shows its error and the block goes on', () =>
     ['fast.md quick-tasks-migrate', { ...quickTasks, verb: 'quick-tasks-migrate' }],
     ['fast.md quick-tasks-append', { ...quickTasks, verb: 'quick-tasks-append' }],
     ['execute-phase.md learnings copy', { text: workflow('execute-phase.md'), words: 'learnings.copy', verb: 'learnings.copy' }],
-    ['code review disposition commit', {
-      text: step('code-review-disposition.md'),
-      words: 'record code review disposition" ${GSD_WS',
-      setup: 'PHASE_DIR=.planning\nPHASE_NUMBER=1\n',
-      prepare: (box) => fs.writeFileSync(path.join(box.project, '.planning', '01-REVIEW.md'),
-        ['---', 'status: issues_found', 'findings:', '  critical: 1', '  total: 1', '---', '', '### CR-01: One finding', ''].join('\n')),
-      verb: 'query commit ',
-      rest: '*commit_docs*) echo true ;;',
-    }],
     ['codebase drift gate', { text: step('codebase-drift-gate.md'), words: 'verify codebase-drift', verb: 'codebase-drift' }],
     ['plan-phase context drift', { text: workflow('plan-phase.md'), words: 'verify context-drift', setup: 'PHASE=1\n', verb: 'context-drift' }],
     ['plan-phase codebase drift', { text: workflow('plan-phase.md'), words: 'verify codebase-drift', verb: 'codebase-drift' }],

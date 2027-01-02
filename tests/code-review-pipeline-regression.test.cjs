@@ -23,12 +23,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runDisposition, makePhaseDir } = require('./helpers/review-disposition.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const os = require('node:os');
+const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 // HOISTED. `const` is in the temporal dead zone until its declaration executes, and a
@@ -332,34 +333,17 @@ function parseGateCounts(reviewText) {
 // hand-written model of a shell-embedded script drifts, and when it drifts the behavioural
 // tests pass while the shipped block is broken. Mutation-testing confirmed it — deleting the
 // carried-row logic from the shipped file turned nothing red.
-//
-// So the disposition tests below run the ACTUAL script. It is pure Node (every input arrives
-// through process.env), so extracting it and executing it needs no shell and works on Windows.
-// The only transformation is undoing the two shell escapes the surrounding double-quoted
-// `node -e "…"` string requires: \` -> ` and \$ -> $.
-function shippedDispositionScript() {
-  const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8').replace(/\r\n/g, '\n');
-  const open = src.indexOf('node -e "');
-  assert.ok(open !== -1, 'the disposition step must still embed a node -e script');
-  const body = src.slice(open + 'node -e "'.length);
-  const end = body.indexOf('\n" || echo ');
-  assert.ok(end !== -1, 'the node -e script must still be closed by its || echo fallback');
-  // Undo exactly what the surrounding double-quoted shell string does, in ONE left-to-right
-  // pass: inside "..." a backslash is special only before $ ` " or \\, and everything else is
-  // literal. Doing these as separate passes (or missing \\\\ -> \\) silently hands the test a
-  // DIFFERENT regex from the one that ships — which is how an escaped-pipe case passed here
-  // while failing in the shell.
-  return body.slice(0, end).replace(/\\([\\$`"])/g, '$1');
-}
 
-// Run the shipped script against a temp phase dir and return the ledger it wrote (or null).
-function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, padded = '01', reviewTotal }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3829-'));
+// So the disposition tests below run the ACTUAL writer. Since #7879 it is the verb `review disposition`, on every
+// platform and without a shell. The verb reads the status and the total from the review's frontmatter; a case that
+// gives a review without frontmatter is about its findings, so it gets the plain `issues_found` head here.
+function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, padded = '01' }) {
+  const dir = makePhaseDir('gsd-3829-');
   try {
     const reviewPath = path.join(dir, padded + '-REVIEW.md');
     const dispPath = path.join(dir, padded + '-REVIEW-DISPOSITION.md');
     const fixPath = path.join(dir, padded + '-REVIEW-FIX.md');
-    fs.writeFileSync(reviewPath, reviewText);
+    fs.writeFileSync(reviewPath, /^---\r?\n/.test(reviewText) ? reviewText : '---\nstatus: issues_found\n---\n' + reviewText);
     if (priorText !== undefined) fs.writeFileSync(dispPath, priorText);
     if (fixText !== undefined) fs.writeFileSync(fixPath, fixText);
     // The --auto loop's per-iteration backups (<NN>-REVIEW-FIX.iterN.md). Keyed by iteration
@@ -367,23 +351,11 @@ function runShippedDisposition({ reviewText, priorText, fixText, iterFixText, pa
     for (const [n, text] of Object.entries(iterFixText || {})) {
       fs.writeFileSync(path.join(dir, padded + '-REVIEW-FIX.iter' + n + '.md'), text);
     }
-    // Bounded by construction via the process seam — an unbounded spawn is an indefinite hang.
-    const res = runNode(['-e', shippedDispositionScript()], {
-      env: {
-        ...process.env,
-        REVIEW_FILE: reviewPath,
-        DISPOSITION_FILE: dispPath,
-        FIX_REPORT_FILE: fixPath,
-        PADDED: padded,
-        // The frontmatter total block 2 derives and hands to the script, so the two parsers can
-        // be reconciled. Passed through here so a test can drive the shortfall path.
-        REVIEW_TOTAL: reviewTotal === undefined ? '' : String(reviewTotal),
-      },
-    });
-    assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the shipped script must run to completion');
-    assert.strictEqual(res.exitCode, 0, 'the shipped script must exit 0: ' + res.stderr);
+    const res = runDisposition(dir, padded);
+    assert.strictEqual(res.exitCode, 0, 'the verb must exit 0: ' + res.stderr);
+    assert.doesNotMatch(res.stdout, /the phase directory /, 'the folder is a phase folder of a project');
     const ledger = fs.existsSync(dispPath) ? fs.readFileSync(dispPath, 'utf8') : null;
-    return { ledger, stdout: res.stdout, wroteNothing: /disposition unchanged/.test(res.stdout) };
+    return { ledger, stdout: res.record, wroteNothing: /disposition unchanged/.test(res.record) };
   } finally {
     cleanup(dir);
   }
@@ -477,21 +449,9 @@ describe('#3829 — code_review_gate severity surfacing', () => {
   });
 
 
-  test('docs-parity: the gate states the counts rather than the countless message alone', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('Code review: ${REVIEW_TOTAL} findings — ${REVIEW_CRITICAL} critical, ${REVIEW_WARNING} warning, ${REVIEW_INFO} info.'),
-      'code_review_gate must display the per-severity breakdown it parsed'
-    );
-  });
-
-  test('docs-parity: every frontmatter scalar read carries a first-match guard', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('grep -m1 "^status:"'),
-      'the status: read must keep its single-match guard (DEFECT.FRONTMATTER-SCALAR-BROAD-GREP)'
-    );
-  });
+  // #7879: the pins on the message text and on the first-match `grep` of the step file have their home in the
+  // rows that compare the whole printed report ("a zero-finding review reports a real breakdown" and the rows
+  // against renderGateMessage) and in the body-line rows above and below.
 });
 
 describe('#3829 — code_review_gate per-finding disposition record', () => {
@@ -581,20 +541,12 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
     // went red when path construction moved to a VALIDATED local -- while the property it names,
     // "a REVIEW-DISPOSITION sibling", was untouched. Assert the property: the ledger lands beside
     // the review, under the derived name, and REVIEW.md itself is not written.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-sib-'));
+    const dir = makePhaseDir('gsd-3861-sib-');
     try {
       const reviewPath = path.join(dir, '02-REVIEW.md');
       const reviewText = ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n');
       fs.writeFileSync(reviewPath, reviewText);
-      const res = runNode(['-e', shippedDispositionScript()], {
-        env: {
-          ...process.env,
-          REVIEW_FILE: reviewPath,
-          DISPOSITION_FILE: path.join(dir, '02-REVIEW-DISPOSITION.md'),
-          FIX_REPORT_FILE: path.join(dir, '02-REVIEW-FIX.md'),
-          PADDED: '02',
-        },
-      });
+      const res = runDisposition(dir, '02');
       assert.strictEqual(res.exitCode, 0, res.stderr);
       assert.ok(fs.existsSync(path.join(dir, '02-REVIEW-DISPOSITION.md')),
         'code_review_gate must write the disposition record to a REVIEW-DISPOSITION sibling');
@@ -633,13 +585,9 @@ describe('#3829 — code_review_gate per-finding disposition record', () => {
     );
   });
 
-  test('docs-parity: the disposition write is non-blocking', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('Code review disposition record skipped (non-blocking).'),
-      'the disposition write must never block execution flow'
-    );
-  });
+  // #7879: "the disposition write is non-blocking" is now the exit code of the verb, held by
+  // tests/gate-execute-run.process.test.cjs ("the disposition verb leaves a ledger it cannot use") and by the
+  // non-regular-file rows below.
 });
 
 // ---------------------------------------------------------------------------
@@ -671,18 +619,6 @@ describe('#3829 review round — frontmatter scoping, section anchoring, ledger 
       status: 'issues_found', critical: '1', warning: '0', info: '2', total: '3',
     });
     for (const v of Object.values(parsed)) assert.ok(!/\r/.test(v), 'no value may carry a CR');
-  });
-
-  test('docs-parity: the gate stops at the closing delimiter and strips CR before parsing', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes(`awk 'NR==1{if($0!="---") exit; next} /^---$/{closed=1; exit}`),
-      'the gate must extract only the FIRST frontmatter block, not a re-opening sed range'
-    );
-    assert.ok(
-      src.includes(`tr -d '\\r' < "$REVIEW_FILE"`),
-      'the gate must strip CR so a CRLF review cannot inject one into the message'
-    );
   });
 
   test('a section heading that merely STARTS with "Fixed Issues" does not classify findings', () => {
@@ -755,12 +691,7 @@ describe('#3829 review round — frontmatter scoping, section anchoring, ledger 
     assert.strictEqual(second.ledger, earlier, 'and leaves the older timestamp in place');
   });
 
-  test('docs-parity: section headings are anchored whole and the prior source cell is captured', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('/^##\\s+Fixed(\\s+Issues)?\\s*\\$/') && src.includes('/^##\\s+Skipped(\\s+Issues)?\\s*\\$/'),
-      'fix-report section headings must be matched whole, never by prefix'
-    );
+  test('section headings are matched whole and the finding title must agree', () => {
     // Eighth src.includes() converted -- it pinned the exact source-cell CAPTURE, and that
     // capture was the round-3 defect (a bare | failed the whole match). The property it named
     // is asserted behaviourally below: 'an escaped pipe in a deferral reason survives whole'
@@ -1118,7 +1049,7 @@ describe('#3861 round 2 — a finding the heading parser cannot match is SURFACE
       '  critical: 0', '  warning: 0', '  info: 0', '  total: 0', '---', '', 'No issues.'].join('\n');
     const out = runShippedDisposition({ reviewText: clean, reviewTotal: 0 });
     assert.strictEqual(out.ledger, null, 'no findings declared and none parsed — nothing to record');
-    assert.strictEqual(out.stdout.trim(), '', 'and nothing to say');
+    assert.strictEqual(out.stdout.trim(), 'Code review disposition skipped (status: clean)', 'and only the skip to say');
   });
 
   test('a clean review with an unparseable fix report still writes nothing — the later exit must keep firing', () => {
@@ -1136,7 +1067,8 @@ describe('#3861 round 2 — a finding the heading parser cannot match is SURFACE
     const out = runShippedDisposition({ reviewText: clean, fixText: unparseableFix, reviewTotal: 0 });
     assert.strictEqual(out.ledger, null,
       'a fix report that decides nothing is not a reason to record a ledger for a clean review');
-    assert.strictEqual(out.stdout.trim(), '', 'and nothing to say about it');
+    assert.strictEqual(out.stdout.trim(), 'Code review status clean; reconciling the fix report and any existing disposition ledger.',
+      'and nothing to say about a record');
   });
 });
 
@@ -1175,9 +1107,8 @@ describe('#3829 review round 2 — a review that reports nothing still reconcile
 });
 
 // ---------------------------------------------------------------------------
-// #3829 — the SHIPPED disposition script, driven. These tests execute the real
-// embedded script (see shippedDispositionScript), so a regression in the
-// workflow file turns them red. The mirror-based tests above are kept for the
+// #3829 — the SHIPPED disposition record, driven. These tests call the verb
+// `review disposition` (#7879), so a regression in it turns them red.The mirror-based tests above are kept for the
 // pure parsing shapes; these are the ones that hold the contract.
 // ---------------------------------------------------------------------------
 describe('#3829 — shipped disposition script (executed, not mirrored)', () => {
@@ -1309,12 +1240,12 @@ describe('#3829 review round 3 — hostile frontmatter and hand-edited ledgers',
     assert.deepStrictEqual(parsed, { status: '', critical: '', warning: '', info: '', total: '' });
   });
 
-  test('docs-parity: the frontmatter scan emits only when the closing delimiter was seen', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes('END{if (closed) printf "%s", buf}'),
-      'an unterminated frontmatter block must yield nothing'
-    );
+  test('the verb reads no value from an unterminated frontmatter block', () => {
+    const out = runShippedGateCounts({
+      reviewText: ['---', 'phase: 01', 'status: issues_found', '', '# body', '', 'total: 777', 'critical: 66'].join('\n'),
+    });
+    assert.match(out.stdout, /^Code review status unparsed: /m);
+    assert.doesNotMatch(out.stdout, /777|66/);
   });
 
 
@@ -1398,23 +1329,8 @@ describe('#3829 review round 3 — stale fix reports, fenced examples, hostile R
   // A\|\|B, a third run to converge, breaking the advertised second-run fixed point), and an escaped
   // backslash before a pipe (A\\|B) hid the pipe behind the wrong parity and left it bare in the
   // rendered table. The generator then emitted at most one bare pipe, so no property reached either; it does now.
-  // Round-3 adversarial pass. The script printed its verdict and then called process.exit(0) on the
-  // 'unchanged' branch only. Node documents process.stdout writes to pipes as ASYNCHRONOUS on
-  // POSIX, and an explicit exit can pre-empt a pending write, so on those lanes the caller can see
-  // exit 0 with no verdict line -- a hardening, not a reproduced defect: the reviewer's empty-stdout
-  // observation turned out to be its own sandbox (a bare console.log child printed nothing there
-  // either), which is stated so nobody re-reads this as evidence the drop was seen. The script now
-  // runs inside main() and leaves by return, so the loop drains stdout before exit.
-  // Shape-pinned deliberately: the property IS the absence of the call, and a behavioural test would
-  // have to race a pipe to fail. Comments are stripped first so a mention is not a match, and the
-  // match covers the dotted, bracketed and whitespace-split spellings; a call built by any other
-  // indirection is outside this pin and is what code review is for.
-  test('the shipped script never calls process.exit -- it returns, so its verdict line is never lost', () => {
-    const code = shippedDispositionScript().replace(/^\s*\/\/.*$/gm, '');
-    assert.doesNotMatch(code, /process\s*(?:\.\s*exit\b|\[\s*['"]exit['"]\s*\])/,
-      'leave main() by return; an explicit exit can drop the verdict line on a piped stdout');
-  });
-
+  // #7879: the round-3 pin "the script never calls process.exit" held the shape of the embedded script. Its property,
+  // a verdict line that is never lost, is what the `disposition unchanged` assertions read on every second run.
   test('adjacent bare pipes and a backslash-then-pipe are escaped in ONE write, then converge', () => {
     const review = ['---', 'status: issues_found', '---', '', '### CR-01: a'].join('\n');
     const prior = '| CR-01 | critical | deferred | A||B and C\\\\|D |';
@@ -1437,18 +1353,6 @@ describe('#3829 review round 3 — stale fix reports, fenced examples, hostile R
 // environment, nor the prose that tells the agent what to read.
 // ---------------------------------------------------------------------------
 
-// Every ```bash fence in a step file, in order.
-function bashFences(src) {
-  const out = [];
-  const lines = src.replace(/\r\n/g, '\n').split('\n');
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (start === -1 && /^```bash\s*$/.test(lines[i])) { start = i + 1; continue; }
-    if (start !== -1 && /^```\s*$/.test(lines[i])) { out.push(lines.slice(start, i).join('\n')); start = -1; }
-  }
-  return out;
-}
-
 describe('#3861 round 1 — step-file structural contract', () => {
   test('the step file never instructs the agent to read and execute ITSELF', () => {
     // A step file that names its own path as something to "read and execute" is
@@ -1463,93 +1367,14 @@ describe('#3861 round 1 — step-file structural contract', () => {
 
   test('the disposition instruction appears exactly once', () => {
     // The self-reference above arrived as a duplicated paragraph; the duplicate is
-    // the tell, and no linter scores markdown prose.
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    const n = src.split(/\r?\n/).filter((l) => l.startsWith('**Record a per-finding disposition.**')).length;
-    assert.strictEqual(n, 1, 'exactly one disposition instruction, not a pointer plus a body');
-  });
-
-  test('every shell block derives the variables it reads — blocks do not share a shell', () => {
-    // Each fenced block is dispatched as its own Bash call, so a variable derived in
-    // block 1 is EMPTY in block 2 — and empty is silent: the write lands on a bare
-    // `-REVIEW-DISPOSITION.md` and the step still reports success. The step's own
-    // inputs (PHASE_DIR, PHASE_NUMBER) are the only values a block may inherit.
-    const INPUTS = new Set(['PHASE_DIR', 'PHASE_NUMBER']);
-    const DERIVED = ['PADDED', 'REVIEW_FILE', 'DISPOSITION_FILE'];
-    const fences = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'));
-    assert.ok(fences.length >= 2, 'the step must still carry more than one shell block');
-    for (const [i, fence] of fences.entries()) {
-      for (const v of DERIVED) {
-        if (INPUTS.has(v)) continue;
-        // The derivation may be INDENTED or sit inside a `case` arm -- PADDED is derived by a
-        // case split so a dotted phase number does not reach `printf %02d`. Anchoring the
-        // detector at column 0 made a real derivation invisible and the guard fired on it. The
-        // property being checked is unchanged: the block must ASSIGN what it reads.
-        // A SELF-REFERENTIAL assignment is a PASS-THROUGH, not a derivation. Block 2 prefixes its
-        // `node -e` with `REVIEW_FILE="${REVIEW_FILE}" DISPOSITION_FILE="${DISPOSITION_FILE}" ...`
-        // to put them in the child's environment, and the detector counted that as deriving them.
-        // So deleting block 2's REAL derivation left this guard GREEN -- on the exact defect it
-        // was written for. Found by negative-controlling the guard rather than by reading it.
-        // (Pre-existing: the original column-0 anchor matched that same line, which is at column 0.)
-        const fenceNoPassthrough = fence.replace(
-          new RegExp('(?:^|[\\s;])' + v + '="\\$\\{' + v + '\\}"', 'gm'), ' ');
-        // Non-empty RHS required. `REVIEW_FILE=` is an assignment TOKEN and not a derivation, and
-        // the reviewer evaded the earlier predicate with exactly that. This is a cheap fast-fail,
-        // NOT the guard's authority -- see the executed guard below, which is.
-        const assigned = new RegExp('(?:^|[\\s;])' + v + '=(?![\\s;#]|$)', 'm');
-        const reads = new RegExp('\\$\\{?' + v + '\\b').test(fence.replace(new RegExp('(?:^|[\\s;])' + v + '=', 'gm'), ''));
-        if (!reads) continue;
-        assert.ok(
-          assigned.test(fenceNoPassthrough),
-          'block ' + (i + 1) + ' reads ' + v + ' without deriving it — it is empty in a fresh shell'
-        );
-      }
-    }
+    // the tell, and no linter scores markdown prose. Since #7879 the instruction is one call of the verb.
+    const blocks = shellFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))
+      .filter(({ body }) => body.includes('gsd_run review disposition '));
+    assert.strictEqual(blocks.length, 1, 'exactly one disposition instruction, not a pointer plus a body');
   });
 });
 
-
-describe('#3861 round 16 — the embedded script fits a Windows command line', () => {
-  // Block 2 runs the record-builder as `node -e "<script>"`, so the whole script is ONE
-  // argv entry. Windows caps a command line at 32767 characters (CreateProcess), and Node
-  // surfaces the overflow as ENAMETOOLONG from spawn — the process never starts. Linux's
-  // ~2 MB ARG_MAX means the Linux lane cannot see this at all: when the script crossed the
-  // cap it stayed green on ubuntu and took out 83 tests on windows-latest in one push,
-  // every one of them reporting `spawn_failed` rather than anything about length.
-  //
-  // Measured on native Windows (node v25.2.1): the largest `-e` argument that still spawns
-  // is 32728 characters; 32729 fails. The budget below sits well under that so the next
-  // addition to the script has somewhere to go — long rationale belongs in the step file's
-  // prose, which costs the command line nothing.
-  //
-  // What this guard does NOT establish, stated so it is not read as more than it is. It counts
-  // the extracted JavaScript, not the command line Windows finally serializes: the 32767 cap
-  // applies to the whole line — executable path, quoting and backslash escaping included — so a
-  // quote-heavy payload expands on the way out, and the 32728 figure above is one host's
-  // threshold rather than the CI runner's. The budget is a practical margin with room for both
-  // effects, not a proof that everything it admits will spawn.
-  const WINDOWS_CMDLINE_CAP = 32767;
-  const CMDLINE_BUDGET = 24576; // 24 KiB — the cap less ~8 KiB of deliberate headroom
-
-  test('the extracted node -e script stays well under the Windows command-line cap', () => {
-    const script = shippedDispositionScript();
-    // Anti-vacuity: a length assertion alone passes when the extractor returns '' — which is
-    // exactly what a moved fence or a renamed delimiter would produce. Bound it from BELOW
-    // first, so a broken extractor fails here instead of reporting a comfortable 0 bytes.
-    assert.ok(
-      script.length > 4096,
-      'the extractor returned ' + script.length + ' bytes — it is not reading the shipped script'
-    );
-    assert.ok(
-      script.length <= CMDLINE_BUDGET,
-      'the embedded node -e script is ' + script.length + ' characters; the budget is ' +
-      CMDLINE_BUDGET + ' and the hard Windows limit is ' + WINDOWS_CMDLINE_CAP +
-      '. Move long rationale out of the script and into the step file prose — it reads the ' +
-      'same there and costs the command line nothing.'
-    );
-  });
-});
-describe('#3861 round 2 — the shell-sharing guard, EXECUTED', () => {
+describe('#3861 round 2 — the verb derives the ledger path from its two inputs', () => {
   // The textual guard above is a fast-fail, not the authority. An adversarial pass evaded it
   // three ways -- an empty `REVIEW_FILE=`, a self-referential `REVIEW_FILE=$REVIEW_FILE`, and a
   // commented assignment -- because a structural predicate recognises assignment TOKENS, never
@@ -1588,23 +1413,13 @@ describe('#3861 round 2 — the shell-sharing guard, EXECUTED', () => {
   for (const [phaseNumber, padded] of [[intPhase, pad(intPhase)], [dotPhase, pad(dotPhase)]]) {
     test('block 2 derives its own paths and writes the ledger for phase ' + phaseNumber,
       { skip: !HAS_BASH }, () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-blk2-'));
+      const dir = makePhaseDir('gsd-3861-blk2-');
       const drawn = ' (drawn phase ' + phaseNumber + ' -> ' + padded + ')';
       try {
         fs.writeFileSync(path.join(dir, padded + '-REVIEW.md'),
           ['---', 'phase: ' + padded, 'status: issues_found', '---', '',
             '### CR-01: a finding'].join('\n'));
-        const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-        assert.ok(fence && fence.includes('DISPOSITION_FILE'), 'the disposition block must be fence 2');
-        // Scrub the DERIVED names from the inherited environment, so the claim "given only the
-        // declared inputs" is true rather than merely intended. `...process.env` is still needed
-        // for PATH/HOME, and an adversarial pass was right to call out the earlier wording.
-        const env = { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: phaseNumber, RUNTIME_DIR: ROOT };
-        for (const k of ['PADDED', 'REVIEW_FILE', 'DISPOSITION_FILE', 'FIX_REPORT_FILE']) delete env[k];
-        const res = runHook('-c', ['set -euo pipefail\n' + fence + '\n'], {
-          interpreter: 'bash', env,
-        });
-        assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the block must run to completion');
+        const res = runDisposition(dir, phaseNumber);
         assert.strictEqual(res.exitCode, 0, 'advisory: it must not abort' + drawn + ': ' + res.stderr);
         assert.ok(fs.existsSync(path.join(dir, padded + '-REVIEW-DISPOSITION.md')),
           'the ledger must land at the DERIVED path — a lost derivation writes elsewhere or nowhere' + drawn);
@@ -1655,36 +1470,17 @@ describe('#3861 round 2 — the shell-sharing guard, EXECUTED', () => {
 // every lane and euid, so it reaches the same non-reporting arm without depending on
 // permission bits at all. See the two tests at the end of this describe.
 function runShippedGateCounts({ reviewText, padded = '01', writeReview = true, mode, phaseNumber, plantDir = false, extraEnv = {} }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-'));
+  const dir = makePhaseDir('gsd-3861-');
   try {
     const reviewPath = path.join(dir, padded + '-REVIEW.md');
     if (plantDir) fs.mkdirSync(reviewPath);
     else if (writeReview) fs.writeFileSync(reviewPath, reviewText);
     if (mode !== undefined) fs.chmodSync(reviewPath, mode);
-    const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[0];
-    assert.ok(fence && fence.includes('REVIEW_COUNTS_OK'), 'the counts block must still be the first fence');
-    // `set -euo pipefail` is the point, not decoration: the step is advisory, so a
-    // non-matching grep or an unreadable review must not take the block down.
-    const script = 'set -euo pipefail\n' + fence + '\n';
-    const res = runHook('-c', [script], {
-      interpreter: 'bash',
-      // `Number(padded)` is deliberate for the integer case (strips the leading zero the way a
-      // caller's parsed phase_number does) but must not mangle a DOTTED phase: Number('03.1') is
-      // 3.1, which is what we want, while a non-numeric padded value would become NaN.
-      // `phaseNumber` overrides the derivation so a test can drive a value `padded` cannot
-      // express -- an unusable one. Otherwise PHASE_NUMBER is derived from `padded` as a caller's
-      // parsed phase_number would be.
-      env: {
-        ...process.env,
-        PHASE_DIR: dir,
-        PHASE_NUMBER: phaseNumber === undefined ? String(Number(padded)) : phaseNumber,
-        // `extraEnv` exists for ONE property: the reads pin LC_ALL=C, and a test that cannot set
-        // the ambient locale cannot prove the pin is doing anything.
-        ...extraEnv,
-      },
-    });
-    assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the counts block must run to completion');
-    return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+    // `Number(padded)` strips the leading zero the way a caller's parsed phase_number does; `phaseNumber` drives a
+    // value that `padded` cannot express. `extraEnv` sets the ambient locale.
+    const res = runDisposition(dir, phaseNumber === undefined ? String(Number(padded)) : phaseNumber, { env: extraEnv });
+    assert.doesNotMatch(res.stdout, /the phase directory /, 'the folder is a phase folder of a project');
+    return { exitCode: res.exitCode, stdout: res.report, stderr: res.stderr };
   } finally {
     cleanup(dir);
   }
@@ -1728,7 +1524,7 @@ function renderGateMessage(counts, phaseNumber) {
   const head = ok
     ? `Code review: ${counts.total} findings — ${counts.critical} critical, ${counts.warning} warning, ${counts.info} info.`
     : 'Code review found issues.';
-  return head + '\n' + `Consider running: /gsd:code-review ${phaseNumber} --fix` + '\n';
+  return head + '\n' + `Consider running: /gsd-code-review ${phaseNumber} --fix` + '\n';
 }
 
 describe('#3861 round 2 — the ledger write refuses a non-regular file', () => {
@@ -1740,20 +1536,12 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
   //   FIFO      -> readFileSync BLOCKED FOREVER, in a gate documented as never blocking;
   //   directory -> the write throws.
   const mkPhase = () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-nrf-'));
+    const dir = makePhaseDir('gsd-3861-nrf-');
     fs.writeFileSync(path.join(dir, '03-REVIEW.md'),
       ['---', 'status: issues_found', '---', '', '### CR-01: a finding'].join('\n'));
     return dir;
   };
-  const runAt = (dir) => runNode(['-e', shippedDispositionScript()], {
-    env: {
-      ...process.env,
-      REVIEW_FILE: path.join(dir, '03-REVIEW.md'),
-      DISPOSITION_FILE: path.join(dir, '03-REVIEW-DISPOSITION.md'),
-      FIX_REPORT_FILE: path.join(dir, '03-REVIEW-FIX.md'),
-      PADDED: '03',
-    },
-  });
+  const runAt = (dir) => runDisposition(dir, '03');
 
   // Skipped on win32 per the repo's existing convention for symlink-planting tests:
   // tests/settings-jsonc.test.cjs:389 skips the same class, and
@@ -1769,7 +1557,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
       const res = runAt(dir);
       assert.strictEqual(res.exitCode, 0, 'advisory: it refuses, it does not fail');
-      assert.match(res.stdout, /not a regular file/, 'and says why');
+      assert.match(res.stdout, /disposition skipped \(03-REVIEW-DISPOSITION\.md is a symbolic link\)/, 'and says why');
       assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'ORIGINAL',
         'the symlink target must not be overwritten');
       assert.ok(fs.lstatSync(path.join(dir, '03-REVIEW-DISPOSITION.md')).isSymbolicLink(),
@@ -1788,7 +1576,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
       runAt(dir);
       const res = runAt(dir);
-      assert.match(res.stdout, /not a regular file/);
+      assert.match(res.stdout, /03-REVIEW-DISPOSITION\.md is a symbolic link/);
       assert.doesNotMatch(res.stdout, /unchanged/, 'the fast path must not run ahead of the check');
       assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'ORIGINAL');
     } finally { cleanup(dir); }
@@ -1802,7 +1590,7 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
       const res = runAt(dir);
       assert.strictEqual(res.exitCode, 0);
-      assert.match(res.stdout, /not a regular file/);
+      assert.match(res.stdout, /03-REVIEW-DISPOSITION\.md is a symbolic link/);
       assert.ok(!fs.existsSync(outside), 'the write does not go through the link');
       assert.ok(fs.lstatSync(path.join(dir, '03-REVIEW-DISPOSITION.md')).isSymbolicLink());
     } finally { cleanup(dir); }
@@ -1861,41 +1649,7 @@ describe('#3861 round 2 — a DOTTED phase number does not break the step', () =
   // format one: bash prints `invalid number` and exits 1. Under `set -euo pipefail` that aborts
   // the step on its FIRST line -- the loudest possible failure from a gate that promises never to
   // block, and it takes the phase's whole review report with it.
-  // #3861 round 5, minor 1. The PADDED derivation -- the traversal fence between an
-  // attacker-influenceable phase number and a file path, plus the per-component length bound -- is
-  // duplicated verbatim across both fences, because each fenced block runs in a fresh shell and must
-  // derive what it reads. Each copy is independently tested, but nothing asserted they stay in step,
-  // and a future edit to one could silently desync the other with the suite still green. That is the
-  // shared-parallel-surface shape CLAUDE.md requires a parity test for, and it is security-relevant
-  // validation logic rather than incidental repetition.
-  //
-  // Compared LINE BY LINE rather than through a normalizing rewrite: a normalizer would have to be
-  // told what may differ, and anything it was told to tolerate would stop being asserted. Exactly one
-  // line may differ, and the test names both of its forms.
-  test('the two fences derive PADDED identically, and only the refusal message may differ', () => {
-    const fences = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'));
-    assert.strictEqual(fences.length, 2, 'the step must still carry exactly two bash fences');
-    const derivationOf = (fence, which) => {
-      const start = fence.indexOf('_pd="${PHASE_DIR:-}"');
-      const end = fence.indexOf('DISPOSITION_FILE="${_pd}/${PADDED}-REVIEW-DISPOSITION.md"');
-      assert.ok(start > -1, 'block ' + which + ' must still open the derivation with _pd');
-      assert.ok(end > start, 'block ' + which + ' must still close it by building the ledger path');
-      return fence.slice(start, end).split('\n');
-    };
-    const a = derivationOf(fences[0], 1);
-    const b = derivationOf(fences[1], 2);
-    // A parity test over an empty or trivial slice passes vacuously and pins nothing.
-    assert.ok(a.length > 20, 'the derivation must still be the substantial block this pins');
-    assert.strictEqual(a.length, b.length, 'the two derivations must have the same shape');
-    const differing = a.map((line, i) => [i, line, b[i]]).filter((e) => e[1] !== e[2]);
-    assert.strictEqual(differing.length, 1,
-      'exactly one line may differ between the two derivations; got ' + differing.length + ': ' +
-      JSON.stringify(differing.map((e) => [e[1], e[2]])));
-    assert.match(differing[0][1], /Code review reporting skipped/, 'block 1 refuses by its own name');
-    assert.match(differing[0][2], /Code review disposition skipped/, 'block 2 refuses by its own name');
-  });
-
-  test('block 1 reports a dotted phase instead of aborting', { skip: !HAS_BASH }, () => {
+  test('block 1 reports a dotted phase instead of aborting',{ skip: !HAS_BASH }, () => {
     const review = ['---', 'phase: 03.1', 'status: issues_found', 'findings:',
       '  critical: 1', '  warning: 0', '  info: 0', '  total: 1', '---', '',
       '### CR-01: a real finding'].join('\n');
@@ -2179,71 +1933,6 @@ describe('#3861 round 1 — the counts mirror is asserted against the shipped sh
     });
   }
 
-  test('every locale-sensitive tool in the step is pinned to LC_ALL=C', () => {
-    // THE CHECK THAT WOULD HAVE CAUGHT THE LAST MISS. `grep`, `sed` and `awk` all resolve
-    // [[:space:]] / [[:blank:]] through the ambient locale, and glibc's C.UTF-8 classifies U+2003
-    // as both where C and en_US.UTF-8 classify it as neither. Pass 5 pinned the grep and sed reads
-    // and the round then CLAIMED the parser was locale-independent; pass 6 found the two `awk`
-    // mapping selectors still unpinned, because that census searched for the tools it expected
-    // rather than the tools that were there. Asserting the invariant over the file is that census
-    // in a form a future edit is far less likely to slip past.
-    //
-    // WHAT THIS IS, AND WHAT IT IS NOT. It is a REGRESSION GUARD against the accident that has now
-    // happened twice — a read added or edited without its pin, in a file where every existing read
-    // has one. It is NOT a proof, and it is deliberately not written as one. It scans TEXT, so it
-    // cannot see shell or JS command structure: a name that is not written literally (`$AWK "$f"`,
-    // a command composed as `a''wk`, a command name computed inside the embedded `node -e` block)
-    // is invisible to it, and so is an executable command substitution on a physical line that
-    // begins with `#` inside a multiline quoted argument, which the comment exemption below skips.
-    //
-    // Earlier versions of this comment tried to ENUMERATE those residuals. Three adversarial passes
-    // in a row then found one more each time, which is the actual lesson: the list cannot be closed,
-    // so a comment promising a closed list is false the moment someone is cleverer than it. The
-    // examples above are illustrations, not an inventory. Its two directions are NOT symmetric, and
-    // that asymmetry is the whole operating instruction: a report is ADJUDICABLE — read the reported
-    // line together with what precedes it, since the same text can be a command or an argument to one
-    // (`  grep` is a call after `:` and a string after `printf '%s\n' \`), so the line alone does not
-    // always settle it — whereas SILENCE proves nothing at all,
-    // because the evasions above are silent and so is any evasion no one has thought of yet. So:
-    // investigate every report, and never read silence as proof that a new read is pinned.
-    //
-    // Driven, it does catch: unpinned, `env`-prefixed, wrongly-pinned (`LC_ALL=C.UTF-8`),
-    // path-qualified, line-initial, and literal-in-Node calls. Its false answers run loud rather
-    // than quiet — a trailing comment naming a tool, a tool name inside an awk program, or a path
-    // whose component starts with one (`bin/grep-wrapper`) would all trip it. That direction is the
-    // right one for a guard, and none of those shapes exists in the step today. (The illustration
-    // is deliberately not a `docs/`-prefixed path: lint-docs-guard-registration reads one of those
-    // as a real docs reference from this file and demands a baseline entry for it.)
-    // `splitLines`, not `split('\n')`: the repo's own lint bans the latter on readFileSync content
-    // (DEFECT.WINDOWS-CRLF-TEST-PORTABILITY), and a CRLF checkout would otherwise leave a stray
-    // `\r` on every line here.
-    const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-    const step = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    const offenders = [];
-    splitLines(step).forEach((line, i) => {
-      if (/^\s*#/.test(line)) return;   // prose may name an unpinned form while explaining it
-      // Blank out the PINNED calls first, then anything left naming one of these tools is unpinned.
-      // Deliberately NOT keyed on a leading `|`: every call is piped today, but a guard that only
-      // sees pipes would wave through `awk '...' < "$f"` or `$(grep ...)`, and "correct for the
-      // shapes that happen to exist right now" is the exact property that let the awk selectors sit
-      // unpinned through a whole commit that claimed otherwise.
-      const rest = line.replace(/LC_ALL=C\s+(?:grep|sed|awk)\b/g, '');
-      // The preceding-char class deliberately does NOT shield `/` or `.`: an earlier version did,
-      // and `/usr/bin/awk '...' < "$f"` sailed through it. A path-qualified call is still a call.
-      // `parsed`, `passed` and `awkward` stay unmatched, because their tool substring is preceded
-      // or followed by a word character.
-      const leftover = rest.match(/(?:^|[^A-Za-z0-9_-])(?:grep|sed|awk)\b/g) || [];
-      for (const c of leftover) offenders.push(`${i + 1}: ${c.trim()} (unpinned)`);
-    });
-    assert.deepStrictEqual(offenders, [],
-      'every grep/sed/awk in the step must be LC_ALL=C-pinned; an unpinned one makes the parse '
-      + 'depend on the machine, which is what pass 5 and pass 6 each found');
-    // `cut -d: -f2-` and `tr -d '\r'` are deliberately NOT pinned, and the exemption is principled
-    // rather than an oversight: neither resolves a character class or a collation. One splits on a
-    // single ASCII byte, the other deletes one literal byte.
-    assert.ok(/\|\s*cut -d: -f2-/.test(step), 'the cut reads are still the class-free shape');
-  });
-
   test('a zero-finding review reports a real breakdown, not the countless fallback', { skip: !HAS_BASH }, () => {
     // Minor 6. `0` is a number, so the gate must state `0 findings — 0 critical, …`
     // rather than fall back. The `case` guard rejects the empty string and non-digits;
@@ -2251,7 +1940,7 @@ describe('#3861 round 1 — the counts mirror is asserted against the shipped sh
     const shipped = runShippedGateCounts({ reviewText: FIXTURES['a zero-finding review'] });
     assert.strictEqual(shipped.stdout,
       'Code review: 0 findings \u2014 0 critical, 0 warning, 0 info.\n'
-      + 'Consider running: /gsd:code-review 1 --fix\n',
+      + 'Consider running: /gsd-code-review 1 --fix\n',
       'all four counts are numeric, so the breakdown is reported rather than withheld');
   });
 
@@ -2399,12 +2088,11 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
   });
 
   test('block 2 names the same distinction: unparsed for a read file, none for an absent one', { skip: !HAS_BASH }, () => {
-    const script = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-    const runBlock2 = (dir, padded) => runHook('-c', ['set -euo pipefail\n' + script + '\n'], {
-      interpreter: 'bash',
-      env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: String(Number(padded)) },
-    });
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-unparsed-'));
+    const runBlock2 = (at, padded) => {
+      const res = runDisposition(at, String(Number(padded)));
+      return { exitCode: res.exitCode, stdout: res.record };
+    };
+    const dir = makePhaseDir('gsd-3861-unparsed-');
     try {
       // No REVIEW.md, no ledger, no fix report -> skipped (status: none)
       let res = runBlock2(dir, '01');
@@ -2438,14 +2126,11 @@ describe('#3861 round 12 — block 2 does not compute a shortfall from a self-co
   const review = (fm) => ['---', 'phase: 01', 'status: issues_found', ...fm, '---', ...headings].join('\n');
 
   const runBlock2 = (dir) => {
-    const script = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-    return runHook('-c', ['set -euo pipefail\n' + script + '\n'], {
-      interpreter: 'bash',
-      env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
-    });
+    const res = runDisposition(dir, '1');
+    return { exitCode: res.exitCode, stderr: res.stderr, stdout: res.record };
   };
   const drive = (fm, status) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-r12-'));
+    const dir = makePhaseDir('gsd-3861-r12-');
     try {
       const body = status === undefined ? review(fm)
         : review(fm).replace('status: issues_found', 'status: ' + status);
@@ -2617,30 +2302,6 @@ describe('#3861 round 12 — block 2 does not compute a shortfall from a self-co
 
 const REVIEWER_AGENT_PATH = path.join(ROOT, 'agents', 'gsd-code-reviewer.md');
 
-// The alternations the shipped script uses to recognise a finding id. There are four —
-// the heading matcher, the prefixed-heading matcher, the ledger row re-parser, and the frontmatter `- id:` matcher —
-// and adding a prefix to only some of them is silent. The severity map below is a fourth
-// copy of the same set; it is not an alternation, so it is extracted separately.
-// This scan is by PATTERN, never a fixed list of sites, which is why round 5's new
-// matcher was absorbed with no edit here. Do not convert it to an enumeration.
-function idAlternations() {
-  const script = shippedDispositionScript();
-  return [...script.matchAll(/\(\?:((?:[A-Z]{2}\|)+[A-Z]{2})\)-/g)].map((m) => m[1].split('|').sort().join('|'));
-}
-
-// The FOURTH copy: the severity map's keys. It is not an alternation, so the extractor above cannot
-// see it — and a set that agrees in the three regexes while mis-tiering in the map is the drift the
-// guard would otherwise miss entirely.
-// (Said THIRD until round 6. The extractor finds three alternations — round 5's frontmatter `- id:`
-// matcher is the third — so the map has been the fourth copy since then. The count is prose only;
-// nothing below reads it.)
-function severityMapKeys() {
-  const script = shippedDispositionScript();
-  const m = script.match(/\{([^}]*?)\}\[id\.split/);
-  assert.ok(m, 'the severity map must still be an inline object literal indexed by the id prefix');
-  return [...m[1].matchAll(/([A-Z]{2}):/g)].map((x) => x[1]);
-}
-
 describe('#3861 round 1 — stale fix reports are stated, not silently ignored', () => {
   test('a fix report naming a different finding under a reused id says so', () => {
     // Exact-title coupling is deliberate — ids are reused across re-reviews, so a
@@ -2763,36 +2424,21 @@ describe('#3861 round 1 — stale fix reports are stated, not silently ignored',
 });
 
 describe('#3861 round 1 — finding-id prefix census', () => {
-  test('every copy of the prefix set agrees with every other', () => {
-    // The set is written out FOUR times in one script — the heading matcher, the ledger
-    // row re-parser, the frontmatter `- id:` matcher the title tracking added, and (by its
-    // keys) the severity map. Adding a prefix to some of them does not error; it drops
-    // carried rows on the next run.
-    // The count is stated for the reader; nothing below depends on it. idAlternations()
-    // scans the script by PATTERN rather than walking a fixed site list, which is why the
-    // fourth site was absorbed without a change here — this comment is the only thing that
-    // fell behind, and a guard whose population is hand-listed is the defect it would have
-    // been. Do not convert this to an enumeration.
-    const alts = idAlternations();
-    assert.ok(alts.length >= 2, 'the script must still enumerate finding-id prefixes');
-    assert.strictEqual(new Set(alts).size, 1, 'the prefix enumerations have drifted apart: ' + alts.join(' vs '));
-    // And the fourth copy, which is not an alternation: every prefix the regexes admit must either
-    // carry an explicit tier in the severity map or fall to `info` by the documented default.
-    // Without this, the three regexes can gain a prefix while the map silently mis-tiers it.
-    const mapped = new Set(severityMapKeys());
-    const admitted = alts[0].split('|');
-    const unmapped = admitted.filter((p) => !mapped.has(p));
+  test('every prefix gets a row with its severity, and the row is read back on the next run', () => {
+    // A prefix that the heading reader accepts and the ledger reader does not is silent: the carried row is
+    // dropped on the next run. So the second run has a review that no longer names any of the four.
+    const tiers = [['CR', 'critical'], ['BL', 'critical'], ['WR', 'warning'], ['IN', 'info']];
+    const review = ['---', 'status: issues_found', '---', '']
+      .concat(tiers.map(([prefix]) => '### ' + prefix + '-01: a ' + prefix + ' finding')).join('\n');
+    const first = runShippedDisposition({ reviewText: review });
+    const expected = tiers.map(([prefix, severity]) => [prefix + '-01', severity]).sort();
+    assert.deepStrictEqual(ledgerRows(first.ledger).map((r) => [r.id, r.severity]).sort(), expected);
+    const second = runShippedDisposition({
+      reviewText: ['---', 'status: issues_found', '---', '', '### CR-02: another'].join('\n'),
+      priorText: first.ledger,
+    });
     assert.deepStrictEqual(
-      unmapped, ['IN'],
-      'only IN may rely on the info default; every other admitted prefix needs an explicit tier'
-    );
-    // And the other direction, which a one-way check leaves open: a tier for a prefix the
-    // regexes never admit is dead code that reads as coverage.
-    const unadmitted = [...mapped].filter((p) => admitted.indexOf(p) === -1);
-    assert.deepStrictEqual(
-      unadmitted, [],
-      'the severity map tiers prefixes the id regexes do not admit: ' + unadmitted.join(',')
-    );
+      ledgerRows(second.ledger).filter((r) => r.id !== 'CR-02').map((r) => [r.id, r.severity]).sort(), expected);
   });
 
   test('the prefix set covers every id shape the reviewer agent emits', () => {
@@ -2811,9 +2457,11 @@ describe('#3861 round 1 — finding-id prefix census', () => {
       ...[...agent.matchAll(/IDs? beginning with\s+`?([A-Z]+)-/g)].map((m) => m[1]),
     ]);
     assert.ok(emitted.size > 0, 'the reviewer agent must still declare its finding-id shapes');
-    const known = new Set(idAlternations()[0].split('|'));
+    const review = ['---', 'status: issues_found', '---', '']
+      .concat([...emitted].map((prefix) => '### ' + prefix + '-01: a finding')).join('\n');
+    const recorded = ledgerRows(runShippedDisposition({ reviewText: review }).ledger).map((r) => r.id);
     for (const prefix of emitted) {
-      assert.ok(known.has(prefix), prefix + '- findings would get no disposition row at all');
+      assert.ok(recorded.includes(prefix + '-01'), prefix + '- findings would get no disposition row at all');
     }
   });
 });
@@ -2841,16 +2489,6 @@ describe('#3861 round 1 — fence tracking, status gating, count consistency', (
       '### CR-77: fenced', '````', '', '### CR-01: real'].join('\n');
     const rows = ledgerRows(runShippedDisposition({ reviewText: review }).ledger);
     assert.deepStrictEqual(rows.map((r) => r.id), ['CR-01']);
-  });
-
-  test('the disposition block gates on review status in shell, not in prose', { skip: !HAS_BASH }, () => {
-    // Block 1 computes REVIEW_STATUS and emits nothing, and its shell is discarded — so a
-    // condition stated only in the prose between the blocks is not available to anything. A
-    // clean re-review would otherwise rewrite a ledger it was never meant to touch.
-    const fences = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'));
-    assert.ok(fences.length >= 2, 'the step must still carry more than one shell block');
-    assert.match(fences[1], /REVIEW_STATUS/, 'block 2 must re-derive the status it is gated on');
-    assert.match(fences[1], /clean\|skipped/, 'and gate on the documented clean/skipped/empty set');
   });
 
   test('an internally inconsistent breakdown is withheld, not half-rendered', { skip: !HAS_BASH }, () => {
@@ -2906,70 +2544,20 @@ describe('#3861 round 1 — fence tracking, status gating, count consistency', (
 });
 
 // ---------------------------------------------------------------------------
-// #3861 round 1, third pass — the fidelity gap that let the second pass ship a
-// regression the whole suite was green over.
-//
-// Every test above extracts the embedded script as TEXT and runs it. Bash does
-// not: it expands the double-quoted `node -e "..."` argument first, so an
-// unescaped backtick is COMMAND SUBSTITUTION and the script Node receives is
-// not the script the tests read. That is not a hypothetical — the previous
-// commit shipped exactly that, in a code comment, and 122 green tests said
-// nothing because none of them ever asked bash what it would actually pass.
+// #3861 round 1, third pass — the status guard of the ledger: a clean or skipped
+// review writes nothing unless there is a ledger or a fix report to reconcile.
 // ---------------------------------------------------------------------------
 
-describe('#3861 round 1 — the tests must run what BASH would run', () => {
-  test('bash expansion of the node -e argument matches what the tests extract', { skip: !HAS_BASH }, () => {
-    // Ask bash for the literal argument it would hand node, and compare. This is the general
-    // guard: it catches an unescaped backtick, an unescaped $, and any other expansion the
-    // extractor's two-escape undo cannot model — none of which the behavioural tests can see.
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8').replace(/\r\n/g, '\n');
-    const open = src.indexOf('node -e "');
-    const body = src.slice(open + 'node -e "'.length);
-    const end = body.indexOf('\n" || echo ');
-    assert.ok(end !== -1, 'the node -e script must still be closed by its || echo fallback');
-    const quoted = body.slice(0, end);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-fid-'));
-    try {
-      const out = path.join(dir, 'arg.txt');
-      // `printf %s` with the SAME double-quoted string the step uses: whatever bash does to it
-      // on the way to node, it does here too.
-      const probe = 'printf %s "' + quoted + '" > ' + JSON.stringify(out) + '\n';
-      const res = runHook('-c', [probe], { interpreter: 'bash' });
-      assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the probe must run to completion');
-      assert.strictEqual(
-        res.stderr.trim(), '',
-        'bash emitted diagnostics expanding the node -e argument — an unescaped backtick or $: ' + res.stderr
-      );
-      assert.strictEqual(
-        fs.readFileSync(out, 'utf8'), shippedDispositionScript(),
-        'bash hands node a DIFFERENT script than the tests exercise'
-      );
-    } finally {
-      cleanup(dir);
-    }
-  });
-
-  // Run ONLY the status guard at the head of the disposition block — everything up to the shim
-  // preamble. runShippedDisposition drives the node script directly and never sees this shell at
-  // all, so a test written against it says nothing about the guard: it passed unchanged with the
-  // guard made unconditional, which is exactly the vacuity this helper exists to remove.
+describe('#3861 round 1 — the status guard of the disposition record', () => {
   function runDispositionGuard({ reviewText, withLedger, withFix, withIterFix }) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-grd-'));
+    const dir = makePhaseDir('gsd-3861-grd-');
     try {
       fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewText);
       if (withLedger) fs.writeFileSync(path.join(dir, '01-REVIEW-DISPOSITION.md'), '| CR-01 | critical | deferred | x |\n');
       if (withFix) fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.md'), '## Fixed Issues\n\n### CR-01: a thing\n');
       if (withIterFix) fs.writeFileSync(path.join(dir, '01-REVIEW-FIX.iter2.md'), '## Fixed Issues\n\n### CR-01: a thing\n');
-      const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
-      const cut = fence.indexOf('# Built before the command');
-      assert.ok(cut > 0, 'the disposition block must still open with its guard, then the reconcile command');
-      const script = 'set -euo pipefail\n' + fence.slice(0, cut) + '\nprintf "PROCEEDED\\n"\n';
-      const res = runHook('-c', [script], {
-        interpreter: 'bash',
-        env: { ...process.env, PHASE_DIR: dir, PHASE_NUMBER: '1' },
-      });
-      assert.strictEqual(res.outcome, OUTCOME.EXITED, 'the guard must run to completion');
-      return { proceeded: /PROCEEDED/.test(res.stdout), stdout: res.stdout, exitCode: res.exitCode };
+      const res = runDisposition(dir, '1');
+      return { proceeded: !/disposition skipped \(status:/.test(res.record), stdout: res.record, exitCode: res.exitCode };
     } finally {
       cleanup(dir);
     }
@@ -3470,10 +3058,15 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       '08 + 0 + 0 is 8, so the breakdown is consistent');
   });
 
-  test('a fence indented past three spaces is not a fence', { skip: !HAS_BASH }, () => {
+  test('a fence indented past three spaces is not a fence', () => {
     // CommonMark: at most three leading spaces open a fence; four is an indented code block.
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.match(src, /\^ \{0,3\}\(/, 'the fence matcher must bound its leading whitespace');
+    for (const [indent, expected] of [[2, ['CR-01']], [3, ['CR-01']], [4, ['CR-01', 'CR-77']]]) {
+      const fence = ' '.repeat(indent) + '```';
+      const review = ['---', 'status: issues_found', '---', '', fence, '### CR-77: between two markers', fence,
+        '', '### CR-01: real'].join('\n');
+      const rows = ledgerRows(runShippedDisposition({ reviewText: review }).ledger);
+      assert.deepStrictEqual(rows.map((r) => r.id).sort(), expected, 'indent of ' + indent);
+    }
   });
 });
 
@@ -3522,20 +3115,12 @@ describe('#3861 round 1 — an absent review still reconciles', () => {
     // The status guard proceeds when a ledger exists, so the script must tolerate the review
     // being gone: reading it unconditionally threw, the trailing fallback swallowed it, and the
     // ledger was left frozen — the exact freeze the reconciliation path exists to prevent.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3861-abs-'));
+    const dir = makePhaseDir('gsd-3861-abs-');
     try {
       const dispPath = path.join(dir, '01-REVIEW-DISPOSITION.md');
       fs.writeFileSync(dispPath, ['| CR-01 | critical | deferred | waiting on ADR-9 |',
         '| WR-09 | warning | open | - |'].join('\n'));
-      const res = runNode(['-e', shippedDispositionScript()], {
-        env: {
-          ...process.env,
-          REVIEW_FILE: path.join(dir, '01-REVIEW.md'),   // deliberately absent
-          DISPOSITION_FILE: dispPath,
-          FIX_REPORT_FILE: path.join(dir, '01-REVIEW-FIX.md'),
-          PADDED: '01',
-        },
-      });
+      const res = runDisposition(dir, '01'); // 01-REVIEW.md is deliberately absent
       assert.strictEqual(res.outcome, OUTCOME.EXITED);
       assert.strictEqual(res.exitCode, 0, 'an absent review is not an error: ' + res.stderr);
       const rows = ledgerRows(fs.readFileSync(dispPath, 'utf8'));
@@ -3571,221 +3156,41 @@ describe('#3861 round 1 — fence closers and one-letter prefixes', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The REVIEW.md lookup's phase-id handling, tested at the step file that owns it.
+// The REVIEW.md lookup's phase-id handling, tested at the verb that owns it (#4748, #7879).
 //
-// These four tests used to live in `tests/nsegment-phase-grammar.test.cjs`, inside the
-// `#4748` describe block, because that is where the lookup's gate was when #3829 moved the
-// lookup out of `execute-phase.md`. #4781 (#4628) then removed #4748's letter-axis work from
-// the grammar file, so the block that hosted them no longer exists. They are re-homed here
-// unchanged in substance: they assert properties of THIS PR's step file, not of #4748's sites,
-// and keeping them beside the step they guard is what stops an unrelated upstream revert from
-// silently deleting this PR's own coverage.
-//
-// One test did NOT come along: the assertion that `execute-phase.md`'s init parse list names
-// `padded_phase`. That is a property of #4748's site, not of this step — #4781 removed the
-// field from that list, and carrying the assertion here would only pin someone else's revert.
-//
-// The MECHANISM differs from the pre-move one and the PROPERTY does not. `execute-phase.md`
-// bound init's `{padded_phase}`; the step validates PHASE_NUMBER for shape and traversal and
-// then pads the DIGIT RUN as a STRING, carrying an optional letter and any dot segments verbatim.
-// Both refuse exactly the two shapes #4748 named: `printf "%02d"` cannot pad `03A` (prints `03`,
-// exits 1) and reads an already-padded `08` as octal (prints `00`) -- and the string pad refuses
-// them by not doing arithmetic at all, which also fixed a THIRD shape the arithmetic form got
-// wrong (`008` -> `08`). The last two tests drive that equivalence against the canonical
-// normalizer rather than asserting it.
+// The verb pads the digit run of the phase number as a string and keeps an optional letter and any dot
+// segments, so `03A` is not cut to `03` and `008` stays `008`.
 // ---------------------------------------------------------------------------
-describe('#3829 — the step\'s REVIEW.md lookup resolves a letter-suffixed phase without a shell re-pad', () => {
-  const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+describe('#3829 — the REVIEW.md lookup resolves a letter-suffixed phase as the canonical normalizer pads it', () => {
   const { normalizePhaseName } = require('../gsd-core/bin/lib/phase-id.cjs');
 
-  /**
-   * Pure: the indexes of every line containing `anchor`. Asserts the count so a site that is
-   * added, removed or renamed breaks this test loudly instead of silently narrowing what it
-   * covers (the step carries each anchor TWICE — one per markdown fence, each a fresh shell).
-   */
-  function findAnchoredLineIndexes(lines, anchor, expectedCount) {
-    const idx = [];
-    lines.forEach((l, i) => { if (l.includes(anchor)) idx.push(i); });
-    assert.equal(
-      idx.length,
-      expectedCount,
-      `expected ${expectedCount} line(s) containing ${JSON.stringify(anchor)}, found ${idx.length}`,
-    );
-    return idx;
+  /** A review named for the normalized id is found, and the record is written beside it, under the same name. */
+  function assertResolves(dir, id) {
+    const padded = normalizePhaseName(id);
+    fs.writeFileSync(path.join(dir, `${padded}-REVIEW.md`), '---\nstatus: issues_found\n---\n\n### CR-01: a finding\n');
+    const res = runDisposition(dir, id);
+    assert.equal(res.exitCode, 0, `${id}: ${res.stderr}`);
+    assert.equal(fs.existsSync(path.join(dir, `${padded}-REVIEW-DISPOSITION.md`)), true,
+      `${id}: the record must be written for ${padded}: ${res.stdout}`);
   }
 
-  /** Run `script` in bash with `env` merged in; never throws — returns { status, stdout, stderr }. */
-  function runBash(script, env) {
-    // `bash -s` reads the script from stdin, matching the former argv-less `bash` + input.
-    const r = runHook('-s', [], {
-      interpreter: 'bash',
-      input: script,
-      env: { ...process.env, ...env },
-    });
-    // A timeout, kill or spawn failure has no status; reject it rather than return a null status.
-    assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
-    if (r.exitCode === 0) {
-      return { status: 0, stdout: r.stdout.trim(), stderr: '' };
-    }
-    return { status: r.exitCode, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
-  }
-
-  /**
-   * Run one fence's derivation once per id inside ONE bash process: one spawn per fence, not one per id. The
-   * derivation is builtins and runs in milliseconds, so the spawn is the only unbounded cost, and a stalled
-   * start on a loaded runner is what a per-id shape is exposed to (macOS shard 1/3 spent the whole 15 s probe
-   * bound on one `bash -s` that had nothing to do).
-   *
-   * Each id runs in its own command substitution, a fork with no exec, so no variable carries to the next id.
-   * The derivation sits in a function body because bash 3.2 (macOS /bin/bash) cannot parse a `case` pattern's
-   * lone `)` inside `$( )`. Ids travel in the environment, word-split with globbing off, so each must be
-   * digits, uppercase letters and dots; anything else is refused up front. Each id's stderr goes to a file in
-   * the test dir (cleaned with it) and returns as a fourth field (flattened, 200 characters) for failures.
-   *
-   * Returns `[{ id, status, padded, stderr }]` in input order.
-   */
-  function padEach(deriv, ids, dir) {
-    for (const id of ids) assert.match(id, /^[0-9A-Z.]+$/, `padEach carries only digits, letters and dots: ${JSON.stringify(id)}`);
-    const script = [
-      'one() {',
-      '  set -e',
-      '  export PHASE_NUMBER="$1"',
-      deriv,
-      '  printf \'%s\' "$PADDED"',
-      '}',
-      'set -f',
-      'errf="$PHASE_DIR/.padeach.err"',
-      'for id in $PHASE_IDS; do',
-      '  out=$(one "$id" 2>"$errf"); st=$?',
-      '  err=$(tr \'\\n\\t\' \'  \' <"$errf" | cut -c1-200)',
-      '  printf \'%s\\t%s\\t%s\\t%s\\n\' "$id" "$st" "$out" "$err"',
-      'done',
-      'rm -f "$errf"',
-    ].join('\n');
-    const r = runBash(script, { PHASE_DIR: dir, PHASE_IDS: ids.join(' ') });
-    assert.equal(r.status, 0, `the batching shell exited ${r.status}: ${r.stderr}`);
-    const rows = r.stdout.split('\n').map((line) => {
-      const [id, status, padded, ...rest] = line.split('\t');
-      return { id, status: Number(status), padded: padded ?? '', stderr: rest.join('\t').trim() };
-    });
-    assert.deepEqual(rows.map((row) => row.id), ids, 'one row per id, in order');
-    return rows;
-  }
-
-  const stepLines = splitLines(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'));
-  // TWO fences — each markdown fence is a fresh shell, so each derives and looks up for itself.
-  const lookups = findAnchoredLineIndexes(stepLines, 'REVIEW_FILE="${_pd}/${PADDED}-REVIEW.md"', 2);
-  // The derivation slice each fence runs before its lookup, taken by CONTENT rather than by a
-  // line number that every edit to the file would drift.
-  const derivStarts = findAnchoredLineIndexes(stepLines, '_pd="${PHASE_DIR:-}"', 2);
-  const derivations = derivStarts.map((d, n) => stepLines.slice(d, lookups[n] + 1).join('\n'));
-
-  test('no fence re-pads the phase number with printf (fails before the fix)', () => {
-    // The defect shape, not the remedy: `printf "%0Nd"` applied to PHASE_NUMBER itself.
-    const offenders = stepLines
-      .map((l, n) => [n + 1, l])
-      .filter(([, l]) => !/^\s*#/.test(l) && /printf\s+"%0\d*d"\s+"?\$\{?PHASE_NUMBER/.test(l));
-    assert.deepEqual(offenders, [], `the step must not re-pad PHASE_NUMBER in shell: ${JSON.stringify(offenders)}`);
-    // And the pad it does perform is a STRING pad, not arithmetic: the canonical normalizer
-    // left-pads to a MINIMUM of two and otherwise preserves the run, so `$(( ))` is wrong by
-    // construction -- it collapsed `008` to `08` until round 14.
-    // Asserted as the PROPERTY, not as one spelling of it: an equivalent multi-line string pad must
-    // pass. What must not pass is arithmetic, or a pad that drops either carried part.
-    for (const d of derivations) {
-      const bound = d.split('\n').find((l) => /PADDED=/.test(l) && !/PADDED=""/.test(l));
-      assert.ok(bound, 'the derivation must bind PADDED');
-      assert.doesNotMatch(bound, /printf|\$\(\(/, `the pad must not be arithmetic: ${bound.trim()}`);
-      // What the pad must PRODUCE is asserted by the matrix and the property below, which execute
-      // it. Requiring a particular variable to appear HERE false-positives on an equivalent pad
-      // that routes the digit run through an intermediate -- driven, and it is why this stops at
-      // the defect shape.
+  test('the lookup agrees with the canonical normalizer across the letter matrix', (t) => {
+    // Every shape #4748's own tests named, plus its stated regression controls. One folder per id.
+    for (const id of ['3A', '8', '9', '08', '09', '12A', '4B', '23.1.2', '03A.1.2', '1', '06', '36.14', '08.5']) {
+      const dir = makePhaseDir();
+      t.after(() => cleanup(dir));
+      assertResolves(dir, id);
     }
   });
 
-  test('regression control: both lookup lines are unchanged', () => {
-    for (const i of lookups) {
-      assert.equal(stepLines[i].trim(), 'REVIEW_FILE="${_pd}/${PADDED}-REVIEW.md"');
-    }
-  });
-
-  test('nothing REBINDS REVIEW_FILE after the lookup', () => {
-    // The slices above stop AT the first anchored assignment, so on their own they cannot see a
-    // later line overwriting the path the fence actually consumes. Driven by an adversarial pass
-    // on this very test: inserting the expected lookup and then overriding it with
-    // REVIEW_FILE="${_pd}/WRONG-REVIEW.md" left every other assertion here green. Pin the whole
-    // file rather than the slice -- the only REVIEW_FILE= bindings permitted are the canonical
-    // lookup (once per fence) and the identity pass-through that hands it to the embedded node
-    // script as an env prefix.
-    // The predicate is deliberately wider than `^REVIEW_FILE=`: a second adversarial pass drove an
-    // INDENTED assignment and an `export REVIEW_FILE=...` straight through that anchor, both of
-    // which execute exactly like a bare one. Leading whitespace and an optional `export` are
-    // absorbed here so the accept-list below is what decides, not the spelling of the line.
-    // `+=` too: `REVIEW_FILE+=-wrong` APPENDS and executes (driven: `REVIEW_FILE=good;
-    // REVIEW_FILE+=-wrong` prints `good-wrong`), so an assignment-operator match that only sees
-    // `=` lets a real rebinding through. Third spelling found by a third adversarial pass.
-    const BIND_RE = /^\s*(?:export\s+)?REVIEW_FILE\+?=/;
-    const binds = stepLines.filter((l) => BIND_RE.test(l)).map((l) => l.replace(/^\s*(?:export\s+)?/, ''));
-    assert.equal(binds.filter((l) => l.startsWith('REVIEW_FILE="${_pd}/${PADDED}-REVIEW.md"')).length, 2,
-      'each fence must bind the canonical lookup exactly once');
-    for (const b of binds) {
-      const ok = b.startsWith('REVIEW_FILE="${_pd}/${PADDED}-REVIEW.md"')
-        || b.startsWith('REVIEW_FILE="${REVIEW_FILE}"');
-      assert.ok(ok, `REVIEW_FILE is rebound to something other than the canonical lookup: ${b}`);
-    }
-  });
-
-  test('composition: the live derivation and lookup resolve the letter phase\'s own REVIEW.md', (t) => {
-    // The executable half: run the SHIPPED lines against a fixture so the validation, the padding,
-    // the letter carry and the path construction are exercised together.
-    const dir = createTempDir();
-    t.after(() => cleanup(dir));
-    for (const [id, status] of [['3A', 'clean'], ['8', 'issues'], ['9', 'skipped']]) {
-      const emitted = normalizePhaseName(id);
-      fs.writeFileSync(path.join(dir, `${emitted}-REVIEW.md`), `---\nstatus: ${status}\n---\n# review\n`);
-      for (const deriv of derivations) {
-        const script = [
-          'set -e',
-          deriv,
-          'test -f "$REVIEW_FILE" || { echo "MISSING $REVIEW_FILE"; exit 3; }',
-          'printf \'%s %s\' "$PADDED" "$(grep -m1 "^status:" "$REVIEW_FILE" | cut -d: -f2 | tr -d " ")"',
-        ].join('\n');
-        const r = runBash(script, { PHASE_DIR: dir, PHASE_NUMBER: id });
-        assert.equal(r.status, 0, `bash exited ${r.status}: ${r.stdout} ${r.stderr}`);
-        assert.equal(r.stdout, `${emitted} ${status}`);
-      }
-    }
-  });
-
-  test('the step\'s padding agrees with the canonical normalizer across the letter matrix', (t) => {
-    // Driven, not argued: every shape #4748's own tests named, plus its stated regression controls.
-    const dir = createTempDir();
-    t.after(() => cleanup(dir));
-    const ids = ['3A', '8', '9', '08', '09', '12A', '4B', '23.1.2', '03A.1.2', '1', '06', '36.14', '08.5'];
-    for (const deriv of derivations) {
-      for (const { id, status, padded, stderr } of padEach(deriv, ids, dir)) {
-        assert.equal(status, 0, `bash exited ${status} on ${id}: ${stderr}`);
-        assert.equal(padded, normalizePhaseName(id), `padding drifted from the canonical normalizer on ${id}`);
-      }
-    }
-  });
-
-  test('property: the step\'s padding agrees with the canonical normalizer on any id it accepts', (t) => {
-    // The matrix above samples 13 shapes. #4748's guarantee at its ORIGINAL site was a DATAFLOW
-    // pin — `execute-phase.md` bound init's own `{padded_phase}`, so the lookup could not disagree
-    // with the canonical normalizer because it never computed anything. This step reconstructs the
-    // value in shell instead, so that pin is not available here and AGREEMENT is what replaces it.
-    // A 13-point sample cannot see a future canonical-grammar change land outside those 13 points;
-    // a generator can, and this is the exact blind spot rounds 3 and 5 of this PR were both about.
-    // Scoped to the ids the step's own guard ACCEPTS: a digit run within its 8-digit bound, an
-    // optional single A-Z, and optional dot segments. Milestone `N-N` forms are outside the step's
-    // domain, and are asserted nowhere here rather than silently passed.
-    const dir = createTempDir();
-    t.after(() => cleanup(dir));
+  test('property: the lookup agrees with the canonical normalizer on any id it accepts', () => {
+    // The ids the verb accepts: a digit run within its 8-digit bound, an optional single A-Z, and optional dot
+    // segments.
     // The digit run is generated as a STRING of digits, never as an integer: `String(fc.integer())`
     // can never produce a LEADING ZERO, so an integer-sourced generator silently loses the `08`/`09`
     // cases the finite matrix above already covered, and could never have reached `008`. That was
     // this property's own first cut, and the review that caught it is why the shape is spelled out.
-    // Segment depth goes to four because the repo itself exercises `1.2.3.4`. The step's grammar is
+    // Segment depth goes to four because the repo itself exercises `1.2.3.4`. The grammar is
     // unbounded in depth; four is a bound, stated rather than implied, and it is the residual here.
     const digitRun = fc.array(fc.integer({ min: 0, max: 9 }), { minLength: 1, maxLength: 8 })
       .map((ds) => ds.join(''));
@@ -3794,17 +3199,15 @@ describe('#3829 — the step\'s REVIEW.md lookup resolves a letter-suffixed phas
       fc.option(fc.constantFrom(...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'), { nil: '' }),
       fc.array(digitRun, { maxLength: 4 }),
     ).map(([run, letter, segs]) => run + letter + segs.map((s) => '.' + s).join(''));
-    // Each run draws a BATCH of ids and spends one spawn per fence on the whole batch: five runs of 10 to 25
-    // ids are at least 50 ids in ten spawns, where the previous shape covered 25 ids in fifty. A failure
-    // still shrinks to the smallest batch, and the assertion names the id that drifted.
-    fc.assert(fc.property(fc.array(PHASE_ID, { minLength: 10, maxLength: 25 }), (batch) => {
-      for (const deriv of derivations) {
-        for (const { id, status, padded, stderr } of padEach(deriv, batch, dir)) {
-          assert.equal(status, 0, `bash exited ${status} on ${id}: ${stderr}`);
-          assert.equal(padded, normalizePhaseName(id), `padding drifted from the canonical normalizer on ${id}`);
-        }
+    // One spawn per run, so the run count stays small.
+    fc.assert(fc.property(PHASE_ID, (id) => {
+      const dir = makePhaseDir();
+      try {
+        assertResolves(dir, id);
+      } finally {
+        cleanup(dir);
       }
-    }), { numRuns: 5 });
+    }), { numRuns: 20 });
   });
 });
 
@@ -4564,17 +3967,15 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
   });
 
   test('a dangling link at the ledger path is not written through', { skip: process.platform === 'win32' }, () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-'));
+    const dir = makePhaseDir('gsd-7394-');
     try {
       const target = path.join(dir, 'target.md');
       const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
       fs.writeFileSync(path.join(dir, '01-REVIEW.md'), SAME);
       fs.symlinkSync(target, ledger);
-      const res = runNode(['-e', shippedDispositionScript()], {
-        env: { ...process.env, REVIEW_FILE: path.join(dir, '01-REVIEW.md'), DISPOSITION_FILE: ledger, FIX_REPORT_FILE: path.join(dir, '01-REVIEW-FIX.md'), PADDED: '01', REVIEW_TOTAL: '' },
-      });
+      const res = runDisposition(dir, '01');
       assert.strictEqual(res.exitCode, 0, res.stderr);
-      assert.match(res.stdout, /is not a regular file/);
+      assert.match(res.stdout, /disposition skipped \(01-REVIEW-DISPOSITION\.md is a symbolic link\)/);
       assert.strictEqual(fs.existsSync(target), false);
     } finally {
       cleanup(dir);

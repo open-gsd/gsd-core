@@ -15,36 +15,30 @@ when `ISOLATION=none`; quick-batch `isolation == "none"`; execute-plan Pattern A
 none or degraded). The sequential executor's step 0 (`agents/gsd-executor.md`) refuses every commit
 when `git.base-branch --is-protected` is not `false`, so dispatching onto a protected branch without
 `git.allow_default_branch_commits: true` burns an executor run on a guaranteed refusal. This check
-asks the executor's own query first. Shell variables do not survive across Bash calls (#4915), so
-run it as its own Bash call, right before composing the dispatch. Worktree-isolated dispatch does
-not run it, and `handle_branching` does not read this file.
+asks the executor's own query first. Run it right before composing the dispatch. Worktree-isolated
+dispatch does not run it, and `handle_branching` does not read this file.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+A caller with a run record writes its run id for `{run}`. A caller without one removes `--run {run}` and, when it
+works in a workstream, adds `--ws <name>`.
 
 ```bash
-command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the dispatch check did not run" >&2; exit 1; }
-CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)
-: "${GSD_WS?}"
-IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ git.base-branch --is-protected failed; the check goes on without the answer" >&2; IS_PROTECTED=unknown; }
-if [ -z "$IS_PROTECTED" ] || [ "$IS_PROTECTED" = unknown ]; then
-  echo "⚠ Could not determine whether '$CURRENT_BRANCH' is protected — the query failed. Continuing." >&2
-elif [ "$IS_PROTECTED" != false ]; then
-  echo "PROTECTED_SEQUENTIAL_DISPATCH: '$CURRENT_BRANCH' is a protected branch and git.allow_default_branch_commits is not true; the sequential executor would refuse every commit." >&2
-  exit 3
-fi
+gsd_run check sequential-dispatch --run {run}
 ```
 
-**If the output contains `PROTECTED_SEQUENTIAL_DISPATCH`:** do not dispatch the executor. Ask the user
+The answer has `block`, `reason`, `message` and `branch`. When `reason` is `protection-unknown`, show `message` and
+continue.
+
+**If the output contains `PROTECTED_SEQUENTIAL_DISPATCH`** (`block` is true): do not dispatch the executor. Ask the user
 once with `AskUserQuestion` (when `TEXT_MODE` is active, a plain-text numbered list and the user types
 the number), naming the branch and `git.allow_default_branch_commits`:
 
 1. **Allow commits on this branch for this project** — run
-   `: "${GSD_WS?}"; gsd_run query config-set git.allow_default_branch_commits true ${GSD_WS:+--ws=${GSD_WS##* }}`, then re-run this check; it now passes.
+   `gsd_run query config-set git.allow_default_branch_commits true --run {run}` (the same rule for `{run}`), then re-run this check. It now passes.
 2. **Create a branch** — the user creates or switches to a branch, then this check is re-run on it.
 3. **Stop** — end the run without dispatching.
 
-The check halts on any value other than `false`, matching the executor's `!= "false"` predicate.
-A non-zero exit WITHOUT the marker (for example a shell that does not find `gsd_run`)
+The check blocks on every answer of the protection query except `false`, matching the executor's `!= "false"` predicate.
+A non-zero exit (for example a shell that does not find `gsd_run`)
 also means stop: do not dispatch.
 
 Never dispatch the sequential executor while this check halts. Only the "could not

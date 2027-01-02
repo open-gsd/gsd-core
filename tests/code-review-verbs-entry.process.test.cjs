@@ -15,7 +15,7 @@ const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 // These take `--phase` or `--phase-dir` and no run. Each other `review.` verb that is declared is a verb of a run.
-const OF_A_PHASE = ['review.id-seed', 'review.check-ids', 'review.open-findings', 'review.archive-pass'];
+const OF_A_PHASE = ['review.id-seed', 'review.check-ids', 'review.open-findings', 'review.archive-pass', 'review.disposition'];
 const OF_A_RUN = [
   ...Object.keys(CLI_SURFACE).filter((name) => name.startsWith('review.') && !OF_A_PHASE.includes(name)),
   'review-lane.dispatch-step',

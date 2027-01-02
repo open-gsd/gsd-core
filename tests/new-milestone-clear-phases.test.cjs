@@ -625,13 +625,8 @@ test('new-milestone.md: success_criteria includes todo linking', () => {
 
 test('execute-phase.md: close_phase_todos step exists', () => {
   assert.ok(EXECUTE_PHASE.includes('close_phase_todos'), 'close_phase_todos step should exist');
-  assert.ok(EXECUTE_PHASE.includes('resolves_phase'), 'should check resolves_phase in todos');
-});
-
-test('execute-phase.md: auto-close moves todos to completed directory', () => {
-  assert.ok(EXECUTE_PHASE.includes('.planning/todos/completed'), 'should move to completed dir');
-  assert.ok(EXECUTE_PHASE.includes('.planning/todos/pending'), 'should scan pending dir');
-  assert.ok(EXECUTE_PHASE.includes('mv "$TODO_FILE" "$COMPLETED_DIR/"'), 'should use mv to move files');
+  // #7879: the step calls one verb. What it reads and moves is executed in tests/gate-execute-run.process.test.cjs.
+  assert.match(EXECUTE_PHASE, /gsd_run (query )?todos[. ]close-phase /, 'the step closes todos through the verb');
 });
 
 test('execute-phase.md: close_phase_todos runs after update_roadmap', () => {
@@ -649,11 +644,6 @@ test('execute-phase.md: auto-close never blocks phase completion', () => {
     closeTodosSection.includes('never blocks') || closeTodosSection.includes('additive'),
     'close_phase_todos should be non-blocking'
   );
-});
-
-test('execute-phase.md: awk extracts resolves_phase from YAML frontmatter', () => {
-  assert.ok(EXECUTE_PHASE.includes('awk'), 'should use awk for frontmatter extraction');
-  assert.ok(EXECUTE_PHASE.includes('resolves_phase:'), 'awk pattern should match resolves_phase key');
 });
   });
 }

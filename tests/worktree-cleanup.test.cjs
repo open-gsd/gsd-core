@@ -26,7 +26,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const EXECUTE_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
@@ -747,10 +746,26 @@ test('#3425: helper cleanup path pins orchestrator CWD to primary worktree and c
   assert.match(content, /\[ -n "\$PRIMARY_WT" \] \|\| PRIMARY_WT=\$\(git worktree list --porcelain \| awk '\/\^worktree \/\{print substr\(\$0,10\); exit\}'\)/);
   assert.match(content, /if \[ -z "\$PRIMARY_WT" \]; then\s+echo "FATAL: could not resolve orchestrator worktree before cleanup" >&2\s+exit 1\s+fi/);
   assert.match(content, /cd "\$PRIMARY_WT" \|\| \{ echo "FATAL: cannot cd to primary worktree \$PRIMARY_WT" >&2; exit 1; \}/);
-  assert.match(content, /ORCH_BRANCH=\$\(git rev-parse --abbrev-ref HEAD\)/);
-  assert.match(content, /FATAL: orchestrator on '\$ORCH_BRANCH' but expected '\$EXPECTED_BRANCH' before worktree cleanup — refusing to merge \(#3174-class drift\)/);
-  // After #3797 architectural fix, callsites use gsd_run
-  assert.match(content, /gsd_run query worktree\.cleanup-wave --manifest "\$WAVE_WORKTREE_MANIFEST"/);
+  // After #3797 architectural fix, callsites use gsd_run. #7879: the branch check is `run wave --mark-merge`, which
+  // runs before the cleanup and stops the block when it fails.
+  const mark = content.indexOf('gsd_run run wave --run {run} --wave {N} --mark-merge || exit');
+  const clean = content.indexOf('gsd_run query worktree.cleanup-wave --manifest "$WAVE_WORKTREE_MANIFEST"');
+  assert.ok(mark !== -1 && clean > mark, 'the branch check must run before the cleanup');
+});
+
+test('#3425: the merge mark refuses a branch other than the one of the dispatch record', (t) => {
+  const { cli, git, ok, runIn } = require('./helpers/execute-run.cjs');
+  const { cleanup, createTempGitProject } = require('./helpers.cjs');
+  const proj = createTempGitProject('gsd-3425-');
+  t.after(() => cleanup(proj));
+  const run = runIn(proj, '01');
+  ok(proj, ['run', 'dispatch', '--plan', '01-01', '--run', run]);
+  const mark = () => cli(proj, ['run', 'wave', '--run', run, '--wave', '1', '--mark-merge']);
+  assert.equal(mark().exitCode, 0);
+  git(proj, ['checkout', '-q', '-b', 'drifted']);
+  const refused = mark();
+  assert.notEqual(refused.exitCode, 0, refused.stdout);
+  assert.match(refused.stderr, /FATAL: orchestrator on 'drifted' but expected .*#3174-class drift/);
 });
 
 test('#3425: cleanup-tail snippet carries the same primary-worktree pin before removal', () => {
@@ -777,19 +792,10 @@ describe('bug #48: orchestrator cwd-drift guard at execute_waves entry', () => {
     assert.ok(stepBody.includes('cwd-drift guard') && /#48/.test(stepBody), 'execute_waves entry must contain a cwd-drift guard tagged #48');
   });
 
-  test('cwd-drift guard resolves the worktree root via the Project Context seam (#48)', () => {
-    const g = stepBody.indexOf('cwd-drift guard');
-    assert.notStrictEqual(g, -1);
-    const region = stepBody.slice(g, g + 1600);
-    assert.ok(/gsd_run query project-context --raw/.test(region), 'cwd-drift guard must resolve the worktree ROOT via gsd_run query project-context --raw (#48, ADR-4908)');
-  });
-
-  test('cwd-drift guard discriminates agent worktrees by branch namespace and fails closed (#48)', () => {
-    const g = stepBody.indexOf('cwd-drift guard');
-    assert.notStrictEqual(g, -1);
-    const region = stepBody.slice(g, g + 1600);
-    assert.ok(/worktree-agent-/.test(region), 'guard must use the worktree-agent-* branch namespace as the drift discriminator (#48)');
-    assert.ok(/exit 1/.test(region), 'cwd-drift guard must fail closed with exit 1 on drift (#48)');
+  // The root resolution, the branch namespaces and the blocking verdict are held on the verb, by the cases below
+  // and by tests/execute-phase-worktree-guard.test.cjs.
+  test('cwd-drift guard asks the run for the orchestrator root (#48)', () => {
+    assert.ok(stepBody.includes('gsd_run check orchestrator-root --run {run}'), 'execute_waves must ask the verb (#48)');
   });
 
   test('cwd-drift guard does NOT blanket-refuse .claude/worktrees/ paths (#48)', () => {
@@ -1489,7 +1495,7 @@ describe('bug #630 — wave-cleanup pins to the orchestrator root, not git-workt
   const { describe: __foldDescribe } = require('node:test');
   __foldDescribe("folded:enh-48-cwd-drift-guard-e2e (consolidation epic #1969 B6 #1975)", () => {
 // allow-test-rule: integration-test-input (see #48)
-// Reads execute-phase.md to extract + execute the cwd-drift guard bash snippet against real git worktrees.
+// The cwd-drift guard is the verb `check orchestrator-root` (#7879); these cases run it against real git worktrees.
 
 'use strict';
 
@@ -1498,110 +1504,25 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { cleanup, readFileNormalized } = require('./helpers.cjs');
-const { runHook, runGit } = require('./helpers/process-seam.cjs');
+const { cleanup } = require('./helpers.cjs');
+const { runGit } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
-
-const REPO_ROOT = path.join(__dirname, '..');
-const EXECUTE_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
+const { cli, start } = require('./helpers/execute-run.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
-// ---------------------------------------------------------------------------
-// Extract the cwd-drift guard bash block from execute-phase.md
-// ---------------------------------------------------------------------------
-
-/**
- * Reads execute-phase.md and extracts the bash fenced block that implements
- * the orchestrator cwd-drift guard inside <step name="execute_waves">.
- *
- * Algorithm:
- *   1. Find <step name="execute_waves">
- *   2. After that, find the first occurrence of "cwd-drift guard"
- *   3. After that, find the first ```bash fence
- *   4. Return the body between ```bash\n and the closing ```
- *
- * Throws with a clear message if any step fails or sanity checks don't pass.
- */
-function extractCwdGuardBash() {
-  // readFileNormalized() strips \r\n -> \n at the read boundary (helpers.cjs;
-  // DEFECT.TEST-SHELL-PIPELINE-NONPORTABLE, #1700/#2650). The `\r?\n` in the
-  // fence regex below only protects the FENCE DELIMITER match — it does
-  // nothing for `\r` characters embedded in the CAPTURED BODY between the
-  // fences, which is what actually reaches spawnSync('bash', ...) in
-  // runGuard(). A prior version of this comment claimed the regex alone was
-  // "CRLF-safe"; it was not — reading through readFileNormalized() first is
-  // what makes the extracted body itself safe to execute on a Windows checkout.
-  const content = readFileNormalized(EXECUTE_PHASE_PATH);
-
-  const stepMarker = '<step name="execute_waves">';
-  const stepIdx = content.indexOf(stepMarker);
-  if (stepIdx === -1) {
-    throw new Error(`extractCwdGuardBash: could not find "${stepMarker}" in ${EXECUTE_PHASE_PATH}`);
-  }
-
-  const afterStep = content.slice(stepIdx + stepMarker.length);
-
-  const driftMarker = 'cwd-drift guard';
-  const driftIdx = afterStep.indexOf(driftMarker);
-  if (driftIdx === -1) {
-    throw new Error(`extractCwdGuardBash: could not find "${driftMarker}" after execute_waves step in ${EXECUTE_PHASE_PATH}`);
-  }
-
-  const afterDrift = afterStep.slice(driftIdx + driftMarker.length);
-
-  // Fence delimiter match via the canonical seam. `content` is already LF-only
-  // from readFileNormalized() above, so `\r?\n` here is redundant, not
-  // load-bearing — kept anyway for robustness against un-normalized input.
-  const afterDriftLines = afterDrift.split(/\r?\n/);
-  const guardFence = scanFencedBlocks(afterDriftLines).find(
-    (b) => b.closeLineIdx !== -1 && ['bash', 'sh'].includes((b.infoString || '').trim()),
-  );
-  if (!guardFence) {
-    throw new Error(`extractCwdGuardBash: could not find \`\`\`bash fence after cwd-drift guard heading in ${EXECUTE_PHASE_PATH}`);
-  }
-
-  const guardBash = afterDriftLines.slice(guardFence.openLineIdx + 1, guardFence.closeLineIdx).join('\n');
-
-  if (!guardBash.trim()) {
-    throw new Error('extractCwdGuardBash: extracted bash block is empty');
-  }
-  if (!guardBash.includes('gsd_run query project-context --raw')) {
-    throw new Error('extractCwdGuardBash: sanity check failed — extracted block does not contain "gsd_run query project-context --raw"');
-  }
-  if (!guardBash.includes('(worktree-)?agent-')) {
-    throw new Error('extractCwdGuardBash: sanity check failed — extracted block does not contain "(worktree-)?agent-"');
-  }
-
-  return guardBash;
+/** A project that holds no more than a run record needs. */
+function planningIn(dir) {
+  fs.mkdirSync(path.join(dir, '.planning'));
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{}');
 }
 
-// ---------------------------------------------------------------------------
-// Run guard helper
-// ---------------------------------------------------------------------------
-
-/**
- * Run the guard bash snippet in a given cwd using bash -c.
- * Returns { status, stderr }.
- */
-function runGuard(guardBash, cwd) {
-  // Bash FAN-OUT: this is the same execute-phase.md cwd-drift guard snippet
-  // exercised by tests/execute-phase-worktree-guard.test.cjs — a sequence of
-  // git plumbing calls (rev-parse, log, status) under one `bash`
-  // interpreter, not a single git call. 30000ms was sized for the wrong
-  // class. Same class as the observed CI failures in
-  // tests/quick-branching.test.cjs (PR #3787 run 32668773524) and
-  // tests/worktree-safety.test.cjs (`next` run 32608945654). See
-  // HOOK_FANOUT_TIMEOUT_MS in ./helpers/timeouts.cjs for the class
-  // rationale.
-  const result = runHook('-c', [gsdRunPrelude() + guardBash], {
-    interpreter: 'bash',
-    cwd,
-    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-  });
-  return { status: result.exitCode, stderr: result.stderr || '' };
+/** Ask the verb in `cwd`. A blocking verdict reads as status 1 with the message of the report. */
+function runGuard(cwd) {
+  const result = cli(cwd, ['check', 'orchestrator-root', '--run', start(cwd, '01').run]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  return { status: result.json.block ? 1 : 0, stderr: result.json.message ?? '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -1636,7 +1557,8 @@ before(() => {
   git(upstreamDir, ['config', 'user.name', 'Test User']);
   git(upstreamDir, ['config', 'commit.gpgsign', 'false']);
   fs.writeFileSync(path.join(upstreamDir, 'README.md'), '# test\n');
-  git(upstreamDir, ['add', 'README.md']);
+  planningIn(upstreamDir);
+  git(upstreamDir, ['add', 'README.md', '.planning/config.json']);
   git(upstreamDir, ['commit', '-m', 'chore: init']);
 
   // --- feature worktree: non-agent branch, path outside .claude/worktrees ---
@@ -1678,14 +1600,8 @@ after(() => {
 // ---------------------------------------------------------------------------
 
 describe('bug #48: orchestrator cwd-drift guard — executable e2e', () => {
-  let guardBash;
-
-  before(() => {
-    guardBash = extractCwdGuardBash();
-  });
-
   test('guard passes from a feature worktree on a non-agent branch (exit 0)', () => {
-    const { status, stderr } = runGuard(guardBash, featureDir);
+    const { status, stderr } = runGuard(featureDir);
     assert.equal(
       status, 0,
       `Expected exit 0 from feature worktree, got ${status}. stderr: ${stderr}`,
@@ -1693,7 +1609,7 @@ describe('bug #48: orchestrator cwd-drift guard — executable e2e', () => {
   });
 
   test('guard fails closed (exit 1) when cwd is inside an agent worktree', () => {
-    const { status, stderr } = runGuard(guardBash, agentWtDir);
+    const { status, stderr } = runGuard(agentWtDir);
     assert.equal(
       status, 1,
       `Expected exit 1 from agent worktree, got ${status}. stderr: ${stderr}`,
@@ -1708,7 +1624,7 @@ describe('bug #48: orchestrator cwd-drift guard — executable e2e', () => {
   test('guard fails closed (exit 1) from a SUBDIRECTORY of an agent worktree (root resolution)', () => {
     // git rev-parse --show-toplevel resolves to the worktree root regardless of cwd subdir.
     // The guard must catch this via the branch-name check, not the path check.
-    const { status, stderr } = runGuard(guardBash, agentSubdir);
+    const { status, stderr } = runGuard(agentSubdir);
     assert.equal(
       status, 1,
       `Expected exit 1 from agent worktree subdir, got ${status}. stderr: ${stderr}`,
@@ -1717,7 +1633,7 @@ describe('bug #48: orchestrator cwd-drift guard — executable e2e', () => {
 
   test('guard does NOT blanket-refuse a non-agent worktree located under .claude/worktrees/ (exit 0)', () => {
     // Discriminator is the worktree-agent-* branch namespace, NOT the path.
-    const { status, stderr } = runGuard(guardBash, legitUnderClaude);
+    const { status, stderr } = runGuard(legitUnderClaude);
     assert.equal(
       status, 0,
       `Expected exit 0 from non-agent worktree under .claude/worktrees/, got ${status}. stderr: ${stderr}`,
@@ -1739,7 +1655,8 @@ describe('bug #48: orchestrator cwd-drift guard — executable e2e', () => {
         return;
       }
 
-      const { status, stderr } = runGuard(guardBash, nonRepoDir);
+      planningIn(nonRepoDir);
+      const { status, stderr } = runGuard(nonRepoDir);
       assert.equal(
         status, 1,
         `Expected exit 1 when not inside a git repo, got ${status}. stderr: ${stderr}`,

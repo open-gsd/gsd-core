@@ -13,81 +13,47 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { skipIfNoShell } = require('./helpers/bash-probe.cjs');
-const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runDisposition, makePhaseDir } = require('./helpers/review-disposition.cjs');
 
-// The snippets run under no developer or system git config.
-const SNIPPET_OPTS = {
-  env: isolatedEnv({
-    home: os.tmpdir(), override: { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GSD_WS: '' },
-  }),
-};
 // The snippets are POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
 
 const ROOT = path.resolve(__dirname, '..');
-const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
 
-describe('#5506 — the disposition step reads the iteration backups', () => {
-  // The disposition step's bash loop and its node `iterOf` must classify every name alike, and like
-  // review.fix-finish, for which only <stem>.iter<digits>.md is a backup.
-  test('T6h — the backup readers agree on which names are backups (real bash, node)',
+describe('#5506 — the disposition verb reads the iteration backups', () => {
+  // The disposition verb must classify every name alike, and like review.fix-finish, for which only
+  // <stem>.iter<digits>.md is a backup. The shell readers of the step are gone: the verb owns the step.
+  test('T6h — #5506: the disposition verb agrees on which names are backups (real node)',
     { skip: BASH_SKIP }, (t) => {
     const stems = ['iter2', 'iter02', 'iter12', 'iter3', 'iter', 'iter2-notes', 'iter2.bak',
       'iterations-notes', 'iter2x.iter3'];
     const names = stems.map((s) => '01-REVIEW-FIX.' + s + '.md');
     const expected = names.map((n) => /^01-REVIEW-FIX\.iter[0-9]+\.md$/.test(n));
-    const one = (name) => {
-      const dir = createTempDir('gsd-5506-readers-');
+    const verb = (name, review) => {
+      const dir = makePhaseDir('gsd-5506-verb-');
       t.after(() => cleanup(dir));
-      fs.writeFileSync(path.join(dir, name), 'x');
-      const r = runBash(span(DISP, '_fix_any=0', 'done'), { stdout: '', rc: 0 },
-        { preamble: ['_pd="' + dir + '"', 'PADDED=01'], probe: 'echo "$_fix_any"' });
-      assert.strictEqual(r.status, 0, r.stderr);
-      return r.stdout.trim();
+      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), review);
+      fs.writeFileSync(path.join(dir, name), '## Fixed Issues\n\n### CR-01: Boom\n');
+      const res = runDisposition(dir, '1');
+      assert.strictEqual(res.exitCode, 0, res.stderr);
+      const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
+      return { record: res.record, ledger: fs.existsSync(ledger) ? fs.readFileSync(ledger, 'utf8') : '' };
     };
-    const loopReader = names.map((n) => one(n) !== '0');
-    const nodeReader = span(DISP, 'const FIX_FINAL = process.env.FIX_REPORT_FILE;', 'const iterOf');
-    const node = runBash(
-      ['node -e "const path = require(\'path\');', ...nodeReader,
-        'for (const n of process.argv.slice(1)) console.log(iterOf(n) !== null)" '
-          + names.join(' ')],
-      { stdout: '', rc: 0 },
-      { setE: false, preamble: ['export FIX_REPORT_FILE=/x/01-REVIEW-FIX.md'] });
-    assert.strictEqual(node.status, 0, node.stderr);
-    const iterOfReader = splitLines(node.stdout).filter(Boolean).map((l) => l === 'true');
-    assert.deepStrictEqual(loopReader, expected, 'disposition bash loop');
-    assert.deepStrictEqual(iterOfReader, expected, 'disposition node iterOf');
+    const reader2 = names.map((n) =>
+      !/disposition skipped \(status: clean\)/.test(verb(n, '---\nstatus: clean\n---\n').record));
+    const reader3 = names.map((n) =>
+      // A backup decides only a finding that the current review no longer lists (#7304), so the review lists another.
+      /\| CR-01 \| critical \| fixed \|/.test(verb(n, '---\nstatus: issues_found\n---\n\n### CR-02: Other\n').ledger));
+    assert.deepStrictEqual(reader2, expected, 'disposition: a backup makes a clean review worth reconciling');
+    assert.deepStrictEqual(reader3, expected, 'disposition: a backup is read as a fix report');
     assert.strictEqual(expected.filter(Boolean).length, 4, 'iter2, iter02, iter12, iter3');
-  });
-
-  // The disposition step's backup loop under zsh, whose default NOMATCH aborts an unmatched glob
-  // with `no matches found`. No backup is the common case: every non---auto run.
-  test('T6j — the disposition backup loop runs under zsh (real zsh)', (t) => {
-    if (skipIfNoShell(t, 'zsh')) return;
-    const loop = span(DISP, '_fix_any=0', '[ "$NG_WAS_SET" = true ]').join('\n');
-    // The probe exits with `_fix_any` (0 or 1), or 9 when the caller's NULL_GLOB was not restored.
-    const fixAny = (name) => {
-      const dir = createTempDir('gsd-5506-disp-zsh-');
-      t.after(() => cleanup(dir));
-      if (name) fs.writeFileSync(path.join(dir, name), 'x');
-      const script = ['set -euo pipefail', '_pd="' + dir + '"', 'PADDED=01', loop,
-        '[[ -o NULL_GLOB ]] && exit 9', 'exit "$_fix_any"'].join('\n');
-      const res = runHook('-c', [script], { interpreter: 'zsh', ...SNIPPET_OPTS });
-      return res.exitCode;
-    };
-    assert.strictEqual(fixAny(null), 0, 'no backup');
-    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2.md'), 1, 'a digit backup');
-    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2-notes.md'), 0, 'a notes-only name');
   });
 });
 

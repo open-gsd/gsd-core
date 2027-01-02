@@ -438,6 +438,11 @@ export default tseslint.config(
       // #7877: tsc-generated runtime artifacts; lint the src/*.cts sources.
       'gsd-core/bin/lib/run-context.cjs',
       'gsd-core/bin/lib/run-command-router.cjs',
+      // #7879: tsc-generated runtime artifact; lint the src/execute-run.cts source.
+      'gsd-core/bin/lib/execute-run.cjs',
+      'gsd-core/bin/lib/gate-execute-run.cjs',
+      'gsd-core/bin/lib/regression-gate.cjs',
+      'gsd-core/bin/lib/review-disposition.cjs',
       'gsd-core/bin/lib/gate-phase-not-started.cjs',
       // #6530: tsc-generated runtime artifact — lint the src/quick-resume.cts source, not this.
       'gsd-core/bin/lib/quick-resume.cjs',

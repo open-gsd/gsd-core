@@ -22363,7 +22363,6 @@ describe('documented shell blocks do not take a removal leftover for a phase (#7
     ['gsd-core/workflows/import.md', ...loop],
     ['gsd-core/workflows/verify-work.md', ...loop],
     ['gsd-core/workflows/discuss-phase.md', '(shopt -s dotglob||', '(shopt -s dotglob||'],
-    ['gsd-core/workflows/execute-phase/steps/regression-gate.md', 'PRIOR_VERIFICATIONS=$(shopt', 'PRIOR_VERIFICATIONS=$(shopt'],
     ['gsd-core/workflows/progress/steps/forensic-audit.md', 'grep -rl ', 'grep -rl '],
   ];
 
@@ -22379,6 +22378,19 @@ describe('documented shell blocks do not take a removal leftover for a phase (#7
       assert.ok(!result.stdout.includes('.remov'), result.stdout);
     });
   }
+
+  // #7879: the regression gate asks `check prior-verifications`; the same folders, the same result.
+  test('gsd-core/workflows/execute-phase/steps/regression-gate.md lists no file from a leftover', (t) => {
+    const { project, start, ok } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { phase: '02', git: false });
+    for (const folder of ['01-alpha', ...LEFTOVERS]) {
+      fs.mkdirSync(path.join(dir, '.planning', 'phases', folder), { recursive: true });
+      for (const file of FILES) fs.writeFileSync(path.join(dir, '.planning', 'phases', folder, file), 'future phase\n');
+    }
+    const found = JSON.stringify(ok(dir, ['check', 'prior-verifications', '--run', start(dir, '02').run]).verifications);
+    assert.ok(found.includes('01-alpha/'), found);
+    assert.ok(!found.includes('.remov'), found);
+  });
 
   test('gsd-core/workflows/discuss-phase.md still lists a folder that only starts like a leftover', (t) => {
     const { tmpDir, root } = fixture(t);
@@ -22469,4 +22481,66 @@ describe('a removal leftover under phases/ is not a phase (#7521)', () => {
       });
     }
   }
+});
+
+// #7879: a workflow puts a plan id and a plan file name into a shell command. Only a plan that is handed out for
+// dispatch is refused for its name: an open plan, read by a run. The release accepts these names, and each other
+// reader gets them as before.
+describe('#7879: an unusual plan file name is refused at dispatch only', () => {
+  const { cli, ok, project, start, summary } = require('./helpers/execute-run.cjs');
+  const odd = ['03-02 setup-PLAN.md', "03-02'-PLAN.md", '03-02-$(x)-PLAN.md', '03-02 über+(a),&-PLAN.md', '_03-02-PLAN.md'];
+  const phase = (t, file) => {
+    const p = project(t, { phase: '03', plans: ['03-01'] });
+    fs.mkdirSync(path.dirname(path.join(p.phaseDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(p.phaseDir, file), '---\nwave: 1\n---\n# Plan\n');
+    summary(p.phaseDir, '03-01');
+    return { ...p, run: start(p.dir, '03').run };
+  };
+  const dispatchers = (p) => [
+    ['phase-plan-index', '3', '--run', p.run],
+    ['phase-plan-index', '3', '--incomplete', '--run', p.run],
+    ['init', 'execute-phase', '3', '--run', p.run],
+  ];
+  const readers = [
+    ['phase-plan-index', '3'],
+    ['phase-plan-index', '3', '--pick', 'completion'],
+    ['init', 'execute-phase', '3'],
+  ];
+
+  for (const file of [...odd, 'plans/PLAN-02 a.md']) {
+    test(`open ${file}: each dispatch call refuses it and names it; a reader takes it`, (t) => {
+      const p = phase(t, file);
+      for (const args of dispatchers(p)) {
+        const result = cli(p.dir, args);
+        assert.notEqual(result.exitCode, 0, `${args.join(' ')}: ${result.stdout}`);
+        assert.match(result.stderr, /[Rr]ename/);
+        assert.ok(result.stderr.includes(path.basename(file)), result.stderr);
+      }
+      for (const args of readers) ok(p.dir, args);
+    });
+  }
+
+  for (const file of odd) {
+    test(`finished ${file}: each call takes it`, (t) => {
+      const p = phase(t, file);
+      summary(p.phaseDir, file.replace(/-PLAN\.md$/, ''));
+      for (const args of [...dispatchers(p), ...readers]) ok(p.dir, args);
+    });
+  }
+
+  test('a superseded plan is not handed out, so its name is not checked', (t) => {
+    const p = phase(t, odd[0]);
+    fs.writeFileSync(path.join(p.phaseDir, odd[0]), '---\nwave: 1\nstatus: superseded\n---\n# Plan\n');
+    for (const args of dispatchers(p)) ok(p.dir, args);
+  });
+
+  test('run dispatch of the name refuses it with the name to change and stores nothing', (t) => {
+    const p = phase(t, odd[0]);
+    const before = fs.readFileSync(path.join(p.planning, 'runs', `${p.run}.json`), 'utf-8');
+    const result = cli(p.dir, ['run', 'dispatch', '--run', p.run, '--plan', '03-02 setup']);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.match(result.stderr, /03-02 setup/);
+    assert.match(result.stderr, /[Rr]ename/);
+    assert.equal(fs.readFileSync(path.join(p.planning, 'runs', `${p.run}.json`), 'utf-8'), before);
+  });
 });

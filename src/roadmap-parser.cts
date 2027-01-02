@@ -1677,6 +1677,12 @@ function bracketAwareMilestoneSection(
 }
 
 /**
+ * The longest `milestone:` value that names a milestone. Readers build a regular expression from the value, and a
+ * very long one throws a SyntaxError there; a version such as `v2.0.1-rc.1` is far shorter.
+ */
+const MILESTONE_SCALAR_MAX_LENGTH = 256;
+
+/**
  * #5038: single owner for classifying a `milestone:` scalar as STATE.md spells
  * it. The frontmatter parser (FAILSAFE_SCHEMA) sees YAML null as text, so every
  * reader classifies it here. The input is an already DECODED scalar (both the
@@ -1691,7 +1697,7 @@ function bracketAwareMilestoneSection(
 function classifyMilestoneScalar(raw: string | null | undefined): { explicitNull: boolean; version: string | null } {
   if (typeof raw !== 'string') return { explicitNull: false, version: null };
   const trimmed = raw.trim();
-  if (trimmed === '') return { explicitNull: false, version: null };
+  if (trimmed === '' || trimmed.length > MILESTONE_SCALAR_MAX_LENGTH) return { explicitNull: false, version: null };
   if (isYamlNullScalar(trimmed)) return { explicitNull: true, version: null };
   // The input is already a DECODED scalar (#4998): a quote or ` #` inside it is
   // literal content, so the version is the trimmed text.
@@ -1769,10 +1775,11 @@ function readStateMilestoneScalar(stateRaw: string): string | null {
  *   expose it (its 20 callers are not the scope-axis consumers; V005's
  *   router site and `getMilestonePhaseFilter` resolve and thread it).
  */
-function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws?: string | null, phaseIdConvention?: string | null): { value: string; scope: Scope; unresolvedMilestone?: string; shippedMilestone?: string } {
+function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws?: string | null, phaseIdConvention?: string | null,
+  // The text of the STATE.md to cut by, or null for none. A caller that gives it needs no `ctx`.
+  stateText?: string | null): { value: string; scope: Scope; unresolvedMilestone?: string; shippedMilestone?: string } {
   if (ctx !== undefined) requireProjectContext(ctx, 'extractCurrentMilestoneScoped');
-  const cwd = ctx?.projectRoot;
-  if (!cwd) {
+  if (stateText === undefined && !ctx?.projectRoot) {
     // Row 1: a deliberate unscoped read (no cwd supplied) is a real answer —
     // the caller asked for no scoping, so whole-document is COMPLETE.
     return { value: stripShippedMilestones(content), scope: SCOPE.COMPLETE };
@@ -1784,8 +1791,8 @@ function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws
   // not from the in-progress bullet guess below.
   let versionFromState = false;
   try {
-    const statePath = path.join(planningDir(ctx, ws), 'STATE.md');
-    const stateRaw = platformReadSync(statePath);
+    const stateRaw = stateText !== undefined ? stateText
+      : platformReadSync(path.join(planningDir(ctx as ProjectContext, ws), 'STATE.md'));
     if (stateRaw !== null) {
       const milestoneScalar = readStateMilestoneScalar(stateRaw);
       if (milestoneScalar !== null) {
@@ -1850,7 +1857,7 @@ function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws
   let bracketScopeConvention: string | null = phaseIdConvention ?? null;
   if (phaseIdConvention === undefined) {
     try {
-      bracketScopeConvention = resolvePhaseIdConvention(ctx, ws);
+      bracketScopeConvention = resolvePhaseIdConvention(ctx as ProjectContext, ws);
     } catch { /* unresolvable convention → preserve the legacy fallback */ }
   }
   if (headingMatches.length === 0) {
@@ -3648,6 +3655,7 @@ export = {
   getMilestoneInfo,
   looksLikeMilestoneName,
   classifyMilestoneScalar,
+  MILESTONE_SCALAR_MAX_LENGTH,
   readStateMilestoneScalar,
   sameMilestoneVersion,
   getMilestonePhaseFilter,

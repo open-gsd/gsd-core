@@ -444,6 +444,7 @@ const ORCH_VERBS = {
   'check.phase-not-started': gate('phase-not-started'),
   'check.predicate': [['check', 'predicate', '--predicate', HOLDS], ['check', 'predicate', '--predicate', HOLDS, 'zzword']],
   'check.prohibition-enforcement': gate('prohibition-enforcement'),
+  'check.regression-gate': [['check', 'regression-gate', '--run', 'r'], ['check', 'regression-gate', '--run', 'r', 'zzword']],
   'check.tdd-red-evidence': gate('tdd-red-evidence'),
   'check.tdd-review-checkpoint': gate('tdd-review-checkpoint'),
   'check.ui-plan-gate': gate('ui-plan-gate'),
@@ -486,6 +487,18 @@ Object.assign(ORCH_VERBS, {
   'graphify.query': plain('graphify', 'query', 'two'),
   'graphify.status': plain('graphify', 'status'),
 });
+// #7879: the gates and probes of an execute-phase run take no word.
+for (const [verb, call] of Object.entries({
+  'executor-prompt': ['--plan', '1'],
+  'hook-gate': ['--point', 'execute:post', '--cap', 'x'],
+  'orchestrator-root': [],
+  'plan-completion': ['--plan', '1'],
+  'plan-isolation': ['--plan', '1'],
+  'plan-progress': ['--plan', '1'],
+  'prior-verifications': [],
+  'safe-resume': ['--plan', '1'],
+  'sequential-dispatch': [],
+})) ORCH_VERBS[`check.${verb}`] = plain('check', verb, ...call);
 const ORCH_FAMILY = /^(check|claude-orchestration|graphify|quick-batch|refactor)(\.|$)/;
 const ORCH_HEADS = ['check', 'claude-orchestration', 'graphify', 'quick-batch', 'refactor'];
 const VERBATIM = {
@@ -493,6 +506,8 @@ const VERBATIM = {
   'quick-batch.complete': ['description'],
   'quick-batch.merge-routing': ['detail'],
   'quick-batch.parse-args': ['text'],
+  // #7879: the values of --with and --without are flags of the run's grammar.
+  'run.resume-command': ['with', 'without'],
   // #7877: the value that a step stores in a run is the user's own text.
   'run.set': ['value'],
   // #6090: values that are the caller's own text, or (`worktree`) take the next token whatever it looks like.

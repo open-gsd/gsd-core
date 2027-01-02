@@ -21,8 +21,8 @@ describe('#7875 the launcher field of the CLI surface registry', () => {
   test('gsd_exec owns exactly the verbs of ADR-7874 D7 point 6, and each other verb is gsd_run', () => {
     const exec = Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].launcher === 'gsd_exec').sort();
     assert.deepEqual(exec, [
-      'capability.install', 'capability.update', 'check.predicate', 'check.prohibition-enforcement',
-      'review.structural-findings', 'run-with-timeout',
+      'capability.install', 'capability.update', 'check.hook-gate', 'check.predicate', 'check.prohibition-enforcement',
+      'check.regression-gate', 'review.structural-findings', 'run-with-timeout',
     ]);
     const other = Object.keys(CLI_SURFACE).filter((verb) => !['gsd_run', 'gsd_exec'].includes(CLI_SURFACE[verb].launcher));
     assert.deepEqual(other, []);
@@ -123,6 +123,7 @@ const PROCESS_STARTERS = {
   'src/capability-source.cts': ['fixed', 'git'], // install and update (gsd_exec)
   'src/commands.cts': ['git'],
   'src/config-loader.cts': ['git'],
+  'src/execute-run.cts': ['git'],
   'src/gate-codebase-drift.cts': ['git'],
   'src/gate-evaluation-scope.cts': ['git'],
   'src/gate-predicate.cts': ['caller'], // check predicate (gsd_exec)
@@ -137,8 +138,10 @@ const PROCESS_STARTERS = {
   'src/phase.cts': ['fixed'],
   'src/planning-snapshot.cts': ['git'],
   'src/pristine-baseline.cts': ['git'],
+  'src/review-disposition.cts': ['fixed'], // `query commit` of gsd-tools
   'src/prohibition-enforcement.cts': ['caller'], // check prohibition-enforcement (gsd_exec)
   'src/project-context.cts': ['git'],
+  'src/regression-gate.cts': ['caller'], // check regression-gate (gsd_exec)
   'src/review-lane-runner.cts': ['git'],
   'src/review-run.cts': ['git', 'caller'], // caller: the fallow of the project, review.structural-findings (gsd_exec)
   'src/roadmap-upgrade.cts': ['git'],

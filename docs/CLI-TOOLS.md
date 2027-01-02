@@ -480,6 +480,9 @@ node gsd-tools.cjs phase uat-passed <phase> [--require-verification]
 # Index plans with waves and status (the output is always JSON; --json is accepted and changes nothing)
 node gsd-tools.cjs phase-plan-index <phase> [--json]
 
+# One line for each plan without a SUMMARY, then the end mark
+node gsd-tools.cjs phase-plan-index <phase> --incomplete
+
 # List phases with filtering
 node gsd-tools.cjs phases list [--type planned|executed|all] [--phase N] [--include-archived]
 
@@ -1583,6 +1586,7 @@ node gsd-tools.cjs query resolve-model <agent-name> --fallback-agent gsd-executo
 
 | Flag | Effect |
 |---|---|
+| `--plan <id>` | Takes the place of `<agent-name>`: the agent is the executor that `resolve-agent --plan` gives for that plan. `--phase <n>` names the phase of the plan. An agent name together with `--plan`, or `--phase` without `--plan`, is a usage error. |
 | `--fallback-agent <name>` | When `<agent-name>` has no usable `model_overrides` entry and no catalog tier, `model` and `tier` resolve as `<name>` instead of the generic profile default. `effort` stays resolved by `<agent-name>`. A missing value (the flag as the last token, followed by another flag, or an empty value) is a usage error (`Missing value for --fallback-agent`, exit code 1), as for the other value flags. `<name>` must be a GSD agent; a value that is not one is ignored. JSON output adds `fallback_agent: "<name>"` when the fallback applied. Without the flag, output is unchanged. |
 
 **Session advisor (`host_modifiers`, #6208).** On Claude Code, when an advisor is active, the JSON output adds `host_modifiers: { "advisor": "<model>" }`. Every agent the run spawns inherits that advisor. An advisor is active when Claude Code's `advisorModel` setting is set in managed, project-local, project or user settings (the first file in that order that sets it wins) and `CLAUDE_CODE_DISABLE_ADVISOR_TOOL` is not set. The key is absent when no advisor is set, when the advisor is turned off, on any other runtime, and when GSD cannot read the value: a settings file it cannot parse, or a value outside the model-id characters `A-Za-z0-9._:/@-`. `--raw` output is unchanged. An advisor set for one session with the `--advisor` launch flag is not visible to GSD.
@@ -1775,6 +1779,14 @@ When every plan in a phase has a `SUMMARY.md`, `execute-phase` has no plan work 
 | `present-route` | any other route (`gaps_found`, `human_needed`, `unparseable`, `phase_dir_not_found`) |
 
 The three plan-index exits never read the report, so they answer even when the report's `status` is outside the closed set; every other decision reads it and fails with `verification_status_invalid` like `verification status`. The branch is derived from the same `VERIFICATION_ROUTES` table as `verification status`, not a second one.
+
+With `--run <id>` the command takes no phase folder and no flag:
+
+```bash
+node gsd-tools.cjs verification all-summarized --run <id>
+```
+
+The filters are the `--wave` and `--gaps-only` of the run. The command reads the plan index, the roadmap checkbox and the report of the phase folder itself. The answer holds `decision`, `status`, `next_action` and `next_command`; the three are `null` when the decision did not need the report. A plan index or a `ROADMAP.md` that cannot be read is an error, never a decision.
 
 ---
 
@@ -2131,7 +2143,7 @@ node gsd-tools.cjs frontmatter validate <file> --schema plan|summary|verificatio
 
 A workflow run has one record on disk. `run start` reads the typed arguments of a workflow, checks them, and writes the record. Each later call names the run id. See [ADR-7874](adr/7874-workflow-run-context.md) (#7877).
 
-The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `code-review` and `sync-skills`.
+The workflows with a run are `add-backlog`, `add-phase`, `insert-phase`, `edit-phase`, `remove-phase`, `mvp-phase`, `quick`, `quick-batch`, `fast`, `execute-phase`, `verify-work`, `code-review` and `sync-skills`.
 
 ```bash
 # Start a run. The arguments stand after `--`, or come from a quoted heredoc.
@@ -2145,7 +2157,16 @@ gsd_run run get --run <id> [<key>]
 gsd_run run set --run <id> --key <key> (--value <value> | --stdin)
 
 # Print the command that continues the run
-gsd_run run resume-command --run <id>
+gsd_run run resume-command --run <id> [--without <flag>]... [--with "<flag> <value>"]...
+
+# Store the time and the branch of the dispatch of one plan
+gsd_run run dispatch --run <id> --plan <plan-id>
+
+# Read a wave, record a failed gate, or record HEAD before the merge
+gsd_run run wave --run <id> --wave <n> [--failure install|build|test] [--mark-merge] [--installed]
+
+# Store the collected test files, one path on each line
+gsd_run run test-files --run <id> --stdin
 
 # Print the open runs
 gsd_run run list
@@ -2154,7 +2175,7 @@ gsd_run run list
 gsd_run run end --run <id>
 ```
 
-`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `phase_padded`, `phase_file_prefix`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
+`run start` prints `run`, `workflow`, `workstream`, `values`, `derived`, `resumed` and `notices`. `derived` holds `planning_root`, `roadmap_path`, `state_path`, `requirements_path`, `phase_padded`, `phase_file_prefix`, `phase_dir`, `workstream_args` and `resume_command`. These values are computed at each read and are not stored.
 
 An argument that the workflow does not take stops the start, and no record is written. Examples are an unknown flag, a flag without a value, a second word after a phase number, and a missing argument. The message holds the usage line.
 
@@ -2164,8 +2185,32 @@ A phase folder name must not hold a quote, a backtick, `$`, a backslash or a con
 
 The record is in `runs/` of the planning folder, or of the workstream. Git ignores the folder. `run start` removes a record that did not change for 30 days.
 
+`run dispatch`, `run wave` and `run test-files` write the typed state of an `execute-phase` or `verify-work` run. A second dispatch of a plan replaces the first. `run dispatch` prints `plan`, `at`, `branch`, `unit` (the commit scope), `summary_file` (relative to the phase folder) and `file_part`. It refuses a plan file without a plan number. It refuses a plan that has the commit scope or the SUMMARY name of another plan, when one of the two is open. With `--run`, `phase-plan-index` has a warning for each SUMMARY that counts for more than one plan, when one of those plans has no SUMMARY of its own. `run wave` prints `wave`, `failures`, `head_before_merge`, `install_failed` and `failure_count`. `failure_count` counts the failures of all waves of the run. `--mark-merge` fails when the checkout is not on the branch of the newest dispatch of the run; without a dispatch it does not check. `--failure install` sets `install_failed` and clears `head_before_merge`. `--installed` clears both. `--installed` with `--failure` is refused. `run resume-command --without` leaves a flag out, and `--with` sets a flag. The flag must be a flag of the workflow. The run does not change.
+
 `run start` and `run list` refuse a global `--run`: for `run start`, a run id belongs in the text of the arguments. `--run <id>` is a global flag of each other verb. The verb then acts on the workstream of the run, and `--ws` with a different name is refused. In each argument, `@run:<key>` becomes the value of the run, one time. An unknown key stops the call. Without `--run`, nothing is replaced.
 
+`init execute-phase --run <id>` takes the phase and the flags from the run. It adds `runtime`, `use_worktrees`, `stall_detect_interval_minutes`, `stall_threshold_minutes`, `submodule_paths`, `context_window`, `execute_post_hooks` and `blocking_anti_pattern_files`. A run without `--auto` sets `workflow._auto_chain_active` to `false`. `--tdd` of the run applies to the hooks and to `phase tdd-applicable`, and does not change the configuration.
+
+The `check` verbs of an `execute-phase` run use the plan, the phase and the typed state of the run. Each verb needs `--run <id>`, and each gate prints `block`, `reason` and `message`. Evidence that the verb cannot read never passes.
+
+| Verb | Answer |
+|------|--------|
+| `check plan-completion --plan <id>` | `state`, `summary_exists`, `summary_is_new` and `commits_found` for a dispatched plan |
+| `check plan-progress --plan <id> [--harness-worktree]` | `last_plan_commit`, `last_branch_commit`, `idle_minutes` and `stalled`. With `--harness-worktree` the plan commit is looked for on every local branch, else on the branch of the dispatch |
+| `check safe-resume --plan <id>` | Blocks a plan with stranded or partial work |
+| `check orchestrator-root` | Blocks a run that does not stand in the orchestrator root |
+| `check plan-isolation --plan <id> [--use-worktrees <true\|false>]` | `use_worktrees` for the plan. It is false when the caller passes `false`. A plan that the index does not give is blocked, also then. |
+| `check sequential-dispatch` | Blocks a sequential dispatch that is not safe |
+| `check executor-prompt --plan <id> [--create]` | With `--create`, `prompt_file`. Without it, the checked `prompt` |
+| `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
+| `check prior-verifications` | `verifications`, the verification reports of every phase but the current one |
+| `check regression-gate` | `command`, `exit_code`, `block`, `reason` and `message` for the resolved test command, run bounded by `workflow.test_gate_timeout` |
+
+`phase-plan-index <phase> --incomplete` prints one JSON object on a line for each plan without a SUMMARY, then `END OF INCOMPLETE PLANS`. When the phase cannot be read, the command fails and prints no end mark.
+
+A run hands out each open plan for dispatch. An open plan is a plan that has no completion record and is not superseded. The name of its file must start with a letter or a digit, and then has only letters, digits, `.`, `_` and `-`. With `--run`, `phase-plan-index` and `init execute-phase` refuse another name and write nothing. Rename the plan file, and its SUMMARY if it has one. A run takes a plan of the nested `plans/` layout, and its id is the path, such as `plans/PLAN-01-setup.md`. A run refuses an open plan in a file named `PLAN.md`, which has no id. Rename it to `<phase>-01-PLAN.md`. Without `--run`, and for a finished or superseded plan, each call accepts the name.
+
+With `--run`, `state begin-phase --phase <n>` without `--name` and `--plans` finds the name and the plan count itself. It then fails for a phase that has no folder and no entry in `ROADMAP.md`. Without `--run`, it does neither.
 ### Code review and skill sync
 
 These verbs read the arguments from the record of a `code-review` or `sync-skills` run (#7878). The workflows `code-review` and `code-review --fix` use the `code-review` run.
@@ -2577,6 +2622,10 @@ An entry of `depends_on` is copied from the classifier's `cross_refs` as written
 
 The check is lenient about its input: a classification with no `depends_on`, or one that is not a list, has no edges; a blank or non-string entry, and a path that is not a classified `source_path`, are dropped (except that, with no project root, a dangling entry listed by a classification with an absolute `source_path` exits 1 as above); `./a.md` and `a.md` name the same document, `\` and `/` are the same separator, and a `?query` or `#fragment` is ignored (`specs/a.md?plain=1` names `specs/a.md`). A classification file must be a regular file (a symbolic link is refused; the file is opened with `O_NOFOLLOW`, and where that flag does not exist, as on Windows, an `lstat` before the open and a device/inode check against the opened descriptor refuse a link and a swapped file) of at most 1 MiB, `--dir` may hold at most 5000 `*.json` files, and the files together may hold at most 16 MiB (16777216 bytes; a directory of more is refused, naming the limit, before the cycle search runs). A missing `--dir` flag, an unreadable directory, a refused file or a file that is not valid JSON is refused on stderr with exit 1 and nothing on stdout.
 
+### `todos close-phase --phase <n>`
+
+The command moves each pending todo with that `resolves_phase` to the completed folder. It commits the move, unless `commit_docs` is off. It prints `closed`, the file names.
+
 ### `todo match-phase <phase>`
 
 Ranks the pending todos in `.planning/todos/pending/*.md` by relevance to a phase. Each todo's `title:` (default `Untitled`), `area:` (default `general`) and `files:` lines are read; the rest of the body contributes its first 200 characters. Output: `{phase, matches, todo_count}`, where `matches` is `[{file, title, area, score, reasons}]` for every todo scoring above zero, highest score first, and `todo_count` is the number of pending todos read. The score is the sum of:
@@ -2742,7 +2791,10 @@ gsd-tools query review.id-seed (--phase <N> | --phase-dir <dir>) [--raw]
 gsd-tools query review.check-ids (--phase <N> | --phase-dir <dir>) [--raw]
 gsd-tools query review.open-findings (--phase <N> | --phase-dir <dir>) [--scope critical_warning|all] [--fix-report <path>] [--format json|ids|summary|carried [--carried-out <path>]]
 gsd-tools query review.archive-pass (--phase <N> | --phase-dir <dir>) [--raw]
+gsd-tools query review.disposition --phase-dir <dir> --phase-number <n> [--phase <phase>]
 ```
+
+`review disposition --phase-dir <dir> --phase-number <n>` prints the code review report of a phase. `--phase-number` is the phase part of the file names. `--phase` names the phase in the command that the report prints. Without `--phase`, the command uses `--phase-number`. A `--phase` that is not one plain word skips the report. The verb also writes the disposition ledger beside the review, and commits it unless `commit_docs` is off. The output is text, and the exit status is always 0. The verb keeps each recorded disposition and each line that a person wrote. A folder that exists must be a phase folder inside a `phases` directory of `.planning`, and no `<NN>-REVIEW*` file in it can be a symbolic link. Otherwise the verb reports that it skipped the step, and it reads and writes nothing.
 
 Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass writes the phase's single `<NN>-REVIEW.md`, and a re-review is narrowed to the files changed since the last one, so without these verbs the earlier findings leave the report, a later pass numbers from `CR-01` again (the disposition ledger keys rows by id, so a reused id drops an earlier decision) and `--fix` reads only the latest pass. Each takes `--phase <N>` (any form `phase-plan-index` takes, such as `7` or `07`) or `--phase-dir <dir>`, which must be a real directory (not a symbolic link) directly inside a `phases` directory of the project's `.planning` directory, else the verb refuses it and touches nothing. Only a file named exactly `<NN>-REVIEW.md` is the review (`<NN>-UI-REVIEW.md` and `<NN>-EVAL-REVIEW.md` are other reports). Every artifact is opened without following a link and read through that one descriptor. A failure under the default JSON output is `{ "ok": false, "error": "…" }` with exit 0, except a usage refusal, checked before the phase directory is resolved: `review.open-findings --carried-out <file>` without `--format carried` prints `Error: --carried-out is only for --format carried` to stderr and exits 1, and so does an unknown `--format`. A failure under `--raw` (`review.id-seed`, `review.check-ids`, `review.archive-pass`) or under `--format ids|summary|carried` (`review.open-findings`) prints nothing on stdout: the error goes to stderr and the exit status is 1. The workflows treat a failed `review.id-seed` or `review.check-ids` as "no history" and carry on, and never write the error into a file they hand to an agent; a failed `review.archive-pass` stops the review, because a pass would otherwise overwrite a report that was not kept, a failed `review.open-findings --format ids` check keeps the `--fix` clean exit from being taken, and a failed `review.open-findings --format carried` stops the `--fix` run.
 
@@ -2953,6 +3005,8 @@ node gsd-tools.cjs from-gsd2 [--path <dir>] [--force] [--dry-run]
 node gsd-tools.cjs commit <message> [--files f1 f2] [--files-removed f3 dir/] [--amend] [--no-verify]
 ```
 
+> `--files` patterns: a `*` in the file name of an entry names the matching files of that folder, so the caller needs no shell to expand it. Names that start with a dot do not match. A pattern without a match is reported in `skipped_files`.
+
 > `--files-removed <paths>` (#4208): the caller-declared deletions. A `--files` entry that is missing on disk is skipped, never staged as a deletion (#2014) — so a moved file's old path cannot be recorded through `--files` at all, and the only form that recorded a move was a directory entry, which also commits any unrelated file sitting in that directory. Each `--files-removed` entry names a file, or a directory whose tracked-but-absent files are the removals; those paths are staged as deletions and join the commit pathspec. "Tracked" means in the index or in `HEAD`, so a deletion the caller already staged with `git rm` is committed too; "present" is the path itself (`lstat`), so a symlink counts as present even when its target is gone. A file entry that is still present on disk fails the commit closed (`reason: 'staging_failed'`); a path git never tracked is a no-op. Absence alone is not removal: an index entry that is absent from the worktree by design — a submodule gitlink, a skip-worktree (sparse-checkout) path, an assume-unchanged path, an unmerged entry, an intent-to-add (`git add -N`) entry — is never staged as a deletion; under a directory entry it is left alone like a present file, and named directly (by any spelling that resolves to it) it fails closed naming the state. On a staging failure the rollback puts back every index entry this call removed with its recorded mode and blob (`update-index --cacheinfo`), including on an unborn `HEAD` where `git reset` has nothing to restore from; like the addition-side reset it is best-effort — an index that cannot be written reports the staging error, not a clean rollback. `--files` keeps its skip-if-missing contract unchanged. A move is therefore `--files new/path --files-removed old/path`. GSD's own `close_phase_todos` step (`execute-phase.md`) uses exactly that form, naming each moved todo on both sides rather than passing the two directories: a directory entry would also commit an unrelated todo a concurrent session dropped into `pending/` or `completed/` while the phase was closing.
 
 > `--no-verify`: Skips pre-commit hooks. Used by parallel executor agents during wave-based execution to avoid build lock contention (e.g., cargo lock fights in Rust projects). The orchestrator runs hooks once after each wave completes. Do not use `--no-verify` during sequential execution — let hooks run normally.
@@ -2969,7 +3023,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`. `capability install` and `capability update` are an exception: run them as `node gsd-exec.cjs <verb>`, because `gsd-tools.cjs` refuses them with exit `2`.
 
-A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate` and `task is-behavior-adding --task-content`. These are not refused when bare: `git base-branch --is-protected`, which warns and reads an empty branch name; and `--files`, `--deletions`, `--log-file`, `--executor-runtime` and `--note` of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete`, which count as not given when they are the last argument. Those five take the next argument whatever it looks like, so a mistyped flag right after one of them is read as its value.
+A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate` and `task is-behavior-adding --task-content`. These are not refused when bare: `git base-branch --is-protected`, which warns and reads an empty branch name; and `--files`, `--deletions`, `--log-file`, `--executor-runtime` and `--note` of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete`, which count as not given when they are the last argument. Those five take the next argument whatever it looks like, so a mistyped flag right after one of them is read as its value. `--unit` of `worker-record` also counts as not given when it is the last argument. An empty `--unit ""` is refused.
 
 ### Capability lifecycle
 
@@ -3018,7 +3072,7 @@ Reading session history, and writing artifacts from an analysis of it. Session h
 | `docs-init` | Print the project context of `/gsd-docs-update` as JSON. Writes nothing. |
 | `git base-branch [--is-protected <branch>]` | Print the base branch, or `true`/`false` for whether a branch is protected (`true` when that cannot be verified). `--is-protected` must come first. |
 | `run-with-timeout <seconds> [--] <command> [args…]` | Run through `gsd_exec`. Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
-| `agent classify-failure <text>…` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. |
+| `agent classify-failure <text>…` \| `--reply-file <path>` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. `--reply-file` reads a `gsd-reply-*` file of `mktemp` and removes it. It reads at most the first 1 MiB. |
 | `workstream set <name> \| --clear` | Make an existing workstream the active one, or clear it. A name that is invalid or has no workstream is reported in the JSON `error` field. |
 
 ### Intel maintenance
@@ -3054,9 +3108,9 @@ These sit beside the verbs under [Worktree Commands](#worktree-commands). A usag
 | --- | --- |
 | `worktree cleanup-wave --manifest <path>` | Merge the branches a wave manifest records into the current checkout and remove their worktrees. Prints JSON; exits 1 when the cleanup is not complete. |
 | `worktree reap-orphans` | Remove locked worktrees whose owning process has ended and whose branch is merged into the default branch and whose folder holds no uncommitted work or data found nowhere else, and leftover directories under `.claude/worktrees` that hold nothing unrecoverable; prune stale worktree records. Prints JSON and exits 0. |
-| `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Write `<worktree>.worker.json` for a running worker. Refused with exit 1 while that record says one is running. |
-| `worktree worker-status (--path <worktree> \| --root <dir>)` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of `--path` and `--root` is required, and either one without a value is refused. `needsReconciliation` marks a worker recorded as running whose process has ended. |
-| `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Mark the worker's record complete with its exit status. Exits 1 when there is no record. |
+| `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--unit <unit>] [--log-file <path>] [--executor-runtime <r>]` | Write `<worktree>.worker.json` for a running worker. `--unit` is the commit scope that `run dispatch` printed. A later session reads it from the record. A value that is not a commit scope is refused with exit 2. Refused with exit 1 while that record says one is running. |
+| `worktree worker-status (--path <worktree> \| --root <dir>)` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of `--path` and `--root` is required, and either one without a value is refused. `needsReconciliation` marks a worker recorded as running whose process has ended. A record with a `unit` that is not a commit scope has the state `unreadable`, as a torn record has. |
+| `worktree worker-complete --path <worktree> --exit-code <n> [--note <text> \| --note-stdin]` | Mark the worker's record complete with its exit status. Exits 1 when there is no record. |
 
 ---
 
@@ -3229,7 +3283,7 @@ node gsd-tools.cjs worktree record-agent \
   [--files "<space-separated declared paths>"]
 ```
 
-**`worktree record-agent`** appends one `{agent_id, worktree_path, branch, expected_base}` entry to an already-initialized manifest, validating every field **at write time using the same rules the `cleanup-wave` reader enforces** — `--branch` must match the disposable `^(worktree-)?agent-[A-Za-z0-9._/-]+$` namespace (accepts both `agent-<id>` and legacy `worktree-agent-<id>`), and `--path`/`--branch`/`--base` must be non-empty. `--agent-id` is required (write-strict), even though the reader treats it as optional. A missing or garbled field — or a duplicate `(worktree_path, branch)` the reader would dedup away — fails loudly with a recovery hint and a non-zero exit **without** writing, instead of appending an under-populated or silently-dropped entry. Whitespace-only `--path`/`--base` are rejected (values are trimmed). The on-disk manifest shape is unchanged unless `--files` is supplied (see below); the reader still re-derives `allowed_bases`, and the orchestrator still initializes the empty `{orchestrator_root, worktrees: []}` shell inline before any agent is recorded. `--files`/`--deletions` values are whitespace-separated: a value containing a comma is rejected with `reason:"comma_joined_scope"` and a hint naming the space separator, and nothing is written (#6510).
+**`worktree record-agent`** appends one `{agent_id, worktree_path, branch, expected_base}` entry to an already-initialized manifest, validating every field **at write time using the same rules the `cleanup-wave` reader enforces** — `--branch` must match the disposable `^(worktree-)?agent-[A-Za-z0-9._/-]+$` namespace (accepts both `agent-<id>` and legacy `worktree-agent-<id>`), and `--path`/`--branch`/`--base` must be non-empty. `--agent-id` is required (write-strict), even though the reader treats it as optional. `--agent-id` and `--base` take letters, digits and `._:@/~^-` only, and start with a letter or a digit. A missing or garbled field — or a duplicate `(worktree_path, branch)` the reader would dedup away — fails loudly with a recovery hint and a non-zero exit **without** writing, instead of appending an under-populated or silently-dropped entry. Whitespace-only `--path`/`--base` are rejected (values are trimmed). The on-disk manifest shape is unchanged unless `--files` is supplied (see below); the reader still re-derives `allowed_bases`, and the orchestrator still initializes the empty `{orchestrator_root, worktrees: []}` shell inline before any agent is recorded. `--files`/`--deletions` values are whitespace-separated: a value containing a comma is rejected with `reason:"comma_joined_scope"` and a hint naming the space separator, and nothing is written (#6510).
 
 `--files` is optional (#2596). When supplied it records the plan's declared `files_modified` — the same whitespace-separated `PLAN_FILES` list the per-plan worktree gate already builds — as an extra `files_modified` array on the entry, and `cleanup-wave` then reports any path the branch committed outside it. A blank or omitted `--files` writes no field at all, leaving the 4-field on-disk shape untouched, and the scope check is simply skipped for that entry: an unrecorded scope means *unknown*, never *declares nothing*. Values are compared against a diff, never opened as paths and never passed to a shell.
 

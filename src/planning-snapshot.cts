@@ -1325,7 +1325,7 @@ function buildPerPhasePlanScanFields(
       .sort((a, b) => a - b);
     planNumbering.push({ phaseDir, planNums });
 
-    for (const orphan of findOrphanSummaries(planFiles, summaryFiles)) {
+    for (const orphan of findOrphanSummaries(planFiles, summaryFiles, scanPhasePlans.pairingPhase(fullPhaseDir))) {
       orphanSummaries.push({ phaseDir, orphanSummary: orphan });
     }
 

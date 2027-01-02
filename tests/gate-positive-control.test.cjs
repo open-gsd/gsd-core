@@ -417,3 +417,17 @@ gateControl({
     args: (dir) => [path.join(dir, 'req.json')],
   },
 });
+
+gateControl({
+  gate: 'execute-run',
+  module: require('../gsd-core/bin/lib/gate-execute-run.cjs'),
+  fn: 'evaluateExecuteRunGate',
+  // #7879: the orchestrator-root gate reads the checkout only; the run id names no record.
+  input: (dir, args) => ({ ctx: require('./helpers/project-context-stub.cjs').stubProjectContext(dir), verb: 'orchestrator-root', args, runId: 'r1' }),
+  red: 'block',
+  expectRed: { reason: 'not-a-worktree' },
+  // Waves never run outside a git work tree (#48).
+  redScenario: { args: [] },
+  // The orchestrator's own checkout, on its own branch.
+  greenScenario: { git: true, args: [] },
+});

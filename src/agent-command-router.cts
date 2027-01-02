@@ -6,11 +6,17 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { output, error, ERROR_REASON } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- export= CommonJS module (#6053)
 import cliSurface = require('./cli-surface.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- export= CommonJS module (#6053)
+import shellProjection = require('./shell-command-projection.cjs');
+const { platformRemoveSync } = shellProjection;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -104,6 +110,43 @@ function classifyAgentFailure(body: unknown): AgentFailureResult {
   return { class: AGENT_FAILURE_CLASSES.UNKNOWN_FAILURE };
 }
 
+/** The bytes of a reply that are read: a longer one is classified by its start. */
+const MAX_REPLY_BYTES = 1024 * 1024;
+
+/**
+ * The text of a reply file, which is then removed. Only a regular file (no link) with a `gsd-reply-` name, directly
+ * in the temporary folder, is taken. The folders are compared as real paths: the temporary folder can be a link, and
+ * it can have a short name on Windows.
+ */
+function takeReplyFile(file: string): string {
+  const refuse = (why: string): never => error(`--reply-file takes a gsd-reply-* file of mktemp: ${why}`, ERROR_REASON.INVALID_ARGUMENT);
+  if (!path.basename(file).startsWith('gsd-reply-')) refuse('the name is another one');
+  const attempt = <T,>(read: () => T): T => {
+    try {
+      return read();
+    } catch (cause) {
+      return refuse(io.printableArg((cause as Error).message));
+    }
+  };
+  if (!attempt(() => fs.lstatSync(file).isFile())) refuse('it is not a regular file');
+  if (attempt(() => fs.realpathSync.native(path.dirname(path.resolve(file))) !== fs.realpathSync.native(os.tmpdir()))) {
+    refuse('it is not directly in the temporary folder');
+  }
+  return attempt(() => {
+    const buffer = Buffer.alloc(Math.min(fs.statSync(file).size, MAX_REPLY_BYTES));
+    // No link and no pipe that replaced the file after the check.
+    const handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    let body: string;
+    try {
+      body = buffer.toString('utf8', 0, fs.readSync(handle, buffer, 0, buffer.length, 0));
+    } finally {
+      fs.closeSync(handle);
+    }
+    platformRemoveSync(file, { force: true });
+    return body;
+  });
+}
+
 function routeAgentCommand({ args, raw }: RouteAgentCommandOptions): void {
   const subcommand = args[1];
   if (subcommand !== 'classify-failure') {
@@ -111,7 +154,13 @@ function routeAgentCommand({ args, raw }: RouteAgentCommandOptions): void {
   }
 
   // Every word is text to classify, so only the seam's own refusals apply: a leftover {GSD_WS} (#6053).
-  cliSurface.readVerbArgs(args, 'agent.classify-failure', error);
+  const { flags } = cliSurface.readVerbArgs(args, 'agent.classify-failure', error);
+  // `--reply-file <path>` reads the reply that the orchestrator wrote to its `mktemp` file, then removes that file.
+  const file = flags['reply-file'];
+  if (typeof file === 'string') {
+    output(classifyAgentFailure(takeReplyFile(file)), raw, undefined);
+    return;
+  }
   const bodyArgs = args.slice(2).filter((arg) => arg !== '--');
   output(classifyAgentFailure(bodyArgs.join(' ')), raw, undefined);
 }

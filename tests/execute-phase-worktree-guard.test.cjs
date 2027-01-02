@@ -1,8 +1,5 @@
-// allow-test-rule: source-text-is-the-product see #1856
-// The orchestrator cwd-drift guard (#48) is shell EMBEDDED in execute-phase.md.
-// The shipped text IS the runtime contract, so these tests extract the block and
-// EXECUTE it against real git fixtures rather than asserting on its characters —
-// the readFileSync here is extraction for execution, not a source-grep assertion.
+// The orchestrator cwd-drift guard (#48, #1856). Since #7879 it is the verb `check orchestrator-root`; these tests
+// run the built CLI against real git fixtures. tests/execute-phase-run-blocks.process.test.cjs holds that the step calls it.
 'use strict';
 
 const { test } = require('node:test');
@@ -11,41 +8,18 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-
-const ROOT = path.resolve(__dirname, '..');
-const WORKFLOW = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
-const GUARD_MARKER = 'gsd:guard=orchestrator-cwd-drift';
+const { cli, start } = require('./helpers/execute-run.cjs');
 
 // 30s: git plumbing (init/config/add/commit/checkout/rev-parse/worktree add)
 // against a small mkdtemp fixture repo, through the one `git(cwd, ...args)`
 // helper (8 argv shapes). It is its own constant rather than a
 // tests/helpers/timeouts.cjs class because it bounds only this file's fixture
-// git plumbing; the runGuard bash fan-out is bounded by HOOK_FANOUT_TIMEOUT_MS.
+// git plumbing.
 // Evidence: worst observed 69.7ms on darwin (p50 11.68ms, p99 31.36ms), margin 430.41x;
 // harness, 8 call sites x 50 runs (1000 spawns) per platform on darwin (node v26.13.0)
 // and linux (node:24 in docker), 2026-11-08; win32 not measured.
 const WORKTREE_GUARD_FIXTURE_GIT_TIMEOUT_MS = 30_000;
-
-/**
- * Pull the guard's bash block out of the workflow. Anchored on a stable marker
- * comment rather than a line range so the test does not rot when the file moves.
- */
-function guardScript() {
-  const md = fs.readFileSync(WORKFLOW, 'utf8');
-  const fences = md.split('```');
-  for (let i = 1; i < fences.length; i += 2) {
-    const body = fences[i].replace(/^bash\r?\n/, '');
-    if (body.includes(GUARD_MARKER)) return gsdRunPrelude() + body;
-  }
-  throw new Error(
-    `no fenced block carrying "${GUARD_MARKER}" in ${WORKFLOW} — the guard must be ` +
-      'marked so this contract test can execute the shipped text.',
-  );
-}
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd, timeoutMs: WORKTREE_GUARD_FIXTURE_GIT_TIMEOUT_MS });
 
@@ -56,6 +30,8 @@ function makeRepo() {
   git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'config', 'user.name', 'Test');
   fs.writeFileSync(path.join(dir, 'base.txt'), 'base\n');
+  fs.mkdirSync(path.join(dir, '.planning'));
+  fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{}');
   git(dir, 'add', '-A');
   git(dir, 'commit', '--quiet', '-m', 'base');
   return dir;
@@ -67,22 +43,11 @@ function commitFile(dir, name, msg) {
   git(dir, 'commit', '--quiet', '-m', msg);
 }
 
-/** Run the extracted guard in `dir`. Never throws — returns the observed result. */
+/** Ask the verb in `dir`. A blocking verdict reads as status 1 with the message of the report. */
 function runGuard(dir) {
-  // Bash FAN-OUT: the guard runs a sequence of git plumbing calls
-  // (rev-parse, log, status) under one `bash` interpreter, not a single git
-  // call — the wrong class for a plumbing-sized bound. Same class as the
-  // observed CI failures in tests/quick-branching.test.cjs (PR #3787 run
-  // 32668773524) and tests/worktree-safety.test.cjs (`next` run
-  // 32608945654). See HOOK_FANOUT_TIMEOUT_MS in ./helpers/timeouts.cjs for
-  // the class rationale.
-  const res = runHook('-c', [guardScript()], {
-    interpreter: 'bash',
-    cwd: dir,
-    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  });
-  return { status: res.exitCode, stdout: res.stdout || '', stderr: res.stderr || '' };
+  const result = cli(dir, ['check', 'orchestrator-root', '--run', start(dir, '01').run]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  return { status: result.json.block ? 1 : 0, stderr: result.json.message ?? '' };
 }
 
 test('#1856: refusal names the stranded commits and the dirty tree', () => {
@@ -223,6 +188,8 @@ test('#1856: reporting degrades to the plain refusal when no base ref resolves',
     fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
     git(dir, 'add', '-A');
     git(dir, 'commit', '--quiet', '-m', 'only');
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{}');
     const r = runGuard(dir);
     assert.equal(r.status, 1, 'still refuses with no resolvable base');
     assert.match(r.stderr, /refusing to execute waves/);

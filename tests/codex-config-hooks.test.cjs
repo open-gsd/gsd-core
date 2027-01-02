@@ -2939,8 +2939,6 @@ function parseWorkflowSteps(content) {
       const body = match[2];
       return {
         name: match[1],
-        // After #3797 architectural fix, callsites use gsd_run
-        readsRuntimeConfig: body.includes('RUNTIME=$(gsd_run query config-get runtime --default claude'),
         // #1521 generalized the guard from Codex-specific to all non-Claude
         // runtimes; #2584 Phase 3 (#2627) generalized it again — off runtime
         // identity entirely and onto the negotiated `dispatch.isolation`
@@ -2965,7 +2963,6 @@ function executePhaseWorktreeContract(content) {
 
   const initialize = steps[initializeIndex];
   return {
-    initializeReadsRuntimeConfig: initialize.readsRuntimeConfig,
     initializeResolvesIsolationCapability: initialize.resolvesIsolationCapability,
     guardStepPrecedesWorktreeDispatch: initializeIndex <= firstWorktreeDispatchIndex,
   };
@@ -2986,7 +2983,6 @@ describe('#3360 — execute-phase fails closed for unsupported worktree isolatio
     const contract = executePhaseWorktreeContract(workflow);
 
     assert.deepEqual(contract, {
-      initializeReadsRuntimeConfig: true,
       initializeResolvesIsolationCapability: true,
       guardStepPrecedesWorktreeDispatch: true,
     });

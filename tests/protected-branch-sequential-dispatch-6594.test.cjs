@@ -2,14 +2,12 @@
  * #6594: a sequential executor refuses every commit on a protected branch
  * (agents/gsd-executor.md step 0), so the orchestrators ask before dispatching it.
  *
- * Behavioral: the "Sequential-dispatch check" bash block is lifted from
- * execute-phase/steps/sequential-root-pin.md and run against a fixture repo (rows 1-8,
- * incl. parity with the executor's own IS_PROTECTED lines). Structural: fenced
- * blocks and heading-scoped lines of the workflow Markdown (rows 9-11); no
- * source-text grepping of .cjs/.ts files.
+ * Behavioral: `check sequential-dispatch` runs against a fixture repo (rows 1-3 and 7, parity with the executor's
+ * own IS_PROTECTED lines; #7879 made the verdict a verb). Structural: fenced blocks and heading-scoped lines of the
+ * workflow Markdown (rows 4-5 and 9-11); no source-text grepping of .cjs/.ts files.
  */
 
-// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+// #6053: the executor lines run below may read GSD_WS; a user's shell has it set (empty without a workstream).
 process.env.GSD_WS = '';
 
 const { test, describe } = require('node:test');
@@ -18,10 +16,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup, createTempDir, readFileNormalized } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
+const { ok, start } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -67,32 +64,8 @@ function sectionLines(all, heading, stop) {
   return all.slice(start, end);
 }
 
-function bashFences(sectionBody) {
-  const blocks = [];
-  let buffer = null;
-  for (const line of sectionBody) {
-    if (buffer === null && /^```bash\s*$/.test(line)) buffer = [];
-    else if (buffer !== null && /^```\s*$/.test(line)) { blocks.push(buffer); buffer = null; }
-    else if (buffer !== null) buffer.push(line);
-  }
-  return blocks;
-}
-
 function checkSection(file) {
   return sectionLines(lines(file), SECTION_HEADING, /^## /);
-}
-
-function checkBlock(file) {
-  const blocks = bashFences(checkSection(file));
-  assert.equal(blocks.length, 1, 'the Sequential-dispatch check section holds exactly one bash block');
-  return blocks[0];
-}
-
-/** The block without its launcher guard: everything from CURRENT_BRANCH= on. */
-function blockBody(block) {
-  const at = block.findIndex((l) => l.startsWith('CURRENT_BRANCH='));
-  assert.notEqual(at, -1, 'block queries the current branch');
-  return block.slice(at);
 }
 
 function makeRepo({ branch = 'master', override = false } = {}) {
@@ -108,7 +81,7 @@ function makeRepo({ branch = 'master', override = false } = {}) {
   return dir;
 }
 
-function runBash(script, cwd, env = { ...GIT_ENV, RUNTIME_DIR: ROOT }) {
+function runBash(script, cwd) {
   const scriptDir = createTempDir('gsd-6594-script-');
   const scriptPath = path.join(scriptDir, 'step.sh');
   fs.writeFileSync(scriptPath, `#!/usr/bin/env bash\nset -uo pipefail\n${script}\n`, { mode: 0o755 });
@@ -116,42 +89,12 @@ function runBash(script, cwd, env = { ...GIT_ENV, RUNTIME_DIR: ROOT }) {
     return runHook(scriptPath, [], {
       interpreter: 'bash',
       cwd,
-      env,
+      env: { ...GIT_ENV, RUNTIME_DIR: ROOT },
       timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
     });
   } finally {
     cleanup(scriptDir);
   }
-}
-
-/**
- * An env in which the launcher cannot resolve: HOME is an empty temp dir, RUNTIME_DIR points at
- * nothing, and PATH has every directory holding a `gsd_run` removed (a host with an
- * identity-proving `gsd_run` on PATH would otherwise resolve the launcher and defeat the row).
- * `cleanupDirs` holds the temp dirs the caller removes.
- */
-function launcherlessEnv() {
-  const root = createTempDir('gsd-6594-nolauncher-');
-  const home = path.join(root, 'home');
-  fs.mkdirSync(home);
-  const { path: isolated, nodeBinDir } = isolatedPath({ without: ['gsd_run'] });
-  return {
-    cleanupDirs: [root, nodeBinDir],
-    env: isolatedEnv({
-      home,
-      path: isolated,
-      override: { RUNTIME_DIR: path.join(root, 'none'), GIT_TERMINAL_PROMPT: '0', GSD_WS: '' },
-    }),
-  };
-}
-
-/** Runs the whole block from the fixture repo, with `gsd_run` supplied by this checkout. */
-function runCheck(block, repo) {
-  return runBash(`${gsdRunPrelude()}${block.join('\n')}`, repo);
-}
-
-function halts(r) {
-  return r.exitCode !== 0 && r.stderr.split('\n').some((l) => l.startsWith(`${MARKER}:`));
 }
 
 /** The executor's step-0 IS_PROTECTED lines (query + fallback), as an executable fragment. */
@@ -163,59 +106,40 @@ function executorProtectedFragment() {
   return all.slice(from, to).join('\n');
 }
 
-function executorAnswer(repo, branch, stub) {
-  const fn = stub || `gsd_run() { node "${GSD_TOOLS}" "$@"; }`;
+function executorAnswer(repo, branch) {
+  const fn = `gsd_run() { node "${GSD_TOOLS}" "$@"; }`;
   const r = runBash(`${fn}\nACTUAL_BRANCH="${branch}"\n${executorProtectedFragment()}\nprintf '%s' "$IS_PROTECTED"`, repo);
   assert.equal(r.exitCode, 0, r.stderr);
   return r.stdout.trim();
 }
 
-describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: process.platform === 'win32' && 'POSIX bash fixture' }, () => {
-  const block = checkBlock(SEQUENTIAL_STEP_MD);
+const ask = (repo) => ok(repo, ['check', 'sequential-dispatch', '--run', start(repo, '01').run]);
 
-  test('row 1: protected default branch, no override -> halts with the marker, naming branch and config key', () => {
+describe('#6594 sequential-dispatch check: behavior (matrix rows 1-3)', () => {
+  test('row 1: protected default branch, no override -> blocks, naming branch and config key', (t) => {
     const repo = makeRepo();
-    try {
-      const r = runCheck(block, repo);
-      assert.ok(halts(r), `expected halt, got exit ${r.exitCode}: ${r.stderr}`);
-      assert.ok(r.stderr.includes("'master'"), 'names the branch');
-      assert.ok(r.stderr.includes('git.allow_default_branch_commits'), 'names the config key');
-    } finally { cleanup(repo); }
+    t.after(() => cleanup(repo));
+    const answer = ask(repo);
+    assert.equal(answer.block, true);
+    assert.match(answer.message, /'master'/);
+    assert.match(answer.message, /git\.allow_default_branch_commits/);
   });
 
-  test('row 2: git.allow_default_branch_commits true passes through', () => {
+  test('row 2: git.allow_default_branch_commits true passes through', (t) => {
     const repo = makeRepo({ override: true });
-    try {
-      const r = runCheck(block, repo);
-      assert.equal(r.exitCode, 0, r.stderr);
-      assert.equal(halts(r), false);
-    } finally { cleanup(repo); }
+    t.after(() => cleanup(repo));
+    assert.equal(ask(repo).block, false);
   });
 
-  test('row 3: feature branch passes through', () => {
+  test('row 3: feature branch passes through', (t) => {
     const repo = makeRepo({ branch: 'feat/6594-x' });
-    try {
-      const r = runCheck(block, repo);
-      assert.equal(r.exitCode, 0, r.stderr);
-      assert.equal(halts(r), false);
-    } finally { cleanup(repo); }
+    t.after(() => cleanup(repo));
+    assert.equal(ask(repo).block, false);
   });
+});
 
-  test('rows 4-5: quick.md points at that same section; the section it resolves to halts / passes', () => {
-    const stepsRef = lines(QUICK_MD).join('\n').match(/gsd-core\/workflows\/execute-phase\/steps\/[\w-]+\.md/g) || [];
-    assert.ok(stepsRef.length > 0, 'quick.md references an execute-phase steps file');
-    const target = path.join(ROOT, stepsRef[0]);
-    assert.equal(path.resolve(target), path.resolve(SEQUENTIAL_STEP_MD));
-    const quickBlock = checkBlock(target);
-    const protectedRepo = makeRepo();
-    const overrideRepo = makeRepo({ override: true });
-    try {
-      assert.ok(halts(runCheck(quickBlock, protectedRepo)));
-      assert.equal(runCheck(quickBlock, overrideRepo).exitCode, 0);
-    } finally { cleanup(protectedRepo); cleanup(overrideRepo); }
-  });
-
-  test('row 7: orchestrator halts exactly when the executor step-0 answer is not "false"', () => {
+describe('#6594 sequential-dispatch check: parity (matrix row 7)', { skip: process.platform === 'win32' && 'POSIX bash fixture' }, () => {
+  test('row 7: the orchestrator blocks exactly when the executor step-0 answer is not "false"', (t) => {
     const cases = [
       { branch: 'master', override: false },
       { branch: 'master', override: true },
@@ -223,49 +147,21 @@ describe('#6594 sequential-dispatch check: behavior (matrix rows 1-8)', { skip: 
     ];
     for (const c of cases) {
       const repo = makeRepo(c);
-      try {
-        const orchestratorHalts = halts(runCheck(block, repo));
-        const executorRefuses = executorAnswer(repo, c.branch) !== 'false';
-        assert.equal(orchestratorHalts, executorRefuses, `parity for ${JSON.stringify(c)}`);
-      } finally { cleanup(repo); }
+      t.after(() => cleanup(repo));
+      assert.equal(ask(repo).block, executorAnswer(repo, c.branch) !== 'false', `parity for ${JSON.stringify(c)}`);
     }
-  });
-
-  test('row 7b: garbage query output (not "false") halts and the executor refuses too', () => {
-    const repo = makeRepo({ branch: 'feat/6594-x' });
-    const stub = `gsd_run() { printf '%s' '{"error":"x"}'; }`;
-    try {
-      const r = runBash(`${stub}\n${blockBody(block).join('\n')}`, repo);
-      assert.ok(halts(r), `expected halt, got exit ${r.exitCode}: ${r.stderr}`);
-      assert.notEqual(executorAnswer(repo, 'feat/6594-x', stub), 'false');
-    } finally { cleanup(repo); }
-  });
-
-  test('row 7c: a launcher failure exits non-zero WITHOUT the marker, and the prose says stop', () => {
-    const repo = makeRepo();
-    const bare = launcherlessEnv();
-    try {
-      const r = runBash(block.join('\n'), repo, bare.env);
-      assert.notEqual(r.exitCode, 0);
-      assert.equal(halts(r), false);
-      assert.ok(r.stderr.includes('gsd_run is not defined here'), r.stderr);
-      const prose = checkSection(SEQUENTIAL_STEP_MD).join('\n');
-      assert.ok(prose.includes('non-zero exit WITHOUT the marker'));
-    } finally { cleanup(repo); bare.cleanupDirs.forEach(cleanup); }
-  });
-
-  test('row 8: a failed query warns visibly ("could not determine") and continues', () => {
-    const repo = makeRepo();
-    try {
-      const r = runBash(`gsd_run() { return 1; }\n${blockBody(block).join('\n')}`, repo);
-      assert.equal(r.exitCode, 0, r.stderr);
-      assert.equal(halts(r), false);
-      assert.ok(r.stderr.includes('Could not determine'), r.stderr);
-    } finally { cleanup(repo); }
   });
 });
 
-describe('#6594 sequential-dispatch check: contract (matrix rows 9-11)', () => {
+describe('#6594 sequential-dispatch check: contract (matrix rows 4-5 and 9-11)', () => {
+  test('rows 4-5: quick.md points at the section that calls the verb', () => {
+    const stepsRef = lines(QUICK_MD).join('\n').match(/gsd-core\/workflows\/execute-phase\/steps\/[\w-]+\.md/g) || [];
+    assert.ok(stepsRef.length > 0, 'quick.md references an execute-phase steps file');
+    const target = path.join(ROOT, stepsRef[0]);
+    assert.equal(path.resolve(target), path.resolve(SEQUENTIAL_STEP_MD));
+    assert.ok(checkSection(target).some((l) => l.includes('check sequential-dispatch')), 'the section calls the verb');
+  });
+
   test('row 9a: the section offers allow / create a branch / stop, once, with the TEXT_MODE list', () => {
     const body = checkSection(SEQUENTIAL_STEP_MD);
     const choices = body.filter((l) => /^[123]\. \*\*/.test(l));
@@ -330,20 +226,6 @@ describe('#6594 sequential-dispatch check: contract (matrix rows 9-11)', () => {
     const warning = lines(PROTECTED_BRANCH_MD).join('\n');
     assert.ok(!warning.includes(MARKER), 'the warning step cannot halt handle_branching');
     assert.ok(!warning.includes('Sequential-dispatch check'));
-  });
-
-  test('row 10: the worktree-mode "none" warning block is unchanged', () => {
-    const [warnBlock] = bashFences(lines(PROTECTED_BRANCH_MD));
-    assert.deepEqual(blockBody(warnBlock), [
-      'CURRENT_BRANCH=$(git branch --show-current 2>/dev/null || true)',
-      ': "${GSD_WS?}"',
-      'IS_PROTECTED=$(gsd_run query git.base-branch --is-protected "$CURRENT_BRANCH" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "⚠ git.base-branch --is-protected failed; the step goes on without the answer" >&2; IS_PROTECTED=unknown; }',
-      'if [ "$IS_PROTECTED" = true ]; then',
-      '  echo "⚠ Current branch \'$CURRENT_BRANCH\' is a protected branch; branching_strategy=none will continue here." >&2',
-      'elif [ -z "$IS_PROTECTED" ] || [ "$IS_PROTECTED" = unknown ]; then',
-      '  echo "⚠ Could not determine whether \'$CURRENT_BRANCH\' is protected — the query failed. Continuing." >&2',
-      'fi',
-    ]);
   });
 
   test('row 11: planning-config "none" section states the default-branch refusal and the override key', () => {

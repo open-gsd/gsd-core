@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 350,
+  "count": 353,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -20,8 +20,8 @@
     "RAW-STATE-WRITE": 5,
     "RELEASE-NOTES": 31,
     "RULESET": 62,
-    "RUN_CONTEXT": 3,
-    "SEAM": 66,
+    "RUN_CONTEXT": 4,
+    "SEAM": 68,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -1289,9 +1289,14 @@
       "value": "one GSD verb per block; typed text enters only as a quoted heredoc body of run start or run set; later blocks name @run:<key> (tests/run-workflows.process.test.cjs)"
     },
     {
+      "id": "RUN_CONTEXT.state",
+      "klass": "RUN_CONTEXT",
+      "value": "execute-phase: waves (dropped on continue), dispatches (kept), test_files (dropped); written only by run dispatch, run wave, run test-files (src/execute-run.cts)"
+    },
+    {
       "id": "RUN_CONTEXT.workflows",
       "klass": "RUN_CONTEXT",
-      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,code-review,sync-skills"
+      "value": "add-backlog,add-phase,insert-phase,edit-phase,remove-phase,mvp-phase,quick,quick-batch,fast,execute-phase,verify-work,code-review,sync-skills"
     },
     {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",
@@ -1352,6 +1357,16 @@
       "id": "SEAM.evaluation-scope.owns",
       "klass": "SEAM",
       "value": "resolveEvaluationScope(projectDir, unit, options) (src/gate-evaluation-scope.cts) is the single owner of which commits and files a gate or workflow step evaluates (ADR-5057 §4, #5164)"
+    },
+    {
+      "id": "SEAM.execute-run.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/gate-execute-run.process.test.cjs"
+    },
+    {
+      "id": "SEAM.execute-run.owns",
+      "klass": "SEAM",
+      "value": "dispatch and wave state, completion, progress, resume and dispatch gates of an execute-phase run (src/execute-run.cts)"
     },
     {
       "id": "SEAM.gate-evidence.enforced-by",

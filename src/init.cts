@@ -81,6 +81,8 @@ import agentInstallCheck = require('./agent-install-check.cjs');
 import sectionManifest = require('./section-manifest.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- loop-resolver.cjs is an export= CommonJS module
 import loopResolverMod = require('./loop-resolver.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: execute-run.cjs is an export= CommonJS module
+import executeRun = require('./execute-run.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-loader.cjs is compiled from capability-loader.cts's named exports; imported as a namespace to read loadRegistry off module.exports directly.
 import capabilityLoaderMod = require('./capability-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-state.cjs is an export= CommonJS module
@@ -1061,6 +1063,8 @@ function cmdInitExecutePhase(
   phase: string,
   raw: boolean,
   options: Record<string, unknown> = {},
+  /** The values of an execute-phase run record; `null` without `--run` (#7879). */
+  run: Readonly<Record<string, unknown>> | null = null,
 ): void {
   requireProjectContext(ctx, 'cmdInitExecutePhase');
   const cwd = ctx.projectRoot;
@@ -1070,6 +1074,14 @@ function cmdInitExecutePhase(
 
   const config = loadConfig(ctx);
   const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
+  const planFolder = phaseInfo?.['directory'] ? path.join(cwd, phaseInfo['directory'] as string) : null;
+  const started = run === null ? null : executeRun.startFacts(ctx, run, planFolder);
+  if (started !== null && !started.ok) error(started.message, started.reason);
+  // #7879: a run dispatches the open plans of this answer, and their file names go into shell commands. A caller
+  // without a run only reads.
+  const refusedName = started === null || planFolder === null ? null
+    : scanPhasePlans.planNameRefusal(phaseLocator.planPhaseAt(ctx, planFolder, phase));
+  if (refusedName !== null) error(refusedName);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when
   // `branching_strategy === 'milestone'`, `milestone['version']`/`['name']`
@@ -1253,7 +1265,7 @@ function cmdInitExecutePhase(
   result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', config);
 
   addAmbiguousMatches(result, resolution);
-  output(withProjectRoot(ctx, result), raw);
+  output({ ...withProjectRoot(ctx, result), ...(started?.ok ? started.value : {}) }, raw);
 }
 
 function cmdInitPlanPhase(

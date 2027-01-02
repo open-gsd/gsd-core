@@ -2015,7 +2015,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
     );
   }
 
-  const orphanSummaries = findOrphanSummaries(planFiles, summaryFiles);
+  const orphanSummaries = findOrphanSummaries(planFiles, summaryFiles, planScanMod.pairingPhase(phaseDir));
   if (orphanSummaries.length > 0) {
     warnings.push(`Summaries without plans: ${orphanSummaries.map(planScanMod.printableName).join(', ')}`);
   }

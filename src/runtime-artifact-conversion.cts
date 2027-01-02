@@ -4012,8 +4012,11 @@ function _negotiatedDispatchIsolation(runtime: string): string {
   }
 }
 
-/** The forwarded workstream a shipped read may carry, in the two spellings CONTRIBUTING.md allows. */
-const FORWARDED_WORKSTREAM = String.raw`(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\*(?: |\[\[:space:\]\])\}\})?`;
+/**
+ * The forwarded workstream a shipped read may carry, in the two spellings CONTRIBUTING.md allows, or the run that
+ * holds it (#7879).
+ */
+const FORWARDED_WORKSTREAM = String.raw`(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\*(?: |\[\[:space:\]\])\}\}| --run \{run\})?`;
 /**
  * A read that takes its default from the verb (#7876): `$1` and `$2` are the text before and after the value.
  * The end of the substitution, `|| exit` or the end of the line follows, so a read with a redirect or a

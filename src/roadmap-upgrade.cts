@@ -912,8 +912,9 @@ function computeDependsOnRewrites(
     // (instead of its full slugged id) silently stops resolving after the
     // rename.
     registerDependencyAlias(
-      extractCanonicalPlanId(rename.oldName),
-      extractCanonicalPlanId(rename.newName),
+      extractCanonicalPlanId(rename.oldName, planScanMod.pairingPhase(oldDirPath)),
+      // A bracket name writes its phase as one number, so it reads without one.
+      extractCanonicalPlanId(rename.newName, null),
     );
   }
 

@@ -60,7 +60,6 @@ tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs 
 tests/cli-surface-remaining-router-locks.test.cjs	#6090: joins the tier: runs the CLI against git projects under the resolved temp directory, and branches on process.platform for rows that run echo
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
-tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
 tests/code-review-cicd.test.cjs	baseline (#6551)
 tests/code-review-fix-finish.process.test.cjs	#7878: real git commits of the fix verbs
 tests/code-review-fix-loop.process.test.cjs	#7878: the loop renames report files through the built CLI
@@ -130,9 +129,9 @@ tests/eslint-rules.test.cjs	baseline (#6551)
 tests/execute-phase-completion-reconciliation.test.cjs	#7474: joins the tier: runs the shipped verdict and deletion-list blocks through bash against real linked worktrees; those cases carry the win32 skip
 tests/execute-phase-cross-block-state.test.cjs	baseline (#6551)
 tests/execute-phase-decimal-arithmetic.test.cjs	baseline (#6551)
+tests/execute-phase-run-blocks.process.test.cjs	#7879: starts the built CLI, git and a shell, and makes links or folders that need a real OS lane
 tests/execute-phase-wave-guard-degrade-scope-6049.test.cjs	#6049: joins the tier: it runs the shipped wave-guard and between-wave bash blocks under a real bash, shell behavior only a real Windows lane proves
 tests/execute-phase-wave.test.cjs	baseline (#6551)
-tests/execute-phase-worktree-guard.test.cjs	baseline (#6551)
 tests/execute-plan-update-codebase-map-diff-base.test.cjs	baseline (#6551)
 tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory (the case skips itself when symlink creation fails), path behavior only a real Windows lane proves
@@ -150,6 +149,7 @@ tests/gate-contained-path-symlinked-planning.test.cjs	baseline (#6551)
 tests/gate-decision-coverage-verify-stderr.test.cjs	baseline (#6551)
 tests/gate-evaluation-scope-consumers.test.cjs	#7317: runs git over paths and sub-repo directories, and matches them with platform path separators
 tests/gate-evaluation-scope.test.cjs	baseline (#6551)
+tests/gate-execute-run.process.test.cjs	#7879: starts the built CLI, git and a shell, and makes links or folders that need a real OS lane
 tests/gate-phase-not-started.test.cjs	#7877: makes real folder links, one of which leads nowhere, and asserts how the gate lists and refuses them; Windows makes junctions
 tests/gate-predicate.unit.test.cjs	baseline (#6551)
 tests/gate-tdd-red-evidence-containment.test.cjs	baseline (#6551)
@@ -302,6 +302,7 @@ tests/pi-dispatch.test.cjs	baseline (#6551)
 tests/pi-hook-bridge.test.cjs	baseline (#6551)
 tests/pi-package.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)
+tests/plan-names.process.test.cjs	#7879: starts the built CLI, git and a shell against plan file names and worktree paths that a real OS lane reads differently
 tests/plan-phase-coverage-gate.process.test.cjs	#6814: joins the tier through ALWAYS_REAL_OS: it runs plan-phase's documented requirements-coverage line under a real `bash` against the real CLI, and the line strips the CR a native Windows jq.exe writes
 tests/plan-phase-drift-guard.test.cjs	baseline (#6551)
 tests/plan-phase-stall-detection.test.cjs	baseline (#6551)
@@ -333,7 +334,7 @@ tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
 tests/project-root.test.cjs	baseline (#6551)
 tests/project-skills-manifest.test.cjs	#6719: joins the tier: it lists a skill directory that is a symlink or junction, a behavior only a real Windows lane can prove
-tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: its bash fixture cases skip on win32, so the file is admitted for its structural cases and skip path only
+tests/protected-branch-sequential-dispatch-6594.test.cjs	#6594: joins the tier: it starts git and the built CLI through the process seam against fixture repos (#7879)
 tests/quick-batch-command-router.stdin.test.cjs	baseline (#6551)
 tests/quick-batch.test.cjs	baseline (#6551)
 tests/quick-branching.test.cjs	baseline (#6551)
@@ -346,6 +347,7 @@ tests/raw-state-write-guard.process.test.cjs	#5120: joins the tier: runs the run
 tests/read-guard.test.cjs	baseline (#6551)
 tests/reapply-patches.test.cjs	#7474: joins the tier: it runs the shipped Step 1 block that finds gsd-tools.cjs and the verifier beside it, with PATH and home-directory lookups under real bash, path behavior only a real Windows lane proves
 tests/reapply-verify-hunks.test.cjs	baseline (#6551)
+tests/regression-gate.test.cjs	#7879: spawns real child processes with shell:true, kills the process group at the deadline, and maps signal deaths; only a real Windows lane proves the spawn and kill behaviour
 tests/release-ancestry.test.cjs	baseline (#6551)
 tests/release-backmerge-invariants.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
@@ -359,6 +361,7 @@ tests/response-language-coverage.test.cjs	baseline (#6551)
 tests/retired-artifact-cleanup.test.cjs	baseline (#6551)
 tests/review-build-prompt-optional-sections.test.cjs	baseline (#6551)
 tests/review-capability-contributions.test.cjs	baseline (#6551)
+tests/review-disposition-verb.process.test.cjs	#7879: runs the old shell and the built CLI over the same folders and compares ledger bytes
 tests/review-lane-availability.test.cjs	baseline (#6551)
 tests/review-lane-dispatch-effort.test.cjs	#6989: joins the tier: it spawns a claude-shaped shim through the real review-lane routes and reads back the spawned argv, behavior only a real OS lane proves
 tests/review-lane-invocation.test.cjs	baseline (#6551)
@@ -465,7 +468,6 @@ tests/workstream-scoped-paths.test.cjs	baseline (#6551)
 tests/workstream.test.cjs	baseline (#6551)
 tests/worktree-baseref-layer.test.cjs	baseline (#6551)
 tests/worktree-cleanup-wave-half-removed-6512.test.cjs	#6512: joins the tier: it drives real git worktrees, a junction and folder renames, whose behaviour differs per OS
-tests/worktree-cleanup.test.cjs	baseline (#6551)
 tests/worktree-safety-reap.test.cjs	baseline (#6551)
 tests/worktree-safety.test.cjs	baseline (#6551)
 tests/worktree-subdir-effective-root-4885.test.cjs	baseline (#6551)

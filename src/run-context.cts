@@ -66,6 +66,8 @@ interface Flag {
   conflicts?: readonly string[];
   /** The permitted values of a value flag. */
   values?: readonly string[] | RegExp;
+  /** The resume command quotes the value, also a value of one word. */
+  quoted?: true;
   /** The flags that this flag stands for: it gives each of them, and all of them together give it. */
   implies?: readonly string[];
   /** `implies` in one direction only: the implied flags together do not give this flag. */
@@ -120,6 +122,40 @@ const SWITCH = (key: string): Flag => ({ key, type: 'boolean', default: false, o
 const TASK: Positional = { key: 'task', type: 'text', usage: '<task description>', optional: true };
 /** A phase, or the name of a folder or a batch: one token that is safe in a path. */
 const PHASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// ─── The typed state ─────────────────────────────────────────────────────────
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const isLine = (value: unknown): boolean => typeof value === 'string' && value !== '' && !/[\0\r\n]/.test(value);
+const hasOnly = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(value).every((key) => keys.includes(key));
+const isIsoTime = (value: unknown): boolean =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+
+const isObjectName = (value: unknown): boolean => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+
+/** Why a gate of a wave failed. Each one counts. */
+const WAVE_FAILURES: readonly string[] = Object.freeze(['install', 'build', 'test']);
+
+/** `{ "<wave>": { failures, head_before_merge?, install_failed? } }`. */
+function isWaves(value: unknown): boolean {
+  return isPlainRecord(value) && Object.entries(value).every(([wave, entry]) =>
+    /^[1-9][0-9]*$/.test(wave) && isPlainRecord(entry) && hasOnly(entry, ['failures', 'head_before_merge', 'install_failed'])
+    && (entry['install_failed'] === undefined || entry['install_failed'] === true)
+    && Array.isArray(entry['failures']) && entry['failures'].every((kind) => WAVE_FAILURES.includes(kind as string))
+    && (entry['head_before_merge'] === undefined || isObjectName(entry['head_before_merge'])));
+}
+
+/** `{ "<plan>": { at, branch } }`. The branch is handed to git as a ref, so it is no option. */
+function isDispatches(value: unknown): boolean {
+  return isPlainRecord(value) && Object.entries(value).every(([plan, entry]) =>
+    // The id of a plan of the nested layout is its path, `plans/<file>`.
+    PHASE_RE.test(plan.replace(/^plans\//, '')) && isPlainRecord(entry) && hasOnly(entry, ['at', 'branch'])
+    && isIsoTime(entry['at']) && isLine(entry['branch']) && !String(entry['branch']).startsWith('-'));
+}
+
+const isTestFiles = (value: unknown): boolean => Array.isArray(value) && value.every(isLine);
 
 /** A path or a name of the repository: one line. */
 const isPathText = (value: unknown): value is string =>
@@ -242,6 +278,38 @@ const GRAMMARS: Readonly<Record<string, Grammar>> = Object.freeze({
     command: 'quick-batch',
   },
   fast: { positionals: [TASK], flags: {}, steps: { task_text: null }, project: 'optional', command: 'fast' },
+  'execute-phase': {
+    positionals: [PHASE],
+    flags: {
+      // A run of the remaining waves and a run of the next wave are printed from one record.
+      '--wave': { key: 'wave', type: 'value', onResume: 'restate', values: /^[1-9][0-9]*$/ },
+      '--gaps-only': SWITCH('gaps_only'),
+      '--interactive': SWITCH('interactive'),
+      '--tdd': SWITCH('tdd'),
+      '--cross-ai': { ...SWITCH('cross_ai'), conflicts: ['--no-cross-ai'] },
+      '--no-cross-ai': SWITCH('no_cross_ai'),
+      '--force-mvp-gate': { key: 'force_mvp_gate', type: 'value', onResume: 'keep', quoted: true },
+      '--auto': { ...SWITCH('auto'), onResume: 'drop' },
+      '--no-transition': { ...SWITCH('no_transition'), onResume: 'drop' },
+    },
+    steps: {},
+    state: {
+      // A continuation counts the failures of its own waves and collects its own test files.
+      waves: { check: isWaves, onContinue: 'drop' },
+      dispatches: { check: isDispatches, onContinue: 'keep' },
+      test_files: { check: isTestFiles, onContinue: 'drop' },
+    },
+    project: 'required',
+    command: 'execute-phase',
+  },
+  'verify-work': {
+    positionals: [PHASE],
+    flags: {},
+    steps: {},
+    state: { test_files: { check: isTestFiles, onContinue: 'drop' } },
+    project: 'required',
+    command: 'verify-work',
+  },
   'code-review': {
     positionals: [PHASE],
     flags: {
@@ -341,10 +409,15 @@ interface Token { raw: string; plain: string; at: number }
 
 const isQuote = (c: string): boolean => c === '"' || c === "'";
 
-/** The end of the quoted span that opens at `at`, or -1: a quote closes only before a space or the end. */
+/**
+ * The end of the quoted span that opens at `at`, or -1: a quote closes only before a space or the end. In double
+ * quotes a backslash takes the next character with it, as in a shell, so `\"` does not close the span.
+ */
 function closingQuote(text: string, at: number): number {
-  for (let i = text.indexOf(text[at], at + 1); i !== -1; i = text.indexOf(text[at], i + 1)) {
-    if (i + 1 === text.length || text[i + 1] === ' ') return i;
+  const quote = text[at];
+  for (let i = at + 1; i < text.length; i++) {
+    if (quote === '"' && text[i] === '\\') { i++; continue; }
+    if (text[i] === quote && (i + 1 === text.length || text[i + 1] === ' ')) return i;
   }
   return -1;
 }
@@ -957,8 +1030,11 @@ function checkedPhaseDir(ctx: ProjectContext, record: RunRecord): Result<{ dir: 
 /** A flag value that a printed command cannot carry: it could end a quote, start a command or add a line. */
 const UNCARRIABLE_RE = /["`\t\r\n]|\$\(/;
 
-/** The words of the resume command. A value that they cannot carry is left out: the run keeps it. */
-function resumeArguments(record: RunRecord, cwd: string): string {
+/**
+ * The words of the resume command. A value that they cannot carry is left out: the run keeps it. `added` names the
+ * flags that the caller asks for, which are printed also when a resume drops them.
+ */
+function resumeArguments(record: RunRecord, cwd: string, added: ReadonlySet<string> = new Set()): string {
   const grammar = grammarOf(record.workflow) as Grammar;
   const reviewers = record.values['reviewers'];
   const roster = typeof reviewers === 'string' ? laneRoster(cwd).lanes : [];
@@ -968,10 +1044,13 @@ function resumeArguments(record: RunRecord, cwd: string): string {
   const left = new Set<string>();
   const flags = Object.entries(grammar.flags).flatMap(([name, flag]) => {
     const value = record.values[flag.key];
-    if (flag.onResume === 'drop') return [];
+    if (flag.onResume === 'drop' && !added.has(flag.key)) {
+      left.add(flag.key);
+      return [];
+    }
     if (typeof value === 'string') {
       if (!UNCARRIABLE_RE.test(value)) {
-        const word = value.includes(' ') ? `"${value}"` : value;
+        const word = flag.quoted || value.includes(' ') ? `"${value}"` : value;
         return value.startsWith('-') ? [`${name}=${word}`] : [name, word];
       }
       left.add(flag.key);
@@ -1030,15 +1109,16 @@ function phaseFilePrefix(ctx: ProjectContext, record: RunRecord): string {
   return number ? normalizePhaseName(number) : '';
 }
 
-function resumeLine(ctx: ProjectContext, record: RunRecord): string {
+function resumeLine(ctx: ProjectContext, record: RunRecord, added?: ReadonlySet<string>): string {
   const [name, ...rest] = (grammarOf(record.workflow) as Grammar).command.split(' ') as [string, ...string[]];
-  return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record, ctx.projectRoot)].join(' ');
+  return [runtimeCommand(ctx.projectRoot, name), ...rest, resumeArguments(record, ctx.projectRoot, added)].join(' ');
 }
 
 const DERIVED: Readonly<Record<string, (ctx: ProjectContext, record: RunRecord) => string>> = Object.freeze({
   planning_root: (ctx, record) => toPosix(planningDir(ctx, record.workstream)),
   roadmap_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).roadmap),
   state_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).state),
+  requirements_path: (ctx, record) => toPosix(planningPaths(ctx, record.workstream).requirements),
   phase_padded: paddedPhase,
   phase_file_prefix: phaseFilePrefix,
   workstream_args: (_ctx, record) => (record.workstream === null ? '' : ` --ws ${record.workstream}`),
@@ -1401,12 +1481,61 @@ function endRun(ctx: ProjectContext, id: string): Result<{ run: string; ended: t
   });
 }
 
-function resumeCommand(ctx: ProjectContext, id: string): Result<string> {
+interface ResumeChanges { without?: readonly string[]; with?: readonly string[] }
+
+/** The values of a run with the flags of `changes` taken out or set. The record stays as it is. */
+function changedValues(record: RunRecord, changes: ResumeChanges): Result<{ values: Values; added: Set<string> }> {
+  const grammar = grammarOf(record.workflow) as Grammar;
+  const values: Values = { ...record.values };
+  const added = new Set<string>();
+  const unknown = (name: string): Result<never> => fail(
+    ERROR_REASON.UNKNOWN_FLAG,
+    `${record.workflow} has no flag ${name.slice(0, 80)}. ${usageOf(record.workflow, grammar)}`,
+  );
+  for (const name of changes.without ?? []) {
+    if (!Object.hasOwn(grammar.flags, name)) return unknown(name);
+    values[grammar.flags[name].key] = unset(grammar.flags[name]);
+  }
+  for (const text of changes.with ?? []) {
+    const space = text.indexOf(' ');
+    const name = space === -1 ? text : text.slice(0, space);
+    if (!Object.hasOwn(grammar.flags, name)) return unknown(name);
+    const flag = grammar.flags[name];
+    const rest = space === -1 ? '' : unquote(text.slice(space + 1).trim());
+    if (flag.type === 'boolean') {
+      if (rest !== '') return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} takes no value`);
+      values[flag.key] = true;
+    } else {
+      if (rest === '') return fail(ERROR_REASON.FLAG_NEEDS_VALUE, `${name} needs a value`);
+      const checked = textValue(name, rest);
+      if (!checked.ok) return checked;
+      if ((flag.values !== undefined && !permits(flag.values, rest)) || UNCARRIABLE_RE.test(rest)) {
+        return fail(ERROR_REASON.INVALID_ARGUMENT, `${name} does not take "${rest.slice(0, 80)}"`);
+      }
+      values[flag.key] = rest;
+    }
+    added.add(flag.key);
+  }
+  for (const [name, flag] of Object.entries(grammar.flags)) {
+    const other = flag.conflicts?.find((f) => Boolean(values[grammar.flags[f].key]));
+    if (values[flag.key] && other !== undefined) {
+      return fail(ERROR_REASON.FLAG_CONFLICT, `${name} and ${other} cannot be given together`);
+    }
+  }
+  return good({ values, added });
+}
+
+function resumeCommand(ctx: ProjectContext, id: string, changes: ResumeChanges = {}): Result<string> {
   const loaded = readRun(ctx, id);
-  return loaded.ok ? good(resumeLine(ctx, loaded.value.record)) : loaded;
+  if (!loaded.ok) return loaded;
+  const changed = changedValues(loaded.value.record, changes);
+  if (!changed.ok) return changed;
+  const { values, added } = changed.value;
+  return good(resumeLine(ctx, { ...loaded.value.record, values }, added));
 }
 
 export = {
+  GRAMMARS,
   MAX_TEXT_BYTES,
   RETENTION_MS,
   parseArguments,

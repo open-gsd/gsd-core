@@ -3739,8 +3739,8 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
 
     // Wave sites re-record PER PLAN, not inline: `execute-phase-wave-guard.md` and
     // `execute-phase-between-wave-reset.md` degrade `USE_WORKTREES=false` together
-    // with `ISOLATION=none`, and `per-plan-worktree-gate.md` seeds
-    // `USE_WORKTREES_FOR_PLAN="$USE_WORKTREES"` and pushes `--force-isolation none`
+    // with `ISOLATION=none`, and `per-plan-worktree-gate.md` gives every plan of such a
+    // wave `USE_WORKTREES_FOR_PLAN` `false` (#7879) and pushes `--force-isolation none`
     // before each plan's dispatch. That is a real re-record, just delegated — so
     // these two are exempt. The exemption is ASSERTED below rather than assumed,
     // so deleting the delegate fails this test instead of silently widening a hole.
@@ -3752,7 +3752,8 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
       path.join(WORKFLOWS, 'execute-phase', 'steps', 'per-plan-worktree-gate.md'),
     );
     assert.ok(
-      perPlanGate.includes('USE_WORKTREES_FOR_PLAN="$USE_WORKTREES"') &&
+      perPlanGate.includes('`{use_worktrees}` is `false` when `USE_WORKTREES` is `false`, else `true`') &&
+        perPlanGate.includes('--use-worktrees {use_worktrees}') &&
         perPlanGate.includes('--force-isolation none'),
       'per-plan-worktree-gate.md no longer inherits USE_WORKTREES and re-records `none`, so the ' +
         'wave degrade sites above are no longer covered by delegation — either restore the ' +

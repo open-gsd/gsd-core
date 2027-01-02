@@ -9,17 +9,14 @@ provider is still throttled, so when `dynamic_routing.provider_escalation` is co
 GSD swaps PROVIDER rather than waiting for a reset. `QUOTA_ATTEMPT` starts at 1 on the
 first quota failure of this phase and increments on each subsequent one.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+`{quota_attempt}` is that number.
 
 ```bash
-: "${GSD_WS?}"
-ESC_JSON=$(gsd_run query resolve-execution gsd-executor --attempt "${QUOTA_ATTEMPT:-1}" --failure-class quota-exceeded ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-ESCALATED=$(echo "$ESC_JSON" | jq -r '.escalation.escalated')
-EXHAUSTED=$(echo "$ESC_JSON" | jq -r '.escalation.exhausted')
-ESC_FROM=$(echo "$ESC_JSON" | jq -r '.escalation.from')
-ESC_TO=$(echo "$ESC_JSON" | jq -r '.escalation.to')
-ESC_TRIED=$(echo "$ESC_JSON" | jq -r '.escalation.attempted | join(" -> ")')
+gsd_run query resolve-execution gsd-executor --attempt {quota_attempt} --failure-class quota-exceeded --run {run}
 ```
+
+`ESCALATED`, `EXHAUSTED`, `ESC_FROM` and `ESC_TO` are `escalated`, `exhausted`, `from` and `to` of `escalation` in the
+answer. `ESC_TRIED` is `escalation.attempted`, joined with ` -> `. A failed call stops the recovery.
 
 - **`ESCALATED == "true"`** — log the switch, honor the provider's own backoff
   (`sleep "$RETRY_AFTER"` when `RETRY_AFTER` is set), then re-dispatch the failed plan with

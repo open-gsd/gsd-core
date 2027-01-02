@@ -7277,10 +7277,15 @@ function installAndRead(runtime) {
   assert.strictEqual(res.status, 0, `install --${runtime} failed: ${res.stderr || res.stdout}`);
   const wf = path.join(dir, 'gsd-core', 'workflows', 'execute-phase.md');
   assert.ok(fs.existsSync(wf), `emitted workflow missing for ${runtime}: ${wf}`);
-  const content = fs.readFileSync(wf, 'utf8');
+  // #7879: the runtime read of execute-phase stands in its isolation step.
+  const step = path.join(dir, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'executor-isolation-dispatch.md');
+  const content = fs.readFileSync(wf, 'utf8') + fs.readFileSync(step, 'utf8');
   cleanup(dir);
   return content;
 }
+
+// #7879: execute-phase reads use_worktrees with config-get, in the form the installer stamps.
+const WORKTREES_ON_READ = 'config-get workflow.use_worktrees --default true --raw';
 
 // ---------------------------------------------------------------------------
 // RED tests: these MUST FAIL before the copyWithPathReplacement wiring is added
@@ -7309,8 +7314,8 @@ test('real install: codex-emitted execute-phase.md resolves runtime=codex and le
     'codex install stamped use_worktrees=false, which pre-empts the dispatch.isolation negotiation for a host that declares orchestrator-worktree (#2652)',
   );
   assert.ok(
-    c.includes(UNSTAMPED_WORKTREES_READ),
-    'codex install lost the unstamped use_worktrees read — the isolation gate has nothing left to negotiate',
+    c.includes(WORKTREES_ON_READ),
+    'codex install lost the use_worktrees value — the isolation gate has nothing left to negotiate',
   );
   assert.ok(
     !c.includes('config-get runtime --default claude --raw'),
@@ -7565,10 +7570,7 @@ test('real install: claude-emitted execute-phase.md keeps claude default + workt
     c.includes('config-get runtime --default claude --raw'),
     'claude default changed in claude install',
   );
-  assert.ok(
-    c.includes(UNSTAMPED_WORKTREES_READ),
-    'claude worktrees default changed (should still be true)',
-  );
+  assert.ok(c.includes(WORKTREES_ON_READ), 'claude worktrees value changed (the config read defaults to true)');
   assert.ok(
     !c.includes('config-get workflow.use_worktrees --default false --raw'),
     'claude install must NOT have use_worktrees=false stamped',

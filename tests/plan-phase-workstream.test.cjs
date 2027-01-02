@@ -844,9 +844,6 @@ describe('#7474: the phase number is the first word that is not a flag or a flag
       '--prd "specs/my prd.md" 5', "--prd 'my 2 notes.md' 5", '--prd "a \\"b\\" 7.md" 5', '--ingest specs/a.md 5',
       '--ingest-format nygard 5', '--granularity fine 5', '5 --prd "my 2 notes.md"',
     ]],
-    ['execute-phase.md', 'PHASE_ARG', false, [
-      '--wave 2 5', '--force-mvp-gate "a \\"b\\" c" 5', "--force-mvp-gate 'ship 7 now' 5", '5 --force-mvp-gate "x 7"',
-    ]],
     ['list-phase-assumptions.md', 'PHASE'], ['plan-review-convergence.md', 'PHASE', false, ['--max-cycles 3 5', '--on-escalation exit 5']],
     ['secure-phase.md', 'PHASE_ARG'], ['ship.md', 'PHASE_ARG'], ['ui-review.md', 'PHASE_ARG'],
     ['validate-phase.md', 'PHASE_ARG'], ['verify-work.md', 'PHASE_ARG'], ['eval-review.md', 'PHASE_ARG'],
@@ -923,6 +920,24 @@ describe('#7474: the phase number is the first word that is not a flag or a flag
       }
     });
   }
+
+  // #7879: execute-phase hands the typed text to `run start` too. It has its own value flags, and it refuses a flag
+  // that it does not have, so the `--force` and `--batch` words of ACCEPTED are not asked of it.
+  test('execute-phase.md takes the phase number from run start', () => {
+    const first = fences('execute-phase.md').find((body) => body.some((line) => line.includes('gsd_run ')));
+    assert.ok(first[0].startsWith("gsd_run run start execute-phase --stdin <<'"), first[0]);
+    const phase = (args) => parseArguments('execute-phase', args);
+    const own = ['--wave 2 5', '--force-mvp-gate "a \\"b\\" c" 5', "--force-mvp-gate 'ship 7 now' 5", '5 --force-mvp-gate "x 7"'];
+    for (const [args, expected] of [...ACCEPTED.filter(([typed]) => !/--force|--batch/.test(typed)), ...own.map((a) => [a, '5'])]) {
+      assert.equal(phase(args).value?.values.phase, expected, JSON.stringify(args));
+    }
+    for (const args of ['', '--ws foo', 'phase']) assert.equal(phase(args).reason, 'missing_argument', JSON.stringify(args));
+    for (const [args, shown] of REFUSED) {
+      const got = phase(args);
+      assert.equal(got.reason, 'invalid_argument', args);
+      assert.ok(got.message.includes(shown), `${args}: ${got.message}`);
+    }
+  });
 
   // One line, many files: a change to one copy has to reach the others.
   test('every copy reads the arguments with the same lines, but for the variable name', () => {

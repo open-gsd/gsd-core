@@ -35,8 +35,8 @@ const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-ph
 describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolver', () => {
   test('safe_resume_gate asks for the plan\'s commits, milestone-bounded, and derives no scope regex of its own', () => {
     const w = fs.readFileSync(WORKFLOW, 'utf8');
-    assert.ok(w.includes('PLAN_COMMITS=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --commits-only --milestone-bound --max-commits 30'),
-      'the resume gate must ask the resolver for the plan\'s milestone-bounded commits');
+    // #7879: the gate is a verb; tests/gate-execute-run.process.test.cjs holds its milestone bound.
+    assert.match(w, /gsd_run check safe-resume --run \{run\} --plan /, 'the resume gate must ask the run');
     for (const gone of ['PLAN_SCOPE_RE=', 'PHASE_INT=${PHASE_NUMBER%%', '--grep=', 'git describe --tags']) {
       assert.ok(!w.includes(gone), `the hand-rolled derivation \`${gone}\` must not remain in execute-phase.md`);
     }
@@ -73,8 +73,9 @@ describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolve
       'execute-phase', 'steps', 'completion-reconciliation.md'), 'utf8');
     assert.ok(!w.includes('--grep="{phase_number}-{plan_padded}"') && !frag.includes('--grep="{phase_number}-{plan_padded}"'),
       'the raw padded placeholder substring grep must not remain');
-    assert.ok(frag.includes('gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "${EXPECTED_BRANCH}" --commits-only --committed-since "1 hour ago"'),
-      'the spot-check asks the resolver, on the expected branch (a finished worktree executor\'s commits are not yet merged), and keeps its temporal bound');
+    // #7879: the branch of the dispatch and the bound of one hour are held on the verb,
+    // tests/execute-run-probes.process.test.cjs.
+    assert.match(frag, /gsd_run check plan-completion --run \{run\} --plan /, 'the spot-check asks the run');
     assert.ok(!frag.includes('--all'), 'the spot-check must not look at commits on other branches');
   });
 

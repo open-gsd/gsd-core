@@ -218,6 +218,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'package.json',
     'skills/gsd-discuss-phase/SKILL.md',
     'skills/gsd-new-project/SKILL.md',
+    'src/commands.cts',
   ];
 
   function copyOfRepoFiles(t) {
@@ -584,22 +585,14 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         // close-phase-todos-stage-deletion
         ['the close_phase_todos step renamed (#2415)', 'gsd-core/workflows/execute-phase.md',
           swap('<step name="close_phase_todos">', '<step name="close_todos">'), 'close-phase-todos-stage-deletion', /marker .*close_phase_todos.* not found/],
-        ['--files-removed gone from the close_phase_todos commit (#2415, #4208)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap(' --files-removed "${REMOVED[@]}"', '')), 'close-phase-todos-stage-deletion', /close_phase_todos must stage the completed\/ destinations .* \(no --files-removed "\$\{REMOVED\[@\]\}"\)/],
-        ['the ADDED array gone from the close_phase_todos --files (#4208)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap('--files "${ADDED[@]}"', '--files "$COMPLETED_DIR"')), 'close-phase-todos-stage-deletion', /commit --files does not carry the ADDED array/],
-        ['the {state_path} placeholder gone from the close_phase_todos --files (#5861)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap(' "{state_path}"', '')), 'close-phase-todos-stage-deletion', /no \{state_path\} placeholder/],
-        ['the close_phase_todos commit gone (#2415)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap('gsd_run query commit', 'gsd_run query save')), 'close-phase-todos-stage-deletion', /no gsd_run query commit \.\.\. --files invocation/],
-        ['ADDED built from the pending dir (#2415)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap('ADDED+=("$COMPLETED_DIR/$f")', 'ADDED+=("$PENDING_DIR/$f")')), 'close-phase-todos-stage-deletion', /ADDED must be built from \$COMPLETED_DIR, the destination of the move/],
-        ['REMOVED built from the completed dir (#2415)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap('REMOVED+=("$PENDING_DIR/$f")', 'REMOVED+=("$COMPLETED_DIR/$f")')), 'close-phase-todos-stage-deletion', /REMOVED must be built from \$PENDING_DIR, the source whose deletion #2415 requires/],
-        ['the plain mv replaced by cp in close_phase_todos (#2415)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap('mv "$TODO_FILE" "$COMPLETED_DIR/"', 'cp "$TODO_FILE" "$COMPLETED_DIR/"')), 'close-phase-todos-stage-deletion', /close_phase_todos must use plain shell mv to move the file/],
+        ['the todos close-phase call gone from close_phase_todos (#2415)', 'gsd-core/workflows/execute-phase.md',
+          inStepOf('close_phase_todos', swap('gsd_run query todos close-phase', 'gsd_run query todos list')), 'close-phase-todos-stage-deletion', /close_phase_todos must close the todos through todos close-phase/],
+        ['the completed/ destinations gone from the --files of todos close-phase (#4208)', 'src/commands.cts',
+          swap("'--files', ...added, ", "'--files', "), 'close-phase-todos-stage-deletion', /must commit the completed\/ destinations and STATE\.md under --files/],
+        ['--files-removed gone from the commit of todos close-phase (#2415, #4208)', 'src/commands.cts',
+          swap("'--files-removed', ...removed,", ''), 'close-phase-todos-stage-deletion', /must commit the pending\/ deletions under --files-removed/],
         ['git mv in close_phase_todos (#2415)', 'gsd-core/workflows/execute-phase.md',
-          inStepOf('close_phase_todos', swap('mv "$TODO_FILE" "$COMPLETED_DIR/"', 'git mv "$TODO_FILE" "$COMPLETED_DIR/"')), 'close-phase-todos-stage-deletion', /close_phase_todos must NOT use git mv as the move command/],
+          inStepOf('close_phase_todos', (block) => `${block}\ngit mv a b\n`), 'close-phase-todos-stage-deletion', /close_phase_todos must NOT use git mv as the move command/],
         ['the pending directory moved to --files in the cleanup archive commit (#4208)', 'gsd-core/workflows/cleanup.md',
           swap('--files "${PLANNING_ROOT}/milestones/"', '--files "${PLANNING_ROOT}/phases/" "${PLANNING_ROOT}/milestones/"'), 'close-phase-todos-stage-deletion', /the archive commit must route the moved-away directories through --files-removed, not --files/],
         ['the quick directory gone from --files-removed in the cleanup archive commit (#4208)', 'gsd-core/workflows/cleanup.md',
@@ -708,7 +701,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         ['the Summary recompute gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/recompute the `## Summary` counts/gi)), 'execute-phase-human-needed-uat-merge', /Summary counts must be recomputed/],
         ['the nothing-to-append rule gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/nothing to append[^.]{0,500}(no write|do not write|skip)[^.]{0,500}commit/gi)), 'execute-phase-human-needed-uat-merge', /nothing to append must mean no write or commit/],
         ['"passed: 0" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/passed: 0/g)), 'execute-phase-human-needed-uat-merge', /still create the template with passed: 0/],
-        ['the original commit message gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test({phase_num}): persist human verification items as UAT')), 'execute-phase-human-needed-uat-merge', /commit with the original message/],
+        ['the original commit message gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', eraseAll('test({phase_number}): persist human verification items as UAT')), 'execute-phase-human-needed-uat-merge', /commit with the original message/],
         ['a mv of the old file added to Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', (step) => `${step}\nmv old-UAT.md old-UAT.md.bak\n`), 'execute-phase-human-needed-uat-merge', /old file must never be renamed aside/],
         ['"do not rename" gone from Step A (#5845)', 'gsd-core/workflows/execute-phase/steps/human-needed-uat.md', within('**Step A: Persist human verification items', '**Step B: Present to user**', erase(/do not rename/gi)), 'execute-phase-human-needed-uat-merge', /say not to rename the old file/],
         // secure-phase-single-writer
@@ -941,15 +934,19 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
           (text) => within('### `.planning/async-jobs/<job>.json`', '\n## ', erase(pattern))(text).replace('\n## Naming conventions', `\n### Sibling\n${sample}\n\n## Naming conventions`), 'external-job-waiting', why]),
         // ---- predicate-gate-dispatch-4483
         ...[
-          'execute-phase/steps/verify-phase-goal.md',
           'plan-phase/steps/plan-post-gates.md',
           'plan-phase/steps/plan-pre-dispatch.md',
           'ship.md',
           'verify-work.md',
-          'execute-phase/steps/wave-post-gate-hooks.md',
-          'execute-phase/steps/pre-execute-gate-hooks.md',
         ].map((file) => [`every check predicate dispatch gone from ${file} (#4483)`, `gsd-core/workflows/${file}`,
           eraseAll('gsd_exec check predicate'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/]),
+        // #7879: the points of execute-phase ask `check hook-gate`, which reads the predicate itself.
+        ...[
+          'execute-phase/steps/verify-phase-goal.md',
+          'execute-phase/steps/wave-post-gate-hooks.md',
+          'execute-phase/steps/pre-execute-gate-hooks.md',
+        ].map((file) => [`every check hook-gate dispatch gone from ${file} (#4483)`, `gsd-core/workflows/${file}`,
+          eraseAll('gsd_exec check hook-gate'), 'predicate-gate-dispatch-4483', /no check hook-gate dispatch found/]),
         ['the check predicate dispatch of ship.md commented out in its fence (#4483)', 'gsd-core/workflows/ship.md',
           (text) => text.replace(/^.*gsd_exec check predicate.*$/gm, '# $&'), 'predicate-gate-dispatch-4483', /no check predicate dispatch found/],
         ['the check predicate dispatch of ship.md inside an HTML comment (#4483)', 'gsd-core/workflows/ship.md',
@@ -1401,17 +1398,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
       gapCases('characters between "existing" and "memory" in the debugger reference', 'gsd-core/references/debugger-semantic-recall.md', 'debugger-semantic-recall',
         (text, gap) => `${text.replace(/reuse|no new|without adding|existing[^\n]{0,500}(?:semantic|memory|capability)/gi, 'x')}\nexisting${'y'.repeat(gap)}memory\n`, 500, /it must state that MemPalace is reused/);
 
-      // close-phase-todos-stage-deletion: the commit line is found with up to 2000 characters between "commit" and "--files", up to 20 whitespace characters inside "gsd_run query commit", and a comment is stripped with up to 200 spaces of indent.
-      gapCases('characters between commit and --files in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => inStepOf('close_phase_todos', (block) => {
-          const commit = block.indexOf('gsd_run query commit');
-          const files = block.indexOf('--files', commit);
-          const filler = gap - (files - (commit + 'gsd_run query commit'.length));
-          assert.ok(filler >= 0, 'the real distance is under the bound');
-          return `${block.slice(0, commit + 'gsd_run query commit'.length)} ${'x'.repeat(filler - 1)}${block.slice(commit + 'gsd_run query commit'.length)}`;
-        })(text), 2000, /no gsd_run query commit \.\.\. --files invocation/);
-      gapCases('whitespace between gsd_run and query in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => inStepOf('close_phase_todos', (block) => block.replace('gsd_run query commit', `gsd_run${' '.repeat(gap)}query commit`))(text), 20, /no gsd_run query commit \.\.\. --files invocation/);
+      // close-phase-todos-stage-deletion: a comment is stripped with up to 200 spaces of indent.
       gapCases('spaces of indent before a git mv comment in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
         (text, gap) => inStepOf('close_phase_todos', (block) => `${block}\n${' '.repeat(gap)}# git mv would fail\n`)(text), 200, /close_phase_todos must NOT use git mv as the move command/);
 
@@ -1496,26 +1483,8 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
       });
 
 
-      // close-phase-todos-stage-deletion: every bound of the commit, mv and comment patterns, at limit - 1, limit and limit + 1.
+      // close-phase-todos-stage-deletion: the bound of the comment pattern, at limit - 1, limit and limit + 1.
       const closePhase = (edit) => (text) => inStepOf('close_phase_todos', edit)(text);
-      const closeWhy = /close_phase_todos must stage the completed\/ destinations/;
-      const noCommit = /no gsd_run query commit \.\.\. --files invocation/;
-      gapCases('whitespace between query and commit in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('gsd_run query commit', `gsd_run query${' '.repeat(gap)}commit`))(text), 20, noCommit);
-      gapCases('whitespace after --files-removed in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('--files-removed "${REMOVED[@]}"', `--files-removed${' '.repeat(gap)}"` + '${REMOVED[@]}"'))(text), 20, closeWhy);
-      gapCases('characters of the --files list up to the end of the REMOVED array in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => {
-          const start = block.indexOf('--files "${ADDED[@]}"') + '--files '.length;
-          const removedEnd = block.indexOf('"${REMOVED[@]}"') + '"${REMOVED[@]}"'.length;
-          const filler = gap - (removedEnd - start);
-          assert.ok(filler >= 1, 'the real list is under the bound');
-          return block.replace(' --files-removed', ` ${'x'.repeat(filler - 1)} --files-removed`);
-        })(text), 2000, closeWhy);
-      gapCases('whitespace between mv and "$TODO_FILE" in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('mv "$TODO_FILE" "$COMPLETED_DIR/"', `mv${' '.repeat(gap)}"$TODO_FILE" "$COMPLETED_DIR/"`))(text), 20, /close_phase_todos must use plain shell mv to move the file/);
-      gapCases('whitespace between "$TODO_FILE" and "$COMPLETED_DIR/" in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
-        (text, gap) => closePhase((block) => block.replace('mv "$TODO_FILE" "$COMPLETED_DIR/"', `mv "$TODO_FILE"${' '.repeat(gap)}"$COMPLETED_DIR/"`))(text), 20, /close_phase_todos must use plain shell mv to move the file/);
       gapCases('characters of a git mv comment after the hash in close_phase_todos', 'gsd-core/workflows/execute-phase.md', 'close-phase-todos-stage-deletion',
         (text, gap) => closePhase((block) => `${block}\n#${'x'.repeat(gap - ' git mv'.length)} git mv\n`)(text), 2000, /close_phase_todos must NOT use git mv as the move command/);
       // `git` and `mv` are found whatever the whitespace between them (a word walk, no bound): a long gap does not evade the ban.

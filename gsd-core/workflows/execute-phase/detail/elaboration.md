@@ -11,9 +11,7 @@ wording and bash there, so nothing about them is deferred to this file.)
 
 ## § 1 — check_interactive_mode
 
-**Parse `--interactive` flag from $ARGUMENTS.**
-
-**If `--interactive` flag present:** Switch to interactive execution mode.
+**If `values.interactive` of the `run start` answer is true:** Switch to interactive execution mode.
 
 Interactive mode executes plans sequentially **inline** (no subagent spawning) with user
 checkpoints between tasks. The user can review, modify, or redirect work at any point.
@@ -66,25 +64,40 @@ executor skips them.
 
 **Activation logic:**
 
-1. If `CROSS_AI_DISABLED` is true (`--no-cross-ai` flag): skip this step entirely.
-2. If `CROSS_AI_FORCE` is true (`--cross-ai` flag): mark ALL incomplete plans that are `ready` (#4628 — every dependency has completion evidence) for cross-AI execution. A not-ready plan is never delegated: it would dispatch over an incomplete predecessor, the exact failure #4628 reports.
+1. If `values.no_cross_ai` is true (`--no-cross-ai` flag): skip this step entirely.
+2. If `values.cross_ai` is true (`--cross-ai` flag): mark ALL incomplete plans that are `ready` (#4628 — every dependency has completion evidence) for cross-AI execution. A not-ready plan is never delegated: it would dispatch over an incomplete predecessor, the exact failure #4628 reports.
 3. Otherwise: check each plan's frontmatter for `cross_ai: true` AND verify config
    `workflow.cross_ai_execution` is `true`. Plans matching both conditions are marked for cross-AI.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+Each block can run in a new shell.
 
 ```bash
-: "${GSD_WS?}"
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the cross-AI settings were not read" >&2; exit 1; }
-CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --default false --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+CROSS_AI_ENABLED=$(gsd_run query config-get workflow.cross_ai_execution --default false --raw --run {run}) || exit
+printf 'CROSS_AI_ENABLED=%s\n' "$CROSS_AI_ENABLED"
 ```
 
 **If no plans are marked for cross-AI:** Skip to execute_waves.
 
-**If plans are marked but `cross_ai_command` is empty:** Error — tell user to set
-`workflow.cross_ai_command` via `: "${GSD_WS?}"; gsd_run query config-set workflow.cross_ai_command "<command>" ${GSD_WS:+--ws=${GSD_WS##* }}`.
+**If plans are marked:** run the two blocks below. They put the command and the timeout in files and print only the two paths, so that no config value is pasted into a command.
+
+```bash
+CROSS_AI_CMD=$(gsd_run query config-get workflow.cross_ai_command --default "" --raw --run {run}) || exit
+[ -n "$CROSS_AI_CMD" ] || { echo 'cross_ai_command=empty'; exit 0; }
+command_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-command.XXXXXX") || exit
+printf '%s' "$CROSS_AI_CMD" > "$command_file"
+printf 'command_file=%s\n' "$command_file"
+```
+
+**If it prints `cross_ai_command=empty`:** Do not run the second block. Error — tell user to set
+`workflow.cross_ai_command` via `gsd_run query config-set workflow.cross_ai_command "<command>" --run {run}`.
+
+```bash
+CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 300 --raw --run {run}) || exit
+timeout_file=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-timeout.XXXXXX") || exit
+printf '%s' "$CROSS_AI_TIMEOUT" > "$timeout_file"
+printf 'timeout_file=%s\n' "$timeout_file"
+```
 
 **For each cross-AI plan (sequentially):**
 
@@ -92,7 +105,7 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    - Extract `<objective>` and `<tasks>` sections from the PLAN.md
    - Append PROJECT.md context (project name, description, tech stack)
    - Format as a self-contained execution prompt
-   - Write it with the Write tool to a temp file (never into shell code). Set `TASK_PROMPT_FILE` to its path
+   - Write it with the Write tool to a new file in the temporary folder (never into shell code). `{prompt_file}` is its path
 
 2. **Check for dirty working tree before execution:**
    ```bash
@@ -107,8 +120,10 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
    command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: no plan was run" >&2; exit 1; }
    CANDIDATE_SUMMARY=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-summary.XXXXXX")
    ERROR_LOG=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-errors.XXXXXX")
-   echo "CANDIDATE_SUMMARY=$CANDIDATE_SUMMARY ERROR_LOG=$ERROR_LOG"
-   TASK_PROMPT=$(cat "$TASK_PROMPT_FILE")
+   printf 'candidate_summary=%s\nerror_log=%s\n' "$CANDIDATE_SUMMARY" "$ERROR_LOG"
+   TASK_PROMPT=$(cat "{prompt_file}")
+   CROSS_AI_CMD=$(cat "{command_file}")
+   CROSS_AI_TIMEOUT=$(cat "{timeout_file}")
    EXIT_CODE=0
    echo "$TASK_PROMPT" | gsd_exec run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG" || EXIT_CODE=$?
    [ "$EXIT_CODE" -eq 0 ] || { echo "cross-AI command exit ${EXIT_CODE}; the step goes on to the evaluation" >&2; cat "$ERROR_LOG" >&2; }
@@ -118,9 +133,10 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
 4. **Evaluate the result:**
 
    **Success (exit 0 + valid summary):**
-   - Read `$CANDIDATE_SUMMARY` and validate it contains meaningful content
+   - Read the `{candidate_summary}` file and validate it contains meaningful content
      (not empty, has at least a heading and description — a valid SUMMARY.md structure)
-   - Write it as the plan's SUMMARY.md file
+   - Run `gsd_run run dispatch --plan '{plan_id}' --run {run}`. Write the file at
+     `summary_file` of the answer, relative to the phase folder
    - Update STATE.md plan status to complete
    - Update ROADMAP.md progress
    - Mark plan as handled — skip it in execute_waves
@@ -135,14 +151,18 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --default 
      - **abort** — stop execution entirely, preserve state for resume. In an inline run, read `execute-phase/steps/inline-run-end.md` at once.
 
    Then, once the summary and the errors have been read, remove this try's two files. On **retry** keep
-   `TASK_PROMPT_FILE` (step 3 reads it again):
+   the prompt file (step 3 reads it again):
    ```bash
-   rm -f -- "$CANDIDATE_SUMMARY" "$ERROR_LOG"
+   rm -f -- "{candidate_summary}" "{error_log}"
    ```
 
    After the last try (success, **skip** or **abort**), remove the prompt file:
    ```bash
-   rm -f -- "$TASK_PROMPT_FILE"
+   rm -f -- "{prompt_file}"
+   ```
+   After the last plan, and on each other exit from this step (also **abort** and an error), also remove the two files of the settings block:
+   ```bash
+   rm -f -- "{command_file}" "{timeout_file}"
    ```
 
 5. **After all cross-AI plans processed:** Remove successfully handled plans from the

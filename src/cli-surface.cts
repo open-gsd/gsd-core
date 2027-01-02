@@ -223,7 +223,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── resolve / config ──────────────────────────────────────────────────────
   // #6213: `--fallback-agent` resolves a hinted agent with no model_overrides entry and no catalog tier as that agent.
   // A flag without a value (last token, flag-shaped next token, or an empty value) is `Missing value`, never ignored.
-  'resolve-model': { ...RUN, positionals: 1, freePositionals: true, valueFlags: ['fallback-agent'], nonEmptyFlags: ['fallback-agent'] },
+  // #7879: `--plan` (with `--phase`) takes the agent type from the plan, so a caller pastes no agent name.
+  'resolve-model': { ...RUN, positionals: 1, freePositionals: true, valueFlags: ['fallback-agent', 'phase', 'plan'], nonEmptyFlags: ['fallback-agent', 'phase', 'plan'] },
   // The phase-type positional may sit before or after --granularity, so words past the boundary are free.
   'resolve-granularity': { ...RUN, positionals: 1, freePositionals: true, valueFlags: ['granularity'] },
   // Positional agent type may interleave with the hand-parsed flags. A flag without a next token (or with a
@@ -423,6 +424,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     unknownFlagMessage: 'Unknown flag for todo complete: {flag}',
   },
   'todo.match-phase': { ...RUN, positionals: 3 },
+  'todos.close-phase': { ...RUN, positionals: 2, valueFlags: ['phase'], requiredFlags: ['phase'], nonEmptyFlags: ['phase'] },
   // `--phase` is value; `--name` swallows the words up to the next flag.
   scaffold: { ...RUN, positionals: 2, booleanFlags: ['gitkeep'], valueFlags: ['phase'], multiwordFlags: ['name'] },
   // #6533 (ADR-6178 D1, D3): `context`, `quick` and `quick-modes` get the same treatment as the other value flags.
@@ -436,7 +438,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
-  'phase-plan-index': { ...RUN, positionals: 2, booleanFlags: JSON_FLAG },
+  'phase-plan-index': { ...RUN, positionals: 2, booleanFlags: [...JSON_FLAG, 'incomplete'] },
   // #6978: `--milestone` (or `--milestone=`) scopes the lookup to one milestone; a second one is refused. Tokens past
   // the phase were always ignored, so `rest` keeps that (Hyrum's Law); only `--milestone` is read from them.
   'find-phase': {
@@ -622,6 +624,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review.check-ids': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
   'review.open-findings': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir', 'scope', 'format', 'fix-report', 'carried-out'] },
   'review.archive-pass': { ...RUN, positionals: 2, valueFlags: ['phase', 'phase-dir'] },
+  // #7879: an unusable or unset value is reported by the step itself, so an empty one is a value.
+  'review.disposition': { ...RUN, positionals: 2, ...lastWins(['phase-dir', 'phase-number', 'phase']) },
 
   // ─── the verbs of a code-review run (#7878) ────────────────────────────────
   // Each reads its arguments from the record of the run (the global `--run`).
@@ -990,7 +994,23 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'run.start': { ...RUN, positionals: 3, interleavedPositionals: true, booleanFlags: ['stdin'], passthroughAfter: '--' },
   'run.get': { ...RUN, positionals: 3, interleavedPositionals: true },
   'run.set': noWord({ ...RUN, booleanFlags: ['stdin'], valueFlags: ['key', 'value'], verbatimFlags: ['value'] }),
-  'run.resume-command': noWord({ ...RUN }),
+  // The value of --without and --with is a flag of the run's grammar, so it starts with "--".
+  'run.resume-command': noWord({
+    ...RUN,
+    valueFlags: ['without', 'with'],
+    repeatableFlags: ['without', 'with'],
+    verbatimFlags: ['without', 'with'],
+  }),
+  'run.dispatch': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  // A bare --failure is refused: it would else read as a call that records nothing.
+  'run.wave': noWord({
+    ...RUN,
+    valueFlags: ['wave', 'failure'],
+    requiredFlags: ['wave'],
+    booleanFlags: ['mark-merge', 'installed'],
+    ...valueIfGiven(['failure']),
+  }),
+  'run.test-files': noWord({ ...RUN, booleanFlags: ['stdin'] }),
   'run.list': noWord({ ...RUN }),
   'run.end': noWord({ ...RUN }),
 
@@ -1054,6 +1074,17 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'check.verify-context-drift': gateVerb(RUN),
   'check.verify-failure-directions': gateVerb(RUN),
   'check.verify-schema-drift': gateVerb(RUN),
+  // #7879: the gates and probes of an execute-phase run. `--run` is a global flag; none takes a word.
+  'check.executor-prompt': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'], booleanFlags: ['create'] }),
+  'check.hook-gate': noWord({ ...EXEC, valueFlags: ['point', 'cap'], requiredFlags: ['point', 'cap'] }),
+  'check.orchestrator-root': noWord(RUN),
+  'check.plan-completion': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.plan-isolation': noWord({ ...RUN, valueFlags: ['plan', 'use-worktrees'], requiredFlags: ['plan'] }),
+  'check.plan-progress': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'], booleanFlags: ['harness-worktree'] }),
+  'check.prior-verifications': noWord(RUN),
+  'check.regression-gate': noWord(EXEC),
+  'check.safe-resume': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
+  'check.sequential-dispatch': noWord(RUN),
 
   // ─── #6090: one-word commands ───────────────────────────────────────────────
   'docs-init': oneWord(RUN),
@@ -1190,11 +1221,12 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'worktree.worker-complete': noWord({
     ...RUN,
     valueFlags: ['path', 'exit-code', 'note'],
+    booleanFlags: ['note-stdin'],
     ...takesNextToken(['note']),
   }),
   'worktree.worker-record': noWord({
     ...RUN,
-    valueFlags: ['path', 'pid', 'plan', 'summary-path', 'log-file', 'executor-runtime'],
+    valueFlags: ['path', 'pid', 'plan', 'unit', 'summary-path', 'log-file', 'executor-runtime'],
     ...takesNextToken(['log-file', 'executor-runtime']),
   }),
   // One of the two: the handler checks.
@@ -1233,7 +1265,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     bareEmptyFlags: ['covered', 'total', 'infra'],
   }),
   // Every word is text to classify, `--` ones included, so there is no `passthroughAfter`.
-  'agent.classify-failure': { ...RUN, positionals: 'rest' },
+  'agent.classify-failure': { ...RUN, valueFlags: ['reply-file'], positionals: 'rest' },
   'task.is-behavior-adding': {
     ...RUN,
     positionals: 3,
@@ -1337,6 +1369,15 @@ const NEEDS: Record<string, string[][]> = {
   'check.verify-context-drift': [ONE],
   'check.verify-failure-directions': [ONE],
   'check.verify-schema-drift': [ONE],
+  // #7879: a verb of one run refuses without `--run`.
+  ...Object.fromEntries([
+    ...['executor-prompt', 'hook-gate', 'orchestrator-root', 'plan-completion', 'plan-isolation', 'plan-progress',
+      'prior-verifications', 'regression-gate', 'safe-resume'].map((word) => `check.${word}`),
+    ...['dispatch', 'end', 'get', 'resume-command', 'set', 'test-files', 'wave'].map((word) => `run.${word}`),
+  ].map((verb) => [verb, each('run')])),
+  // Each of these two also refuses without its own input.
+  'run.set': [['run'], ['key'], ['value', 'stdin']],
+  'run.test-files': each('run', 'stdin'),
   'claude-orchestration.emit-workflow': each('waves', 'run-id'),
   'claude-orchestration.resolve-wave-dispatch': each('waves', 'run-id'),
   commit: [['<1>', 'amend']],
@@ -1407,7 +1448,7 @@ const NEEDS: Record<string, string[][]> = {
   'research-store.put': [ONE],
   'resolve-execution': [ONE],
   'resolve-granularity': [ONE],
-  'resolve-model': [ONE],
+  'resolve-model': [['<1>', 'plan']],
   'review.archive-pass': [PHASE_OR_DIR],
   'review.check-ids': [PHASE_OR_DIR],
   'review.id-seed': [PHASE_OR_DIR],
@@ -1439,7 +1480,8 @@ const NEEDS: Record<string, string[][]> = {
   'uat.classify-coverage': [['summary', 'file']],
   'uat.complete-session': [ONE],
   'uat.render-checkpoint': each('file'),
-  'verification.all-summarized': [ONE, ['plan-index', 'filter-active']],
+  // With `--run` the verb reads the phase and the plan index itself (#7879).
+  'verification.all-summarized': [['<1>', 'run'], ['plan-index', 'filter-active', 'run']],
   'verification.append-audit': [ONE],
   'verification.fingerprint': [ONE],
   'verification.resolve-file': [ONE],
@@ -1534,6 +1576,7 @@ const HANDLER_PATHS: Record<string, string[]> = {
   'review-scope.append': ['reviews-file'],
   'review.open-findings': ['carried-out'],
   'review.archive-pass': ['phase-dir'],
+  'review.disposition': ['phase-dir'],
   'stamp-codebase-map': ['files'],
   'template.fill': ['plan'],
   'todo.complete': ['#2'],
@@ -1543,6 +1586,7 @@ const HANDLER_PATHS: Record<string, string[]> = {
 
 const reviewLane = (more: string[] = []) => ['repo-root', ...more];
 const READ_PATHS: Record<string, string[]> = {
+  'agent.classify-failure': ['reply-file'],
   'capability.state': ['config-dir'],
   'capability.trust': ['#2'],
   'check.decision-coverage-plan': ['#2', '#3', 'context'],
@@ -1632,7 +1676,8 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.set',
   'capability.state', 'capability.update', 'check-commit', 'check.api-coverage-verify-pre', 'check.auto-mode',
   'check.decision-coverage-plan', 'check.decision-coverage-verify', 'check.decision-format',
-  'check.evaluation-scope', 'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.tdd-review-checkpoint',
+  'check.evaluation-scope', 'check.gap-analysis-plan-post', 'check.phase-not-started', 'check.sequential-dispatch',
+  'check.tdd-review-checkpoint',
   'check.ui-plan-gate',
   'check.ui-safety-gate', 'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
   'check.verify-failure-directions', 'check.verify-schema-drift', 'claude-orchestration.detect-backend',
@@ -1658,9 +1703,9 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'requirements.mark-complete', 'requirements.revert-phase', 'resolve-agent', 'resolve-dispatch-type',
   'resolve-execution', 'resolve-granularity', 'resolve-model', 'review-lane.availability',
   'review-lane.dispatch-step', 'review-lane.explicit-from-argv', 'review-lane.flags', 'review-lane.invoke',
-  'review-lane.plan', 'review-lane.sections', 'review.accept', 'review.check-ids', 'review.fix-finish',
-  'review.fix-loop', 'review.fix-start', 'review.id-seed', 'review.open-findings', 'review.scope',
-  'review.start', 'review.structural-findings',
+  'review-lane.plan', 'review-lane.sections', 'review.accept', 'review.check-ids', 'review.disposition',
+  'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.id-seed', 'review.open-findings',
+  'review.scope', 'review.start', 'review.structural-findings',
   'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
   'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate', 'scaffold', 'smart-entry',
   'stamp-codebase-map', 'state-snapshot', 'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution',
@@ -1668,7 +1713,7 @@ export const WORKSTREAM_DEPENDENT: readonly string[] = deepFreeze([
   'state.milestone-switch', 'state.patch', 'state.planned-phase', 'state.prune', 'state.rebuild',
   'state.record-metric', 'state.record-session', 'state.resolve-blocker', 'state.session-resume',
   'state.signal-resume', 'state.signal-waiting', 'state.sync', 'state.update', 'state.update-progress',
-  'state.validate', 'stats.json', 'teams-status', 'template.fill', 'todo.match-phase', 'uat.complete-session',
+  'state.validate', 'stats.json', 'teams-status', 'template.fill', 'todo.match-phase', 'todos.close-phase', 'uat.complete-session',
   'uat.render-checkpoint', 'validate.agents', 'validate.consistency', 'validate.context', 'validate.health',
   'verification.all-summarized', 'verification.status', 'verify.codebase-drift', 'verify.context-drift',
   'verify.phase-completeness', 'verify.schema-drift', 'write-profile',
@@ -1691,7 +1736,10 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   'quick-batch.verification-routing', 'record-dispatch-isolation', 'requirements.ready-ids', 'research-plan',
   'research-store.get', 'research-store.put', 'resolve-package-manager', 'restore-custom-files',
   // The workstream of a run comes from its argument text and its record (#7877).
-  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start',
+  'check.executor-prompt', 'check.hook-gate', 'check.orchestrator-root', 'check.plan-completion',
+  'check.plan-isolation', 'check.plan-progress', 'check.prior-verifications', 'check.regression-gate', 'check.safe-resume',
+  'run.dispatch', 'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'run.test-files',
+  'run.wave',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
   'runtime-identity', 'scan-sessions', 'select-revert-commits', 'skill-manifest', 'skills-root', 'skills-sync', 'state.sessions',
   'summary-extract', 'task.is-behavior-adding', 'task.resolve-content', 'template.select', 'todo.complete',
@@ -1770,12 +1818,18 @@ export const MCP_COMMANDS: readonly string[] = deepFreeze([
  * input, which an MCP call does not give. `dispatch-capacity` and `dispatch-should-flatten` only print a value: they
  * tell a workflow how to start agents, which an MCP client does not do through GSD. The `review` verbs of a code-review
  * run and `skills-sync` take their values from a run record (`--run`, #7878), which MCP does not take.
+ *
+ * #7879: the `check` gates of an execute-phase run take `--run`; `check.sequential-dispatch` takes none, but it can
+ * ask the remote for the default branch, as `git.base-branch` does. `review.disposition` and `todos.close-phase`
+ * write and commit files. More access is a decision of the owner.
  */
 export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.disable', 'capability.enable', 'capability.install', 'capability.list', 'capability.outdated',
   'capability.remove', 'capability.set', 'capability.state', 'capability.trust', 'capability.trust.list',
-  'capability.trust.revoke', 'capability.update', 'check.predicate', 'check.prohibition-enforcement',
-  'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
+  'capability.trust.revoke', 'capability.update', 'check.executor-prompt', 'check.hook-gate',
+  'check.orchestrator-root', 'check.plan-completion', 'check.plan-isolation', 'check.plan-progress',
+  'check.predicate', 'check.prior-verifications', 'check.prohibition-enforcement', 'check.regression-gate', 'check.safe-resume',
+  'check.sequential-dispatch', 'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
   'claude-orchestration.resolve-wave-dispatch', 'commit-docs-guard.disable', 'commit-docs-guard.enable',
   'commit-to-subrepo', 'config-save-defaults', 'detect-custom-files', 'dispatch-capacity', 'dispatch-isolation',
   'dispatch-should-flatten', 'effort.sync', 'extract-messages', 'generate-claude-md', 'generate-claude-profile',
@@ -1788,10 +1842,10 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'research-store.put',
   'restore-custom-files', 'review-lane.availability', 'review-lane.dispatch-step', 'review-lane.explicit-from-argv',
   'review-lane.flags', 'review-lane.invoke', 'review-lane.plan', 'review-lane.sections', 'review.accept',
-  'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
-  'review.structural-findings', 'run-with-timeout',
-  'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'scan-sessions', 'skill-manifest',
-  'skills-root', 'skills-sync', 'task.resolve-content', 'update-context', 'websearch',
+  'review.disposition', 'review.fix-finish', 'review.fix-loop', 'review.fix-start', 'review.scope', 'review.start',
+  'review.structural-findings', 'run-with-timeout', 'run.dispatch', 'run.end', 'run.get', 'run.list',
+  'run.resume-command', 'run.set', 'run.start', 'run.test-files', 'run.wave', 'scan-sessions', 'skill-manifest',
+  'skills-root', 'skills-sync', 'task.resolve-content', 'todos.close-phase', 'update-context', 'websearch',
   'worktree.base-check', 'worktree.cleanup-wave', 'worktree.create', 'worktree.reap-orphans',
   'worktree.record-agent', 'worktree.set-baseref', 'worktree.worker-complete', 'worktree.worker-record',
   'worktree.worker-status', 'write-profile',

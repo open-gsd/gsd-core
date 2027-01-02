@@ -1,8 +1,10 @@
 'use strict';
 
-// A GSD test gate must not hang on a watch-mode runner (#1857, #2350, #4784, #5346): the regression-run, post-merge and
-// audit-fix gates normalize the command, bound it with the configured budget, and surface exit 124 with a watch/dev
-// hint; the regression gate aborts, and halts when its discovery block fails rather than reading the failure as no prior
+// A GSD test gate must not hang on a watch-mode runner (#1857, #2350, #4784, #5346): the post-merge and audit-fix gates
+// normalize the command, bound it with the configured budget, and surface exit 124 with a watch/dev hint. The
+// regression-run step does that through `check regression-gate` (#7879; tests/gate-execute-run.process.test.cjs holds
+// the behavior), so it must carry the call and the words the model acts on; the regression gate aborts, and halts when
+// its discovery block fails rather than reading the failure as no prior
 // phases (#6813); execute-phase includes the shared verification step that reads the regression-gate step; every
 // build/test command config-get passes `--raw`; the Xcode arms pass -project and derive the destination from the
 // available simulators, and the skip arms assign their command variable; the package-manager fallbacks resolve through
@@ -19,7 +21,6 @@ const AUDIT_FIX = 'gsd-core/workflows/audit-fix.md';
 const EXECUTE_PHASE = 'gsd-core/workflows/execute-phase.md';
 
 const FULL_GATES = [
-  ['regression gate', REGRESSION_GATE_RUN],
   ['post-merge gate', POST_MERGE_GATE],
   ['audit-fix gate', AUDIT_FIX],
 ];
@@ -27,7 +28,6 @@ const FULL_GATES = [
 const SITES = [
   ['post-merge-gate (build)', POST_MERGE_GATE, 'resolve-package-manager build', 'npm run build'],
   ['post-merge-gate (test)', POST_MERGE_GATE, 'resolve-package-manager test', 'npm test'],
-  ['regression-gate-run', REGRESSION_GATE_RUN, 'resolve-package-manager test', 'npm test'],
   ['audit-fix', AUDIT_FIX, 'resolve-package-manager test', 'npm test'],
 ];
 
@@ -139,6 +139,13 @@ module.exports = {
           return offending.length === 0 || `offending: ${offending.join(' | ')}`;
         }, `${label}: every build/test_command config-get must pass --raw so an unset key is empty, not the literal ""`);
     }
+
+    docOf(REGRESSION_GATE_RUN)
+      .has('gsd_exec check regression-gate --run {run}', 'the regression-run step must run the gate through check regression-gate under gsd_exec')
+      .has('REGRESSION GATE ABORTED', 'the regression-run step must name the aborted answer')
+      .has('HALT', 'the regression-run step must halt on an aborted gate')
+      .has('watch/dev mode', 'the regression-run step must name watch/dev mode as the likely cause on timeout')
+      .has('124', 'the regression-run step must name the timeout exit code (124)');
 
     docOf(REGRESSION_GATE)
       .has('REGRESSION GATE ABORTED', 'the regression gate must abort (not continue) on a watch-mode timeout')

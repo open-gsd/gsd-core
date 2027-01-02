@@ -34,41 +34,7 @@ const ONE_COMMIT = '{"status":"resolved","commits":[{"sha":"abc1234567890","subj
 const NO_COMMITS = '{"status":"resolved","commits":[]}';
 
 const EXECUTE_PHASE = 'gsd-core/workflows/execute-phase.md';
-const RECONCILE = 'gsd-core/workflows/execute-phase/steps/completion-reconciliation.md';
 const EXECUTE_PLAN = 'gsd-core/workflows/execute-plan.md';
-
-describe('safe_resume_gate: an unresolvable plan scope fails closed instead of reading as "no commits" (execute-phase.md)', { skip: SKIP }, () => {
-  const lines = () => span(EXECUTE_PHASE, 'PLAN_COMMITS=$(gsd_run check evaluation-scope', 'PLAN_COMMITS=$(printf');
-  const probe = 'printf "COMMITS=[%s]\\n" "$PLAN_COMMITS"';
-  const preamble = ['PHASE_NUMBER=3'];
-
-  test('exit 0 with commits: they are listed, newest first', () => {
-    const r = runBash(lines(), { stdout: ONE_COMMIT, rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^COMMITS=\[abc1234567 feat\(3-1\): panel\]$/m);
-  });
-
-  test('exit 0 with none: the empty list is a real answer and the gate continues', () => {
-    const r = runBash(lines(), { stdout: NO_COMMITS, rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^COMMITS=\[\]$/m);
-  });
-
-  test('exit 69 (could not look) stops the gate before any executor is dispatched, and says why', () => {
-    const r = runBash(lines(), { stdout: UNRESOLVABLE, rc: 69 }, { preamble, probe });
-    assert.equal(r.status, 1, 'the gate halts');
-    assert.match(r.stderr, /SAFE-RESUME GATE: could not resolve the plan's commits \(evaluation-scope exit 69\)/);
-    assert.ok(!/^COMMITS=/m.test(r.stdout), 'an empty list must never be read after the halt');
-  });
-
-  test('exit 68 and 70 (limit-1 / limit+1 of UNAVAILABLE) are command failures too', () => {
-    for (const rc of [68, 70]) {
-      const r = runBash(lines(), { stdout: NO_COMMITS, rc }, { preamble, probe });
-      assert.equal(r.status, 1, `exit ${rc}`);
-      assert.ok(!/^COMMITS=/m.test(r.stdout), `exit ${rc}: nothing read`);
-    }
-  });
-});
 
 describe('TDD gate: an unresolvable plan scope is "unavailable", not "missing RED commit" (execute-phase.md)', { skip: SKIP }, () => {
   const lines = () => span(EXECUTE_PHASE, 'RED_COMMIT=$(gsd_run check evaluation-scope', 'RED_COMMIT=$(printf');
@@ -93,35 +59,6 @@ describe('TDD gate: an unresolvable plan scope is "unavailable", not "missing RE
     assert.match(r.stdout, /TDD GATE UNAVAILABLE: could not resolve the plan's commits for 01\/2 \(evaluation-scope exit 69\)/);
     assert.ok(!/missing RED commit/.test(r.stdout + r.stderr));
     assert.ok(!/^RED=/m.test(r.stdout));
-  });
-});
-
-describe('completion reconciliation probe: exit 69 is visible, never an empty COMMITS_FOUND (completion-reconciliation.md)', { skip: SKIP }, () => {
-  const lines = () => span(RECONCILE, 'COMMITS_SCOPE=$(gsd_run check evaluation-scope', 'if [ "$COMMITS_SCOPE_RC" -eq 0 ]');
-  const probe = 'printf "FOUND=[%s] RC=%s\\n" "$COMMITS_FOUND" "$COMMITS_SCOPE_RC"';
-  const preamble = ['EXPECTED_BRANCH=main'];
-
-  test('exit 0: the matching commit is found', () => {
-    const r = runBash(lines(), { stdout: ONE_COMMIT, rc: 0 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^FOUND=\[abc1234567890\] RC=0$/m);
-  });
-
-  test('exit 69: the script survives set -e, COMMITS_FOUND is empty and COMMITS_SCOPE_RC says why it is empty', () => {
-    const r = runBash(lines(), { stdout: UNRESOLVABLE, rc: 69 }, { preamble, probe });
-    assert.equal(r.status, 0, `the capture must not abort: ${r.stderr}`);
-    assert.match(r.stdout, /^FOUND=\[\] RC=69$/m);
-  });
-
-  test('exit 1 (a command failure) is distinguishable from "no commits" the same way', () => {
-    const r = runBash(lines(), { stdout: '', rc: 1 }, { preamble, probe });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^FOUND=\[\] RC=1$/m);
-  });
-
-  test('exit 0 with an empty list: no commits, RC 0 (the two empties are told apart)', () => {
-    const r = runBash(lines(), { stdout: NO_COMMITS, rc: 0 }, { preamble, probe });
-    assert.match(r.stdout, /^FOUND=\[\] RC=0$/m);
   });
 });
 
@@ -166,33 +103,35 @@ describe('plan-phase drift pre-checks: a check that could not look warns instead
 });
 
 describe('execute-phase codebase-drift gate: exit 69 keeps its payload, a verb that printed nothing falls back ONCE (codebase-drift-gate.md)', { skip: SKIP }, () => {
-  const lines = () => span('gsd-core/workflows/execute-phase/steps/codebase-drift-gate.md', 'DRIFT=$(gsd_run verify codebase-drift', 'if [ "$DRIFT_EXIT"');
-  const probe = 'printf "%s|%s" "$DRIFT" "$DRIFT_EXIT"';
-  const FALLBACK = '{"skipped":true,"reason":"sdk-failed"}';
+  // #7879: the block is one call whose standard output the orchestrator reads; nothing is captured into a variable.
+  const STEP = 'gsd-core/workflows/execute-phase/steps/codebase-drift-gate.md';
+  const lines = () => span(STEP, 'gsd_run verify codebase-drift', 'gsd_run verify codebase-drift');
   const UNAVAILABLE = '{"block":false,"skipped":true,"reason":"unresolvable-mapped-commit","action_required":false}';
 
   test('exit 0: the verdict JSON is kept and nothing is warned', () => {
-    const r = runBash(lines(), { stdout: '{"block":false,"skipped":false}', rc: 0 }, { probe });
+    const r = runBash(lines(), { stdout: '{"block":false,"skipped":false}', rc: 0 });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, '{"block":false,"skipped":false}|0');
+    assert.equal(r.stdout, '{"block":false,"skipped":false}');
     assert.equal(r.stderr, '');
   });
 
   test('exit 69 with its payload on stdout: the payload is the verdict — one JSON document, never concatenated with the fallback', () => {
-    const r = runBash(lines(), { stdout: UNAVAILABLE, rc: 69 }, { probe });
-    assert.equal(r.status, 0, `the capture must survive set -e: ${r.stderr}`);
-    assert.equal(r.stdout, `${UNAVAILABLE}|69`);
-    assert.doesNotThrow(() => JSON.parse(r.stdout.split('|')[0]), 'stdout of the capture is ONE JSON document');
+    const r = runBash(lines(), { stdout: UNAVAILABLE, rc: 69 });
+    assert.equal(r.status, 0, `the call must survive set -e: ${r.stderr}`);
+    assert.equal(r.stdout, UNAVAILABLE);
     assert.match(r.stderr, /Warning: codebase-drift check could not look \(exit 69\)/);
   });
 
   test('a verb that printed nothing (exit 1, 2, 127): the skip fallback is the verdict, once', () => {
     for (const rc of [1, 2, 127]) {
-      const r = runBash(lines(), { stdout: '', rc }, { probe });
+      const r = runBash(lines(), { stdout: '', rc });
       assert.equal(r.status, 0, `exit ${rc}: ${r.stderr}`);
-      assert.equal(r.stdout, `${FALLBACK}|${rc}`, `exit ${rc}`);
+      assert.equal(r.stdout, '', `exit ${rc}`);
       assert.match(r.stderr, new RegExp(`could not look \\(exit ${rc}\\)`));
     }
+    // The fallback verdict is a sentence of the step: no shell holds it.
+    assert.match(fs.readFileSync(path.join(__dirname, '..', STEP), 'utf8'),
+      /call failed and printed no JSON, take `skipped` as true with `reason` `sdk-failed`\./);
   });
 });
 
@@ -334,8 +273,9 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
     ['plan-phase verify-failure-directions', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md','FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions', 'FAILING_DIRECTIONS', 'FAILING_DIRECTIONS_EXIT'],
     ['quick plan-checker-loop verify-command-paths', 'gsd-core/workflows/quick/steps/plan-checker-loop.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
     ['verify-work gate dispatch', 'gsd-core/workflows/verify-work.md', 'GATE_RESULT=$(gsd_run check "${hook_check_query}"', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['execute-phase verify-phase-goal gate dispatch', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
+    // #7879 changes how these two name the query and the phase, not the capture; the marker is the capture.
+    ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['execute-phase verify-phase-goal gate dispatch', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'GATE_RESULT=$(gsd_run check ', 'GATE_RESULT', 'CHECK_EXIT'],
     ['ship gate dispatch (named query)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['ship gate dispatch (predicate)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_exec check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
     ['plan-phase gate dispatch (named query)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],

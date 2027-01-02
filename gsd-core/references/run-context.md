@@ -41,3 +41,5 @@ Store a text that the user typed later, or that a step made, with `gsd_run run s
 The last call of a workflow is `gsd_run run end --run {run}`. Run it also when the workflow itself stops: a refusal in its text, or a question that the user declines.
 
 To continue an interrupted run, give the same arguments with `--run <id>`. The resume command that GSD prints contains the flags and their values. The command does not contain a flag value that has a double quote, a backtick, `$(` or a line break. The run keeps that value. If one line cannot contain the other values, the command contains only `--ws` and `--run`.
+
+The command of `execute-phase` does not contain `--auto` or `--no-transition`: each belongs to one start. The command contains `--wave`, but a continued run uses only the `--wave` of its own call. Use `run resume-command --without --wave` to print the command for the remaining waves.

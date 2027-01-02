@@ -28,7 +28,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
 const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { ok: executeRunOk, waveRun } = require('./helpers/execute-run.cjs');
 
 // 30000ms: this file's single named bound for every migrated subprocess call
 // below (git plumbing on small mkdtemp fixtures, gsd-tools.cjs/hook CLI runs,
@@ -8294,17 +8294,10 @@ describe('bug #261: workflow guard blocks forced git add on worktree-agent branc
  * when `.gitmodules` exists in the repo, even when the plan does not touch
  * any submodule path.
  *
- * Behavioral test: the bash decision pipeline from
- * gsd-core/workflows/execute-phase.md is extracted verbatim into an
- * executable snippet here, then run via execFileSync('bash', ...) against
- * real fixture projects built with `createTempGitProject()`. We assert
- * the resulting USE_WORKTREES_FOR_PLAN value (printed on the final line
- * of stdout) and the presence/absence of the [worktree] log line for each
- * scenario.
- *
- * If execute-phase.md's bash gate is ever rewritten so the extracted
- * snippet stops matching real behavior, this test must be updated to
- * track the new pipeline — never replaced with a source grep.
+ * Behavioral test: the per-plan decision is the verb `check plan-isolation`
+ * (#7879), run against real fixture projects built with
+ * `createTempGitProject()`. We assert `use_worktrees` and the presence or
+ * absence of the reason for each scenario.
  *
  * In addition to the per-plan gate behavior, this file also asserts:
  *   - The workflow markdown actually wires USE_WORKTREES_FOR_PLAN into
@@ -8336,110 +8329,17 @@ function runBashOrThrow(script, opts) {
   return r.stdout;
 }
 
-// Bash snippet extracted from execute-phase.md (the SUBMODULE_PATHS parse +
-// per-plan intersection logic with normalization + bidirectional matching).
-// Inputs come from env vars: PLAN_FILES (whitespace-separated) and plan_id.
-// Output: log lines on stdout, then a final line
-// `USE_WORKTREES_FOR_PLAN=<true|false>` for the test to parse.
-const GATE_SNIPPET = [
-  'set -e',
-  'USE_WORKTREES="${USE_WORKTREES:-true}"',
-  'if [ -f .gitmodules ]; then',
-  "  SUBMODULE_PATHS=$(git config --file .gitmodules --get-regexp '^submodule\\..*\\.path$' 2>/dev/null | awk '{print $2}')",
-  'else',
-  '  SUBMODULE_PATHS=""',
-  'fi',
-  'USE_WORKTREES_FOR_PLAN="$USE_WORKTREES"',
-  'if [ -n "$SUBMODULE_PATHS" ] && [ "$USE_WORKTREES_FOR_PLAN" != "false" ]; then',
-  '  if [ -z "$PLAN_FILES" ]; then',
-  '    echo "[worktree] Plan ${plan_id}: files_modified missing/unparseable — disabling worktree isolation as a safety fallback (submodule project)"',
-  '    USE_WORKTREES_FOR_PLAN=false',
-  '  else',
-  '    INTERSECT=""',
-  '    set -f',
-  '    for sm_raw in $SUBMODULE_PATHS; do',
-  '      sm="${sm_raw#./}"',
-  '      sm="${sm%/}"',
-  '      [ -z "$sm" ] && continue',
-  '      for pf_raw in $PLAN_FILES; do',
-  '        pf="${pf_raw#./}"',
-  '        pf="${pf%/}"',
-  '        [ -z "$pf" ] && continue',
-  '        matched=0',
-  '        case "$pf" in',
-  '          "$sm"|"$sm"/*) matched=1 ;;',
-  '        esac',
-  '        if [ "$matched" -eq 0 ]; then',
-  '          case "$sm" in',
-  '            "$pf"|"$pf"/*) matched=1 ;;',
-  '          esac',
-  '        fi',
-  '        if [ "$matched" -eq 0 ]; then',
-  '          case "$pf" in',
-  "            *'*'*|*'?'*|*'['*)",
-  '              prefix="${pf%%[*?[]*}"',
-  '              prefix="${prefix%/}"',
-  '              if [ -n "$prefix" ]; then',
-  '                case "$sm" in',
-  '                  "$prefix"|"$prefix"/*) matched=1 ;;',
-  '                esac',
-  '                if [ "$matched" -eq 0 ]; then',
-  '                  case "$prefix" in',
-  '                    "$sm"|"$sm"/*) matched=1 ;;',
-  '                  esac',
-  '                fi',
-  '              fi',
-  '              ;;',
-  '        esac',
-  '        fi',
-  '        if [ "$matched" -eq 1 ]; then',
-  '          INTERSECT="$INTERSECT $pf_raw"',
-  '        fi',
-  '      done',
-  '    done',
-  '    set +f',
-  '    if [ -n "$INTERSECT" ]; then',
-  '      echo "[worktree] Plan ${plan_id}: planned paths intersect submodule paths (${INTERSECT# }) — disabling worktree isolation for this plan"',
-  '      USE_WORKTREES_FOR_PLAN=false',
-  '    fi',
-  '  fi',
-  'fi',
-  'echo "USE_WORKTREES_FOR_PLAN=$USE_WORKTREES_FOR_PLAN"',
-].join('\n');
-
+// #7879: the per-plan gate is the verb `check plan-isolation`. The plan declares PLAN_FILES (whitespace-separated)
+// in its frontmatter; the verb answers `use_worktrees` and, when it turns isolation off, the reason as `message`.
 function runGate(cwd, env) {
-  // This is a bash FAN-OUT: the `-c` snippet runs shell string/array parsing
-  // plus a `git config --file .gitmodules` subprocess under one bash
-  // interpreter, not a single plumbing call — 30000ms was the wrong CLASS,
-  // not a slow machine. It timed out on `next` itself, run 32608945654,
-  // `full test (windows-latest, 24, shard 1/3)`, test `plan touching only
-  // src/ in a submodule project keeps worktree isolation ENABLED`:
-  // `outcome=timed_out` exitCode null. See HOOK_FANOUT_TIMEOUT_MS in
-  // ./helpers/timeouts.cjs for the class rationale.
-  const r = seamRunHookGate('-c', [GATE_SNIPPET], {
-    interpreter: 'bash',
-    cwd,
-    timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
-    env: { ...process.env, ...env },
-  });
-  if (r.exitCode !== 0) {
-    // execFileSync THREW on non-zero exit; the seam does not. Reproduce that
-    // failure signal explicitly so a real gate-snippet failure still surfaces
-    // loudly instead of silently falling through to the parse below.
-    throw new Error(
-      `runGate: bash -c GATE_SNIPPET exited ${r.exitCode} (outcome=${r.outcome}). ` +
-      `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`
-    );
-  }
-  const out = r.stdout;
-  const lines = out.trim().split('\n');
-  const last = lines[lines.length - 1];
-  const m = last.match(/^USE_WORKTREES_FOR_PLAN=(true|false)$/);
-  assert.ok(
-    m,
-    `expected final line to be USE_WORKTREES_FOR_PLAN=<bool>, got: ${last}\nfull stdout:\n${out}`
-  );
-  return { decision: m[1], stdout: out, logLines: lines.slice(0, -1) };
+  const files = env.PLAN_FILES.split(/\s+/).filter(Boolean);
+  const phaseDir = path.join(cwd, '.planning', 'phases', '01-x');
+  fs.mkdirSync(phaseDir, { recursive: true });
+  const declared = files.length ? `files_modified:\n${files.map((f) => `  - "${f}"\n`).join('')}` : '';
+  fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), `---\nwave: 1\n${declared}---\n# Plan\n`);
+  const answer = executeRunOk(cwd, ['check', 'plan-isolation', '--run', waveRun(cwd).run, '--plan', '01-01']);
+  const message = answer.message ?? '';
+  return { decision: String(answer.use_worktrees), stdout: message, logLines: message ? [message] : [] };
 }
 
 function writeGitmodulesWithSubmodule(repo, submodulePath) {
@@ -8484,7 +8384,8 @@ describe('Submodule worktree-isolation gate intersects planned paths (#2772)', (
     });
 
     assert.equal(decision, 'false');
-    assert.match(stdout, /\[worktree\] Plan plan-002: planned paths intersect submodule paths/);
+    // The verb names the plan by the id of its PLAN file, which runGate writes as 01-01.
+    assert.match(stdout, /\[worktree\] Plan 01-01: planned paths intersect submodule paths/);
     assert.match(stdout, /vendor\/foo\/bar\.ts/);
   });
 
@@ -8497,7 +8398,7 @@ describe('Submodule worktree-isolation gate intersects planned paths (#2772)', (
     });
 
     assert.equal(decision, 'false');
-    assert.match(stdout, /\[worktree\] Plan plan-003: planned paths intersect submodule paths/);
+    assert.match(stdout, /\[worktree\] Plan 01-01: planned paths intersect submodule paths/);
   });
 
   test('missing files_modified in a submodule project falls back to DISABLE with a logged reason', () => {
@@ -8509,7 +8410,7 @@ describe('Submodule worktree-isolation gate intersects planned paths (#2772)', (
     });
 
     assert.equal(decision, 'false');
-    assert.match(stdout, /\[worktree\] Plan plan-004: files_modified missing\/unparseable/);
+    assert.match(stdout, /\[worktree\] Plan 01-01: files_modified and files_deleted both missing\/unparseable/);
     assert.match(stdout, /safety fallback/);
   });
 
@@ -8733,29 +8634,6 @@ describe('execute-phase.md dispatch wires USE_WORKTREES_FOR_PLAN (#2772)', () =>
       /execute-phase\/steps\/per-plan-worktree-gate\.md/,
       'execute-phase.md must reference the extracted gate file'
     );
-  });
-
-  test('per-plan gate file documents PLAN_FILES extraction from plan_json', () => {
-    const md = fs.readFileSync(gatePath, 'utf-8');
-    assert.match(
-      md,
-      /jq -r '\.files_modified \/\/ \[\] \| join\(" "\)' <<<"\$plan_json"/,
-      'PLAN_FILES extraction from plan_json must be documented in the gate file'
-    );
-  });
-
-  test('per-plan gate file uses bidirectional case + glob-prefix handling + set -f discipline', () => {
-    const md = fs.readFileSync(gatePath, 'utf-8');
-    assert.match(md, /set -f/, 'matcher must disable globbing while iterating');
-    assert.match(md, /set \+f/, 'matcher must re-enable globbing after iteration');
-    const pfFirst = md.match(/case "\$pf" in\s+"\$sm"\|"\$sm"\/\*\)/);
-    const smFirst = md.match(/case "\$sm" in\s+"\$pf"\|"\$pf"\/\*\)/);
-    assert.ok(pfFirst, 'matcher must check pf inside sm');
-    assert.ok(smFirst, 'matcher must check sm inside pf (bidirectional)');
-    assert.match(md, /sm="\$\{sm_raw#\.\/\}"/, 'submodule path must strip leading ./');
-    assert.match(md, /pf="\$\{pf_raw#\.\/\}"/, 'planned path must strip leading ./');
-    assert.match(md, /sm="\$\{sm%\/\}"/, 'submodule path must strip trailing /');
-    assert.match(md, /pf="\$\{pf%\/\}"/, 'planned path must strip trailing /');
   });
 
   test('Post-wave worktree-cleanup gate is per-plan, not blanket project-level', () => {

@@ -20,6 +20,7 @@ const { isolatedEnv, createHermeticRoot } = require('./helpers/isolated-env.cjs'
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { waveRun } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // Forward slashes: the path is spliced into a bash script, where a Windows backslash would be an escape.
@@ -46,8 +47,11 @@ function section(text, start, end) {
   return text.slice(from, to);
 }
 
-/** The Part 1 shell block with the bootstrap line replaced by a `gsd_run` bound to this checkout's CLI. */
-function part1Script(stub) {
+/**
+ * The Part 1 shell block with the bootstrap line replaced by a `gsd_run` bound to this checkout's CLI. Since #7879
+ * the block names a run: `fill` writes its id, as the orchestrator does.
+ */
+function part1Script(stub, fill) {
   const lines = splitLines(section(read(STEP), '## Part 1', '## Part 2'));
   const open = lines.indexOf('```bash');
   assert.notEqual(open, -1, 'Part 1 has a bash block');
@@ -55,7 +59,7 @@ function part1Script(stub) {
   assert.notEqual(close, -1, 'the bash block is closed');
   const body = lines.slice(open + 1, close);
   const gsdRun = stub || `gsd_run() { node "${GSD_TOOLS}" "$@"; }`;
-  return [gsdRun, ...body].join('\n').replace('{phase_dir}/{plan_file}', PLAN_REL);
+  return fill([gsdRun, ...body].join('\n')).replace('{plan_file}', path.basename(PLAN_REL));
 }
 
 /** The numbered `1. **Title.**` steps of a section, each as its own text. */
@@ -89,7 +93,7 @@ function decide(t, root, vars = {}, stub) {
   const scriptDir = createTempDir('tdd-split-script-');
   t.after(() => cleanup(scriptDir));
   const script = path.join(scriptDir, 'part1.sh');
-  fs.writeFileSync(script, part1Script(stub));
+  fs.writeFileSync(script, part1Script(stub, waveRun(root).fill));
   const env = {
     ...isolatedEnv({ home, path: process.env.PATH }),
     GSD_WS: '',

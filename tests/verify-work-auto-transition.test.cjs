@@ -368,22 +368,21 @@ describe('verify-work.md — the regeneration arm is guarded on a phase that can
 describe('verify-phase-goal.md — the ROADMAP goal is loaded explicitly (#5118)', () => {
   const step = fs.readFileSync(SHARED_STEP, 'utf-8');
 
-  test('PHASE_GOAL is the roadmap goal, empty for a phase outside the roadmap, and a failed query stops the block', () => {
-    // #7876: the shipped lines run. As the CLI, the stub answers `--pick goal` with status 1 for an absent phase.
-    const { span, runBash } = require('./helpers/doc-bash-span.cjs');
-    const lines = span('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'PHASE_FOUND=$(', 'if [ "$PHASE_FOUND" = true ]');
-    const run = (found, goal) => runBash(lines, { stdout: '', rc: 0 }, {
-      setE: false,
-      preamble: ['PHASE_NUMBER=9', 'GSD_WS=', `gsd_run() { case "$*" in *"get-phase 9 --pick found") ${found} ;; *"get-phase 9 --pick goal") ${goal} ;; *) return 9 ;; esac; }`],
-      probe: 'printf "goal=<%s>" "$PHASE_GOAL"',
-    });
-    const known = run('echo true', 'echo "make x"');
-    assert.deepEqual([known.status, known.stdout], [0, 'goal=<make x>'], known.stderr);
-    const absent = run('echo false', 'return 1');
-    assert.deepEqual([absent.status, absent.stdout], [0, 'goal=<>'], absent.stderr);
-    for (const failed of [run('return 7', 'echo x'), run('echo true', 'return 7')]) {
-      assert.deepEqual([failed.status, failed.stdout], [7, ''], failed.stderr);
-    }
+  test('PHASE_GOAL is the roadmap goal, empty for a phase outside the roadmap, and a failed query stops the block', (t) => {
+    // #7879: the shipped block is one call of the verb, which reads the phase from the run record.
+    const { cli, ok, project, start } = require('./helpers/execute-run.cjs');
+    const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
+    const [line] = shellFences(step).map(({ body }) => body.trim()).filter((body) => body.includes('roadmap.get-phase '));
+    const call = (run) => line.replaceAll('{run}', run).split(' ').slice(1);
+    const goalOf = (phase) => {
+      const { dir, planning } = project(t, { phase, git: false });
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: x\n**Goal:** make x\n');
+      return { dir, answer: ok(dir, call(start(dir, phase).run)) };
+    };
+    assert.equal(goalOf('01').answer.goal, 'make x');
+    const absent = goalOf('09');
+    assert.deepEqual([absent.answer.found, absent.answer.goal], [false, undefined]);
+    assert.notEqual(cli(absent.dir, call('no-such-run')).exitCode, 0, 'a failed query is a failed call');
   });
 
   test('the verifier prompt names {PHASE_GOAL}, not a goal the model must resolve', () => {

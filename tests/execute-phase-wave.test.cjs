@@ -56,10 +56,14 @@ describe('execute-phase workflow: wave filtering', () => {
     assert.ok(fs.existsSync(WORKFLOW_PATH), 'workflows/execute-phase.md should exist');
   });
 
-  test('workflow parses WAVE_FILTER from arguments', () => {
+  test('workflow parses WAVE_FILTER from arguments', (t) => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.ok(content.includes('WAVE_FILTER'), 'workflow should reference WAVE_FILTER');
-    assert.ok(content.includes('Optional `--wave N`'), 'workflow should parse --wave N');
+    assert.match(content, /`WAVE_FILTER` is `values\.wave`/, 'workflow should reference WAVE_FILTER');
+    // #7879: `run start` parses the flag.
+    const { project, start } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { git: false });
+    assert.equal(start(dir, '01 --wave 2').values.wave, '2', 'workflow should parse --wave N');
+    assert.equal(start(dir, '01').values.wave, null);
   });
 
   test('workflow enforces lower-wave safety', () => {
@@ -290,14 +294,16 @@ describe('execute-phase workflow: #5843 phase-start STATE write follows plan dis
     assert.ok(callIdx < content.indexOf('<step name="execute_waves">'));
   });
 
-  test('#5843 row 6: the call keeps its --phase, --name and --plans arguments', () => {
-    assert.ok(
-      workflow().includes(
-        // #5861: the verb carries the workstream token so the phase-start write lands in the scoped STATE.md
-        'state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"'
-      ),
-      'the begin-phase arguments are unchanged by the move'
-    );
+  test('#5843 row 6: the call keeps its --phase, --name and --plans arguments', (t) => {
+    // #7879: the verb takes the phase from the run record (#5861: and the workstream), and finds name and count.
+    assert.match(workflow(), /^gsd_run query state\.begin-phase --phase @run:phase --run \{run\}$/m);
+    const { project, start, ok } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { git: false });
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'),
+      '# State\n\n## Current Position\n\nPhase: 0 of 1\nPlan: 0 of 0\nStatus: Ready\nLast activity: none\n');
+    const { run } = start(dir, '01');
+    const result = ok(dir, ['state', 'begin-phase', '--phase', '@run:phase', '--run', run]);
+    assert.deepEqual([result.phase, result.phase_name, result.plan_count], ['01', 'x', 1]);
   });
 
   test('#5843 row 7: verify-only, blocked and filtered-empty exits all precede the call', () => {
@@ -343,16 +349,16 @@ describe('execute-phase docs: user-facing wave flag', () => {
     );
   });
 
-  test('workflow supports use_worktrees config toggle', () => {
+  test('workflow supports use_worktrees config toggle', (t) => {
     const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    assert.ok(
-      content.includes('USE_WORKTREES'),
-      'workflow should reference USE_WORKTREES variable'
-    );
-    assert.ok(
-      content.includes('config-get workflow.use_worktrees'),
-      'workflow should read use_worktrees from config'
-    );
+    // #7879: a config read in the form the installer stamps.
+    assert.match(content, /^USE_WORKTREES=\$\(gsd_run query config-get workflow\.use_worktrees --default true --raw --run \{run\}\) \|\| exit$/m,
+      'workflow should reference USE_WORKTREES variable');
+    const { project, start, ok } = require('./helpers/execute-run.cjs');
+    const { dir } = project(t, { git: false, config: { workflow: { use_worktrees: false } } });
+    const { run } = start(dir, '01');
+    assert.equal(ok(dir, ['query', 'config-get', 'workflow.use_worktrees', '--default', 'true', '--raw', '--run', run]), false,
+      'workflow should read use_worktrees from config');
     assert.ok(
       content.includes('Sequential mode'),
       'workflow should document sequential mode when worktrees disabled'
@@ -1058,24 +1064,20 @@ describe('execute-phase workflow: #3684 verified-unmarked resume', () => {
     return content.slice(start, end);
   }
 
-  test('condition 3 reads the roadmap marker, not VERIFY_STATUS alone', () => {
-    const step = stepText();
-    assert.ok(
-      /roadmap\.analyze/.test(step),
-      'the finished branch must query roadmap.analyze for the completion marker',
-    );
-    assert.ok(
-      /roadmap_complete/.test(step),
-      'the finished branch must read roadmap_complete — the authoritative checkbox state',
-    );
-    // Report fields may be NAMED in the prohibition prose — what is
-    // forbidden is reading them as the signal (a command/jq consumption).
-    const branchBash = step.split('\n').filter((l) => /jq|gsd_run|pick/.test(l)).join('\n');
-    assert.ok(
-      !/roadmap_updated|state_updated/.test(branchBash),
-      'completion report fields must never be READ as the already-complete signal (#3685)',
-    );
+  test('condition 3 reads the roadmap marker, not VERIFY_STATUS alone', (t) => {
+    // #7879: `verification all-summarized` reads the marker for the run of the step.
+    assert.ok(stepText().includes('gsd_run query verification all-summarized --run {run}'));
+    for (const [ticked, decision] of [[false, 'update-roadmap'], [true, 'exit-unchanged']]) {
+      const { proj } = buildStrandedFixture(t, { ticked });
+      assert.equal(decisionOfRun(proj, '1'), decision, `ticked=${ticked}`);
+    }
   });
+
+  function decisionOfRun(proj, phase) {
+    const { ok } = require('./helpers/execute-run.cjs');
+    const { run } = ok(proj, ['run', 'start', 'execute-phase', '--stdin'], { input: `${phase}\n` });
+    return ok(proj, ['query', 'verification', 'all-summarized', '--run', run]).decision;
+  }
 
   test('verified-unmarked resume continues at update_roadmap', () => {
     const step = stepText();
@@ -1178,32 +1180,21 @@ describe('execute-phase workflow: #3684 verified-unmarked resume', () => {
 });
 
 describe('execute-phase workflow: #3684 review findings — join normalization', () => {
-  const WORKFLOW_JQ_RE = /PHASE_MARKED=\$\(echo "\$ANALYZE"\|jq -r --arg p "\$PHASE_NUMBER" '([^']+)'\|head -1\)/;
-
-  function extractWorkflowJq() {
-    const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-    const m = content.match(WORKFLOW_JQ_RE);
-    assert.ok(m, 'the workflow must carry the PHASE_MARKED jq line');
-    return m[1];
-  }
-
   test('the join key is padding-normalized on both sides (drifted shapes route correctly)', (t) => {
     // The join must tolerate the real-world drift every other resolver in the
     // pipeline tolerates (#3537/#3572/#2528): directory token "01" vs ROADMAP
     // heading "1" and vice versa. An exact-string compare misroutes a
     // verified AND ticked phase into the resume branch forever — the same
     // "permanently stuck" shape #3684 exists to fix, one level up.
-    const jqFilter = extractWorkflowJq();
-    assert.ok(
-      /sub\("\^0\+\(\?=\[0-9\]\)";""\)/.test(jqFilter),
-      `the jq must strip leading zeros on both sides: ${jqFilter}`,
-    );
-
+    // #7879: the join is in `verification all-summarized`, which takes the phase from the run.
+    const { ok } = require('./helpers/execute-run.cjs');
     const proj = createTempProject('gsd-3684-pad-');
     t.after(() => cleanup(proj));
     const phaseDir = path.join(proj, '.planning', 'phases', '01-alpha');
     fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, 'P001-PLAN.md'), '---\nwave: 1\nobjective: x\nautonomous: true\ndepends_on: []\n---\n\n# P\n');
     fs.writeFileSync(path.join(phaseDir, 'P001-SUMMARY.md'), '# Summary\n');
+    fs.writeFileSync(path.join(phaseDir, '01-alpha-VERIFICATION.md'), '---\nstatus: passed\n---\n');
     // Heading UNPADDED while the directory token is PADDED — the drifted shape.
     fs.writeFileSync(path.join(proj, '.planning', 'ROADMAP.md'), [
       '# Roadmap v1.0', '', '## Phases', '',
@@ -1211,22 +1202,11 @@ describe('execute-phase workflow: #3684 review findings — join normalization',
       '- [x] **Phase 1: Alpha** - done', '',
     ].join('\n'));
 
-    const analyze = runGsdTools('roadmap.analyze --json', proj);
-    assert.ok(analyze.success, `roadmap.analyze should succeed: ${analyze.error}`);
-    // Evaluate the extracted filter's join semantics via a node mirror of
-    // `sub("^0+(?=[0-9])";"")` — the bench hosts no jq binary, so the
-    // filter string itself is pinned structurally above and its normalization
-    // semantics are replayed here against real analyze output.
-    const stripPad = (s) => String(s).replace(/^0+(?=[0-9])/, '');
-    const phases = JSON.parse(analyze.output).phases || [];
-    const evalJoin = (p) => {
-      const hit = phases.find((ph) => stripPad(ph.number ?? ph.phase_number) === stripPad(p));
-      return hit ? String(hit.roadmap_complete) : '';
-    };
-    // $p as init derives it (directory token "01") and the unpadded form —
-    // both must find the ticked phase under the unpadded heading.
+    // The padded and the unpadded form both find the ticked phase under the unpadded heading.
     for (const p of ['01', '1']) {
-      assert.equal(evalJoin(p), 'true', `padded $p=${p} must match the unpadded heading`);
+      const { run } = ok(proj, ['run', 'start', 'execute-phase', '--stdin'], { input: `${p}\n` });
+      const answer = ok(proj, ['query', 'verification', 'all-summarized', '--run', run]);
+      assert.equal(answer.decision, 'exit-unchanged', `phase ${p} must match the unpadded heading`);
     }
   });
 
@@ -1445,7 +1425,8 @@ function runFence(proj, phaseDir, testExit, wavePlanIds = '01-01 01-02') {
     "GSD_WS=''", // the assignment the fence's guard asks for; no workstream here
     `jq() { node -e '${JQ_STUB.replace(/'/g, "'\\''")}' -- "$@"; }`,
     `TEST_EXIT=${testExit} PHASE_DIR='${phaseDir}' PHASE_NUMBER=1 N=1`,
-    fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds),
+    fenceOf().split('{requirements_path}').join(requirementsPath).split('{completed_plan_ids}').join(wavePlanIds)
+      .split('{run}').join(require('./helpers/execute-run.cjs').runIn(proj)),
   ].join('\n');
   const r = spawnPostWave('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: POST_WAVE_TIMEOUT_MS });
   assert.equal(r.status, 0, `the fence must run clean: ${r.stderr}`);
@@ -1516,29 +1497,17 @@ describe('#6102: the orchestrator marks shared requirements complete once the wa
 // ─── #6117 — the stall check sees a worktree executor's commits before the wave merges ──────────────────────
 //
 // An `isolation="worktree"` executor commits to its own unmerged agent branch, so the `${EXPECTED_BRANCH}` probe read
-// no progress from a working executor and the stall pause fired. The progress policy asks the evaluation-scope
-// resolver for the plan's commits across every local branch. The real fence runs here against a real git repository
-// with the variables the ORCHESTRATOR has (`PHASE_NUMBER`, `DISPATCH_TS`, and the `{plan_padded}` placeholder it
-// substitutes): an executor that has committed on an agent branch after dispatch is progress; one that has not, one
-// whose only commits predate dispatch, and a different plan's commits are not. Every date is fixed, so no assertion
-// depends on the clock.
+// no progress from a working executor and the stall pause fired. Since #7879 the policy asks `check plan-progress`,
+// which reads the plan's commits across every local branch. The verb runs here against a real git repository: an
+// executor that has committed on an agent branch after dispatch is progress; one that has not, one whose only commits
+// predate dispatch, and a different plan's commits are not. Every date of a commit and of the dispatch is fixed.
 {
 const { spawnSync: spawnStall } = require('node:child_process');
 const { createTempGitProject: stallProject, cleanup: stallCleanup, TOOLS_PATH: STALL_TOOLS } = require('./helpers.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS: STALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { splitLines: stallSplitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const executeRun = require('./helpers/execute-run.cjs');
 
 const POLICY = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'executor-progress-policy.md');
-const POLICY_HEADING = "## A `harness-worktree` executor's commits are not on the expected branch (#6117)";
-
-function probeFence() {
-  const text = fs.readFileSync(POLICY, 'utf8');
-  const heading = text.indexOf(POLICY_HEADING);
-  assert.ok(heading >= 0, 'the progress policy must carry the #6117 section');
-  const open = text.indexOf('```bash\n', heading);
-  assert.ok(open >= 0, 'the #6117 section must carry the probe fence');
-  return stallSplitLines(text.slice(open + 8, text.indexOf('\n```', open + 8))).join('\n');
-}
 
 function stallGit(proj, args, env = {}) {
   const r = spawnStall('git', args, { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS, env: { ...process.env, ...env } });
@@ -1554,24 +1523,25 @@ function commitOn(proj, branch, subject, iso) {
 }
 
 const epoch = (iso) => Math.floor(Date.parse(iso) / 1000);
-const DISPATCH = '2026-03-10T10:00:00Z';
+// The run record holds the form of toISOString, with milliseconds.
+const DISPATCH = '2026-03-10T10:00:00.000Z';
 const AFTER = '2026-03-10T10:07:00Z';
 const LATER = '2026-03-10T10:09:30Z';
 const BEFORE = '2026-03-10T09:00:00Z';
 
-/** The fence as the orchestrator runs it: `{plan_padded}` substituted, the orchestrator's own variables set. */
-function spawnProbe(proj, { dispatchTs = DISPATCH, plan = '01', phase = '08', gsdRun = null, fence = probeFence() } = {}) {
-  const run = gsdRun ?? `gsd_run() { node '${STALL_TOOLS}' "$@"; }`;
-  // GSD_WS: the assignment the fence's guard asks for; no workstream here.
-  const script = [run, `GSD_WS='' DISPATCH_TS='${dispatchTs}' PHASE_NUMBER='${phase}'`, fence.split('{plan_padded}').join(plan), 'printf "%s" "$LAST_PLAN_COMMIT"'].join('\n');
-  return spawnStall('bash', ['-c', script], { cwd: proj, encoding: 'utf8', timeout: STALL_TIMEOUT_MS });
+/** A run of phase `phase` whose plan 08-01 was dispatched at DISPATCH on the branch `orchestrator`. */
+function dispatched(t, phase = '08') {
+  const { dir, planning } = executeRun.project(t, { phase: '08', plans: ['08-01'] });
+  stallGit(dir, ['checkout', '-q', '-b', 'orchestrator']);
+  const run = executeRun.start(dir, phase).run;
+  executeRun.ok(dir, ['run', 'dispatch', '--run', run, '--plan', '08-01']);
+  executeRun.setDispatchTime(planning, run, '08-01', DISPATCH);
+  // `--harness-worktree` is what the progress policy passes for a plan of a harness worktree.
+  const progress = (flags = ['--harness-worktree']) => executeRun.ok(dir, ['check', 'plan-progress', '--run', run, '--plan', '08-01', ...flags]);
+  return { dir, progress };
 }
 
-function runProbe(proj, options) {
-  const r = spawnProbe(proj, options);
-  assert.equal(r.status, 0, `the probe must run clean: ${r.stderr}`);
-  return r.stdout.trim();
-}
+const tip = (proj, branch) => stallGit(proj, ['rev-parse', branch]).trim();
 
 describe('#6117: the stall probe counts a worktree executor\'s unmerged commits as progress', () => {
   function repo(t) {
@@ -1581,74 +1551,56 @@ describe('#6117: the stall probe counts a worktree executor\'s unmerged commits 
     return proj;
   }
 
-  test('a commit for the plan on an unmerged agent branch after dispatch is progress, at exactly its commit time', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'test(08-01): add failing tests', AFTER);
-    stallGit(proj, ['checkout', '-q', 'orchestrator']);
-    assert.equal(runProbe(proj), String(epoch(AFTER)));
-    assert.equal(stallGit(proj, ['log', 'orchestrator', `--since=${DISPATCH}`, '--grep=(08-01)', '-F', '--oneline']).trim(), '', 'the expected-branch probe alone reads nothing');
+  test('a commit for the plan on an unmerged agent branch after dispatch is progress', (t) => {
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'test(08-01): add failing tests', AFTER);
+    stallGit(dir, ['checkout', '-q', 'orchestrator']);
+    const answer = progress();
+    assert.equal(answer.last_plan_commit, tip(dir, 'worktree-agent-abc'));
+    assert.equal(answer.last_branch_commit, tip(dir, 'orchestrator'), 'the branch of the dispatch does not hold it');
+    assert.equal(progress([]).last_plan_commit, null, 'any other plan is read on the branch of its dispatch');
   });
 
   test('the latest of several commits, on several agent branches, wins', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'test(08-01): first', AFTER);
-    commitOn(proj, 'worktree-agent-def', 'feat(08-01): second', LATER);
-    stallGit(proj, ['checkout', '-q', 'orchestrator']);
-    assert.equal(runProbe(proj), String(epoch(LATER)));
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'test(08-01): first', AFTER);
+    commitOn(dir, 'worktree-agent-def', 'feat(08-01): second', LATER);
+    stallGit(dir, ['checkout', '-q', 'orchestrator']);
+    assert.equal(progress().last_plan_commit, tip(dir, 'worktree-agent-def'));
   });
 
   test('no commit for the plan on any branch is no progress', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-02): a different plan', AFTER);
-    assert.equal(runProbe(proj), '');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-02): a different plan', AFTER);
+    assert.equal(progress().last_plan_commit, null);
   });
 
   test('commits that predate dispatch are no progress', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): earlier work', BEFORE);
-    assert.equal(runProbe(proj), '');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): earlier work', BEFORE);
+    assert.equal(progress().last_plan_commit, null);
   });
 
   test('a commit made after dispatch is progress and one made before it is not, across the dispatch instant', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): one second before', '2026-03-10T09:59:59Z');
-    assert.equal(runProbe(proj), '', 'one second before dispatch');
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): one second after', '2026-03-10T10:00:01Z');
-    assert.equal(runProbe(proj), String(epoch('2026-03-10T10:00:01Z')), 'one second after dispatch');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): one second before', '2026-03-10T09:59:59Z');
+    assert.equal(progress().last_plan_commit, null, 'one second before dispatch');
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): one second after', '2026-03-10T10:00:01Z');
+    assert.equal(progress().last_plan_commit, tip(dir, 'worktree-agent-abc'), 'one second after dispatch');
   });
 
   test('the plan token is matched as the whole plan: another phase and a longer plan number are not progress', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(18-01): another phase', AFTER);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-011): a longer plan number', AFTER);
-    assert.equal(runProbe(proj), '', 'only `(08-01)` itself counts');
+    const { dir, progress } = dispatched(t);
+    commitOn(dir, 'worktree-agent-abc', 'feat(18-01): another phase', AFTER);
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-011): a longer plan number', AFTER);
+    assert.equal(progress().last_plan_commit, null, 'only `(08-01)` itself counts');
   });
 
-  test('an unpadded phase number finds the padded subject', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): padded subject', AFTER);
-    assert.equal(runProbe(proj, { phase: '8' }), String(epoch(AFTER)), 'phase 8 finds the (08-01) subject');
+  test('a run started with an unpadded phase number finds the padded subject', (t) => {
+    const { dir, progress } = dispatched(t, '8');
+    commitOn(dir, 'worktree-agent-abc', 'feat(08-01): padded subject', AFTER);
+    assert.equal(progress().last_plan_commit, tip(dir, 'worktree-agent-abc'), 'phase 8 finds the (08-01) subject');
   });
-
-  test('a scope the resolver reports unavailable, or answers unreadably, is no progress and no error exit', (t) => {
-    const proj = repo(t);
-    commitOn(proj, 'worktree-agent-abc', 'feat(08-01): work', AFTER);
-    assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { return 69; }' }), '', 'the resolver reports unavailable');
-    assert.equal(runProbe(proj, { gsdRun: 'gsd_run() { echo not-json; }' }), '', 'a non-JSON answer');
-    assert.equal(runProbe(proj, { dispatchTs: '$(touch injected)' }), '', 'an unsafe dispatch timestamp is refused by the resolver, not executed');
-    assert.equal(fs.existsSync(path.join(proj, 'injected')), false, 'nothing was executed');
-  });
-
-  // #7876: only the unavailable status (69) is an answer; every other failed call stops the probe.
-  for (const status of [1, 68, 70, 127]) {
-    test(`a resolver call that fails with status ${status} stops the probe with that status and its message`, (t) => {
-      const proj = repo(t);
-      const r = spawnProbe(proj, { gsdRun: `gsd_run() { echo "resolver failed" >&2; return ${status}; }` });
-      assert.equal(r.status, status, r.stderr);
-      assert.match(r.stderr, /resolver failed/);
-      assert.equal(r.stdout, '', 'nothing after the failed call runs');
-    });
-  }
 
   test('the resolver keeps the reachable-from-ref contract without --all-branches, and the flag is for plan and quick units only', (t) => {
     const proj = repo(t);
@@ -1673,12 +1625,12 @@ describe('#6117: the stall probe counts a worktree executor\'s unmerged commits 
     }
   });
 
-  test('the step names the probe and the policy keeps the sequential probe and the three-option pause', () => {
+  test('the step names the probe, the policy asks the run and the three-option pause stays', () => {
     const host = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
     assert.ok(host.includes('`harness-worktree` plan: plan commits on any branch, #6117'), 'step 4 names the worktree-isolation probe');
     assert.ok(host.includes('`continue waiting`, `kill and retry`, or'), 'the three-option pause is unchanged');
     const policy = fs.readFileSync(POLICY, 'utf8');
-    assert.ok(policy.includes('plans on `none` (sequential) keep the `${EXPECTED_BRANCH}` probe'), 'sequential and none isolation keep the expected-branch probe');
+    assert.ok(policy.includes('gsd_run check plan-progress --run {run} --plan {plan_id}'), 'one verb answers for every isolation');
   });
 });
 }

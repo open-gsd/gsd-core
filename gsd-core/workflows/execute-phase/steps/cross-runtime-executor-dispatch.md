@@ -35,12 +35,12 @@ route reports `fallback: forced_isolation`.
 - **Lifecycle record.** Derive the runtime from the exec call's `EXEC_JSON` (the call in
   `executor-isolation-dispatch.md`) and record the launch with it, before any wait:
 
-From the caller: `EXEC_JSON`, `WT_PATH`. Set `WORKER_PID` to the PID of the spawned worker.
+From the caller: `EXEC_JSON`, `WT_PATH`. Set `WORKER_PID` to the PID of the spawned worker. Write the run id for `{run}` and the `summary_file` and `unit` of `run dispatch` for `{summary_file}` and `{unit}`.
 
   ```bash
   EXECUTOR_RUNTIME=$(printf '%s' "$EXEC_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j.executorRuntime&&!j.fallback?j.executorRuntime:"")}catch{}})')
-  gsd_run query worktree.worker-record --path "$WT_PATH" --pid "$WORKER_PID" --plan "{plan_number}" \
-    --summary-path "{phase_dir}/{plan_padded}-SUMMARY.md" --log-file "${WT_PATH}.worker.log" \
+  gsd_run query worktree.worker-record --path "$WT_PATH" --pid "$WORKER_PID" --plan "{plan_number}" --unit "{unit}" \
+    --summary-path "@run:phase_dir/{summary_file}" --log-file "${WT_PATH}.worker.log" --run {run} \
     ${EXECUTOR_RUNTIME:+--executor-runtime} ${EXECUTOR_RUNTIME:+"$EXECUTOR_RUNTIME"}
   ```
 

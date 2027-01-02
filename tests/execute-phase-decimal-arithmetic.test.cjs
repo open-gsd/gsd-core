@@ -168,8 +168,11 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
       const w = fs.readFileSync(EXECUTE_PHASE, 'utf8');
       const frag = fs.readFileSync(COMPLETION_RECONCILIATION, 'utf8');
       assert.ok(!w.includes('$((10#') && !frag.includes('$((10#'), 'no `$((10#…))` phase arithmetic remains in the execute-phase workflow files');
-      assert.ok(w.includes('gsd_run check evaluation-scope --plan') && frag.includes('gsd_run check evaluation-scope --plan'),
-        'both execute-phase files must ask the evaluation-scope resolver for a plan\'s commits');
+      // #7879: the safe-resume and completion lookups are verbs, which ask the resolver themselves. The TDD gate
+      // (#7881) still asks it from the workflow.
+      assert.ok(w.includes('gsd_run check evaluation-scope --plan') && w.includes('gsd_run check safe-resume')
+        && frag.includes('gsd_run check plan-completion'),
+      'both execute-phase files must ask a verb for a plan\'s commits');
     });
 
     test('none of the sites still contains the old unconditional $((10#...)) form on a template/variable phase number', () => {

@@ -13,6 +13,7 @@ const path = require('node:path');
 const { createTempDir, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { ok, runIn } = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 // Workflows plus the shipped references they splice into their own fences.
@@ -26,10 +27,10 @@ const markdownFiles = () => SCAN_DIRS.flatMap(walk).filter((f) => f.endsWith('.m
   // posix(): the file name is embedded in a shell word, where a Windows backslash would be an escape.
   .map((f) => ({ file: posix(path.relative(ROOT, f)), lines: fs.readFileSync(f, 'utf8').split(/\r?\n/) }));
 
-// Shell assignment lines only: reference prose also names `gsd_run loop render-hooks <point>`.
-// The assignment may follow `if !` (the step goes on after a failed call) or `[ -n "${NAME:-}" ] ||` (only when
-// the value is not set yet).
-const CALL_LINE = /^\s*(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks/;
+// Shell lines only: reference prose also names `gsd_run loop render-hooks <point>`.
+// A call is an assignment, which may follow `if !` (the step goes on after a failed call) or `[ -n "${NAME:-}" ] ||`
+// (only when the value is not set yet), or a line of its own that names the run (#7879).
+const CALL_LINE = /^\s*(?:(?:if ! |\[ -n "\$\{[A-Za-z_][A-Za-z0-9_]*:-\}" \] \|\| )?[A-Za-z_][A-Za-z0-9_]*=.*gsd_run loop render-hooks|gsd_run loop render-hooks .*--run \{run\})/;
 /** Every shell line that invokes `gsd_run loop render-hooks`, as { file, line }. */
 function renderHookCalls() {
   return markdownFiles().flatMap(({ file, lines }) => lines
@@ -133,6 +134,11 @@ function judge(blocks, { expected, ...run }) {
       const seen = got.get(site) || [];
       if (!seen.length) failures.push(`${site} did not invoke loop render-hooks`);
       for (const argv of seen) {
+        // A call that names the run takes the workstream from it, so it passes no --ws of its own.
+        if (argv.includes('[--run]')) {
+          if (argv.includes('--ws') || argv.split('[--run]').length !== 2) failures.push(`${site} must pass --run once and no --ws: ${argv}`);
+          continue;
+        }
         if (expected === null && argv.includes('--ws')) failures.push(`${site} passes --ws with no workstream: ${argv}`);
         if (expected !== null && !argv.includes(`[--ws=${expected}]`)) failures.push(`${site} omits --ws=${expected}: ${argv}`);
       }
@@ -177,7 +183,8 @@ const CALL_ARGUMENTS = {
   // #7878: the reviewer rules of code-review are read by `init.code-review --run`, so reviewer-rules.md holds no
   // call. code-review-run.process.test.cjs asks that the verb reads the config of the workstream of the run.
   'gsd-core/workflows/discuss-phase.md': [raw('discuss:pre'), raw('discuss:post')],
-  'gsd-core/workflows/execute-phase.md': [raw('execute:post'), TDD, raw('execute:wave:pre'), raw('execute:wave:post')],
+  // #7879: the run start of execute-phase.md gives the `execute:post` hooks and the TDD mode.
+  'gsd-core/workflows/execute-phase.md': [raw('execute:wave:pre'), raw('execute:wave:post')],
   'gsd-core/workflows/execute-phase/steps/pre-execute-gate-hooks.md': [raw('execute:pre')],
   'gsd-core/workflows/execute-phase/steps/tdd-gate-split-dispatch.md': [TDD],
   'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': [TDD, raw('execute:post'), raw('verify:post'), raw('execute:post')],
@@ -197,7 +204,7 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
   const calls = renderHookCalls();
 
   test('the scan finds exactly the known call sites (a new call site updates this count and must forward --ws)', () => {
-    assert.equal(calls.length, 33, `expected 33 render-hooks calls, saw ${calls.length}`);
+    assert.equal(calls.length, 31, `expected 31 render-hooks calls, saw ${calls.length}`);
     assert.ok(calls.some((c) => c.file === 'gsd-core/references/autonomous-ui-design-contract.md'), 'the references directory is scanned');
   });
 
@@ -224,7 +231,7 @@ describe('#6925 loop render-hooks calls forward the named workstream', () => {
 describe('#7292 shipped blocks parse --ws before they render hooks', { skip: skipUnless('bash') }, () => {
   const blocks = renderHookBlocks();
 
-  test('each call passes --ws once and keeps its hook point and flags in order', () => {
+  test('each call passes --ws or --run once and keeps its hook point and flags in order', () => {
     const got = runBlocks(blocks, { args: '1 --ws B' });
     const passed = {};
     for (const block of blocks) {
@@ -234,7 +241,9 @@ describe('#7292 shipped blocks parse --ws before they render hooks', { skip: ski
         assert.ok(seen.length >= 1, `${site} did not invoke loop render-hooks`);
         const own = seen.map((argv) => {
           const all = [...argv.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]).slice(2);
-          assert.equal(all.filter((a) => a.startsWith('--ws=')).length, 1, `${site} must pass --ws= once: ${argv}`);
+          const named = all.filter((a) => a.startsWith('--ws=') || a === '--run');
+          assert.equal(named.length, 1, `${site} must pass --ws= or --run, once: ${argv}`);
+          if (named[0] === '--run') all.splice(all.indexOf('--run'), 2);
           return JSON.stringify(all.filter((a) => !a.startsWith('--ws=')));
         });
         (passed[block.file] ||= []).push(...[...new Set(own)].map((a) => JSON.parse(a)));
@@ -245,6 +254,27 @@ describe('#7292 shipped blocks parse --ws before they render hooks', { skip: ski
 
   test('started with --ws B, every render-hooks call receives --ws=B', () => {
     assertNoFailures(judge(blocks, { args: '1 --ws B', expected: 'B' }));
+  });
+
+  test('a call that names a run of workstream B answers from that workstream (#7879)', (t) => {
+    const dir = createTempDir('gsd-7292-run-');
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, '.planning');
+    fs.mkdirSync(path.join(planning, 'workstreams', 'B'), { recursive: true });
+    fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ workflow: { tdd_mode: false } }));
+    fs.writeFileSync(path.join(planning, 'workstreams', 'B', 'config.json'), JSON.stringify({ workflow: { tdd_mode: true } }));
+    const run = runIn(dir, '01', 'B');
+    const calls = [...runBlocks(blocks, { args: '1 --ws B' }).values()].flat()
+      .filter((argv) => argv.includes('[--run]'))
+      .map((argv) => [...argv.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]));
+    assert.ok(calls.length > 0, 'the shipped files hold calls that name the run');
+    for (const argv of new Map(calls.map((a) => [a.join(' '), a])).values()) {
+      const base = argv.slice(0, argv.indexOf('--run'));
+      const answer = (extra) => ok(dir, [...base, ...extra]);
+      assert.deepEqual(answer(['--run', run]), answer(['--ws=B']), argv.join(' '));
+    }
+    const tdd = ['loop', 'render-hooks', ...TDD];
+    assert.notDeepEqual(ok(dir, [...tdd, '--run', run]), ok(dir, tdd), 'the workstream changes this answer');
   });
 
   test('started without --ws, no call gains a --ws argument', () => {

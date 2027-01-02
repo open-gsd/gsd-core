@@ -110,13 +110,13 @@ GATE_RESULT=$(gsd_run check "${hook_check_query}" "${PHASE_DIR}" --raw) && CHECK
 GATE_BLOCK=$(printf '%s' "$GATE_RESULT" | jq -r '.block // false' 2>/dev/null || echo "false")
 ```
 
-A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase`; empty when null):
+A `predicate` gate runs the block below (`PHASE_REQ_IDS` comes from `init.execute-phase` and is empty when null). `{random}` is new letters and digits on each call:
 
 ```bash
 : "${GSD_WS?}"
-IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
+IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_{random}' || true
 <hook.check.predicate as compact one-line JSON>
-GSD_PREDICATE_END
+GSD_PREDICATE_{random}
 PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
@@ -665,33 +665,33 @@ dispatch the step: the code review, regression gate and verifier have nothing co
 there, so fall through to the completion predicate below, which blocks with the owner's own
 `NEXT_COMMAND` (execute-phase) exactly as before #5118. This workflow never rewrites VERIFICATION.md
 itself (its only write is the canonicalization, #4663).
-Load the step's inputs through the SAME bundle execute-phase loads, then include the step:
+The shared step reads its values from a run. Start a run of this workflow, then load the step's inputs through the same bundle that execute-phase loads. Add `--ws <name>` before `--stdin` when this run's arguments or your prompt name a workstream. `gsd-core/references/run-context.md` gives the rules of a run.
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-EXECUTE_INIT=$(gsd_run query init.execute-phase "{phase}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-if [[ "$EXECUTE_INIT" == @file:* ]]; then EXECUTE_INIT=$(cat "${EXECUTE_INIT#@file:}"); fi
-for _k in phase_dir phase_number verifier_model phase_req_ids requirements_path section_manifest response_language; do
-  printf '%s=%s\n' "$_k" "$(printf '%s' "$EXECUTE_INIT" | jq -c ".${_k}")"
-done
-PHASE_NUMBER=$(printf '%s' "$EXECUTE_INIT" | jq -r '.phase_number')
+gsd_run run start verify-work --stdin <<'GSD_RUN_{random}'
+{phase}
+GSD_RUN_{random}
 ```
 
-Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped,
-stop and present its reason; otherwise re-check `verification.status` afterwards — the regenerated
-report is the only authority for the transition — before the completion predicate below:
+`{run}` is `run` of the answer. `{workstream_args}` is `derived.workstream_args`.
 
 ```bash
-: "${GSD_WS?}"
-VERIFICATION_STATUS=$(gsd_run query verification.status "$PHASE_DIR" ${GSD_WS:+--ws=${GSD_WS##* }}) || { echo "verification.status refused the regenerated report — see the error above." >&2; exit 1; }
-PHASE_VERIFICATION_STATUS=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.status')
-VERIFICATION_ROUTE=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.route')
-NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
+GSD_WS="{workstream_args}"
+gsd_run query init.execute-phase "{phase}" ${GSD_WS:+--ws=${GSD_WS##* }}
+```
+
+If the output starts with `@file:`, read that file. The step takes `phase_dir`, `phase_number`, `verifier_model`, `phase_req_ids`, `requirements_path`, `section_manifest` and `response_language` from this answer.
+
+Read and execute `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`. If it stopped, stop and present its reason. The run stays. Otherwise re-check `verification.status` afterwards: the regenerated report is the only authority for the transition, before the completion predicate below:
+
+```bash
+gsd_run query verification.status "@run:phase_dir" --run {run}
+```
+
+`PHASE_VERIFICATION_STATUS`, `VERIFICATION_ROUTE` and `NEXT_COMMAND` are `status`, `route` and `next_command` of this answer. A failed call refuses the regenerated report: show its message and stop. Then end the run:
+
+```bash
+gsd_run run end --run {run}
 ```
 
 Otherwise, check the shared UAT-plus-verification completion predicate before transition:

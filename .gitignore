@@ -306,6 +306,10 @@ build/
 # #7877: the run context.
 /gsd-core/bin/lib/run-context.cjs
 /gsd-core/bin/lib/run-command-router.cjs
+/gsd-core/bin/lib/execute-run.cjs
+/gsd-core/bin/lib/gate-execute-run.cjs
+/gsd-core/bin/lib/review-disposition.cjs
+/gsd-core/bin/lib/regression-gate.cjs
 /gsd-core/bin/lib/gate-phase-not-started.cjs
 # #3676: compiled from src/quick-batch-dispatch.cts and
 # src/quick-batch-command-router.cts (ADR-457 build-at-publish).

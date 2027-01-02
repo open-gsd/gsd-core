@@ -45,16 +45,17 @@ import cliSurface = require('./cli-surface.cjs');
 
 /**
  * The text flags of a `worktree` verb, read as the registry declares them (#6090); a flag not given
- * reads as ''. A refused call is answered here as a usage error (exit 2) and yields null.
+ * reads as ''; `given` tells it apart from an empty one. A refused call is answered here as a usage error (exit 2) and
+ * yields null.
  */
-function worktreeFlags(args: string[], verb: string, writeErr: (s: string) => void): ((name: string) => string) | null {
+function worktreeFlags(args: string[], verb: string, writeErr: (s: string) => void): (((name: string) => string) & { given: (name: string) => boolean }) | null {
   const read = cliSurface.readHandlerFlags(args, `worktree.${verb}`);
   if ('refusal' in read) {
     ioMod.writeUsageRefusal(writeErr, `${read.refusal}\n`);
     process.exitCode = 2;
     return null;
   }
-  return (name) => (read.flags[name] as string | null) ?? '';
+  return Object.assign((name: string) => (read.flags[name] as string | null) ?? '', { given: (name: string) => typeof read.flags[name] === 'string' });
 }
 
 // Default timeout for worktree-related git subprocess calls.
@@ -2401,6 +2402,18 @@ function planWorktreeRecordAgent(manifestRaw: string, fields: RecordAgentFields)
     };
   }
 
+  // The orchestrator pastes the id and the base into shell words, so neither holds a character a shell reads.
+  const unsafe = ([['--agent-id', agentId], ['--base', base]] as const).find(([, v]) => !/^[A-Za-z0-9][A-Za-z0-9._:@/~^-]*$/.test(v));
+  if (unsafe) {
+    return {
+      ok: false,
+      reason: 'invalid_entry',
+      hint: `record-agent ${unsafe[0]} takes letters, digits and ._:@/~^- only, and starts with a letter or a digit.`,
+      entry: null,
+      manifest: null,
+    };
+  }
+
   // 2. Shared validation: run the candidate through the reader's normalizer.
   //    If it returns null the reader would drop this entry on read — reject now.
   const declaredScope = parseDeclaredScopeFlag(fields.files);
@@ -4160,6 +4173,8 @@ interface WorkerRecord {
   exitCode: number | null;
   note: string;
   completedAt: string | null;
+  /** #7879: the commit scope of the plan, for a session that did not dispatch it. Older records have none. */
+  unit?: string;
   /** #6303 (ADR-3711 D8): the foreign runtime this worker was spawned on; absent on a host-runtime worker. */
   executorRuntime?: string;
 }
@@ -4214,8 +4229,15 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
   const summaryPath = flag('summary-path');
   const logFile = flag('log-file');
   const executorRuntime = flag('executor-runtime');
+  const unit = flag('unit');
   if (!worktreePath || !pidText || !plan || !summaryPath) {
-    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--log-file <path>] [--executor-runtime <runtime>]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--unit <unit>] [--log-file <path>] [--executor-runtime <runtime>]\n');
+    process.exitCode = 2;
+    return;
+  }
+  // An empty unit is given, and refused.
+  if (flag.given('unit') && !isPlanUnit(unit)) {
+    writeErr(`[gsd] worktree.worker-record: invalid --unit: ${JSON.stringify(unit)}\n`);
     process.exitCode = 2;
     return;
   }
@@ -4239,7 +4261,8 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
     // (worker-status → completion-reconciliation), never re-spawned.
     const hint = 'A worker is already recorded RUNNING for this worktree. Reconcile it (worktree worker-status, then execute-phase/steps/completion-reconciliation.md) before any new dispatch — never re-dispatch a recorded plan.';
     writeErr(`[gsd] worktree.worker-record: already_running — ${hint}\n`);
-    write(`${JSON.stringify({ ok: false, reason: 'already_running', hint, record: existing }, null, 2)}\n`);
+    const { unit: stored, ...rest } = existing;
+    write(`${JSON.stringify({ ok: false, reason: 'already_running', hint, record: isPlanUnit(stored) ? existing : rest }, null, 2)}\n`);
     process.exitCode = 1;
     return;
   }
@@ -4256,6 +4279,7 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
     exitCode: null,
     note: '',
     completedAt: null,
+    ...(unit ? { unit } : {}),
     ...(executorRuntime ? { executorRuntime } : {}),
   };
   try {
@@ -4269,10 +4293,23 @@ function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps:
   write(`${JSON.stringify({ ok: true, record }, null, 2)}\n`);
 }
 
+/**
+ * #7879: whether a value is a commit unit that a workflow can put into a commit scope and a shell command. A record is a
+ * file, so this is asked when it is written and when it is read.
+ */
+function isPlanUnit(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) return false;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: resolved at call time for the same cycle reason as above
+  const { planSubjectPattern } = require('./gate-evaluation-scope.cjs') as typeof import('./gate-evaluation-scope.cjs');
+  return planSubjectPattern(value) !== null;
+}
+
 function workerStatusView(
   record: WorkerRecord,
   deps: Record<string, unknown> = {}
 ): Record<string, unknown> {
+  // A record with a unit that is none is as little use as a torn one.
+  if (record.unit !== undefined && !isPlanUnit(record.unit)) return { state: 'unreadable', needsReconciliation: true };
   // Only ESRCH is dead (defaultIsPidAlive contract): a verdict feeding a
   // merge/reconcile decision must fail toward ALIVE on unrecognized errnos.
   const pidAlive = (deps.isPidAlive as ((pid: number) => boolean)) || defaultIsPidAlive;
@@ -4283,6 +4320,7 @@ function workerStatusView(
     agentId: record.agentId,
     pid: record.pid,
     plan: record.plan,
+    ...(record.unit === undefined ? {} : { unit: record.unit }),
     worktreePath: record.worktreePath,
     summaryPath: record.summaryPath,
     logFile: record.logFile,
@@ -4352,7 +4390,8 @@ function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps:
       // exists but unparseable — a reconciliation candidate, never "never dispatched"
       views.push({ state: 'unreadable', needsReconciliation: true, recordPath });
     } else if (record) {
-      views.push(workerStatusView(record, deps));
+      const view = workerStatusView(record, deps);
+      views.push(view['state'] === 'unreadable' ? { ...view, recordPath } : view);
     } else {
       // no record file: genuinely never dispatched (found:false)
       write(`${JSON.stringify({ ok: true, found: false, workers: [] }, null, 2)}\n`);
@@ -4380,9 +4419,12 @@ function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], dep
 
   const worktreePath = flag('path');
   const exitText = flag('exit-code');
-  const note = flag('note');
+  // The note is free text of an agent. `--note-stdin` takes it from a quoted heredoc, so it never stands in a shell word.
+  const note = flag('note') || (flag('note-stdin')
+    ? ((deps.readStdin as (() => string) | undefined) ?? (() => (process.stdin.isTTY ? '' : fs.readFileSync(0).toString('utf8'))))().trim()
+    : '');
   if (!worktreePath || !exitText) {
-    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info>]\n');
+    ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info> | --note-stdin]\n');
     process.exitCode = 2;
     return;
   }

@@ -1284,7 +1284,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           erase(/Probe/g), 'spec-phase-probe-reachability', /\(found 0: \)/],
         // test-gate-watch-mode
         ...[
-          ['regression gate', 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md'],
           ['post-merge gate', 'gsd-core/workflows/execute-phase/steps/post-merge-gate.md'],
           ['audit-fix gate', 'gsd-core/workflows/audit-fix.md'],
         ].flatMap(([label, file]) => [
@@ -1297,6 +1296,15 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           [`--raw gone from the build/test_command config-get of the ${label} (#2350)`, file, swap(' --default "" --raw', ' --default ""'), 'post-merge-gate-watch-mode', /every build\/test_command config-get must pass --raw so an unset key is empty/],
           [`no build/test_command config-get left in the ${label} (#2350)`, file, swap('config-get workflow.', 'config-set workflow.'), 'post-merge-gate-watch-mode', /resolves no build\/test command via config-get/],
         ]),
+        // The regression-run step calls the verb (#7879); these are the words the model still needs.
+        ...[
+          ['the regression-gate call (#1857)', 'gsd_exec check regression-gate --run {run}', /must run the gate through check regression-gate under gsd_exec/],
+          ['REGRESSION GATE ABORTED (#1857)', 'REGRESSION GATE ABORTED', /the regression-run step must name the aborted answer/],
+          ['the HALT on an aborted gate (#1857)', 'HALT', /the regression-run step must halt on an aborted gate/],
+          ['the watch/dev hint (#1857)', 'watch/dev mode', /the regression-run step must name watch\/dev mode/],
+          ['the timeout exit code (#1857)', '124', /the regression-run step must name the timeout exit code/],
+        ].map(([label, token, message]) => [`${label} gone from the regression-run step`,
+          'gsd-core/workflows/execute-phase/steps/regression-gate-run.md', eraseAll(token), 'post-merge-gate-watch-mode', message]),
         ['REGRESSION GATE ABORTED gone from the regression gate (#1857)', 'gsd-core/workflows/execute-phase/steps/regression-gate.md',
           eraseAll('REGRESSION GATE ABORTED'), 'post-merge-gate-watch-mode', /the regression gate must abort \(not continue\) on a watch-mode timeout/],
         ['the discovery-failure HALT gone from the regression gate (#6813)', 'gsd-core/workflows/execute-phase/steps/regression-gate.md',
@@ -1337,10 +1345,6 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           eraseAll('resolve-package-manager test'), 'post-merge-gate-watch-mode', /post-merge-gate \(test\) must resolve through "resolve-package-manager test"/],
         ['the npm test fallback gone from the post-merge gate (#5346)', 'gsd-core/workflows/execute-phase/steps/post-merge-gate.md',
           swap('"npm test"', '"pnpm test"'), 'post-merge-gate-watch-mode', /post-merge-gate \(test\) must keep the literal "npm test" fallback/],
-        ['the package-manager call gone from the regression-gate run step (#5346)', 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md',
-          eraseAll('resolve-package-manager test'), 'post-merge-gate-watch-mode', /regression-gate-run must resolve through "resolve-package-manager test"/],
-        ['the npm test fallback gone from the regression-gate run step (#5346)', 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md',
-          swap('"npm test"', '"pnpm test"'), 'post-merge-gate-watch-mode', /regression-gate-run must keep the literal "npm test" fallback/],
         ['the package-manager call gone from audit-fix (#5346)', 'gsd-core/workflows/audit-fix.md',
           eraseAll('resolve-package-manager test'), 'post-merge-gate-watch-mode', /audit-fix must resolve through "resolve-package-manager test"/],
         ['the npm test fallback gone from audit-fix (#5346)', 'gsd-core/workflows/audit-fix.md',
@@ -1410,9 +1414,9 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['phase.tdd-applicable gone from the worktree backend (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
           eraseAll('phase.tdd-applicable'), 'tdd-backend-wiring', /executor-isolation-dispatch\.md: TDD_APPLICABLE must be assigned from a phase\.tdd-applicable call within a few lines above it \(no phase\.tdd-applicable call within eight lines/],
         ['the harness call is phase-scoped, not plan-scoped (#4266)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
-          swap('phase.tdd-applicable "{phase_dir}/{plan_file}"', 'phase.tdd-applicable "{phase_dir}"'), 'tdd-backend-wiring', /execute-phase\.md: the phase\.tdd-applicable call must be plan-scoped/],
+          swap('phase.tdd-applicable "@run:phase_dir/{plan_file}"', 'phase.tdd-applicable "@run:phase_dir"'), 'tdd-backend-wiring', /execute-phase\.md: the phase\.tdd-applicable call must be plan-scoped/],
         ['the worktree call is phase-scoped, not plan-scoped (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          swap('phase.tdd-applicable "{phase_dir}/{plan_file}"', 'phase.tdd-applicable "{phase_dir}"'), 'tdd-backend-wiring', /executor-isolation-dispatch\.md: the phase\.tdd-applicable call must be plan-scoped/],
+          swap('phase.tdd-applicable "@run:phase_dir/{plan_file}"', 'phase.tdd-applicable "@run:phase_dir"'), 'tdd-backend-wiring', /executor-isolation-dispatch\.md: the phase\.tdd-applicable call must be plan-scoped/],
         ['no gsd_run query phase.tdd-applicable call left in the harness fragment (#4266)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
           swap('gsd_run query phase.tdd-applicable', 'gsd_run query phase.tdd_applicable'), 'tdd-backend-wiring', /no phase\.tdd-applicable call within eight lines above the assignment/],
         ['a use of TDD_APPLICABLE before the worktree assignment (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
@@ -1457,14 +1461,11 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           swap('${TDD_APPLICABLE ? "- tdd.md"', '${TDD_APPLICABLE_X ? "- tdd.md"'), 'tdd-backend-wiring', /executor-isolation-dispatch\.md: the tdd\.md entry must stay conditional on TDD_APPLICABLE \(#3990\) \(the entry is not conditional/],
         ['no tdd.md embed entry left in execute-phase.md (#3990)', 'gsd-core/workflows/execute-phase.md',
           eraseAll('tdd.md'), 'tdd-backend-wiring', /execute-phase\.md: the tdd\.md embed-line comment must describe the same three sources \(#4265\) \(it lists no tdd\.md conditional embed entry/],
-        ['the AGENT_SKILLS fail-closed check gone from the worktree backend (#3637)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          swap("grep -q '\\${AGENT_SKILLS}'", "grep -q 'x'"), 'tdd-backend-wiring', /it no longer carries the \$\{AGENT_SKILLS\} fail-closed check/],
-        ['the TDD_APPLICABLE fail-closed check gone from the worktree backend (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          swap("grep -q '\\${TDD_APPLICABLE", "grep -q 'x"), 'tdd-backend-wiring', /it carries no fail-closed grep check for an unresolved \$\{TDD_APPLICABLE marker/],
-        ['no FATAL message in the TDD_APPLICABLE check (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          within("grep -q '\\${TDD_APPLICABLE", '\nfi', eraseAll('FATAL:')), 'tdd-backend-wiring', /the check emits no FATAL message/],
-        ['no exit 1 in the TDD_APPLICABLE check (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
-          within("grep -q '\\${TDD_APPLICABLE", '\nfi', eraseAll('exit 1')), 'tdd-backend-wiring', /the check does not exit 1/],
+        // Since #7879 `check executor-prompt` holds the marker checks; the backend must read through it and stop.
+        ['the read through check executor-prompt gone from the worktree backend (#3637)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
+          swap('EXECUTOR_PROMPT=$(gsd_run check executor-prompt ', 'EXECUTOR_PROMPT=$(cat "$PROMPT_FILE" '), 'tdd-backend-wiring', /must read the prompt through check executor-prompt/],
+        ['the stop on a failed prompt read gone from the worktree backend (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
+          swap('--pick prompt && printf x) || exit', '--pick prompt && printf x)'), 'tdd-backend-wiring', /must read the prompt through check executor-prompt/],
         ['the harness and worktree phase.tdd-applicable calls differ by one token (#4268)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
           swap(')\nTDD_APPLICABLE_RC', ' 2>/dev/null)\nTDD_APPLICABLE_RC'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(the harness call is/],
         ['the worktree call line gone (#4268)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
@@ -4022,16 +4023,15 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
 
     // test-gate-watch-mode: how the config-get, xcodebuild, skip-arm and sniffed-script scans read a line.
     const POST_MERGE_GATE = 'gsd-core/workflows/execute-phase/steps/post-merge-gate.md';
-    const REGRESSION_GATE_RUN = 'gsd-core/workflows/execute-phase/steps/regression-gate-run.md';
-    passes('tabs and runs of blanks between the config-get tokens still count as the command read', REGRESSION_GATE_RUN,
+    passes('tabs and runs of blanks between the config-get tokens still count as the command read', POST_MERGE_GATE,
       swap('config-get workflow.test_command --default "" --raw', 'config-get\t workflow.test_command \t --default\t"" --raw'), 'post-merge-gate-watch-mode');
-    passes('a config-get of another key is not a build/test command read', REGRESSION_GATE_RUN,
+    passes('a config-get of another key is not a build/test command read', POST_MERGE_GATE,
       append('OTHER=$(gsd_run query config-get workflow.other --default "")'), 'post-merge-gate-watch-mode');
-    passes('a config-get with a non-empty default is not a build/test command read', REGRESSION_GATE_RUN,
+    passes('a config-get with a non-empty default is not a build/test command read', POST_MERGE_GATE,
       append('OTHER=$(gsd_run query config-get workflow.test_command --default "make")'), 'post-merge-gate-watch-mode');
-    findsOne('a second build/test command read without --raw is offending', REGRESSION_GATE_RUN,
+    findsOne('a second build/test command read without --raw is offending', POST_MERGE_GATE,
       append('SECOND=$(gsd_run query config-get workflow.build_command --default "")'), 'post-merge-gate-watch-mode', 'offending: SECOND=$(gsd_run query config-get workflow.build_command --default "")');
-    passes('--raw anywhere on the line is enough', REGRESSION_GATE_RUN,
+    passes('--raw anywhere on the line is enough', POST_MERGE_GATE,
       append('SECOND=$(gsd_run query config-get workflow.build_command --default "" 2>/dev/null --raw)'), 'post-merge-gate-watch-mode');
     findsOne('a fifth xcodebuild construction without -project is offending', POST_MERGE_GATE,
       append("EXTRA=\"xcodebuild build -scheme 'App' -destination 'id=1'\""), 'post-merge-gate-watch-mode', "no -project in: xcodebuild build -scheme 'App' -destination 'id=1'");
@@ -4081,10 +4081,9 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       (text, gap) => text.split("'gsd_run query phase.tdd-applicable' failed").join("'gsd_run query tdd-applicable' failed")
         .split('\nTDD_APPLICABLE="$_TDD_APPLICABLE_RAW"').join(`${'\n'.repeat(gap - 6)}\nTDD_APPLICABLE="$_TDD_APPLICABLE_RAW"`), 8,
       /executor-isolation-dispatch\.md: TDD_APPLICABLE must be assigned from a phase\.tdd-applicable call within a few lines above it/);
-    gapCases('lines before the FATAL message of the TDD_APPLICABLE fail-closed check', TDD_WORKTREE, 'tdd-backend-wiring',
-      (text, gap) => within("grep -q '\\${TDD_APPLICABLE", '\nfi', (section) => `${section.slice(0, section.indexOf('\n'))}\n  exit 1${'\n'.repeat(gap - 2)}\n  echo FATAL:`)(text), 3, /the check emits no FATAL message/);
-    gapCases('lines before the exit 1 of the TDD_APPLICABLE fail-closed check', TDD_WORKTREE, 'tdd-backend-wiring',
-      (text, gap) => within("grep -q '\\${TDD_APPLICABLE", '\nfi', (section) => `${section.slice(0, section.indexOf('\n'))}\n  echo FATAL:${'\n'.repeat(gap - 2)}\n  exit 1`)(text), 3, /the check does not exit 1/);
+    gapCases('the arguments of the check executor-prompt read', TDD_WORKTREE, 'tdd-backend-wiring',
+      (text, gap) => text.replace(/(EXECUTOR_PROMPT=\$\(gsd_run check executor-prompt )[^\n]*(\) \|\| exit\n)/,
+        (_line, head, tail) => `${head}${'x'.repeat(gap)}${tail}`), 200, /must read the prompt through check executor-prompt/);
     passes('an indented assignment is an assignment', TDD_FRAGMENT, swap('\nTDD_APPLICABLE="$TDD_APPLICABLE_RAW"', '\n\t  TDD_APPLICABLE="$TDD_APPLICABLE_RAW"'), 'tdd-backend-wiring');
     findsAmong('an assignment that does not start the line is not an assignment', TDD_FRAGMENT, swap('\nTDD_APPLICABLE="$TDD_APPLICABLE_RAW"', '\nexport TDD_APPLICABLE="$TDD_APPLICABLE_RAW"'), 'tdd-backend-wiring', 'it has no TDD_APPLICABLE assignment');
     passes('an assignment after a line separator counts as starting a line in the fragment', TDD_FRAGMENT, swap('\nTDD_APPLICABLE="$TDD_APPLICABLE_RAW"', '\n\u2028TDD_APPLICABLE="$TDD_APPLICABLE_RAW"'), 'tdd-backend-wiring');
@@ -4414,7 +4413,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       findsCount('no phase.tdd-applicable call in the worktree backend is one finding', `${STEPS_DIR}executor-isolation-dispatch.md`, eraseAll('phase.tdd-applicable'), 'tdd-backend-wiring', 1, 'no phase.tdd-applicable call within eight lines');
       findsCount('a missing prune_local_branches block is one finding', 'gsd-core/workflows/cleanup.md', swap('<step name="prune_local_branches">', '<step name="prune_branches">'), 'cleanup-branch-pruning', 1, 'the <prune_local_branches> block is missing');
       findsCount('a missing show_dry_run block is one finding', 'gsd-core/workflows/cleanup.md', swap('<step name="show_dry_run">', '<step name="dry_run">'), 'cleanup-branch-pruning', 1, 'the <show_dry_run> block is missing');
-      findsCount('a gate that never names the normalizer helper is one finding', `${STEPS_DIR}regression-gate-run.md`, eraseAll('normalize-test-command'), 'post-merge-gate-watch-mode', 1, 'must call the shared normalize-test-command helper');
+      findsCount('a gate that never names the normalizer helper is one finding', `${STEPS_DIR}post-merge-gate.md`,eraseAll('normalize-test-command'), 'post-merge-gate-watch-mode', 1, 'must call the shared normalize-test-command helper');
       findsCount('dropping QUICK_PLAN_COMMIT from the executor prompt is one finding', 'gsd-core/workflows/quick.md', within('Execute quick task', 'subagent_type="gsd-executor"', eraseAll('QUICK_PLAN_COMMIT')), 'quick-commit-boundary-context-research', 1, 'it names no QUICK_PLAN_COMMIT');
       findsCount('dropping git show from the executor prompt is one finding', 'gsd-core/workflows/quick.md', within('Execute quick task', 'subagent_type="gsd-executor"', eraseAll('git show')), 'quick-commit-boundary-context-research', 1, 'it has no git show of the plan commit');
       findsCount('a tdd.md line holding TDD_APPLICABLE without the conditional is one finding for the backend', 'gsd-core/workflows/execute-phase.md', swap("${TDD_APPLICABLE ? '- `~/.claude/gsd-core/references/tdd.md`'", "${TDD_APPLICABLE  ? '- `~/.claude/gsd-core/references/tdd.md`'"), 'tdd-backend-wiring', 1, 'the entry is not conditional');

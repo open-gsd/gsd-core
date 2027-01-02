@@ -189,6 +189,25 @@ describe('each command states whether MCP can start it', () => {
   });
 });
 
+describe('what an execute-phase run adds is not available from MCP (#7879)', () => {
+  test('its commands do not start', () => {
+    for (const key of [
+      'check.executor-prompt', 'check.hook-gate', 'check.orchestrator-root', 'check.plan-completion',
+      'check.plan-isolation', 'check.plan-progress', 'check.prior-verifications', 'check.safe-resume',
+      'check.sequential-dispatch', 'review.disposition', 'run.dispatch', 'run.test-files', 'run.wave',
+      'todos.close-phase',
+    ]) refused(wordsOf(key));
+  });
+
+  test('classify-failure takes text, and does not take a reply file, which it removes', () => {
+    accepted(['agent.classify-failure', 'rate limit']);
+    for (const tokens of [
+      ['agent.classify-failure', '--reply-file', 'sub/gsd-reply-x'],
+      ['agent', 'classify-failure', '--reply-file=sub/gsd-reply-x'],
+    ]) assert.match(refused(tokens).reason, /--reply-file is not available from MCP/);
+  });
+});
+
 // A new setting stops this test until a person says whether its value names a file or folder.
 describe('each setting is a path setting, a text setting, or a command setting', () => {
   const {

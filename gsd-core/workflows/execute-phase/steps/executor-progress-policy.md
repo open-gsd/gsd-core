@@ -4,7 +4,7 @@ Apply response_language to all user-facing prose — narration between tool call
 
 Read this before treating any executor as stalled.
 
-From the caller: `DISPATCH_TS`, `PHASE_NUMBER`. Write their values into each block that reads them.
+The run record holds the dispatch time and the expected branch of each plan.
 
 ## A working executor is never steered
 
@@ -44,30 +44,27 @@ For a plan dispatched with `isolation="worktree"` (its stored step-2.5 decision 
 commits to its own temporary agent branch in its own worktree and writes its SUMMARY there. Both reach
 `${EXPECTED_BRANCH}` and the phase directory only when step 5.5 merges the wave, so the `${EXPECTED_BRANCH}` probe
 reads no progress from an executor that is committing normally. The agent branch is learned only after the `Agent()`
-call returns (`worktree.record-agent`), so the probe asks the evaluation-scope resolver for the plan's commits across
-every local branch (`--all-branches`, an explicit opt-in: the gates keep the reachable-from-ref contract), by the
-token their subject carries (`type(<phase>-<plan>): …`, the same `${PHASE_NUMBER}-{plan_padded}` the completion
-check above builds). Substitute `{plan_padded}` as the surrounding steps do.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+call returns (`worktree.record-agent`). The probe therefore reads the commits of the plan across
+every local branch (`--all-branches` of the evaluation-scope resolver: the gates keep the reachable-from-ref
+contract), by the token their subject carries (`type(<phase>-<plan>): …`). Ask the run. Add `--harness-worktree`
+for a plan whose stored decision is `harness-worktree`, and for no other plan:
 
 ```bash
-: "${GSD_WS?}"
-LAST_SCOPE=$(gsd_run check evaluation-scope --plan "${PHASE_NUMBER}-{plan_padded}" --all-branches --commits-only --committed-since "${DISPATCH_TS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && LAST_SCOPE_RC=0 || LAST_SCOPE_RC=$?
-[ "$LAST_SCOPE_RC" -eq 0 ] || [ "$LAST_SCOPE_RC" -eq 69 ] || exit "$LAST_SCOPE_RC"
-LAST_PLAN_COMMIT=$(printf '%s' "$LAST_SCOPE" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const t=JSON.parse(s).latestCommitTime;process.stdout.write(t?String(t):'')}catch{}})")
+gsd_run check plan-progress --run {run} --plan {plan_id} --harness-worktree
 ```
 
-Re-run it every `${EXECUTOR_STALL_INTERVAL_MINUTES}` minutes with the other probes. The no-progress clock runs from the
-LATEST of: the dispatch, the newest `${EXPECTED_BRANCH}` commit, and `LAST_PLAN_COMMIT` (epoch seconds; an empty value
-is no signal). The pause fires only when that moment is `${EXECUTOR_STALL_THRESHOLD_MINUTES}` or more minutes ago and
-no completion signal and no SUMMARY exists. An empty result also covers a scope the resolver could not read: that
-never counts as progress, and it never kills or steers the executor.
+For every other plan run the command without that flag. It then reads the branch of the dispatch only.
 
-Only `harness-worktree` plans use this probe; plans on `none` (sequential) keep the `${EXPECTED_BRANCH}` probe. The
-`orchestrator-worktree` and Cursor harness paths were not verified against this and keep the `${EXPECTED_BRANCH}`
-probe too. The match is by commit subject and committer date, so a rebase or cherry-pick of an old plan commit, or a
-concurrent run of the same phase and plan in another worktree, can read as progress; that errs toward waiting, which
+The answer has `last_plan_commit`, `last_branch_commit`, `idle_minutes`, `stalled` and `reason`.
+
+Run it again every `${EXECUTOR_STALL_INTERVAL_MINUTES}` minutes with the other probes. The no-progress clock runs from the
+latest of the dispatch, the newest commit on the expected branch and the newest commit of the plan. `stalled` is true
+only when `idle_minutes` is `${EXECUTOR_STALL_THRESHOLD_MINUTES}` or more and no SUMMARY exists. Apply the pause only
+then and only when no completion signal arrived. A `reason` that is not null means a scope that could not be read. It
+never counts as progress, and it never stops or steers the executor.
+
+The match is by commit subject and committer date. A rebase or cherry-pick of an old plan commit can read as progress.
+So can a concurrent run of the same phase and plan in another worktree. That errs toward waiting, which
 is the safe side of the pause.
 
 ## If a stalled executor ran in an isolated worktree

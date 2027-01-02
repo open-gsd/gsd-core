@@ -1,12 +1,12 @@
 // allow-test-rule: source-text-is-the-product (see #7387)
-// The workflow .md IS the product: the agent host runs its bash fences as written.
+// The workflow .md IS the product: the contract reads the text the agent host follows.
 
 'use strict';
 
 /**
- * #7387: detection cases for the `inline-run-end` text contract, and the shell block of the step file run in bash.
+ * #7387: detection cases for the `inline-run-end` text contract, and the list of incomplete plans that the step reads.
  * The contract runs against a copy of the files it reads, with one pinned sentence removed per case; every case must
- * be exactly one finding on that file.
+ * be exactly one finding on that file. Since #7879 the list is `phase-plan-index --incomplete`, not a shell block.
  */
 
 const { test, describe } = require('node:test');
@@ -14,8 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { span, runBash } = require('./helpers/doc-bash-span.cjs');
-const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+const { cli, ok, project, summary } = require('./helpers/execute-run.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
@@ -79,8 +78,7 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, 'Do NOT run `verify_phase_goal`'],
     [STEP, 'do NOT mark the phase complete in ROADMAP or STATE'],
     [STEP, '## Phase {X}: {Name} Execution Stopped'],
-    [STEP, '/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} {wave_flag} {cross_ai_flag} ${GSD_WS}'],
-    [STEP, '`--cross-ai` or `--no-cross-ai`'],
+    [STEP, 'gsd_run run resume-command --run {run}'],
     [STEP, 'with `--gaps-only`, only one with `gap_closure: true`'],
     [STEP, 'with `--wave N`, only one whose `wave` is N'],
     [STEP, 'first name their ids in one line'],
@@ -88,7 +86,6 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, 'the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`'],
     [STEP, "do not run that file's index read"],
     [STEP, 'leave the phase open'],
-    [STEP, 'Both commands of that report get the flags this run had (`--interactive`, `--gaps-only`, `--cross-ai`/`--no-cross-ai`)'],
     [STEP, 'also when `execute-phase.md` says to read it after `aggregate_results`'],
     [STEP, 'A block that fails ends the run'],
     [STEP, 'with the error as the reason'],
@@ -133,98 +130,67 @@ describe('inline-run-end contract (#7387)', () => {
   }
 });
 
-describe('inline-run-end: the shell block reads the index again (#7387)', { skip: posixBashSkip() }, () => {
-  const INDEX = JSON.stringify({
-    plans: [
-      { id: '01', has_summary: true },
-      { id: '02', has_summary: false, ready: true, unresolved_dependencies: [], gap_closure: false },
-    ],
-  });
+describe('inline-run-end: phase-plan-index --incomplete reads the index again (#7387)', () => {
+  const KEYS = ['id', 'wave', 'ready', 'blocked_by', 'unresolved_dependencies', 'gap_closure'];
+  const END = 'END OF INCOMPLETE PLANS';
 
-  /** Run the shipped block with the typed arguments in place of $ARGUMENTS; gsd_run prints its arguments on stderr. */
-  function runBlock({ args = '01 --interactive', stdout, rc = 0 }) {
-    const lines = span(STEP, 'IFS= read -rd', "' || {")
-      .map((line) => (line === '$ARGUMENTS' ? args : line.replace('{phase_number}', () => '01')));
-    return runBash(lines, { stdout, rc }, {
-      preamble: [`gsd_run() { printf '[%s]' "$@" >&2; printf %s "$STUB_OUT"; return "$STUB_RC"; }`],
-    });
+  const listing = (dir, ...more) => ok(dir, ['query', 'phase-plan-index', ...more, '01', '--incomplete']);
+  const linesOf = (dir, ...more) => {
+    const text = cli(dir, ['query', 'phase-plan-index', ...more, '01', '--incomplete']);
+    assert.equal(text.exitCode, 0, text.stderr);
+    return text.stdout.trimEnd().split('\n');
+  };
+  /** The rows of the list; the last line must be the end mark, which tells a complete list from a cut one. */
+  const rowsOf = (dir, ...more) => {
+    const lines = linesOf(dir, ...more);
+    assert.equal(lines.at(-1), END);
+    return lines.slice(0, -1).map((line) => JSON.parse(line));
+  };
+
+  const plan = (wave, extra = '') => `---\nwave: ${wave}\n${extra}---\n# Plan\n`;
+  function phase(t) {
+    const p = project(t, { plans: ['01-01', '01-02', '01-03'], git: false });
+    fs.writeFileSync(path.join(p.phaseDir, '01-02-PLAN.md'), plan(2, 'depends_on: ["01-01"]\ngap_closure: true\n'));
+    fs.writeFileSync(path.join(p.phaseDir, '01-03-PLAN.md'), plan(3, 'depends_on: ["01-02"]\n'));
+    return p;
   }
 
-  const rowsOf = (stdout) => stdout.split('\n')
-    .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line));
-  const incompleteOf = (stdout) => rowsOf(stdout).map((row) => row.id);
-  // The last line tells a complete list from a cut one.
-  const assertListEnded = (stdout) => assert.equal(stdout.trimEnd().split('\n').at(-1), 'END OF INCOMPLETE PLANS');
-
-  test('without --ws it reads the root index and lists the incomplete plans only', () => {
-    const r = runBlock({ stdout: INDEX });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[01\]/);
-    assert.deepEqual(incompleteOf(r.stdout), ['02']);
-    assertListEnded(r.stdout);
+  test('the incomplete plans only, each row with what the default index says about it', (t) => {
+    const p = phase(t);
+    summary(p.phaseDir, '01-01');
+    const index = ok(p.dir, ['query', 'phase-plan-index', '01']);
+    const expected = index.plans.filter((entry) => !entry.has_summary)
+      .map((entry) => Object.fromEntries(KEYS.filter((key) => entry[key] !== undefined).map((key) => [key, entry[key]])));
+    const rows = rowsOf(p.dir);
+    assert.deepEqual(rows.map((row) => [row.id, row.wave]), [['01-02', 2], ['01-03', 3]]);
+    assert.deepEqual(rows, expected);
   });
 
-  test('with every plan complete it prints the last line alone', () => {
-    const r = runBlock({ stdout: JSON.stringify({ plans: [{ id: '01', has_summary: true }, { id: '02', has_summary: true }] }) });
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(rowsOf(r.stdout), []);
-    assertListEnded(r.stdout);
+  test('with every plan complete the end mark is alone', (t) => {
+    const p = phase(t);
+    for (const id of ['01-01', '01-02', '01-03']) summary(p.phaseDir, id);
+    assert.deepEqual(linesOf(p.dir), [END]);
   });
 
-  test('each row carries what decides whether the plan counts and why it is left', () => {
-    const rows = [
-      { id: '02', wave: 1, ready: true, blocked_by: [], unresolved_dependencies: [], gap_closure: false },
-      { id: '03', wave: 2, ready: false, blocked_by: ['02'], unresolved_dependencies: ['02'], gap_closure: true },
-      // No gap_closure key stays no key: the step stops on it under --gaps-only instead of reading it as false.
-      { id: '04', wave: 3, ready: false, blocked_by: [], unresolved_dependencies: ['03'] },
-    ];
-    const plans = [{ id: '01', wave: 1, has_summary: true }, ...rows.map((row) => ({ ...row, has_summary: false, objective: 'x' }))];
-    const r = runBlock({ args: '01 --interactive --wave 2 --gaps-only', stdout: JSON.stringify({ plans }) });
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(rowsOf(r.stdout), rows);
-    assertListEnded(r.stdout);
+  test('with --ws the list is read from the workstream', (t) => {
+    const p = phase(t);
+    const stream = path.join(p.planning, 'workstreams', 'alpha', 'phases', '01-y');
+    fs.mkdirSync(stream, { recursive: true });
+    fs.writeFileSync(path.join(stream, '01-07-PLAN.md'), plan(1));
+    assert.deepEqual(rowsOf(p.dir, '--ws=alpha').map((row) => row.id), ['01-07']);
   });
 
-  test('with --ws it reads the workstream index', () => {
-    const r = runBlock({ args: '01 --interactive --ws alpha', stdout: INDEX });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[--ws=alpha\]\[01\]/);
-    assertListEnded(r.stdout);
+  test('a long list is printed in full, never as an @file: answer', (t) => {
+    const ids = Array.from({ length: 600 }, (_, n) => `01-${String(n + 1).padStart(3, '0')}`);
+    const p = project(t, { plans: ids, git: false });
+    assert.deepEqual(rowsOf(p.dir).map((row) => row.id), ids);
+    assert.ok(!String(listing(p.dir)).startsWith('@file:'));
   });
 
-  test('with --wave and --ws an open plan of a later wave is listed from the workstream index', () => {
-    const plans = [{ id: '01', wave: 1, has_summary: true }, { id: '02', wave: 2, has_summary: false }];
-    const r = runBlock({ args: '01 --interactive --wave 1 --ws alpha', stdout: JSON.stringify({ plans }) });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[--ws=alpha\]\[01\]/);
-    assert.deepEqual(rowsOf(r.stdout), [{ id: '02', wave: 2 }]);
-    assertListEnded(r.stdout);
+  test('a read that fails exits non-zero and prints no end mark', (t) => {
+    const p = phase(t);
+    const result = cli(p.dir, ['query', 'phase-plan-index', '09', '--incomplete']);
+    assert.notEqual(result.exitCode, 0, result.stdout);
+    assert.doesNotMatch(result.stdout, /END OF INCOMPLETE PLANS/);
   });
-
-  test('an @file: answer is read in full', (t) => {
-    const dir = createTempDir('gsd-inline-run-end-index-');
-    t.after(() => cleanup(dir));
-    const file = path.join(dir, 'index.json');
-    const plans = Array.from({ length: 600 }, (_, n) => ({ id: `p${n}`, has_summary: false, files_modified: ['x'.repeat(100)] }));
-    fs.writeFileSync(file, JSON.stringify({ plans }));
-    const r = runBlock({ stdout: `@file:${file}` });
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(incompleteOf(r.stdout), plans.map((p) => p.id));
-    assertListEnded(r.stdout);
-  });
-
-  for (const [name, answer] of [
-    ['a failing command', { stdout: '', rc: 1 }],
-    ['an @file: answer that cannot be read', { stdout: '@file:/nonexistent/index.json' }],
-    ['an answer that names an error', { stdout: '{"error":"Phase not found","plans":[]}' }],
-    ['an answer that is not JSON', { stdout: 'nonsense' }],
-  ]) {
-    test(`${name} stops the run with FATAL and lists nothing`, () => {
-      const r = runBlock(answer);
-      assert.notEqual(r.status, 0, r.stdout);
-      assert.match(r.stderr, /FATAL: .*stop/);
-      assert.doesNotMatch(r.stdout, /END OF INCOMPLETE PLANS/);
-    });
-  }
 });

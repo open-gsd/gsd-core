@@ -14,6 +14,10 @@ import type { ProjectContext } from './project-context.cjs';
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
 import { readVerbArgs } from './cli-surface.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: io.cjs is an export= CommonJS module
+import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: execute-run.cjs is an export= CommonJS module
+import executeRun = require('./execute-run.cjs');
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -32,7 +36,9 @@ interface RouteVerificationCommandOptions {
   /** #6820: the ProjectContext the dispatcher resolved once for this process. */
   ctx: ProjectContext;
   raw: boolean;
-  error: (message: string) => void;
+  error: (message: string, reason?: string) => void;
+  /** #7879: set when the call took `--run`. */
+  runId?: string;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -45,8 +51,19 @@ function routeVerificationCommand({
   ctx,
   raw,
   error,
+  runId,
 }: RouteVerificationCommandOptions): void {
   const word = (verb: string) => readVerbArgs(args, verb, error).words[0];
+  // #7879: the run gives the phase folder, the filters, the plan index and the roadmap checkbox.
+  const allSummarizedOfRun = (id: string): void => {
+    if (args.length > 2) {
+      error('verification all-summarized takes no other argument with --run', io.ERROR_REASON.FLAG_CONFLICT);
+      return;
+    }
+    const answered = executeRun.allSummarized(ctx, id);
+    if (!answered.ok) error(answered.message, answered.reason);
+    else io.output(answered.value, raw);
+  };
 
   // The verbs with flags take the whole argv and read it through their spec (src/verification.cts).
   routeCjsCommandFamily({
@@ -59,7 +76,9 @@ function routeVerificationCommand({
       `Unknown verification subcommand. Available: ${available.join(', ')}`,
     handlers: {
       status: () => verification.cmdVerificationStatus(ctx, word('verification.status'), raw),
-      'all-summarized': () => verification.cmdVerificationAllSummarized(ctx, args, raw),
+      'all-summarized': () => (runId === undefined
+        ? verification.cmdVerificationAllSummarized(ctx, args, raw)
+        : allSummarizedOfRun(runId)),
       'resolve-file': () => verification.cmdVerificationResolveFile(ctx, word('verification.resolve-file'), raw),
       fingerprint: () => verification.cmdVerificationFingerprint(ctx, args, raw),
       'append-audit': () => verification.cmdVerificationAppendAudit(ctx, args, raw),

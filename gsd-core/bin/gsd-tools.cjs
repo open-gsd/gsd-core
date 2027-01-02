@@ -478,6 +478,7 @@ const agentCommandRouter = lazyModule('./lib/agent-command-router.cjs');
 const routeAgentCommand = lazyFn('./lib/agent-command-router.cjs', 'routeAgentCommand');
 const smartEntryMod = lazyModule('./lib/smart-entry.cjs');
 const routeCheckCommand = lazyFn('./lib/check-command-router.cjs', 'routeCheckCommand');
+const readGateArgs = lazyFn('./lib/gate-args.cjs', 'readGateArgs');
 const routeTaskCommand = lazyFn('./lib/task-command-router.cjs', 'routeTaskCommand');
 const parseNamedArgsOrExit = lazyFn('./lib/command-arg-projection.cjs', 'parseNamedArgsOrExit');
 const isFlagToken = lazyFn('./lib/command-arg-projection.cjs', 'isFlagToken');
@@ -796,7 +797,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // The agent type is the one free word, whichever side of --fallback-agent it sits on (#6213).
     const positionals = positionalWords(args, spec);
     if (positionals.length > 1) error('resolve-model takes one agent type', ERROR_REASON.USAGE);
-    commands.cmdResolveModel(ctx, positionals[0], raw, parsed['fallback-agent'] ?? undefined);
+    let agentType = positionals[0];
+    // #7879: with --plan the agent type is the executor that resolve-agent gives for that plan.
+    if (parsed.plan) {
+      if (agentType !== undefined) error('resolve-model takes an agent type or --plan, not both', ERROR_REASON.USAGE);
+      agentType = deriveRecordedExecutor(ctx, parsed.phase || null, parsed.plan).resolved;
+    } else if (parsed.phase) {
+      error('resolve-model --phase needs --plan', ERROR_REASON.USAGE);
+    }
+    commands.cmdResolveModel(ctx, agentType, raw, parsed['fallback-agent'] ?? undefined);
   }
 
   function routeResolveGranularity({ args, cwd, raw, ctx }) {
@@ -1044,7 +1053,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeCheck({ args, raw, error, ctx, workstreamContext }) {
-    routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values });
+    routeCheckCommand({ args, raw, ctx, runValues: workstreamContext?.run?.record.values, runId: workstreamContext?.run?.record.run });
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {
@@ -1436,7 +1445,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeEvalCommand({ evalMod, args, cwd: ctx.projectRoot, raw, error });
   }
 
-  function routeVerification({ args, cwd, raw, error, ctx }) {
+  function routeVerification({ args, cwd, raw, error, ctx, workstreamContext }) {
     routeVerificationCommand({
             verification,
             args,
@@ -1444,6 +1453,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             ctx,
             raw,
             error,
+            runId: workstreamContext?.run?.record.run,
           });
   }
 
@@ -1764,7 +1774,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * #6699 — `review id-seed|check-ids|open-findings|archive-pass`: the review pass history a re-review and `--fix` read.
    * Each takes `--phase <N>` (or `--phase-dir <dir>`); only `archive-pass` writes, and only a new `.pass-<k>.md` copy.
    */
-  function routeReview({ args, raw, error, ctx, workstreamContext }) {
+  function routeReview({ args, cwd, raw, error, ctx, invokingCwd, workstreamContext }) {
     const sub = args[1];
     // #7878: the verbs of a code-review run. Each takes the global `--run` and nothing of the phase.
     const ofRun = {
@@ -1776,11 +1786,19 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       'fix-loop': 'cmdReviewFixLoop',
       'fix-finish': 'cmdReviewFixFinish',
     };
-    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass' && !Object.hasOwn(ofRun, sub)) {
-      error(`Usage: review <id-seed|check-ids|open-findings|archive-pass> --phase <N> | review <${Object.keys(ofRun).join('|')}> --run <id>`, sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
+    if (sub !== 'id-seed' && sub !== 'check-ids' && sub !== 'open-findings' && sub !== 'archive-pass' && sub !== 'disposition' && !Object.hasOwn(ofRun, sub)) {
+      error(`Usage: review <id-seed|check-ids|open-findings|archive-pass|disposition> --phase <N> | review <${Object.keys(ofRun).join('|')}> --run <id>`, sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
       return;
     }
     const options = parseNamedArgsOrExit(args, specFor(`review.${sub}`), error);
+    // #7879: the report and the ledger of one phase folder, as text. It never blocks.
+    if (sub === 'disposition') {
+      const { disposition } = require('./lib/review-disposition.cjs');
+      const last = (name) => options[name]?.at(-1) ?? '';
+      const text = disposition(invokingCwd ?? cwd, ctx.projectRoot, last('phase-dir'), last('phase-number'), last('phase'));
+      output(null, true, text);
+      return;
+    }
     if (Object.hasOwn(ofRun, sub)) {
       const id = workstreamContext?.run?.record.run;
       if (!id) error(`review ${sub} requires --run <id>`, ERROR_REASON.USAGE);
@@ -4014,6 +4032,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
            //   --raw (default) -> prints the resolved type (the hint, or 'gsd-executor')
            //   --json          -> prints { runtime, requested, resolved, fallback }
     const FALLBACK = 'gsd-executor';
+    // #7879: a `--phase` that is given and empty finds no plan, which would answer the fallback with exit 0.
+    // Refused here, outside the try that turns each failure into the fallback.
+    if (parsed.phase === '') error('--phase needs a phase number', ERROR_REASON.USAGE);
     try {
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       const runtimeId = resolveRuntime(cwd);
@@ -4397,7 +4418,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdScaffold(ctx, scaffoldType, scaffoldOptions, raw);
   }
 
-  function routeLoop({ args, cwd, raw, error, ctx }) {
+  function routeLoop({ args, cwd, raw, error, ctx, workstreamContext }) {
     // loop render-hooks <point>
           const loopSubcommand = args[1];
           if (loopSubcommand === 'render-hooks') {
@@ -4415,6 +4436,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               activeCap: loopValue('active-cap'),
               runtime: loopValue('runtime'),
               afterFingerprint: loopValue('after-fingerprint'),
+              // #7879: `--tdd` of the run turns the TDD hooks on, as it does for `init execute-phase`.
+              tdd: workstreamContext?.run?.record.values.tdd === true,
               // #6533 (ADR-6178 D1, D3): the render's context and, with --context quick, the quick task.
               context: loopValue('context'),
               quick: loopValue('quick'),
@@ -4428,9 +4451,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routePhasePlanIndex({ args, raw, error, ctx }) {
-    parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
-    phase.cmdPhasePlanIndex(ctx, args[1], raw);
+  function routePhasePlanIndex({ args, raw, error, ctx, workstreamContext }) {
+    const { incomplete } = parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
+    phase.cmdPhasePlanIndex(ctx, args[1], raw, incomplete, Boolean(workstreamContext?.run));
+  }
+
+  function routeTodos({ args, raw, error, ctx }) {
+    if (args[1] !== 'close-phase') error('Unknown todos subcommand. Available: close-phase', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+    const { phase: phaseNumber } = parseNamedArgsOrExit(args, specFor('todos.close-phase'), error);
+    commands.cmdTodosClosePhase(ctx, phaseNumber, raw);
   }
 
   function routeStateSnapshot({ args, raw, error, ctx }) {
@@ -5840,6 +5869,7 @@ const HOST_COMMAND_ROUTERS = {
     'ingest-docs': routeIngestDocs,
     'stats': routeStats,
     'todo': routeTodo,
+    'todos': routeTodos,
     'scaffold': routeScaffold,
     'loop': routeLoop,
     'phase-plan-index': routePhasePlanIndex,
@@ -6207,7 +6237,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +
   'profile-sample, progress, project-instruction-file, prompt-budget, quick-batch, quick-tasks-append, quick-tasks-migrate, quick-tasks-task-json, requirements, research-plan, research-store, resolve-granularity, resolve-model, restore-custom-files, roadmap, run, runtime-identity, scaffold, smart-entry, state, ' +
   'config-set-model-profile, dispatch-capacity, dispatch-isolation, dispatch-should-flatten, inspect-dispatch-isolation, record-dispatch-isolation, estimate-calibrate, estimate-calibration, estimate-check, resolve-agent, resolve-dispatch-type, ' +
-  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, skills-sync, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, uat, update-context, verification, websearch, windows, ' +
+  'resolve-execution, review, review-lane, review-scope, select-revert-commits, skill-manifest, skills-root, skills-sync, stamp-codebase-map, state-snapshot, stats, summary-extract, teams-status, todo, todos, uat, update-context, verification, websearch, windows, ' +
   'task, template, user-story, validate, verify, verify-path-exists, verify-summary, eval, workstream, worktree\n\n' +
   'Global flags:\n' +
   '  --raw              Emit raw output without post-processing\n' +
@@ -6652,6 +6682,32 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
   readWorkstream(args, () => null);
   args = workstreamContext.args;
+
+  // #7879: `check regression-gate` takes only the global `--run`; validate its argv through the
+  // shared gate parser before the run record is looked up, so a word too many or an undeclared
+  // flag is a usage refusal, not `run_not_found`. `--raw` is still in argv here; it is global.
+  {
+    // Command position only: the first non-flag token. A `check` word later in
+    // argv (a value, a subcommand argument) is not this verb.
+    let commandAt = 0;
+    if (args[commandAt] === 'query') commandAt += 1;
+    while (typeof args[commandAt] === 'string' && args[commandAt].startsWith('-')) commandAt += 1;
+    const rest = args[commandAt] === 'check.regression-gate' ? args.slice(commandAt + 1)
+      : args[commandAt] === 'check' && typeof args[commandAt + 1] === 'string' && args[commandAt + 1].replace(/\./g, '-') === 'regression-gate' ? args.slice(commandAt + 2)
+      : null;
+    if (rest !== null) {
+      // A quick task's flag (#6533, ADR-6178 D3): refused here, before the gate parser and the run lookup,
+      // with the same refusal the check router gives every other verb (src/check-command-router.cts).
+      // The same scope as the router's QUICK_FLAG_RE: --quick and --quick-modes only, not --quick-id.
+      const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
+      if (rest.some((arg) => QUICK_FLAG_RE.test(arg))) {
+        error(`check ${JSON.stringify('regression-gate')} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
+      }
+      // eslint-disable-next-line local/named-args-spec-from-registry -- global flag, parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts); it is still in argv before the --raw strip below
+      const read = readGateArgs('regression-gate', rest.filter((arg) => arg !== '--raw'));
+      if ('failure' in read) error(read.failure.message, ERROR_REASON.USAGE);
+    }
+  }
 
   // #7877: the record of the run gives the workstream. The environment and the stored pointer are not read.
   let loadedRun = null;

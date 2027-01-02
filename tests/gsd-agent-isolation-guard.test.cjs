@@ -68,6 +68,7 @@ const { DISPATCH_PHASE_TOKEN_SOURCE } = require('../hooks/lib/dispatch-identity.
 const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { runIn } = require('./helpers/execute-run.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-agent-isolation-guard.js');
 
@@ -2708,7 +2709,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       'USE_WORKTREES=true; RUNTIME=claude; PHASE_NUMBER=7',
       resolveIsolationBlock(file),
       'printf "ISOLATION=%s\\nUSE_WORKTREES=%s\\n" "$ISOLATION" "$USE_WORKTREES"',
-    ].join('\n'));
+    ].join('\n').replaceAll('{run}', runIn(dir, '07')));
     // The blocks stop without the GSD_WS assignment their caller puts in front of them; no workstream here.
     const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_WS: '', ...extraEnv } });
     delete childEnv.CLAUDE_ENV_FILE;
@@ -2865,7 +2866,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       'plan_id=plan-a; USE_WORKTREES_FOR_PLAN="$USE_WORKTREES"',
       perPlanBlock,
       'printf "USE_WORKTREES_FOR_PLAN=%s\\n" "$USE_WORKTREES_FOR_PLAN"',
-    ].join('\n'));
+    ].join('\n').replaceAll('{run}', runIn(dir, '07')));
     const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_WS: '', GSD_TEST_MODE: '1', GSD_NOW_MS: String(T0 + 60000) } });
     delete childEnv.CLAUDE_ENV_FILE;
     const run = runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
@@ -2902,7 +2903,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       gsdRun,
       `PHASE_NUMBER=7; plan_id=plan-a; USE_WORKTREES_FOR_PLAN=false; _RENEW_HELD=${JSON.stringify(printed[1])}`,
       perPlanReRecordBlock(),
-    ].join('\n'));
+    ].join('\n').replaceAll('{run}', runIn(dir, '07')));
     const childEnv = isolatedEnv({ home: dir, override: { GSD_RUNTIME: 'claude', GSD_WS: '', ...pinned(T0 + 120000) } });
     delete childEnv.CLAUDE_ENV_FILE;
     const run = runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
@@ -3319,7 +3320,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
       gsdRun || `gsd_run() { node ${JSON.stringify(tools)} "$@"; }`,
       `plan_id=${JSON.stringify(planId)}; USE_WORKTREES_FOR_PLAN=true; PHASE_NUMBER=${JSON.stringify(A.phase)}`,
       ...lines.slice(open + 1, close),
-    ].join('\n'));
+    ].join('\n').replaceAll('{run}', runIn(dir, A.phase)));
     const childEnv = { ...process.env, ...env(dir, now) };
     delete childEnv.CLAUDE_ENV_FILE;
     return runHookSeam(script, [], { interpreter: 'bash', cwd: dir, env: childEnv, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
@@ -3805,7 +3806,7 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
   test('every shipped site that reads _RENEW_HELD sets it in the same bash block or restores it', () => {
     const root = path.join(__dirname, '..');
     const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-    const RESTORE = /`_RENEW_HELD` := /;
+    const RESTORE = /`_RENEW_HELD` (?::=|is the value that) /;
     const gateRestores = RESTORE.test(read(GATE_REF));
     const found = {};
     const walk = (d) => {

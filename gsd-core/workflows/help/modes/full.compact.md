@@ -67,7 +67,7 @@ Result: Creates `.planning/phases/01-foundation/01-01-PLAN.md`
 
 ### Execution
 
-**`/gsd:execute-phase <phase-number> [--wave N] [--gaps-only] [--tdd]`** — Groups plans by wave (frontmatter), executes sequentially with parallel plans per wave via Task tool, verifies phase goal, updates REQUIREMENTS/ROADMAP/STATE. `--wave N` runs only wave N; `--gaps-only` re-runs verifier-flagged plans; `--tdd` enforces test-driven order.
+**`/gsd:execute-phase <phase-number> [--wave N] [--gaps-only] [--interactive] [--tdd] [--cross-ai] [--no-cross-ai] [--force-mvp-gate "<reason>"] [--auto] [--no-transition] [--ws <name>]`** — Groups plans by wave (frontmatter), executes sequentially with parallel plans per wave via Task tool, verifies phase goal, updates REQUIREMENTS/ROADMAP/STATE. `--wave N` runs only wave N. `--gaps-only` re-runs verifier-flagged plans. `--tdd` enforces test-driven order. An unknown flag stops the start with the usage line.
 
 Usage: `/gsd:execute-phase 5`
 Usage: `/gsd:execute-phase 5 --wave 2`

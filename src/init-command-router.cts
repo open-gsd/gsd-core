@@ -31,7 +31,7 @@ const { printableArg } = ioMod;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface InitModule {
-  cmdInitExecutePhase(ctx: unknown, phase: string | undefined, raw: boolean, opts: Record<string, string | boolean | null | undefined>): void;
+  cmdInitExecutePhase(ctx: unknown, phase: string | undefined, raw: boolean, opts: Record<string, string | boolean | null | undefined>, run?: Record<string, string | boolean | null> | null): void;
   cmdInitPlanPhase(ctx: unknown, phase: string | undefined, raw: boolean, opts: Record<string, string | boolean | null | undefined>): void;
   cmdInitNewProject(ctx: unknown, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
   cmdInitNewMilestone(ctx: unknown, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
@@ -69,8 +69,8 @@ interface RouteInitCommandOptions {
   error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908). Only `projectRoot` is typed here: lint forbids importing project-context in a router, and the verbs check the rest. */
   ctx: { readonly projectRoot: string };
-  /** The run that `--run` named, when there is one. */
-  workstreamContext?: { run?: { record: { run: string } } | null } | null;
+  /** `run` is set when the command took `--run` (#7877). */
+  workstreamContext?: { run?: { record: { run: string; workflow: string; values: Record<string, string | boolean | null> } } | null } | null;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -116,11 +116,17 @@ function routeInitCommand({ init, args, raw, error, ctx, workstreamContext }: Ro
         // (gsd-core/workflows/execute-phase.md:84), not by this CLI seam — see
         // NamedArgSpec.optionalValueFlags in command-arg-projection.cts.
         const { flags, phase } = readPhase('init.execute-phase');
-        init.cmdInitExecutePhase(ctx, phase, raw, {
+        // #7879: with `--run`, the record of the run gives the phase and the flags of the user.
+        const record = workstreamContext?.run?.record;
+        if (record !== undefined && record.workflow !== 'execute-phase') {
+          error(`init execute-phase takes a run of execute-phase, not one of ${record.workflow}`);
+        }
+        const run = record?.values ?? null;
+        init.cmdInitExecutePhase(ctx, phase ?? (run?.['phase'] as string | undefined), raw, {
           validate: flags['validate'],
-          tdd: flags['tdd'],
-          wave: flags['wave'],
-        });
+          tdd: flags['tdd'] || run?.['tdd'],
+          wave: flags['wave'] || run?.['wave'],
+        }, run);
       },
       'plan-phase': () => {
         const { flags, phase } = readPhase('init.plan-phase');

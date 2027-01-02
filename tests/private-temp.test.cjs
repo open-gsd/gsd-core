@@ -22,12 +22,12 @@ const fc = require('fast-check');
 const { cleanup, createTempDir, createTempProject, runGsdToolsProcess } = require('./helpers.cjs');
 const { runHook, runNode } = require('./helpers/process-seam.cjs');
 const { PRELOAD: SPAWN_RECORDER, readSpawns } = require('./helpers/context-monitor-spawn-record-preload.cjs');
+const executeRun = require('./helpers/execute-run.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const STATUSLINE = path.join(ROOT, 'hooks', 'gsd-statusline.js');
 const MONITOR = path.join(ROOT, 'hooks', 'gsd-context-monitor.js');
 const PAUSE_HOOK = path.join(ROOT, 'hooks', 'gsd-pause-hook.js');
-const EXECUTE_PHASE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
 
 const POSIX_ONLY = process.platform === 'win32' ? 'owner, mode and links are POSIX rules' : false;
 const UID = typeof process.getuid === 'function' ? process.getuid() : 0;
@@ -967,23 +967,18 @@ describe('context files', () => {
   });
 });
 
-// ─── Shipped shell text ──────────────────────────────────────────────────────
+// ─── The run record (#7879; the handoff folder of #7975) ─────────────────────
 
-describe('execute-phase handoff without a git repository', () => {
-  test('the folder is below the project, not below the temporary directory', (t) => {
+describe('execute-phase wave state without a git repository', () => {
+  test('it is stored below the project, not below the temporary directory', (t) => {
     if (POSIX_ONLY) return t.skip(POSIX_ONLY);
-    // allow-test-rule: runtime-contract-is-the-product see #7975
-    const line = fs.readFileSync(EXECUTE_PHASE, 'utf8').split(/\r?\n/).find((l) => l.startsWith('_GSD_HANDOFF='));
-    const project = scratch(t);
+    const made = executeRun.project(t, { git: false });
     const tmp = sharedTmp(t);
-    const result = runHook('-c', [`${line}; printf '%s' "$_GSD_HANDOFF"`], {
-      interpreter: 'bash',
-      cwd: project,
-      env: { ...process.env, ...tmpEnv(tmp), GIT_CEILING_DIRECTORIES: path.dirname(project) },
-    });
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(result.stdout, path.join(project, '.planning', 'tmp', 'gsd-handoff'));
-    assert.ok(fs.existsSync(result.stdout));
+    // Node puts its compile cache below the temporary directory; only the files of GSD count here.
+    const env = { ...tmpEnv(tmp), GIT_CEILING_DIRECTORIES: path.dirname(made.dir), NODE_DISABLE_COMPILE_CACHE: '1' };
+    const { run } = executeRun.ok(made.dir, ['run', 'start', 'execute-phase', '--stdin'], { input: '01\n', env });
+    executeRun.ok(made.dir, ['run', 'wave', '--run', run, '--wave', '1', '--failure', 'build'], { env });
+    assert.equal(executeRun.record(made.planning, run) !== undefined, true);
     assert.deepEqual(fs.readdirSync(tmp), []);
   });
 });

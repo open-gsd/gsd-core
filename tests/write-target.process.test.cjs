@@ -1153,6 +1153,9 @@ const HANDLER_WRITES = {
   'review-scope.append reviews-file': ['review-scope', 'append', '--reviews-file', 'notes.md', '--block-file', 'in.md', '--phase-dir', '.planning'],
   'review.open-findings carried-out': ['review', 'open-findings', '--phase-dir', '.planning/phases/01-a', '--format', 'carried', '--carried-out', 'notes.md'],
   'review.archive-pass phase-dir': ['review', 'archive-pass', '--phase-dir', '.'],
+  // #7879: writes only <NN>-REVIEW-DISPOSITION.md, in a phase folder below .planning/phases, and refuses another
+  // folder. The call names no file.
+  'review.disposition phase-dir': null,
   'stamp-codebase-map files': ['stamp-codebase-map', '--files', 'notes.md'],
   'template.fill plan': ['template', 'fill', 'plan', '--phase', '1', '--plan', '../../notes'],
   'todo.complete #2': ['todo', 'complete', '../../../notes.md'],

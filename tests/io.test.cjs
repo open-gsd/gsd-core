@@ -920,7 +920,7 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
   // state 25, verify 8, workstream 7, commands 5, template 3, gsd2-import 2 = 64,
   // the corrected count over ADR-2980's stale 60). The live per-file table is
   // the one asserted below; verify.cts has since left it (see that entry).
-  test('A3 census: exactly 61 output({error}) call sites exist in src/, across the 8 modules that still carry one', () => {
+  test('A3 census: exactly 52 output({error}) call sites exist in src/, across the 8 modules that still carry one', () => {
     const SRC_ROOT = path.resolve(__dirname, '../src');
 
     function listCtsFiles(dir) {
@@ -970,7 +970,7 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
     assert.deepStrictEqual(
       perFile,
       {
-        'commands.cts': 5, 'frontmatter.cts': 12, 'gsd2-import.cts': 2, 'phase.cts': 4,
+        'commands.cts': 5, 'frontmatter.cts': 12, 'gsd2-import.cts': 2, 'phase.cts': 2,
         // frontmatter.cts +2 #5105: spliceOrReportRefusal's write-refusal report (shared by
         // set/merge) and cmdFrontmatterMerge's #1660 lossy-object-list-field refusal (parity
         // with cmdFrontmatterSet's existing site) — 8 -> 10.
@@ -985,11 +985,12 @@ describe('#3912 A3-A5: output({error}) records DEGRADED — shape-exhaustive plu
         // PASS leaves output()'s DEGRADED untouched. So the migrated sites record a declared outcome where
         // they used to record DEGRADED, and the census count falls because of the call shape, not because
         // the error key stopped being recorded.
-        'roadmap.cts': 3, 'state.cts': 19, 'template.cts': 3, 'workstream.cts': 7,  // -2 #7460: advance-plan's ambiguous-PLAN-position error is gone and its unreadable-position report prints a built payload;+1 #3807: advance-plan's ambiguous-position error; +1 #3784: advance-plan's ambiguous-PLAN-position error (two plan spellings, different numbers); +1 #4806: cmdFrontmatterGet's unparseable-frontmatter error; -6 #4926: add-decision / add-blocker / add-roadmap-evolution's `STATE.md not found` and `<field> required` refusals moved to the fault path
+        // phase.cts 4 -> 2, roadmap.cts 3 -> 2 #7879: the errors are printed through a non-literal argument; still DEGRADED.
+        'roadmap.cts': 2,'state.cts': 19, 'template.cts': 3, 'workstream.cts': 7,  // -2 #7460: advance-plan's ambiguous-PLAN-position error is gone and its unreadable-position report prints a built payload;+1 #3807: advance-plan's ambiguous-position error; +1 #3784: advance-plan's ambiguous-PLAN-position error (two plan spellings, different numbers); +1 #4806: cmdFrontmatterGet's unparseable-frontmatter error; -6 #4926: add-decision / add-blocker / add-roadmap-evolution's `STATE.md not found` and `<field> required` refusals moved to the fault path
       },
       `per-file output({error}) census drifted: ${JSON.stringify(perFile)}`,
     );
-    assert.strictEqual(total, 55, `enumerated output({error}) population drifted from the measured 55 (69 - verify.cts's 8 sites that #5170 converted to typed verdicts - #4926's 6 refusals moved to error() + #6278's 2 dotted-field refusals - #7460's 2 advance-plan sites): got ${total}`);
+    assert.strictEqual(total, 52, `enumerated output({error}) population drifted from the measured 52 (69 - verify.cts's 8 sites that #5170 converted to typed verdicts - #4926's 6 refusals moved to error() + #6278's 2 dotted-field refusals - #7460's 2 advance-plan sites - #7879's 2 plan-index sites and 1 roadmap site): got ${total}`);
   });
 });
 

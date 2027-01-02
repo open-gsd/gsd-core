@@ -78,8 +78,8 @@ module.exports = {
       .has('Do NOT run `verify_phase_goal`', 'a stopped run must not verify the phase')
       .has('do NOT mark the phase complete in ROADMAP or STATE', 'a stopped run must leave the phase open')
       .has('## Phase {X}: {Name} Execution Stopped', 'the report must carry the Execution Stopped heading')
-      .has('/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} {wave_flag} {cross_ai_flag} ${GSD_WS}', 'the report must end with the command to continue')
-      .has('`--cross-ai` or `--no-cross-ai`', 'the command to continue must keep the cross-AI flag of the run')
+      // #7879: the command to continue is made from the run record, which keeps the flags of the run.
+      .has('gsd_run run resume-command --run {run}', 'the report must end with the command to continue')
       .has('with `--gaps-only`, only one with `gap_closure: true`', 'a gap run must count gap plans only')
       .has('with `--wave N`, only one whose `wave` is N', 'a wave run must count the plans of its wave only')
       .has('first name their ids in one line', 'a run that goes on past incomplete plans must name them')
@@ -87,7 +87,6 @@ module.exports = {
       .has('the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`', 'a finished wave with other plans open must stop with the wave report')
       .has("do not run that file's index read", 'a wave run must be decided from the workstream-scoped list above')
       .has('leave the phase open', 'the wave stop must not verify or complete the phase')
-      .has('Both commands of that report get the flags this run had (`--interactive`, `--gaps-only`, `--cross-ai`/`--no-cross-ai`)', 'the next run must stay inline, gap-only and cross-AI as this one was')
       .has('also when `execute-phase.md` says to read it after `aggregate_results`', 'a run that goes on must not read partial-wave.md')
       .has('A block that fails ends the run', 'a failed read must end the run')
       .has('with the error as the reason', 'a failed read must be reported under the Execution Stopped heading')

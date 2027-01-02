@@ -682,7 +682,8 @@ describe('ship:pre generic gate evaluation — third-party overlay gate (#3559)'
 const WORKFLOWS_DIR = path.join(__dirname, '..', 'gsd-core', 'workflows');
 
 // A manifest-supplied query interpolated into a shell command substitution.
-const SHELL_INTERPOLATED_QUERY = /gsd_run check \$\{hook\.check\.query\}/;
+// #7879: a site may first put the query into `hook_check_query`; the call then names that variable.
+const SHELL_INTERPOLATED_QUERY = /gsd_run check \$\{hook(\.check\.query|_check_query)\}/;
 // The charset a query must be validated against before it may be run. Stated ONCE, in the
 // reference — restating it at five sites would be the drift this PR just repaired.
 // #5647: applied to the dot-normalized value (tests/gate-query-validation-5647.test.cjs pins the behavior).

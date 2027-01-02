@@ -3137,6 +3137,8 @@ describe('workflow call sites declare --files (#2269)', () => {
       // #7474: the two workflow texts as they were before #4831, kept for the lint test that must flag them.
       ['tests/fixtures/shipped-contract/secure-phase-pre-4831.md', 'frozen text that a test reads; nobody runs it'],
       ['tests/fixtures/shipped-contract/validate-phase-pre-4831.md', 'frozen text that a test reads; nobody runs it'],
+      // #7879: the disposition step as it was before the verb, run by a test to compare the two ledger writers.
+      ['tests/fixtures/execute-phase-ecded80a68/code-review-disposition.md', 'frozen text that a test runs against a temporary project; not instruction'],
     ]);
     const strays = uncoveredFiles(
       trackedMd, scanRoots, NOT_INSTRUCTION,

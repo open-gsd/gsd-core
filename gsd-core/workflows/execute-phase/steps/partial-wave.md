@@ -1,13 +1,8 @@
 <step name="handle_partial_wave_execution">
-From the caller: `PHASE_NUMBER`.
-
-If `WAVE_FILTER` was used, re-run plan discovery after execution:
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+If `WAVE_FILTER` was used, run plan discovery again after execution:
 
 ```bash
-: "${GSD_WS?}"
-POST_PLAN_INDEX=$(gsd_run query phase-plan-index "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+gsd_run query phase-plan-index @run:phase --run {run}
 ```
 
 Apply the same "incomplete" filtering rules as earlier:
@@ -18,16 +13,30 @@ Apply the same "incomplete" filtering rules as earlier:
 - STOP here
 - Do NOT run phase verification
 - Do NOT mark the phase complete in ROADMAP/STATE
-- Present:
+- Get the two commands from the run record, which keeps the flags of this run. The first one continues the remaining waves:
+
+```bash
+gsd_run run resume-command --run {run} --without --wave
+```
+
+The second one runs the next wave. Write the number of that wave for `{wave_number}`. Do not run this block after the last wave:
+
+```bash
+gsd_run run resume-command --run {run} --with "--wave {wave_number}"
+```
+
+- Present the report with the two printed lines for `{continue_command}` and `{next_wave_command}`:
 
 ```markdown
 ## Wave {WAVE_FILTER} Complete
 
 Selected wave finished successfully. This phase still has incomplete plans, so phase-level verification and completion were intentionally skipped.
 
-/gsd:execute-phase {phase} ${GSD_WS}                # Continue remaining waves
-/gsd:execute-phase {phase} --wave {next} ${GSD_WS}  # Run the next wave explicitly
+{continue_command}     # Continue remaining waves
+{next_wave_command}    # Run the next wave explicitly
 ```
+
+Do not end the run. Both commands name it, and only its record keeps a value that a command cannot carry.
 
 **If no incomplete plans remain after the selected wave finishes:**
 - continue with the normal phase-level verification and completion flow below

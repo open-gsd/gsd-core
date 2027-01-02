@@ -2,22 +2,13 @@
 
 The whole execute:pre dispatch, extracted from the host's `discover_and_group_plans` step (#5848; the host file carries a frozen pre-phase-6 byte ceiling, #1168, so dispatch lives here). The host reaches this step once, after plan discovery and before STATE.md records the phase start. For gates it mirrors `wave-post-gate-hooks.md`. The difference is what a block stops: here it stops the whole phase before any plan is dispatched and before STATE.md records the phase start.
 
-From the caller: `PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`. Write their values into each block that reads them, each single-quoted (`'` as `'\''`); when the IDs are null, set `PHASE_REQ_IDS=''`.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+In the gate blocks below, write the run id for `{run}` and the phase number for `{phase_number}`.
 
 ```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
-GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
-[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
-EXECUTE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || exit
+gsd_run loop render-hooks execute:pre --raw --run {run}
 ```
 
-Read `activeHooks` in-context. When it is empty, return to the host step silently.
+A failed call stops the phase. Read `activeHooks` of the answer in-context. When it is empty, return to the host step silently.
 
 **Contribution dispatch:** inject every `kind == "contribution"` fragment per @~/.claude/gsd-core/references/loop-hook-dispatch.md (skip when none).
 
@@ -27,25 +18,23 @@ Read `activeHooks` in-context. When it is empty, return to the host step silentl
 
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `gsd-core/references/loop-hook-dispatch.md` § `gate`.
 
-**For each active entry where `kind == "gate"`** (process in array order), run the gate check — a `predicate` gate uses the check CLI's `predicate` form with the predicate JSON, phase directory and phase number (shown in the second block below):
+**For each active entry where `kind == "gate"`** (process in array order), run the gate check. A `predicate` gate uses the check CLI's `hook-gate` form (the second block below):
 
 When `check.query` is set (a named-query gate):
 
 ```bash
+hook_check_query='{hook.check.query}'
+PHASE_NUMBER='{phase_number}'
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
-GATE_RESULT=$(gsd_run check "${hook.check.query}" "${PHASE_NUMBER}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_run check "${hook_check_query}" "${PHASE_NUMBER}" --raw --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
-When `check.predicate` is set (a predicate gate), pass every phase value this step holds (`phase_dir`, `phase_number` and `phase_req_ids` from the init bundle):
+When `check.predicate` is set (a predicate gate), name the capability of the hook. The verb reads the predicate from the
+capability registry and takes the phase values from the run. Validate `{hook.capId}` before shell use in the same way:
 
 ```bash
-: "${GSD_WS?}"
-IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
-<hook.check.predicate as compact one-line JSON>
-GSD_PREDICATE_END
-PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
-GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_exec check hook-gate --point execute:pre --cap '{hook.capId}' --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 **A gate block that prints `is not defined here` halts the phase, also with `onError: skip`.**

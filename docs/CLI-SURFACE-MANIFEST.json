@@ -50,7 +50,9 @@
         "agent classify-failure"
       ],
       "positionals": "rest",
-      "flags": {},
+      "flags": {
+        "reply-file": "value"
+      },
       "required": [],
       "needs": [],
       "workstreamScoped": false
@@ -545,6 +547,28 @@
       ]
     },
     {
+      "verb": "check.executor-prompt",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "create": "boolean",
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.gap-analysis-plan-post",
       "aliases": [],
       "positionals": 4,
@@ -560,6 +584,46 @@
       "ignored": [
         "json"
       ]
+    },
+    {
+      "verb": "check.hook-gate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "cap": "value",
+        "point": "value"
+      },
+      "required": [
+        "cap",
+        "point"
+      ],
+      "needs": [
+        [
+          "cap"
+        ],
+        [
+          "point"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.orchestrator-root",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "check.phase-not-started",
@@ -579,6 +643,71 @@
       "ignored": [
         "json"
       ]
+    },
+    {
+      "verb": "check.plan-completion",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.plan-isolation",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value",
+        "use-worktrees": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.plan-progress",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "harness-worktree": "boolean",
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "check.predicate",
@@ -620,6 +749,20 @@
       ]
     },
     {
+      "verb": "check.prior-verifications",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.prohibition-enforcement",
       "aliases": [],
       "positionals": 4,
@@ -641,6 +784,51 @@
       "emptyValue": [
         "json"
       ]
+    },
+    {
+      "verb": "check.regression-gate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.safe-resume",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "check.sequential-dispatch",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true,
+      "interleavedPositionals": true
     },
     {
       "verb": "check.tdd-red-evidence",
@@ -2661,6 +2849,7 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
+        "incomplete": "boolean",
         "json": "boolean"
       },
       "required": [],
@@ -3924,18 +4113,23 @@
       "aliases": [],
       "positionals": 1,
       "flags": {
-        "fallback-agent": "value"
+        "fallback-agent": "value",
+        "phase": "value",
+        "plan": "value"
       },
       "required": [],
       "needs": [
         [
-          "<1>"
+          "<1>",
+          "plan"
         ]
       ],
       "workstreamScoped": true,
       "freePositionals": true,
       "nonEmpty": [
-        "fallback-agent"
+        "fallback-agent",
+        "phase",
+        "plan"
       ]
     },
     {
@@ -4215,6 +4409,29 @@
       "workstreamScoped": true
     },
     {
+      "verb": "review.disposition",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "repeatable",
+        "phase-dir": "repeatable",
+        "phase-number": "repeatable"
+      },
+      "required": [],
+      "needs": [],
+      "workstreamScoped": true,
+      "emptyValue": [
+        "phase",
+        "phase-dir",
+        "phase-number"
+      ],
+      "lastWins": [
+        "phase",
+        "phase-dir",
+        "phase-number"
+      ]
+    },
+    {
       "verb": "review.fix-finish",
       "aliases": [],
       "positionals": 2,
@@ -4466,6 +4683,27 @@
       "workstreamScoped": false
     },
     {
+      "verb": "run.dispatch",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "value"
+      },
+      "required": [
+        "plan"
+      ],
+      "needs": [
+        [
+          "plan"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "run.end",
       "aliases": [],
       "positionals": 2,
@@ -4507,7 +4745,10 @@
       "verb": "run.resume-command",
       "aliases": [],
       "positionals": 2,
-      "flags": {},
+      "flags": {
+        "with": "repeatable",
+        "without": "repeatable"
+      },
       "required": [],
       "needs": [
         [
@@ -4515,7 +4756,11 @@
         ]
       ],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "verbatim": [
+        "with",
+        "without"
+      ]
     },
     {
       "verb": "run.set",
@@ -4561,6 +4806,55 @@
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "passthroughAfter": "--"
+    },
+    {
+      "verb": "run.test-files",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "stdin": "boolean"
+      },
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ],
+        [
+          "stdin"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "run.wave",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "failure": "value",
+        "installed": "boolean",
+        "mark-merge": "boolean",
+        "wave": "value"
+      },
+      "required": [
+        "wave"
+      ],
+      "needs": [
+        [
+          "wave"
+        ],
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "failure"
+      ],
+      "emptyValue": [
+        "failure"
+      ]
     },
     {
       "verb": "runtime-identity",
@@ -5309,6 +5603,26 @@
       "workstreamScoped": true
     },
     {
+      "verb": "todos.close-phase",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "value"
+      },
+      "required": [
+        "phase"
+      ],
+      "needs": [
+        [
+          "phase"
+        ]
+      ],
+      "workstreamScoped": true,
+      "nonEmpty": [
+        "phase"
+      ]
+    },
+    {
       "verb": "uat.classify-coverage",
       "aliases": [],
       "positionals": 2,
@@ -5481,11 +5795,13 @@
       "required": [],
       "needs": [
         [
-          "<1>"
+          "<1>",
+          "run"
         ],
         [
           "plan-index",
-          "filter-active"
+          "filter-active",
+          "run"
         ]
       ],
       "workstreamScoped": true,
@@ -6148,6 +6464,7 @@
       "flags": {
         "exit-code": "value",
         "note": "value-or-bare",
+        "note-stdin": "boolean",
         "path": "value"
       },
       "required": [],
@@ -6178,7 +6495,8 @@
         "path": "value",
         "pid": "value",
         "plan": "value",
-        "summary-path": "value"
+        "summary-path": "value",
+        "unit": "value"
       },
       "required": [],
       "needs": [

@@ -36,6 +36,7 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { start: startRun } = require('./helpers/execute-run.cjs');
 
 function auditBlock(heading, date, rows) {
   const lines = [`## ${heading} ${date}`, '', '| Metric | Count |', '|---|---|'];
@@ -353,7 +354,8 @@ function bashFenceText(markdown) {
   const out = [];
   for (const block of scanFencedBlocks(lines)) {
     if (block.closeLineIdx === -1) continue;
-    if (!['bash', 'sh'].includes((block.infoString || '').trim())) continue;
+    // Since #7879 the fingerprint command, which the verifier runs, is a `text` fence.
+    if (!['bash', 'sh', 'text'].includes((block.infoString || '').trim())) continue;
     out.push(lines.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n'));
   }
   return out.join('\n');
@@ -566,10 +568,15 @@ function runComplianceBlock(projectDir, phaseDir, options) {
   return runShipped(projectDir, phaseDir, block, options);
 }
 
-// The shared step's status-read fence, which ends by committing VALIDATION.md.
-function runStatusReadFence(projectDir, phaseDir) {
-  const fence = shippedFence(path.join(EXEC_STEPS_5118, SHARED_STEP_5118), /verification\.status "\$PHASE_DIR"/);
-  return runShipped(projectDir, phaseDir, fence);
+// The shared step's commit of VALIDATION.md (#7879: one call of the commit verb, which reads the phase folder from
+// the run record). The step decides on `gaps_found` in words, which scripts/static-checks holds. `warning` is the
+// step's own rule: a reason other than committed, nothing_to_commit or skipped*, or a failed call.
+function runValidationCommit(projectDir) {
+  const fence = shippedFence(path.join(EXEC_STEPS_5118, SHARED_STEP_5118), /query commit "docs\(phase-\{phase_number\}\): record VALIDATION/);
+  const { run } = startRun(projectDir, '01');
+  const res = runShipped(projectDir, '', fence.replaceAll('{phase_number}', '01').replaceAll('{run}', run));
+  const { reason } = JSON.parse(res.stdout);
+  return { ...res, reason, warning: !/^(committed|nothing_to_commit|skipped.*)$/.test(reason) };
 }
 
 function git(projectDir, ...args) {
@@ -751,8 +758,6 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
 
 describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_found', () => {
   const posixOnly = { skip: process.platform === 'win32' ? 'bash step body' : false };
-  const WARNING = /WARNING: VALIDATION\.md was not committed/;
-
   // A seeded phase whose VALIDATION.md the verifier has (or has not) changed
   // and whose report then reads `status`.
   function seeded(t, status, { change = true } = {}) {
@@ -763,34 +768,26 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
   }
 
   test('gaps_found with a changed VALIDATION.md → one commit holding only that file', posixOnly, (t) => {
-    const { projectDir, phaseDir, head } = seeded(t, 'gaps_found');
+    const { projectDir, head } = seeded(t, 'gaps_found');
 
-    const res = runStatusReadFence(projectDir, phaseDir);
+    const res = runValidationCommit(projectDir);
 
-    assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stderr);
+    assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stdout);
     assert.strictEqual(git(projectDir, 'show', '--name-only', '--format=', 'HEAD'), '.planning/phases/01-foo/01-VALIDATION.md');
     assert.strictEqual(git(projectDir, 'log', '-1', '--format=%s'), 'docs(phase-01): record VALIDATION.md after gaps found');
-    assert.doesNotMatch(res.stderr, WARNING);
+    assert.strictEqual(res.warning, false, res.stdout);
   });
 
-  test('passed with a changed VALIDATION.md → no commit', posixOnly, (t) => {
-    const { projectDir, phaseDir, head } = seeded(t, 'passed');
-
-    runStatusReadFence(projectDir, phaseDir);
-
-    assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
-  });
-
-  // The step finds the file with a glob loop (#7473): the name stays one word.
+  // The verb expands the pattern itself (#7473): the name stays one word.
   test('a VALIDATION.md whose name holds a space is the one committed', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
     fs.renameSync(validationPath, path.join(phaseDir, '01 b-VALIDATION.md'));
     writeReport(projectDir, phaseDir, declared.filter((f) => !f.endsWith('-VALIDATION.md')), 'gaps_found');
     const head = git(projectDir, 'rev-parse', 'HEAD');
 
-    const res = runStatusReadFence(projectDir, phaseDir);
+    const res = runValidationCommit(projectDir);
 
-    assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stderr);
+    assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stdout);
     assert.strictEqual(git(projectDir, 'show', '--name-only', '--format=', 'HEAD'), '.planning/phases/01-foo/01 b-VALIDATION.md');
   });
 
@@ -800,10 +797,10 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
     writeReport(projectDir, phaseDir, declared.filter((f) => !f.endsWith('-VALIDATION.md')), 'gaps_found');
     const head = git(projectDir, 'rev-parse', 'HEAD');
 
-    const res = runStatusReadFence(projectDir, phaseDir);
+    const res = runValidationCommit(projectDir);
 
     assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
-    assert.doesNotMatch(res.stderr, WARNING);
+    assert.strictEqual(res.warning, false, res.stdout);
   });
 
   test('nothing to commit, or commit_docs false → no commit, no warning', posixOnly, (t) => {
@@ -811,24 +808,25 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
     const optedOut = seeded(t, 'gaps_found');
     fs.writeFileSync(path.join(optedOut.projectDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
 
-    for (const { projectDir, phaseDir, head } of [unchanged, optedOut]) {
-      const res = runStatusReadFence(projectDir, phaseDir);
+    for (const { projectDir, head } of [unchanged, optedOut]) {
+      const res = runValidationCommit(projectDir);
 
       assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
-      assert.doesNotMatch(res.stderr, WARNING);
+      assert.strictEqual(res.warning, false, res.stdout);
     }
   });
 
   test('a refused commit is reported and does not block', posixOnly, (t) => {
-    const { projectDir, phaseDir, head } = seeded(t, 'gaps_found');
+    const { projectDir, head } = seeded(t, 'gaps_found');
     const hooksDir = path.join(projectDir, '.git', 'refusing-hooks');
     fs.mkdirSync(hooksDir);
     fs.writeFileSync(path.join(hooksDir, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     git(projectDir, 'config', 'core.hooksPath', hooksDir);
 
-    const res = runStatusReadFence(projectDir, phaseDir);
+    const res = runValidationCommit(projectDir);
 
-    assert.match(res.stderr, WARNING);
+    assert.strictEqual(res.reason, 'commit_failed', res.stdout);
+    assert.strictEqual(res.warning, true);
     assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
   });
 });

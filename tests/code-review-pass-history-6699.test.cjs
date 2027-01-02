@@ -16,13 +16,13 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runDisposition } = require('./helpers/review-disposition.cjs');
 const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
 
 const REVIEW_FLOW = read('gsd-core', 'workflows', 'code-review.md');
-const DISPOSITION_STEP = read('gsd-core', 'workflows', 'execute-phase', 'steps', 'code-review-disposition.md');
 
 // The text of one `<step name="...">` block.
 function step(text, name) {
@@ -32,17 +32,6 @@ function step(text, name) {
   assert.ok(close !== -1, `step ${name} must close`);
   return text.slice(open, close);
 }
-
-// The SHIPPED ledger script, undoing exactly the escapes its double-quoted shell string needs (the issue's repro does the same).
-function shippedLedgerScript() {
-  const open = DISPOSITION_STEP.indexOf('node -e "');
-  assert.ok(open !== -1, 'the disposition step must still embed a node -e script');
-  const body = DISPOSITION_STEP.slice(open + 'node -e "'.length);
-  const end = body.indexOf('\n" || echo ');
-  assert.ok(end !== -1, 'the node -e script must still be closed by its || echo fallback');
-  return body.slice(0, end).replace(/\\([\\$`"])/g, '$1');
-}
-const LEDGER_SCRIPT = shippedLedgerScript();
 
 const SEVERITY_HEADING = { critical: 'Critical Issues', warning: 'Warnings', info: 'Info' };
 
@@ -92,20 +81,10 @@ describe('#6699 review pass history', () => {
   const open = (...flags) => queryJson('review.open-findings', '--phase', '07', ...flags);
   const finding = (id, title, sev) => ({ id, title, sev: sev || { CR: 'critical', BL: 'critical', WR: 'warning', IN: 'info' }[id.slice(0, 2)] });
 
-  // Runs the shipped ledger script exactly as code-review-disposition.md does: the console line and the ledger rows come back.
+  // #7879: the shipped writer is the verb `review disposition`: the console lines and the ledger rows come back.
   function runLedger() {
-    const res = runNode(['-e', LEDGER_SCRIPT], {
-      env: {
-        ...process.env,
-        REVIEW_FILE: path.join(phaseDir, '07-REVIEW.md'),
-        DISPOSITION_FILE: path.join(phaseDir, '07-REVIEW-DISPOSITION.md'),
-        FIX_REPORT_FILE: path.join(phaseDir, '07-REVIEW-FIX.md'),
-        PADDED: '07',
-        REVIEW_TOTAL: '',
-      },
-    });
-    assert.equal(res.outcome, OUTCOME.EXITED, 'the shipped ledger script must run to completion');
-    assert.equal(res.exitCode, 0, `the shipped ledger script must exit 0: ${res.stderr}`);
+    const res = runDisposition(phaseDir, '7');
+    assert.equal(res.exitCode, 0, `the verb must exit 0: ${res.stderr}`);
     const ledger = fs.readFileSync(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'), 'utf8');
     const rows = ledger.split(/\r?\n/).filter((l) => /^\| (?:CR|BL|WR|IN)-/.test(l)).map((l) => l.split('|').map((c) => c.trim()).slice(1, 5));
     return { stdout: res.stdout, rows };
@@ -1494,34 +1473,32 @@ describe('#6699 review pass history', () => {
   });
 
   describe('round 3 n1: a finding heading is `###` only, as in the disposition ledger', () => {
-    const ledgerHeading = () => {
-      const m = /const ID_RE = \/(.+)\/;/.exec(LEDGER_SCRIPT);
-      assert.ok(m, 'the shipped ledger script still defines ID_RE');
-      // allow-adhoc-regex-escape: m[1] is the shipped ledger's own regex source, a pattern to compile as written
-      return new RegExp(m[1]);
-    };
-
     test('#, ##, #### and deeper headings are no finding for the seed', () => {
       put('07-REVIEW.md', ['# WR-50: h1', '## WR-51: h2', '### WR-02: kept', '#### WR-52: h4', '##### WR-53: h5', '###### WR-54: h6', ''].join('\n'));
       assert.equal(seed().WR, 2);
     });
 
-    test('parity: for every heading level, the seed counts a heading exactly when the ledger regex matches it', () => {
+    test('parity: for every heading level, the seed counts a heading exactly when the ledger records it', () => {
       const { computeIdSeed } = require('../gsd-core/bin/lib/review-history.cjs');
-      const ledgerRe = ledgerHeading();
       fc.assert(fc.property(
         fc.integer({ min: 1, max: 6 }),
         fc.constantFrom('CR', 'BL', 'WR', 'IN'),
         fc.integer({ min: 1, max: 99 }),
         fc.constantFrom(' ', '  ', '\t'),
         (level, prefix, n, gap) => {
-          const line = `${'#'.repeat(level)}${gap}${prefix}-${String(n).padStart(2, '0')}: title`;
-          fs.writeFileSync(path.join(phaseDir, '07-REVIEW.md'), `${line}\n`);
+          const id = `${prefix}-${String(n).padStart(2, '0')}`;
+          const line = `${'#'.repeat(level)}${gap}${id}: title`;
+          cleanup(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'));
+          // IN-00 is an anchor: with it a ledger is written for every draw, and it adds nothing to a seed.
+          put('07-REVIEW.md', ['---', 'status: issues_found', '---', '', '### IN-00: anchor', '', line, ''].join('\n'));
+          // Read before the verb writes the ledger, which the seed reads too.
           const counted = computeIdSeed(phaseDir)[prefix] === n;
-          assert.equal(counted, ledgerRe.test(line), JSON.stringify(line));
-          assert.equal(ledgerRe.test(line), level === 3, 'the ledger keys on level 3 alone');
+          const recorded = runLedger().rows.some((row) => row[0] === id);
+          assert.equal(counted, recorded, JSON.stringify(line));
+          assert.equal(recorded, level === 3, 'the ledger keys on level 3 alone');
         },
-      ), { numRuns: 60 });
+        // One process per draw: the examples hold level 3 and both of its neighbours.
+      ), { numRuns: 15, examples: [[2, 'CR', 1, ' '], [3, 'WR', 2, '\t'], [4, 'BL', 3, '  ']] });
     });
   });
 });

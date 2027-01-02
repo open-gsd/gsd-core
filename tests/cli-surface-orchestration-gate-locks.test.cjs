@@ -824,7 +824,8 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
 /** The repeatable flags that are collected as a list: every value is used, so they carry neither key. */
 const COLLECTED_LISTS = [
   'capability.install shared-file', 'capability.set gate', 'capability.update shared-file',
-  'check.evaluation-scope pathspec', 'prompt-budget plan-file', 'verification.fingerprint files',
+  'check.evaluation-scope pathspec', 'prompt-budget plan-file', 'run.resume-command with', 'run.resume-command without',
+  'verification.fingerprint files',
 ];
 
 const envIs = (test) => JSON.stringify({ kind: 'command-exit-zero', command: test });
@@ -842,7 +843,13 @@ const APPEND = { kind: 'stub', phase: '3', description: 'd' };
 const appendRow = (flag, a, b) => row('windows.append', flag, ['windows', 'append',
   ...Object.entries(APPEND).filter(([name]) => name !== flag).flatMap(([name, v]) => [`--${name}`, v])], a, b);
 
+// #7879: the code review report of a phase folder that holds one review.
+const REVIEW_FILES = { [`${GAMMA}/03-REVIEW.md`]: '---\nstatus: issues_found\nfindings:\n  critical: 1\n  total: 1\n---\n\n### CR-01: a thing\n' };
+
 const LAST_WINS = [
+  row('review.disposition', 'phase-dir', ['review', 'disposition', '--phase-number', '3'], 'nope', GAMMA, { files: REVIEW_FILES }),
+  row('review.disposition', 'phase-number', ['review', 'disposition', '--phase-dir', GAMMA], '4', '3', { files: REVIEW_FILES }),
+  row('review.disposition', 'phase', ['review', 'disposition', '--phase-number', '3', '--phase-dir', GAMMA], 'AA-01', 'BB-02', { files: REVIEW_FILES }),
   row('task.resolve-content', 'plan', ['task', 'resolve-content', '--task-id', 't1'], 'nope.md', TASK_PLAN, { files: TASK_FILES }),
   row('task.resolve-content', 'task-id', ['task', 'resolve-content', '--plan', TASK_PLAN], 'zz', 't1', { files: TASK_FILES }),
   appendRow('kind', 'stub', 'todo'),

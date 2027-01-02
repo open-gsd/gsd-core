@@ -1,7 +1,7 @@
 ---
 name: gsd:execute-phase
 description: Execute all plans in a phase using SDD and dependency-aware wave parallelization.
-argument-hint: '<phase-number> [--wave N] [--gaps-only] [--interactive] [--tdd] [--force-mvp-gate "<reason>"]'
+argument-hint: '<phase-number> [--wave N] [--gaps-only] [--interactive] [--tdd] [--cross-ai] [--no-cross-ai] [--force-mvp-gate "<reason>"] [--auto] [--no-transition] [--ws <name>]'
 effort: max
 allowed-tools:
   - Read
@@ -29,10 +29,8 @@ Optional wave filter:
 - `--wave N` executes only Wave `N` for pacing, quota management, or staged rollout.
 - Phase verification and completion occur only when no incomplete plans remain after the selected wave finishes.
 
-Flag handling rule:
-- The optional flags documented below are available behaviors, not implied active behaviors.
-- A flag is active only when its literal token appears in the `<arguments>` block.
-- If a documented flag is absent from the `<arguments>` block, treat it as inactive.
+The workflow reads the flags one time, from the `<arguments>` block, with `run start`. Do not read them again. An
+unknown flag stops the start with the usage line.
 
 Context budget: approximately 15% for the orchestrator and 100% fresh context per subagent.
 </objective>
@@ -49,19 +47,17 @@ Context budget: approximately 15% for the orchestrator and 100% fresh context pe
 <context>
 Phase: see the `<arguments>` block.
 
-**Available optional flags (documentation only — not automatically active):**
+**Flags (documentation only, `run start` reads them):**
 - `--wave N`: Execute only Wave `N` in the phase. Use this option to pace execution or stay within usage limits.
 - `--gaps-only`: Execute only gap-closure plans (plans with `gap_closure: true` in frontmatter). Use this option after `verify-work` creates fix plans.
-- `--interactive`: Execute plans sequentially inline without subagents, using user checkpoints between tasks. This mode uses fewer tokens in a pair-programming style and is best suited for small phases, bug fixes, and verification gaps.
-- `--force-mvp-gate "<reason>"`: Record an attributed TDD deviation acceptance for the phase's TDD review violations, then re-run the review. This writes one `deviations:` entry per violating plan in `<phase-dir>/TDD-DEVIATIONS.md`. The reason value is required. See `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`.
-
-**Active flags must be derived from the `<arguments>` block:**
-- `--wave N` is active only if the literal `--wave` token is present in the `<arguments>` block.
-- `--gaps-only` is active only if the literal `--gaps-only` token is present in the `<arguments>` block.
-- `--interactive` is active only if the literal `--interactive` token is present in the `<arguments>` block.
-- `--force-mvp-gate "<reason>"` is active only if the literal `--force-mvp-gate` token is present in the `<arguments>` block.
-- If none of these tokens appear, run the standard full-phase execution flow with no flag-specific filtering.
-- Do not infer that a flag is active just because it is documented in this prompt.
+- `--interactive`: Execute plans one at a time inline without subagents, with user checkpoints between tasks.
+- `--tdd`: Use test-driven development for this run.
+- `--cross-ai`: Send all plans to the external AI command of `workflow.cross_ai_command`.
+- `--no-cross-ai`: Send no plan to an external AI command in this run.
+- `--force-mvp-gate "<reason>"`: Record an attributed TDD deviation acceptance for the TDD review violations of the phase, then run the review again. It writes one `deviations:` entry for each violating plan in `<phase-dir>/TDD-DEVIATIONS.md`. The reason is required. See `gsd-core/workflows/execute-phase/steps/verify-phase-goal.md`.
+- `--auto`: Continue the automatic chain after this phase.
+- `--no-transition`: Stop after verification and return to the caller.
+- `--ws <name>`: Use the named workstream.
 
 Context files are resolved inside the workflow via `gsd_run query init.execute-phase` and per-subagent `<required_reading>` blocks.
 </context>

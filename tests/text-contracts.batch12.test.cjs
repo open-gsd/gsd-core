@@ -3063,14 +3063,14 @@ describe('a gaps_found verdict takes back the compliance mark (#7233)', () => {
     ['the remedies on ERROR gone', VERIFIER, eraseAll('On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it. Else set `nyquist_compliant: false` by hand first'), /each ERROR must name its remedy/],
     ['the mark no longer read back', VERIFIER, eraseAll('MARK=$(gsd_run query frontmatter.get'), /the mark is set, then read back/],
     ['the fingerprint command ahead of the write', VERIFIER, swap('\n<output>\n', '\n<output>\ngsd_run query verification.fingerprint {phaseDir}\n'), /the write must come before the fingerprint command/],
-    ['the commit no longer limited to gaps_found', STEP, swap('[ "$STATUS" = "gaps_found" ] && ', ''), /the status-read fence must end by committing VALIDATION\.md/],
-    ['the failed-commit warning gone', STEP, eraseAll('WARNING: VALIDATION.md was not committed'), /a failed commit must be visible/],
-    ['the commit stderr redirected', STEP, swap('after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} --files', 'after gaps found" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null --files'), /the commit's stderr must not be redirected/],
+    ['the commit no longer limited to gaps_found', STEP, swap('When `status` is `gaps_found` and', 'When'), /VALIDATION\.md must be committed only for gaps_found/],
+    ['the failed-commit warning gone', STEP, eraseAll('tell the user that VALIDATION.md was not committed'), /a failed commit must be visible/],
+    ['the commit stderr redirected', STEP, swap('--run {run} --files "@run:phase_dir/*-VALIDATION.md"', '--run {run} 2>/dev/null --files "@run:phase_dir/*-VALIDATION.md"'), /the commit's stderr must not be redirected/],
     ['the step writing the mark itself', STEP, swap('<step name="verifier_dispatch">', '<step name="verifier_dispatch">\ngsd_run query frontmatter.set x'), /the shared step writes nothing itself/],
     // #7876: the one handler allowed between the write and the read-back is one that stops the block.
     ['a failed mark write swallowed', VERIFIER, swap('--value false || { rc=$?; echo "ERROR: $VALIDATION_FILE was not updated" >&2; exit "$rc"; }', '--value false || true'), /the mark is set, then read back/],
     ['a failed mark write only printed', VERIFIER, swap('was not updated" >&2; exit "$rc"; }', 'was not updated" >&2; }'), /the mark is set, then read back/],
-    ['a failed commit call stopping the step', STEP, swap('>&2; COMMIT_REASON=failed; }', '>&2; exit 1; }'), /the status-read fence must end by committing VALIDATION\.md/],
+    ['a failed commit call stopping the step', STEP, swap('A failed call is also a warning', 'A failed call stops the step'), /a failed commit must be visible and must not block/],
   ]) {
     test(`${rel}: ${label}`, (t) => {
       const root = copy(t);

@@ -38,6 +38,7 @@ const { error, ERROR_REASON, refuseShellUnsafeText, shellUnsafeMessage } = ioMod
 import cliExit = require('./cli-exit.cjs');
 import { platformEnsureDir, platformWriteSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdModule = require('./phase-id.cjs');
 const {
@@ -726,7 +727,9 @@ function searchPhaseInDir(
     // its actual summary filename. Shared builder (also used by phase.cts's
     // cmdPhasePlanIndex) so the two can never disagree about which summary
     // belongs to which plan.
-    const summaryFileByPlanId = buildSummaryFileIndex(summaries, extractCanonicalPlanId);
+    const phaseOfPlans = planPhaseOfDir(phaseDir);
+    const canonicalIdOf = (file: string): string => extractCanonicalPlanId(file, phaseOfPlans);
+    const summaryFileByPlanId = buildSummaryFileIndex(summaries, canonicalIdOf);
 
     // #2830: this primitive previously never parsed depends_on at all — see
     // src/plan-dependency-graph.cts's file header. Build the same
@@ -737,7 +740,7 @@ function searchPhaseInDir(
     const planIds = plans.map(p => p.replace('-PLAN.md', '').replace('PLAN.md', ''));
     const planIdByLower = new Map(planIds.map(id => [id.toLowerCase(), id]));
     const canonicalToPlanId = new Map(
-      plans.map((p, i) => [extractCanonicalPlanId(p).toLowerCase(), planIds[i]]),
+      plans.map((p, i) => [canonicalIdOf(p).toLowerCase(), planIds[i]]),
     );
 
     // #4628: raw depends_on per plan, so readiness can fail closed on a
@@ -746,10 +749,10 @@ function searchPhaseInDir(
     const rawDeps = plans.map((p) => parsePlanDependsOn(phaseDir, p));
     // #4628: completion evidence excludes status:blocked summaries (#3345) —
     // a failure record is not completion, matching cmdPhasePlanIndex's count.
-    const completionEvidence = buildSummaryFileIndex(countableSummaries, extractCanonicalPlanId);
+    const completionEvidence = buildSummaryFileIndex(countableSummaries, canonicalIdOf);
     const haltNodes = plans.map((p, i) => {
       const planId = planIds[i];
-      const canonical = extractCanonicalPlanId(p);
+      const canonical = canonicalIdOf(p);
       const summaryFile = summaryFileByPlanId.get(planId) ?? summaryFileByPlanId.get(canonical);
       const halted = summaryFile !== undefined && isSummaryFileHalted(path.join(phaseDir, summaryFile));
       const resolvedDependsOn = rawDeps[i]
@@ -1099,6 +1102,105 @@ function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: str
   requireProjectContext(ctx, 'findPhaseInternal');
   const resolution = resolvePhaseDirectory(ctx, phase, { convention, context });
   return resolution.status === 'directory' ? resolution.phase as PhaseSearchResult : null;
+}
+
+declare const RESOLVED_PHASE: unique symbol;
+/** The folder of a phase and the phase number that the locator resolved for it: what a plan name is read with. */
+interface PlanPhase {
+  readonly dir: string;
+  readonly number: string;
+  readonly [RESOLVED_PHASE]: true;
+}
+
+/**
+ * #7879: the one way to a `PlanPhase`. The number comes from the lookup of `query`, not from the text that a caller
+ * typed or stored, so the index, `init` and the run read one plan file by one phase. `dir` is the folder the caller
+ * reads the plans from.
+ */
+function planPhaseAt(ctx: ProjectContext, dir: string, query: string): PlanPhase {
+  const found = findPhaseInternal(ctx, query);
+  return { dir, number: found?.phase_number ?? normalizePhaseName(query) } as PlanPhase;
+}
+
+const textOrNull = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A ROADMAP with its inline code, comments and fences blanked: code first, so a `<!--` in backticks opens no comment.
+ * Where a comment or a fence that nothing closes would hide the rest of the file, the rule that ends each at a heading
+ * reads it, so no phase below it is lost.
+ */
+function declarationText(content: string): string {
+  let plain = '';
+  let at = 0;
+  for (const span of scanInlineCodeSpans(content)) {
+    plain += content.slice(at, span.start) + ' '.repeat(span.end - span.start);
+    at = span.end;
+  }
+  const read = roadmapParserModule.blankFencesAndComments(`${plain}${content.slice(at)}\nx`);
+  return read.endsWith('x') ? read.slice(0, -2) : roadmapParserModule.blankCodeAndComments(content);
+}
+
+const phaseKeysOf = (text: string): ReadonlySet<string> =>
+  new Set(phaseIdModule.buildPhaseDeclarationScans('milestone-prefixed').flatMap(({ regex, numGroup }) =>
+    [...text.matchAll(regex)].map((found) => phaseIdModule.phaseKeyFromToken(found[numGroup]))));
+
+/** The phase keys of a whole roadmap file, and of its current milestone. */
+type DeclaredKeys = { all: ReadonlySet<string>; current: ReadonlySet<string> };
+
+/**
+ * The phase keys of the last ROADMAP and STATE.md that were read. Every call reads both files and compares their text,
+ * so a write is seen by the next call; only the scan of the same text is not repeated.
+ */
+let lastDeclared: { base: string; state: string | null; content: string; keys: DeclaredKeys } | null = null;
+
+/**
+ * The phase keys that the ROADMAP beside the folder of phase folders that holds `dir` declares. The current milestone
+ * is cut by the STATE.md of the same planning folder; an archive has a roadmap file of its own, read whole. Null
+ * without a ROADMAP.
+ */
+function declaredPhaseKeys(dir: string): DeclaredKeys | null {
+  const phases = path.dirname(path.resolve(dir));
+  const base = path.dirname(phases);
+  const name = path.basename(phases);
+  const archived = name.endsWith('-phases');
+  if (name !== 'phases' && !archived) return null;
+  const content = textOrNull(path.join(base, archived ? name.replace(/-phases$/, '-ROADMAP.md') : 'ROADMAP.md'));
+  if (content === null) return null;
+  const state = archived ? null : textOrNull(path.join(base, 'STATE.md'));
+  if (lastDeclared && lastDeclared.base === base && lastDeclared.state === state && lastDeclared.content === content) {
+    return lastDeclared.keys;
+  }
+  const text = declarationText(content);
+  const all = phaseKeysOf(text);
+  const current = archived ? all : phaseKeysOf(
+    roadmapParserModule.extractCurrentMilestoneScoped(text, undefined, null, 'milestone-prefixed', state).value);
+  const keys = { all, current };
+  lastDeclared = { base, state, content, keys };
+  return keys;
+}
+
+/**
+ * #7879: the phase of a folder for a caller that has no query, when the name alone does not say it. `05-10-tests` is
+ * phase 5-10, or phase 5 with the slug "10-tests", and the ROADMAP decides: it declares the longer number, in any
+ * milestone because the folder of a finished one stays, and its current milestone declares no shorter one that the
+ * name starts with. Null when the folder says no phase inside a milestone, or the name stays
+ * ambiguous; a plan name then reads as a name without a phase.
+ */
+function planPhaseOfDir(dir: string): PlanPhase | null {
+  const number = phaseIdModule.stripProjectCodePrefix(phaseIdModule.extractPhaseToken(path.basename(dir)));
+  const segments = number.split('-');
+  const declared = segments.length < 2 ? null : declaredPhaseKeys(dir);
+  if (declared === null) return null;
+  const keyOf = (count: number): string => phaseIdModule.phaseKeyFromToken(segments.slice(0, count).join('-'));
+  const onlyWhole = declared.all.has(keyOf(segments.length))
+    && !segments.slice(1).some((_, i) => declared.current.has(keyOf(i + 1)));
+  return onlyWhole ? { dir, number } as PlanPhase : null;
 }
 
 /**
@@ -1735,6 +1837,8 @@ export = {
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,
+  planPhaseAt,
+  planPhaseOfDir,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
   listMilestonePhaseDirs,

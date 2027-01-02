@@ -96,4 +96,4 @@ function unforwardedCalls(fences, callRe) {
   return bad;
 }
 
-module.exports = { FLAG_EXPANSION, gsdRunCalls, startsRun, unforwardedCalls };
+module.exports = { FLAG_EXPANSION, commandsOf, gsdRunCalls, startsRun, unforwardedCalls };

@@ -48,7 +48,9 @@ describe('#6213 execute-phase records the routed executor without a carried shel
 
   // The Part 2 block (the `if` that picks the forced-none or the re-resolve call), run per decision value.
   // Its `true` branch nests an `if` (the capability read), so the block ends at the comment after it.
-  const part2 = () => span(GATE, 'if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]', '# An EMPTY value');
+  // #7879: the orchestrator writes the run id into each line.
+  const part2 = () => span(GATE, 'if [ "${USE_WORKTREES_FOR_PLAN:-}" = "false" ]', '# An EMPTY value')
+    .map((line) => line.replaceAll('{run}', 'run-1'));
   const runGate = (decision) => {
     fs.writeFileSync(log, '');
     return runBash(part2(), { stdout: '', rc: 0 }, {
@@ -61,7 +63,7 @@ describe('#6213 execute-phase records the routed executor without a carried shel
     assert.equal(r.status, 0, r.stderr);
     const argv = calls(log);
     assert.equal(argv.length, 1);
-    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'none']);
+    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'none', '--run', 'run-1']);
     assert.ok(!argv[0].includes('--executor-type'));
   });
 
@@ -73,7 +75,7 @@ describe('#6213 execute-phase records the routed executor without a carried shel
     // #4904: a plan not sent to another runtime then reads the host capability (the stub prints none,
     // so the record stays plain and nothing is forced).
     assert.deepEqual(argv.map((a) => a[1]), ['dispatch-isolation', 'inspect-dispatch-isolation']);
-    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api']);
+    assert.deepEqual(argv[0], ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api', '--run', 'run-1']);
     assert.ok(!argv.some((a) => a.includes('--executor-type')));
   });
 
@@ -97,7 +99,7 @@ describe('#6213 execute-phase records the routed executor without a carried shel
       preamble: ['PHASE_NUMBER=02; plan_id=02-01-api; USE_WORKTREES_FOR_PLAN=true', ...answeringStub(dispatchJson)],
     });
   };
-  const plainJson = ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api'];
+  const plainJson = ['query', 'dispatch-isolation', '--json', '--phase', '02', '--plan', '02-01-api', '--run', 'run-1'];
 
   for (const [label, json] of [
     ['goes to another runtime', '{"isolation":"orchestrator-worktree","executorRuntime":"codex","fallback":null,"held":false}'],
@@ -112,8 +114,8 @@ describe('#6213 execute-phase records the routed executor without a carried shel
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(calls(log), [
         plainJson,
-        ['query', 'inspect-dispatch-isolation', '--raw'],
-        ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'harness-worktree'],
+        ['query', 'inspect-dispatch-isolation', '--raw', '--run', 'run-1'],
+        ['query', 'dispatch-isolation', '--raw', '--phase', '02', '--plan', '02-01-api', '--force-isolation', 'harness-worktree', '--run', 'run-1'],
       ]);
       assert.ok(r.stdout.includes(`PLAN_DISPATCH=${json}`), r.stdout);
     });
@@ -175,33 +177,31 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
   after(() => { cleanup(dir); });
 
   const ROUTE = 'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md';
-  const routeLines = () => span(ROUTE, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE=");
+  // #7879: one block for each call. The orchestrator writes the values into the lines, {run} among them.
+  const filled = (lines) => lines.map((l) => l.replaceAll('{phase_number}', '02').replaceAll('{plan_id}', '02-01-api').replaceAll('{run}', 'run-1'));
+  const typeLines = () => filled(span(ROUTE, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE="));
+  const modelLines = () => filled(span(ROUTE, 'EXECUTOR_MODEL_SOURCE=init', "printf 'EXECUTOR_MODEL="));
 
   test('routing resolves the executor from the plan on disk, passes no hint or effort, and lets the refusal warning reach stderr', { skip: SKIP }, () => {
     fs.writeFileSync(log, '');
-    const r = runBash(routeLines(), { stdout: '', rc: 0 }, {
-      preamble: ['PHASE_NUMBER=02; plan_id=02-01-api', ...recordingStub(log)],
-    });
+    const r = runBash([...typeLines(), ...modelLines()], { stdout: '', rc: 0 }, { preamble: recordingStub(log) });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stderr.includes('STUB-REFUSAL-WARNING'), `resolve-agent stderr must stay visible: ${r.stderr}`);
     const argv = calls(log);
     const resolve = argv.filter((a) => a[1] === 'resolve-agent');
     assert.equal(resolve.length, 1, 'one resolve-agent call');
-    assert.deepEqual(resolve[0], ['query', 'resolve-agent', '--phase', '02', '--plan', '02-01-api', '--raw']);
+    assert.deepEqual(resolve[0], ['query', 'resolve-agent', '--phase', '02', '--plan', '02-01-api', '--raw', '--run', 'run-1']);
     assert.ok(!resolve[0].includes('--name'), 'no hint is carried in from plan_json');
     for (const a of argv) assert.ok(!a.some((x) => /effort/i.test(x)), `no effort is passed: ${a.join(' ')}`);
     assert.deepEqual(argv.map((a) => a[1]), ['resolve-agent', 'resolve-model'], 'the model follows the routed executor');
-    assert.equal(argv[1][2], 'acme-x');
+    assert.deepEqual(argv[1], ['query', 'resolve-model', '--phase', '02', '--plan', '02-01-api', '--fallback-agent', 'gsd-executor', '--raw', '--run', 'run-1']);
   });
 
   // Behavioural: the documented resolution lines run under bash with `gsd_run` stubbed per verb.
-  const ROUTING = 'gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md';
-  const lines = () => span(ROUTING, 'EXECUTOR_TYPE=$(gsd_run query resolve-agent', "printf 'EXECUTOR_TYPE=");
-  const stubbed = (modelOk) => runBash(lines(), { stdout: '', rc: modelOk ? 0 : 1 }, {
+  const stubbed = (modelOk) => runBash([...typeLines(), ...modelLines()], { stdout: '', rc: modelOk ? 0 : 1 }, {
     preamble: [
-      'PHASE_NUMBER=02; plan_id=02-01-api',
       // resolve-agent prints the routed type; resolve-model prints a model or fails per STUB_RC.
-      'gsd_run() { case "$2" in resolve-agent) printf acme-x;; resolve-model) [ "$STUB_RC" = 0 ] || return 1; printf "%s" "$3:model-a";; *) return 2;; esac; }',
+      'gsd_run() { case "$2" in resolve-agent) echo acme-x;; resolve-model) [ "$STUB_RC" = 0 ] || return 1; printf model-a;; *) return 2;; esac; }',
     ],
   });
   const parse = (out) => Object.fromEntries(splitLines(out.trim()).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
@@ -209,7 +209,7 @@ describe('#6213 execute-phase dispatches with the routed executor and model', ()
   test('a successful model resolve prints the routed type, its model and EXECUTOR_MODEL_SOURCE=resolved', { skip: SKIP }, () => {
     const r = stubbed(true);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(parse(r.stdout), { EXECUTOR_TYPE: 'acme-x', EXECUTOR_MODEL: 'acme-x:model-a', EXECUTOR_MODEL_SOURCE: 'resolved' });
+    assert.deepEqual(parse(r.stdout), { EXECUTOR_TYPE: 'acme-x', EXECUTOR_MODEL: 'model-a', EXECUTOR_MODEL_SOURCE: 'resolved' });
   });
 
   test('a failed model resolve prints an empty EXECUTOR_MODEL and EXECUTOR_MODEL_SOURCE=init, still under set -e', { skip: SKIP }, () => {

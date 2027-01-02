@@ -16,6 +16,8 @@ import projection = require('./command-arg-projection.cjs');
 import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7877: run-context.cjs is an export= CommonJS module
 import runContext = require('./run-context.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: execute-run.cjs is an export= CommonJS module
+import executeRun = require('./execute-run.cjs');
 
 const { output, ERROR_REASON } = io;
 const { makeInvalidArgs } = commandRoutingHub;
@@ -95,7 +97,7 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
   routeHubCommandFamily({
     family: 'run',
     args,
-    subcommands: ['start', 'get', 'set', 'resume-command', 'list', 'end'],
+    subcommands: ['start', 'get', 'set', 'resume-command', 'list', 'end', 'dispatch', 'wave', 'test-files'],
     handlers: {
       start: () => {
         if (workstreamContext?.runId) return noRun('start');
@@ -126,8 +128,24 @@ function routeRunCommand({ args, cwd, raw, error, ctx, workstreamContext, _stdin
         if (value === null) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run set requires --value <v> or --stdin from a pipe');
         return emit(runContext.setRunValue(context, id, key, value), (written) => output(written, raw));
       }),
-      'resume-command': () => ofRun('resume-command', (id) =>
-        emit(runContext.resumeCommand(context, id), (line) => output(line, true, line))),
+      'resume-command': () => ofRun('resume-command', (id, flags) => emit(
+        runContext.resumeCommand(context, id, { without: flags['without'] as string[], with: flags['with'] as string[] }),
+        (line) => output(line, true, line))),
+      dispatch: () => ofRun('dispatch', (id, flags) =>
+        emit(executeRun.recordDispatch(context, id, flags['plan'] as string), (value) => output(value, raw))),
+      wave: () => ofRun('wave', (id, flags) => {
+        const failure = flags['failure'] as string | null;
+        return emit(
+          executeRun.waveState(context, id, flags['wave'] as string, {
+            failure, markMerge: flags['mark-merge'] === true, installed: flags['installed'] === true,
+          }),
+          (value) => output(value, raw));
+      }),
+      'test-files': () => ofRun('test-files', (id, flags) => {
+        const text = flags['stdin'] === true ? stdinText() : null;
+        if (text === null) return invalid(ERROR_REASON.MISSING_ARGUMENT, 'run test-files requires --stdin from a pipe or a heredoc');
+        return emit(executeRun.setTestFiles(context, id, text), (value) => output(value, raw));
+      }),
       list: () => {
         if (workstreamContext?.runId) return noRun('list');
         flagsOf('list');

@@ -28,6 +28,8 @@ const path = require('node:path');
 const { createTempProject, cleanup, runGsdTools, toPosixPath } = require('./helpers.cjs');
 const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runToolsKeepingStderr } = require('./helpers/gsd-tools-cli.cjs');
 
 const TODO_A = '2026-09-01-one.md';
 const TODO_B = '2026-09-02-two.md';
@@ -316,4 +318,56 @@ describe('#4256: todosDir resolver owns the path (planning-workspace)', () => {
       if (saved !== undefined) process.env.GSD_WORKSTREAM = saved;
     }
   });
+});
+
+// #7879: close-phase moves files, so it takes folders and files of the todos root only, and overwrites nothing.
+describe('#7879: todos close-phase', () => {
+  const project = (t, phase = '3') => {
+    const tmp = createTempProject('gsd-7879-close-');
+    t.after(() => cleanup(tmp));
+    seedRootTodos(tmp);
+    const todos = path.join(tmp, '.planning', 'todos');
+    fs.writeFileSync(path.join(todos, 'pending', TODO_A), `---\ntitle: One\nresolves_phase: ${phase}\n---\nbody\n`);
+    return { tmp, todos, close: (wanted) => runGsdTools(['todos', 'close-phase', '--phase', wanted], tmp) };
+  };
+
+  for (const wanted of ['3a', '3A', '03A', '"03a"']) {
+    test(`resolves_phase 3a closes for the phase ${wanted}`, (t) => {
+      const result = project(t, '3a').close(wanted.replace(/"/g, ''));
+      assert.ok(result.success, result.error);
+      assert.deepStrictEqual(JSON.parse(result.output).closed, [TODO_A]);
+    });
+  }
+
+  test('a file of the same name in completed is kept and the pending one stays', (t) => {
+    const { todos, close } = project(t);
+    fs.writeFileSync(path.join(todos, 'completed', TODO_A), 'older\n');
+    const result = close('3');
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(JSON.parse(result.output).closed, []);
+    assert.equal(fs.readFileSync(path.join(todos, 'completed', TODO_A), 'utf8'), 'older\n');
+    assert.ok(fs.existsSync(path.join(todos, 'pending', TODO_A)));
+  });
+
+  test('a commit that the verb does not make is reported', (t) => {
+    const { tmp } = project(t);
+    gitOrThrow(['init', '-q'], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const result = runToolsKeepingStderr(['todos', 'close-phase', '--phase', '3'], tmp);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(result.stderr, /not committed \(commit_failed\)/);
+  });
+
+  for (const folder of ['pending', 'completed']) {
+    test(`a linked ${folder} folder is refused`, (t) => {
+      const { tmp, todos, close } = project(t);
+      const outside = path.join(tmp, `outside-${folder}`);
+      fs.renameSync(path.join(todos, folder), outside);
+      fs.symlinkSync(outside, path.join(todos, folder), 'junction');
+      const before = fs.readdirSync(outside).sort();
+      const result = close('3');
+      assert.equal(result.success, false, result.output);
+      assert.deepStrictEqual(fs.readdirSync(outside).sort(), before);
+    });
+  }
 });

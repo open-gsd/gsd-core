@@ -401,10 +401,16 @@ describe('#6658 omit rule and authoring contract (deployed contract)', () => {
     const check = step('create_summary').split('\n').find((l) => l.includes('uat.classify-coverage'));
     assert.ok(check, 'execute-plan create_summary must run uat.classify-coverage');
     for (const needle of [
-      '{phase_dir}/{phase}-{plan}-SUMMARY.md', 'before the commit', 'non-zero exit', 'non-JSON output',
+      '{phase_dir}/{summary_file}', 'before the commit', 'non-zero exit', 'non-JSON output',
       'missing_block: true', 'malformed_block', 'failed self-check',
     ]) {
       assert.ok(check.includes(needle), `execute-plan coverage check must name ${needle}`);
+    }
+    // #7879: both check the file that they write, and both take its name by one rule.
+    assert.ok(selfCheck.includes('uat.classify-coverage --summary "{phase_dir}/{summary_file}"'), 'executor must check {summary_file}');
+    const named = "`{summary_file}` is the prompt's `<summary_file>`, else `{phase}-{plan}-SUMMARY.md`.";
+    for (const [file, text] of [['gsd-executor', executor], ['execute-plan', executePlan]]) {
+      assert.ok(text.includes(named), `${file} must say what {summary_file} is`);
     }
     assert.ok(
       executePlan.indexOf('<step name="create_summary">') < executePlan.indexOf('<step name="git_commit_metadata">'),

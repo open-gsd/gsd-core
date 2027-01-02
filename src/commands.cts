@@ -8,8 +8,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalizeEol } from './text-lines.cjs';
-import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable, shellSingleQuote } from './shell-command-projection.cjs';
+import { normalizeEol, splitLines } from './text-lines.cjs';
+import { execTool, resolveGsdToolsPath, execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync, platformWriteInPlaceSync, platformAssertWritable, commitAnswer, shellSingleQuote } from './shell-command-projection.cjs';
 import { withGitConfig } from './read-only-git-env.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { advisorHostModifiers } from './session-advisor.cjs';
@@ -51,6 +51,7 @@ const {
   renderPhaseId,
   phaseHeadingPrefixSrcFor,
   PHASE_HEADING_BASELINE,
+  samePhaseReference,
 } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
@@ -2125,6 +2126,25 @@ function commitRefusal(
 }
 
 /**
+ * #7879: a `*` in the file name of a `--files` entry names the files of its folder, so that no caller needs a shell
+ * to expand one. An entry that exists as it is written, and a pattern without a match, stay as they are.
+ */
+function expandFilePattern(cwd: string, entry: string): string[] {
+  const name = path.basename(entry);
+  if (!name.includes('*') || fs.existsSync(path.resolve(cwd, entry))) return [entry];
+  const shape = new RegExp(`^${name.split('*').map(escapeRegex).join('.*')}$`);
+  let names: string[];
+  try {
+    names = fs.readdirSync(path.resolve(cwd, path.dirname(entry)));
+  } catch {
+    // An unreadable folder matches nothing: the entry is reported as skipped.
+    return [entry];
+  }
+  const found = names.filter((file) => !file.startsWith('.') && shape.test(file)).sort();
+  return found.length === 0 ? [entry] : found.map((file) => path.join(path.dirname(entry), file).split(path.sep).join('/'));
+}
+
+/**
  * Declared paths are relative to the project root (where `.planning` lives); git runs in the
  * worktree root. Equal roots (the common layout) leave every path as the caller wrote it; a
  * project nested inside the worktree gets its paths re-based so git sees the same files.
@@ -2391,7 +2411,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const removedDeclared = filesRemoved ?? [];
   const explicitFiles = (files && files.length > 0) || removedDeclared.length > 0;
   // The default scope is a project-relative path too: rebase it like the declared ones.
-  const filesToStage = explicitFiles ? (files ?? []) : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
+  const filesToStage = explicitFiles
+    ? (files ?? []).flatMap((file) => expandFilePattern(cwd, file))
+    : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
   const stagedPaths: string[] = [];
   // #2608: a `git add` that fails must abort the commit, not be skipped.
   // #2523 stopped a failed path entering the commit pathspec, but skipping it
@@ -4009,6 +4031,81 @@ function cmdTodoComplete(ctx: ProjectContext, filename: string | undefined, opti
   output({ completed: true, file: filename, date: today }, raw, 'completed');
 }
 
+/**
+ * The `resolves_phase` of a todo, in the form both sides are compared in: the second word of the line of the first
+ * frontmatter block, without double quotes and without leading zeros. '' matches no phase (#2576).
+ */
+const phaseNumberToMatch = (value: string): string => value.replace(/"/g, '').replace(/^0*([0-9])/, '$1');
+
+function resolvesPhase(content: string): string {
+  const fence = locateFrontmatterFence(content);
+  if (!fence) return '';
+  const lines = splitLines(content.slice(fence.openEnd, fence.closed ? fence.bodyEnd : undefined));
+  const line = lines.find((l) => l.startsWith('resolves_phase:'));
+  return line === undefined ? '' : phaseNumberToMatch(line.trim().split(/\s+/)[1] ?? '');
+}
+
+/**
+ * #2433: moves every pending todo whose `resolves_phase` is this phase to the completed folder, and commits the move
+ * through the commit verb, which honours `commit_docs`. A commit that fails does not undo the move.
+ */
+function cmdTodosClosePhase(ctx: ProjectContext, phase: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTodosClosePhase');
+  const todosRoot = todosDir(ctx);
+  const pendingDir = path.join(todosRoot, 'pending'); // allow-handrolled-containment: refused below when it is a link
+  const completedDir = path.join(todosRoot, 'completed'); // allow-handrolled-containment: refused below when it is a link
+  for (const dir of [pendingDir, completedDir]) {
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+      error(`todos close-phase does not use a linked folder: ${ioMod.printableArg(dir)}`, ERROR_REASON.USAGE);
+    }
+  }
+  const projectCode = loadConfig(ctx)['project_code'] as string | undefined;
+  const wanted = phaseNumberToMatch(phase);
+  const inside = (file: string): boolean => tryWithinRoot(file, todosRoot, PathAcceptance.AbsoluteInsideRoot) !== null;
+
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(pendingDir).filter((name) => name.endsWith('.md') && !name.startsWith('.')).sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') error(`todos close-phase could not list the pending todos: ${(err as Error).message}`);
+  }
+  const closed = names.filter((name) => {
+    const file = path.join(pendingDir, name); // allow-handrolled-containment: checked by inside()
+    const target = path.join(completedDir, name); // allow-handrolled-containment: checked by inside()
+    try {
+      if (wanted === '' || !inside(file) || !inside(target) || !fs.statSync(file).isFile()) return false;
+      const resolves = resolvesPhase(fs.readFileSync(file, 'utf-8'));
+      if (resolves === '' || !samePhaseReference(resolves, wanted, projectCode)) return false;
+    } catch {
+      return false;
+    }
+    if (fs.lstatSync(target, { throwIfNoEntry: false }) === undefined) return true;
+    process.stderr.write(`⚠ ${ioMod.printableArg(name)} stays pending: the completed folder has a file of that name\n`);
+    return false;
+  });
+
+  if (closed.length > 0) {
+    platformEnsureDir(completedDir);
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const name of closed) {
+      const from = path.join(pendingDir, name); // allow-handrolled-containment: a name that readdir listed
+      const to = path.join(completedDir, name); // allow-handrolled-containment: a name that readdir listed
+      retryRenameSync(from, to);
+      added.push(to);
+      removed.push(from);
+    }
+    const committed = execTool(process.execPath, [
+      resolveGsdToolsPath(), 'query', 'commit', `docs(phase-${phase}): close ${closed.length} resolved todo(s)`,
+      '--files', ...added, path.join(planningDir(ctx), 'STATE.md'), // allow-handrolled-containment: a fixed name in the planning folder
+      '--files-removed', ...removed,
+    ], { cwd: ctx.worktreeRoot });
+    const { done, why } = commitAnswer(committed);
+    if (!done) process.stderr.write(`⚠ The closed todos were not committed${ioMod.printableArg(why)}; the move stays in the working tree\n`);
+  }
+  output({ closed }, raw);
+}
+
 function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdScaffold');
   const cwd = ctx.projectRoot;
@@ -4642,6 +4739,7 @@ export = {
   cmdProgressRender,
   cmdTodoComplete,
   cmdTodoMatchPhase,
+  cmdTodosClosePhase,
   cmdScaffold,
   cmdStats,
   cmdCheckCommit,

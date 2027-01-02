@@ -1,6 +1,6 @@
 'use strict';
 
-// Adaptive context enrichment for 1M-token models: execute-phase.md reads CONTEXT_WINDOW (default 200000), gates its
+// Adaptive context enrichment for 1M-token models: execute-phase.md has CONTEXT_WINDOW (default 200000), gates its
 // enrichment on CONTEXT_WINDOW >= 500000, carries prior_wave_summaries and the CONTEXT.md and RESEARCH.md reads in the
 // executor enrichment block (within 500 characters of the gate) and a required_reading block for the verifier
 // (execute-phase/steps/verify-phase-goal.md, #5118); plan-phase.md gates cross-phase context the same way. Was
@@ -19,8 +19,10 @@ module.exports = {
   check(ctx) {
     ctx.doc(EXECUTE)
       .has('CONTEXT_WINDOW', 'execute-phase.md should reference the CONTEXT_WINDOW variable')
-      .has('config-get context_window', 'execute-phase.md should read context_window via config-get')
-      .has(DEFAULTED_READ, 'execute-phase.md should default CONTEXT_WINDOW to 200000')
+      // Since #7879 `init.execute-phase --run` reads context_window; tests/execute-run-init.process.test.cjs
+      // ("runtime, worktree setting, stall limits, submodule paths and context window come from the verb") holds the read.
+      .has('`context_window` is `CONTEXT_WINDOW`', 'execute-phase.md should take context_window from the init answer')
+      .has('It is 200000 when the config does not set it', 'execute-phase.md should state that CONTEXT_WINDOW is 200000 by default')
       .has(GATE, 'execute-phase.md should gate enrichment on CONTEXT_WINDOW >= 500000')
       .has('prior_wave_summaries', 'execute-phase.md should include prior_wave_summaries in the enrichment block')
       .has('CONTEXT.md', 'execute-phase.md should reference CONTEXT.md in the conditional enrichment')

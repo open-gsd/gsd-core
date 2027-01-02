@@ -16,19 +16,18 @@ runs, so change `workflow.use_worktrees` between phases, not during one. The dec
 reads an executor's SUMMARY. Each block below makes it for itself and prints a
 skip line naming the reason, so run both blocks as written.
 
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+The run record holds the merge head, the install state and the failures of each wave. In each block, write the run id for `{run}` and the wave number for `{N}`.
 
 **Step A — Build gate:**
 
 ```bash
-: "${GSD_WS?}"
 # #7875: the gate runs its commands through gsd_exec, so without the launchers it stops here.
 if ! command -v gsd_run >/dev/null 2>&1 || ! command -v gsd_exec >/dev/null 2>&1; then echo "ERROR: gsd_run and gsd_exec are not defined here: the build gate did not run" >&2; exit 1; fi
 # #5822: workflow.post_merge_gate=on_merge skips the whole gate, #6511's dependency install included, when
 # workflow.use_worktrees reads false (read the way execute-phase reads it) and HEAD^2 does not resolve.
 # post_merge_gate is read as JSON (no --raw), so a hand-edited array or a value with a trailing newline is not "on_merge".
-POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always --run {run}) || exit
+GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw --run {run}) || exit
 if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "false" ] && ! git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
   BUILD_EXIT=0
   echo "○ Post-merge build gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
@@ -37,10 +36,9 @@ else
 # changed between the pre-merge HEAD recorded by step 5.5 and HEAD, install from it first; a failed install is its own
 # failure and the build and test gates are skipped, since their results would describe the environment, not the merge.
 # gsd-handoff:begin dependency-reconcile
-_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
-rm -f "$_GSD_HANDOFF/install-failed"
-PRE_MERGE_HEAD=$(cat "$_GSD_HANDOFF/pre-merge-head" 2>/dev/null || true)
-case "$PRE_MERGE_HEAD" in -*) PRE_MERGE_HEAD="";; esac
+INSTALL_FAILED=""
+PRE_MERGE_HEAD=$(gsd_run run wave --run {run} --wave {N} --pick head_before_merge) || exit
+case "$PRE_MERGE_HEAD" in -*|null) PRE_MERGE_HEAD="";; esac
 if [ -n "$PRE_MERGE_HEAD" ] && [ -f package.json ] && git rev-parse --verify --quiet "${PRE_MERGE_HEAD}^{commit}" >/dev/null 2>&1; then
   LOCK_CHANGED=$(git diff --name-only "$PRE_MERGE_HEAD" HEAD -- package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock bun.lockb 2>/dev/null | tr '\n' ' ' || true)
   if [ -n "$LOCK_CHANGED" ]; then
@@ -52,16 +50,19 @@ if [ -n "$PRE_MERGE_HEAD" ] && [ -f package.json ] && git rev-parse --verify --q
       if [ "${INSTALL_EXIT}" -ne 0 ]; then
         [ "${INSTALL_EXIT}" -eq 124 ] && echo "⚠ The dependency install did not finish within the 5-minute bound"
         echo "✗ Post-merge dependency install failed (exit code ${INSTALL_EXIT}) — the build and test gates are skipped: their results would describe the environment, not the merged code"
-        : > "$_GSD_HANDOFF/install-failed"
-        printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate (#4915)
+        INSTALL_FAILED=1
+        FAILURE_TOTAL=$(gsd_run run wave --run {run} --wave {N} --failure install --pick failure_count) || exit  # one count per failed gate (#4915)
       fi
     fi
   fi
 fi
-: > "$_GSD_HANDOFF/pre-merge-head"   # consumed: a later wave records its own, a retry must not reinstall from a stale one
+if [ -z "$INSTALL_FAILED" ]; then
+  # Clears the merge head and the install mark: a later wave records its own, a retry must not reinstall from a stale one.
+  MARK=$(gsd_run run wave --run {run} --wave {N} --installed --pick install_failed) || exit
+fi
 # gsd-handoff:end dependency-reconcile
 # Resolve build command: configured command > Xcode > Makefile > language sniff
-BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw --run {run}) || exit
 if [ -z "$BUILD_CMD" ]; then
   XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
@@ -117,7 +118,10 @@ if [ -z "$BUILD_CMD" ]; then
 fi
 # Run build with 5-minute timeout
 BUILD_EXIT=0
-if [ -f "$_GSD_HANDOFF/install-failed" ]; then
+# gsd-handoff:begin install-state-read
+INSTALL_MARK=$(gsd_run run wave --run {run} --wave {N} --pick install_failed) || exit
+# gsd-handoff:end install-state-read
+if [ "$INSTALL_MARK" = true ]; then
   echo "⚠ Post-merge build gate skipped — the dependency install failed (see above)"
 elif [ -n "$BUILD_CMD" ]; then
   gsd_exec run-with-timeout 300 -- bash -c "$BUILD_CMD" 2>&1
@@ -129,8 +133,7 @@ elif [ -n "$BUILD_CMD" ]; then
   else
     echo "✗ Post-merge build gate failed (exit code ${BUILD_EXIT})"
     # gsd-handoff:begin wave-failure-record
-    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
-    printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate; a variable would not survive the next block (#4915)
+    FAILURE_TOTAL=$(gsd_run run wave --run {run} --wave {N} --failure build --pick failure_count) || exit  # a variable would not survive the next block (#4915)
     # gsd-handoff:end wave-failure-record
   fi
 fi
@@ -139,28 +142,27 @@ fi # #5822 post_merge_gate
 
 **If the block printed the `○` skip line:** report the build gate as skipped, not passed. `BUILD_EXIT` is 0, no dependency install ran and nothing was built → proceed to Test gate, which reads both keys again and decides for itself.
 
-**If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the wave-failure handoff file and skipped the build and test gates. Present the install output as its own failure — a lockfile or registry problem, not a code failure — and offer "Fix now" or "Continue" (same as step 5.8); do not present build or test output.
+**If the dependency install failed (`✗ Post-merge dependency install failed`):** the block above recorded it in the run record and skipped the build and test gates. Present the install output as its own failure. It is a lockfile or registry problem, not a code failure. Offer "Fix now" or "Continue" (same as step 5.8). Do not present build or test output.
 
 **If `BUILD_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Build gate passed` → proceed to Test gate. (When the dependency install failed, the block printed `⚠ Post-merge build gate skipped` instead and no build ran: that is not a pass — the install failure above is the result. Nor is it a pass when the block printed `skipping build gate` or `skipping the Xcode build gate`.)
 
 **If `BUILD_EXIT` is 124 (timeout):** Log warning, treat as non-blocking, continue to Test gate.
 
-**If `BUILD_EXIT` is non-zero (build failure):** The block above has already recorded the failure in the cumulative wave-failure handoff file (same semantics as test failures; step 5.8 reads it). Present failure output and offer "Fix now" or "Continue" options (same as step 5.8).
+**If `BUILD_EXIT` is non-zero (build failure):** The block above has already recorded the failure in the run record (same semantics as test failures, and step 5.8 reads it). Present failure output and offer "Fix now" or "Continue" options (same as step 5.8).
 
 **Step B — Test gate:**
 
 ```bash
-: "${GSD_WS?}"
 if ! command -v gsd_run >/dev/null 2>&1 || ! command -v gsd_exec >/dev/null 2>&1; then echo "ERROR: gsd_run and gsd_exec are not defined here: the test gate did not run" >&2; exit 1; fi
 # #5822: Step A's check, made again here on a fresh read of both keys rather than read from a variable Step A set.
-POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
-GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+POST_MERGE_GATE_JSON=$(gsd_run query config-get workflow.post_merge_gate --default always --run {run}) || exit
+GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --default true --raw --run {run}) || exit
 if [ "$POST_MERGE_GATE_JSON" = '"on_merge"' ] && [ "$GATE_USE_WORKTREES" = "false" ] && ! git rev-parse -q --verify HEAD^2 >/dev/null 2>&1; then
   TEST_EXIT=0
   echo "○ Post-merge test gate skipped (workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve"
 else
 # Resolve test command: configured command > Xcode > Makefile > language sniff
-TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw --run {run}) || exit
 TEST_SKIP_REASON=""  # #7190: set by an arm with nothing to run; a skip is never reported as a pass
 if [ -z "$TEST_CMD" ]; then
   XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
@@ -212,11 +214,11 @@ fi
 # same shared normalize-test-command helper the regression gate uses, then bound
 # with the configured timeout so a watch-mode runner cannot hang the gate.
 TEST_CMD=$(gsd_run query normalize-test-command "$TEST_CMD" --cwd .) || exit
-TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw ${GSD_WS:+--ws=${GSD_WS##* }}) || exit
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --default 600 --raw --run {run}) || exit
 # gsd-handoff:begin test-gate-run
-_GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"
 TEST_EXIT=0
-if [ -f "$_GSD_HANDOFF/install-failed" ]; then
+INSTALL_MARK=$(gsd_run run wave --run {run} --wave {N} --pick install_failed) || exit
+if [ "$INSTALL_MARK" = true ]; then
   # The dependency install failed (already tallied): running the tests would only describe the environment (#6511).
   echo "⚠ Post-merge test gate skipped — the dependency install failed (see above)"
 elif [ -n "${TEST_SKIP_REASON:-}" ]; then
@@ -231,8 +233,7 @@ else
   else
     echo "✗ Post-merge test gate failed (exit code ${TEST_EXIT})"
     # gsd-handoff:begin wave-failure-record
-    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "$PWD/.planning/tmp"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
-    printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate; a variable would not survive the next block (#4915)
+    FAILURE_TOTAL=$(gsd_run run wave --run {run} --wave {N} --failure test --pick failure_count) || exit  # a variable would not survive the next block (#4915)
     # gsd-handoff:end wave-failure-record
   fi
 fi
@@ -240,12 +241,12 @@ fi
 fi # #5822 post_merge_gate
 ```
 
-**If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and nothing was recorded in the wave-failure handoff file → continue to orchestrator tracking update.
+**If the block printed the `○` skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and no failure was recorded. Continue to orchestrator tracking update.
 
 **If `TEST_EXIT` is 0 and the block printed no `○` skip line (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update. (The dependency-install skip line is not a pass either.)
 
 **If `TEST_EXIT` is 124 (timeout):** The runner did not exit within the budget — surface the printed message clearly (watch/dev mode is the likely cause; #1857). Treated as non-blocking (a genuinely long suite may just need a larger `workflow.test_gate_timeout`), but it is NEVER silently ignored — the watch-mode cause is named so the user can fix it (one-shot command / `workflow.test_command` / larger timeout).
 
-**If `TEST_EXIT` is non-zero (test failure):** The block above has recorded the failure in the cumulative wave-failure handoff file, which tracks
+**If `TEST_EXIT` is non-zero (test failure):** The block above has recorded the failure in the run record, which counts
 failures across waves (a shell counter cannot: every fenced block is its own shell, #4915). Subsequent waves should report:
-`⚠ Note: ${WAVE_FAILURE_COUNT} prior wave(s) had test failures` (`WAVE_FAILURE_COUNT` is read from the handoff file, as in step 5.8 of `execute-phase.md`)
+`⚠ Note: ${WAVE_FAILURE_COUNT} prior wave(s) had test failures` (`WAVE_FAILURE_COUNT` is `failure_count`, read as in step 5.8 of `execute-phase.md`)

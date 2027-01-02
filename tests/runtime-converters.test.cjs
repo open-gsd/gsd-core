@@ -1179,6 +1179,8 @@ const conversion = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs'
 const { NON_CLAUDE_RUNTIMES: NON_CLAUDE } = conversion;
 const WORKFLOWS = [
   'execute-phase.md', 'autonomous.md', 'manager.md', 'diagnose-issues.md', 'quick.md',
+  // #7879: the runtime read of execute-phase stands in its isolation step.
+  'execute-phase/steps/executor-isolation-dispatch.md',
 ];
 
 const CLAUDE_RUNTIME_LINE = 'config-get runtime --default claude --raw';
@@ -1195,9 +1197,11 @@ test('parity: every non-Claude runtime stamps its own runtime default, and use_w
   // source — substring-matching it is the "Rendered file" row CONTRIBUTING
   // requires a typed-IR builder for. No such IR exists yet for the shell
   // rewrite output; production change out of scope here. Tracked under #3090.
-  const executePhase = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-  assert.ok(executePhase.includes(CLAUDE_RUNTIME_LINE) && executePhase.includes(TRUE_WT_LINE),
-    'execute-phase.md holds neither read in the form the installer rewrites');
+  const readWorkflow = (name) => fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', name), 'utf8');
+  assert.ok(readWorkflow('execute-phase.md').includes(TRUE_WT_LINE),
+    'execute-phase.md holds no use_worktrees read in the form the installer rewrites');
+  assert.ok(readWorkflow('execute-phase/steps/executor-isolation-dispatch.md').includes(CLAUDE_RUNTIME_LINE),
+    'the isolation step holds no runtime read in the form the installer rewrites');
 
   for (const rt of NON_CLAUDE) {
     const isolation = conversion._negotiatedDispatchIsolation(rt);

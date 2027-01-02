@@ -385,7 +385,7 @@ function queriedInitSurfaces(content) {
 /** Names listed on a declared parse line. */
 function declaredParseNames(content) {
   const names = new Set();
-  const lines = /^.*(?:Parse JSON for|Parse from init JSON|Extract from init JSON).*$/gim;
+  const lines = /^.*(?:Parse JSON for|Parse from (?:the )?init JSON|Extract from init JSON).*$/gim;
   for (const line of content.match(lines) || []) {
     for (const m of line.matchAll(/`([A-Za-z0-9_]+)`/g)) names.add(m[1]);
   }

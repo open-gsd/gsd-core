@@ -1052,8 +1052,8 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
     const content = readGate();
     assert.match(
       content,
-      /DRIFT=\$\(gsd_run verify codebase-drift \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\}\) && DRIFT_EXIT=0 \|\| DRIFT_EXIT=\$\?/,
-      'drift check must call `gsd_run verify codebase-drift`, keep its message visible (#7876) and capture its status (exit 69 keeps its payload; #5170)',
+      /^gsd_run verify codebase-drift --run \{run\} \|\| echo "Warning: codebase-drift check could not look \(exit \$\?\)[^"\n]*" >&2$/m,
+      'drift check must call `gsd_run verify codebase-drift`, keep its message visible (#7876) and name its status (exit 69 keeps its payload; #5170)',
     );
     assert.doesNotMatch(
       content,
@@ -1066,8 +1066,8 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
     const content = readGate();
     assert.match(
       content,
-      /if \[ -z "\$DRIFT" \]; then DRIFT='\{"skipped":true,"reason":"sdk-failed"\}'; fi/,
-      'an internal drift-command failure that printed nothing must still fall through to the skip JSON (once, never concatenated with a payload)',
+      /call failed and printed no JSON, take `skipped` as true with `reason` `sdk-failed`\./,
+      'an internal drift-command failure that printed nothing must still fall through to the skip verdict',
     );
   });
 
@@ -1089,7 +1089,7 @@ describe('bug #619 — codebase-drift-gate resolves gsd-tools via the runtime sh
         '}\n',
       );
 
-      const block = bashBlock(readGate(), 0) + '\nprintf "%s" "$DRIFT"\n';
+      const block = bashBlock(readGate(), 0);
       const shimResult = runHook('-c', [block], {
         interpreter: 'bash',
         env: { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH}`, GSD_WS: '' },

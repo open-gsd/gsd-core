@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { project, start } = require('./helpers/execute-run.cjs');
 
 const COMMAND_PATH = path.join(__dirname, '..', 'commands', 'gsd', 'execute-phase.md');
 
@@ -24,47 +25,30 @@ describe('execute-phase command: active flags are explicit', () => {
     assert.ok(fs.existsSync(COMMAND_PATH), 'commands/gsd/execute-phase.md should exist');
   });
 
+  // #7879: the flags are read by `run start` from the typed text, so a documented flag can be active only when it
+  // was typed. The command says who reads them; the values come from the verb.
+  const FLAGS = ['gaps_only', 'interactive', 'tdd', 'cross_ai', 'no_cross_ai', 'auto', 'no_transition'];
+  const activeFlags = (t, text) => {
+    const { dir } = project(t, { git: false });
+    const { values } = start(dir, text);
+    return [values.wave, ...FLAGS.filter((flag) => values[flag])];
+  };
+
   test('objective says documented flags are not implied active', () => {
     const content = fs.readFileSync(COMMAND_PATH, 'utf-8');
-    // eslint-disable-next-line local/no-unbounded-quantifier -- parses this repo's own command .md content, fixed-size author-controlled content
-    const objectiveMatch = content.match(/<objective>([\s\S]*?)<\/objective>/);
-    assert.ok(objectiveMatch, 'should have <objective> section');
-    assert.ok(
-      objectiveMatch[1].includes('available behaviors, not implied active behaviors'),
-      'objective should state that documented flags are not automatically active'
-    );
-    assert.ok(
-      objectiveMatch[1].includes('appears in the `<arguments>` block'),
-      'objective should tie flag activation to literal presence in the labeled <arguments> block (#4780)'
-    );
+    assert.match(content, /reads the flags one time, from the `<arguments>` block, with `run start`\. Do not read them again\./,
+      'objective should tie flag activation to the labeled <arguments> block (#4780)');
   });
 
   test('context separates available flags from active flags', () => {
     const content = fs.readFileSync(COMMAND_PATH, 'utf-8');
-    assert.ok(
-      content.includes('Available optional flags (documentation only'),
-      'context should clearly label flags as documentation only'
-    );
-    assert.ok(
-      content.includes('Active flags must be derived from the `<arguments>` block'),
-      'context should have a separate active-flags section'
-    );
+    assert.match(content, /\*\*Flags \(documentation only, `run start` reads them\):\*\*/,
+      'context should clearly label flags as documentation only');
   });
 
-  test('context explicitly warns against inferring inactive flags', () => {
-    const content = fs.readFileSync(COMMAND_PATH, 'utf-8');
-    assert.ok(
-      content.includes('Do not infer that a flag is active just because it is documented in this prompt'),
-      'context should forbid inferring flags from documentation alone'
-    );
-    assert.ok(
-      content.includes('`--interactive` is active only if the literal `--interactive` token is present in the `<arguments>` block'),
-      'context should apply the same active-flag rule to --interactive'
-    );
-    assert.ok(
-      content.includes('If none of these tokens appear, run the standard full-phase execution flow'),
-      'context should define the no-flags fallback behavior'
-    );
+  test('context explicitly warns against inferring inactive flags', (t) => {
+    assert.deepEqual(activeFlags(t, '01'), [null], 'no flag typed: the standard full-phase execution');
+    assert.deepEqual(activeFlags(t, '01 --interactive'), [null, 'interactive'], 'only the typed flag is active');
   });
 });
 
@@ -98,12 +82,6 @@ const path = require('path');
 
 const EXECUTE_PHASE_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 const AUDIT_FIX_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'audit-fix.md');
-// #1857: execute-phase's regression-gate test-command resolution was extracted
-// to this step file (execute-phase.md is size-frozen — phase-6 capstone).
-// #2932: steps/regression-gate.md now only discovers prior-phase test files and
-// delegates (via "Read and execute") to steps/regression-gate-run.md, which
-// carries the actual test-command resolution (Makefile/config-get priority).
-const REGRESSION_GATE_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'regression-gate-run.md');
 
 function assertMakefileCheckBeforeNpmTest(filePath, label) {
   const content = fs.readFileSync(filePath, 'utf-8');
@@ -171,16 +149,10 @@ describe('bug-2396: Makefile test target must take priority over hardcoded comma
     assert.ok(fs.existsSync(AUDIT_FIX_PATH), 'audit-fix.md should exist');
   });
 
-  test('regression-gate step: Makefile check precedes npm test (#1857 — extracted from execute-phase.md)', () => {
-    assertMakefileCheckBeforeNpmTest(REGRESSION_GATE_PATH, 'regression-gate.md');
-  });
-
+  // The regression gate is the verb `check regression-gate` (#7879); its choice of command is executed in
+  // tests/gate-execute-run.process.test.cjs.
   test('audit-fix.md: Makefile check precedes npm test', () => {
     assertMakefileCheckBeforeNpmTest(AUDIT_FIX_PATH, 'audit-fix.md');
-  });
-
-  test('regression-gate step: workflow.test_command config checked first (within bash block) (#1857)', () => {
-    assertConfigGetBeforeMakefile(REGRESSION_GATE_PATH, 'regression-gate.md');
   });
 
   test('audit-fix.md: workflow.test_command config checked first (within bash block)', () => {

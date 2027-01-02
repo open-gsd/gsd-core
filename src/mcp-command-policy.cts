@@ -411,6 +411,11 @@ function resolve(request: McpCommandRequest): McpCommandResolution {
     const shown = key ?? [command, sub].map((word) => named(word ?? '', '')).filter(Boolean).join(' ');
     refuse(shown ? `The command "${shown}" is not available from MCP.` : 'The command is not available from MCP.');
   }
+  // #7879: `--reply-file` removes the file that it reads. It serves the workflow, which makes that file.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #7879: a flag that MCP does not take, refused before the handler reads it
+  if (key === 'agent.classify-failure' && [...args, ...passthrough].some((arg) => arg.split('=')[0] === '--reply-file')) {
+    refuse('--reply-file is not available from MCP.');
+  }
 
   const globals = [
     ...(projectDir === undefined ? [] : ['--project-dir', projectDir]),

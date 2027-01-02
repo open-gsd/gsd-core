@@ -728,6 +728,19 @@ describe('workflow gsd_run query init.<workflow> invocations forward every flag:
       const initLineMatches = [...content.matchAll(initLineRe)];
       assert.ok(initLineMatches.length > 0, `${workflow}.md must contain a "gsd_run query init.${workflow}" invocation line`);
 
+      // #7879: a call with `--run {run}` takes the flags from the run record, so the answer itself is asked.
+      if (workflow === 'execute-phase' && initLineMatches.some((match) => match[0].includes('--run {run}'))) {
+        const { project, start, ok } = require('./helpers/execute-run.cjs');
+        const { dir } = project(t, { git: false });
+        for (const atomFlag of flagAtoms) {
+          const { run } = start(dir, `01 ${atomFlag}${atomFlag === '--wave' ? ' 2' : ''}`, workflow);
+          const { section_manifest: answer } = ok(dir, ['query', `init.${workflow}`, '@run:phase', '--run', run]);
+          for (const section of sections.filter((s) => s.when === `flag:${atomFlag}`)) {
+            assert.ok(answer.included.includes(section.id), `${atomFlag} must reach init.${workflow}: ${section.id} is excluded`);
+          }
+        }
+        return;
+      }
       // #7878: with `--run` the verb reads the flags from the run record, so no line can carry them. The forwarding
       // is then what the verb answers for a run that was started with the flag and for one that was not.
       if (initLineMatches.every((match) => match[0].includes(' --run '))) {

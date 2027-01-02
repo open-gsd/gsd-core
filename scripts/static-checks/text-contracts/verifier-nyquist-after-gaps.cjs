@@ -17,8 +17,11 @@ module.exports = {
 
     ctx.doc('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md')
       .step('verifier_dispatch')
-      .has(/NEXT_COMMAND=[^\n]*\nshopt [^\n]*\nVALIDATION_FILE=""\nfor f in "\$\{PHASE_DIR\}"\/\*-VALIDATION\.md; do [^\n]*\nif \[ "\$STATUS" = "gaps_found" \] && \[ -n "\$VALIDATION_FILE" \]; then\n\s*COMMIT_REASON=\$\(gsd_run query commit "docs\(phase-\$\{PHASE_NUMBER\}\)[^\n]*--files "\$\{VALIDATION_FILE\}" --pick reason\) \|\| \{ echo "[^"\n]+" >&2; COMMIT_REASON=failed; \}\n/,'the status-read fence must end by committing VALIDATION.md, only for gaps_found and without blocking')
-      .has('WARNING: VALIDATION.md was not committed', 'a failed commit must be visible')
+      // Since #7879 the status read and the commit are two calls. No verb test holds the commit, so this contract does.
+      // The commit is for gaps_found only, and a failed commit does not block.
+      .has(/When `status` is `gaps_found` and the phase folder has a `\*-VALIDATION\.md` file, commit/, 'VALIDATION.md must be committed only for gaps_found')
+      .has(/gsd_run query commit "docs\(phase-\{phase_number\}\)[^\n]*--files "@run:phase_dir\/\*-VALIDATION\.md"\n/, 'the commit must name the VALIDATION.md file')
+      .has(/A failed call is also a warning:\ntell the user that VALIDATION\.md was not committed/, 'a failed commit must be visible and must not block')
       .lacks(/query commit [^\n]*2>/, "the commit's stderr must not be redirected")
       .lacks('frontmatter.set', 'the shared step writes nothing itself');
   },

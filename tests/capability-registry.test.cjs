@@ -5373,7 +5373,7 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
       );
 
       const workflow = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-      const wavePre = workflow.indexOf('WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)');
+      const wavePre = workflow.indexOf('gsd_run loop render-hooks execute:wave:pre --raw --run {run}');
       const stepDispatch = workflow.indexOf('**Step dispatch:**', wavePre);
       const executorSpawn = workflow.indexOf('3. **Spawn executor agents:**', wavePre);
       assert.ok(

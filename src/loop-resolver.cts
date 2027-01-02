@@ -584,6 +584,10 @@ function resolveActiveHooksForPoint(
   } catch {
     config = {};
   }
+  // #7879: `--tdd` turns TDD mode on for one run, over the configured value, and writes nothing.
+  if (options['tdd'] === true) {
+    config = { ...config, tdd_mode: true, workflow: { ...(config['workflow'] as object | undefined), tdd_mode: true } };
+  }
   const state = resolveCapabilityRuntimeState(ctx, runtimeConfigDir, config, runtimeOverride) as {
     warnings?: string[];
     capabilities: Array<{ id: string; enabled?: boolean; active: boolean }>;

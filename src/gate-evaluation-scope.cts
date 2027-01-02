@@ -338,6 +338,9 @@ function configuredCodePrefix(planId: string, projectCode: string | null): strin
  */
 export function planSubjectPattern(planId: string, projectCode: string | null = null): string | null {
   if (planId.length === 0 || planId.length > 200 || /[\s\x00-\x1f\x7f]/.test(planId)) return null;
+  // #7879: a placeholder or a missing value that a caller left in is no plan id. A literal pattern of it would answer
+  // "no commits" for a plan that has them.
+  if (/\{[A-Za-z_]+\}/.test(planId) || planId === 'null' || planId === 'undefined') return null;
   const direct = phasePlanPattern(planId);
   if (direct) return qualifiedPlanSubjectPattern(direct);
   // #5271: `init.execute-phase` returns `phase_number: "PRJ-01"` where `init.plan-phase` returns

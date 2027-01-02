@@ -2,31 +2,29 @@
 
 Detail for the `kind == "gate"` dispatch at the execute:wave:post hook point, extracted from the host step 5.7 (#3606 — the host file carries a frozen pre-phase-6 byte ceiling, #1168; evaluation detail lives here).
 
-From the caller: `PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`. Write their values into each block that reads them, each single-quoted (`'` as `'\''`); when the IDs are null, set `PHASE_REQ_IDS=''`.
-
-Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+In the gate blocks below, write the run id for `{run}` and the phase number for `{phase_number}`.
 
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `gsd-core/references/loop-hook-dispatch.md` § `gate`.
 
-**For each active entry where `kind == "gate"`** (process in array order), run the gate check — a `predicate` gate (ADR-2008 / #2008) uses the check CLI's `predicate` form with the predicate JSON, phase directory and phase number (shown in the second block below):
+**For each active entry where `kind == "gate"`** (process in array order), run the gate check. A `predicate` gate (ADR-2008 / #2008) uses the check CLI's `hook-gate` form (the second block below):
 
-When `check.query` is set (a named-query gate):
+When `check.query` is set (a named-query gate). The query is a multi-word text (verb plus flags) that must split into
+words, which the first lines arrange also for zsh. It is safe only because it is charset-validated first:
 
 ```bash
+setopt SH_WORD_SPLIT 2>/dev/null || :
+hook_check_query='{hook.check.query}'
+PHASE_NUMBER='{phase_number}'
 command -v gsd_run >/dev/null 2>&1 || { echo "ERROR: gsd_run is not defined here: the gate did not run" >&2; exit 1; }
-GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_NUMBER}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_run check ${hook_check_query} "${PHASE_NUMBER}" --raw --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
-When `check.predicate` is set (a predicate gate), pass every phase value this step holds (`phase_dir`, `phase_number` and `phase_req_ids` from the init bundle) (#5290):
+When `check.predicate` is set (a predicate gate), name the capability of the hook. The verb reads the predicate from the
+capability registry and takes the phase values from the run. Validate `{hook.capId}` before shell use in the same way:
 
 ```bash
-: "${GSD_WS?}"
-IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
-<hook.check.predicate as compact one-line JSON>
-GSD_PREDICATE_END
-PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
 command -v gsd_exec >/dev/null 2>&1 || { echo "ERROR: gsd_exec is not defined here: the gate did not run" >&2; exit 1; }
-GATE_RESULT=$(gsd_exec check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_exec check hook-gate --point execute:wave:post --cap '{hook.capId}' --run {run}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 **A gate block that prints `is not defined here` stops wave completion, also with `onError: skip`.**
