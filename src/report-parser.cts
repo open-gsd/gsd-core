@@ -346,10 +346,10 @@ function parseJunit(output: string): TestReport {
  * --verbose) or, without one, by its bare function name. Windows consoles
  * print √ × - in place of ✔ ✘ ━. swift-testing 6.1 omits the suite count from
  * the aggregate and marks skipped tests with ✘ (later sources add the count
- * and use ➜).
+ * and use ➜). xcodebuild can print U+200B before a line (#7777).
  */
-const SWIFT_AGGREGATE = /^[ \t]*[✘✔━×√-][ \t]*Test run with (\d+) tests?(?: in \d+ suites?)? (passed|failed)\b/gm;
-const SWIFT_RESULT = /^[ \t]*[✘✔━➜×√-][ \t]*Test (?:"([^"]+)"(?: \(aka '([^']+)'\))?|([^\s"]\S*\)))(?: with \d+ test cases?)? (?:(failed|passed|was cancelled) after [\d.]+ seconds?(?: with \d+ [^\n]*?)?(?:\.|: "[^\n]*")|(skipped)(?:\.|: "[^\n]*"))$/gm;
+const SWIFT_AGGREGATE = /^[ \t\u200B]*[✘✔━×√-][ \t]*Test run with (\d+) tests?(?: in \d+ suites?)? (passed|failed)\b/gm;
+const SWIFT_RESULT = /^[ \t\u200B]*[✘✔━➜×√-][ \t]*Test (?:"([^"]+)"(?: \(aka '([^']+)'\))?|([^\s"]\S*\)))(?: with \d+ test cases?)? (?:(failed|passed|was cancelled) after [\d.]+ seconds?(?: with \d+ [^\n]*?)?(?:\.|: "[^\n]*")|(skipped)(?:\.|: "[^\n]*"))$/gm;
 
 function parseSwiftTesting(output: string): TestReport {
   const report: TestReport = { format: ReportFormat.SwiftTesting, valid: true, tests: [], issues: [] };

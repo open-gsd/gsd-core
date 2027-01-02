@@ -755,6 +755,29 @@ describe('#4957 — swift-testing RED evidence', () => {
     assert.equal(result.verdict, 'RED_EVIDENCE_OK');
     assert.deepEqual(result.evidence.report_errors, []);
   });
+
+  test('result lines that xcodebuild prefixes with U+200B are still counted (#7777)', () => {
+    // The report has the prefix on parameterized result lines, its triage on every result line.
+    const ZWSP = '\u200B';
+    const report = (plain, total) => [
+      `${plain}✔ Test plain() passed after 0.001 seconds.`,
+      `${ZWSP}✘ Test cases(moment:source:) with 3 test cases failed after 0.018 seconds with 1 issue.`,
+      `${total}✘ Test run with 2 tests in 0 suites failed after 0.02 seconds with 1 issue.`,
+      '',
+    ];
+    const classify = (lines) => classifyRedEvidence({ command: 'xcodebuild test', exitCode: 1, targetTest: 'cases', output: lines.join('\n') });
+    for (const [name, plain, total] of [['parameterized only', '', ''], ['every result line', ZWSP, ''], ['the total line too', ZWSP, ZWSP]]) {
+      const result = classify(report(plain, total));
+      assert.deepEqual(result.evidence.report_errors, [], name);
+      assert.equal(result.verdict, 'RED_EVIDENCE_OK', name);
+      assert.equal(result.evidence.matched_test, 'cases(moment:source:)', name);
+      assert.deepEqual([result.evidence.tests, result.evidence.pass, result.evidence.fail], [2, 1, 1], name);
+    }
+
+    const incomplete = classify(report(ZWSP, ZWSP).slice(1));
+    assert.equal(incomplete.reason, 'invalid_record');
+    assert.match(incomplete.evidence.report_errors.join(), /Incomplete swift-testing report/);
+  });
 });
 
 // ── #4970 — Python unittest RED evidence ──────────────────────────────────────
