@@ -118,7 +118,7 @@ The 20-word limit is a warning, because the script guesses the text type: it loo
 
 ### Exit codes
 
-Exit 0 means no error. Exit 1 means one error or more. Exit 2 means a usage error, or a base ref that cannot be read, or a `git diff` that fails. In the default mode, no command file in `commands/gsd` also gives exit 2.
+Exit 0 means no error. Exit 1 means one error or more. Exit 2 means a usage error, or a base ref that cannot be read, or a `git diff` that fails. In the default mode, no command file in `commands/gsd` also gives exit 2. With `--all`, no Markdown file to check, or a folder that the script cannot read, also gives exit 2.
 
 ### Scope of `ste-ignore`
 

@@ -810,4 +810,31 @@ describe('lint-ste #7903: diff text and default mode', () => {
     assert.equal(res.exitCode, 2, res.stdout);
     assert.match(res.stderr, /commands[\\/]gsd/);
   });
+
+  test('--all with a root that does not exist gives exit code 2 and names the folder', (t) => {
+    const parent = createTempDir('lint-ste-missing-');
+    t.after(() => cleanup(parent));
+    const root = path.join(parent, 'no-such-folder');
+    const res = runInRepo(root, ['--all']);
+    assert.equal(res.exitCode, 2, res.stdout);
+    assert.ok(res.stderr.includes(root), res.stderr);
+  });
+
+  test('--all with no Markdown file gives exit code 2 and names the folder', (t) => {
+    const root = createTempDir('lint-ste-empty-all-');
+    t.after(() => cleanup(root));
+    fs.writeFileSync(path.join(root, 'notes.txt'), 'We utilize it.\n');
+    const res = runInRepo(root, ['--all']);
+    assert.equal(res.exitCode, 2, res.stdout);
+    assert.ok(res.stderr.includes(root), res.stderr);
+  });
+
+  test('--all with a Markdown file gives its findings', (t) => {
+    const root = createTempDir('lint-ste-all-');
+    t.after(() => cleanup(root));
+    fs.writeFileSync(path.join(root, 'a.md'), 'We utilize it.\n');
+    const res = runInRepo(root, ['--all']);
+    assert.equal(res.exitCode, 1, res.stderr);
+    assert.deepEqual(cliFindings(res), ['a.md:1:ste/unapproved-word']);
+  });
 });
