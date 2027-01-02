@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { regressionGate, runRegressionGate } = require('../gsd-core/bin/lib/regression-gate.cjs');
+const { regressionGate, runRegressionGate, win32TaskkillArgs, RUNNER_HELPER } = require('../gsd-core/bin/lib/regression-gate.cjs');
 
 /** Runs the gate on a project with a test command; the runner records each call and returns at once. */
 async function gate(t, { priorFiles = ['tests/a.test.js'], exitCode = 0 } = {}) {
@@ -92,6 +92,12 @@ describe('#7879: the regression gate with a fake runner', () => {
       { cwd, planningDir, priorFiles: ['tests/a.test.js'], command: 'node -e "process.kill(process.pid, \'SIGKILL\')"', timeoutSeconds: 30 },
     );
     assert.deepEqual([answer.block, answer.reason, answer.exit_code], [true, 'test-failed', 1]);
+  });
+
+  test('on win32 the timeout kill selects taskkill for the whole tree, not only the shell', () => {
+    assert.deepEqual(win32TaskkillArgs(4242), ['/T', '/F', '/PID', '4242']);
+    assert.match(RUNNER_HELPER, /spawn\('taskkill', \['\/T', '\/F', '\/PID', String\(child\.pid\)\]/);
+    assert.match(RUNNER_HELPER, /process\.platform === 'win32'/);
   });
 
   test('a timeout kills the runner grandchild, not only the shell', { skip: process.platform === 'win32' ? 'process-group kill is POSIX' : false }, async (t) => {

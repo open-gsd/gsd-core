@@ -40,7 +40,7 @@ import roadmap = require('./roadmap.cjs');
 import verification = require('./verification.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: normalize-test-command.cjs is an export= CommonJS module
 import normalizeTestCommand = require('./normalize-test-command.cjs');
-import { runRegressionGate } from './regression-gate.cjs';
+import { runRegressionGate, readBoundedFile } from './regression-gate.cjs';
 import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
@@ -218,7 +218,12 @@ function unsafeTestFileRefusal(file: string): Result<never> {
 function setTestFiles(ctx: ProjectContext, id: string, text: string): Result<{ test_files: string[] }> {
   const files = text.split(/\r?\n/).filter((line) => line.trim() !== '');
   const unsafe = files.find(isUnsafeTestFile);
-  if (unsafe !== undefined) return unsafeTestFileRefusal(unsafe);
+  if (unsafe !== undefined) {
+    // Clear first, as priorVerifications does: a refused collection must not leave a prior valid list for the gate to run.
+    const cleared = runContext.updateRunState(ctx, id, (state) => good({ ...state, test_files: [] }));
+    if (!cleared.ok) return cleared;
+    return unsafeTestFileRefusal(unsafe);
+  }
   const written = runContext.updateRunState(ctx, id, (state) => good({ ...state, test_files: files }));
   return written.ok ? good({ test_files: files }) : written;
 }
@@ -807,32 +812,6 @@ function collectedTestFiles(run: RunOfPlan): string[] | undefined {
 }
 
 const MAX_MAKEFILE_BYTES = 1024 * 1024;
-
-/** The file's text, or null when it is missing or larger than `maxBytes`. */
-function readBoundedFile(file: string, maxBytes: number): string | null {
-  let fd: number;
-  try {
-    fd = fs.openSync(file, 'r');
-  } catch {
-    return null;
-  }
-  try {
-    const { size } = fs.fstatSync(fd);
-    if (size > maxBytes) return null;
-    const buffer = Buffer.alloc(size);
-    let offset = 0;
-    while (offset < size) {
-      const read = fs.readSync(fd, buffer, offset, size - offset, offset);
-      if (read === 0) break;
-      offset += read;
-    }
-    return buffer.subarray(0, offset).toString('utf-8');
-  } catch {
-    return null;
-  } finally {
-    fs.closeSync(fd);
-  }
-}
 
 /** The test command the regression gate runs, by the order the step file used. */
 function regressionCommand(ctx: ProjectContext, run: RunOfPlan, priorFiles: string[] | undefined): string {

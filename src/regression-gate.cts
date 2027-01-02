@@ -19,7 +19,7 @@ import { platformRemoveSync } from './shell-command-projection.cjs';
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
 /** The file's text, or null when it is missing or larger than `maxBytes`. */
-function readBoundedFile(file: string, maxBytes: number): string | null {
+export function readBoundedFile(file: string, maxBytes: number): string | null {
   let fd: number;
   try {
     fd = fs.openSync(file, 'r');
@@ -115,7 +115,12 @@ function resolveTimeoutSeconds(input: RegressionGateInput, workflow: Record<stri
 // kills its whole process group at the deadline, and writes the exit code.
 // Only a deadline kill is a timeout (124); a signal death of the runner
 // itself is reported with exit code 1, never as a timeout.
-const RUNNER_HELPER = `
+/** The `taskkill` arguments that kill a Windows process tree rooted at `pid`. */
+export function win32TaskkillArgs(pid: number): string[] {
+  return ['/T', '/F', '/PID', String(pid)];
+}
+
+export const RUNNER_HELPER = `
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const [command, cwd, ms, resultFile] = process.argv.slice(1);
@@ -124,6 +129,13 @@ let timedOut = false;
 const killGroup = (signal) => {
   if (child.pid !== undefined && process.platform !== 'win32') {
     try { process.kill(-child.pid, signal); return; } catch { /* group already gone */ }
+  }
+  if (process.platform === 'win32' && child.pid !== undefined) {
+    try {
+      const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => { try { child.kill(signal); } catch { /* taskkill unavailable */ } });
+      return;
+    } catch { /* taskkill unavailable: fall through to child.kill */ }
   }
   child.kill(signal);
 };

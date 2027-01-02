@@ -465,13 +465,16 @@ describe('#7879: the regression gate', () => {
   test('a collected test file with shell metacharacters or whitespace is refused before it reaches a shell', (t) => {
     const p = started(t);
     write(path.join(p.dir, 'pyproject.toml'), '');
+    // A prior valid collection must not survive a refused one: the gate runs no stale list.
+    collect(p, ['tests/valid.py']);
+    assert.equal(run(p).command, 'python -m pytest -q --tb=short -- tests/valid.py');
     for (const bad of ['tests/test_a.py & calc', 'tests/my test.py', 'tests/$(touch ran).py', 'tests/a.py;id', 'tests/a.py|id']) {
       const result = cli(p.dir, ['run', 'test-files', '--run', p.run, '--stdin'], { input: `${bad}\n` });
       assert.notEqual(result.exitCode, 0, bad);
       assert.match(result.stderr, /not a test file name/, bad);
+      assert.deepEqual(record(p.planning, p.run).state?.test_files ?? [], [], bad);
+      assert.equal(run(p).command, 'true', bad);
     }
-    assert.deepEqual(record(p.planning, p.run).state?.test_files ?? [], []);
-    assert.equal(run(p).command, 'true');
   });
 
   test('check regression-gate refuses --quick and --quick-modes in command position, but not --quick-id or a later check word', (t) => {
