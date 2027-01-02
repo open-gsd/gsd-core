@@ -280,7 +280,7 @@ GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'
 gsd_run query milestone.archive-quick ${GSD_WS:+--ws=${GSD_WS##* }} "v{X.Y}"
 ```
 
-This moves every directory under `{planning_root}/quick/` into `{planning_root}/milestones/v{X.Y}-quick/`, (re)writes that directory's `README.md` index, and clears STATE.md's `### Quick Tasks Completed` table rows — identical move/index/reset behavior to the `--archive-quick` flag documented in `complete-milestone.md`'s `archive_milestone` step, without touching ROADMAP.md, REQUIREMENTS.md, MILESTONES.md, or milestone-completion guards. Extract `archived` from the result to confirm.
+This moves every directory under `{planning_root}/quick/` into `{planning_root}/milestones/v{X.Y}-quick/` and (re)writes that directory's `README.md` index. It also clears the rows of STATE.md's `### Quick Tasks Completed` table. The `--archive-quick` flag in the `archive_milestone` step of `complete-milestone.md` does the same. This command does not touch ROADMAP.md, REQUIREMENTS.md, MILESTONES.md, or milestone-completion guards. Extract `archived` and `warnings` from the result to confirm. A `quick_tasks_table` entry in `warnings` means that the reset was refused and every table row stays. Show its `reason` to the user.
 
 </step>
 

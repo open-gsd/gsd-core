@@ -14,6 +14,9 @@ import { collectSection, collectSections, replaceSection, tokenizeHeadings, head
 import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7976: `export =` module
+import ioMod = require('./io.cjs');
+const { printableArg } = ioMod;
 export type { Result } from './write-set.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -134,6 +137,20 @@ export function isDelimiterRow(cells: string[]): boolean {
 }
 
 /**
+ * True when `line` can be a table's header row: it starts with `|` and has a second `|` (whitespace around it
+ * ignored). The one header test of this module and of phase.cts: `parseMarkdownTable` takes the first such line as
+ * the header, and the Quick Tasks writers, the cell and row editors, the table scan (`scanTables`) and phase.cts's row
+ * lookup find a header with it too, so a one-pipe prose line before the table (`| note`, a lone `|`) is prose to all
+ * of them. The Quick Tasks readers and writers ask it of the lines that are not hidden (`visibleLines`). Data rows are
+ * a different test: any line starting with `|` continues the table, so a one-pipe line after the header is a ragged
+ * row, not the end of the table.
+ */
+export function isTableHeaderLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1;
+}
+
+/**
  * Parse the FIRST GFM pipe table found in `sectionText`.
  *
  * Defensive by design: never throws — every malformed shape (no table,
@@ -153,14 +170,7 @@ export function parseMarkdownTable(sectionText: string): Result<MarkdownTable> {
 
   const lines = sectionText.split(/\r?\n/);
 
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) {
-      headerIdx = i;
-      break;
-    }
-  }
+  const headerIdx = lines.findIndex(isTableHeaderLine);
   if (headerIdx === -1) {
     return { ok: false, reason: 'no table found' };
   }
@@ -342,7 +352,7 @@ export function updateTableCell(
   };
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].line.trim();
-    if (!trimmed.startsWith('|') || trimmed.indexOf('|', 1) === -1) continue;
+    if (!isTableHeaderLine(trimmed)) continue;
     const delimiterLine = lines[i + 1]?.line;
     if (delimiterLine === undefined || !delimiterLine.trim().startsWith('|')) {
       recordMalformed('missing delimiter row');
@@ -447,14 +457,7 @@ export function deleteTableRow(
 ): Result<string> {
   const lines = splitLinesWithOffsets(tableText);
 
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].line.trim();
-    if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) {
-      headerIdx = i;
-      break;
-    }
-  }
+  const headerIdx = lines.findIndex((l) => isTableHeaderLine(l.line));
   if (headerIdx === -1) {
     return { ok: false, reason: 'no table found' };
   }
@@ -576,14 +579,7 @@ export function insertTableRow(
 ): Result<string> {
   const lines = splitLinesWithOffsets(tableText);
 
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].line.trim();
-    if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) {
-      headerIdx = i;
-      break;
-    }
-  }
+  const headerIdx = lines.findIndex((l) => isTableHeaderLine(l.line));
   if (headerIdx === -1) {
     return { ok: false, reason: 'no table found' };
   }
@@ -648,7 +644,7 @@ export function findTableBySchema(text: string, schemaId: string): MarkdownTable
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
-    if (!t.startsWith('|') || t.indexOf('|', 1) === -1) continue;
+    if (!isTableHeaderLine(t)) continue;
     const cols = splitTableRow(lines[i]);
     const m = matchTableSchema(cols);
     if (m && m.id === schemaId) {
@@ -677,7 +673,7 @@ export function findTableWithColumns(text: string, required: string[]): Markdown
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
-    if (!t.startsWith('|') || t.indexOf('|', 1) === -1) continue;
+    if (!isTableHeaderLine(t)) continue;
     const cols = splitTableRow(lines[i]);
     if (required.every((rq) => cols.includes(rq))) {
       const parsed = parseMarkdownTable(lines.slice(i).join('\n'));
@@ -749,9 +745,20 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
   /^quick tasks completed\b/i.test(h.text.trim());
 
 /**
+ * #6389: the lines of `sectionText`, with `''` for each line in fenced code or an HTML comment (`hiddenLineStarts`: an
+ * opener that never closes hides no table below it). A table there is an example, so the Quick Tasks table is the first
+ * one in these lines; line numbers are those of `sectionText`.
+ */
+function visibleLines(sectionText: string): string[] {
+  const hidden = hiddenLineStarts(sectionText);
+  return splitLinesWithOffsets(sectionText).map(({ line, start }) => (hidden.has(start) ? '' : line));
+}
+
+/**
  * #3860: among ALL heading-matching sections, pick the first whose body is a
  * table with a recognized Quick Tasks schema — a legacy/unparseable table
- * first in document order no longer shadows a usable one further down. When
+ * first in document order no longer shadows a usable one further down, and
+ * neither does an example table (`visibleLines`, #6389). When
  * NO section is usable, return the FIRST match so the caller's downstream
  * error describes the real problem (unparseable/legacy table) instead of a
  * false QUICK_TASKS_SECTION_ABSENT.
@@ -770,21 +777,126 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
  * suffixed sections all carry recognized schemas, this layer has no signal
  * for which milestone is active, so document order is the pinned tie-break.
  */
-function selectQuickTasksSection(stateContent: string): Section | null {
-  const candidates = collectSections(stateContent, isQuickTasksHeading);
-  if (candidates.length === 0) return null;
+function selectQuickTasksSection(stateContent: string, sections: Section[] = quickTasksSections(stateContent)): Section | null {
+  return sections.find((section) => isQuickTasksTable(parseMarkdownTable(visibleLines(section.body).join('\n')))) ?? sections[0] ?? null;
+}
 
-  const boundedOf = (cand: Section): Section | null =>
-    collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset);
-
-  const firstBounded = boundedOf(candidates[0]);
-  for (const cand of candidates) {
-    const bounded = boundedOf(cand);
-    if (!bounded) continue;
-    const parsed = parseMarkdownTable(bounded.body);
-    if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
+/**
+ * Every heading-matching section in document order, bounded as above. Headings are looked up with the hidden lines
+ * (`hiddenLineStarts`) blanked at their length, so a commented-out section is none and a commented-out heading ends none.
+ */
+function quickTasksSections(stateContent: string): Section[] {
+  const hidden = hiddenLineStarts(stateContent);
+  let shown = '';
+  for (const { line, start } of splitLinesWithOffsets(stateContent)) {
+    shown += stateContent.slice(shown.length, start) + (hidden.has(start) ? ' '.repeat(line.length) : line);
   }
-  return firstBounded;
+  shown += stateContent.slice(shown.length);
+  return collectSections(shown, isQuickTasksHeading)
+    .map((cand) => collectSection(shown, (h: HeadingToken) => h.offset === cand.heading.offset))
+    .filter((section): section is Section => section !== null)
+    .map((section) => ({ ...section, body: stateContent.slice(section.bodyStart, section.bodyEnd) }));
+}
+
+const isQuickTasksTable = (parsed: Result<MarkdownTable>): boolean =>
+  parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks';
+
+/** True when one of the `visibleLines` is a Quick Tasks header, whether or not the table below it parses. */
+const holdsQuickTasksHeader = (lines: string[]): boolean =>
+  lines.some((line) => isTableHeaderLine(line) && matchTableSchema(splitTableRow(line))?.id === 'QuickTasks');
+
+/**
+ * `selectQuickTasksSection` for the two that take rows out of the table (`resetQuickTaskRows`, `pruneQuickTaskRows`).
+ * The newest table stands on top, so when a Quick Tasks header above the selected section belongs to a table that cannot
+ * be read, the selected one is an older milestone's and its rows are not the ones to take: refused, with both headings
+ * in the reason. One header line is enough, also with no table left below it or as a row of another table.
+ */
+function selectSectionToRemoveRowsFrom(stateContent: string): Result<Section> {
+  const sections = quickTasksSections(stateContent);
+  const section = selectQuickTasksSection(stateContent, sections);
+  if (!section) {
+    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
+  }
+  // Each section above, up to the next one: a parent heading's body also holds the sections nested in it.
+  const passedOver = sections.slice(0, sections.indexOf(section))
+    .map((s, k) => ({ heading: s.heading, lines: visibleLines(stateContent.slice(s.bodyStart, Math.min(s.bodyEnd, sections[k + 1].heading.offset))) }))
+    .find((s) => holdsQuickTasksHeader(s.lines));
+  if (passedOver) {
+    const unread = parseMarkdownTable(passedOver.lines.join('\n'));
+    return {
+      ok: false,
+      reason: `quick-tasks table: the one under "${printableArg(passedOver.heading.text)}" cannot be read (${unread.ok ? 'another table stands before it' : unread.reason}), and the next readable one, under "${printableArg(section.heading.text)}", is not the newest`,
+    };
+  }
+  return { ok: true, value: section };
+}
+
+/**
+ * #6389: the rows of every recognized Quick Tasks table, an older milestone's section included: what "this task's row
+ * is already there" is judged on. The sections are the writers' own, so a pipe row in a later section is no row.
+ */
+export function quickTaskRows(stateContent: string): Record<string, string>[] {
+  return quickTasksSections(stateContent).flatMap((section) => {
+    const parsed = parseSplitTable(section.body);
+    return parsed.ok && isQuickTasksTable(parsed) ? parsed.value.rows : [];
+  });
+}
+
+/** A Quick Tasks table read across the gaps in it (`parseSplitTable`). */
+interface SplitTable extends MarkdownTable {
+  /** The text it was read from, one entry per line. */
+  lines: string[];
+  headerIdx: number;
+  /** The line of each entry of `rows`. */
+  rowLines: number[];
+  /** The line a new row goes below: the end of the last run of rows, or the delimiter when there is no row. */
+  lastLine: number;
+  /** True when a gap (a blank line, prose, a comment, fenced code) cuts rows off from the ones above it. */
+  split: boolean;
+}
+
+/**
+ * #6389: `parseMarkdownTable`, plus the rows a gap cuts off from the table: the ONE answer to "which rows does this
+ * Quick Tasks table hold", asked by `quickTaskRows` (every reader) and by the append, the
+ * migration and the prune. The table is the first one outside fenced code and HTML comments (`visibleLines`).
+ * `parseMarkdownTable` stops at the first line that does not start with `|`, so a hand-made
+ * blank line hides every row below it. A later run of pipe lines belongs to the table when it is outside fenced code
+ * and HTML comments, has no delimiter row of its own (that is another table) and holds a line of the header's width (a
+ * `|` note does not); its lines of that width are rows. Rows below another table of the same width are that table's.
+ */
+function parseSplitTable(sectionText: string): Result<SplitTable> {
+  const visible = visibleLines(sectionText);
+  const parsed = parseMarkdownTable(visible.join('\n'));
+  if (!parsed.ok) return parsed;
+  const width = parsed.value.columns.length;
+  const lines = sectionText.split(/\r?\n/);
+  const headerIdx = visible.findIndex(isTableHeaderLine);
+  const tableEnd = headerIdx + 1 + parsed.value.rows.length;
+  const rowLines = parsed.value.rows.map((_, k) => headerIdx + 2 + k);
+  let lastLine = tableEnd;
+
+  const isPipeLine = (i: number): boolean => visible[i].trim().startsWith('|');
+
+  for (let i = tableEnd + 1; i < lines.length; i++) {
+    if (!isPipeLine(i)) continue;
+    const start = i;
+    while (i + 1 < lines.length && isPipeLine(i + 1)) i++;
+    const run = lines.slice(start, i + 1).map(splitTableRow);
+    if (run.length > 1 && isDelimiterRow(run[1])) {
+      if (run[0].length === width) break;
+      continue;
+    }
+    const found = run.flatMap((cells, k) => (cells.length === width && !isDelimiterRow(cells) ? [start + k] : []));
+    if (found.length === 0) continue;
+    for (const line of found) rowLines.push(line);
+    lastLine = i;
+  }
+
+  const split = rowLines.length > parsed.value.rows.length;
+  if (!split) return { ok: true, value: { ...parsed.value, lines, headerIdx, rowLines, lastLine, split } };
+  const joined = parseMarkdownTable([headerIdx, headerIdx + 1, ...rowLines].map((i) => lines[i]).join('\n'));
+  if (!joined.ok) return joined;
+  return { ok: true, value: { ...joined.value, lines, headerIdx, rowLines, lastLine, split } };
 }
 
 /** Fields needed to render one "Quick Tasks Completed" row (schema-driven). */
@@ -796,13 +908,13 @@ export interface QuickTaskFields {
   directory?: string;
   /**
    * The canonical `${quick_id}` cell (#3356 defect 1). When supplied, the `#`
-   * cell renders this value verbatim instead of the positional ordinal
-   * `rows.length + 1` — matching `workflows/quick.md`'s Step 7c row shape for
+   * cell renders this value verbatim instead of the ordinal
+   * `nextQuickTaskOrdinal` computes — matching `workflows/quick.md`'s Step 7c row shape for
    * callers that actually have a quick id and task directory (e.g. a
    * `--quick-id`-bearing `gsd-tools quick-tasks-append` invocation). Omitted
    * (the `fast.md` caller, which has neither a quick id nor a task
-   * directory — #2133) falls back to the ordinal exactly as before; this is
-   * a pure widening, never a behavior change for existing callers.
+   * directory — #2133), the row gets that ordinal: one more than the larger of
+   * the row count and the highest numeric `#` (#6389; see `nextQuickTaskOrdinal`).
    */
   quickId?: string;
 }
@@ -817,6 +929,28 @@ export interface QuickTaskFields {
  * shortens or rejects the row; `appendQuickTaskRow` only reports a warning.
  */
 export const QUICK_TASK_DESCRIPTION_MAX_CHARS = STATE_MD_ENTRY_MAX_CHARS;
+
+/**
+ * #6389: the `#` for a row appended without a quick id (`/gsd-fast`). One more than the larger of the row count
+ * and the highest numeric `#` in the table, rows below a gap included (`parseSplitTable`), so the next number skips
+ * every numeric `#` the table already holds, pruned or not: a table whose older rows were moved to STATE-ARCHIVE.md by `state prune --keep-recent-quick`
+ * (rows 11-30 kept: the next is 31, not 21), and equally a table that never lost a row but holds a `#` above its
+ * row count, such as a legacy table migrated by `quick-tasks-migrate` with date-numbered `#` cells (260101, 260102:
+ * the next is 260103, where the plain `rows.length + 1` gave 3). Only when no numeric `#` exceeds the row count is
+ * this `rows.length + 1`. A `#` is numeric only when it is ASCII digits and nothing else (quick ids such as
+ * `260101-abc` only count toward the row count). BigInt keeps the result exact past Number.MAX_SAFE_INTEGER.
+ */
+function nextQuickTaskOrdinal(rows: Record<string, string>[]): string {
+  let highest = BigInt(rows.length);
+  for (const row of rows) {
+    const cell = (row['#'] ?? '').trim();
+    if (/^[0-9]+$/.test(cell)) {
+      const n = BigInt(cell);
+      if (n > highest) highest = n;
+    }
+  }
+  return String(highest + 1n);
+}
 
 /**
  * Append one row to STATE.md's "Quick Tasks Completed" table.
@@ -840,6 +974,9 @@ export const QUICK_TASK_DESCRIPTION_MAX_CHARS = STATE_MD_ENTRY_MAX_CHARS;
  * The new row is inserted immediately after the LAST existing table row line
  * (or immediately after the header/delimiter when the table has zero data
  * rows), preserving any surrounding blank lines/trailing content in the section.
+ * Rows below a gap count (#6389, `parseSplitTable`): the row goes below the last
+ * of them, so table order stays append order and a later
+ * `state prune --keep-recent-quick` archives the oldest rows, never this one.
  */
 export function appendQuickTaskRow(
   stateContent: string,
@@ -850,7 +987,7 @@ export function appendQuickTaskRow(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -859,17 +996,17 @@ export function appendQuickTaskRow(
   if (!match || match.id !== 'QuickTasks') {
     return {
       ok: false,
-      reason: `unrecognized Quick Tasks schema (columns: ${parsed.value.columns.join(' | ')})`,
+      reason: `unrecognized Quick Tasks schema (columns: ${printableArg(parsed.value.columns.join(' | '))})`,
     };
   }
 
   const variant = TABLE_SCHEMAS.QuickTasks.find((v) => v.label === match.label);
   const columns = variant ? variant.columns : parsed.value.columns;
 
-  const rowNumber = parsed.value.rows.length + 1;
+  const rowNumber = nextQuickTaskOrdinal(parsed.value.rows);
   const cellFor = (col: string): string => {
     switch (col) {
-      case '#': return escapeCell(fields.quickId ?? String(rowNumber));
+      case '#': return escapeCell(fields.quickId ?? rowNumber);
       case 'Description': return escapeCell(fields.description);
       case 'Date': return escapeCell(fields.date);
       case 'Commit': return escapeCell(fields.commit);
@@ -884,17 +1021,13 @@ export function appendQuickTaskRow(
   // the rejoin below preserves CRLF instead of downgrading a CRLF section to
   // mixed EOL (the inserted `row` itself never contains a newline).
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
-  const lines = section.body.split(/\r?\n/);
-  let lastTableLineIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim().startsWith('|')) lastTableLineIdx = i;
-  }
-  // lastTableLineIdx is always >= 0 here — parseMarkdownTable already
-  // confirmed a header + delimiter row exist in this same `section.body`.
+  // A later pipe line that is no row of this table (a second table, a one-pipe
+  // note) is left below the new row (review of #6561).
+  const { lines, lastLine } = parsed.value;
   const newLines = [
-    ...lines.slice(0, lastTableLineIdx + 1),
+    ...lines.slice(0, lastLine + 1),
     row,
-    ...lines.slice(lastTableLineIdx + 1),
+    ...lines.slice(lastLine + 1),
   ];
   const newBody = newLines.join(eol);
 
@@ -956,7 +1089,7 @@ export function migrateQuickTasksTable(
     return { ok: true, value: { content: stateContent, migrated: false } };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const parsed = parseSplitTable(section.body);
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1006,29 +1139,21 @@ export function migrateQuickTasksTable(
   });
 
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
-  const lines = section.body.split(/\r?\n/);
-  // CONTIGUOUS-run bound (#3730 review), mirroring resetQuickTaskRows: the
-  // section body may carry a SECOND table (a `#### Notes` subsection or a
-  // trailing table after a blank line) that parseMarkdownTable never read —
-  // scanning for the last pipe line anywhere in the body would splice the
-  // rewrite across it and silently destroy it. Only the first CONTIGUOUS run
-  // of pipe lines — the table that was parsed — is replaced.
-  const firstTableLineIdx = lines.findIndex((l) => l.trim().startsWith('|'));
-  let lastTableLineIdx = firstTableLineIdx;
-  while (lastTableLineIdx + 1 < lines.length && lines[lastTableLineIdx + 1].trim().startsWith('|')) {
-    lastTableLineIdx++;
-  }
+  // Only the lines of the table that was parsed are replaced, each in place: a
+  // SECOND table in the section (a `#### Notes` subsection or a trailing table
+  // after a blank line) is not this table (#3730 review). Rows below a gap are
+  // (#6389), so they migrate too: left in the old shape, no later append or
+  // prune would count them.
+  const newLines = [...parsed.value.lines];
+  const { headerIdx, rowLines } = parsed.value;
   const header = `| ${canonical.join(' | ')} |`;
   // Widths match workflows/quick.md's canonical template byte-for-byte
   // (#3730 review): its delimiter is max(3, len+2) per column.
   const delimiter = `| ${canonical.map((c) => '-'.repeat(Math.max(3, c.length + 2))).join(' | ')} |`;
-  const newBody = [
-    ...lines.slice(0, firstTableLineIdx),
-    header,
-    delimiter,
-    ...rows,
-    ...lines.slice(lastTableLineIdx + 1),
-  ].join(eol);
+  newLines[headerIdx] = header;
+  newLines[headerIdx + 1] = delimiter;
+  rowLines.forEach((line, k) => { newLines[line] = rows[k]; });
+  const newBody = newLines.join(eol);
 
   return {
     ok: true,
@@ -1050,8 +1175,8 @@ export function migrateQuickTasksTable(
  * directories out from under the table (see `src/milestone.cts`'s
  * `archiveQuickTaskDirectories` / `cmdMilestoneComplete` wiring).
  *
- * Mirrors `appendQuickTaskRow`'s exact contract (same `selectQuickTasksSection` ->
- * `parseMarkdownTable` -> `matchTableSchema` pipeline, same fail-loud posture,
+ * Mirrors `appendQuickTaskRow`'s contract (`selectSectionToRemoveRowsFrom` ->
+ * `parseMarkdownTable` of the `visibleLines` -> `matchTableSchema` pipeline, same fail-loud posture,
  * same EOL-detect-before-split handling) rather than inventing a second one:
  *   - no "Quick Tasks Completed" heading -> `{ok:false, reason:
  *     QUICK_TASKS_SECTION_ABSENT}` (no-op; a STATE.md without the section has
@@ -1061,6 +1186,8 @@ export function migrateQuickTasksTable(
  *     Callers MUST treat this sentinel as silent — never surface it as a
  *     `preservation_warnings` entry).
  *   - the section body doesn't parse as a GFM table -> `{ok:false, reason}`.
+ *   - a Quick Tasks table above the selected one cannot be read ->
+ *     `{ok:false, reason}`: the cleared rows would be an older milestone's.
  *   - the table's header doesn't match a known `TABLE_SCHEMAS.QuickTasks`
  *     variant -> `{ok:false, reason}` and — CRITICAL — no modification at
  *     all. A user-added column means the data can't be safely addressed by
@@ -1075,12 +1202,12 @@ export function resetQuickTaskRows(
     return { ok: false, reason: 'empty or non-string input' };
   }
 
-  const section = selectQuickTasksSection(stateContent);
-  if (!section) {
-    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
-  }
+  const selected = selectSectionToRemoveRowsFrom(stateContent);
+  if (!selected.ok) return selected;
+  const section = selected.value;
 
-  const parsed = parseMarkdownTable(section.body);
+  const visible = visibleLines(section.body);
+  const parsed = parseMarkdownTable(visible.join('\n'));
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1090,7 +1217,7 @@ export function resetQuickTaskRows(
     // Refuse the reset — keep every row, caller-owned content is untouched.
     return {
       ok: false,
-      reason: `unrecognized Quick Tasks schema (columns: ${parsed.value.columns.join(' | ')})`,
+      reason: `unrecognized Quick Tasks schema (columns: ${printableArg(parsed.value.columns.join(' | '))})`,
     };
   }
 
@@ -1102,16 +1229,13 @@ export function resetQuickTaskRows(
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
   const lines = section.body.split(/\r?\n/);
 
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim().startsWith('|')) { headerIdx = i; break; }
-  }
-  // headerIdx is always found here — parseMarkdownTable already confirmed a
-  // header + delimiter row exist in this same `section.body`.
+  // The header parseMarkdownTable took (same predicate, same visible lines), so it
+  // is always found and is followed by the delimiter row.
+  const headerIdx = visible.findIndex(isTableHeaderLine);
 
   let lastTableLineIdx = headerIdx + 1; // delimiter row, when there are zero data rows
   for (let i = headerIdx + 2; i < lines.length; i++) {
-    if (!lines[i].trim().startsWith('|')) break;
+    if (!visible[i].trim().startsWith('|')) break;
     lastTableLineIdx = i;
   }
 
@@ -1128,6 +1252,83 @@ export function resetQuickTaskRows(
   const content = replaceSection(stateContent, section, newBody);
 
   return { ok: true, value: { content, cleared, variant: match.label } };
+}
+
+// ─── pruneQuickTaskRows (#6389) ────────────────────────────────────────────
+
+/**
+ * #6389 (`state prune --keep-recent-quick N`): keep the last `keepRecent` data rows of the Quick Tasks table (table
+ * order = append order) and remove the older ones; `resetQuickTaskRows` keeps its clear-all contract. The table is
+ * `appendQuickTaskRow`'s (`selectSectionToRemoveRowsFrom`), with its fail-loud posture and nothing modified on failure:
+ * no section, also in an empty or whitespace-only document -> `QUICK_TASKS_SECTION_ABSENT` (`pruneCore` reads it as
+ * nothing to prune); not a table, a ragged row, or rows below a gap (`parseSplitTable`) -> `quick-tasks table: ...`,
+ * and so is an unreadable Quick Tasks table above the selected one, which is then an older milestone's (the newest
+ * stands on top) and does not hold the oldest live rows; an unknown header -> `unrecognized Quick Tasks schema (...)`;
+ * also non-string input or a `keepRecent` that is not a whole number >= 0. Only the removed row lines leave the
+ * document: a row is its text plus its own `\r` (CRLF), and its `\n` goes with it, except that an unterminated last
+ * line of the document goes alone so the line before keeps its terminator. Header, delimiter, kept rows, EOLs and prose
+ * are untouched. Returns the new content (the same string when nothing moves), the moved rows (`archived`), the header
+ * and delimiter lines (all split on `\n` only, `\r` kept), the variant label and the number of rows kept.
+ */
+export function pruneQuickTaskRows(
+  stateContent: string,
+  keepRecent: number,
+): Result<{ content: string; archived: string[]; header: string; delimiter: string; variant: string; kept: number }> {
+  if (typeof stateContent !== 'string') {
+    return { ok: false, reason: 'non-string input' };
+  }
+  if (typeof keepRecent !== 'number' || !Number.isSafeInteger(keepRecent) || keepRecent < 0) {
+    return { ok: false, reason: `the number of rows to keep must be a whole number >= 0 (got ${String(keepRecent)})` };
+  }
+  // #7006 review: an empty or whitespace-only STATE.md has no Quick Tasks section, so it is the absent case (nothing
+  // to prune, exit 0), not an unrecognized table. After the keep-count check, so an invalid count is always refused.
+  if (stateContent.trim() === '') {
+    return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
+  }
+
+  const selected = selectSectionToRemoveRowsFrom(stateContent);
+  if (!selected.ok) return selected;
+  const section = selected.value;
+  const parsed = parseSplitTable(section.body);
+  if (!parsed.ok) {
+    return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
+  }
+  const match = matchTableSchema(parsed.value.columns);
+  if (!match || match.id !== 'QuickTasks') {
+    return {
+      ok: false,
+      reason: `unrecognized Quick Tasks schema (columns: ${printableArg(parsed.value.columns.join(' | '))})`,
+    };
+  }
+
+  // The parsed table's lines: its header (found with the parser's own test), delimiter and rows. They are cut from
+  // `stateContent`, not from `section.body`, which is trimEnd()-ed and could drop the last row's own ending.
+  const { headerIdx, split } = parsed.value;
+  if (split) {
+    return { ok: false, reason: 'quick-tasks table: a blank line or other text splits its rows' };
+  }
+  const starts = splitLinesWithOffsets(stateContent.slice(section.bodyStart)).map((l) => section.bodyStart + l.start);
+  const lineAt = (i: number): string => stateContent.slice(starts[i], starts[i + 1]).replace(/\n$/, '');
+  const rows = parsed.value.rows.map((_, k) => lineAt(headerIdx + 2 + k));
+  const header = lineAt(headerIdx);
+  const delimiter = lineAt(headerIdx + 1);
+
+  const moveCount = Math.max(0, rows.length - keepRecent);
+  const kept = rows.length - moveCount;
+  if (moveCount === 0) {
+    return { ok: true, value: { content: stateContent, archived: [], header, delimiter, variant: match.label, kept } };
+  }
+  return {
+    ok: true,
+    value: {
+      content: stateContent.slice(0, starts[headerIdx + 2]) + stateContent.slice(starts[headerIdx + 2 + moveCount] ?? stateContent.length),
+      archived: rows.slice(0, moveCount),
+      header,
+      delimiter,
+      variant: match.label,
+      kept,
+    },
+  };
 }
 
 // The status words a requirement traceability Status cell can lead with. A word
@@ -1468,8 +1669,7 @@ function scanTables(text: string): TableScan {
   const tables: ScannedTable[] = [];
   for (let i = 0; i < lines.length; i++) {
     if (fenced[i]) continue;
-    const trimmed = lines[i].line.trim();
-    if (!trimmed.startsWith('|') || trimmed.indexOf('|', 1) === -1) continue;
+    if (!isTableHeaderLine(lines[i].line)) continue;
     const next = lines[i + 1];
     if (next === undefined || fenced[i + 1] || !next.line.trim().startsWith('|')) continue;
     const columns = splitTableRowRanges(lines[i].line, lines[i].start).map((r) => unescapeCellText(text.slice(r.start, r.end)));

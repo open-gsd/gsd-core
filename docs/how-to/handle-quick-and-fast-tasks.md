@@ -77,10 +77,11 @@ lists them instead of picking one; rename or archive all but one, then resume ag
 `YYYYMMDD-{slug}/` or three-digit `NNN-{slug}/` directory can still be resumed.
 
 `resume` never re-plans or re-runs work over the task's files. A task with no summary executes its own
-`{quick_id}-PLAN.md` (a plan task already committed on the branch is not redone); if that plan is missing, empty
-or holds no task (an interrupted plan write), `resume` stops and says so. A task with a summary but no STATE.md
-row only gets its row, on the task's branch; a task with both is reported complete. A task with no plan yet is
-not resumed: start it again.
+`{quick_id}-PLAN.md`. A plan task already committed on the branch is not redone. If that plan is missing, empty
+or holds no task (an interrupted plan write), `resume` stops and says so. A task with a summary but no row
+in `STATE.md` or `STATE-ARCHIVE.md` only gets its row, on the task's branch. A task with both is reported
+complete, also after `state prune` moved its row to the archive. A task with no plan yet is not resumed. Start it
+again.
 `--discuss` and `--research` do nothing on resume, since their stages come before the plan; `--validate` and
 `--full` verify and review the task the resumed run executes: `/gsd-quick resume my-task-slug --validate`.
 
@@ -180,7 +181,20 @@ Under the hood this calls the narrower `gsd-tools milestone archive-quick <versi
 2. (Re)write that archive directory's `README.md` — a plain list, one entry per archived task directory, linking to its `<dir>-SUMMARY.md` (or legacy bare `SUMMARY.md`) when one exists, listed unlinked when it doesn't. The index is built by scanning the archive directory itself, never from `STATE.md`'s table — the table is known to drift from disk, so the filesystem is the only source of truth here.
 3. Clear the data rows of `STATE.md`'s `### Quick Tasks Completed` table, preserving its header row and whichever column variant (with or without a Status column) was detected.
 
+Step 3 deletes every row down to the first blank line or other text that splits the table. That includes rows `/gsd-fast` logged without a task directory, whose text is archived nowhere. To keep them, run `gsd-tools state prune --keep-recent-quick 0` first: it moves every row, unchanged, into `STATE-ARCHIVE.md` beside `STATE.md`. It refuses a table that a blank line or other text splits, so remove the gap first. It also refuses when a table with a known Quick Tasks header stands above the first readable one and cannot be read. A ragged row is one cause. Repair that table first. Step 3 refuses the same layout and keeps every row.
+
 **Bucket-all, not per-milestone.** Quick tasks carry no on-disk record of which milestone they belong to, so every remaining `quick/*` directory lands in the ONE milestone you're archiving into — including tasks that predate an earlier, unarchived milestone. There's no way to split them after the fact; this is a known limit, not a bug.
+
+### Keeping only the newest rows in `STATE.md`
+
+The `### Quick Tasks Completed` table grows by one row per task, and agents read all of `STATE.md`. To cap it without losing history, keep the newest N rows and move the older ones into `STATE-ARCHIVE.md`:
+
+```bash
+gsd-tools state prune --keep-recent-quick 20 --dry-run   # what would move
+gsd-tools state prune --keep-recent-quick 20
+```
+
+The rows move verbatim, under a copy of the table header. Nothing about the task directories changes: `/gsd-quick resume <slug>` still finds a moved row and reports the task as complete. It is opt-in and never runs on its own, and it refuses while a `/gsd-quick-batch` run still has a pending item. See [`state prune`](../CLI-TOOLS.md#state-prune) for the options, the archive format and retries.
 
 ### Telling "nothing to archive" from "refused to touch it"
 
@@ -190,7 +204,7 @@ Four cases look similar from the outside but mean different things:
 |---|---|
 | No archive prompt at all | `quick/` is absent or holds no directory — nothing to archive, nothing reported |
 | Archive prompt appears, directories move, but `STATE.md` doesn't change | Your `STATE.md` has no `### Quick Tasks Completed` section yet — normal, since `/gsd-quick` creates that section lazily on first completion, not the project template. This is a silent no-op, not a failure |
-| Directories move, but you see a `warnings` entry naming `quick_tasks_table` | Your `### Quick Tasks Completed` table has a column set that matches neither registered variant. The reset is **refused** — every row is preserved untouched rather than risk destroying data under a schema GSD doesn't recognize |
+| Directories move, but you see a `warnings` entry naming `quick_tasks_table` | The reset is **refused** and every row stays. Your `### Quick Tasks Completed` table has a column set that matches neither registered variant, or it cannot be read. The same holds when a table with a known header above the first readable one cannot be read. The `reason` of the entry says which. After the repair, `gsd-tools state prune --keep-recent-quick 0` moves the rows of the first readable table to `STATE-ARCHIVE.md`. It refuses while a `/gsd-quick-batch` run has a pending item |
 | Fewer directories moved than existed in `quick/` | A rename failed partway through. The result's `archived` count reflects exactly what succeeded — never a false full count — and the directories that didn't move are still in `quick/` for a retry |
 
 ---

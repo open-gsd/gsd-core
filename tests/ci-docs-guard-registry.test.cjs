@@ -165,6 +165,12 @@ describe('docs-guard selector (scripts/select-docs-guards.cjs)', () => {
     assert.ok(selected.includes('tests/text-contracts.batch10.test.cjs'), `got: ${JSON.stringify(selected)}`);
   });
 
+  // #6389: the W031 paragraph's parity test.
+  test('changing docs/COMMANDS.md selects tests/health-diagnostic.test.cjs', () => {
+    const selected = selectDocsGuards(['docs/COMMANDS.md'], DOCS_GUARD_TESTS);
+    assert.ok(selected.includes('tests/health-diagnostic.test.cjs'), `got: ${JSON.stringify(selected)}`);
+  });
+
   // #6481: was tests/inventory-headings-countfree.test.cjs, now a text contract that runs in lint:ci.
   test('changing docs/INVENTORY.md selects tests/inventory-manifest-sync.test.cjs', () => {
     const selected = selectDocsGuards(['docs/INVENTORY.md'], DOCS_GUARD_TESTS);

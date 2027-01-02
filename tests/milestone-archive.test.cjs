@@ -738,6 +738,34 @@ describe('#2142: quick task archival at milestone close-out', () => {
     );
   });
 
+  // #7006 review: the older table is the first readable one, and its rows are archived nowhere, so they are not cleared.
+  for (const [command, field, stateUpdated] of [
+    // The close-out itself also writes STATE.md, the narrow command only the reset.
+    [['milestone.complete', 'v1.0', '--archive-quick', '--confirm'], 'preservation_warnings', true],
+    [['milestone.archive-quick', 'v1.0'], 'warnings', false],
+  ]) {
+    test(`${command[0]} keeps an older Quick Tasks table below one it cannot read, and warns`, () => {
+      setupQuickArchiveRoadmap(tmpDir);
+      writeQuickTaskDir(tmpDir, '2026-03-03-ragged-above');
+      const header = ['| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|'];
+      const tables = [
+        '### Quick Tasks Completed (v1.1+)', '', ...header, '| 7 | ragged |', '',
+        '### Quick Tasks Completed (v1.0)', '', ...header, '| 1 | logged by fast | 2026-01-01 | abc1234 | — |', '',
+      ].join('\n');
+      const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+      fs.writeFileSync(statePath, `# STATE\n\n${tables}\n### Blockers/Concerns\nNone\n`);
+
+      const result = runSdkQuery(command, tmpDir);
+      assert.ok(result.success, `${command[0]} must succeed when the reset is refused: ${result.error}`);
+      assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'milestones', 'v1.0-quick', '2026-03-03-ragged-above')));
+      const warned = result.data[field].filter((w) => w.field === 'quick_tasks_table');
+      assert.strictEqual(warned.length, 1, JSON.stringify(result.data));
+      assert.strictEqual(result.data.state_updated, stateUpdated);
+      assert.ok(warned[0].reason.includes('"Quick Tasks Completed (v1.1+)"'), warned[0].reason);
+      assert.ok(fs.readFileSync(statePath, 'utf-8').includes(tables), 'both tables are byte-identical');
+    });
+  }
+
   test('suffixesCollidingQuickTaskDirectoryOnRerun', () => {
     setupQuickArchiveRoadmap(tmpDir);
     const name = '2026-04-01-rerun';
@@ -1046,6 +1074,28 @@ describe('#2142 escalation: milestone.archive-quick — narrow archival entry po
     const table = findTableBySchema(fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8'), 'QuickTasks');
     assert.ok(table, 'Quick Tasks table header must survive the reset');
     assert.strictEqual(table.rows.length, 0, 'an unlinked directory still triggers the reset, deleting directory-less rows');
+  });
+
+  test('quickArchiveResetSkipsAnExampleTableAboveTheRealOne', () => {
+    // #6389: the example in the comment is not the table; its row stays and the real rows are cleared.
+    writeQuickTaskDir(tmpDir, '2026-09-05-unlinked-leftover');
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const example = ['<!--', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|', '| 90 | old example | d | c | — |', '-->', ''].join('\n');
+    const withExample = (state) => {
+      const at = state.indexOf('| # |');
+      assert.notStrictEqual(at, -1, 'the fixture holds a Quick Tasks table');
+      return state.slice(0, at) + example + state.slice(at);
+    };
+    fs.writeFileSync(statePath, withExample(quickTasksStateWithRows(3)));
+
+    const result = runSdkQuery(['milestone.archive-quick', 'v1.0'], tmpDir);
+    assert.ok(result.success, `milestone.archive-quick failed: ${result.error}`);
+    assert.strictEqual(result.data.state_updated, true);
+    const after = fs.readFileSync(statePath, 'utf-8');
+    assert.ok(after.includes(example), 'the example is unchanged');
+    const table = findTableBySchema(after.replace(example, ''), 'QuickTasks');
+    assert.ok(table, 'the real table header survives');
+    assert.strictEqual(table.rows.length, 0, 'the real rows are cleared');
   });
 
   test('quickArchiveLeavesTableAloneWhenQuickDirHoldsNoDirectory', () => {

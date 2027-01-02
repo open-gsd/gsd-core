@@ -1282,8 +1282,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // one — and is silently skipped (compared via the shared
       // `QUICK_TASKS_SECTION_ABSENT` sentinel, never by matching on the
       // free-form reason string). A section that EXISTS but couldn't be
-      // reset (unparseable table, or columns matching neither registered
-      // QuickTasks variant) is a genuine anomaly and IS surfaced via
+      // reset (unparseable table, one it cannot read above it, or columns
+      // matching neither registered QuickTasks variant) is a genuine anomaly and IS surfaced via
       // `preservationWarnings`, the same "liberal but visible" posture the
       // rest of this block already uses for a disagreeing derived STATE.md
       // value.

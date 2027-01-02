@@ -163,7 +163,7 @@
   "state.milestone-switch": "milestone name",
   "state.patch": "*",
   "state.planned-phase": "phase name plans",
-  "state.prune": "keep-recent",
+  "state.prune": "keep-recent keep-recent-quick",
   "state.record-metric": "phase plan duration tasks",
   "state.record-session": "stopped-at session role role-id",
   "state.resolve-blocker": "text",

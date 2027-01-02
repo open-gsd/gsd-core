@@ -159,7 +159,7 @@ import { formatGsdSlash, resolveRuntime, runtimeCommand } from './runtime-slash.
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
 import { countsToWrite } from './state-document.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode } from './markdown-table.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode, isTableHeaderLine } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
@@ -3600,14 +3600,7 @@ function decrementRoadmapPaddedPhaseNumber(raw: string, removedInt: number): str
  */
 function findDataRowLine(sectionText: string, dataRowIndex: number): string | null {
   const lines = sectionText.split(/\r?\n/);
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) {
-      headerIdx = i;
-      break;
-    }
-  }
+  const headerIdx = lines.findIndex(isTableHeaderLine);
   if (headerIdx === -1) return null;
 
   let seen = -1;
@@ -3622,10 +3615,7 @@ function findDataRowLine(sectionText: string, dataRowIndex: number): string | nu
 /** The lines of the FIRST GFM table in `sectionText` (header through its last pipe row), the table `findDataRowLine` addresses. */
 function firstTableLines(sectionText: string): string[] {
   const lines = sectionText.split(/\r?\n/);
-  const start = lines.findIndex((line) => {
-    const trimmed = line.trim();
-    return trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1;
-  });
+  const start = lines.findIndex(isTableHeaderLine);
   if (start === -1) return [];
   let end = start;
   while (end < lines.length && lines[end].trim().startsWith('|')) end += 1;
