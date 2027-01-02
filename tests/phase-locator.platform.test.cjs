@@ -9,6 +9,7 @@
  * - "phaseDirectoryOptions: the escaped-root marker skip is opt-in (#6746)"
  * - "find-phase, phase-plan-index and roadmap analyze ignore the escaped-root skip (#6746)"
  * - "planning inspect opens no file outside the planning directory (#6746)"
+ * - "links in the phase history that estimate-calibrate reads (#7208)"
  *
  * The #7392 describe needs file names holding a control character, which Windows cannot create; the
  * #7392 test after it creates a link and is skipped there too.
@@ -487,4 +488,47 @@ test('#7392: a plans link that leads nowhere is a directory that cannot be liste
   const gate = runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
   assert.strictEqual(gate.success, false);
   assert.strictEqual(JSON.parse(gate.error).reason, 'phase_plan_coverage_incomplete', gate.error);
+});
+
+// ─── links in the phase history (#7208) ───────────────────────────────────────
+
+describe('links in the phase history that estimate-calibrate reads (#7208)', { skip: WIN32_SKIP }, () => {
+  /** A project whose planning entry `rel` is a link to `target`, or `null` after `t.skip` when links cannot be created. */
+  function projectWithLink(t, rel, target) {
+    const tmpDir = createTempProject('gsd-7208-link-');
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    const link = path.join(planning, rel);
+    if (fs.existsSync(link)) cleanup(link);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    try {
+      fs.symlinkSync(path.join(tmpDir, target), link);
+    } catch {
+      t.skip('symlink creation unsupported');
+      return null;
+    }
+    return { tmpDir, planning, link };
+  }
+
+  test('a link named like an archive is not an archive', (t) => {
+    const project = projectWithLink(t, path.join('milestones', 'MVP-phases'), 'elsewhere');
+    if (project === null) return;
+    fs.mkdirSync(path.join(project.tmpDir, 'elsewhere', '01-a'), { recursive: true });
+    assert.deepEqual(phaseLocator.listArchiveRoots(resolveProjectContext(project.tmpDir)), { value: [], scope: 'complete' });
+  });
+
+  for (const rel of ['phases', 'milestones', path.join('phases', '01-a', '01-01-SUMMARY.md')]) {
+    test(`a dangling ${path.basename(rel)} link is unreadable history, not absent history`, (t) => {
+      const project = projectWithLink(t, rel, 'gone');
+      if (project === null) return;
+      if (rel.endsWith('.md')) fs.writeFileSync(path.join(path.dirname(project.link), '01-01-PLAN.md'), 'x');
+      const saved = path.join(project.planning, 'estimation-calibration.json');
+      fs.writeFileSync(saved, 'saved');
+
+      const r = runGsdTools(['--json-errors', 'query', 'estimate-calibrate'], project.tmpDir);
+      assert.equal(r.success, false, r.output);
+      assert.equal(JSON.parse(r.error).reason, 'estimate_phases_unreadable');
+      assert.equal(fs.readFileSync(saved, 'utf8'), 'saved');
+    });
+  }
 });
