@@ -141,6 +141,7 @@ const PROCESS_STARTERS = {
   'src/review-disposition.cts': ['fixed'], // `query commit` of gsd-tools
   'src/prohibition-enforcement.cts': ['caller'], // check prohibition-enforcement (gsd_exec)
   'src/project-context.cts': ['git'],
+  'src/regression-gate.cts': ['caller'], // check regression-gate (gsd_exec)
   'src/review-lane-runner.cts': ['git'],
   'src/review-run.cts': ['git', 'caller'], // caller: the fallow of the project, review.structural-findings (gsd_exec)
   'src/roadmap-upgrade.cts': ['git'],

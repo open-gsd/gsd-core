@@ -478,6 +478,7 @@ const agentCommandRouter = lazyModule('./lib/agent-command-router.cjs');
 const routeAgentCommand = lazyFn('./lib/agent-command-router.cjs', 'routeAgentCommand');
 const smartEntryMod = lazyModule('./lib/smart-entry.cjs');
 const routeCheckCommand = lazyFn('./lib/check-command-router.cjs', 'routeCheckCommand');
+const readGateArgs = lazyFn('./lib/gate-args.cjs', 'readGateArgs');
 const routeTaskCommand = lazyFn('./lib/task-command-router.cjs', 'routeTaskCommand');
 const parseNamedArgsOrExit = lazyFn('./lib/command-arg-projection.cjs', 'parseNamedArgsOrExit');
 const isFlagToken = lazyFn('./lib/command-arg-projection.cjs', 'isFlagToken');
@@ -6681,6 +6682,22 @@ function main(commandStartedAt = Date.now(), launcher = 'gsd_run') {
   // --ws and GSD_WORKSTREAM are taken here. The stored pointer is read below, when the command goes on (#7975).
   readWorkstream(args, () => null);
   args = workstreamContext.args;
+
+  // #7879: `check regression-gate` takes only the global `--run`; validate its argv through the
+  // shared gate parser before the run record is looked up, so a word too many or an undeclared
+  // flag is a usage refusal, not `run_not_found`. `--raw` is still in argv here; it is global.
+  {
+    const dottedAt = args.indexOf('check.regression-gate');
+    const checkAt = args.indexOf('check');
+    const rest = dottedAt !== -1 ? args.slice(dottedAt + 1)
+      : checkAt !== -1 && typeof args[checkAt + 1] === 'string' && args[checkAt + 1].replace(/\./g, '-') === 'regression-gate' ? args.slice(checkAt + 2)
+      : null;
+    if (rest !== null) {
+      // eslint-disable-next-line local/named-args-spec-from-registry -- global flag, parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts); it is still in argv before the --raw strip below
+      const read = readGateArgs('regression-gate', rest.filter((arg) => arg !== '--raw'));
+      if ('failure' in read) error(read.failure.message, ERROR_REASON.USAGE);
+    }
+  }
 
   // #7877: the record of the run gives the workstream. The environment and the stored pointer are not read.
   let loadedRun = null;
