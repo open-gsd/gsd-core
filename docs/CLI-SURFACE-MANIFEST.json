@@ -786,6 +786,20 @@
       ]
     },
     {
+      "verb": "check.regression-gate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "needs": [
+        [
+          "run"
+        ]
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "check.safe-resume",
       "aliases": [],
       "positionals": 2,

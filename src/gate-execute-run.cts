@@ -49,6 +49,7 @@ export function evaluateExecuteRunGate({
     'plan-completion': () => executeRun.planCompletion(ctx, runId, flag('plan')),
     'plan-isolation': () => executeRun.planIsolation(ctx, runId, flag('plan'), flag('use-worktrees')),
     'plan-progress': () => executeRun.planProgress(ctx, runId, flag('plan'), { harnessWorktree: read.flags['harness-worktree'] === true }),
+    'regression-gate': () => executeRun.regressionGate(ctx, runId),
     'safe-resume': () => executeRun.safeResume(ctx, runId, flag('plan')),
   };
   const judge = gates[verb];

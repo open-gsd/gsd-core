@@ -1082,6 +1082,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'check.plan-isolation': noWord({ ...RUN, valueFlags: ['plan', 'use-worktrees'], requiredFlags: ['plan'] }),
   'check.plan-progress': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'], booleanFlags: ['harness-worktree'] }),
   'check.prior-verifications': noWord(RUN),
+  'check.regression-gate': noWord(EXEC),
   'check.safe-resume': noWord({ ...RUN, valueFlags: ['plan'], requiredFlags: ['plan'] }),
   'check.sequential-dispatch': noWord(RUN),
 
@@ -1371,7 +1372,7 @@ const NEEDS: Record<string, string[][]> = {
   // #7879: a verb of one run refuses without `--run`.
   ...Object.fromEntries([
     ...['executor-prompt', 'hook-gate', 'orchestrator-root', 'plan-completion', 'plan-isolation', 'plan-progress',
-      'prior-verifications', 'safe-resume'].map((word) => `check.${word}`),
+      'prior-verifications', 'regression-gate', 'safe-resume'].map((word) => `check.${word}`),
     ...['dispatch', 'end', 'get', 'resume-command', 'set', 'test-files', 'wave'].map((word) => `run.${word}`),
   ].map((verb) => [verb, each('run')])),
   // Each of these two also refuses without its own input.
@@ -1736,7 +1737,7 @@ export const WORKSTREAM_INDEPENDENT: readonly string[] = deepFreeze([
   'research-store.get', 'research-store.put', 'resolve-package-manager', 'restore-custom-files',
   // The workstream of a run comes from its argument text and its record (#7877).
   'check.executor-prompt', 'check.hook-gate', 'check.orchestrator-root', 'check.plan-completion',
-  'check.plan-isolation', 'check.plan-progress', 'check.prior-verifications', 'check.safe-resume',
+  'check.plan-isolation', 'check.plan-progress', 'check.prior-verifications', 'check.regression-gate', 'check.safe-resume',
   'run.dispatch', 'run.end', 'run.get', 'run.list', 'run.resume-command', 'run.set', 'run.start', 'run.test-files',
   'run.wave',
   'review-scope.append', 'review-scope.carry', 'review-scope.select', 'review.archive-pass', 'run-with-timeout',
@@ -1827,7 +1828,7 @@ export const MCP_REFUSED_COMMANDS: readonly string[] = deepFreeze([
   'capability.remove', 'capability.set', 'capability.state', 'capability.trust', 'capability.trust.list',
   'capability.trust.revoke', 'capability.update', 'check.executor-prompt', 'check.hook-gate',
   'check.orchestrator-root', 'check.plan-completion', 'check.plan-isolation', 'check.plan-progress',
-  'check.predicate', 'check.prior-verifications', 'check.prohibition-enforcement', 'check.safe-resume',
+  'check.predicate', 'check.prior-verifications', 'check.prohibition-enforcement', 'check.regression-gate', 'check.safe-resume',
   'check.sequential-dispatch', 'classify-confidence', 'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
   'claude-orchestration.resolve-wave-dispatch', 'commit-docs-guard.disable', 'commit-docs-guard.enable',
   'commit-to-subrepo', 'config-save-defaults', 'detect-custom-files', 'dispatch-capacity', 'dispatch-isolation',

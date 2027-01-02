@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: run-context.cjs is an export= CommonJS module
@@ -38,6 +39,8 @@ import config = require('./config.cjs');
 import roadmap = require('./roadmap.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: verification.cjs is an export= CommonJS module
 import verification = require('./verification.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7879: normalize-test-command.cjs is an export= CommonJS module
+import normalizeTestCommand = require('./normalize-test-command.cjs');
 import { splitLines } from './text-lines.cjs';
 import { buildPredicateDeps } from './gate-predicate.cjs';
 import { resolveEvaluationScope } from './gate-evaluation-scope.cjs';
@@ -766,6 +769,68 @@ function hookGate(ctx: ProjectContext, id: string, point: string, cap: string): 
   return answer(shown.block, shown.reason, shown.message, { blocking: shown.blocking });
 }
 
+/** A file name as a shell word, like the `printf '%q'` the step file used. */
+function shellEscapeWord(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : [...word].map((char) => (/[A-Za-z0-9_@%+=:,./-]/.test(char) ? char : `\\${char}`)).join('');
+}
+
+function isFile(root: string, name: string): boolean {
+  try {
+    return fs.statSync(path.join(root, name)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The test command the regression gate runs, by the order the step file used. */
+function regressionCommand(ctx: ProjectContext, run: RunOfPlan): string {
+  const configured = setting(ctx, 'workflow.test_command');
+  if (typeof configured === 'string' && configured.trim() !== '') return configured;
+  const root = ctx.projectRoot;
+  if (isFile(root, 'Makefile') && /^test:/m.test(fs.readFileSync(path.join(root, 'Makefile'), 'utf-8'))) return 'make test';
+  if (isFile(root, 'Justfile') || isFile(root, 'justfile')) return 'just test';
+  if (isFile(root, 'package.json')) return normalizeTestCommand.resolvePackageManagerCommand('test', ctx) || 'npm test';
+  if (isFile(root, 'Cargo.toml')) return 'cargo test';
+  if (isFile(root, 'go.mod')) return 'go test ./...';
+  if (isFile(root, 'requirements.txt') || isFile(root, 'pyproject.toml')) {
+    const files = (run.state['test_files'] as unknown[] | undefined)?.filter((file): file is string => typeof file === 'string' && file !== '') ?? [];
+    return files.length > 0 ? `python -m pytest -q --tb=short -- ${files.map(shellEscapeWord).join(' ')}` : 'true';
+  }
+  return 'true';
+}
+
+/**
+ * The regression gate (#7879): resolves the test command, normalizes it to a one-shot form, runs it bounded
+ * by `workflow.test_gate_timeout`, and answers with the command, its exit code and a block on any non-zero.
+ * Exit 124 is a timeout: the runner likely stayed in watch/dev mode.
+ */
+function regressionGate(ctx: ProjectContext, id: string): Result<Judgement> {
+  const run = runOf(ctx, id);
+  if (!run.ok) return run;
+  const command = normalizeTestCommand.normalizeTestCommand(regressionCommand(ctx, run.value), ctx);
+  const timeoutSeconds = numberSetting(ctx, 'workflow.test_gate_timeout', 600);
+  const timeoutMs = timeoutSeconds * 1000;
+  const result = spawnSync(command, [], {
+    shell: true,
+    cwd: ctx.projectRoot,
+    timeout: timeoutMs,
+    killSignal: 'SIGTERM',
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  const timedOut = (result.error as { code?: string } | undefined)?.code === 'ETIMEDOUT' || (result.status === null && result.signal !== null);
+  const exitCode = timedOut ? 124 : result.status ?? 1;
+  if (exitCode === 124) {
+    return answer(true, 'timeout',
+      `REGRESSION GATE ABORTED — test runner did not exit within ${timeoutSeconds}s, likely stuck in watch/dev mode (e.g. vitest without 'run'). Run tests one-shot (e.g. 'vitest run'), set workflow.test_command, or raise workflow.test_gate_timeout.`,
+      { command, exit_code: exitCode });
+  }
+  if (exitCode !== 0) {
+    return answer(true, 'test-failed', `Regression gate failed with exit code ${exitCode}: ${command}`, { command, exit_code: exitCode });
+  }
+  return answer(false, null, '', { command, exit_code: exitCode });
+}
+
 // ─── Prior verifications ─────────────────────────────────────────────────────
 
 /** The file names of `dir`, sorted; none when it is not a folder. */
@@ -873,5 +938,6 @@ export = {
   sequentialDispatch,
   executorPrompt,
   hookGate,
+  regressionGate,
   priorVerifications,
 };

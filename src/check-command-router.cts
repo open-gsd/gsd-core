@@ -294,12 +294,13 @@ function routeCheckCommand({ args, raw, env = process.env, ctx, runValues, runId
     case 'plan-isolation':
     case 'plan-progress':
     case 'prior-verifications':
+    case 'regression-gate':
     case 'safe-resume':
     case 'sequential-dispatch':
       cmdExecuteRunGate(ctx, args, raw, subcommand, runId);
       return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, executor-prompt, gap-analysis-plan-post, hook-gate, orchestrator-root, phase-not-started, plan-completion, plan-isolation, plan-progress, predicate, prior-verifications, prohibition-enforcement, safe-resume, sequential-dispatch, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, executor-prompt, gap-analysis-plan-post, hook-gate, orchestrator-root, phase-not-started, plan-completion, plan-isolation, plan-progress, predicate, prior-verifications, prohibition-enforcement, regression-gate, safe-resume, sequential-dispatch, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

@@ -2204,6 +2204,7 @@ The `check` verbs of an `execute-phase` run use the plan, the phase and the type
 | `check executor-prompt --plan <id> [--create]` | With `--create`, `prompt_file`. Without it, the checked `prompt` |
 | `check hook-gate --point <point> --cap <capability>` | The predicate gate of one capability at a loop point |
 | `check prior-verifications` | `verifications`, the verification reports of every phase but the current one |
+| `check regression-gate` | `command`, `exit_code`, `block`, `reason` and `message` for the resolved test command, run bounded by `workflow.test_gate_timeout` |
 
 `phase-plan-index <phase> --incomplete` prints one JSON object on a line for each plan without a SUMMARY, then `END OF INCOMPLETE PLANS`. When the phase cannot be read, the command fails and prints no end mark.
 
